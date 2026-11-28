@@ -22,7 +22,6 @@ from uuid import UUID
 
 from psycopg import Rollback
 from psycopg import errors as pg
-from psycopg.types.json import Jsonb
 
 from barista.api import Action as A
 from barista.api import (
@@ -398,11 +397,11 @@ async def _post_line(ctx: Ctx, batch: dict[str, Any], n: int, r: dict[str, Any])
         liability, advance, _ = await _accounts(ctx, party)
         control = liability if r["kind"] == "payable" else advance
         pid = await ctx.val(
-            """INSERT INTO acct.payables (party_id, owner_id, entity_id, source, source_ref, kind, label, amount_vnd, payload)
+            # lô + dòng đầu kỳ = source_ref; chứng từ / ngày lập ở acct.opening_lines; hạn chi vào đúng cột (Dòng tiền dự phóng xếp tháng — 0211)
+            """INSERT INTO acct.payables (party_id, owner_id, entity_id, source, source_ref, kind, label, amount_vnd, due_on)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (r["party_id"], party["user_id"], batch["entity_id"], f"{r['domain']}.opening", f"{batch['id']}:{n}", r["kind"], r["label"],
-             abs(amount), Jsonb({"opening_batch": str(batch["id"]), "ref": r["ref"], "issued_on": str(r["issued_on"]),
-                                 "due_on": str(r["due_on"]) if r["due_on"] else None})))
+             abs(amount), r["due_on"] if r["kind"] == "payable" else None))
     # ngày hạch toán = ngày cắt D của lô (trigger khoá kỳ kiểm D > mốc)
     jid = (await ledger.post(ctx, key=key, memo=memo, source=SOURCE, ref=batch["code"], entity=batch["entity_id"], on=batch["cut_on"],
                             lines=[(control, amount), (EQUITY, -amount)])).journal_id

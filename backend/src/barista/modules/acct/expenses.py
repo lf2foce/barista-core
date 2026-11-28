@@ -328,11 +328,10 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
                             lines=[*debit.items(), (credit, -total)])).journal_id
     if inp.mode == "payable":
         assert party is not None
-        from psycopg.types.json import Jsonb
-        payable_id = await ctx.val(
-            """INSERT INTO acct.payables (party_id, owner_id, entity_id, source, source_ref, label, amount_vnd, expense_account, payload, journal_id)
-               VALUES (%s, %s, %s, 'acct.bill', %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (party["id"], party["user_id"], eid, str(bid), label, total, lines[0]["account"], Jsonb({"bill_id": str(bid), "doc_no": doc_no}), jid))
+        payable_id = await ctx.val(   # phiếu của nghĩa vụ = source_ref (mã phiếu chi phí); số chứng từ ở acct.bills
+            """INSERT INTO acct.payables (party_id, owner_id, entity_id, source, source_ref, label, amount_vnd, expense_account, journal_id)
+               VALUES (%s, %s, %s, 'acct.bill', %s, %s, %s, %s, %s) RETURNING id""",
+            (party["id"], party["user_id"], eid, str(bid), label, total, lines[0]["account"], jid))
     await ctx.exec(
         """INSERT INTO acct.bills (id, entity_id, supplier_id, supplier_name, supplier_key, doc_no, ref, natural_key, fingerprint, bill_on, mode, pay_account,
                                    bank_account_id, bank_ref, due_on, memo, total_vnd, vat_vnd, input_vnd, vat_treatment, vat_note, rule_refs, payable_id,

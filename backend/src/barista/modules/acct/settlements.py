@@ -48,7 +48,7 @@ def _payload(inp: Input) -> dict[str, Any]:
 def _liability_of(row: dict[str, Any]) -> str:
     """Tài khoản nợ phải trả của một nghĩa vụ / lệnh chi: tài khoản GỘP nguồn đã nêu lúc ghi (vd lương — không mở tài khoản sổ cái theo tên người,
     0150 §8), không thì ``payable:<người>`` như trước."""
-    return str((row.get("payload") or {}).get("liability_account") or f"payable:{row['party_id']}")
+    return str(row.get("liability_account") or f"payable:{row['party_id']}")
 
 
 async def _accounts(ctx: Ctx, party: dict[str, Any]) -> tuple[str, str, str]:
@@ -93,9 +93,9 @@ async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, s
                   on: date | None = None) -> None:
     """Cấn tiền ứng vào nghĩa vụ vừa ghi. Mặc định (đường cũ): chỉ ứng CÙNG nguồn với nghĩa vụ + neo ví đầu kỳ, khi payload cho phép. ``sources``
     (0150): bên gọi nêu đúng các nguồn ứng được cấn và số ``exact`` đã tính trên phiếu — cấn đúng số đó hoặc từ chối (số ứng đã đổi ⇒ tính lại)."""
-    if not sources and not payable["payload"].get("allow_offset", False):
+    if not sources and not payable["allow_offset"]:
         return
-    if payable["payload"].get("liability_account"):
+    if payable["liability_account"]:
         liability, advance_code = _liability_of(payable), f"advance:{party['id']}"   # tài khoản ứng đã có nếu có tiền ứng để cấn
     else:
         liability, advance_code, _ = await _accounts(ctx, party)
@@ -225,18 +225,20 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     party = await ctx.call_system("parties.resolve_for_payment", party_id=inp.party_id)
     await _lock(ctx, inp.party_id, entity)
     payload = {k: v for k, v in _payload(inp).items() if k not in _NEW_DEFAULTS or v != _NEW_DEFAULTS[k]}
+    # chống lặp (ADR 0269): so DẤU VÂN TAY của yêu cầu lúc lập (acct.request_hash — một hàm cho dòng cũ lẫn lời gọi mới), không lưu lại yêu cầu
     old = await ctx.one(
-        "SELECT id,journal_id,payload FROM acct.payables WHERE source=%s AND source_ref=%s", (inp.source, inp.source_ref)
+        "SELECT id,journal_id,request_hash=acct.request_hash(%s) AS same FROM acct.payables WHERE source=%s AND source_ref=%s",
+        (Jsonb(payload), inp.source, inp.source_ref)
     )
     if old:
-        if old["payload"] != payload:
+        if not old["same"]:
             raise Conflict("IDEMPOTENCY_CONFLICT: căn cứ nghĩa vụ đã đổi")
         return {"payable_id": old["id"], "journal_id": old["journal_id"]}
     code = inp.liability_account or (await _accounts(ctx, party))[0]
     pid = await ctx.val(
         """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,label,amount_vnd,tax_vnd,
-                                     expense_account,payload,tax_basis,confidential,due_on)
-           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                                     expense_account,tax_basis,confidential,due_on,liability_account,allow_offset,basis,request_hash)
+           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,acct.request_hash(%s)) RETURNING id""",
         (
             inp.party_id,
             party["user_id"],
@@ -247,12 +249,19 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
             inp.amount_vnd,
             withheld,
             inp.expense_account,
-            Jsonb(payload),
             Jsonb(inp.tax_basis or ({"deductions": [d.model_dump() for d in inp.deductions]} if inp.deductions else {})),
             inp.confidential,
             inp.due_on,
+            inp.liability_account,
+            inp.allow_offset,
+            inp.basis,
+            Jsonb(payload),
         ),
     )
+    if len(expenses) > 1:   # nhiều dòng chi phí ⇒ dòng riêng (tiền + tài khoản); một dòng = chính (expense_account, amount_vnd) của nghĩa vụ
+        async with ctx.conn.cursor() as cur:
+            await cur.executemany("INSERT INTO acct.payable_lines(payable_id,seq,account,amount_vnd) VALUES(%s,%s,%s,%s)",
+                                  [(pid, n, account, amount) for n, (account, amount) in enumerate(expenses, 1)])
     lines = [*expenses, (code, -(inp.amount_vnd - withheld))]
     if inp.tax_vnd:
         await ledger.ensure_account(ctx, "tax:withheld", "Thuế đã khấu trừ phải nộp", "liability")
@@ -321,10 +330,9 @@ async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
         return {"payable_id": old["id"], "journal_id": old["journal_id"], "created": False}
     _, _, recovery = await _accounts(ctx, party)
     pid = await ctx.val(
-        """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,expense_account,payload)
+        """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,expense_account,basis)
            VALUES(%s,%s,%s,%s,%s,'recovery',%s,%s,%s,%s) RETURNING id""",
-        (inp.party_id, party["user_id"], entity, inp.source, inp.source_ref, inp.label, inp.amount_vnd, inp.expense_account,
-         Jsonb({"basis": inp.basis})),
+        (inp.party_id, party["user_id"], entity, inp.source, inp.source_ref, inp.label, inp.amount_vnd, inp.expense_account, inp.basis),
     )
     jid = (await ledger.post(ctx, key=f"acct.recovery_claim:{pid}", memo=inp.label, source="acct.recovery_claim", ref=str(pid), entity=entity,
                             lines=[(recovery, inp.amount_vnd), (inp.expense_account, -inp.amount_vnd)], on=_on(inp.on))).journal_id
@@ -427,16 +435,18 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
     await _lock(ctx, inp.party_id, entity)
     payload = _payload(inp)
     old = await ctx.one(
-        "SELECT id,status,payload FROM acct.payouts WHERE source=%s AND source_ref=%s", (inp.source, inp.source_ref)
+        "SELECT id,status,request_hash=acct.request_hash(%s) AS same FROM acct.payouts WHERE source=%s AND source_ref=%s",
+        (Jsonb(payload), inp.source, inp.source_ref)
     )
     if old:
-        if {k: v for k, v in old["payload"].items() if k != "liability_account"} != payload:
+        if not old["same"]:
             raise Conflict("IDEMPOTENCY_CONFLICT: lệnh chi đã đổi")
         return {"payout_id": old["id"], "status": old["status"], "amount_vnd": inp.amount_vnd}
     owner = inp.source.split(".")[0]
     allocations: list[tuple[UUID, int]] = []
     lines: list[tuple[str, int]] = []
     confidential = ""
+    pooled = ""   # tài khoản nợ gộp của các nghĩa vụ được chi ('' = payable:<bên nhận>) — huỷ lệnh chi trả về đúng tài khoản đó
     if inp.advance:
         _, advance_code, _ = await _accounts(ctx, party)
         advances = await _balances(
@@ -448,8 +458,8 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
         if exposure + inp.amount_vnd + inp.fee_vnd > inp.advance_limit_vnd:
             raise Invalid("Vượt hạn mức ứng dưới khoá")
         aid = await ctx.val(
-            """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,fee_vnd,payload)
-               VALUES(%s,%s,%s,%s,%s,'advance',%s,%s,%s,%s) RETURNING id""",
+            """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,fee_vnd)
+               VALUES(%s,%s,%s,%s,%s,'advance',%s,%s,%s) RETURNING id""",
             (
                 inp.party_id,
                 party["user_id"],
@@ -459,7 +469,6 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
                 inp.label,
                 inp.amount_vnd,
                 inp.fee_vnd,
-                Jsonb(payload),
             ),
         )
         allocations.append((aid, inp.amount_vnd))
@@ -493,12 +502,12 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
         if liability == f"payable:{party['id']}":
             await _accounts(ctx, party)   # như trước: tài khoản của người nhận có sẵn
         else:
-            payload["liability_account"] = liability   # huỷ lệnh chi trả về đúng tài khoản gộp
+            pooled = liability
         lines = [(liability, inp.amount_vnd), ("payout:clearing", -inp.amount_vnd)]
     pid = await ctx.val(
         """INSERT INTO acct.payouts(user_id,party_id,entity_id,source,source_ref,label,amount_vnd,recipient_name,
-                                    recipient_instruction,payload,confidential)
-           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                                    recipient_instruction,confidential,liability_account,request_hash)
+           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,acct.request_hash(%s)) RETURNING id""",
         (
             party["user_id"],
             inp.party_id,
@@ -509,8 +518,9 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
             inp.amount_vnd,
             party["display_name"],
             inp.recipient_instruction,
-            Jsonb(payload),
             confidential,
+            pooled,
+            Jsonb(payload),
         ),
     )
     for aid, amount in allocations:
@@ -572,7 +582,7 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
         )
         return
     if not allocations:
-        if (p["payload"] or {}).get("legacy_request_kind") != "payout":
+        if p["legacy_kind"] != "payout":
             raise Invalid("Lệnh ứng lịch sử cần xử lý bằng chứng đầu kỳ")
         await ledger.ensure_account(ctx, liability, p["recipient_name"], "liability", p["user_id"])
         jid = (await ledger.post(
@@ -585,8 +595,8 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
             on=today(),
         )).journal_id
         await ctx.exec(
-            "INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,label,amount_vnd,payload,journal_id) "
-            "VALUES(%s,%s,%s,'acct.opening',%s,%s,%s,%s,%s)",
+            "INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,label,amount_vnd,journal_id) "
+            "VALUES(%s,%s,%s,'acct.opening',%s,%s,%s,%s)",
             (
                 p["party_id"],
                 p["user_id"],
@@ -594,7 +604,6 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
                 f"cancel:{p['id']}",
                 reason,
                 p["amount_vnd"],
-                Jsonb({"cancelled_opening_payout": str(p["id"])}),
                 jid,
             ),
         )
@@ -674,7 +683,7 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             "SELECT id FROM acct.payable_adjustments WHERE payable_id=%s AND action_key=%s", (p["id"], inp.action_key)
         ):
             continue
-        if p["tax_vnd"] or len(p["payload"].get("expenses") or []) > 1 or p["payload"].get("liability_account"):
+        if p["tax_vnd"] or p["liability_account"] or await ctx.val("SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (p["id"],)):
             raise Invalid("Nghĩa vụ có thuế / nhiều dòng chi phí cần phương án điều chỉnh riêng được kế toán xác nhận")
         prior = int(
             await ctx.val("SELECT coalesce(sum(amount_vnd),0) FROM acct.payable_adjustments WHERE payable_id=%s", (p["id"],))
@@ -726,8 +735,8 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
                 to_reverse -= reversal
         if spent:
             await ctx.exec(
-                """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,payload,journal_id)
-                   VALUES(%s,%s,%s,%s,%s,'recovery',%s,%s,%s,%s)""",
+                """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,journal_id)
+                   VALUES(%s,%s,%s,%s,%s,'recovery',%s,%s,%s)""",
                 (
                     p["party_id"],
                     p["owner_id"],
@@ -736,7 +745,6 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
                     f"recovery:{p['id']}:{inp.action_key}",
                     inp.reason,
                     spent,
-                    Jsonb({"recovery_of": str(p["id"])}),
                     jid,
                 ),
             )
@@ -1113,8 +1121,8 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
         """SELECT p.id,coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status IN ('pending_transfer','unknown')),0)::bigint AS pending_vnd,
                   -- 0156: nghĩa vụ có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
-                  (p.tax_vnd > 0 OR jsonb_array_length(coalesce(p.payload->'expenses', '[]'::jsonb)) > 1
-                   OR coalesce(p.payload->>'liability_account', '') <> '')::int AS complex
+                  (p.tax_vnd > 0 OR p.liability_account <> ''
+                   OR EXISTS (SELECT 1 FROM acct.payable_lines l WHERE l.payable_id = p.id))::int AS complex
            FROM acct.payables p LEFT JOIN acct.payout_allocations a ON a.payable_id=p.id LEFT JOIN acct.payouts x ON x.id=a.payout_id
            WHERE p.id=ANY(%s) AND split_part(p.source,'.',1)=%s GROUP BY p.id""",
         (inp.payable_ids, ctx.caller or ctx.module),
