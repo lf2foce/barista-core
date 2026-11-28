@@ -17,7 +17,7 @@ from barista.kernel.principal import Principal, system_principal
 from tests.conftest import fresh_phone, ok, owner_val, q
 from tests.test_leadflow_plus import _company, _intake, _rule
 
-PACKS = (*seed.sample_packs(), "findings")
+PACKS = (*seed.ALL_PACKS, "findings")   # chỉ gói của lõi (như các test chia lead): thứ bán "MEM" là chữ tự do — có gói ngành đang cài thì nó đòi mã trong danh mục của gói
 PLAN = "CPFINDPLAN1"
 
 
@@ -209,7 +209,7 @@ async def test_only_people_with_whole_company_scope_open_the_report(who: Any) ->
 
 
 async def test_a_company_without_the_pack_does_not_have_the_report() -> None:
-    _tid, _, pp = await _company(seed.sample_packs())          # không bật gói findings
+    _tid, _, pp = await _company(seed.ALL_PACKS)          # không bật gói findings
     r = await executor.query(pp["admin"], "findings.overview", {})
     assert r.status != "ok"
 

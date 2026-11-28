@@ -284,6 +284,22 @@ async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         note="Mẫu cột là dữ liệu công ty: file sao kê của ngân hàng ghi tên cột thế nào thì khai đúng tên đó. Nạp sao kê ở màn Đối soát sao kê.")
 
 
+@m.query("config_bank_accounts", resource="acct", title="Cấu hình: tài khoản ngân hàng", min_scope="all", agent="deny")
+async def config_bank_accounts(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Mục của gói cấu hình công ty (ADR 0263 C): tài khoản ngân hàng + mẫu cột sao kê + cờ in trên giấy, ở dạng đầu vào của ``acct.set_bank_account``.
+    Chỉ khai báo — không số dư, không dòng sao kê."""
+    rows = await ctx.all("""SELECT b.code, b.label, b.bank, b.account_no, e.code AS entity_code, b.columns, b.active, b.on_papers
+                            FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id ORDER BY b.code""")
+    return [{"code": r["code"], "label": r["label"], "bank": r["bank"], "account_no": r["account_no"], "entity_code": r["entity_code"],
+             **{f"col_{k}": "; ".join((r["columns"] or {}).get(c, [])) for k, c in (("date", "received_on"), ("credit", "amount_vnd"), ("debit", "out_vnd"),
+                                                                                     ("signed", "signed"), ("memo", "memo"), ("party", "payer"),
+                                                                                     ("ref", "bank_ref"))},
+             "active": r["active"], "on_papers": r["on_papers"]} for r in rows]
+
+
+m.config("bank_accounts", "Tài khoản ngân hàng", read="acct.config_bank_accounts", write="acct.set_bank_account", order=58, match=("code",))
+
+
 @m.query("bank_account_options", resource="acct", title="Tài khoản ngân hàng")
 async def bank_account_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options(await ctx.all(

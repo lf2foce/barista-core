@@ -45,7 +45,7 @@ async def slip_template(admin: Principal) -> str:
     assert {"value": f"{pack.ORDER}/phieu_xac_nhan_don", "label": "Phiếu xác nhận đơn (Đơn dịch vụ)"} in await q(admin, "papers.starter_options")
     e = await owner_val("SELECT row_to_json(e) FROM core.legal_entities e WHERE tenant_id = %s AND is_default", (admin.tenant_id,))
     await ok(admin, "admin.upsert_entity", code=e["code"], name="Công ty cổ phần Thế Vai", tax_code="0100000001", address="Số 1 phố Mẫu, Hà Nội", is_default=True)
-    await ok(admin, "papers.set_settings", short_name="TV", phone="0100000000", signer_name="Nguyễn Văn Mẫu")   # ô chỉ in giấy: cột của pháp nhân (ADR 0269)
+    await ok(admin, "papers.set_settings", short_name="TV", phone="0100000000", city="Hà Nội", signer_title="Giám đốc", signer_name="Nguyễn Văn Mẫu")   # ô chỉ in giấy: cột của pháp nhân (ADR 0269)
     await owner_val("""INSERT INTO acct.bank_accounts (tenant_id, code, label, bank, account_no, entity_id, on_papers)
                        VALUES (%s, 'TV-GIAY', 'Tài khoản in giấy', 'Ngân hàng Mẫu — chi nhánh Hà Nội', '000000000000', %s, true)
                        ON CONFLICT (tenant_id, code) DO UPDATE SET active = true, on_papers = true RETURNING 1""", (admin.tenant_id, e["id"]))

@@ -11,7 +11,7 @@ from uuid import UUID
 from barista import seed
 from barista.kernel import config_bundle, executor, loader, registry
 from barista.kernel.clock import today
-from barista.kernel.principal import Principal
+from barista.kernel.principal import Principal, system_principal
 from tests.conftest import approved, ok, owner_val, q
 
 _seq = itertools.count(1)
@@ -178,3 +178,51 @@ async def test_a_file_edited_after_export_is_refused_and_the_assistant_cannot_up
     # cùng công ty: tệp của chính mình ⇒ mọi mục giữ nguyên
     dry = await ok(admin, "admin.import_config", bundle_id=str(bid))
     assert dry["lines"] == [] and dry["current_version"] == bundle["config_version"]
+
+
+async def test_role_toolsets_rail_legal_entities_print_fields_and_bank_accounts_travel_with_the_bundle() -> None:
+    """ADR 0269: cấu hình theo vai là cột của core.roles, thông tin pháp nhân một nguồn, tài khoản in giấy là tài khoản ngân hàng — cả ba đi theo gói cấu
+    hình (module nào ghi thì module đó khai). Hạng trợ lý AI của vai KHÔNG đi theo (chính sách nhà vận hành)."""
+    async def company() -> Principal:
+        domain = f"cfg{next(_seq)}.demo"
+        tid = await seed.create_tenant(f"Công ty cấu hình {domain}", domain, people=PEOPLE, packs=("crm", "finance"))
+        admin = await seed.who(tid, "admin", domain)
+        await approved(admin, "admin.set_grant", role="admin", resource="acct", scope="all", actions=["read", "write", "manage"])
+        await approved(admin, "admin.set_grant", role="admin", resource="core.ai_tools", scope="all", actions=["read", "write", "manage"])
+        return await seed.who(tid, "admin", domain)
+
+    src = await company()
+    await ok(src, "core.set_role_tools", role="sale", groups=["crm"], tools=["kb.documents"])
+    await ok(src, "core.set_role_rail", role="sale", workspaces=["sales"])
+    await approved(src, "admin.upsert_entity", code="MOT", name="Công ty CP Mẫu Một", tax_code="0100000009", address="Số 9 phố Mẫu", is_default=True)
+    await approved(src, "admin.upsert_entity", code="HAI", name="Công ty TNHH Mẫu Hai", tax_code="0100000008")
+    await ok(src, "papers.set_settings", short_name="MM", phone="0100 000 009", city="Đà Nẵng", signer_title="Tổng giám đốc", signer_name="Nguyễn Văn Mẫu")
+    await ok(src, "papers.set_settings", entity_code="HAI", short_name="MH", signer_name="Trần Thị Mẫu")
+    await ok(src, "acct.set_bank_account", code="NH-MOT", label="Ngân hàng Mẫu — nhận tiền", bank="Ngân hàng Mẫu", account_no="0101000777",
+             col_date="Ngày giao dịch; Ngày", col_credit="Ghi có", on_papers=True)
+    await ok(src, "acct.set_bank_account", code="NH-HAI", label="Ngân hàng Mẫu — pháp nhân hai", bank="Ngân hàng Mẫu", account_no="0101000778",
+             entity_code="HAI")
+    await executor.run(system_principal(src.tenant_id), "core.set_role_ai_tier", {"role": "sale", "tier": "manager", "by": "van-hanh", "why": "thử"})
+    bundle = await _export(src)
+    res = bundle["resources"]
+    assert {"core.role_tools", "core.role_rail", "admin.entities", "papers.print", "acct.bank_accounts"} <= set(res), bundle["skipped"]
+    assert {"role": "sale", "groups": ["crm"], "tools": ["kb.documents"]} in res["core.role_tools"]["items"]
+    assert res["core.role_rail"]["items"] == [{"role": "sale", "workspaces": ["sales"]}]
+    assert [e["code"] for e in res["admin.entities"]["items"]] == ["MOT", "HAI"]   # CHINH chưa khai gì (tên = tên công ty nguồn) ⇒ không mang sang
+    assert {"entity_code": "MOT", "short_name": "MM", "phone": "0100 000 009", "city": "Đà Nẵng", "signer_title": "TỔNG GIÁM ĐỐC",
+            "signer_name": "Nguyễn Văn Mẫu"} in res["papers.print"]["items"]
+    bank = next(b for b in res["acct.bank_accounts"]["items"] if b["code"] == "NH-MOT")
+    assert (bank["entity_code"], bank["on_papers"], bank["col_date"], bank["account_no"]) == ("MOT", True, "Ngày giao dịch; Ngày", "0101000777")
+    assert "ai_tier" not in json.dumps(res) and "manager" not in json.dumps(res["admin.roles"])   # hạng trợ lý AI: chính sách nhà vận hành, không đi theo
+
+    dst = await company()
+    bid = await _upload(dst, bundle)
+    done = await approved(dst, "admin.import_config", bundle_id=str(bid), dry_run=False)
+    assert done["failed"] == [], done["failed"]
+    after = await _export(dst)
+    assert after["config_version"] == bundle["config_version"], _first_diff(bundle, after)
+    assert await owner_val("SELECT ai_tier FROM core.roles WHERE tenant_id = %s AND key = 'sale'", (dst.tenant_id,)) != "manager"
+    view = json.dumps(await q(dst, "papers.settings_view"), ensure_ascii=False)
+    assert "CÔNG TY CP MẪU MỘT" in view and "0101000777" in view and "Đà Nẵng" in view and "TỔNG GIÁM ĐỐC" in view
+    r = await executor.run(dst, "admin.import_config", {"bundle_id": str(bid), "dry_run": False})
+    assert r.status == "ok" and r.output["written"] == 0, (r.status, r.output)

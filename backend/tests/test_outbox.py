@@ -144,6 +144,7 @@ async def test_issued_paper_is_sent_with_its_frozen_file_once(outbox: list[outbo
     paper = str((await ok(admin, "papers.draft_letter", recipient="Đối tác mẫu", subject="đề nghị xác nhận", body="Kính đề nghị xác nhận."))["paper_id"])
     r = await executor.run(admin, "papers.send_to", {"paper_id": paper, "party_id": pid})
     assert r.status == "invalid" and "ban hành" in r.error                                    # dự thảo không gửi ra ngoài
+    await ok(admin, "papers.set_settings", short_name="CT", city="Hà Nội", signer_title="Giám đốc")   # cấp số cần địa danh + chức vụ người ký do công ty khai
     await ok(admin, "papers.issue", paper_id=paper)
     view = await q(admin, "papers.view", paper_id=paper)
     assert "papers.send_to" in [a["command"] for a in view["actions"]]

@@ -115,6 +115,16 @@ async def default_role_tools(ctx: Ctx, inp: DefaultIn) -> dict[str, Any]:
     return {"role": inp.role, "added": len(merged) - len(before or [])}
 
 
+@m.query("config_role_tools", resource=RESOURCE, title="Cấu hình: công cụ trợ lý theo vai", agent="deny")
+async def config_role_tools(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Mục của gói cấu hình công ty (ADR 0263 C): vai ĐÃ ĐẶT bộ công cụ, ở dạng đầu vào của ``core.set_role_tools``. Vai để trợ lý tự tuyển không có mục."""
+    return [{"role": r["key"], "groups": [i for i in r["tools"] if "." not in i], "tools": [i for i in r["tools"] if "." in i]}
+            for r in await ctx.all("SELECT key, tools FROM core.roles WHERE tools IS NOT NULL ORDER BY key")]
+
+
+m.config("role_tools", "Công cụ trợ lý theo vai", read="core.config_role_tools", write="core.set_role_tools", order=12, match=("role",))
+
+
 @m.query("tool_group_options", resource=RESOURCE, title="Nhóm công cụ trợ lý")
 async def tool_group_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     n: dict[str, int] = {}

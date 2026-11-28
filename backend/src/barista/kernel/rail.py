@@ -89,6 +89,16 @@ async def clear_role_rail(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
     return {"role": role, "summary": f"Vai {role}: thanh bên theo mặc định của gói" if n else f"Vai {role} vốn đang theo mặc định của gói"}
 
 
+@m.query("config_role_rail", resource=RESOURCE, title="Cấu hình: thanh bên theo vai", agent="deny")
+async def config_role_rail(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Mục của gói cấu hình công ty (ADR 0263 C): vai công ty ĐÃ ĐỔI thanh bên, ở dạng đầu vào của ``core.set_role_rail``. Vai theo mặc định của gói không có mục."""
+    return [{"role": r["key"], "workspaces": list(r["rail"])}
+            for r in await ctx.all("SELECT key, rail FROM core.roles WHERE rail IS NOT NULL ORDER BY key")]
+
+
+m.config("role_rail", "Thanh bên theo vai", read="core.config_role_rail", write="core.set_role_rail", order=14, match=("role",))
+
+
 @m.query("workspace_options", resource=RESOURCE, title="Phân hệ có thể đặt lên thanh bên")
 async def workspace_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options([{"value": k, "label": t} for k, t in _known(ctx).items()])

@@ -263,6 +263,12 @@ async def test_pack_dev_installs_migrates_enables_and_preserves_existing_db_data
     import uuid
     import venv
 
+    from barista.kernel import loader
+    if outside := sorted({e.dist for e in loader.discover() if e.dist != "barista"}):
+        # môi trường tạm mượn site-packages của môi trường đang chạy qua một file .pth: điểm vào của gói ngoài cài kiểu editable hiện ra nhưng mã của nó
+        # thì không (file .pth lồng không được đọc) ⇒ bộ nạp dừng "không thấy mã nguồn". Kịch bản này cần môi trường lõi KHÔNG cài gói ngoài.
+        pytest.skip(f"môi trường lõi đang cài gói ngoài ({', '.join(outside)}) — chạy test này ở môi trường chỉ có lõi (uv sync)")
+
     from psycopg import AsyncConnection, sql
 
     from tests import conftest as core

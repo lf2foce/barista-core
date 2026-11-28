@@ -2668,6 +2668,9 @@ def _steps_text(steps: list[dict[str, Any]]) -> str:
 
 @m.query("config_roles", resource="core.admin", title="Cấu hình: vai", agent="deny")
 async def config_roles(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Vai của công ty. Bộ công cụ trợ lý và thanh bên của vai (cột của core.roles) là hai tài nguyên riêng do lõi khai (``core.role_tools``,
+    ``core.role_rail``) vì ghi bằng lệnh khác; HẠNG trợ lý AI của vai (``ai_tier``) KHÔNG đi theo gói cấu hình — đó là chính sách của nhà vận hành
+    (``core.ai_policy``), đặt riêng cho từng công ty."""
     return [{"key": r["key"], "label": r["label"], "entry": bool(r["entry"])}
             for r in await ctx.all("SELECT key, label, entry FROM core.roles ORDER BY key")]
 
@@ -2726,7 +2729,18 @@ async def config_fields(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
             for r in rows if (s := extra_fields.SUBJECTS.get(r["subject"])) is not None and registry.MODULE_PACK.get(s.module, "base") in on]
 
 
+@m.query("config_entities", resource="core.admin", title="Cấu hình: pháp nhân", agent="deny")
+async def config_entities(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Pháp nhân (mã, tên, mã số thuế, địa chỉ). Pháp nhân tự tạo lúc lập công ty mà CHƯA khai gì (còn mang tên = tên công ty, chưa có MST / địa chỉ) không mang
+    sang — như đội gốc: tên của nó là tên công ty nguồn. Ô chỉ in trên giấy của pháp nhân do ``papers`` khai (ghi bằng lệnh của papers)."""
+    rows = await ctx.all("""SELECT e.code, e.name, e.tax_code, e.address, e.is_default, e.active,
+                                   e.tax_code = '' AND e.address = '' AND e.name = t.name AS untouched
+                            FROM core.legal_entities e JOIN core.tenants t ON t.id = e.tenant_id ORDER BY e.is_default DESC, e.code""")
+    return [{k: r[k] for k in ("code", "name", "tax_code", "address", "is_default", "active")} for r in rows if not r["untouched"]]
+
+
 m.config("roles", "Vai", read="admin.config_roles", write="admin.upsert_role", order=10, match=("key",))
+m.config("entities", "Pháp nhân", read="admin.config_entities", write="admin.upsert_entity", order=50, match=("code",))
 m.config("teams", "Cây đơn vị (đội)", read="admin.config_teams", write="admin.upsert_team", order=20, match=("code",))
 m.config("grants", "Quyền (vai × tài nguyên)", read="admin.config_grants", write="admin.set_grant", order=30, match=("role", "resource"))
 m.config("chains", "Chuỗi duyệt", read="admin.config_chains", write="admin.set_chain", order=40, match=("key",))

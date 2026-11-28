@@ -85,7 +85,6 @@ def authority_label(resource: str) -> str:
 # ── Thông tin công ty ──
 
 PRINT_COLUMNS = ("short_name", "phone", "city", "signer_title", "signer_name")   # cột in giấy của pháp nhân (core.legal_entities — ADR 0269)
-PRINT_DEFAULT = {"city": "Hà Nội", "signer_title": "GIÁM ĐỐC"}
 
 
 async def settings(ctx: Ctx, entity_id: Any = None) -> dict[str, Any]:
@@ -98,7 +97,7 @@ async def settings(ctx: Ctx, entity_id: Any = None) -> dict[str, Any]:
     own = next((r for r in rows if entity_id and str(r["id"]) == str(entity_id)), main)
 
     def pick(key: str) -> str:
-        return own.get(key) or main.get(key) or PRINT_DEFAULT.get(key, "")
+        return own.get(key) or main.get(key) or ""
 
     bank: dict[str, Any] = {}
     for e in {str(x["id"]): x for x in (own, main) if x}.values():   # tài khoản của pháp nhân đứng tên trước, chưa khai ⇒ của pháp nhân mặc định
@@ -138,8 +137,8 @@ async def settings_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 class SetSettings(Input):
     short_name: str = field("Viết tắt trong số ký hiệu", example="SM", max_length=10)
     phone: str = field("Điện thoại", "", max_length=30)
-    city: str = field("Địa danh ghi ngày tháng", "Hà Nội", max_length=60)
-    signer_title: str = field("Chức vụ người ký", "GIÁM ĐỐC", max_length=60)
+    city: str = field("Địa danh ghi ngày tháng", "", example="Hà Nội", max_length=60)
+    signer_title: str = field("Chức vụ người ký", "", example="GIÁM ĐỐC", max_length=60)
     signer_name: str = field("Họ tên người ký", "", max_length=120)
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Pháp nhân mặc định", group="Thêm chi tiết",
                              help="Công ty nhiều pháp nhân: khai riêng cho pháp nhân đứng tên giấy. Ô để trống ⇒ giấy lấy của pháp nhân mặc định")
@@ -157,6 +156,16 @@ async def set_settings(ctx: Ctx, inp: SetSettings) -> dict[str, Any]:
     await ctx.exec("""UPDATE core.legal_entities SET short_name = %(short_name)s, phone = %(phone)s, city = %(city)s, signer_title = %(signer_title)s,
                              signer_name = %(signer_name)s WHERE id = %(id)s""", {**v, "id": eid})
     return {"ok": True}
+
+
+@m.query("config_print", resource="core.admin", title="Cấu hình: thông tin in trên giấy tờ", agent="deny")
+async def config_print(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Mục của gói cấu hình công ty (ADR 0263 C): ô chỉ in trên giấy của từng pháp nhân ĐÃ khai, ở dạng đầu vào của ``papers.set_settings``."""
+    rows = await ctx.all("SELECT code, short_name, phone, city, signer_title, signer_name FROM core.legal_entities WHERE active ORDER BY code")
+    return [{"entity_code": r["code"], **{k: r[k] for k in PRINT_COLUMNS}} for r in rows if any(r[k] for k in PRINT_COLUMNS)]
+
+
+m.config("print", "Thông tin in trên giấy tờ", read="papers.config_print", write="papers.set_settings", order=55, match=("entity_code",))
 
 
 # ── Soạn nháp ──
@@ -270,6 +279,9 @@ async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     n = int(await ctx.val("SELECT coalesce(max(number), 0) + 1 FROM papers.documents WHERE kind = %s AND year = %s",
                           (d["kind"], d["year"])))
     s = await settings(ctx)
+    if lacking := [label for key, label in (("city", "địa danh ghi ngày tháng"), ("signer_title", "chức vụ người ký")) if not s[key]]:
+        # không điền thay công ty (trước: mặc định "Hà Nội" / "GIÁM ĐỐC" viết cứng) — trống ⇒ chặn cấp số, chỉ chỗ khai như các ô công ty khác
+        raise Invalid(f"Công ty chưa khai {', '.join(lacking)} — Quản trị khai một lần ở Quản trị › Thông tin công ty trên giấy tờ")
     short = s["short_name"] or "CT"
     symbol = f"{n:02d}/{d['abbr']}-{short}" if d["abbr"] else f"{n:02d}/{short}-VP"
     await ctx.exec("UPDATE papers.documents SET status = 'issued', number = %s, symbol = %s, issued_by = %s, issued_on = core.today()"
@@ -522,7 +534,7 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     right_cell.paragraphs[0].text = ""
     para(right_cell, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", bold=True, size=12, align=center)
     para(right_cell, "Độc lập - Tự do - Hạnh phúc", bold=True, size=13, align=center, underline=True)
-    para(right_cell, f"{s['city'] or 'Hà Nội'}, ngày {issued.day:02d} tháng {issued.month:02d} năm {issued.year}", italic=True,
+    para(right_cell, f"{s['city'] or '……'}, ngày {issued.day:02d} tháng {issued.month:02d} năm {issued.year}", italic=True,
          size=13, align=center)
 
     # Tên loại + trích yếu (văn bản có tên loại); "Kính gửi"
@@ -587,7 +599,7 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
             q = para(sig[0], f"- {rcv}", size=11)
             q.paragraph_format.space_after = Pt(0)
         sig[1].paragraphs[0].text = ""
-        para(sig[1], s["signer_title"] or "GIÁM ĐỐC", bold=True, size=13, align=center, upper=True)
+        para(sig[1], s["signer_title"] or "……", bold=True, size=13, align=center, upper=True)
         para(sig[1], "(Ký, ghi rõ họ tên, đóng dấu)", italic=True, size=12, align=center)
         para(sig[1], "\n\n" + (s["signer_name"] or ""), bold=True, size=13, align=center)
 
