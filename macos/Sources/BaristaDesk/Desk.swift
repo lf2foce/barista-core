@@ -184,8 +184,10 @@ final class Desk {
         do {
             try await reloadManifest()
             loadError = nil
-        } catch let e as APIError where e.status == 403 && api.token == nil {
-            switchPersona()   // dev: vai đã lưu không còn là thành viên công ty (vừa nạp lại DB) ⇒ về màn chọn vai, không kẹt ở màn lỗi
+        } catch let e as APIError where e.status == 401 || (e.status == 403 && api.token == nil) {
+            // về màn đăng nhập thay vì kẹt ở màn lỗi: 401 = phiên hết / bị thu hồi, hoặc vai dev đã lưu mà máy chủ đã tắt đăng nhập dev (chuyển
+            // production); 403 khi dev = vai đã lưu không còn là thành viên công ty (vừa nạp lại DB / công ty đã xoá)
+            switchPersona()
             return
         } catch {
             loadError = error.localizedDescription
