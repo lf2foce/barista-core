@@ -23,8 +23,8 @@ SETTINGS_SQL = "SELECT key, enabled FROM core.settings WHERE tenant_id = %(t)s" 
 TIER_SQL = """SELECT t.key, t.label, t.model, t.choices, t.person_monthly_tokens AS cap, t.voice,
                      coalesce((SELECT s.tokens FROM core.ai_person_spend s WHERE s.tenant_id = t.tenant_id AND s.user_id = %(u)s AND s.month = %(m)s), 0) AS used,
                      (SELECT c.model FROM core.ai_choices c WHERE c.tenant_id = t.tenant_id AND c.user_id = %(u)s) AS chosen
-              FROM core.ai_tiers t LEFT JOIN core.ai_role_tiers r ON r.tenant_id = t.tenant_id AND r.role = %(role)s
-              WHERE t.tenant_id = %(t)s AND (t.key = r.tier OR (r.tier IS NULL AND t.is_default))"""
+              FROM core.ai_tiers t LEFT JOIN core.roles r ON r.tenant_id = t.tenant_id AND r.key = %(role)s
+              WHERE t.tenant_id = %(t)s AND (t.key = r.ai_tier OR (r.ai_tier IS NULL AND t.is_default))"""
 
 
 async def load(conn: Conn, tenant_id: UUID, *, email: str | None = None, user_id: UUID | None = None) -> Principal | None:

@@ -704,7 +704,7 @@ class Pack:
     # CÂU HỎI CẤU HÌNH khi đưa công ty vào dùng (api 1.57): câu hỏi nghiệp vụ → lựa chọn → mặc định + lý do → ai quyết → lệnh ghi (``Question``)
     questions: tuple[Question, ...] = ()
     # THANH BÊN theo vai (ADR 0255, api 1.82): vai (của gói này HOẶC gói khác, như ``pins``) → các PHÂN HỆ hiện sẵn trên thanh bên trái của người giữ vai đó,
-    # theo thứ tự. Là mặc định đọc thẳng từ mã (không cài vào dữ liệu ⇒ nâng gói không ghi đè chỗ công ty đã đổi — ``core.role_rail``); phân hệ người đó
+    # theo thứ tự. Là mặc định đọc thẳng từ mã (không cài vào dữ liệu ⇒ nâng gói không ghi đè chỗ công ty đã đổi — ``core.roles.rail``); phân hệ người đó
     # không thấy (không quyền / gói tắt) tự bị bỏ qua. Vai không có khai báo ⇒ thanh bên vẽ hết phân hệ như trước. Tối đa ``RAIL_MAX`` phân hệ mỗi vai
     rail: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # VIỆC ĐƯA VÀO DÙNG của gói (ADR 0263 mục D, api 1.86): góp vào danh sách việc 7 chặng (``onboard.checklist``) khi công ty bật gói — vd "ghi số dư đầu

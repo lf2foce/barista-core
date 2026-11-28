@@ -17,11 +17,9 @@ def _text(docx_b64: str) -> str:
 
 
 async def _settings(admin: Principal, **changes: str) -> dict[str, Any]:
-    keep = await owner_val("SELECT row_to_json(s) FROM papers.settings s WHERE tenant_id = %s", (admin.tenant_id,)) or {}
-    base = {k: keep.get(k) or "" for k in ("company_name", "short_name", "address", "tax_code", "phone", "bank_account", "bank_name", "city",
-                                           "signer_title", "signer_name")}
-    base |= {"company_name": base["company_name"] or "CÔNG TY MẪU", "short_name": base["short_name"] or "CTM", "city": base["city"] or "Hà Nội",
-             "signer_title": base["signer_title"] or "GIÁM ĐỐC"}
+    keep = await owner_val("SELECT row_to_json(e) FROM core.legal_entities e WHERE tenant_id = %s AND is_default", (admin.tenant_id,)) or {}
+    base = {k: keep.get(k) or "" for k in ("short_name", "phone", "city", "signer_title", "signer_name")}   # ô chỉ in giấy: cột của pháp nhân (ADR 0269)
+    base |= {"short_name": base["short_name"] or "CTM", "city": base["city"] or "Hà Nội", "signer_title": base["signer_title"] or "GIÁM ĐỐC"}
     await ok(admin, "papers.set_settings", **(base | changes))
     return base
 

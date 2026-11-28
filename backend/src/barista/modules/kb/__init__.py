@@ -48,7 +48,6 @@ from barista.api import (
     Workspace,
     company_settings,
     field,
-    files,
     name_key,
     reflow,
     today,
@@ -57,7 +56,14 @@ from barista.api import (
     zone,
 )
 from barista.config import settings
-from barista.kernel import convert, extract, fields, packs, registry
+from barista.kernel import (  # files: cả open / same_content (tên, loại, dấu ở sổ tệp — ADR 0269)
+    convert,
+    extract,
+    fields,
+    files,
+    packs,
+    registry,
+)
 from barista.modules.kb import readers
 
 m = Module("kb", "Tài liệu", pack="base", resources={
@@ -336,13 +342,11 @@ async def attach_original(ctx: Ctx, inp: Original) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM kb.documents WHERE id = %s", (inp.document_id,)):
         raise NotFound("Không thấy tài liệu")
     stored = await files.put(ctx, data, inp.filename, inp.content_type, max_bytes=30 * 1024 * 1024)   # kho trước, dòng sau (0122 §3)
-    # thay bản: dòng cũ mất hẳn ⇒ release tệp cũ (KHÔNG xoá đối tượng — vòng dọn theo thời hạn lưu của công ty)
-    old = await ctx.val("DELETE FROM kb.files WHERE document_id = %s RETURNING file_id", (inp.document_id,))
+    # thay bản: tài liệu thôi trỏ tệp cũ ⇒ release tệp cũ (KHÔNG xoá đối tượng — vòng dọn theo thời hạn lưu của công ty)
+    old = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
+    await ctx.exec("UPDATE kb.documents SET file_id = %s WHERE id = %s", (stored.id, inp.document_id))
     if old is not None:
         await files.release(ctx, old)
-    await ctx.exec("""INSERT INTO kb.files (document_id, filename, content_type, size_bytes, file_id, sha256, created_by)
-                      VALUES (%s, %s, %s, %s, %s, %s, core.me())""",
-                   (inp.document_id, inp.filename, inp.content_type, stored.size, stored.id, stored.sha256))
     return {"document_id": inp.document_id, "bytes": len(data)}
 
 
@@ -378,10 +382,14 @@ async def receive(ctx: Ctx, inp: Receive) -> dict[str, Any]:
                            (inp.title, inp.shelf, inp.source, body))
     await _write_chunks(ctx, doc_id, inp.title, body)
     stored = await files.put(ctx, data, inp.filename, inp.content_type, max_bytes=RECEIVE_MAX)
-    await ctx.exec("""INSERT INTO kb.files (document_id, filename, content_type, size_bytes, file_id, sha256) VALUES (%s, %s, %s, %s, %s, %s)""",
-                   (doc_id, inp.filename, inp.content_type, stored.size, stored.id, stored.sha256))
+    await ctx.exec("UPDATE kb.documents SET file_id = %s WHERE id = %s", (stored.id, doc_id))
     ctx.emit("kb.document_added", document_id=doc_id, title=inp.title, shelf=inp.shelf)
     return {"document_id": doc_id, "bytes": len(data)}
+
+
+async def _original_name(ctx: Ctx, file_id: UUID | None) -> str | None:
+    """Tên file gốc của tài liệu (ở sổ tệp — ADR 0269); None = tài liệu không có file gốc."""
+    return (await files.open(ctx, file_id)).filename if file_id is not None else None
 
 
 class OriginalRef(Input):
@@ -390,11 +398,11 @@ class OriginalRef(Input):
 
 @m.query("original", resource="kb.common", title="File gốc của tài liệu", agent="deny")
 async def original(ctx: Ctx, inp: OriginalRef) -> dict[str, Any]:
-    f = await ctx.one("SELECT filename, content_type, file_id FROM kb.files WHERE document_id = %s", (inp.document_id,))
-    if f is None:
+    fid = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))   # RLS: không đọc được kệ ⇒ không thấy
+    if fid is None:
         raise NotFound("Tài liệu này không có file gốc")
-    data = await files.read(ctx, f["file_id"])
-    return {"filename": f["filename"], "content_type": f["content_type"], "data_b64": base64.b64encode(data).decode()}
+    f = await files.open(ctx, fid)   # tên / loại ở sổ tệp (một nguồn — ADR 0269)
+    return {"filename": f.filename, "content_type": f.content_type, "data_b64": base64.b64encode(await f.read()).decode()}
 
 
 class DocRef(Input):
@@ -409,8 +417,8 @@ async def delete_document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM kb.documents WHERE id = %s", (inp.document_id,)):   # RLS: không đọc được kệ ⇒ không thấy
         raise NotFound("Không thấy tài liệu")
     title = await ctx.val("SELECT title FROM kb.documents WHERE id = %s", (inp.document_id,))
-    original = await ctx.val("SELECT file_id FROM kb.files WHERE document_id = %s", (inp.document_id,))
-    await ctx.exec("DELETE FROM kb.documents WHERE id = %s", (inp.document_id,))   # kb.files xoá theo dây chuyền
+    original = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
+    await ctx.exec("DELETE FROM kb.documents WHERE id = %s", (inp.document_id,))
     if original is not None:
         await files.release(ctx, original)   # mục mất hẳn ⇒ tệp chờ vòng dọn theo thời hạn lưu (0122 §5)
     return {"document_id": inp.document_id, "subject": {"label": f"Tài liệu “{title}”", "open": None}}
@@ -623,7 +631,7 @@ async def documents(ctx: Ctx, inp: DocFilter) -> dict[str, Any]:
     rows = await ctx.all(
         f"""SELECT d.id, d.title, d.kind, d.shelf, s.name AS shelf_name, d.context_code, d.effective_from, d.effective_to, d.source,
                   d.updated_at, u.name AS author, (SELECT count(*) FROM kb.chunks c WHERE c.document_id = d.id) AS parts,
-                  {STATE_SQL} AS state, EXISTS (SELECT 1 FROM kb.files f WHERE f.document_id = d.id) AS has_file
+                  {STATE_SQL} AS state, d.file_id IS NOT NULL AS has_file
            FROM kb.documents d LEFT JOIN core.users u ON u.id = d.created_by
            LEFT JOIN kb.shelves s ON s.tenant_id = d.tenant_id AND s.key = d.shelf
            WHERE (%(s)s = '' OR d.shelf = %(s)s) AND (%(k)s = '' OR d.kind = %(k)s)
@@ -643,12 +651,13 @@ async def documents(ctx: Ctx, inp: DocFilter) -> dict[str, Any]:
 
 @m.query("document", resource="kb.common", title="Tài liệu")
 async def document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
-    d = await ctx.one(f"""SELECT d.*, {STATE_SQL} AS state, f.filename AS file_name,
+    d = await ctx.one(f"""SELECT d.*, {STATE_SQL} AS state,
                                 (SELECT o.title FROM kb.documents o WHERE o.id = d.supersedes_id) AS replaces,
                                 (SELECT n.title FROM kb.documents n WHERE n.supersedes_id = d.id LIMIT 1) AS replaced_by
-                         FROM kb.documents d LEFT JOIN kb.files f ON f.document_id = d.id WHERE d.id = %s""", (inp.document_id,))
+                         FROM kb.documents d WHERE d.id = %s""", (inp.document_id,))
     if d is None:
         raise NotFound("Không thấy tài liệu (hoặc bạn không được đọc kệ này)")
+    d["file_name"] = await _original_name(ctx, d["file_id"])
     parts = await ctx.all("SELECT heading, text FROM kb.chunks WHERE document_id = %s ORDER BY seq", (inp.document_id,))
     sections: list[dict[str, Any]] = []
     merged: list[tuple[str, str]] = []
@@ -1176,12 +1185,15 @@ def _status(cells: list[dict[str, Any]]) -> str:
 
 
 async def _from_scan(ctx: Ctx, document_id: UUID) -> bool:
-    f = await ctx.one("SELECT filename, file_id FROM kb.files WHERE document_id = %s", (document_id,))
-    if f is None or not f["filename"].lower().endswith(".pdf"):
+    fid = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (document_id,))
+    if fid is None:
         return False
-    data = await files.read(ctx, f["file_id"])
+    f = await files.open(ctx, fid)
+    if not f.filename.lower().endswith(".pdf"):
+        return False
+    data = await f.read()
     try:
-        return bool(docread.read_free(f["filename"], data).unread())   # có trang không lớp chữ (scan / chụp)
+        return bool(docread.read_free(f.filename, data).unread())   # có trang không lớp chữ (scan / chụp)
     except Exception:   # PDF hỏng: không khẳng định là bản có chữ
         return True
 
@@ -1393,7 +1405,7 @@ async def readable(ctx: Ctx, inp: DocRef) -> bool:
          why="Gói khai consumes(\"doc_read\"): hồ sơ kiểm của gói in dấu từng file gốc để đối chiếu đúng tệp đã kiểm. Đọc bằng quyền hệ thống, người gọi đã mở được bộ chứng từ. CHỈ trả chuỗi dấu, không trả nội dung tệp.")
 async def file_digest(ctx: Ctx, inp: DocRef) -> str:
     """Băm LẠI toàn bộ thân tệp đọc từ kho (0122 §7) — không trả cột sha256 lưu lúc ghi: tệp bị sửa trong kho thì dấu đổi theo."""
-    fid = await ctx.val("SELECT file_id FROM kb.files WHERE document_id = %s", (inp.document_id,))
+    fid = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
     return await files.digest(ctx, fid) if fid is not None else ""
 
 
@@ -1425,7 +1437,7 @@ async def extracted(ctx: Ctx, inp: DocTypeIn) -> dict[str, Any] | None:
         out[key] = {"value": values if f is not None and f.kind == "list" else (values[0] if values else None), "status": st,
                     "usable": st in USABLE or (st == "missing" and bool(cells) and all(c["status"] == "confirmed" for c in cells)),
                     "page": cells[0].get("page") if cells else None, "quote": cells[0].get("quote", "") if cells else ""}
-    original = await ctx.val("SELECT filename FROM kb.files WHERE document_id = %s", (ex["document_id"],))
+    original = await _original_name(ctx, await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (ex["document_id"],)))
     return {"extraction_id": ex["id"], "mark": f"{ex['id']}@{last_edit}", "from_scan": ex["from_scan"], "title": ex["title"],
             "document_id": ex["document_id"], "original": original or "", "fields": out}
 
@@ -1465,7 +1477,7 @@ _log = logging.getLogger("barista.kb")
 
 @m.route("GET", "/v1/kb/documents/{document_id}/file")
 async def http_file(document_id: UUID, request: web.Request) -> web.Response:
-    """File gốc của tài liệu — quyền đọc theo kệ (RLS bảng con kb.files); mở trình xem ngay trong app (inline)."""
+    """File gốc của tài liệu — quyền đọc theo kệ (RLS của kb.documents); mở trình xem ngay trong app (inline)."""
     p = await web.caller(request)
     r = await web.query(p, "kb.original", {"document_id": str(document_id)})
     if not r.ok:

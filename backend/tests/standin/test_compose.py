@@ -43,10 +43,12 @@ async def slip_template(admin: Principal) -> str:
     """Mẫu phiếu đặt hàng của công ty thế vai (đã phát hành) — tạo một lần mỗi DB test; mỗi lần gọi đặt lại thông tin công ty / pháp nhân in trên giấy
     (test khác cùng DB có thể đã đổi)."""
     assert {"value": f"{pack.ORDER}/phieu_xac_nhan_don", "label": "Phiếu xác nhận đơn (Đơn dịch vụ)"} in await q(admin, "papers.starter_options")
-    await ok(admin, "papers.set_settings", company_name="Công ty cổ phần Thế Vai", short_name="TV", address="Số 1 phố Mẫu, Hà Nội", tax_code="0100000001",
-             phone="0100000000", bank_account="0000 0000 0000", bank_name="Ngân hàng Mẫu — chi nhánh Hà Nội", signer_name="Nguyễn Văn Mẫu")
     e = await owner_val("SELECT row_to_json(e) FROM core.legal_entities e WHERE tenant_id = %s AND is_default", (admin.tenant_id,))
-    await ok(admin, "admin.upsert_entity", code=e["code"], name=e["name"], tax_code="0100000001", address="Số 1 phố Mẫu, Hà Nội", is_default=True)
+    await ok(admin, "admin.upsert_entity", code=e["code"], name="Công ty cổ phần Thế Vai", tax_code="0100000001", address="Số 1 phố Mẫu, Hà Nội", is_default=True)
+    await ok(admin, "papers.set_settings", short_name="TV", phone="0100000000", signer_name="Nguyễn Văn Mẫu")   # ô chỉ in giấy: cột của pháp nhân (ADR 0269)
+    await owner_val("""INSERT INTO acct.bank_accounts (tenant_id, code, label, bank, account_no, entity_id, on_papers)
+                       VALUES (%s, 'TV-GIAY', 'Tài khoản in giấy', 'Ngân hàng Mẫu — chi nhánh Hà Nội', '000000000000', %s, true)
+                       ON CONFLICT (tenant_id, code) DO UPDATE SET active = true, on_papers = true RETURNING 1""", (admin.tenant_id, e["id"]))
     have = next((o["value"] for o in await q(admin, "papers.template_options") if o["label"].startswith(SLIP_NAME)), None)
     if have is None:
         t = await ok(admin, "papers.create_template", name=SLIP_NAME, key="phieu_dat_hang", subject_kind=pack.ORDER, abbr="PDH", body=SLIP,
@@ -287,13 +289,14 @@ async def test_company_facts_are_never_typed_on_a_paper(who: Who) -> None:
     t = await ok(admin, "papers.create_template", name="Giấy thử tài khoản", key="thu_tai_khoan", subject_kind=pack.ORDER, abbr="TK",
                  body="# Giấy thử\nChuyển khoản vào {{company_bank_account}} tại {{company_bank_name}}. Khách {{customer_name}}.")
     await ok(admin, "papers.publish_template", template_id=str(t["template_id"]))
-    old = await owner_val("SELECT bank_account FROM papers.settings WHERE tenant_id = %s", (admin.tenant_id,))
+    # tài khoản nhận tiền in trên giấy = tài khoản ngân hàng của pháp nhân (acct.bank_accounts — ADR 0269): ngừng hết ⇒ công ty "chưa khai"
+    old = await owner_val("SELECT array_agg(id) FROM acct.bank_accounts WHERE tenant_id = %s AND active", (admin.tenant_id,))
     assert old
-    await owner_val("UPDATE papers.settings SET bank_account = '' WHERE tenant_id = %s RETURNING 1", (admin.tenant_id,))
+    await owner_val("UPDATE acct.bank_accounts SET active = false WHERE id = ANY(%s) RETURNING 1", (old,))
     try:
         d = await ok(sale, "papers.start_draft", template_id=str(t["template_id"]), ref=await new_order(admin, sale))
         pid = str(d["paper_id"])
-        assert d["missing"] == [] and d["company_missing"] == ["Số tài khoản công ty"]   # không nằm trong danh sách thiếu của tờ giấy
+        assert d["missing"] == [] and d["company_missing"] == ["Số tài khoản công ty", "Ngân hàng nhận tiền"]   # không nằm trong danh sách thiếu của tờ giấy
         note = field_of(await q(sale, "papers.view", paper_id=pid), "Thông tin công ty")
         assert note["value"].startswith("Công ty chưa khai số tài khoản công ty") and "open" not in note and "action" not in note   # sale: chỉ một dòng
         assert field_of(await q(admin, "papers.view", paper_id=pid), "Thông tin công ty")["open"]["query"] == "papers.settings_view"   # quản trị: tới màn khai
@@ -309,7 +312,7 @@ async def test_company_facts_are_never_typed_on_a_paper(who: Who) -> None:
         assert r.status == "invalid" and "Số tài khoản công ty" in (r.error or "")
         assert "9999" not in docx_text((await q(sale, "papers.export", paper_id=pid))["docx_b64"])
     finally:
-        await owner_val("UPDATE papers.settings SET bank_account = %s WHERE tenant_id = %s RETURNING 1", (old, admin.tenant_id))
+        await owner_val("UPDATE acct.bank_accounts SET active = true WHERE id = ANY(%s) RETURNING 1", (old,))
     assert "/TK-" in (await issued(admin, pid))["symbol"]   # công ty khai xong ⇒ giấy tự theo, phát hành được
 
 

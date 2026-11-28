@@ -36,7 +36,7 @@ from barista import docread
 from barista.api import Ctx, Day, Input, Invalid, NoInput, NotFound, Principal, today, web
 from barista.api import field as ffield
 from barista.config import settings
-from barista.kernel import executor, fields
+from barista.kernel import executor, fields, files
 from barista.modules.kb import (
     KINDS,
     ValidityGuess,
@@ -84,8 +84,8 @@ async def intake_check(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
     """File này đã có trong kho chưa (cùng SHA-256 với tài liệu người này đọc được), và bản đang định thay (nếu có) có tên / kệ / loại / phạm vi gì."""
     dup = None
     if inp.sha256:
-        dup = await ctx.one("""SELECT d.id, d.title, d.created_at FROM kb.files f JOIN kb.documents d ON d.id = f.document_id
-                               WHERE f.sha256 = %s ORDER BY d.created_at LIMIT 1""", (inp.sha256,))
+        same = await files.same_content(ctx, inp.sha256)   # dấu ở sổ tệp (một nguồn — ADR 0269); tài liệu lọc theo kệ người này đọc được
+        dup = await ctx.one("SELECT id, title, created_at FROM kb.documents WHERE file_id = ANY(%s) ORDER BY created_at LIMIT 1", (same,)) if same else None
     old = None
     if inp.replaces_document_id:
         old = await ctx.one("SELECT id, title, shelf, kind, context_code FROM kb.documents WHERE id = %s", (inp.replaces_document_id,))

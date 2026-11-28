@@ -32,5 +32,5 @@ async def test_marketing_head_controls_ads_company_wide_with_its_own_assistant_t
     khiển quảng cáo."""
     head, mkt = await who("tpmkt"), await who("mkt")
     assert head.scope("mkt.ad_control") == "all" and mkt.scope("mkt.ad_control") == "unit" and mkt.scope("mkt") == "unit"   # 18/11: marketer thấy chiến dịch cả phòng (unit)
-    tools = await owner_val("SELECT tools FROM core.role_tools WHERE tenant_id = %s AND role = 'marketing_head'", (head.tenant_id,))
+    tools = await owner_val("SELECT tools FROM core.roles WHERE tenant_id = %s AND key = 'marketing_head'", (head.tenant_id,))
     assert {"mkt.ad_findings", "mkt.ad_changes", "mkt.ad_conversions", "mkt.set_ad_status", "mkt.set_ad_budget", "mkt.overview"} <= set(tools)

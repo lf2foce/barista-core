@@ -72,6 +72,10 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | {"crm/084_campaign_plan_routing.sql"}
 # 112 / 068 (0256): một nguồn cho cơ cấu đội — ràng buộc "một đội một trưởng" trên core.team_members (bản cũ đặt trưởng thứ hai sẽ lỗi); hr bỏ bảng trưởng
 # đội + cột đội của phân công mà bản cũ còn đọc ⇒ DỪNG dịch vụ
 NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/112_team_terms.sql", "hr/068_structure_to_core.sql"}
+# ADR 0269 đợt 1 (schema gọn): bảng một-dòng-mỗi-vai thành cột core.roles (120), kb.files thành kb.documents.file_id (122), papers.settings vào pháp nhân +
+# tài khoản ngân hàng (finance/115 bỏ bảng) — bản cũ chạy song song còn đọc / ghi các bảng bị bỏ ⇒ DỪNG dịch vụ
+NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/115_paper_bank_account.sql",
+                                     "base/123_remote_app_events_column.sql"}   # 123 (P7 phần an toàn): sự kiện app từ xa nhận thành cột mảng của core.remote_apps
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
 NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
@@ -81,6 +85,7 @@ NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql
                                                          "base/118_outbox.sql",   # ADR 0265: schema mới outbound (hộp thư đi) + thêm dòng quyền — chỉ THÊM ⇒ không bảo trì
                                                          "base/119_automation_schedule.sql",   # ADR 0265: luật theo lịch — thêm cột / nới CHECK (dòng cũ thoả ràng buộc mới) ⇒ không bảo trì
                                                            "schedule/115_kind_usage.sql",   # đếm "Đã dùng" của loại lịch (hàm mới) ⇒ không bảo trì
+                                                           "base/121_legal_entity_print_fields.sql",   # ADR 0269 P14: cột in giấy của pháp nhân (thêm cột có mặc định + chép) ⇒ không bảo trì
                                                            "hr/116_drop_structure_notes.sql",   # ADR 0269 đợt 0: bỏ bảng ghi chú chép cơ cấu (không ai đọc / ghi sau hr/068) ⇒ không bảo trì
                                                            "hr/115_employment_guards.sql",   # mã nhân viên / chồng ngày do ràng buộc loại trừ giữ (chỉ siết) ⇒ không bảo trì
                                                            "base/113_team_term_editors.sql",   # 0256: người sửa theo từng căn cứ (thêm cột + thân hàm trigger) ⇒ không bảo trì riêng
@@ -1220,7 +1225,9 @@ async def test_0104_reclassifies_wallets_per_entity_without_replaying_cash_or_ex
                                "base/045_ledger_posted_on_period_locks.sql", "base/057_session_claims.sql",
                                "crm/083_customer_phone_e164.sql", "directory/082_phone_e164.sql", "crm/084_campaign_plan_routing.sql",
                                "schedule/070_calendar.sql", "crm/069_appointments_on_calendar.sql",   # 0158
-                                   "base/112_team_terms.sql", "hr/068_structure_to_core.sql"}   # 0256
+                                   "base/112_team_terms.sql", "hr/068_structure_to_core.sql",   # 0256
+                                   "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/115_paper_bank_account.sql",
+                                   "base/123_remote_app_events_column.sql"}   # ADR 0269
         await migrate(URL)
         assert await migrate(URL) == []
         async with await AsyncConnection[dict[str, Any]].connect(URL, row_factory=dict_row) as c:
@@ -1334,7 +1341,7 @@ async def test_0122_bytea_bodies_move_into_the_store_and_stay_readable_core() ->
             async def one(sql: Any, *p: Any) -> Any:
                 row = await (await c.execute(sql, p)).fetchone()
                 return row if row else None
-            for table, body, module in (("kb.files", pdf, "kb"), ("talk.attachments", png, "talk")):
+            for table, body, module in (("kb.documents", pdf, "kb"), ("talk.attachments", png, "talk")):   # kb: file gốc là cột của tài liệu (ADR 0269)
                 key, sha, size, mod, owner, ten = await one(
                     f"""SELECT f.object_key, f.sha256, f.size_bytes, f.module, f.created_by, f.tenant_id FROM {table} t
                         JOIN core.files f ON f.id = t.file_id""")   # type: ignore[misc]
@@ -1433,7 +1440,7 @@ async def test_0122_move_refuses_without_a_configured_store_and_checks_every_obj
             name, sha = (await (await c.execute("SELECT filename, sha256 FROM core.files")).fetchone()) or ("", "")
             assert len(name) == files.NAME_MAX and name.endswith(".pdf") and name.startswith("Hợp đồng rất dài")   # (3)
             assert sha == hashlib.sha256(pdf).hexdigest()
-            assert (await (await c.execute("SELECT filename FROM kb.files")).fetchone()) == (long_name,)   # bảng module giữ tên gốc
+            assert (await (await c.execute("SELECT count(*) FROM kb.documents d JOIN core.files f ON f.id = d.file_id")).fetchone()) == (1,)   # tài liệu trỏ sổ tệp (ADR 0269)
     finally:
         settings.files_dir = old_dir
         files.use_store(old_store)

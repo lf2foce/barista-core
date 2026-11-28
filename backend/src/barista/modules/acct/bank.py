@@ -208,6 +208,8 @@ class SetBankAccount(Input):
     col_party: str = field(MAPPED["payer"], "", max_length=300, group=_COLS)
     col_ref: str = field(MAPPED["bank_ref"], "", max_length=300, group=_COLS)
     active: bool = field("Đang dùng", True, group="Thêm chi tiết")
+    on_papers: bool | None = field("In trên giấy tờ", None, group="Thêm chi tiết",
+                                   help="Tài khoản nhận tiền in trên giấy tờ của pháp nhân (mỗi pháp nhân một). Pháp nhân chỉ có một tài khoản thì không cần chọn")
 
 
 @m.command("set_bank_account", resource="acct", action="manage", title="Thêm / sửa tài khoản ngân hàng", agent="propose", category="setup")
@@ -228,18 +230,41 @@ async def set_bank_account(ctx: Ctx, inp: SetBankAccount) -> dict[str, Any]:
         raise Invalid("Chọn MỘT cách ghi tiền: cột số tiền có dấu, hoặc hai cột tiền vào / tiền ra")
     if no and await ctx.val("SELECT 1 FROM acct.bank_accounts WHERE account_no = %s AND code <> %s", (no, code)):
         raise Invalid(f"Số tài khoản {no} đã khai ở tài khoản khác")
+    # đổi pháp nhân của tài khoản ⇒ thôi là tài khoản in giấy (mỗi pháp nhân một — chỉ mục duy nhất)
     aid = await ctx.val(
         """INSERT INTO acct.bank_accounts (code, label, bank, account_no, entity_id, columns, active, created_by)
            VALUES (%s, %s, %s, %s, %s, %s, %s, core.me())
            ON CONFLICT (tenant_id, code) DO UPDATE SET label = EXCLUDED.label, bank = EXCLUDED.bank, account_no = EXCLUDED.account_no,
-                  entity_id = EXCLUDED.entity_id, columns = EXCLUDED.columns, active = EXCLUDED.active RETURNING id""",
+                  columns = EXCLUDED.columns, active = EXCLUDED.active,
+                  on_papers = acct.bank_accounts.on_papers AND acct.bank_accounts.entity_id = EXCLUDED.entity_id,
+                  entity_id = EXCLUDED.entity_id RETURNING id""",
         (code, inp.label.strip(), inp.bank.strip(), no, eid, Jsonb(columns), inp.active))
+    if inp.on_papers is not None:   # một tài khoản in giấy / pháp nhân (chỉ mục duy nhất giữ) — chọn tài khoản này thì bỏ chọn tài khoản kia
+        if inp.on_papers:
+            await ctx.exec("UPDATE acct.bank_accounts SET on_papers = false WHERE entity_id = %s AND on_papers AND id <> %s", (eid, aid))
+        await ctx.exec("UPDATE acct.bank_accounts SET on_papers = %s WHERE id = %s", (inp.on_papers, aid))
     return {"bank_account_id": aid, "code": code, "summary": f"Tài khoản {code}: {len(columns)} cột theo mẫu ngân hàng"}
+
+
+class PaperAccountIn(Input):
+    entity_id: UUID
+
+
+@m.query("paper_bank_account", resource=None, title="Tài khoản nhận tiền in trên giấy tờ", internal=True, agent="deny", callers=("papers",),
+         why="papers (Giấy tờ) in tài khoản nhận tiền của công ty lên giấy — người soạn giấy không cần quyền Kế toán để giấy có số tài khoản. entity_id là "
+             "pháp nhân đứng tên giấy do papers tự tra (core.legal_entities), không nhận từ form. Chọn: tài khoản đang dùng của pháp nhân có đánh dấu "
+             "“In trên giấy tờ”; không đánh dấu mà pháp nhân chỉ có MỘT tài khoản đang dùng có số ⇒ tài khoản đó; còn lại ⇒ trống. Trả CHỈ {bank, account_no}.")
+async def paper_bank_account(ctx: Ctx, inp: PaperAccountIn) -> dict[str, str]:
+    rows = await ctx.all("""SELECT bank, account_no, on_papers FROM acct.bank_accounts WHERE entity_id = %s AND active AND account_no <> ''
+                            ORDER BY on_papers DESC, code LIMIT 2""", (inp.entity_id,))
+    if rows and (rows[0]["on_papers"] or len(rows) == 1):
+        return {"bank": rows[0]["bank"], "account_no": rows[0]["account_no"]}
+    return {"bank": "", "account_no": ""}
 
 
 @m.query("bank_accounts", resource="acct", title="Tài khoản ngân hàng", min_scope="all")
 async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    rows = await ctx.all("""SELECT b.id, b.code, b.label, b.bank, b.account_no, e.code AS entity, b.columns, b.active,
+    rows = await ctx.all("""SELECT b.id, b.code, b.label, b.bank, b.account_no, e.code AS entity, b.columns, b.active, b.on_papers,
                                    (SELECT max(l.received_on) FROM acct.statement_lines l WHERE l.bank_account_id = b.id) AS last_in,
                                    (SELECT max(o.paid_on) FROM acct.bank_out_lines o WHERE o.bank_account_id = b.id) AS last_out
                             FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id ORDER BY b.active DESC, b.code""")
@@ -247,10 +272,12 @@ async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         cols = r.pop("columns") or {}
         r["format"] = " · ".join(f"{MAPPED[k].removeprefix('Cột ')}: {', '.join(v)}" for k, v in cols.items() if k in MAPPED) or "Tên cột hay gặp"
         r["state"] = "on" if r.pop("active") else "off"
+        r["papers"] = "yes" if r.pop("on_papers") else ""
         r.update({f"col_{k}": "; ".join(cols.get(c, [])) for k, c in (("date", "received_on"), ("credit", "amount_vnd"), ("debit", "out_vnd"),
                                                                        ("signed", "signed"), ("memo", "memo"), ("party", "payer"), ("ref", "bank_ref"))})
     return ui.table(rows, [
         ui.col("code", "Mã"), ui.col("label", "Tên gọi"), ui.col("bank", "Ngân hàng"), ui.col("account_no", "Số tài khoản"), ui.col("entity", "Pháp nhân"),
+        ui.col("papers", "Giấy tờ", "badge", labels={"yes": "In trên giấy"}, tones={"yes": "blue"}),
         ui.col("format", "Mẫu cột sao kê", width=320), ui.col("last_in", "Tiền vào gần nhất", "date"), ui.col("last_out", "Tiền ra gần nhất", "date"),
         ui.col("state", "Trạng thái", "badge", labels={"on": "Đang dùng", "off": "Ngừng"}, tones={"on": "green", "off": "gray"}),
     ], title="Tài khoản ngân hàng", empty="Chưa khai tài khoản ngân hàng — thêm để nạp sao kê nhiều ngân hàng, xem tiền vào / ra theo tài khoản",

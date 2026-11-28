@@ -272,8 +272,8 @@ async def _person_spend(conn: Any, p: Principal, cost: Decimal, tokens: int) -> 
                                 RETURNING tokens, stopped_at""", (p.user_id, month, cost, tokens))
     s = await cur.fetchone()
     cur = await conn.execute("""SELECT t.label, t.person_monthly_tokens AS cap FROM core.ai_tiers t
-                                LEFT JOIN core.ai_role_tiers r ON r.tenant_id = t.tenant_id AND r.role = %s
-                                WHERE t.tenant_id = core.tenant() AND (t.key = r.tier OR (r.tier IS NULL AND t.is_default))""", (p.role,))
+                                LEFT JOIN core.roles r ON r.tenant_id = t.tenant_id AND r.key = %s
+                                WHERE t.tenant_id = core.tenant() AND (t.key = r.ai_tier OR (r.ai_tier IS NULL AND t.is_default))""", (p.role,))
     t = await cur.fetchone()
     if s is None or t is None or t["cap"] is None or s["tokens"] < t["cap"] or s["stopped_at"] is not None:
         return ""

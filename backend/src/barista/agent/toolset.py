@@ -6,7 +6,7 @@
   phần còn lại của danh mục — mang luôn từ đầu lượt, KHÔNG thêm lượt gọi model. Gửi SAU phần cố định (giữ bộ đệm prompt).
 * LƯỚI AN TOÀN: ``core.open_tools(query)`` — khi vẫn thiếu, model tìm thêm theo từ khoá (tối đa ``OPEN_MAX`` lần / lượt); mô tả cố định.
 * ``settings.agent_tools = "all"`` ⇒ không dùng file này: mang mọi thao tác (giữ để so bằng ``scripts/eval_matrix.py``).
-* BỘ CỦA VAI (0218, ``role_plan``) — vai có dòng ``core.role_tools``: phần cố định = lõi luôn mang + MỌI công cụ của bộ (∩ danh mục người hỏi), giống hệt
+* BỘ CỦA VAI (0218, ``role_plan``) — vai đã đặt ``core.roles.tools``: phần cố định = lõi luôn mang + MỌI công cụ của bộ (∩ danh mục người hỏi), giống hệt
   nhau mọi lượt của vai ⇒ đọc được từ bộ đệm prompt; nhóm vừa dùng / vừa mở mang sau; tìm theo câu hỏi chỉ ``agent_tool_k_toolset`` công cụ NGOÀI bộ.
   Model luôn có DANH MỤC NGẮN các nhóm khác người hỏi dùng được (một dòng / nhóm) trong ``core.open_group`` — mở cả nhóm cho phần còn lại của lượt
   (lượt sau còn mang nếu vừa dùng — ``chat.recent_modules``); không có ngõ cụt. Vai không có dòng ⇒ ``plan`` như trên.

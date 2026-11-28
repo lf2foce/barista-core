@@ -55,7 +55,7 @@ async def test_client_answers_and_uploads_through_the_link_only() -> None:
     assert up.ok, up.error
     assert (await executor.run(p, "asks.link_upload", {"item_id": file_item["id"], "filename": "virus.exe", "data_b64": pdf})).status == "invalid"
     doc = await owner_val("SELECT document_ids[1] FROM asks.items WHERE id = %s", (file_item["id"],))
-    assert await owner_val("SELECT filename FROM kb.files WHERE document_id = %s", (doc,)) == "sao ke VCB T10.pdf"   # file gốc vào kho của khách
+    assert await owner_val("SELECT f.filename FROM kb.documents d JOIN core.files f ON f.id = d.file_id WHERE d.id = %s", (doc,)) == "sao ke VCB T10.pdf"   # file gốc vào kho của khách
     assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND kind = 'asks'", (people["kt1"].user_id,)) == 2
     assert await owner_val("SELECT via FROM core.audit_log WHERE command = 'asks.link_answer' ORDER BY at DESC LIMIT 1") == "link"
 

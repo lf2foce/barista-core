@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     agent_tool_k: int = 15
     agent_tool_budget: int = 40
     agent_tool_chars: int = 45_000
-    # 0218: vai có BỘ CÔNG CỤ (core.role_tools) ⇒ phần cố định = bộ của vai; code chỉ tìm thêm K công cụ NGOÀI bộ theo câu hỏi (0 = không tìm, model mở
+    # 0218: vai có BỘ CÔNG CỤ (core.roles.tools) ⇒ phần cố định = bộ của vai; code chỉ tìm thêm K công cụ NGOÀI bộ theo câu hỏi (0 = không tìm, model mở
     # nhóm bằng core.open_group). Đo bằng tests/toolset_bench.py
     agent_tool_k_toolset: int = 3
     # CHỈ dev / eval: khai thêm N công cụ nhiễu như thật (nhân sự, kho, mua hàng…) để mô phỏng danh mục lớn — chỉ có tác dụng khi bật đăng nhập dev

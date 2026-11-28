@@ -385,7 +385,7 @@ class ToolRun:
         # kỹ năng (0198): danh sách ĐANG DÙNG cho vai người hỏi (``load_skills`` — chỉ trợ lý cá nhân); kỹ năng đã mở trong lượt (khoá@phiên bản)
         self.skills: list[dict[str, Any]] = []
         self.skills_used: list[str] = []
-        # bộ công cụ của vai người hỏi (0218, ``core.role_tools``): None = vai chưa đặt ⇒ tự tuyển như trước (0095)
+        # bộ công cụ của vai người hỏi (0218, ``core.roles.tools``): None = vai chưa đặt ⇒ tự tuyển như trước (0095)
         self.role_tools: list[str] | None = None
 
     async def load_skills(self, p: Principal) -> None:

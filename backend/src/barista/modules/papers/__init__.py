@@ -40,7 +40,7 @@ from barista.api import (
     web,
     zone,
 )
-from barista.kernel import attention, convert, registry
+from barista.kernel import attention, convert, entities, registry
 
 log = logging.getLogger("barista.papers")
 OFFICE = "papers.office"   # tài nguyên THẨM QUYỀN của văn bản hành chính (ADR 0251) — chỉ cấp cho vai ban hành, luôn kèm ``manage``
@@ -84,18 +84,39 @@ def authority_label(resource: str) -> str:
 
 # ── Thông tin công ty ──
 
-async def settings(ctx: Ctx) -> dict[str, Any]:
-    s = await ctx.one("SELECT * FROM papers.settings")
-    return s or {"company_name": "", "short_name": "", "address": "", "tax_code": "", "phone": "", "bank_account": "",
-                 "bank_name": "", "city": "Hà Nội", "signer_title": "GIÁM ĐỐC", "signer_name": ""}
+PRINT_COLUMNS = ("short_name", "phone", "city", "signer_title", "signer_name")   # cột in giấy của pháp nhân (core.legal_entities — ADR 0269)
+PRINT_DEFAULT = {"city": "Hà Nội", "signer_title": "GIÁM ĐỐC"}
+
+
+async def settings(ctx: Ctx, entity_id: Any = None) -> dict[str, Any]:
+    """Thông tin công ty in trên giấy — MỘT nguồn (ADR 0269): pháp nhân (``core.legal_entities``: tên, mã số thuế, địa chỉ + các ô in giấy) và tài khoản
+    nhận tiền của pháp nhân ở Tài chính (``acct.paper_bank_account``; gói Tài chính tắt ⇒ trống). ``entity_id`` = pháp nhân đứng tên giấy (trống = pháp
+    nhân mặc định); ô in giấy pháp nhân đó để trống ⇒ lấy của pháp nhân mặc định. Tên công ty luôn là tên pháp nhân mặc định, in HOA."""
+    rows = await ctx.all("""SELECT id, is_default, name, tax_code, address, short_name, phone, city, signer_title, signer_name
+                            FROM core.legal_entities WHERE is_default OR id = %s::uuid""", (str(entity_id) if entity_id else None,))
+    main = next((r for r in rows if r["is_default"]), {})
+    own = next((r for r in rows if entity_id and str(r["id"]) == str(entity_id)), main)
+
+    def pick(key: str) -> str:
+        return own.get(key) or main.get(key) or PRINT_DEFAULT.get(key, "")
+
+    bank: dict[str, Any] = {}
+    for e in {str(x["id"]): x for x in (own, main) if x}.values():   # tài khoản của pháp nhân đứng tên trước, chưa khai ⇒ của pháp nhân mặc định
+        bank = await ctx.call_system_optional("acct.paper_bank_account", entity_id=e["id"]) or {}
+        if bank.get("account_no"):
+            break
+    return {"company_name": (main.get("name") or "").upper(), "short_name": pick("short_name"), "address": pick("address"), "tax_code": pick("tax_code"),
+            "phone": pick("phone"), "bank_account": bank.get("account_no", ""), "bank_name": bank.get("bank", ""), "city": pick("city"),
+            "signer_title": pick("signer_title"), "signer_name": pick("signer_name")}
 
 
 @m.query("company", resource="papers", title="Thông tin công ty in trên giấy tờ (cho gói)", internal=True, family="paper_draft",
          why="Lệnh soạn giấy của gói khai consumes(\"paper_draft\") (lệnh soạn khai resource=\"papers\" nên executor đã kiểm quyền soạn; số liệu đọc bằng "
-             "quyền người soạn): đọc dòng papers.settings của công ty. Trả company_name, address, tax_code, bank_account, "
+             "quyền người soạn): đọc pháp nhân mặc định của công ty (core.legal_entities) và tài khoản nhận tiền của pháp nhân đó "
+             "(acct.paper_bank_account). Trả company_name, address, tax_code, bank_account, "
              "bank_name — đúng những ô giấy của gói in ra.")
 async def company(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Hợp đồng HẸP cho gói soạn giấy: tên, địa chỉ, MST, tài khoản nhận tiền, người ký — đúng những gì in trên giấy."""
+    """Hợp đồng HẸP cho gói soạn giấy: tên, địa chỉ, MST, tài khoản nhận tiền — đúng những gì in trên giấy."""
     s = await settings(ctx)
     return {k: s[k] for k in ("company_name", "address", "tax_code", "bank_account", "bank_name")}
 
@@ -103,40 +124,38 @@ async def company(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 @m.query("settings_view", resource="papers", title="Thông tin công ty trên giấy tờ")
 async def settings_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     s = await settings(ctx)
-    return ui.detail("Thông tin công ty trên giấy tờ", [ui.section("In trên mọi giấy tờ", [
-        ui.field("Tên công ty", s["company_name"] or "(chưa nhập)"), ui.field("Viết tắt (số ký hiệu)", s["short_name"]),
-        ui.field("Địa chỉ", s["address"]), ui.field("Mã số thuế", s["tax_code"]), ui.field("Điện thoại", s["phone"]),
-        ui.field("Tài khoản nhận tiền", f"{s['bank_account']} — {s['bank_name']}"), ui.field("Địa danh", s["city"]),
-        ui.field("Người ký", f"{s['signer_title']} {s['signer_name']}"),
-    ])])
+    bank = f"{s['bank_account']} — {s['bank_name']}" if s["bank_account"] else "(chưa khai)"
+    return ui.detail("Thông tin công ty trên giấy tờ", [
+        ui.section("Pháp nhân mặc định — sửa ở Quản trị › Pháp nhân", [
+            ui.field("Tên công ty", s["company_name"] or "(chưa nhập)"), ui.field("Địa chỉ", s["address"]), ui.field("Mã số thuế", s["tax_code"])]),
+        ui.section("Tài khoản nhận tiền — khai ở Tài chính › Tài khoản ngân hàng (đánh dấu “In trên giấy tờ”)", [ui.field("Tài khoản nhận tiền", bank)]),
+        ui.section("In trên mọi giấy tờ", [
+            ui.field("Viết tắt (số ký hiệu)", s["short_name"]), ui.field("Điện thoại", s["phone"]), ui.field("Địa danh", s["city"]),
+            ui.field("Người ký", f"{s['signer_title']} {s['signer_name']}")]),
+    ])
 
 
 class SetSettings(Input):
-    company_name: str = field("Tên công ty (in hoa)", example="CÔNG TY CỔ PHẦN SÀN MẪU", max_length=200)
     short_name: str = field("Viết tắt trong số ký hiệu", example="SM", max_length=10)
-    address: str = field("Địa chỉ", "", max_length=300)
-    tax_code: str = field("Mã số thuế", "", max_length=20)
     phone: str = field("Điện thoại", "", max_length=30)
-    bank_account: str = field("Số tài khoản nhận tiền", "", max_length=40)
-    bank_name: str = field("Tại ngân hàng", "", max_length=120)
     city: str = field("Địa danh ghi ngày tháng", "Hà Nội", max_length=60)
     signer_title: str = field("Chức vụ người ký", "GIÁM ĐỐC", max_length=60)
     signer_name: str = field("Họ tên người ký", "", max_length=120)
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Pháp nhân mặc định", group="Thêm chi tiết",
+                             help="Công ty nhiều pháp nhân: khai riêng cho pháp nhân đứng tên giấy. Ô để trống ⇒ giấy lấy của pháp nhân mặc định")
 
 
 @m.command("set_settings", resource="core.admin", action="manage", title="Sửa thông tin công ty trên giấy tờ")
 async def set_settings(ctx: Ctx, inp: SetSettings) -> dict[str, Any]:
+    """Các ô CHỈ in trên giấy (viết tắt, điện thoại, địa danh, người ký) — cột của pháp nhân. Tên / mã số thuế / địa chỉ sửa ở Quản trị › Pháp nhân, tài
+    khoản nhận tiền ở Tài chính › Tài khoản ngân hàng: mỗi thứ một nguồn (ADR 0269)."""
     v = inp.model_dump()
-    v["company_name"], v["signer_title"], v["short_name"] = v["company_name"].upper(), v["signer_title"].upper(), v["short_name"].upper()
-    await ctx.exec(
-        """INSERT INTO papers.settings (company_name, short_name, address, tax_code, phone, bank_account, bank_name, city,
-                                        signer_title, signer_name)
-           VALUES (%(company_name)s, %(short_name)s, %(address)s, %(tax_code)s, %(phone)s, %(bank_account)s, %(bank_name)s,
-                   %(city)s, %(signer_title)s, %(signer_name)s)
-           ON CONFLICT (tenant_id) DO UPDATE SET company_name = EXCLUDED.company_name, short_name = EXCLUDED.short_name,
-               address = EXCLUDED.address, tax_code = EXCLUDED.tax_code, phone = EXCLUDED.phone,
-               bank_account = EXCLUDED.bank_account, bank_name = EXCLUDED.bank_name, city = EXCLUDED.city,
-               signer_title = EXCLUDED.signer_title, signer_name = EXCLUDED.signer_name""", v)
+    v["signer_title"], v["short_name"] = v["signer_title"].upper(), v["short_name"].upper()
+    if not re.fullmatch(r"[A-ZĐ0-9]{0,10}", v["short_name"]):
+        raise Invalid("Viết tắt: chữ in hoa / số, không dấu cách, tối đa 10 ký tự")
+    eid = await entities.resolve(ctx, inp.entity_code)
+    await ctx.exec("""UPDATE core.legal_entities SET short_name = %(short_name)s, phone = %(phone)s, city = %(city)s, signer_title = %(signer_title)s,
+                             signer_name = %(signer_name)s WHERE id = %(id)s""", {**v, "id": eid})
     return {"ok": True}
 
 

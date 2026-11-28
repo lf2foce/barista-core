@@ -980,7 +980,7 @@ async def operator_role_tools(ctx: Ctx, inp: OperatorRoleTools) -> dict[str, Any
     operator_door.require_who(inp)
     on = await _enabled(ctx)
     roles = {r["key"] for r in await ctx.all("SELECT key FROM core.roles")}
-    have = {r["role"] for r in await ctx.all("SELECT role FROM core.role_tools")}
+    have = {r["role"] for r in await ctx.all("SELECT key AS role FROM core.roles WHERE tools IS NOT NULL")}
     want: dict[str, list[str]] = {}
     for key, pk in registry.PACKS.items():
         if key not in on:

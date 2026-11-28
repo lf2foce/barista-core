@@ -3,7 +3,7 @@
 * NHÓM công cụ = một module (khoá module, nhãn = tên module) — cùng đơn vị với công tắc nhóm của trợ lý (``admin.agent_groups``, 0144). Không gắn
   thẻ từng thao tác: nhóm suy từ sổ đăng ký.
 * Bộ của một vai = danh sách MỤC: khoá nhóm (cả nhóm) hoặc tên thao tác (``module.tên`` — khi chỉ cần vài công cụ của một nhóm lớn). Bảng
-  ``core.role_tools`` (migration base/088), một dòng / vai. Vai KHÔNG có dòng ⇒ trợ lý tự tuyển như trước (0095: phần cố định + tìm theo câu hỏi).
+  cột ``core.roles.tools`` (ADR 0269 — trước là bảng riêng một dòng / vai). Vai để NULL ⇒ trợ lý tự tuyển như trước (0095: phần cố định + tìm theo câu hỏi).
 * Bộ công cụ KHÔNG BAO GIỜ thêm quyền: công cụ trợ lý mang = (bộ của vai ∪ lõi luôn mang ∪ nhóm đã mở) ∩ quyền người hỏi ∩ chế độ trợ lý
   (``agent/toolset.role_plan``). Nhóm ngoài bộ vẫn mở được giữa lượt (``core.open_group``) — không có ngõ cụt.
 * Gói mang bộ MẶC ĐỊNH bằng ``Role(tools=…)`` / ``Pack(tools={vai: …})`` ⇒ ``admin.install_defaults`` gọi ``core.default_role_tools`` (chỉ THÊM mục
@@ -62,9 +62,9 @@ async def _role(ctx: Ctx, role: str) -> str:
 
 async def for_role(conn: Any, role: str) -> list[str] | None:
     """Bộ của vai (trợ lý đọc mỗi lượt bằng giao dịch của người hỏi — RLS cách ly công ty); None = vai chưa đặt ⇒ trợ lý tự tuyển."""
-    cur = await conn.execute("SELECT tools FROM core.role_tools WHERE role = %s", (role,))
+    cur = await conn.execute("SELECT tools FROM core.roles WHERE key = %s", (role,))
     row = await cur.fetchone()
-    return None if row is None else sorted(row["tools"])
+    return None if row is None or row["tools"] is None else sorted(row["tools"])
 
 
 class SetRoleTools(Input):
@@ -84,8 +84,7 @@ async def set_role_tools(ctx: Ctx, inp: SetRoleTools) -> dict[str, Any]:
     "đổi quyền"; công ty muốn duyệt thì đặt luật duyệt cho lệnh này. Có hiệu lực từ lượt hỏi sau."""
     role = await _role(ctx, inp.role.strip())
     items = _clean([*inp.groups, *inp.tools])
-    await ctx.exec("""INSERT INTO core.role_tools (role, tools, updated_by) VALUES (%s, %s, core.me())
-                      ON CONFLICT (tenant_id, role) DO UPDATE SET tools = EXCLUDED.tools, updated_by = core.me(), updated_at = now()""", (role, items))
+    await ctx.exec("UPDATE core.roles SET tools = %s WHERE key = %s", (items, role))
     n = len(expand(items))
     return {"role": role, "tools": items, "summary": f"Trợ lý của vai {role} mang sẵn {len(items)} mục (≈ {n} công cụ, trong quyền từng người)"}
 
@@ -94,7 +93,7 @@ async def set_role_tools(ctx: Ctx, inp: SetRoleTools) -> dict[str, Any]:
 async def clear_role_tools(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
     """Bỏ bộ của vai ⇒ trợ lý tự tuyển như trước (công cụ trên màn chính của vai + tìm theo câu hỏi)."""
     role = await _role(ctx, inp.role.strip())
-    n = await ctx.exec("DELETE FROM core.role_tools WHERE role = %s", (role,))
+    n = await ctx.exec("UPDATE core.roles SET tools = NULL WHERE key = %s AND tools IS NOT NULL", (role,))
     return {"role": role, "summary": f"Vai {role}: trợ lý tự tuyển công cụ theo câu hỏi" if n else f"Vai {role} vốn chưa đặt bộ công cụ"}
 
 
@@ -105,15 +104,14 @@ class DefaultIn(Input):
 
 @m.command("default_role_tools", resource=RESOURCE, title="Cài bộ công cụ trợ lý mặc định của vai", internal=True, agent="deny", callers=("admin",),
            why="admin.install_defaults cài bộ công cụ mặc định gói khai (Role.tools / Pack.tools — 0218) kể cả khi quản trị bật gói chưa có quyền "
-               "core.ai_tools. Chỉ THÊM mục còn thiếu vào bộ của vai (chưa có dòng ⇒ tạo); mục lạ bỏ qua. Không cấp quyền. Trả {role, added}.")
+               "core.ai_tools. Chỉ THÊM mục còn thiếu vào bộ của vai (vai chưa đặt bộ ⇒ đặt); mục lạ bỏ qua. Không cấp quyền. Trả {role, added}.")
 async def default_role_tools(ctx: Ctx, inp: DefaultIn) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (inp.role,)):
         raise Invalid(f"Vai {inp.role} chưa có trong công ty")
     items = [i for i in dict.fromkeys(inp.tools) if registry.tool_entry_module(i) is not None]
-    before = await ctx.val("SELECT tools FROM core.role_tools WHERE role = %s", (inp.role,))
+    before = await ctx.val("SELECT tools FROM core.roles WHERE key = %s", (inp.role,))
     merged = sorted({*(before or []), *items})
-    await ctx.exec("""INSERT INTO core.role_tools (role, tools) VALUES (%s, %s)
-                      ON CONFLICT (tenant_id, role) DO UPDATE SET tools = EXCLUDED.tools, updated_at = now()""", (inp.role, merged))
+    await ctx.exec("UPDATE core.roles SET tools = %s WHERE key = %s", (merged, inp.role))
     return {"role": inp.role, "added": len(merged) - len(before or [])}
 
 
@@ -131,19 +129,18 @@ async def role_tools(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Mỗi vai một dòng: đang đặt bộ hay để trợ lý tự tuyển, nhóm mang cả nhóm, công cụ lẻ, số công cụ tối đa (trước khi lọc quyền từng người)."""
     labels = groups()
     rows = []
-    for r in await ctx.all("""SELECT r.key, r.label, t.tools, t.updated_at, u.name AS updated_by FROM core.roles r
-                               LEFT JOIN core.role_tools t ON t.role = r.key LEFT JOIN core.users u ON u.id = t.updated_by ORDER BY r.key"""):
+    for r in await ctx.all("SELECT key, label, tools FROM core.roles ORDER BY key"):
         items = list(r["tools"] or [])
         whole = [i for i in items if "." not in i]
         rows.append({"id": r["key"], "role": r["key"], "label": r["label"], "state": "set" if r["tools"] is not None else "auto",
                      "groups": ", ".join(labels.get(g) or g for g in whole), "tools": ", ".join(i for i in items if "." in i),
-                     "count": len(expand(items)) if r["tools"] is not None else None, "updated_at": r["updated_at"], "updated_by": r["updated_by"],
+                     "count": len(expand(items)) if r["tools"] is not None else None,
                      "groups_in": whole, "tools_in": [i for i in items if "." in i]})
     return ui.table(rows, [ui.col("label", "Vai", width=160),
                            ui.col("state", "Trợ lý", "badge", labels={"set": "Theo bộ của vai", "auto": "Tự tuyển theo câu hỏi"},
                                   tones={"set": "green", "auto": "gray"}),
                            ui.col("groups", "Mang cả nhóm", width=260), ui.col("tools", "Công cụ lẻ", width=260),
-                           ui.col("count", "Tối đa (công cụ)", "number"), ui.col("updated_by", "Người sửa"), ui.col("updated_at", "Sửa lúc", "datetime")],
+                           ui.col("count", "Tối đa (công cụ)", "number")],
                     title="Công cụ trợ lý theo vai", limit=500,
                     note="Trợ lý của vai mang sẵn các nhóm / công cụ này mỗi lượt (gọn ⇒ nhanh, ít token) và luôn thấy danh sách ngắn các nhóm khác để mở "
                          "khi câu hỏi cần. Bộ không cấp quyền: mỗi người chỉ thấy công cụ mình được dùng; nhóm công ty tắt ở “Nhóm công cụ của trợ lý” vẫn tắt.")

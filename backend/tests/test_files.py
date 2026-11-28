@@ -48,7 +48,7 @@ async def _talk_file(sale: Principal, data: bytes = PNG) -> tuple[dict[str, str]
 async def _kb_file(gd: Principal, data: bytes, content_type: str = "application/pdf", name: str = "hd.pdf") -> tuple[str, UUID]:
     doc = str((await ok(gd, "kb.add_document", title=f"Tệp {uuid.uuid4().hex[:6]}", kind="other", body="Nội dung"))["document_id"])
     await ok(gd, "kb.attach_original", document_id=doc, filename=name, content_type=content_type, data_b64=base64.b64encode(data).decode())
-    return doc, await owner_val("SELECT file_id FROM kb.files WHERE document_id = %s", (doc,))
+    return doc, await owner_val("SELECT file_id FROM kb.documents WHERE id = %s", (doc,))
 
 
 def _path(key: str) -> Path:
@@ -147,7 +147,7 @@ async def test_release_keeps_the_object_and_the_purge_honours_retention_and_lega
     _, held = await _kb_file(gd, b"%PDF-1.4 giu phap ly")
     _, recent = await _kb_file(gd, b"%PDF-1.4 moi release")
     for fid in (held, recent):
-        await owner_val("DELETE FROM kb.files WHERE file_id = %s RETURNING 1", (fid,))
+        await owner_val("UPDATE kb.documents SET file_id = NULL WHERE file_id = %s RETURNING 1", (fid,))
     await owner_val("UPDATE core.files SET released_at = now() - interval '31 days' WHERE id = ANY(%s) RETURNING 1", ([first, held],))
     await owner_val("UPDATE core.files SET released_at = now() - interval '10 days' WHERE id = %s RETURNING 1", (recent,))
     await owner_val("UPDATE core.files SET legal_hold = true WHERE id = %s RETURNING 1", (held,))
@@ -271,8 +271,7 @@ async def test_a_copy_lives_on_its_own_and_each_module_opens_only_its_own(who: W
         grant = await files.grant(talk_ctx, fid, "kb")
         kb_ctx = core_ctx(talk_ctx.conn, gd, module="kb")
         copied = await files.copy(kb_ctx, fid, grant)
-        await kb_ctx.exec("INSERT INTO kb.files (document_id, filename, content_type, size_bytes, file_id) VALUES (%s, 'anh.png', 'image/png', %s, %s)",
-                          (doc, copied.size, copied.id))
+        await kb_ctx.exec("UPDATE kb.documents SET file_id = %s WHERE id = %s", (copied.id, doc))
     row = await owner_val("SELECT row_to_json(f) FROM core.files f WHERE id = %s", (copied.id,))
     src = await owner_val("SELECT row_to_json(f) FROM core.files f WHERE id = %s", (fid,))
     assert (row["module"], row["copied_from"], row["sha256"], row["size_bytes"]) == ("kb", str(fid), src["sha256"], src["size_bytes"])

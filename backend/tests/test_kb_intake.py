@@ -162,7 +162,7 @@ async def test_dropping_a_word_file_needs_nothing_typed(who: Who) -> None:
     page = await q(ketoan, "kb.document", document_id=d["document_id"])
     assert page["original"]["kind"] == "pdf" and "nguồn: quy-che-rac-ten-file.docx" in page["subtitle"]       # nguồn = tên file; file gốc lưu kèm
     assert (await q(ketoan, "kb.search", q=w))["rows"]                                                          # đã tìm thấy được ngay
-    assert await owner_val("SELECT sha256 IS NOT NULL FROM kb.files WHERE document_id = %s", (d["document_id"],))
+    assert await owner_val("SELECT f.sha256 IS NOT NULL FROM kb.documents d JOIN core.files f ON f.id = d.file_id WHERE d.id = %s", (d["document_id"],))
 
 
 async def test_same_file_twice_is_skipped_and_says_which_document(who: Who) -> None:

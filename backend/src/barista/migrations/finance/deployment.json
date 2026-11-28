@@ -1,1 +1,1 @@
-{"maintenance": ["017_payables.sql"]}
+{"maintenance": ["017_payables.sql", "115_paper_bank_account.sql"]}

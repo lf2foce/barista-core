@@ -359,10 +359,14 @@ async def seed_business(tid: UUID) -> dict[str, Any]:
     giamdoc = await who(tid, "giamdoc")
     for d in DOCS:
         await run(giamdoc, "kb.add_document", **d)
-    await run(admin, "papers.set_settings", company_name=f"Công ty cổ phần {COMPANY}", short_name="".join(w[0] for w in COMPANY.split()).upper()[:4],
-              address="Số 1 phố Mẫu, quận Mẫu, Hà Nội", tax_code="0000000000", phone="0100 000 000",
-              bank_account="0000 0000 0000", bank_name="Ngân hàng Mẫu — chi nhánh Hà Nội", city="Hà Nội",
+    # pháp nhân mặc định mang tên / MST / địa chỉ in trên giấy (một nguồn — ADR 0269); các ô chỉ in giấy là cột của pháp nhân
+    main = (await _owner_rows("SELECT code FROM core.legal_entities WHERE tenant_id = %s AND is_default", (tid,)))[0]["code"]
+    await run(admin, "admin.upsert_entity", code=main, name=f"Công ty cổ phần {COMPANY}", tax_code="0000000000", address="Số 1 phố Mẫu, quận Mẫu, Hà Nội",
+              is_default=True)
+    await run(admin, "papers.set_settings", short_name="".join(w[0] for w in COMPANY.split()).upper()[:4], phone="0100 000 000", city="Hà Nội",
               signer_title="Giám đốc", signer_name="Phạm Minh Đức")
+    await run(ketoan, "acct.set_bank_account", code="NHM-CHINH", label="Ngân hàng Mẫu — tài khoản nhận tiền", bank="Ngân hàng Mẫu — chi nhánh Hà Nội",
+              account_no="000000000000", on_papers=True)
 
     # Marketing
     camps = [(f"FB-{a}-T10", f"FB lead form {a_name}", "facebook", a, 180_000_000, 45),
@@ -626,8 +630,7 @@ async def upgrade_sample(tid: UUID) -> None:
     if settings.demo_company.strip() and old != TENANT:
         await _owner_rows("UPDATE core.tenants SET name = %s WHERE id = %s RETURNING id", (TENANT, tid))
         await _owner_rows("UPDATE core.teams SET name = %s WHERE tenant_id = %s AND code = 'HQ' RETURNING id", (COMPANY, tid))
-        await _owner_rows("UPDATE papers.settings SET company_name = upper(%s), short_name = %s WHERE tenant_id = %s RETURNING tenant_id",
-                          (f"Công ty cổ phần {COMPANY}", COMPANY[:10], tid))
+        await _owner_rows("UPDATE core.legal_entities SET name = %s WHERE tenant_id = %s AND is_default RETURNING id", (f"Công ty cổ phần {COMPANY}", tid))
         await _owner_rows("UPDATE talk.rooms SET name = %s WHERE tenant_id = %s AND name LIKE %s RETURNING id",
                           (f"{COMPANY} · Toàn công ty", tid, "% · Toàn công ty"))
         print(f"Đổi tên công ty: {old} → {TENANT}")

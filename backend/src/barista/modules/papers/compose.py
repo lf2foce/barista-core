@@ -3,7 +3,7 @@
 * Mẫu (``papers.templates``) có phiên bản (``template_versions``): thân Markdown có ô ``{{khoá}}`` (``template.py``); phát hành ⇒ khoá.
 * Ô lấy từ đâu: gói tự khai qua HAI điểm cắm của ``papers`` (0110) — ``papers.field_catalog`` (danh mục ô theo loại hồ sơ + mẫu gợi ý; quyền
   hệ thống, chỉ là siêu dữ liệu) và ``papers.field_values`` (số liệu MỘT hồ sơ, chạy bằng QUYỀN NGƯỜI SOẠN — không thấy hồ sơ ⇒ không soạn
-  được). ``papers`` không biết ngành nào; ô chung (pháp nhân, người ký, ngày lập) đọc ở ``core.legal_entities`` + ``papers.settings``.
+  được). ``papers`` không biết ngành nào; ô chung (pháp nhân, người ký, ngày lập) đọc ở ``core.legal_entities`` (một nguồn — ADR 0269) + tài khoản nhận tiền của pháp nhân ở Tài chính.
 * SỐ SỐNG (ADR 0251 — sửa 0118): bản chưa cấp số LUÔN là số mới nhất của hồ sơ — mở / tải / ban hành đều đọc lại ``papers.field_values`` bằng quyền người
   đang xem; không có "bản N", không có "Cập nhật số từ hồ sơ". Chỉ dữ kiện NGƯỜI NHẬP (ô hồ sơ không giữ) lưu theo giấy (``papers.entries``: ai, lúc nào,
   căn cứ). Ban hành = chốt số (MỘT bản chốt ở ``revisions`` + ``fields``, ``via='issue'``) + cấp số + cất .docx đóng băng (``kernel/files.py``, 0122);
@@ -63,7 +63,7 @@ from barista.modules.papers.template import (
 
 m.consumes("plug")   # danh mục ô của gói là siêu dữ liệu ⇒ hỏi bằng quyền hệ thống; SỐ LIỆU luôn hỏi bằng quyền người soạn
 
-# Ô CHUNG của mọi giấy — không thuộc gói nào: thông tin công ty (papers.settings) + pháp nhân ký (core.legal_entities, gói trả entity_id).
+# Ô CHUNG của mọi giấy — không thuộc gói nào: thông tin công ty + pháp nhân ký (core.legal_entities, gói trả entity_id; tài khoản nhận tiền: acct.paper_bank_account).
 COMMON = (Field("company_name", "Tên công ty"), Field("entity_name", "Tên pháp nhân ký"),
           Field("entity_tax_code", "Mã số thuế của pháp nhân"), Field("entity_address", "Địa chỉ pháp nhân"),
           Field("company_phone", "Điện thoại công ty"), Field("company_bank_account", "Số tài khoản công ty"),
@@ -116,7 +116,7 @@ async def record(ctx: Ctx, kind: str, ref: str) -> dict[str, Any]:
 
 
 async def _common(ctx: Ctx, entity_id: Any, draft_on: date) -> dict[str, Any]:
-    s = await settings(ctx)
+    s = await settings(ctx, entity_id)
     e = await ctx.one("SELECT name, tax_code, address FROM core.legal_entities WHERE id = coalesce(%s::uuid, core.default_entity())",
                       (str(entity_id) if entity_id else None,)) or {}
     return {"company_name": s["company_name"], "entity_name": e.get("name"), "entity_tax_code": e.get("tax_code"),
@@ -596,7 +596,7 @@ def _label(subj: Subject, ks: list[str]) -> str:
     return ", ".join(subj.fields[k].label if k in subj.fields else k for k in ks)
 
 
-COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ"
+COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ (tài khoản nhận tiền: Tài chính › Tài khoản ngân hàng)"
 
 
 async def freeze(ctx: Ctx, d: dict[str, Any]) -> None:

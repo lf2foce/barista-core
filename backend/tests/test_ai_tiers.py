@@ -80,7 +80,7 @@ async def test_defaults_are_installed_once_and_operator_edits_are_kept() -> None
     tid, d = await _company()
     assert await owner_val(TIERS, (tid,)) == {"basic": ["deepseek:deepseek-flash", 5_000_000, None, False, True],
                                              "manager": [None, None, None, False, False], "executive": [None, None, None, True, False]}
-    roles = await owner_val("SELECT json_object_agg(role, tier) FROM core.ai_role_tiers WHERE tenant_id = %s", (tid,))
+    roles = await owner_val("SELECT json_object_agg(key, ai_tier) FROM core.roles WHERE tenant_id = %s AND ai_tier IS NOT NULL", (tid,))
     assert {k: roles[k] for k in ("admin", "director", "staff", "sale", "team_lead", "coordinator", "sales_admin")} == {
         "admin": "manager", "director": "executive", "staff": "basic", "sale": "basic", "team_lead": "manager", "coordinator": "basic",
         "sales_admin": "manager"}
@@ -99,14 +99,14 @@ async def test_defaults_are_installed_once_and_operator_edits_are_kept() -> None
     assert await owner_val("SELECT count(*) FROM core.pack_installs WHERE tenant_id = %s", (tid,)) == before
     assert await owner_val("SELECT json_build_array(label, model, person_monthly_tokens) FROM core.ai_tiers WHERE tenant_id = %s AND key = 'basic'",
                            (tid,)) == ["Nhân viên", None, 9_000_000]
-    assert await owner_val("SELECT tier FROM core.ai_role_tiers WHERE tenant_id = %s AND role = 'sale'", (tid,)) == "manager"
+    assert await owner_val("SELECT ai_tier FROM core.roles WHERE tenant_id = %s AND key = 'sale'", (tid,)) == "manager"
     # công ty CÓ TRƯỚC (chưa có hạng nào — như bản cài trước 081): cài lại thì nhận đủ bộ mặc định
     await owner_val("DELETE FROM core.ai_tiers WHERE tenant_id = %s RETURNING 1", (tid,))
     await owner_val("DELETE FROM core.pack_installs WHERE tenant_id = %s AND key LIKE 'core.%%ai_tier%%' RETURNING 1", (tid,))
     assert (await seed.who(tid, "sale1", d)).ai_voice is False                       # chưa có hạng ⇒ không giọng nói, model mặc định
     assert (await executor.run(op, "admin.install_defaults", {"packs": ["base", "crm"]})).status == "ok"
     assert await owner_val("SELECT count(*) FROM core.ai_tiers WHERE tenant_id = %s", (tid,)) == 3
-    assert await owner_val("SELECT tier FROM core.ai_role_tiers WHERE tenant_id = %s AND role = 'director'", (tid,)) == "executive"
+    assert await owner_val("SELECT ai_tier FROM core.roles WHERE tenant_id = %s AND key = 'director'", (tid,)) == "executive"
 
 
 async def _as_081(tid: Any, *, usd: str = "2.00", model: str = "deepseek:deepseek-chat") -> None:
@@ -142,13 +142,13 @@ async def test_an_admin_enabling_a_pack_still_gets_tier_defaults_without_seeing_
     """Quản trị công ty bật gói ⇒ mặc định hạng của vai mới vẫn cài (thao tác nội bộ, quyền hệ thống) — không lỗi, không hiện trong "bật sẽ thêm gì"."""
     tid, d = await _company()
     qt = await seed.who(tid, "qt", d)
-    await owner_val("DELETE FROM core.ai_role_tiers WHERE tenant_id = %s AND role = 'sale' RETURNING 1", (tid,))
+    await owner_val("UPDATE core.roles SET ai_tier = NULL WHERE tenant_id = %s AND key = 'sale' RETURNING 1", (tid,))
     await owner_val("DELETE FROM core.pack_installs WHERE tenant_id = %s AND key = 'core.default_role_ai_tier:sale' RETURNING 1", (tid,))
     info = (await executor.query(qt, "admin.pack_info", {"pack": "crm"})).output
     assert "ai_tier" not in str(info) and "Hạng trợ lý" not in str(info)
     r = await executor.run(qt, "admin.set_pack", {"pack": "crm", "enabled": True})   # gói đã bật ⇒ chỉ cài phần mặc định còn thiếu
     assert r.status == "ok" and not r.output["installed"]["skipped"], r.output
-    assert await owner_val("SELECT tier FROM core.ai_role_tiers WHERE tenant_id = %s AND role = 'sale'", (tid,)) == "basic"
+    assert await owner_val("SELECT ai_tier FROM core.roles WHERE tenant_id = %s AND key = 'sale'", (tid,)) == "basic"
 
 
 async def test_the_tier_picks_the_model_and_a_provider_without_a_key_falls_back(keys: pytest.MonkeyPatch,

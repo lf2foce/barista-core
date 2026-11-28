@@ -121,12 +121,10 @@ def _available(ctx: Ctx) -> list[str]:
 
 async def _write_access(ctx: Ctx, app_id: UUID, grants: dict[str, Grant], events: list[str]) -> None:
     await ctx.exec("DELETE FROM core.remote_app_grants WHERE app_id = %s", (app_id,))
-    await ctx.exec("DELETE FROM core.remote_app_events WHERE app_id = %s", (app_id,))
     for res, g in grants.items():
         await ctx.exec("INSERT INTO core.remote_app_grants (app_id, resource, scope, actions) VALUES (%s, %s, %s, %s)",
                        (app_id, res, g.scope, [a for a in ("read", "write") if a in g.actions]))
-    for e in events:
-        await ctx.exec("INSERT INTO core.remote_app_events (app_id, event) VALUES (%s, %s)", (app_id, e))
+    await ctx.exec("UPDATE core.remote_apps SET events = %s WHERE id = %s", (sorted(set(events)), app_id))   # cột mảng của app (ADR 0269)
 
 
 # ── Cài ──
@@ -382,7 +380,7 @@ async def apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all(
         """SELECT a.id, a.name, a.client_id, a.status, a.webhook_url, a.secret_set_at, a.last_token_at, a.created_at, a.secret_claim_by,
                   coalesce(u.name, 'Vai ' || r.label || ' (nhà vận hành cài)') AS sponsor, c.name AS claimer,
-                  (SELECT string_agg(e.event, ', ' ORDER BY e.event) FROM core.remote_app_events e WHERE e.app_id = a.id) AS events,
+                  nullif(array_to_string(a.events, ', '), '') AS events,
                   (SELECT count(*) FROM core.webhook_deliveries w WHERE w.app_id = a.id AND w.status = 'pending') AS pending,
                   (SELECT count(*) FROM core.webhook_deliveries w WHERE w.app_id = a.id AND w.status = 'dead') AS dead
            FROM core.remote_apps a LEFT JOIN core.users u ON u.id = a.installed_by LEFT JOIN core.users c ON c.id = a.secret_claim_by

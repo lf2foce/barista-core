@@ -2,7 +2,7 @@
 
 * Mặc định theo vai do GÓI khai (``Pack(rail={vai: (phân hệ…)})``, đọc thẳng từ mã — không cài vào dữ liệu ⇒ nâng gói không ghi đè chỗ công ty đã đổi).
   Lõi không biết vai hay phân hệ nào: chỉ đọc khai báo. Vai không có khai báo (và công ty chưa đặt) ⇒ thanh bên vẽ hết phân hệ như trước.
-* Công ty đổi mặc định của MỘT vai ở Quản trị › Thanh bên theo vai (``core.role_rail``, một dòng / vai = danh sách thay thế hoàn toàn; xoá dòng = về mặc định của gói).
+* Công ty đổi mặc định của MỘT vai ở Quản trị › Thanh bên theo vai (cột ``core.roles.rail`` — ADR 0269 — là danh sách thay thế hoàn toàn; NULL = về mặc định của gói).
 * Cá nhân ghim thêm / bỏ ghim CẢ PHÂN HỆ (``core.pin`` / ``core.unpin`` với khoá màn trống — bảng ``core.user_pins``); ghim từng MÀN vẫn như cũ.
 * Giấu menu KHÔNG thay quyền: phân hệ người đó không thấy (không quyền / gói tắt) tự bị lọc khỏi mọi nhóm — executor + RLS vẫn là nguồn quyền duy nhất.
 * Một phân hệ chỉ hiện MỘT lần: đã ở "Theo vai" thì không lặp ở "Đã ghim" (ghim vẫn ghi nhận, hiện khi phân hệ rời nhóm "Theo vai").
@@ -77,8 +77,7 @@ async def set_role_rail(ctx: Ctx, inp: SetRoleRail) -> dict[str, Any]:
         raise Invalid(f"Không có phân hệ: {', '.join(bad)}")
     if not 1 <= len(keys) <= registry.RAIL_MAX:
         raise Invalid(f"Chọn từ 1 đến {registry.RAIL_MAX} phân hệ (muốn theo mặc định của gói thì bấm “Về mặc định của gói”)")
-    await ctx.exec("""INSERT INTO core.role_rail (role, workspaces, updated_by) VALUES (%s, %s, core.me())
-                      ON CONFLICT (tenant_id, role) DO UPDATE SET workspaces = EXCLUDED.workspaces, updated_by = core.me(), updated_at = now()""", (role, keys))
+    await ctx.exec("UPDATE core.roles SET rail = %s WHERE key = %s", (keys, role))
     return {"role": role, "workspaces": keys, "summary": f"Vai {role}: thanh bên hiện sẵn {', '.join(known[k] for k in keys)}"}
 
 
@@ -86,7 +85,7 @@ async def set_role_rail(ctx: Ctx, inp: SetRoleRail) -> dict[str, Any]:
 async def clear_role_rail(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
     """Xoá phần công ty đã đặt ⇒ vai theo khai báo của gói (không khai ⇒ thanh bên vẽ hết phân hệ như trước)."""
     role = await _role(ctx, inp.role.strip())
-    n = await ctx.exec("DELETE FROM core.role_rail WHERE role = %s", (role,))
+    n = await ctx.exec("UPDATE core.roles SET rail = NULL WHERE key = %s AND rail IS NOT NULL", (role,))
     return {"role": role, "summary": f"Vai {role}: thanh bên theo mặc định của gói" if n else f"Vai {role} vốn đang theo mặc định của gói"}
 
 
@@ -99,7 +98,7 @@ async def workspace_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 async def my_rail(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Phần công ty đã đặt cho VAI của người đang xem (menu / manifest ráp thanh bên từ đây; None = vai theo mặc định của gói). Mỗi người đọc đúng dòng của vai mình
     (RLS cách ly công ty) — không cần quyền quản lý để thanh bên của chính mình đúng."""
-    row = await ctx.val("SELECT workspaces FROM core.role_rail WHERE role = %s", (ctx.p.role,))
+    row = await ctx.val("SELECT rail FROM core.roles WHERE key = %s", (ctx.p.role,))
     return {"workspaces": list(row) if row is not None else None}
 
 
@@ -112,18 +111,15 @@ async def role_rail(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         return ", ".join(known.get(k) or k for k in keys)
 
     rows = []
-    for r in await ctx.all("""SELECT r.key, r.label, t.workspaces, t.updated_at, u.name AS updated_by FROM core.roles r
-                               LEFT JOIN core.role_rail t ON t.role = r.key LEFT JOIN core.users u ON u.id = t.updated_by ORDER BY r.key"""):
+    for r in await ctx.all("SELECT key, label, rail AS workspaces FROM core.roles ORDER BY key"):
         mine, base = r["workspaces"], pack_default(r["key"], ctx.p.packs)
         shown = list(mine) if mine is not None else list(base)
         rows.append({"id": r["key"], "role": r["key"], "label": r["label"], "state": "set" if mine is not None else "pack" if base else "all",
-                     "shown": names(shown) or "Hiện hết phân hệ", "base": names(base), "workspaces_in": [k for k in shown if k in known],
-                     "updated_at": r["updated_at"], "updated_by": r["updated_by"]})
+                     "shown": names(shown) or "Hiện hết phân hệ", "base": names(base), "workspaces_in": [k for k in shown if k in known]})
     return ui.table(rows, [ui.col("label", "Vai", width=160),
                            ui.col("state", "Thanh bên", "badge", labels={"set": "Công ty đã đổi", "pack": "Theo gói", "all": "Chưa khai — hiện hết"},
                                   tones={"set": "green", "pack": "gray", "all": "gray"}),
-                           ui.col("shown", "Hiện sẵn", width=320), ui.col("base", "Mặc định của gói", width=260),
-                           ui.col("updated_by", "Người sửa"), ui.col("updated_at", "Sửa lúc", "datetime")],
+                           ui.col("shown", "Hiện sẵn", width=320), ui.col("base", "Mặc định của gói", width=260)],
                     title="Thanh bên theo vai", limit=500,
                     note="Phân hệ hiện sẵn ở thanh bên trái của người giữ vai; phần còn lại nằm ở “Tất cả mục”, ai cũng ghim thêm được. Chỉ là cái hiện sẵn, không cấp quyền: "
                          "người không có quyền một phân hệ thì không thấy nó ở đâu cả. Gói nâng cấp không ghi đè chỗ đã đổi.")

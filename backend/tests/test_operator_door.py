@@ -97,11 +97,11 @@ async def test_role_tools_defaults_fill_only_roles_without_a_toolset(co: dict[st
     không đổi vai / quyền nào khác."""
     tid = co["tid"]
     async def tools(role: str) -> Any:
-        return await owner_val("SELECT tools FROM core.role_tools WHERE tenant_id = %s AND role = %s", (tid, role))
+        return await owner_val("SELECT tools FROM core.roles WHERE tenant_id = %s AND key = %s", (tid, role))
     director_default = await tools("director")
     assert director_default, "công ty mới đã có bộ mặc định — test cần một vai có bộ để mô phỏng công ty cũ"
-    await owner_val("DELETE FROM core.role_tools WHERE tenant_id = %s AND role <> 'admin' RETURNING 1", (tid,))
-    await owner_val("UPDATE core.role_tools SET tools = %s WHERE tenant_id = %s AND role = 'admin' RETURNING 1", (["kb.documents"], tid))
+    await owner_val("UPDATE core.roles SET tools = NULL WHERE tenant_id = %s AND key <> 'admin' RETURNING 1", (tid,))
+    await owner_val("UPDATE core.roles SET tools = %s WHERE tenant_id = %s AND key = 'admin' RETURNING 1", (["kb.documents"], tid))
     before = await _counts(tid)
     dry = await _op(tid, "admin.operator_role_tools", dry_run=True)
     assert dry.status == "dry_run" and await tools("director") is None         # chạy thử: không ghi

@@ -699,6 +699,12 @@ async def read(ctx: Ctx, file_id: UUID) -> bytes:
     return await (await open(ctx, file_id)).read()
 
 
+async def same_content(ctx: Ctx, sha256: str) -> list[UUID]:
+    """Tệp CỦA MODULE ĐANG CHẠY (cùng công ty — RLS) có thân trùng dấu ``sha256`` lúc ghi — để module biết "file này đã có chưa" mà không giữ bản sao
+    dấu ở bảng mình (ADR 0269). Chỉ trả mã; module tự lọc tiếp theo dòng của mình dưới RLS người xem (ai không thấy mục chứa tệp thì không thấy trùng)."""
+    return [r["id"] for r in await ctx.all("SELECT id FROM core.files WHERE sha256 = %s AND module = %s", (sha256, _mod(ctx)))]
+
+
 async def digest(ctx: Ctx, file_id: UUID) -> str:
     """Dấu SHA-256 làm BẰNG CHỨNG: đọc lại toàn bộ đối tượng từ kho và băm — không trả cột lưu sẵn (0122 §7)."""
     f = await open(ctx, file_id)

@@ -74,8 +74,8 @@ async def enqueue(conn: Conn, p: Principal, event_id: int, event_type: str, payl
 
 async def _enqueue(conn: Conn, hooks: list[registry.Webhook], event_id: int, payload: dict[str, Any]) -> int:
     cur = await conn.execute(
-        """SELECT s.app_id, s.event FROM core.remote_app_events s JOIN core.remote_apps a ON a.id = s.app_id
-           WHERE s.event = ANY(%s) AND a.status = 'active' AND a.webhook_url <> ''""", ([h.name for h in hooks],))
+        """SELECT a.id AS app_id, e.event FROM core.remote_apps a CROSS JOIN LATERAL unnest(a.events) AS e(event)
+           WHERE e.event = ANY(%s) AND a.status = 'active' AND a.webhook_url <> ''""", ([h.name for h in hooks],))
     subs = await cur.fetchall()
     if not subs:
         return 0

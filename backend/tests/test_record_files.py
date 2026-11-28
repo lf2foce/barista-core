@@ -177,8 +177,7 @@ async def test_writing_a_file_id_into_a_module_row_does_not_let_that_module_open
     fid = await _file_id(await _attached(sale1, subj))
     doc = str((await ok(gd, "kb.add_document", title=f"Mượn tệp {uuid.uuid4().hex[:6]}", kind="other", body="x"))["document_id"])
     async with as_module(gd, "kb", rollback=True) as ctx:
-        await ctx.exec("INSERT INTO kb.files (document_id, filename, content_type, size_bytes, file_id) VALUES (%s, 'x.pdf', 'application/pdf', 1, %s)",
-                       (doc, fid))
+        await ctx.exec("UPDATE kb.documents SET file_id = %s WHERE id = %s", (fid, doc))
         with pytest.raises(Denied):
             await files.open(ctx, fid)
 

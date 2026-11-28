@@ -32,8 +32,8 @@ MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 # và hạn mức token hiện hành; giá trị nhà vận hành đã đổi thì giữ.
 SHIPPED_081 = {"model": "deepseek:deepseek-chat", "person_monthly_usd": Decimal("2.00")}
 # vai → hạng: hạng mặc định của vai chưa gán (SQL chung cho bảng vai, bảng hạng, lệnh đặt model)
-TIER_OF_ROLE = """SELECT t.* FROM core.ai_tiers t LEFT JOIN core.ai_role_tiers r ON r.tenant_id = t.tenant_id AND r.role = %s
-                  WHERE t.tenant_id = core.tenant() AND (t.key = r.tier OR (r.tier IS NULL AND t.is_default))"""
+TIER_OF_ROLE = """SELECT t.* FROM core.ai_tiers t LEFT JOIN core.roles r ON r.tenant_id = t.tenant_id AND r.key = %s
+                  WHERE t.tenant_id = core.tenant() AND (t.key = r.ai_tier OR (r.ai_tier IS NULL AND t.is_default))"""
 
 
 def _llm() -> Any:
@@ -175,8 +175,7 @@ async def set_role_ai_tier(ctx: Ctx, inp: RoleTierIn) -> dict[str, Any]:
     tier = await ctx.one("SELECT key, label FROM core.ai_tiers WHERE key = %s", (inp.tier,))
     if role is None or tier is None:
         raise Invalid("Không có vai hoặc hạng này")
-    await ctx.exec("INSERT INTO core.ai_role_tiers (role, tier) VALUES (%s, %s) ON CONFLICT (tenant_id, role) DO UPDATE SET tier = EXCLUDED.tier",
-                   (inp.role, inp.tier))
+    await ctx.exec("UPDATE core.roles SET ai_tier = %s WHERE key = %s", (inp.tier, inp.role))
     return {"role": inp.role, "tier": inp.tier, "summary": f"Vai {role['label']} → hạng {tier['label']}"}
 
 
@@ -193,7 +192,7 @@ async def default_role_ai_tier(ctx: Ctx, inp: DefaultRoleIn) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (inp.role,)) or not await ctx.val(
             "SELECT 1 FROM core.ai_tiers WHERE key = %s", (inp.tier,)):
         return {"added": False}   # vai / hạng công ty đã bỏ ⇒ thôi (không thử lại mãi)
-    n = await ctx.exec("INSERT INTO core.ai_role_tiers (role, tier) VALUES (%s, %s) ON CONFLICT (tenant_id, role) DO NOTHING", (inp.role, inp.tier))
+    n = await ctx.exec("UPDATE core.roles SET ai_tier = %s WHERE key = %s AND ai_tier IS NULL", (inp.tier, inp.role))
     return {"added": bool(n)}
 
 
@@ -231,8 +230,8 @@ async def ai_tier_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options(await ctx.all("SELECT key AS value, label FROM core.ai_tiers ORDER BY sort, label"))
 
 
-PLACED = """WITH placed AS (SELECT m.user_id, m.role, coalesce(r.tier, (SELECT key FROM core.ai_tiers WHERE is_default)) AS tier
-                            FROM core.memberships m LEFT JOIN core.ai_role_tiers r ON r.tenant_id = m.tenant_id AND r.role = m.role WHERE m.active)"""
+PLACED = """WITH placed AS (SELECT m.user_id, m.role, coalesce(r.ai_tier, (SELECT key FROM core.ai_tiers WHERE is_default)) AS tier
+                            FROM core.memberships m LEFT JOIN core.roles r ON r.tenant_id = m.tenant_id AND r.key = m.role WHERE m.active)"""
 
 
 @m.query("ai_tiers", resource=POLICY, title="Hạng trợ lý AI", agent="deny")
@@ -247,8 +246,8 @@ async def ai_tiers(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                    WHERE p.tier = t.key AND s.month = %(m)s) AS used,
                   (SELECT count(*) FROM core.ai_person_spend s JOIN placed p ON p.user_id = s.user_id
                    WHERE p.tier = t.key AND s.month = %(m)s AND t.person_monthly_tokens IS NOT NULL AND s.tokens >= t.person_monthly_tokens) AS out,
-                  (SELECT string_agg(DISTINCT ro.label, ', ') FROM core.roles ro LEFT JOIN core.ai_role_tiers r ON r.tenant_id = ro.tenant_id AND r.role = ro.key
-                   WHERE r.tier = t.key OR (r.tier IS NULL AND t.is_default)) AS roles
+                  (SELECT string_agg(DISTINCT ro.label, ', ') FROM core.roles ro
+                   WHERE ro.ai_tier = t.key OR (ro.ai_tier IS NULL AND t.is_default)) AS roles
            FROM core.ai_tiers t ORDER BY t.sort, t.label""", {"m": month})
     for r in rows:
         r["id"] = r["key"]
@@ -280,8 +279,7 @@ async def ai_role_tiers(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         """SELECT ro.key AS id, ro.key AS role, ro.label, coalesce(t.label, d.label) AS tier_label, coalesce(t.key, d.key) AS tier,
                   CASE WHEN t.key IS NULL THEN 'default' ELSE 'set' END AS how,
                   (SELECT count(*) FROM core.memberships m WHERE m.role = ro.key AND m.active) AS people
-           FROM core.roles ro LEFT JOIN core.ai_role_tiers r ON r.tenant_id = ro.tenant_id AND r.role = ro.key
-           LEFT JOIN core.ai_tiers t ON t.tenant_id = r.tenant_id AND t.key = r.tier
+           FROM core.roles ro LEFT JOIN core.ai_tiers t ON t.tenant_id = ro.tenant_id AND t.key = ro.ai_tier
            LEFT JOIN core.ai_tiers d ON d.tenant_id = ro.tenant_id AND d.is_default
            ORDER BY ro.label""")
     return ui.table(rows, [ui.col("label", "Vai trò", width=200), ui.col("people", "Người", "number"), ui.col("tier_label", "Hạng trợ lý AI", width=160),
