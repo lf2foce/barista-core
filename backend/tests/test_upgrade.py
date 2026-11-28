@@ -74,7 +74,7 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | {"crm/084_campaign_plan_routing.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/112_team_terms.sql", "hr/068_structure_to_core.sql"}
 # ADR 0269 đợt 1 (schema gọn): bảng một-dòng-mỗi-vai thành cột core.roles (120), kb.files thành kb.documents.file_id (122), papers.settings vào pháp nhân +
 # tài khoản ngân hàng (finance/115 bỏ bảng) — bản cũ chạy song song còn đọc / ghi các bảng bị bỏ ⇒ DỪNG dịch vụ
-NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/115_paper_bank_account.sql",
+NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
                                      "base/123_remote_app_events_column.sql"}   # 123 (P7 phần an toàn): sự kiện app từ xa nhận thành cột mảng của core.remote_apps
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
@@ -1226,7 +1226,7 @@ async def test_0104_reclassifies_wallets_per_entity_without_replaying_cash_or_ex
                                "crm/083_customer_phone_e164.sql", "directory/082_phone_e164.sql", "crm/084_campaign_plan_routing.sql",
                                "schedule/070_calendar.sql", "crm/069_appointments_on_calendar.sql",   # 0158
                                    "base/112_team_terms.sql", "hr/068_structure_to_core.sql",   # 0256
-                                   "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/115_paper_bank_account.sql",
+                                   "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
                                    "base/123_remote_app_events_column.sql"}   # ADR 0269
         await migrate(URL)
         assert await migrate(URL) == []
