@@ -81,6 +81,7 @@ NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql
                                                          "base/118_outbox.sql",   # ADR 0265: schema mới outbound (hộp thư đi) + thêm dòng quyền — chỉ THÊM ⇒ không bảo trì
                                                          "base/119_automation_schedule.sql",   # ADR 0265: luật theo lịch — thêm cột / nới CHECK (dòng cũ thoả ràng buộc mới) ⇒ không bảo trì
                                                            "schedule/115_kind_usage.sql",   # đếm "Đã dùng" của loại lịch (hàm mới) ⇒ không bảo trì
+                                                           "hr/116_drop_structure_notes.sql",   # ADR 0269 đợt 0: bỏ bảng ghi chú chép cơ cấu (không ai đọc / ghi sau hr/068) ⇒ không bảo trì
                                                            "hr/115_employment_guards.sql",   # mã nhân viên / chồng ngày do ràng buộc loại trừ giữ (chỉ siết) ⇒ không bảo trì
                                                            "base/113_team_term_editors.sql",   # 0256: người sửa theo từng căn cứ (thêm cột + thân hàm trigger) ⇒ không bảo trì riêng
                                               "word/001_documents.sql", "word/002_chat.sql",   # 0251 lát 2: cột chat của văn bản (chỉ thêm, mặc định hằng) ⇒ không bảo trì
@@ -1558,7 +1559,7 @@ async def test_0256_hr_structure_history_becomes_joined_spans_in_core_with_who_e
             await c.execute(add_m, (tid, pc, t2, boss, d(449), None, editor))
             # D: không có tài khoản
             await c.execute(add_m, (tid, pd, t1, boss, d(50), None, editor))
-        ran = await migrate(URL)
+        ran = await migrate(URL, until="hr/068_structure_to_core.sql")   # dừng ngay sau lần chép: bảng ghi chú một lần còn đó (hr/116 bỏ — ADR 0269)
         assert "hr/068_structure_to_core.sql" in ran
         async with await AsyncConnection.connect(URL, autocommit=True) as c:
             async def rows(sql: Any, *p: Any) -> list[Any]:
@@ -1586,6 +1587,9 @@ async def test_0256_hr_structure_history_becomes_joined_spans_in_core_with_who_e
             assert await rows("SELECT to_regclass('hr.team_heads')") == [(None,)]
             # quyền hiện tại không đổi
             assert sorted(await rows("SELECT user_id, is_lead FROM core.team_members WHERE tenant_id = %s", tid)) == sorted([(ua, False), (ub, True), (uc, False)])
+        await migrate(URL)
+        async with await AsyncConnection.connect(URL, autocommit=True) as c:
+            assert await (await c.execute("SELECT to_regclass('core.team_terms_migration_notes')")).fetchone() == (None,)   # ghi chú một lần: bỏ sau khi chép
         assert await pending_plan(URL) == {"pending": [], "maintenance": []}
     finally:
         await reset_schemas(URL)
