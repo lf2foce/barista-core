@@ -183,3 +183,53 @@ async def test_remittance_and_payout_share_a_table_but_not_a_life(who: Who) -> N
             await c.execute("UPDATE acct.payouts SET status = 'pending_transfer' WHERE id = %s", (rid,))
     # lệnh chi nghĩa vụ vẫn đi đường của nó
     assert (await ok(ketoan, "acct.confirm_payout", payout_id=payout["payout_id"], bank_ref=f"FT{uuid4().hex[:6]}"))["status"] == "transferred"
+
+
+async def test_bank_lines_in_and_out_share_a_table_and_money_is_only_allocated_from_incoming_lines(who: Who) -> None:
+    """P10: dòng sao kê ra / vào cùng bảng acct.bank_lines. Cùng mã giao dịch ở hai chiều là HAI dòng (chuyển khoản giữa hai tài khoản của công ty); dòng
+    tiền ra không ghi phiếu thu / không bỏ qua bằng lệnh của tiền vào / không vào sổ — lệnh từ chối, và DB từ chối cả khi viết SQL thẳng."""
+    ketoan = await who("ketoan")
+    tag = uuid4().hex[:8].upper()
+    ref, day = f"NB{tag}", today().isoformat()
+    out = await ok(ketoan, "acct.add_statement_line", received_on=day, out_vnd=7_000_000, memo=f"Chuyển nội bộ {tag}", payer="Tài khoản B", bank_ref=ref)
+    inn = await ok(ketoan, "acct.add_statement_line", received_on=day, amount_vnd=7_000_000, memo=f"Nhận nội bộ {tag}", payer="Tài khoản A", bank_ref=ref)
+    assert out.get("out_line_id") and inn.get("line_id") and out["out_line_id"] != inn["line_id"]
+    got = {r["direction"]: r for r in await _rows("SELECT id, direction, amount_vnd, status, payer FROM acct.bank_lines WHERE bank_ref = %s", (ref,))}
+    assert set(got) == {"in", "out"} and got["out"]["payer"] == "Tài khoản B"
+    # nạp lại cùng sao kê: không nhân đôi ở chiều nào
+    assert "skipped" in await ok(ketoan, "acct.add_statement_line", received_on=day, out_vnd=7_000_000, bank_ref=ref)
+    assert "skipped" in await ok(ketoan, "acct.add_statement_line", received_on=day, amount_vnd=7_000_000, bank_ref=ref)
+    assert await owner_val("SELECT count(*) FROM acct.bank_lines WHERE bank_ref = %s", (ref,)) == 2
+    # màn tiền ra chỉ có dòng ra; đối soát / tiền về chỉ có dòng vào
+    outs = {str(r["id"]) for r in (await q(ketoan, "acct.out_lines", state=""))["rows"]}
+    assert str(out["out_line_id"]) in outs and str(inn["line_id"]) not in outs
+    recon = {str(r["id"]) for r in (await q(ketoan, "acct.reconcile"))["rows"]}
+    assert str(inn["line_id"]) in recon and str(out["out_line_id"]) not in recon
+    # lệnh của tiền vào không nhận dòng tiền ra, và ngược lại
+    fee = await money_source.revenue(who, amount=7_000_000)
+    for op, args in (("acct.apply_line", {"line_id": str(out["out_line_id"]), "code": fee["code"]}),
+                     ("acct.ignore_line", {"line_id": str(out["out_line_id"]), "note": "thử"}),
+                     ("acct.ignore_out_line", {"line_id": str(inn["line_id"]), "note": "thử"})):
+        res = await executor.run(ketoan, op, args)
+        assert res.status == "not_found", (op, res.status, res.error)
+    # DB: dòng tiền ra không mang phần phân bổ / khấu trừ / dấu vào sổ, kể cả với chủ DB
+    for change in ("allocated_vnd = 1", "deducted_vnd = 1", "accepted_at = now()", "status = 'applied'", "status = 'ignored'"):
+        with pytest.raises(Exception, match=r"bank_lines_out_check|bank_lines_check|bank_lines_allocated_check"):
+            async with db.owner_tx() as c:
+                await c.execute(f"UPDATE acct.bank_lines SET {change} WHERE id = %s", (out["out_line_id"],))   # type: ignore[arg-type]
+    # ghi thu theo mã giao dịch ⇒ dùng dòng VÀO của mã đó; dòng ra không đổi
+    paid = await ok(ketoan, "acct.record_payment", code=fee["code"], amount_vnd=7_000_000, bank_ref=ref, confirm_payer=True)
+    assert str(paid["line_id"]) == str(inn["line_id"])
+    after = {r["direction"]: r for r in await _rows("SELECT direction, status, allocated_vnd, accepted_at FROM acct.bank_lines WHERE bank_ref = %s", (ref,))}
+    assert (after["in"]["status"], after["in"]["allocated_vnd"]) == ("applied", 7_000_000)
+    assert (after["out"]["status"], after["out"]["allocated_vnd"], after["out"]["accepted_at"]) == ("open", 0, None)
+    done = await ok(ketoan, "acct.ignore_out_line", line_id=out["out_line_id"], note="Chuyển nội bộ giữa hai tài khoản")
+    assert done["line_id"] and await owner_val("SELECT status FROM acct.bank_lines WHERE id = %s", (out["out_line_id"],)) == "ignored"
+    await _money_ok()
+
+
+async def _money_ok() -> None:
+    """Kiểm lệch tổng theo tập (acct/integrity) không còn dòng nào."""
+    from barista.modules.acct import integrity
+    assert await _rows(integrity._AR_DRIFT.format(cols="r.code")) == []   # type: ignore[arg-type]
+    assert await _rows(integrity._LINE_DRIFT.format(cols="l.id")) == []   # type: ignore[arg-type]

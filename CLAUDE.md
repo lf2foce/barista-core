@@ -55,7 +55,7 @@ Bất biến — sửa code mà phá một trong những điều này là sai, k
 5. **Chính sách là dữ liệu.** Ma trận quyền, chuỗi duyệt, luật duyệt, chính sách hoa hồng (theo ngày hiệu lực), ánh xạ
    tài khoản MISA — quản trị sửa trong app; code chỉ kiểm hợp lệ. Không viết cứng tên người / vai trò vào code nghiệp vụ.
    Bộ MẶC ĐỊNH đi kèm gói (vai, quyền, đội, chuỗi duyệt, mẫu quy trình) khai ở `Pack(...)` của gói, `presets.py` ráp, cài qua MỘT lệnh `admin.install_defaults`
-   (tạo công ty + bật gói), chỉ thêm phần thiếu — ADR 0059. Tiền vào: một giao dịch ngân hàng = một dòng `acct.statement_lines`,
+   (tạo công ty + bật gói), chỉ thêm phần thiếu — ADR 0059. Tiền vào: một giao dịch ngân hàng = một dòng `acct.bank_lines` (chiều `in`; dòng chiều `out` chỉ để đối chiếu lệnh chi — ADR 0269),
    phiếu thu là phần phân bổ của dòng (ADR 0057).
    **Luật / nghị định** (hạn nộp, ngưỡng, mức) KHÔNG viết cứng trong module: bộ quy định có phiên bản `backend/src/barista/regulations/<bộ>/<ngày hiệu lực>.json`
    (`kernel/regulations.py`, ADR 0067, runbook 13) — văn bản mới = thêm một file, có căn cứ từng quy tắc.

@@ -58,7 +58,7 @@ async def test_money_into_one_entity_cannot_pay_another_entitys_receivable(who: 
     inv, fee = f["code"], f["fee"]
     ref = f"FT{uuid.uuid4().hex[:8]}"
     await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=fee, memo=f"TT {inv}", bank_ref=ref)   # → CHINH
-    line = await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (ref,))
+    line = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (ref,))
     row = next(r for r in (await q(ketoan, "acct.reconcile"))["rows"] if r["bank_ref"] == ref)
     assert row["state"] == "unmatched" and not row["code"]                                  # không đề xuất ghép sang pháp nhân khác
     assert inv in row["hint"] and "pháp nhân MG" in row["hint"] and "chuyển nhầm" in row["hint"]   # …nhưng code nói rõ: mã của pháp nhân khác

@@ -1,4 +1,4 @@
-"""TIỀN VÀO (0057): một giao dịch ngân hàng = một dòng ``acct.statement_lines`` (``_cash_line`` / nạp sao kê); xác nhận dòng ghi sổ đủ số tiền một lần
+"""TIỀN VÀO (0057): một giao dịch ngân hàng = một dòng ``acct.bank_lines`` chiều ``in`` (``_cash_line`` / nạp sao kê); xác nhận dòng ghi sổ đủ số tiền một lần
 (``_accept``); phiếu thu là phần PHÂN BỔ của dòng vào một khoản phải thu (``_allocate``) — ghi sổ theo bản chất tiền, phí thu hộ một công thức
 (``fee_earned``). Phiếu thu nhập tay (``acct.record_payment``) cũng đi qua dòng tiền."""
 
@@ -26,7 +26,7 @@ from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
 # ── Tiền vào: một giao dịch ngân hàng = một dòng; phiếu thu = phần phân bổ của dòng (quyết định 0057) ──
 #
-# Mỗi đồng vào tài khoản là MỘT dòng acct.statement_lines — mã giao dịch ngân hàng duy nhất ở ĐÂY, nên cùng một mã không thể thành hai lần thu.
+# Mỗi đồng vào tài khoản là MỘT dòng acct.bank_lines — mã giao dịch ngân hàng duy nhất ở ĐÂY, nên cùng một mã không thể thành hai lần thu.
 # Xác nhận dòng ⇒ ghi sổ ĐỦ số tiền một lần (tiền gửi / "tiền về chưa phân bổ"); phân bổ từng phần vào khoản phải thu (mọi gói lập qua
 # acct.issue_receivable — 0057 / 0079) chuyển tiền từ "chưa phân bổ" sang đúng tài khoản theo bản chất. DB giữ 0 ≤ đã phân bổ ≤ số tiền; dòng chỉ
 # "xong" khi phân bổ hết — tiền thừa nằm ở "chưa phân bổ", không biến mất. Phiếu thu nhập tay cũng đi qua đây (dòng nguồn "manual").
@@ -46,7 +46,7 @@ async def _cash_line(ctx: Ctx, *, amount: int, received_on: date, bank_ref: str,
     không thì từ chối; chưa có ⇒ tạo dòng "manual". Trả dòng đã khoá."""
     ref = bank_ref.strip()
     if ref:
-        line = await ctx.one("SELECT * FROM acct.statement_lines WHERE bank_ref = %s FOR UPDATE", (ref,))
+        line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND bank_ref = %s FOR UPDATE", (ref,))
         if line is not None:
             rest = line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"]
             if line["status"] == "ignored" or rest < amount:
@@ -54,12 +54,12 @@ async def _cash_line(ctx: Ctx, *, amount: int, received_on: date, bank_ref: str,
             return line
     try:
         async with ctx.conn.transaction():
-            lid = await ctx.val("""INSERT INTO acct.statement_lines (received_on, amount_vnd, memo, bank_ref, source, created_by, entity_id)
+            lid = await ctx.val("""INSERT INTO acct.bank_lines (received_on, amount_vnd, memo, bank_ref, source, created_by, entity_id)
                                    VALUES (%s, %s, %s, %s, 'manual', core.me(), %s) RETURNING id""",
                                 (received_on, amount, memo, ref, entity))
     except pg.UniqueViolation as e:   # cùng mã ghi đồng thời ở hai nơi
         raise Conflict(f"Mã giao dịch {ref} đã ghi") from e
-    line = await ctx.one("SELECT * FROM acct.statement_lines WHERE id = %s FOR UPDATE", (lid,))
+    line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (lid,))
     assert line is not None
     return line
 
@@ -72,7 +72,7 @@ async def _accept(ctx: Ctx, line: dict[str, Any]) -> None:
                       ref=line["bank_ref"], lines=[("cash:bank", line["amount_vnd"]), ("unapplied:bank", -line["amount_vnd"])],
                       entity=line["entity_id"],   # tiền vào tài khoản ngân hàng của pháp nhân nào ⇒ sổ pháp nhân đó (0099)
                       on=line["received_on"])     # 0119: ngày TIỀN VỀ của dòng sao kê, không phải ngày kế toán bấm
-    line["accepted_at"] = await ctx.val("UPDATE acct.statement_lines SET accepted_at = now() WHERE id = %s RETURNING accepted_at", (line["id"],))
+    line["accepted_at"] = await ctx.val("UPDATE acct.bank_lines SET accepted_at = now() WHERE id = %s AND direction = 'in' RETURNING accepted_at", (line["id"],))
 
 
 def _payer_gate(line: dict[str, Any], t: dict[str, Any], confirmed: bool) -> None:
@@ -125,8 +125,8 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
     ctx.emit("acct.payment_received", receivable_id=t["id"], code=t["code"], source=t["source"], source_ref=t["source_ref"], paid_vnd=paid,
              amount_vnd=t["amount_vnd"], payment_vnd=amount)
     allocated = line["allocated_vnd"] + amount
-    await ctx.exec("""UPDATE acct.statement_lines SET allocated_vnd = %s, status = CASE WHEN %s = amount_vnd + deducted_vnd THEN 'applied' ELSE status END,
-                      decided_by = core.me(), decided_at = now() WHERE id = %s""", (allocated, allocated, line["id"]))
+    await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = %s, status = CASE WHEN %s = amount_vnd + deducted_vnd THEN 'applied' ELSE status END,
+                      decided_by = core.me(), decided_at = now() WHERE id = %s AND direction = 'in'""", (allocated, allocated, line["id"]))
     line["allocated_vnd"] = allocated
     return {"ref": t["code"], "status": status, "amount_vnd": amount, "payment_id": pid, "fee_vnd": fee_now, "party": t["party"],
             "line_id": line["id"], "line_left": line["amount_vnd"] + line["deducted_vnd"] - allocated}
@@ -194,8 +194,8 @@ async def add_statement_line(ctx: Ctx, inp: StatementLine) -> dict[str, Any]:
     if msg := await locked_message(ctx, eid, inp.received_on):   # 0119: dòng tiền thuộc kỳ đã khoá không ghi sổ được ⇒ từ chối ngay lúc nạp
         raise Invalid(msg)
     lid = await ctx.val(
-        """INSERT INTO acct.statement_lines (received_on, amount_vnd, memo, payer, bank_ref, source, created_by, entity_id, bank_account_id)
-           VALUES (%s, %s, %s, %s, %s, %s, core.me(), %s, %s) ON CONFLICT (tenant_id, bank_ref) WHERE bank_ref <> '' DO NOTHING RETURNING id""",
+        """INSERT INTO acct.bank_lines (received_on, amount_vnd, memo, payer, bank_ref, source, created_by, entity_id, bank_account_id)
+           VALUES (%s, %s, %s, %s, %s, %s, core.me(), %s, %s) ON CONFLICT (tenant_id, direction, bank_ref) WHERE bank_ref <> '' DO NOTHING RETURNING id""",
         (inp.received_on, inp.amount_vnd, inp.memo.strip(), inp.payer.strip(), inp.bank_ref.strip(), source, eid,
          account["id"] if account else None))
     if lid is None:

@@ -7,7 +7,7 @@ mọi định nghĩa dưới đây dựng trên đúng bốn trạng thái có s
 ĐỊNH NGHĨA (một nguồn cho tập dữ liệu ``acct.ds_dossiers`` lẫn màn "Bảo đảm tiền" — cùng ``BASE``):
 
 * **Tiền lệch phát hiện** ("caught") = số tiền của GIAO DỊCH NGÂN HÀNG (dòng sao kê) mà hệ thống đã mở hồ sơ vì không khớp công nợ — ``facts.line.amount_vnd``.
-  Số tiền của dòng sao kê không đổi sau khi nạp; hồ sơ chụp nó lúc dựng ⇒ đọc từ hồ sơ (không JOIN ``acct.statement_lines``, bảng đó chỉ người phạm vi cả
+  Số tiền của dòng sao kê không đổi sau khi nạp; hồ sơ chụp nó lúc dựng ⇒ đọc từ hồ sơ (không JOIN ``acct.bank_lines``, bảng đó chỉ người phạm vi cả
   công ty thấy ⇒ người phạm vi hẹp sẽ ra 0 đ giả). Tính theo NGÀY MỞ hồ sơ. Gồm cả hồ sơ sau đó bị đóng vì không phải khoản lệch (xem "Đã đóng — không phải
   khoản lệch" để trừ ra). KHÔNG phải "phần thiếu so với công nợ": phần thiếu lúc mở không được lưu bất biến (``facts`` được làm mới khi hồ sơ còn mở).
 * **Đã xử lý xong** ("resolved / recovered") = hồ sơ ở ``resolved`` HOẶC ``written_off``: code đã kiểm dòng tiền phân bổ HẾT vào khoản phải thu và các khoản hồ
@@ -119,7 +119,7 @@ class AssuranceIn(Input):
 # được một phần / sai mẫu), nên màn KHÔNG được báo xanh chỉ vì "không còn hồ sơ mở" (rà 23/11/2026: ô xanh trong khi còn dòng chưa khớp từ 01/11).
 STALE_DAYS = 3
 STALE_SQL: LiteralString = """SELECT count(*) AS n, coalesce(sum(amount_vnd - allocated_vnd), 0)::bigint AS amount_vnd, min(received_on) AS since
-                               FROM acct.statement_lines WHERE status = 'open' AND received_on <= %s"""
+                               FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND received_on <= %s"""
 
 
 @m.query("assurance", resource="acct", title="Bảo đảm tiền", min_scope="all")

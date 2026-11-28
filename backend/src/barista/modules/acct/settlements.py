@@ -1188,7 +1188,7 @@ class RecoveryReceipt(Input):
 @m.query("recovery_line_options", resource="acct", title="Dòng sao kê còn tiền chưa phân bổ", min_scope="all")
 async def recovery_line_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     rows = await ctx.all(
-        "SELECT id,received_on,amount_vnd+deducted_vnd-allocated_vnd AS rest,memo FROM acct.statement_lines WHERE status='open' "
+        "SELECT id,received_on,amount_vnd+deducted_vnd-allocated_vnd AS rest,memo FROM acct.bank_lines WHERE direction = 'in' AND status='open' "
         "AND amount_vnd+deducted_vnd>allocated_vnd ORDER BY received_on DESC LIMIT 200"
     )
     return [{"value": str(r["id"]), "label": f"{r['received_on']:%d/%m/%Y} — còn {money(r['rest'])} — {r['memo'][:60]}"} for r in rows]
@@ -1206,7 +1206,7 @@ async def recover_payment(ctx: Ctx, inp: RecoveryReceipt) -> dict[str, Any]:
     if not p:
         raise NotFound("Không thấy khoản cần thu hồi")
     await _lock(ctx, p["party_id"], p["entity_id"])
-    line = await ctx.one("SELECT * FROM acct.statement_lines WHERE id=%s AND status<>'ignored' FOR UPDATE", (inp.line_id,))
+    line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id=%s AND status<>'ignored' FOR UPDATE", (inp.line_id,))
     if not line or line["entity_id"] != p["entity_id"]:
         raise Invalid("Sao kê không tồn tại hoặc khác pháp nhân")
     old = await ctx.one("SELECT * FROM acct.recovery_receipts WHERE payable_id=%s AND line_id=%s", (p["id"], line["id"]))
@@ -1233,7 +1233,7 @@ async def recover_payment(ctx: Ctx, inp: RecoveryReceipt) -> dict[str, Any]:
     )
     allocated = line["allocated_vnd"] + inp.amount_vnd
     await ctx.exec(
-        "UPDATE acct.statement_lines SET allocated_vnd=%s,status=CASE WHEN amount_vnd+deducted_vnd=%s THEN 'applied' ELSE 'open' END,decided_by=core.me(),decided_at=now() WHERE id=%s",
+        "UPDATE acct.bank_lines SET allocated_vnd=%s,status=CASE WHEN amount_vnd+deducted_vnd=%s THEN 'applied' ELSE 'open' END,decided_by=core.me(),decided_at=now() WHERE id=%s",
         (allocated, allocated, line["id"]),
     )
     return {"recovered_vnd": inp.amount_vnd}

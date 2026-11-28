@@ -24,7 +24,7 @@ from barista.modules.acct.receivables import _rest, _target
 
 # ── Đối soát sao kê (họp khách 31/10 — docs/clients/<khách>, F02/F03 — quyết định 0055) ──
 #
-# Dòng tiền VÀO (sao kê ngân hàng, bảng đối soát của bên trả, ảnh trợ lý đọc) nạp vào acct.statement_lines — chưa đụng sổ cái. CODE khớp từng
+# Dòng tiền VÀO (sao kê ngân hàng, bảng đối soát của bên trả, ảnh trợ lý đọc) nạp vào acct.bank_lines — chưa đụng sổ cái. CODE khớp từng
 # dòng với KHOẢN PHẢI THU: mã khoản / mã riêng phụ (số giao dịch, hợp đồng) / chữ gợi ý (mã căn) trong nội dung chuyển khoản + so số tiền với số
 # còn phải thu. Người bấm "ghi" ⇒ phân bổ (sổ cái, sự kiện cho gói nguồn). Chênh lệch KHÔNG tự xoá nợ: ghi phần đã nhận + một việc cho kế
 # toán kèm gợi ý nguyên nhân (luật hạch toán phần chênh chờ khách chốt).
@@ -217,8 +217,8 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
 async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[str, Any]]:
     # dòng đã ghi một phần (tiền thừa sau lần phân bổ trước) chỉ khớp tiếp phần CHƯA phân bổ
     lines = await ctx.all("""SELECT id, received_on, amount_vnd + deducted_vnd - allocated_vnd AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
-                                    bank_ref, source, entity_id, accepted_at FROM acct.statement_lines
-                             WHERE status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
+                                    bank_ref, source, entity_id, accepted_at FROM acct.bank_lines
+                             WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
     receivables = await ctx.all("""SELECT id, code, source, party, amount_vnd, paid_vnd, due_on, status, match_hints, match_keys, entity_id, invoice_no
                                    FROM acct.receivables WHERE status <> 'void'""")
     # 0099: tiền về tài khoản của pháp nhân nào chỉ khớp khoản phải thu CỦA pháp nhân đó (thu hộ giữa pháp nhân chưa hỗ trợ — không đề xuất)
@@ -312,7 +312,7 @@ async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool
     no = (ref or r["code"]).strip().upper()
     if not no:
         raise Invalid("Dòng này chưa khớp khoản nào — chọn khoản phải thu")
-    line = await ctx.one("SELECT * FROM acct.statement_lines WHERE id = %s AND status = 'open' FOR UPDATE", (r["id"],))
+    line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE", (r["id"],))
     if line is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     t = await _target(ctx, no)
@@ -379,7 +379,7 @@ class IgnoreLine(Input):
 
 @m.command("ignore_line", resource="acct", title="Bỏ qua dòng sao kê")
 async def ignore_line(ctx: Ctx, inp: IgnoreLine) -> dict[str, Any]:
-    line = await ctx.one("SELECT allocated_vnd, amount_vnd, accepted_at FROM acct.statement_lines WHERE id = %s AND status = 'open' FOR UPDATE",
+    line = await ctx.one("SELECT allocated_vnd, amount_vnd, accepted_at FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE",
                          (inp.line_id,))
     if line is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
@@ -387,6 +387,6 @@ async def ignore_line(ctx: Ctx, inp: IgnoreLine) -> dict[str, Any]:
         # tiền đã vào sổ ⇒ không "bỏ qua" được phần còn lại: phân bổ vào khoản khác; hoàn / ghi khác chờ khách chốt luật (G17)
         raise Invalid(f"Dòng đã ghi {_vnd(line['allocated_vnd'])} — phần còn lại {_vnd(line['amount_vnd'] - line['allocated_vnd'])} là tiền về "
                       "chưa phân bổ: phân bổ vào khoản khác (Ghi phiếu thu, chọn khoản)")
-    await ctx.exec("""UPDATE acct.statement_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
-                      WHERE id = %s""", (inp.note, inp.line_id))
+    await ctx.exec("""UPDATE acct.bank_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
+                      WHERE id = %s AND direction = 'in'""", (inp.note, inp.line_id))
     return {"line_id": inp.line_id, "summary": "Đã bỏ qua dòng sao kê"}

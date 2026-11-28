@@ -34,7 +34,7 @@ async def test_bank_export_is_imported_matched_and_applied(who: Who) -> None:
     assert dry.ok, dry.error
     assert (await imports.run_import(ketoan, "acct.add_statement_line", rows, dry_run=False)).ok
     assert (await imports.run_import(ketoan, "acct.add_statement_line", rows, dry_run=False)).ok        # nạp lại cùng sao kê
-    assert await owner_val("SELECT count(*) FROM acct.statement_lines WHERE bank_ref LIKE %s", (f"FT{tag}%",)) == 2
+    assert await owner_val("SELECT count(*) FROM acct.bank_lines WHERE bank_ref LIKE %s", (f"FT{tag}%",)) == 2
 
     page = await q(ketoan, "acct.reconcile")
     mine = {r["bank_ref"]: r for r in page["rows"] if r["bank_ref"].startswith(f"FT{tag}")}
@@ -49,11 +49,11 @@ async def test_bank_export_is_imported_matched_and_applied(who: Who) -> None:
     assert a["inv"] in done["codes"] and b["inv"] not in done["codes"]                           # dòng lệch không ghi hàng loạt
     await events.drain()
     assert await owner_val("SELECT status FROM acct.receivables WHERE code = %s", (a["inv"],)) == "paid"
-    assert await owner_val("SELECT status FROM acct.statement_lines WHERE bank_ref = %s", (f"FT{tag}1",)) == "applied"
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE bank_ref = %s", (f"FT{tag}1",)) == "applied"
     assert await _wallet(sale) - before == a["bonus"]                                            # thưởng về ví theo sự kiện sẵn có của Tài chính
     assert await owner_val("SELECT count(*) FROM work.events WHERE item_id = %s AND kind = 'woke'", (a["work"],)) == 1
 
-    line_b = await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (f"FT{tag}2",))
+    line_b = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (f"FT{tag}2",))
     res = await ok(ketoan, "acct.apply_line", line_id=line_b)
     assert res["diff"] == b["fee"] // 10 and res["task_id"]
     assert await owner_val("SELECT status FROM acct.receivables WHERE code = %s", (b["inv"],)) == "partial"   # ghi phần đã nhận, KHÔNG xoá nợ
@@ -68,14 +68,14 @@ async def test_unmatched_line_needs_a_chosen_receivable_and_can_be_ignored(who: 
     o = await helpers.signed(who)
     ref = f"FT{uuid.uuid4().hex[:8]}"
     await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=o["fee"] + 7, memo="chuyen tien", bank_ref=ref)
-    line = await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (ref,))
+    line = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (ref,))
     r = await executor.run(ketoan, "acct.apply_line", {"line_id": str(line)})
     assert r.status == "invalid" and "chọn khoản phải thu" in r.error
     res = await ok(ketoan, "acct.apply_line", line_id=line, code=o["inv"])                        # người chọn ⇒ ghi đủ, phần thừa thành việc
     assert res["amount_vnd"] == o["fee"] and res["diff"] == -7 and res["task_id"]
     ref2 = f"FT{uuid.uuid4().hex[:8]}"
     await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=5_000_000, memo="khach dat coc", bank_ref=ref2)
-    line2 = await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (ref2,))
+    line2 = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (ref2,))
     await ok(ketoan, "acct.ignore_line", line_id=line2, note="Tiền cọc của khách, không phải phí đơn")
-    assert await owner_val("SELECT status FROM acct.statement_lines WHERE id = %s", (line2,)) == "ignored"
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE id = %s", (line2,)) == "ignored"
     await events.drain()

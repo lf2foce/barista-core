@@ -168,16 +168,16 @@ SELECT :'tid'::uuid, 'HD-' || d.code, 'commission.fee', d.id::text, 'Phí môi g
        ARRAY[d.unit_code], CASE WHEN d.n % 3 = 0 THEN d.fee_vnd ELSE 0 END, d.signed_on, d.signed_on + 30,
        CASE WHEN d.n % 3 = 0 THEN 'paid' ELSE 'open' END, NULL, 'receivable:developers', ARRAY[d.code], 'perf:' || d.id, (SELECT entity_id FROM catalog.projects WHERE code = 'HSR')
 FROM dl d WHERE d.status = 'signed' AND d.fee_vnd > 0;
-INSERT INTO acct.statement_lines (tenant_id, received_on, amount_vnd, memo, payer, bank_ref, source, status, allocated_vnd, entity_id)
+INSERT INTO acct.bank_lines (tenant_id, received_on, amount_vnd, memo, payer, bank_ref, source, status, allocated_vnd, entity_id)
 SELECT :'tid'::uuid, r.issued_on + 20, r.amount_vnd, 'CK phi moi gioi ' || r.match_keys[1], r.party, 'PERF' || row_number() over (), 'excel', 'applied', r.amount_vnd, r.entity_id
 FROM acct.receivables r WHERE r.status = 'paid' AND r.code ~ '^HD-GD-P';
-INSERT INTO acct.statement_lines (tenant_id, received_on, amount_vnd, memo, payer, bank_ref, source, status, allocated_vnd, entity_id)
+INSERT INTO acct.bank_lines (tenant_id, received_on, amount_vnd, memo, payer, bank_ref, source, status, allocated_vnd, entity_id)
 SELECT :'tid'::uuid, core.today() - g % 400, 1000000 * (1 + g % 500), 'Chuyen tien ' || g, 'Khach ' || g, 'PERFX' || g, 'excel', CASE WHEN g % 4 = 0 THEN 'open' ELSE 'ignored' END, 0,
        (SELECT entity_id FROM catalog.projects WHERE code = 'HSR')
 FROM generate_series(1, 6000) g;
 INSERT INTO acct.payments (tenant_id, receivable_id, line_id, amount_vnd, received_on, entity_id)
 SELECT :'tid'::uuid, r.id, l.id, r.amount_vnd, l.received_on, r.entity_id
-FROM acct.receivables r JOIN acct.statement_lines l ON l.memo = 'CK phi moi gioi ' || r.match_keys[1] WHERE r.code ~ '^HD-GD-P' AND r.status = 'paid';
+FROM acct.receivables r JOIN acct.bank_lines l ON l.memo = 'CK phi moi gioi ' || r.match_keys[1] WHERE r.code ~ '^HD-GD-P' AND r.status = 'paid';
 
 -- ---------- quy trình: hồ sơ giao dịch + việc ----------
 INSERT INTO flow.cases (tenant_id, template_id, subject_kind, subject_id, title, stage_key, status, owner_id, team_id, opened_at, stage_since)
@@ -256,4 +256,4 @@ SELECT 'customers' t, count(*) FROM crm.customers UNION ALL SELECT 'leads', coun
 UNION ALL SELECT 'deals', count(*) FROM deals.deals UNION ALL SELECT 'installments', count(*) FROM deals.installments UNION ALL SELECT 'units', count(*) FROM catalog.units
 UNION ALL SELECT 'postings', count(*) FROM ledger.postings UNION ALL SELECT 'messages', count(*) FROM talk.messages UNION ALL SELECT 'threads', count(*) FROM talk.threads
 UNION ALL SELECT 'users', count(*) FROM core.memberships UNION ALL SELECT 'flow.tasks', count(*) FROM flow.tasks UNION ALL SELECT 'kb.chunks', count(*) FROM kb.chunks
-UNION ALL SELECT 'receivables', count(*) FROM acct.receivables UNION ALL SELECT 'statement_lines', count(*) FROM acct.statement_lines UNION ALL SELECT 'parties', count(*) FROM parties.parties;
+UNION ALL SELECT 'receivables', count(*) FROM acct.receivables UNION ALL SELECT 'statement_lines', count(*) FROM acct.bank_lines UNION ALL SELECT 'parties', count(*) FROM parties.parties;

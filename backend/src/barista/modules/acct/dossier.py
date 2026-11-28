@@ -150,8 +150,8 @@ def _line_dict(r: dict[str, Any]) -> dict[str, Any]:
 
 async def _analyse(ctx: Ctx, w: dict[str, Any], ln: dict[str, Any]) -> dict[str, Any]:
     cands = L.score_candidates(ln, w["recs"], w["vat"], today())
-    others = await ctx.all("""SELECT id, received_on, amount_vnd, payer, memo, bank_ref, status, allocated_vnd, entity_id FROM acct.statement_lines
-                              WHERE entity_id = %s AND id <> %s AND amount_vnd = %s AND status <> 'ignored' AND received_on BETWEEN %s AND %s""",
+    others = await ctx.all("""SELECT id, received_on, amount_vnd, payer, memo, bank_ref, status, allocated_vnd, entity_id FROM acct.bank_lines
+                              WHERE direction = 'in' AND entity_id = %s AND id <> %s AND amount_vnd = %s AND status <> 'ignored' AND received_on BETWEEN %s AND %s""",
                            (ln["entity_id"], ln["id"], ln["amount_vnd"], ln["received_on"] - timedelta(days=L.DUP_WINDOW_DAYS), ln["received_on"] + timedelta(days=L.DUP_WINDOW_DAYS)))
     expl = L.explain(ln, w["recs"], cands, others, w["vat"], w["entities"], _param(w["rules"], ln["entity_id"], "fee_tolerance_vnd", FEE_TOLERANCE))
     return {"cands": cands, "expl": expl}
@@ -211,7 +211,7 @@ async def _evaluate(ctx: Ctx, d: dict[str, Any]) -> str | None:
     """Kiểm điều kiện xong BẰNG CODE: trả trạng thái mới nếu hồ sơ phải đóng, None nếu còn mở. Đóng rồi thì đánh thức việc theo dõi."""
     if d["status"] != "open":
         return None
-    ln = await ctx.one("SELECT status, amount_vnd + deducted_vnd - allocated_vnd AS left FROM acct.statement_lines WHERE id = %s", (d["line_id"],))
+    ln = await ctx.one("SELECT status, amount_vnd + deducted_vnd - allocated_vnd AS left FROM acct.bank_lines WHERE direction = 'in' AND id = %s", (d["line_id"],))
     if ln is None:
         return None
     new, note = None, ""
@@ -241,7 +241,7 @@ async def _refresh(ctx: Ctx, w: dict[str, Any], d: dict[str, Any]) -> bool:
     """Tính lại ứng viên / lời giải thích theo dữ liệu hiện tại (dòng đã ghi một phần, khoản mới lập…). Đóng nếu đủ điều kiện. True = còn mở."""
     if await _evaluate(ctx, d):
         return False
-    row = await ctx.one("SELECT * FROM acct.statement_lines WHERE id = %s", (d["line_id"],))
+    row = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s", (d["line_id"],))
     if row is None or row["status"] != "open":
         return True
     ln = _line_dict(row)
@@ -261,7 +261,7 @@ async def _refresh(ctx: Ctx, w: dict[str, Any], d: dict[str, Any]) -> bool:
 @m.command("scan_discrepancies", resource="acct", title="Dựng và làm mới hồ sơ khoản lệch", internal=True,
            # BẬT THEO CÔNG TY (soát 14/11): chỉ công ty đã đặt ít nhất một luật phân công khoản lệch còn hiệu lực, và chỉ dòng nhận TỪ NGÀY đặt luật
            # đầu tiên — bật không làm bùng hàng loạt hồ sơ / việc cho dòng tồn cũ (dòng cũ: lập tay ``acct.build_dossier``)
-           sweep="""SELECT tenant_id FROM acct.statement_lines l WHERE l.status = 'open' AND l.received_on < core.today_of(l.tenant_id)
+           sweep="""SELECT tenant_id FROM acct.bank_lines l WHERE l.direction = 'in' AND l.status = 'open' AND l.received_on < core.today_of(l.tenant_id)
                        AND l.received_on >= (SELECT min(r.created_at)::date FROM acct.discrepancy_rules r WHERE r.tenant_id = l.tenant_id AND r.active)
                        AND NOT EXISTS (SELECT 1 FROM acct.discrepancy_dossiers d WHERE d.tenant_id = l.tenant_id AND d.line_id = l.id)
                     UNION SELECT tenant_id FROM acct.discrepancy_dossiers WHERE status = 'open' AND refreshed_at < now() - interval '20 minutes'""")
@@ -272,7 +272,7 @@ async def scan_discrepancies(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     opened = 0
     since = await ctx.val("SELECT min(created_at)::date FROM acct.discrepancy_rules WHERE active")
     lines = [] if since is None else await ctx.all(
-        """SELECT * FROM acct.statement_lines l WHERE status = 'open' AND received_on >= %s
+        """SELECT * FROM acct.bank_lines l WHERE direction = 'in' AND status = 'open' AND received_on >= %s
              AND NOT EXISTS (SELECT 1 FROM acct.discrepancy_dossiers d WHERE d.line_id = l.id)
            ORDER BY received_on, id LIMIT %s""", (since, MAX_PER_SCAN))
     for r in lines:
@@ -331,7 +331,7 @@ class LineRef(Input):
 async def build_dossier(ctx: Ctx, inp: LineRef) -> dict[str, Any]:
     """Kế toán lập tay cho một dòng còn mở (không đợi vòng quét). Mỗi dòng một hồ sơ: đã có ⇒ trả hồ sơ cũ."""
     ctx.require("acct", "write")
-    row = await ctx.one("SELECT * FROM acct.statement_lines WHERE id = %s AND status = 'open'", (inp.line_id,))
+    row = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open'", (inp.line_id,))
     if row is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     if old := await ctx.val("SELECT code FROM acct.discrepancy_dossiers WHERE line_id = %s", (inp.line_id,)):

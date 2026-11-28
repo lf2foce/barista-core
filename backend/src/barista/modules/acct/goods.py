@@ -140,7 +140,7 @@ async def settle_line(ctx: Ctx, inp: SettleLine) -> dict[str, Any]:
         raise Invalid("Bảng kê có khoản phải thu lặp lại")
     if bad := [d.account for d in inp.deductions if not owned_account(d.account, module, DEDUCTION_PREFIXES)]:
         raise Invalid(f"Khấu trừ vào tài khoản không cho phép (phải là tài khoản chi phí / phải trả cố định của gói {module}): {', '.join(bad)}")
-    line = await ctx.one("SELECT * FROM acct.statement_lines WHERE bank_ref = %s FOR UPDATE", (inp.bank_ref.strip(),))
+    line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND bank_ref = %s FOR UPDATE", (inp.bank_ref.strip(),))
     if line is None or not inp.bank_ref.strip():
         raise NotFound(f"Chưa có dòng sao kê mã {inp.bank_ref} — nạp sao kê trước")
     if line["status"] != "open" or line["allocated_vnd"] or line["deducted_vnd"]:
@@ -171,7 +171,7 @@ async def settle_line(ctx: Ctx, inp: SettleLine) -> dict[str, Any]:
                 """INSERT INTO acct.line_deductions (line_id, account, amount_vnd, memo, source, source_ref, journal_id, created_by)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, core.me())""",
                 [(line["id"], d.account, d.amount_vnd, d.memo[:300], inp.source, inp.source_ref[:200], jid) for d in inp.deductions])
-        await ctx.exec("UPDATE acct.statement_lines SET deducted_vnd = %s WHERE id = %s", (ded, line["id"]))
+        await ctx.exec("UPDATE acct.bank_lines SET deducted_vnd = %s WHERE id = %s", (ded, line["id"]))
         line["deducted_vnd"] = ded
     for i in inp.items:
         await _allocate(ctx, line, found[(i.source, i.source_ref)]["code"], i.amount_vnd)

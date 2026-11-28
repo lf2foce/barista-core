@@ -126,7 +126,7 @@ async def _recv(who: Who, amount: int, party: str = "", entity_code: str = "", o
 async def _line(who: Who, amount: int, memo: str, payer: str = "", age: int = 6) -> str:
     ref = f"FT{uuid.uuid4().hex[:10]}"
     await ok(await who("ketoan"), "acct.add_statement_line", received_on=(today() - timedelta(days=age)).isoformat(), amount_vnd=amount, memo=memo, payer=payer, bank_ref=ref)
-    return str(await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (ref,)))
+    return str(await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (ref,)))
 
 
 async def _scan(who: Who, *, enable: bool = True) -> dict[str, Any]:

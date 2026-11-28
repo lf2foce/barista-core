@@ -125,8 +125,8 @@ async def test_statement_line_with_payment_code_becomes_a_payment(who: Who) -> N
     assert (row["state"], row["code"], row["how"]) == ("full", ar["code"], "mã khoản")
     await ok(ketoan, "acct.apply_line", line_id=row["id"])
     assert await owner_val("SELECT status FROM acct.receivables WHERE code = %s", (ar["code"],)) == "paid"
-    assert await owner_val("SELECT status FROM acct.statement_lines WHERE bank_ref = %s", (f"FT{tag}",)) == "applied"
-    assert await owner_val("SELECT count(*) FROM acct.payments p JOIN acct.statement_lines l ON l.id = p.line_id WHERE l.bank_ref = %s",
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE bank_ref = %s", (f"FT{tag}",)) == "applied"
+    assert await owner_val("SELECT count(*) FROM acct.payments p JOIN acct.bank_lines l ON l.id = p.line_id WHERE l.bank_ref = %s",
                            (f"FT{tag}",)) == 1
     opts = {o["value"] for o in await q(ketoan, "acct.collect_options")}
     assert ar["code"] not in opts                                                       # đã thu ⇒ không còn trong ô chọn
@@ -171,7 +171,7 @@ async def test_one_bank_transaction_is_recorded_once_across_flows(who: Who, demo
     assert r.status == "conflict" and f"FT{tag}" in r.error
     assert await _bal("cash:bank") == cash0 + 1_000_000
     await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=1_000_000, memo="nap lai", bank_ref=f"FT{tag}")
-    assert await owner_val("SELECT count(*) FROM acct.statement_lines WHERE bank_ref = %s", (f"FT{tag}",)) == 1   # nạp sao kê sau cũng không nhân đôi
+    assert await owner_val("SELECT count(*) FROM acct.bank_lines WHERE bank_ref = %s", (f"FT{tag}",)) == 1   # nạp sao kê sau cũng không nhân đôi
 
 
 async def test_overpayment_stays_in_the_books_as_unapplied_until_allocated(who: Who) -> None:
@@ -183,17 +183,17 @@ async def test_overpayment_stays_in_the_books_as_unapplied_until_allocated(who: 
     b = await _issue(ketoan, source_ref=f"{tag}#b", nature="revenue", amount_vnd=2_000_000)
     cash0, un0 = await _bal("cash:bank"), await _bal("unapplied:bank")
     await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=12_000_000, memo=f"CK {a['code']}", bank_ref=f"FT{tag}")
-    line = await owner_val("SELECT id FROM acct.statement_lines WHERE bank_ref = %s", (f"FT{tag}",))
+    line = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s", (f"FT{tag}",))
     res = await ok(ketoan, "acct.apply_line", line_id=line)
     assert (res["amount_vnd"], res["diff"], res["line_left"]) == (10_000_000, -2_000_000, 2_000_000) and res["task_id"]
     assert await _bal("cash:bank") == cash0 + 12_000_000 and await _bal("unapplied:bank") == un0 - 2_000_000
-    assert await owner_val("SELECT status FROM acct.statement_lines WHERE id = %s", (line,)) == "open"
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE id = %s", (line,)) == "open"
     row = next(r for r in (await q(ketoan, "acct.reconcile"))["rows"] if str(r["id"]) == str(line))
     assert (row["amount_vnd"], row["allocated_vnd"]) == (2_000_000, 10_000_000)            # bảng đối soát còn hiện phần chưa ghi
     r = await executor.run(ketoan, "acct.ignore_line", {"line_id": str(line), "note": "x"})
     assert r.status == "invalid" and "chưa phân bổ" in r.error
     await ok(ketoan, "acct.apply_line", line_id=line, code=b["code"])
-    assert await owner_val("SELECT status FROM acct.statement_lines WHERE id = %s", (line,)) == "applied"
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE id = %s", (line,)) == "applied"
     assert await _bal("unapplied:bank") == un0
 
 

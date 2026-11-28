@@ -172,7 +172,7 @@ async def place_refund(ctx: Ctx, inp: PlaceRefund) -> dict[str, Any]:
     jid = posted.journal_id
     await ctx.exec("INSERT INTO acct.placement_receipts (line_id, amount_vnd, journal_id, source, source_ref) VALUES (%s, %s, %s, %s, %s)",
                    (line["id"], inp.amount_vnd, jid, inp.source, inp.source_ref))   # phần phân bổ của dòng có dòng riêng (bất biến dòng sao kê)
-    await ctx.exec("""UPDATE acct.statement_lines SET allocated_vnd = allocated_vnd + %s,
+    await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd + %s,
                           status = CASE WHEN allocated_vnd + %s = amount_vnd + deducted_vnd THEN 'applied' ELSE status END, decided_by = core.me(), decided_at = now()
                       WHERE id = %s""", (inp.amount_vnd, inp.amount_vnd, line["id"]))
     return {"journal_id": jid, "line_id": line["id"], "created": True}
@@ -211,10 +211,10 @@ async def place_reverse(ctx: Ctx, inp: PlaceReverse) -> dict[str, Any]:
     jid = undo.journal_id
     receipt = await ctx.one("SELECT line_id, amount_vnd FROM acct.placement_receipts WHERE journal_id = %s", (orig["id"],))
     if receipt is not None:   # tiền hoàn bị đảo ⇒ dòng âm + phần đã phân bổ của dòng sao kê gốc mở lại (tiền vẫn ở ngân hàng — phân bổ lại ở Đối soát)
-        await ctx.one("SELECT id FROM acct.statement_lines WHERE id = %s FOR UPDATE", (receipt["line_id"],))
+        await ctx.one("SELECT id FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (receipt["line_id"],))
         await ctx.exec("INSERT INTO acct.placement_receipts (line_id, amount_vnd, journal_id, source, source_ref) VALUES (%s, %s, %s, %s, %s)",
                        (receipt["line_id"], -receipt["amount_vnd"], jid, inp.source, inp.source_ref))
-        await ctx.exec("""UPDATE acct.statement_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()
+        await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()
                           WHERE id = %s""", (receipt["amount_vnd"], receipt["line_id"]))
     for code, lo_ok in ((placed, True), (interest, False)):
         bal = await ledger.balance(ctx, code)

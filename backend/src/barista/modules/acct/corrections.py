@@ -217,13 +217,13 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
             continue
         if on < p["received_on"]:
             raise Invalid(f"Ngày đảo không được trước ngày thu {p['received_on']:%d/%m/%Y}")
-        await ctx.one("SELECT id FROM acct.statement_lines WHERE id = %s FOR UPDATE", (p["line_id"],))
+        await ctx.one("SELECT id FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (p["line_id"],))
         rid = uuid4()
         jid = (await ledger.post(ctx, key=f"acct.payment_reversal:{rid}", memo=f"Đảo phiếu thu {t['code']}: {reason}"[:300], source="acct.payment_reversal",
                                 ref=t["code"], lines=[(t["receivable_account"], part), ("unapplied:bank", -part)], entity=t["entity_id"], on=on)).journal_id
         await ctx.exec("""INSERT INTO acct.payment_reversals (id, payment_id, amount_vnd, reason, corrects, reversed_on, journal_id, created_by)
                           VALUES (%s, %s, %s, %s, %s, %s, %s, core.me())""", (rid, p["id"], part, reason, corrects, on, jid))
-        await ctx.exec("""UPDATE acct.statement_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()
+        await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()
                           WHERE id = %s""", (part, p["line_id"]))
         left -= part
         if not left:
@@ -386,15 +386,15 @@ async def record_unapplied(ctx: Ctx, inp: Unapplied) -> dict[str, Any]:
     if msg := await locked_message(ctx, eid, inp.received_on):
         raise Invalid(msg)
     ref = inp.bank_ref.strip()
-    if ref and (old := await ctx.one("SELECT * FROM acct.statement_lines WHERE bank_ref = %s FOR UPDATE", (ref,))):
+    if ref and (old := await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND bank_ref = %s FOR UPDATE", (ref,))):
         if old["amount_vnd"] != inp.amount_vnd or old["status"] == "ignored" or old["entity_id"] != eid:
             raise Conflict(f"Mã giao dịch {ref} đã nạp với số tiền / pháp nhân khác hoặc đã bỏ qua")
         await _accept(ctx, old)   # dòng sao kê đang chờ ⇒ xác nhận tiền đã về (vào sổ), vẫn chờ phân bổ
         return {"line_id": old["id"], "created": False, "summary": f"Mã {ref} đã có — đã xác nhận vào sổ, chờ phân bổ"}
-    lid = await ctx.val("""INSERT INTO acct.statement_lines (received_on, amount_vnd, memo, payer, bank_ref, source, created_by, entity_id)
+    lid = await ctx.val("""INSERT INTO acct.bank_lines (received_on, amount_vnd, memo, payer, bank_ref, source, created_by, entity_id)
                            VALUES (%s, %s, %s, %s, %s, 'manual', core.me(), %s) RETURNING id""",
                         (inp.received_on, inp.amount_vnd, inp.memo.strip(), inp.payer.strip(), ref, eid))
-    line = await ctx.one("SELECT * FROM acct.statement_lines WHERE id = %s FOR UPDATE", (lid,))
+    line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (lid,))
     if line is None:
         raise NotFound("Không ghi được dòng tiền")
     await _accept(ctx, line)
@@ -406,10 +406,10 @@ async def unapplied(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Tiền đã vào sổ mà chưa ghi vào khoản nào (trả thừa, đảo phiếu thu, tiền về trước khi có khoản phải thu). Tổng các dòng = số dư tài khoản "tiền
     về chưa phân bổ" của sổ cái (trừ số dư đầu kỳ nạp theo lô)."""
     rows = await ctx.all("""SELECT id, received_on, payer, memo, bank_ref, amount_vnd, allocated_vnd, amount_vnd + deducted_vnd - allocated_vnd AS left_vnd
-                            FROM acct.statement_lines WHERE status = 'open' AND accepted_at IS NOT NULL AND amount_vnd + deducted_vnd > allocated_vnd
+                            FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND accepted_at IS NOT NULL AND amount_vnd + deducted_vnd > allocated_vnd
                             ORDER BY received_on, id LIMIT 2000""")
-    total = int(await ctx.val("""SELECT coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd), 0)::bigint FROM acct.statement_lines
-                                 WHERE status = 'open' AND accepted_at IS NOT NULL""") or 0)
+    total = int(await ctx.val("""SELECT coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd), 0)::bigint FROM acct.bank_lines
+                                 WHERE direction = 'in' AND status = 'open' AND accepted_at IS NOT NULL""") or 0)
     books = -await ledger.balance(ctx, "unapplied:bank")
     return ui.table(rows, [ui.col("received_on", "Ngày", "date"), ui.col("left_vnd", "Chưa phân bổ", "money"), ui.col("payer", "Bên chuyển"),
                            ui.col("memo", "Nội dung", width=280), ui.col("amount_vnd", "Số tiền dòng", "money"),

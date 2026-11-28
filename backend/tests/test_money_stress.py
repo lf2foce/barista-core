@@ -25,7 +25,7 @@ async def _money_ok() -> None:
     phân bổ = tổng phiếu thu từ dòng, không vượt số tiền."""
     assert await owner_val("SELECT coalesce(sum(amount_vnd), 0) FROM ledger.postings") == 0
     assert await owner_val("SELECT count(*) FROM acct.receivables r WHERE " + _OLD_AR) == 0, "khoản phải thu lệch với phiếu thu"
-    assert await owner_val("SELECT count(*) FROM acct.statement_lines l WHERE " + _OLD_LINE) == 0, "dòng sao kê phân bổ lệch"
+    assert await owner_val("SELECT count(*) FROM acct.bank_lines l WHERE " + _OLD_LINE) == 0, "dòng sao kê phân bổ lệch"
 
 
 async def test_two_clerks_recording_the_full_amount_at_once_collect_it_once(who: Who) -> None:
@@ -50,7 +50,7 @@ async def test_one_bank_line_applied_to_two_receivables_at_once_never_exceeds_th
                      bank_ref=f"LINE-{f1['code']}", entity_code=f1["entity"]))["line_id"]
     rs = await asyncio.gather(*(executor.run(ketoan, "acct.apply_line", {"line_id": str(line), "code": c}) for c in (f1["code"], f2["code"])))
     assert [r.status for r in rs].count("ok") >= 1
-    assert await owner_val("SELECT allocated_vnd FROM acct.statement_lines WHERE id = %s", (line,)) <= f1["fee"]
+    assert await owner_val("SELECT allocated_vnd FROM acct.bank_lines WHERE id = %s", (line,)) <= f1["fee"]
     await events.drain()
     await _money_ok()
 
@@ -86,12 +86,12 @@ async def test_set_based_drift_check_matches_the_per_row_definition() -> None:
         await conn.execute("UPDATE acct.receivables SET credited_vnd = credited_vnd + 1 WHERE id IN (SELECT id FROM acct.receivables ORDER BY id LIMIT 2)")
         await conn.execute("""UPDATE acct.receivables SET paid_vnd = paid_vnd + 1 WHERE id IN (
                                   SELECT id FROM acct.receivables WHERE paid_vnd + 1 < amount_vnd ORDER BY id DESC LIMIT 2)""")
-        await conn.execute("""UPDATE acct.statement_lines SET allocated_vnd = allocated_vnd + 1 WHERE id IN (
-                                  SELECT id FROM acct.statement_lines WHERE status = 'open' AND allocated_vnd + 1 < amount_vnd ORDER BY id LIMIT 2)""")
+        await conn.execute("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd + 1 WHERE id IN (
+                                  SELECT id FROM acct.bank_lines WHERE status = 'open' AND allocated_vnd + 1 < amount_vnd ORDER BY id LIMIT 2)""")
 
         async def ids(sql: str) -> list[Any]:
             return sorted(str(r["id"]) for r in await (await conn.execute(sql)).fetchall())   # type: ignore[arg-type]
         old_ar, new_ar = await ids("SELECT r.id FROM acct.receivables r WHERE " + _OLD_AR), await ids(integrity._AR_DRIFT.format(cols="r.id"))
-        old_l, new_l = await ids("SELECT l.id FROM acct.statement_lines l WHERE " + _OLD_LINE), await ids(integrity._LINE_DRIFT.format(cols="l.id"))
+        old_l, new_l = await ids("SELECT l.id FROM acct.bank_lines l WHERE " + _OLD_LINE), await ids(integrity._LINE_DRIFT.format(cols="l.id"))
         assert old_ar == new_ar and len(new_ar) >= 2
         assert old_l == new_l

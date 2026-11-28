@@ -5,7 +5,7 @@
 * Nạp sao kê: lệnh ``acct.add_statement_line`` đọc cả LƯỚI ô của file (``read_statement`` — hàm thuần): tìm dòng tiêu đề sau phần đầu file, nhận ra
   tài khoản (số tài khoản ở phần đầu file / cột tài khoản / mẫu cột chỉ khớp một tài khoản), đổi tên cột theo mẫu của tài khoản, tách số tiền có
   dấu thành vào / ra, và cấp mã dòng cho dòng không có mã giao dịch ⇒ nạp lại cùng file (kể cả hai kỳ chồng nhau) không nhân đôi.
-* Tiền RA chỉ để ĐỐI CHIẾU với lệnh chi đã ghi (``acct.bank_out_lines``): chi không có lệnh trong hệ thống, lệnh chi đã chuyển mà sao kê chưa thấy ⇒
+* Tiền RA chỉ để ĐỐI CHIẾU với lệnh chi đã ghi (dòng ``acct.bank_lines`` chiều ``out``): chi không có lệnh trong hệ thống, lệnh chi đã chuyển mà sao kê chưa thấy ⇒
   "Cảnh báo chi". Sổ cái chỉ ghi khi kế toán xác nhận chuyển khoản (đường cũ) — không ghi hai lần.
 * Bản tin "tiền về" mỗi sáng cho người xem tiền cả công ty (theo ma trận quyền, không viết cứng vai) + màn tiền vào / ra theo tài khoản và kỳ.
 * Cảnh báo chi gom từ gói NGUỒN qua điểm cắm ``acct.payout_flags`` (gói nguồn biết nghĩa vụ của mình đúng hay sai — vd giao dịch chưa xác nhận) +
@@ -265,8 +265,8 @@ async def paper_bank_account(ctx: Ctx, inp: PaperAccountIn) -> dict[str, str]:
 @m.query("bank_accounts", resource="acct", title="Tài khoản ngân hàng", min_scope="all")
 async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all("""SELECT b.id, b.code, b.label, b.bank, b.account_no, e.code AS entity, b.columns, b.active, b.on_papers,
-                                   (SELECT max(l.received_on) FROM acct.statement_lines l WHERE l.bank_account_id = b.id) AS last_in,
-                                   (SELECT max(o.paid_on) FROM acct.bank_out_lines o WHERE o.bank_account_id = b.id) AS last_out
+                                   (SELECT max(l.received_on) FROM acct.bank_lines l WHERE l.direction = 'in' AND l.bank_account_id = b.id) AS last_in,
+                                   (SELECT max(o.received_on) FROM acct.bank_lines o WHERE o.direction = 'out' AND o.bank_account_id = b.id) AS last_out
                             FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id ORDER BY b.active DESC, b.code""")
     for r in rows:
         cols = r.pop("columns") or {}
@@ -322,8 +322,10 @@ async def bank_account(ctx: Ctx, code: str) -> dict[str, Any] | None:
 async def add_out_line(ctx: Ctx, *, account: dict[str, Any] | None, entity: UUID, paid_on: date, amount: int, memo: str, payee: str,
                        bank_ref: str, source: str) -> dict[str, Any]:
     lid = await ctx.val(
-        """INSERT INTO acct.bank_out_lines (bank_account_id, entity_id, paid_on, amount_vnd, memo, payee, bank_ref, created_by, source)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, core.me(), %s) ON CONFLICT (tenant_id, bank_ref) WHERE bank_ref <> '' DO NOTHING RETURNING id""",
+        # tiền RA là dòng sao kê chiều 'out' (ADR 0269): chỉ để đối chiếu, DB không cho phân bổ / ghi sổ từ dòng này (CHECK bank_lines_out_check)
+        """INSERT INTO acct.bank_lines (direction, bank_account_id, entity_id, received_on, amount_vnd, memo, payer, bank_ref, created_by, source)
+           VALUES ('out', %s, %s, %s, %s, %s, %s, %s, core.me(), %s)
+           ON CONFLICT (tenant_id, direction, bank_ref) WHERE bank_ref <> '' DO NOTHING RETURNING id""",
         (account["id"] if account else None, entity, paid_on, amount, memo, payee, bank_ref, source))
     return {"out_line_id": lid} if lid else {"skipped": f"mã giao dịch {bank_ref} đã nạp"}
 
@@ -355,8 +357,9 @@ def pair_out(lines: list[dict[str, Any]], payouts: list[dict[str, Any]]) -> dict
 async def _out_state(ctx: Ctx, since: date, until: date) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[Any, Any]]:
     """Dòng tiền ra trong kỳ + lệnh chi / chi trả đã chuyển quanh kỳ + phép ghép. Lệnh chi mật (0150) người xem không thấy thì không ghép — dòng của
     nó hiện "chưa có lệnh" cho người không có quyền xem lương (chỉ số tiền của chính sao kê, không lộ thêm gì)."""
-    lines = await ctx.all("""SELECT o.*, b.code AS account FROM acct.bank_out_lines o LEFT JOIN acct.bank_accounts b ON b.id = o.bank_account_id
-                             WHERE o.paid_on >= %s AND o.paid_on <= %s ORDER BY o.paid_on, o.id""", (since, until))
+    lines = await ctx.all("""SELECT o.*, o.received_on AS paid_on, o.payer AS payee, b.code AS account
+                             FROM acct.bank_lines o LEFT JOIN acct.bank_accounts b ON b.id = o.bank_account_id
+                             WHERE o.direction = 'out' AND o.received_on >= %s AND o.received_on <= %s ORDER BY o.received_on, o.id""", (since, until))
     lo, hi = since - timedelta(days=MATCH_DAYS), until + timedelta(days=MATCH_DAYS)
     payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind FROM acct.payouts
                                WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
@@ -412,8 +415,8 @@ class IgnoreOut(Input):
 async def ignore_out_line(ctx: Ctx, inp: IgnoreOut) -> dict[str, Any]:
     if not inp.note.strip():
         raise Invalid("Cần lý do bỏ qua")
-    got = await ctx.val("""UPDATE acct.bank_out_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
-                           WHERE id = %s AND status = 'open' RETURNING id""", (inp.note.strip(), inp.line_id))
+    got = await ctx.val("""UPDATE acct.bank_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
+                           WHERE id = %s AND direction = 'out' AND status = 'open' RETURNING id""", (inp.note.strip(), inp.line_id))
     if got is None:
         raise NotFound("Không thấy dòng tiền ra đang chờ đối chiếu")
     return {"line_id": got, "summary": "Đã bỏ qua dòng tiền ra"}
@@ -481,14 +484,14 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
     đơn, bên trả), còn dòng nào chưa khớp; luỹ kế tháng; tiền ra cùng ngày theo sao kê. Số do code tính từ sao kê đã nạp — trợ lý chỉ nói lại thẻ."""
     d = inp.day or today()
     lines = await ctx.all("""SELECT l.id, l.amount_vnd, l.deducted_vnd, l.allocated_vnd, l.status, l.memo, l.payer, l.bank_ref, coalesce(b.label, '') AS account
-                             FROM acct.statement_lines l LEFT JOIN acct.bank_accounts b ON b.id = l.bank_account_id
-                             WHERE l.received_on = %s AND l.status <> 'ignored' ORDER BY l.amount_vnd DESC""", (d,))
+                             FROM acct.bank_lines l LEFT JOIN acct.bank_accounts b ON b.id = l.bank_account_id
+                             WHERE l.direction = 'in' AND l.received_on = %s AND l.status <> 'ignored' ORDER BY l.amount_vnd DESC""", (d,))
     paid = await ctx.all("""SELECT r.code, r.invoice_no, r.party, r.label, p.amount_vnd, r.amount_vnd - r.paid_vnd AS rest
                             FROM acct.payments p JOIN acct.receivables r ON r.id = p.receivable_id
                             WHERE p.line_id = ANY(%s) ORDER BY p.amount_vnd DESC""", ([x["id"] for x in lines],))
-    month = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.statement_lines WHERE status <> 'ignored'"
+    month = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status <> 'ignored'"
                               " AND received_on >= %s AND received_on <= %s", (d.replace(day=1), d)) or 0)
-    out = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.bank_out_lines WHERE paid_on = %s", (d,)) or 0)
+    out = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'out' AND received_on = %s", (d,)) or 0)
     total = sum(x["amount_vnd"] for x in lines)
     left = [x for x in lines if x["status"] == "open" and x["amount_vnd"] + x["deducted_vnd"] > x["allocated_vnd"]]
     hints = {r["id"]: r for r in await _matched(ctx, [x["id"] for x in left])} if left else {}
@@ -549,7 +552,7 @@ async def cash_moves(ctx: Ctx, inp: Range) -> dict[str, Any]:
     prm = {"s": since, "u": until, "a": acc["id"] if acc else None}
     ins = await ctx.all("SELECT bank_account_id AS acc, count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,"
                         " coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd) FILTER (WHERE status = 'open'), 0)::bigint AS open"
-                        " FROM acct.statement_lines WHERE status <> 'ignored' AND received_on BETWEEN %(s)s AND %(u)s" + where
+                        " FROM acct.bank_lines WHERE direction = 'in' AND status <> 'ignored' AND received_on BETWEEN %(s)s AND %(u)s" + where
                         + " GROUP BY 1", prm)
     lines, _payouts, pairs = await _out_state(ctx, since, until)
     names = {r["id"]: r for r in await ctx.all("SELECT b.id, b.code, b.label, e.code AS entity FROM acct.bank_accounts b"
@@ -593,7 +596,7 @@ _digest_sent: dict[str, date] = {}   # công ty → ngày đã gửi (mỗi ti�
 
 
 @m.command("cash_digest", resource=None, title="Bản tin tiền về hôm qua", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM acct.statement_lines WHERE received_on = core.today_of(tenant_id) - 1 AND status <> 'ignored'")
+           sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on = core.today_of(tenant_id) - 1 AND status <> 'ignored'")
 async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét: một thông báo / người / ngày cho thành viên đọc được Kế toán phạm vi cả công ty (ma trận quyền — không viết cứng vai): tiền về hôm
     qua bao nhiêu, bao nhiêu chưa khớp. Bấm ⇒ thẻ "Tiền về" của hôm qua. Tin đẩy không mang số tiền (đi qua máy chủ ngoài)."""
@@ -604,7 +607,7 @@ async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     d = t - timedelta(days=1)
     r = await ctx.one("""SELECT count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,
                                 coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd) FILTER (WHERE status = 'open'), 0)::bigint AS open
-                         FROM acct.statement_lines WHERE received_on = %s AND status <> 'ignored'""", (d,))
+                         FROM acct.bank_lines WHERE direction = 'in' AND received_on = %s AND status <> 'ignored'""", (d,))
     people = await ctx.call_system("admin.members_with_grant", resource="acct", action="read", scope="all")
     assert r is not None
     sent = await ctx.notify([UUID(x) for x in people], kind="cash", title=f"Tiền về {d:%d/%m}: {_vnd(int(r['v']))} ({r['n']} dòng)",
@@ -624,7 +627,7 @@ _low_checked: dict[str, date] = {}   # công ty → ngày đã kiểm (mỗi ti�
 
 
 @m.command("cash_low_alert", resource=None, title="Báo trước tháng dự phóng âm tiền", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM acct.statement_lines WHERE received_on >= core.today_of(tenant_id) - 60")
+           sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on >= core.today_of(tenant_id) - 60")
 async def cash_low_alert(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét buổi sáng: chạy đúng truy vấn ``acct.cashflow`` (quyền hệ thống, số gộp — nghĩa vụ mật chỉ là tổng) và đọc trường ``alert`` (tháng
     đầu tiên âm tiền — code tính, không model). Có ⇒ một thông báo cho mỗi người đọc được Kế toán phạm vi cả công ty (ma trận quyền, không viết cứng
@@ -725,7 +728,7 @@ async def payout_checks(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                    "subtitle": f"{ln['paid_on']:%d/%m/%Y} · {ln['account'] or 'chưa gắn tài khoản'} · {ln['memo'][:100]}", "tone": "bad",
                    "badge": "Chi ngoài hệ thống", "open": {"query": "acct.out_lines", "input": {}}} for ln in no_order[:30]]
     covered = {r["entity_id"]: r["through"] for r in await ctx.all(
-        "SELECT entity_id, max(paid_on) AS through FROM acct.bank_out_lines WHERE source = 'excel' GROUP BY entity_id")}
+        "SELECT entity_id, max(received_on) AS through FROM acct.bank_lines WHERE direction = 'out' AND source = 'excel' GROUP BY entity_id")}
     # "đã thấy trên sao kê" chỉ tính dòng từ FILE sao kê — dòng gõ tay / ảnh không đóng được cảnh báo (review 10/11)
     matched = {pid for lid, pid in pairs.items() if next((ln for ln in lines if ln["id"] == lid), {}).get("source") == "excel"}
     missing = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, transferred_on, bank_ref, entity_id FROM acct.payouts

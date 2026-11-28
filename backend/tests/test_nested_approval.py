@@ -111,13 +111,13 @@ async def test_internal_calls_keep_the_agent_origin_and_company_policy(monkeypat
     payload = {"received_on": "2026-11-05", "amount_vnd": "1tr", "bank_ref": "AGENT-ORIGIN"}
     proposed = await executor.run(kt.as_agent(), op.name, payload)
     assert proposed.status == "proposed" and proposed.output["preview"]["receivable_code"]
-    for table in ("acct.statement_lines", "acct.receivables", "core.events"):
+    for table in ("acct.bank_lines", "acct.receivables", "core.events"):
         assert await owner_val(f"SELECT count(*) FROM {table} WHERE tenant_id = %s", (tid,)) == 0
     assert completed == []
 
     await owner_val("UPDATE core.agent_policies SET mode = 'deny' WHERE tenant_id = %s RETURNING 1", (tid,))
     assert (await executor.run(kt.as_agent(), op.name, payload)).status == "denied"
-    assert await owner_val("SELECT count(*) FROM acct.statement_lines WHERE tenant_id = %s", (tid,)) == 0
+    assert await owner_val("SELECT count(*) FROM acct.bank_lines WHERE tenant_id = %s", (tid,)) == 0
     assert completed == []
     # Người bấm / worker thuần hệ thống vẫn chạy; chính sách trợ lý không phải chính sách dừng nghiệp vụ của công ty.
     assert (await executor.run(kt, op.name, payload)).ok

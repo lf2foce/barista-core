@@ -29,13 +29,13 @@ _AR_DRIFT = ("""SELECT {cols} FROM acct.receivables r
                 WHERE r.paid_vnd <> coalesce(pay.net_vnd, 0) OR r.credited_vnd <> coalesce(cr.credited_vnd, 0)
                    OR r.paid_vnd > r.amount_vnd OR (r.status = 'paid' AND r.paid_vnd <> r.amount_vnd)
                    OR (r.status = 'partial' AND NOT r.paid_vnd BETWEEN 1 AND r.amount_vnd - 1) OR (r.status = 'open' AND r.paid_vnd <> 0)""")
-_LINE_DRIFT = ("""SELECT {cols} FROM acct.statement_lines l
+_LINE_DRIFT = ("""SELECT {cols} FROM acct.bank_lines l
                   LEFT JOIN (""" + _NET_PAID.format(key="line_id") + """) pay ON pay.id = l.id
                   LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.recovery_receipts GROUP BY line_id) rec ON rec.id = l.id
                   LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.placement_receipts GROUP BY line_id) plc ON plc.id = l.id   -- 0182: tiền đặt hoàn về
                   LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.line_deductions GROUP BY line_id) ded ON ded.id = l.id   -- 0217: khấu trừ của bên trả
-                  WHERE l.allocated_vnd > l.amount_vnd + l.deducted_vnd OR l.deducted_vnd <> coalesce(ded.v, 0)
-                     OR l.allocated_vnd <> coalesce(pay.net_vnd, 0) + coalesce(rec.v, 0) + coalesce(plc.v, 0)""")
+                  WHERE l.direction = 'in' AND (l.allocated_vnd > l.amount_vnd + l.deducted_vnd OR l.deducted_vnd <> coalesce(ded.v, 0)
+                     OR l.allocated_vnd <> coalesce(pay.net_vnd, 0) + coalesce(rec.v, 0) + coalesce(plc.v, 0))""")
 
 
 def _first(sql: LiteralString, key: LiteralString, order: LiteralString) -> LiteralString:
@@ -90,7 +90,7 @@ async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
         out.append(f"{n} lệnh chi chưa hoàn tất / đang tra soát")
     if n := await _unsettled(ctx):
         out.append(f"{n} nghĩa vụ / khoản ứng / thu hồi chưa tất toán")
-    r = await ctx.one("SELECT count(*) AS n, coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd), 0) AS v FROM acct.statement_lines WHERE status = 'open'")
+    r = await ctx.one("SELECT count(*) AS n, coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd), 0) AS v FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     if r and r["n"]:
         out.append(f"{r['n']} dòng tiền về chưa đối soát / chưa phân bổ hết ({_vnd(int(r['v']))})")
     r = await ctx.one("SELECT count(*) AS n, coalesce(sum(amount_vnd - paid_vnd), 0) AS v FROM acct.receivables WHERE status IN ('open', 'partial')")

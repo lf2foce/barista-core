@@ -141,13 +141,13 @@ async def test_one_net_bank_line_settles_many_receivables_with_deductions(co: di
     base = dict(bank_ref=bank, source=f"{KEY}.cod_batch", source_ref="BK-1", items=items)
     assert await _status(_as, co["ketoan"], "acct.settle_line", **base, deductions=[{**fee[0], "amount_vnd": 18_000}]) == "Invalid"   # lệch 2.000 đ
     assert await _status(_as, co["ketoan"], "acct.settle_line", **base, deductions=[{**fee[0], "account": "expense:marketing"}]) == "Invalid"
-    assert await owner_val("SELECT status || ':' || allocated_vnd || ':' || deducted_vnd FROM acct.statement_lines WHERE tenant_id = %s AND bank_ref = %s",
+    assert await owner_val("SELECT status || ':' || allocated_vnd || ':' || deducted_vnd FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = %s",
                            (tid, bank)) == "open:0:0"
     assert await _status(_as, co["sale"], "acct.settle_line", **base, deductions=fee) == "Denied"
     assert await _status(_sys, tid, "acct.settle_line", **base, deductions=fee) == "Denied"   # không hợp đồng quyền hệ thống
     out = await _as(co["ketoan"], "acct.settle_line", **base, deductions=fee)
     assert (out["receivables"], out["gross_vnd"], out["deducted_vnd"]) == (2, 500_000, 20_000)
-    assert await owner_val("SELECT status || ':' || allocated_vnd || ':' || deducted_vnd FROM acct.statement_lines WHERE tenant_id = %s AND bank_ref = %s",
+    assert await owner_val("SELECT status || ':' || allocated_vnd || ':' || deducted_vnd FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = %s",
                            (tid, bank)) == "applied:500000:20000"
     assert await owner_val("SELECT string_agg(status, ',') FROM acct.receivables WHERE tenant_id = %s AND source_ref = ANY(%s)", (tid, [r1, r2])) == "paid,paid"
     assert await _gl(tid, "expense:goodsfake_fee") == 20_000

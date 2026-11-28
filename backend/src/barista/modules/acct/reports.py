@@ -119,7 +119,7 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     low = min((r["closing"] for r in rows), default=opening)
     # BÁO TRƯỚC (0211 lát 2): tháng đầu tiên cuối kỳ âm tiền — CHỈ khi công ty có nạp sao kê gần đây; không có thì "tiền hiện có" là số sổ chưa đối
     # chiếu ngân hàng (thường 0) ⇒ mọi khoản chi đều thành "âm tiền" giả, báo sẽ thành tiếng ồn
-    tracked = bool(await ctx.val("SELECT EXISTS (SELECT 1 FROM acct.statement_lines WHERE received_on >= %s)", (t - timedelta(days=TRACKED_DAYS),)))
+    tracked = bool(await ctx.val("SELECT EXISTS (SELECT 1 FROM acct.bank_lines WHERE direction = 'in' AND received_on >= %s)", (t - timedelta(days=TRACKED_DAYS),)))
     neg = next((r for r in rows if r["closing"] < 0), None) if tracked else None
     note = " ".join(["Dự phóng từ dữ liệu đang có: khoản phải thu theo hạn, nghĩa vụ phải trả theo ngày đến hạn, lệnh chi chờ chuyển và các khoản "
                      "dự kiến của nghiệp vụ khác (vd hoa hồng chờ tiền phí về).", *notes, "Chưa gồm khoản chi chưa có trong hệ thống (thuê văn phòng, thuế doanh nghiệp…).",
@@ -339,5 +339,5 @@ async def collections(ctx: Ctx, inp: CollectIn) -> dict[str, Any]:
                            WHERE starts_with(source, %(s)s) AND status IN ('open', 'partial')
                            GROUP BY coalesce(party_id::text, party) ORDER BY rest DESC LIMIT 5""", prm)   # 0177: cùng tên khác mã ⇒ hai dòng
     # rà 23/11/2026: công nợ "quá hạn" trong khi phần lớn tiền đã về ngân hàng, chỉ chờ kế toán ghi — màn điều hành phải thấy được phần này
-    unrecorded = await ctx.val("SELECT coalesce(sum(amount_vnd - allocated_vnd), 0)::bigint FROM acct.statement_lines WHERE status = 'open'")
+    unrecorded = await ctx.val("SELECT coalesce(sum(amount_vnd - allocated_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     return {"recognized": recognized, "received": received, "aging": ag, "top_parties": top, "unrecorded_vnd": int(unrecorded or 0)}

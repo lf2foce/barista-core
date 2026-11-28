@@ -1,1 +1,1 @@
-{"maintenance": ["017_payables.sql", "115_payable_facts.sql", "116_payout_kinds.sql", "119_paper_bank_account.sql"]}
+{"maintenance": ["017_payables.sql", "115_payable_facts.sql", "116_payout_kinds.sql", "117_bank_lines.sql", "119_paper_bank_account.sql"]}
