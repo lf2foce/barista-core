@@ -435,7 +435,7 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
     await _lock(ctx, inp.party_id, entity)
     payload = _payload(inp)
     old = await ctx.one(
-        "SELECT id,status,request_hash=acct.request_hash(%s) AS same FROM acct.payouts WHERE source=%s AND source_ref=%s",
+        "SELECT id,status,request_hash=acct.request_hash(%s) AS same FROM acct.payouts WHERE kind='payout' AND source=%s AND source_ref=%s",
         (Jsonb(payload), inp.source, inp.source_ref)
     )
     if old:
@@ -625,7 +625,7 @@ async def cancel_payout(ctx: Ctx, inp: CancelPayout) -> dict[str, Any]:
         raise Denied("Cần phạm vi cả công ty")
     if not inp.reason.strip():
         raise Invalid("Cần lý do huỷ")
-    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s", (inp.payout_id,))
+    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s AND kind='payout'", (inp.payout_id,))
     if not p:
         raise NotFound("Không thấy lệnh chi")
     await _lock(ctx, p["party_id"], p["entity_id"])
@@ -843,7 +843,7 @@ async def my_settlements(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
         """SELECT id,created_at AS at,label AS memo,amount_vnd-tax_vnd AS amount_vnd,'recognized' AS state
            FROM acct.payables WHERE kind='payable' AND owner_id=core.me() AND (split_part(source,'.',1)=%s OR source='acct.opening')
            UNION ALL SELECT id,created_at,label,CASE WHEN status='cancelled' THEN 0 ELSE -amount_vnd END,status
-           FROM acct.payouts WHERE user_id=core.me() AND split_part(source,'.',1)=%s
+           FROM acct.payouts WHERE kind='payout' AND user_id=core.me() AND split_part(source,'.',1)=%s
            UNION ALL SELECT a.id,a.created_at,a.reason,-a.amount_vnd,'adjusted'
            FROM acct.payable_adjustments a JOIN acct.payables p ON p.id=a.payable_id
            WHERE p.owner_id=core.me() AND p.kind='payable' AND (split_part(p.source,'.',1)=%s OR p.source='acct.opening')
@@ -969,7 +969,7 @@ async def confidential_open(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for r in rows:
         if r["left_vnd"] > 0:
             by_due[r["due_on"].isoformat() if r["due_on"] else ""] += int(r["left_vnd"])
-    pending = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE confidential<>''"
+    pending = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE kind='payout' AND confidential<>''"
                                 " AND status IN ('pending_transfer','unknown')") or 0)
     return {"owed": sum(by_due.values()), "by_due": dict(by_due), "pending_payouts": pending}
 
@@ -1166,12 +1166,12 @@ class UnknownPayout(Input):
 async def mark_payout_unknown(ctx: Ctx, inp: UnknownPayout) -> dict[str, Any]:
     if not ctx.p.has_scope("acct", "all") or not inp.reason.strip():
         raise Denied("Cần quyền và căn cứ tra soát")
-    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s", (inp.payout_id,))
+    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s AND kind='payout'", (inp.payout_id,))
     if not p:
         raise NotFound("Không thấy lệnh chi")
     await _lock(ctx, p["party_id"], p["entity_id"])
     n = await ctx.exec(
-        "UPDATE acct.payouts SET status='unknown',status_note=%s WHERE id=%s AND status='pending_transfer'", (inp.reason, p["id"])
+        "UPDATE acct.payouts SET status='unknown',status_note=%s WHERE id=%s AND kind='payout' AND status='pending_transfer'", (inp.reason, p["id"])
     )
     if not n:
         raise Invalid("Lệnh không còn chờ chuyển")
@@ -1254,7 +1254,7 @@ async def _unsettled(ctx: Ctx, owner: str | None = None) -> int:
     why="Gói khai consumes(\"settlement\") cần chặn tắt gói: đếm nghĩa vụ/ứng/thu hồi của caller và anchor ví cũ, gồm bên không login; không trả PII/số tiền.",
 )
 async def source_settlement_blockers(ctx: Ctx, inp: NoInput) -> dict[str, int]:
-    pending = int(await ctx.val("SELECT count(*) FROM acct.payouts WHERE split_part(source,'.',1)=%s AND status IN ('pending_transfer','unknown')",(ctx.caller,)) or 0)
+    pending = int(await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind='payout' AND split_part(source,'.',1)=%s AND status IN ('pending_transfer','unknown')",(ctx.caller,)) or 0)
     return {"n": await _unsettled(ctx, ctx.caller) + pending}
 
 
@@ -1262,4 +1262,4 @@ async def source_settlement_blockers(ctx: Ctx, inp: NoInput) -> dict[str, int]:
          why="Gói khai consumes(\"settlement\") lấy refs từ phiếu người xem thấy qua RLS: chỉ trả source_ref/status để phân biệt đã duyệt/chờ chuyển/đã chuyển; không ngân hàng hay dữ liệu ngoài nguồn caller.")
 async def payout_states(ctx: Ctx,inp: SourceRefs) -> dict[str,str]:
     _source(ctx,inp.source)
-    return {r["source_ref"]:r["status"] for r in await ctx.all("SELECT source_ref,status FROM acct.payouts WHERE source=%s AND source_ref=ANY(%s)",(inp.source,inp.refs))}
+    return {r["source_ref"]:r["status"] for r in await ctx.all("SELECT source_ref,status FROM acct.payouts WHERE kind='payout' AND source=%s AND source_ref=ANY(%s)",(inp.source,inp.refs))}

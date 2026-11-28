@@ -11,12 +11,13 @@ from uuid import uuid4
 import pytest
 
 from barista.db import db
-from barista.kernel import ledger
+from barista.kernel import executor, ledger
+from barista.kernel.clock import today
 from barista.kernel.errors import Conflict
 from barista.kernel.executor import core_ctx
-from barista.kernel.principal import Principal
+from barista.kernel.principal import Principal, elevate
 from tests import money_source
-from tests.conftest import Who, owner_val
+from tests.conftest import Who, edge, ok, owner_val, q
 
 # Cột jsonb được phép trên bảng của ``acct`` — mỗi cột một lý do. Thêm cột jsonb mới vào bảng tiền ⇒ phải nêu lý do ở đây (hoặc làm cột thật).
 JSONB_ALLOWED = {
@@ -120,3 +121,65 @@ async def test_multi_line_obligation_keeps_its_expense_lines_as_rows_and_replays
 async def recognize_states(p: Principal, ids: list[Any]) -> Any:
     async with db.tenant_tx(p) as conn:
         return await core_ctx(conn, p, module="pay").call_system("acct.payable_states", payable_ids=ids)
+
+
+async def _held(who: Who, amount: int = 20_000_000) -> tuple[str, str]:
+    """Một khoản thu hộ đã thu đủ của nguồn giả ⇒ (tài khoản giữ hộ, tên người nhận)."""
+    ketoan = await who("ketoan")
+    tag = uuid4().hex[:8]
+    r = await executor.run(elevate(ketoan), "acct.issue_receivable", {
+        "source": f"{money_source.MODULE}.rent", "source_ref": tag, "label": "Thu hộ thử", "party": f"Khách {tag}", "nature": "pass_through",
+        "amount_vnd": amount, "payee_key": f"k{tag}", "payee_name": "Người nhận thử", "due_on": today().isoformat()})
+    assert r.status == "ok", r.error
+    await ok(ketoan, "acct.record_payment", code=r.output["code"], amount_vnd=amount)
+    return f"held:k{tag}", "Người nhận thử"
+
+
+async def test_remittance_and_payout_share_a_table_but_not_a_life(who: Who) -> None:
+    """P9: lệnh chi trả tiền thu hộ và lệnh chi nghĩa vụ cùng bảng acct.payouts, khác ``kind``: lệnh của loại này không chạy / không hiện / không đếm
+    ở đường của loại kia; dữ kiện của cả hai không sửa được; phân bổ nghĩa vụ không trỏ vào lệnh chi trả."""
+    ketoan, gd = await who("ketoan"), await who("giamdoc")
+    account, payee = await _held(who)
+    r = await executor.run(elevate(ketoan), "acct.request_remittance", {"account": account, "payee_name": payee, "amount_vnd": 5_000_000, "reason": "trả kỳ 1"})
+    assert r.status == "pending_approval", r.error
+    rid = r.output["remittance_id"]
+    pid, obligation, _ = await money_source.payable(who, amount=4_000_000)
+    payout = await money_source.prepared(who, pid, 4_000_000)
+    kinds = {str(x["id"]): x["kind"] for x in await _rows("SELECT id, kind FROM acct.payouts WHERE id::text = ANY(%s)", ([str(rid), str(payout["payout_id"])],))}
+    assert kinds == {str(rid): "remittance", str(payout["payout_id"]): "payout"}
+    # chưa duyệt: lệnh chi trả không chuyển được, và KHÔNG chạy được bằng lệnh của lệnh chi nghĩa vụ (không ghi bút toán chuyển khoản thứ hai)
+    for op, key in (("acct.confirm_payout", "payout_id"), ("acct.cancel_payout", "payout_id"), ("acct.mark_payout_unknown", "payout_id")):
+        res = await executor.run(elevate(ketoan) if op != "acct.confirm_payout" else ketoan, op,
+                                 {key: str(rid), "bank_ref": "FT-X", "reason": "thử", "investigation": ""} if op != "acct.confirm_payout"
+                                 else {key: str(rid), "bank_ref": "FT-X"})
+        assert res.status in ("not_found", "invalid", "denied"), (op, res.status, res.error)
+    assert (await executor.run(ketoan, "acct.confirm_remittance", {"remittance_id": str(payout["payout_id"]), "bank_ref": "FT-Y"})).status == "not_found"
+    assert await owner_val("SELECT status FROM acct.payouts WHERE id = %s", (rid,)) == "requested"
+    assert await owner_val("SELECT status FROM acct.payouts WHERE id = %s", (payout["payout_id"],)) == "pending_transfer"
+    # màn của loại nào chỉ có lệnh loại đó
+    assert str(rid) not in {str(x["id"]) for x in (await q(ketoan, "acct.payouts"))["rows"]}
+    assert str(payout["payout_id"]) not in {str(x["id"]) for x in (await q(ketoan, "acct.remittances"))["rows"]}
+    row = next(x for x in (await q(ketoan, "acct.remittances"))["rows"] if str(x["id"]) == str(rid))
+    assert (row["payee_name"], row["reason"], row["amount_vnd"], row["status"]) == (payee, "trả kỳ 1", 5_000_000, "requested")
+    # DB: dữ kiện không sửa, vòng đời theo loại, phân bổ nghĩa vụ không vào lệnh chi trả
+    for sql in ("UPDATE acct.payouts SET amount_vnd = 1 WHERE id = %s", "UPDATE acct.payouts SET account = 'held:khac' WHERE id = %s",
+                "UPDATE acct.payouts SET recipient_name = 'Người khác' WHERE id = %s", "UPDATE acct.payouts SET status = 'transferred' WHERE id = %s",
+                "UPDATE acct.payouts SET kind = 'payout' WHERE id = %s"):
+        with pytest.raises(Exception, match=r"Không sửa|không hợp lệ|payouts_"):
+            async with db.owner_tx() as c:
+                await c.execute(sql, (rid,))   # type: ignore[arg-type]
+    with pytest.raises(Exception, match=r"payouts_status_check|không hợp lệ"):
+        async with db.owner_tx() as c:
+            await c.execute("UPDATE acct.payouts SET status = 'requested' WHERE id = %s", (payout["payout_id"],))
+    with pytest.raises(Exception, match="Phân bổ khác người nhận"):
+        async with db.owner_tx() as c:
+            await c.execute("INSERT INTO acct.payout_allocations(tenant_id, payout_id, payable_id, amount_vnd) SELECT tenant_id, %s, id, 1 FROM acct.payables WHERE id = %s",
+                            (rid, obligation["payable_id"]))
+    # duyệt ⇒ chờ chuyển ⇒ đã chuyển; sau đó không đổi nữa
+    await ok(edge(gd), "core.decide", approval_id=r.output["approval_id"], approve=True, note="")
+    assert (await ok(ketoan, "acct.confirm_remittance", remittance_id=rid, bank_ref=f"FT{uuid4().hex[:6]}"))["status"] == "transferred"
+    with pytest.raises(Exception, match="không hợp lệ"):
+        async with db.owner_tx() as c:
+            await c.execute("UPDATE acct.payouts SET status = 'pending_transfer' WHERE id = %s", (rid,))
+    # lệnh chi nghĩa vụ vẫn đi đường của nó
+    assert (await ok(ketoan, "acct.confirm_payout", payout_id=payout["payout_id"], bank_ref=f"FT{uuid4().hex[:6]}"))["status"] == "transferred"

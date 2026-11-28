@@ -38,11 +38,11 @@ class ConfirmPayout(Input):
 
 @m.command("confirm_payout", resource="acct", title="Xác nhận đã chuyển khoản")
 async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
-    p = await ctx.one("SELECT * FROM acct.payouts WHERE id = %s", (inp.payout_id,))
+    p = await ctx.one("SELECT * FROM acct.payouts WHERE id = %s AND kind = 'payout'", (inp.payout_id,))
     if p:
         from barista.modules.acct.settlements import _lock
         await _lock(ctx, p["party_id"], p["entity_id"])
-        p = await ctx.one("SELECT * FROM acct.payouts WHERE id = %s FOR UPDATE", (inp.payout_id,))
+        p = await ctx.one("SELECT * FROM acct.payouts WHERE id = %s AND kind = 'payout' FOR UPDATE", (inp.payout_id,))
     if p is None:
         raise NotFound("Không thấy lệnh chi")
     if not inp.bank_ref.strip():
@@ -56,7 +56,7 @@ async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
     await ledger.post(ctx, key=f"acct.payout:{p['id']}", memo=f"Chuyển khoản {p['label'].lower()} ({inp.bank_ref})", source="acct.payout",
                       ref=inp.bank_ref, lines=[("payout:clearing", p["amount_vnd"]), ("cash:bank", -p["amount_vnd"])], entity=p["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
-    await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s",
+    await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s AND kind = 'payout'",
                    (inp.bank_ref, inp.transferred_on or today(), p["id"]))
     ctx.emit("acct.payout_transferred", payout_id=p["id"], source=p["source"], source_ref=p["source_ref"], amount_vnd=p["amount_vnd"])
     return {"payout_id": p["id"], "status": "transferred"}
@@ -67,7 +67,7 @@ async def payouts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Xuất Excel bảng này = file chuyển khoản lô (số tài khoản lấy từ hồ sơ nhân sự — bước sau)."""
     rows = await ctx.all(
         """SELECT p.id, coalesce(u.name,p.recipient_name) AS person, u.phone, p.label, p.amount_vnd, p.status, p.created_at, p.bank_ref, p.transferred_on, p.status_note
-           FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id ORDER BY p.status, p.created_at DESC LIMIT 2000""")
+           FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id WHERE p.kind = 'payout' ORDER BY p.status, p.created_at DESC LIMIT 2000""")
     pending = [r for r in rows if r["status"] == "pending_transfer"]
     return ui.table(rows, [
         ui.col("person", "Người nhận"), ui.col("label", "Chi cho"), ui.col("amount_vnd", "Số tiền", "money"),
@@ -89,7 +89,7 @@ async def payouts_open(ctx: Ctx, inp: SourceIn) -> dict[str, int]:
     """Cho điều kiện chặn tắt gói nguồn: lệnh chi của nguồn này còn chờ chuyển khoản."""
     ctx.owned_by(inp.source.split(".")[0], f"Nguồn {inp.source}")   # 0186: họ mở cho gói ngoài lõi ⇒ gói chỉ đếm lệnh chi của nguồn mình
     r = await ctx.one("""SELECT count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v FROM acct.payouts
-                         WHERE source = %s AND status IN ('pending_transfer','unknown')""", (inp.source,))
+                         WHERE kind = 'payout' AND source = %s AND status IN ('pending_transfer','unknown')""", (inp.source,))
     return {"n": int(r["n"]) if r else 0, "amount_vnd": int(r["v"]) if r else 0}
 
 
@@ -122,7 +122,7 @@ async def _owned_accounts(ctx: Ctx, accounts: list[str]) -> set[str]:
 @m.query("balances_for", resource="acct", title="Tiền đang giữ theo tài khoản phải trả", internal=True, agent="deny", family="remittance",
          why="Gói khai consumes(\"remittance\") (thu hộ / giữ hộ — vd cho thuê: held:<chủ nhà> / deposit:<hợp đồng>) dựng tài khoản từ dòng người xem thấy qua RLS "
              "của gói (màn, hoàn cọc, xin chi trả) hoặc mọi dòng (pack_blockers). acct chỉ nhận tài khoản held:… / deposit:… (két, ví, doanh thu ⇒ "
-             "Invalid) — đọc số dư sổ cái + acct.remittances của đúng các tài khoản được hỏi. Trả {tài khoản: {held, requested, pending, paid}} — chỉ số tiền.")
+             "Invalid) — đọc số dư sổ cái + lệnh chi trả (acct.payouts loại remittance) của đúng các tài khoản được hỏi. Trả {tài khoản: {held, requested, pending, paid}} — chỉ số tiền.")
 async def balances_for(ctx: Ctx, inp: Accounts) -> dict[str, dict[str, int]]:
     """{tài khoản held:… / deposit:…: {held: đang giữ (sau các lệnh chi đã duyệt — sổ cái là nguồn), requested: đang xin chờ duyệt, pending: chờ
     chuyển khoản, paid: đã chuyển}}. Mỗi người nhận / mỗi khoản cọc một tài khoản ⇒ không có chuyện khoản này chi bằng tiền của khoản khác."""
@@ -135,7 +135,7 @@ async def balances_for(ctx: Ctx, inp: Accounts) -> dict[str, dict[str, int]]:
             out[acc] = {"held": 0, "requested": 0, "pending": 0, "paid": 0}
             continue
         rem = {r["status"]: int(r["v"]) for r in await ctx.all(
-            "SELECT status, coalesce(sum(amount_vnd), 0)::bigint AS v FROM acct.remittances WHERE account = %s GROUP BY status", (acc,))}
+            "SELECT status, coalesce(sum(amount_vnd), 0)::bigint AS v FROM acct.payouts WHERE kind = 'remittance' AND account = %s GROUP BY status", (acc,))}
         out[acc] = {"held": -await ledger.balance(ctx, acc), "requested": rem.get("requested", 0), "pending": rem.get("pending_transfer", 0),
                     "paid": rem.get("transferred", 0)}
     return out
@@ -153,7 +153,7 @@ class RequestRemittance(Input):
 
 @m.command("request_remittance", resource="acct", title="Xin chi trả tiền thu hộ", internal=True, family="remittance",
            why="Gói khai consumes(\"remittance\") — lệnh hoàn cọc / chi trả người nhận của gói (quyền ghi của gói; đối tượng đọc qua RLS người xin): ghi một dòng "
-               "acct.remittances (người xin = người gọi) + mở chuỗi duyệt remittance — tiền chưa đi, người duyệt quyết; không vượt số đang giữ "
+               "acct.payouts loại remittance (người xin = người gọi) + mở chuỗi duyệt remittance — tiền chưa đi, người duyệt quyết; không vượt số đang giữ "
                "trừ phần đang xin (kiểm dưới khoá tài khoản). Trả {remittance_id, approval_id}.")
 async def request_remittance(ctx: Ctx, inp: RequestRemittance) -> dict[str, Any]:
     """Hợp đồng nội bộ cho gói ngành: xin chi trả từ tiền ĐANG GIỮ (thu hộ của một người nhận / tiền cọc) ⇒ chuỗi duyệt "remittance". Không xin
@@ -165,19 +165,25 @@ async def request_remittance(ctx: Ctx, inp: RequestRemittance) -> dict[str, Any]
     # khoá theo tài khoản: hai yêu cầu cùng lúc không cùng đọc "đang giữ / đang xin" rồi cùng lọt (lúc duyệt sổ cái kiểm lại dưới khoá)
     await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"acct.remit:{inp.account}",))
     held = -await ledger.balance(ctx, inp.account)
-    asked = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.remittances WHERE account = %s AND status = 'requested'",
+    asked = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE kind = 'remittance' AND account = %s AND status = 'requested'",
                               (inp.account,)) or 0)
     if inp.amount_vnd > held - asked:
         raise Invalid(f"Số đang giữ chi được: {_vnd(max(0, held - asked))}" + (f" (đã trừ {_vnd(asked)} đang chờ duyệt)" if asked else ""))
     rid = await ctx.val(
-        """INSERT INTO acct.remittances (account, payee_name, payee_bank, amount_vnd, reason, source, source_ref, requested_by)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, core.me()) RETURNING id""",
+        # lệnh chi trả = một dòng acct.payouts loại remittance (ADR 0269): người nhận / tài khoản nhận / lý do ở các cột chung của lệnh tiền ra
+        """INSERT INTO acct.payouts (kind, status, account, recipient_name, recipient_instruction, amount_vnd, label, source, source_ref, requested_by)
+           VALUES ('remittance', 'requested', %s, %s, %s, %s, %s, %s, %s, core.me()) RETURNING id""",
         (inp.account, inp.payee_name, inp.payee_bank, inp.amount_vnd, inp.reason, inp.source, inp.source_ref))
     aid = await ctx.request_approval(chain="remittance", command="acct.approve_remittance", input={"remittance_id": rid},
                                      summary=f"Chi trả {_vnd(inp.amount_vnd)} cho {inp.payee_name}" + (f" — {inp.reason}" if inp.reason else ""),
                                      on_reject="acct.reject_remittance")
-    await ctx.exec("UPDATE acct.remittances SET approval_id = %s WHERE id = %s", (aid, rid))
+    await ctx.exec("UPDATE acct.payouts SET approval_id = %s WHERE id = %s AND kind = 'remittance'", (aid, rid))
     return {"remittance_id": rid, "approval_id": aid}
+
+
+async def _remittance(ctx: Ctx, rid: UUID) -> dict[str, Any] | None:
+    """Lệnh chi trả (đã khoá) theo tên cột của nghiệp vụ: người nhận ``payee_name``, tài khoản giữ hộ ``account``."""
+    return await ctx.one("SELECT *, recipient_name AS payee_name FROM acct.payouts WHERE id = %s AND kind = 'remittance' FOR UPDATE", (rid,))
 
 
 class RemittanceRef(Input):
@@ -187,7 +193,7 @@ class RemittanceRef(Input):
 @m.command("approve_remittance", resource="acct", title="Duyệt chi trả tiền thu hộ", internal=True)
 async def approve_remittance(ctx: Ctx, inp: RemittanceRef) -> dict[str, Any]:
     """Chạy sau khi duyệt đủ: giảm nợ phải trả người nhận ⇒ chờ chuyển khoản. Sổ cái chặn chi quá số đang giữ (hai phiếu duyệt cùng lúc)."""
-    r = await ctx.one("SELECT * FROM acct.remittances WHERE id = %s FOR UPDATE", (inp.remittance_id,))
+    r = await _remittance(ctx, inp.remittance_id)
     if r is None:
         raise NotFound("Không thấy lệnh chi")
     if r["status"] != "requested":
@@ -195,14 +201,14 @@ async def approve_remittance(ctx: Ctx, inp: RemittanceRef) -> dict[str, Any]:
     await ledger.post(ctx, key=f"acct.remit:{r['id']}", memo=f"Chi trả {r['payee_name']}", source="acct.remittance", ref=str(r["id"]),
                       lines=[(r["account"], r["amount_vnd"]), ("payout:clearing", -r["amount_vnd"])], limits={r["account"]: (None, 0)},
                       entity=r["entity_id"], on=today())   # ngày duyệt chi — nghiệp vụ không có ngày chứng từ riêng
-    await ctx.exec("UPDATE acct.remittances SET status = 'pending_transfer', decided_at = now() WHERE id = %s", (r["id"],))
+    await ctx.exec("UPDATE acct.payouts SET status = 'pending_transfer', decided_at = now() WHERE id = %s AND kind = 'remittance'", (r["id"],))
     ctx.emit("acct.remittance_changed", remittance_id=r["id"], source=r["source"], source_ref=r["source_ref"], status="pending_transfer")
     return {"remittance_id": r["id"], "status": "pending_transfer"}
 
 
 @m.command("reject_remittance", resource="acct", title="Từ chối chi trả tiền thu hộ", internal=True)
 async def reject_remittance(ctx: Ctx, inp: RemittanceRef) -> dict[str, Any]:
-    await ctx.exec("UPDATE acct.remittances SET status = 'rejected', decided_at = now() WHERE id = %s AND status = 'requested'",
+    await ctx.exec("UPDATE acct.payouts SET status = 'rejected', decided_at = now() WHERE id = %s AND kind = 'remittance' AND status = 'requested'",
                    (inp.remittance_id,))
     return {"remittance_id": inp.remittance_id, "status": "rejected"}
 
@@ -215,7 +221,7 @@ class ConfirmRemittance(Input):
 
 @m.command("confirm_remittance", resource="acct", title="Xác nhận đã chuyển trả")
 async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]:
-    r = await ctx.one("SELECT * FROM acct.remittances WHERE id = %s FOR UPDATE", (inp.remittance_id,))
+    r = await _remittance(ctx, inp.remittance_id)
     if r is None:
         raise NotFound("Không thấy lệnh chi")
     if r["status"] != "pending_transfer":
@@ -223,7 +229,7 @@ async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]
     await ledger.post(ctx, key=f"acct.remit_paid:{r['id']}", memo=f"Chuyển trả {r['payee_name']} ({inp.bank_ref})", source="acct.remittance_paid",
                       ref=inp.bank_ref, lines=[("payout:clearing", r["amount_vnd"]), ("cash:bank", -r["amount_vnd"])], entity=r["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
-    await ctx.exec("UPDATE acct.remittances SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s",
+    await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s AND kind = 'remittance'",
                    (inp.bank_ref, inp.transferred_on or today(), r["id"]))
     ctx.emit("acct.remittance_changed", remittance_id=r["id"], source=r["source"], source_ref=r["source_ref"], status="transferred")
     return {"remittance_id": r["id"], "status": "transferred", "summary": f"Đã chuyển {_vnd(r['amount_vnd'])} cho {r['payee_name']}"}
@@ -232,9 +238,9 @@ async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]
 @m.query("remittances", resource="acct", title="Chi trả tiền thu hộ", min_scope="all")
 async def remittances(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all(
-        """SELECT r.id, r.payee_name, r.payee_bank, r.amount_vnd, r.reason, r.status, r.created_at, r.bank_ref, r.transferred_on,
-                  u.name AS requested_by FROM acct.remittances r LEFT JOIN core.users u ON u.id = r.requested_by
-           ORDER BY (r.status = 'pending_transfer') DESC, r.created_at DESC LIMIT 1000""")
+        """SELECT r.id, r.recipient_name AS payee_name, r.recipient_instruction AS payee_bank, r.amount_vnd, r.label AS reason, r.status, r.created_at,
+                  r.bank_ref, r.transferred_on, u.name AS requested_by FROM acct.payouts r LEFT JOIN core.users u ON u.id = r.requested_by
+           WHERE r.kind = 'remittance' ORDER BY (r.status = 'pending_transfer') DESC, r.created_at DESC LIMIT 1000""")
     pending = [r for r in rows if r["status"] == "pending_transfer"]
     return ui.table(rows, [
         ui.col("status", "Trạng thái", "badge", labels=REMIT_STATUS, tones=REMIT_TONES), ui.col("payee_name", "Người nhận"),

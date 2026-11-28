@@ -86,7 +86,7 @@ async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
     """Không tắt Tài chính khi còn: dòng tiền về chưa đối soát / chưa phân bổ hết, khoản phải thu chưa thu xong, lệnh chi trả đang chờ."""
     from barista.modules.acct.settlements import _unsettled
     out = []
-    if n := await ctx.val("SELECT count(*) FROM acct.payouts WHERE status IN ('pending_transfer','unknown')"):
+    if n := await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind = 'payout' AND status IN ('pending_transfer','unknown')"):
         out.append(f"{n} lệnh chi chưa hoàn tất / đang tra soát")
     if n := await _unsettled(ctx):
         out.append(f"{n} nghĩa vụ / khoản ứng / thu hồi chưa tất toán")
@@ -96,6 +96,6 @@ async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
     r = await ctx.one("SELECT count(*) AS n, coalesce(sum(amount_vnd - paid_vnd), 0) AS v FROM acct.receivables WHERE status IN ('open', 'partial')")
     if r and r["n"]:
         out.append(f"{r['n']} khoản phải thu chưa thu xong ({_vnd(int(r['v']))})")
-    if n := await ctx.val("SELECT count(*) FROM acct.remittances WHERE status IN ('requested', 'pending_transfer')"):
+    if n := await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind = 'remittance' AND status IN ('requested', 'pending_transfer')"):
         out.append(f"{n} lệnh chi trả đang chờ duyệt / chuyển khoản")
     return out

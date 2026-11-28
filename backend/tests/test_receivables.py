@@ -108,7 +108,7 @@ async def test_remittance_needs_approval_and_cannot_exceed_held(who: Who) -> Non
     await ok(edge(gd), "core.decide", approval_id=r.output["approval_id"], approve=True, note="")
     assert await _bal(f"held:{payee}") == -8_000_000
     rid = r.output["remittance_id"]
-    assert await owner_val("SELECT status FROM acct.remittances WHERE id = %s", (rid,)) == "pending_transfer"
+    assert await owner_val("SELECT status FROM acct.payouts WHERE kind = 'remittance' AND id = %s", (rid,)) == "pending_transfer"
     await ok(ketoan, "acct.confirm_remittance", remittance_id=rid, bank_ref=f"FT{tag}")
     assert await _bal("cash:bank") == cash0 - 10_000_000
     page = await q(ketoan, "acct.remittances")
@@ -263,4 +263,4 @@ async def test_remittance_and_receivable_families_reach_only_the_callers_own_sou
     with pytest.raises(Denied, match="chưa có khoản thu hộ"):
         await call("test", "acct.request_remittance", **{**req, "account": unknown})
     got = await call("test", "acct.request_remittance", **req)
-    assert got["approval_id"] and await owner_val("SELECT requested_by IS NOT NULL FROM acct.remittances WHERE id = %s", (got["remittance_id"],))
+    assert got["approval_id"] and await owner_val("SELECT requested_by IS NOT NULL FROM acct.payouts WHERE kind = 'remittance' AND id = %s", (got["remittance_id"],))

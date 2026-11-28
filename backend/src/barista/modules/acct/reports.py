@@ -74,10 +74,10 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     out_payout: dict[str, int] = defaultdict(int)
     # lệnh chi / chi trả đã duyệt, chờ chuyển khoản ⇒ tháng này
     payouts = await ctx.one("""SELECT coalesce(sum(amount_vnd), 0)::bigint AS v, coalesce(sum(amount_vnd) FILTER (WHERE confidential<>''), 0)::bigint AS conf
-                               FROM acct.payouts WHERE status IN ('pending_transfer','unknown')""")
+                               FROM acct.payouts WHERE kind = 'payout' AND status IN ('pending_transfer','unknown')""")
     assert payouts is not None
     out_payout[months[0]] += int(payouts["v"])
-    out_payout[months[0]] += int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.remittances WHERE status = 'pending_transfer'") or 0)
+    out_payout[months[0]] += int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE kind = 'remittance' AND status = 'pending_transfer'") or 0)
     hidden = await ctx.call_system("acct.confidential_open")
     out_payout[months[0]] += max(0, int(hidden["pending_payouts"]) - int(payouts["conf"]))   # lệnh chi MẬT người xem không thấy (vd lương) — số gộp
     from barista.modules.acct.settlements import _balances

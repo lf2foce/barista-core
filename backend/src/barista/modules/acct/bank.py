@@ -358,13 +358,11 @@ async def _out_state(ctx: Ctx, since: date, until: date) -> tuple[list[dict[str,
     lines = await ctx.all("""SELECT o.*, b.code AS account FROM acct.bank_out_lines o LEFT JOIN acct.bank_accounts b ON b.id = o.bank_account_id
                              WHERE o.paid_on >= %s AND o.paid_on <= %s ORDER BY o.paid_on, o.id""", (since, until))
     lo, hi = since - timedelta(days=MATCH_DAYS), until + timedelta(days=MATCH_DAYS)
-    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, 'payout' AS kind FROM acct.payouts
-                               WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
-                               UNION ALL SELECT id, bank_ref, amount_vnd, transferred_on, reason, payee_name, 'remittance' FROM acct.remittances
+    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind FROM acct.payouts
                                WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
                                UNION ALL SELECT id, bank_ref, total_vnd, bill_on, memo, supplier_name, 'bill' FROM acct.bills
                                WHERE mode = 'paid' AND pay_account = 'cash:bank' AND cancelled_on IS NULL AND bill_on BETWEEN %s AND %s""",
-                            (lo, hi, lo, hi, lo, hi))   # 0170: phiếu chi phí đã trả ngay bằng chuyển khoản cũng là "lệnh chi trong hệ thống"
+                            (lo, hi, lo, hi))   # 0170: phiếu chi phí đã trả ngay bằng chuyển khoản cũng là "lệnh chi trong hệ thống"
     return lines, payouts, pair_out(lines, payouts)
 
 
@@ -731,13 +729,13 @@ async def payout_checks(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     # "đã thấy trên sao kê" chỉ tính dòng từ FILE sao kê — dòng gõ tay / ảnh không đóng được cảnh báo (review 10/11)
     matched = {pid for lid, pid in pairs.items() if next((ln for ln in lines if ln["id"] == lid), {}).get("source") == "excel"}
     missing = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, transferred_on, bank_ref, entity_id FROM acct.payouts
-                               WHERE status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
+                               WHERE kind = 'payout' AND status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
     unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
     unseen_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
                      "subtitle": f"Chuyển {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']} — sao kê đã nạp tới ngày đó nhưng không thấy", "tone": "warn",
                      "badge": "Chưa thấy trên sao kê", "open": {"query": "acct.payouts", "input": {}}} for p in unseen]
     stale = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, status, created_at FROM acct.payouts
-                             WHERE status = 'unknown' OR (status = 'pending_transfer' AND created_at < now() - make_interval(days => %s))
+                             WHERE kind = 'payout' AND (status = 'unknown' OR (status = 'pending_transfer' AND created_at < now() - make_interval(days => %s)))
                              ORDER BY created_at""", (STALE_PAYOUT_DAYS,))
     stale_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
                     "subtitle": "Đang tra soát" if p["status"] == "unknown" else f"Chờ chuyển từ {p['created_at']:%d/%m} (quá {STALE_PAYOUT_DAYS} ngày)",
