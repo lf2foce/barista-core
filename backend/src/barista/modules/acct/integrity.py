@@ -16,16 +16,16 @@ from barista.modules.acct.common import _vnd
 # số; dòng sao kê phân bổ = tổng phiếu thu từ dòng, không vượt số tiền. Lệch = lỗi phần mềm (không phải sai dữ liệu người nhập) ⇒ Sức khoẻ
 # dữ liệu hiện ra + vòng quét báo như lỗi hệ thống (nhật ký, quản trị, nhà vận hành). Sổ cái cân do DB chặn (ràng buộc trì hoãn), không cần ở đây. ──
 
-# 0156: phiếu thu đã đảo (acct.payment_reversals) trừ khỏi số đã thu / đã phân bổ; giấy báo có cộng đúng bằng credited_vnd.
+# 0156: phiếu thu đã đảo (acct.corrections loại payment_reversal) trừ khỏi số đã thu / đã phân bổ; giấy báo có cộng đúng bằng credited_vnd.
 # THEO TẬP (0185): mỗi bảng con gộp MỘT lần (GROUP BY) rồi nối — không truy vấn con theo từng dòng (bản cũ quét cả bảng đảo phiếu / giấy báo có cho MỖI khoản phải
 # thu: 4,6 giây ở 3.500 khoản, chạy mỗi phút trong câu chọn công ty của vòng quét). Cùng ngữ nghĩa từng điều kiện; trả các cột của ``r`` / ``l`` bên gọi cần.
 _NET_PAID = """SELECT p.{key} AS id, sum(p.amount_vnd) - coalesce(sum(x.reversed_vnd), 0) AS net_vnd
-               FROM acct.payments p LEFT JOIN (SELECT payment_id, sum(amount_vnd) AS reversed_vnd FROM acct.payment_reversals GROUP BY payment_id) x
+               FROM acct.payments p LEFT JOIN (SELECT payment_id, sum(amount_vnd) AS reversed_vnd FROM acct.corrections WHERE payment_id IS NOT NULL GROUP BY payment_id) x
                  ON x.payment_id = p.id
                WHERE p.{key} IS NOT NULL GROUP BY p.{key}"""
 _AR_DRIFT = ("""SELECT {cols} FROM acct.receivables r
                 LEFT JOIN (""" + _NET_PAID.format(key="receivable_id") + """) pay ON pay.id = r.id
-                LEFT JOIN (SELECT receivable_id AS id, sum(amount_vnd) AS credited_vnd FROM acct.receivable_credits GROUP BY receivable_id) cr ON cr.id = r.id
+                LEFT JOIN (SELECT receivable_id AS id, sum(amount_vnd) AS credited_vnd FROM acct.corrections WHERE kind = 'receivable_credit' GROUP BY receivable_id) cr ON cr.id = r.id
                 WHERE r.paid_vnd <> coalesce(pay.net_vnd, 0) OR r.credited_vnd <> coalesce(cr.credited_vnd, 0)
                    OR r.paid_vnd > r.amount_vnd OR (r.status = 'paid' AND r.paid_vnd <> r.amount_vnd)
                    OR (r.status = 'partial' AND NOT r.paid_vnd BETWEEN 1 AND r.amount_vnd - 1) OR (r.status = 'open' AND r.paid_vnd <> 0)""")

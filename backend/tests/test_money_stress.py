@@ -69,14 +69,14 @@ async def test_a_receipt_delivered_twice_is_recorded_once(who: Who) -> None:
 # ── Kiểm bất biến THEO TẬP (0185) cho đúng kết quả như bản từng-dòng cũ — trên mọi dữ liệu test đang có + vài dòng cố ý làm lệch ──
 
 _OLD_AR = """(r.paid_vnd <> (SELECT coalesce(sum(p.amount_vnd), 0) FROM acct.payments p WHERE p.receivable_id = r.id)
-                 - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.payment_reversals x JOIN acct.payments p ON p.id = x.payment_id WHERE p.receivable_id = r.id)
-              OR r.credited_vnd <> (SELECT coalesce(sum(c.amount_vnd), 0) FROM acct.receivable_credits c WHERE c.receivable_id = r.id)
+                 - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.kind = 'payment_reversal' AND x.receivable_id = r.id)
+              OR r.credited_vnd <> (SELECT coalesce(sum(c.amount_vnd), 0) FROM acct.corrections c WHERE c.kind = 'receivable_credit' AND c.receivable_id = r.id)
               OR r.paid_vnd > r.amount_vnd OR (r.status = 'paid' AND r.paid_vnd <> r.amount_vnd)
               OR (r.status = 'partial' AND NOT r.paid_vnd BETWEEN 1 AND r.amount_vnd - 1) OR (r.status = 'open' AND r.paid_vnd <> 0))"""
 _OLD_LINE = """(l.allocated_vnd > l.amount_vnd + l.deducted_vnd
                 OR l.deducted_vnd <> (SELECT coalesce(sum(d.amount_vnd), 0) FROM acct.line_deductions d WHERE d.line_id = l.id)
                 OR l.allocated_vnd <> (SELECT coalesce(sum(p.amount_vnd), 0) FROM acct.payments p WHERE p.line_id = l.id)
-                  - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.payment_reversals x JOIN acct.payments p ON p.id = x.payment_id WHERE p.line_id = l.id)
+                  - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x JOIN acct.payments p ON p.id = x.payment_id WHERE p.line_id = l.id)
                   + (SELECT coalesce(sum(r.amount_vnd), 0) FROM acct.recovery_receipts r WHERE r.line_id = l.id)
                   + (SELECT coalesce(sum(t.amount_vnd), 0) FROM acct.placement_receipts t WHERE t.line_id = l.id))"""
 

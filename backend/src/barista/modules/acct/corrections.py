@@ -195,7 +195,7 @@ async def _guard(ctx: Ctx, t: dict[str, Any], amount: int) -> None:
 
 
 async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corrects: str, on: date, guard: bool = False) -> int:
-    """Đảo ``amount`` trên các phiếu thu còn hiệu lực của khoản ``t`` (đã khoá), phiếu mới nhất trước. Mỗi phần: một dòng ``acct.payment_reversals`` +
+    """Đảo ``amount`` trên các phiếu thu còn hiệu lực của khoản ``t`` (đã khoá), phiếu mới nhất trước. Mỗi phần: một dòng ``acct.corrections`` loại ``payment_reversal`` +
     bút toán Nợ phải thu / Có tiền về chưa phân bổ, dòng sao kê gốc giảm phần đã phân bổ (mở lại). Phát ``acct.receipt_reversed`` — gói nguồn tính lại
     (vd hoa hồng mở theo phí đã thu). Trả số đã đảo."""
     if t["nature"] not in ("revenue", "deferred"):   # deferred (0147): phiếu thu cùng một bút toán Nợ chưa phân bổ / Có phải thu — đảo được như doanh thu
@@ -209,7 +209,7 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
     left = amount
     payments = await ctx.all(
         """SELECT p.id, p.line_id, p.received_on,
-                  p.amount_vnd - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.payment_reversals x WHERE x.payment_id = p.id) AS left_vnd
+                  p.amount_vnd - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.payment_id = p.id) AS left_vnd
            FROM acct.payments p WHERE p.receivable_id = %s ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (t["id"],))
     for p in payments:
         part = min(left, int(p["left_vnd"]))
@@ -221,8 +221,8 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
         rid = uuid4()
         jid = (await ledger.post(ctx, key=f"acct.payment_reversal:{rid}", memo=f"Đảo phiếu thu {t['code']}: {reason}"[:300], source="acct.payment_reversal",
                                 ref=t["code"], lines=[(t["receivable_account"], part), ("unapplied:bank", -part)], entity=t["entity_id"], on=on)).journal_id
-        await ctx.exec("""INSERT INTO acct.payment_reversals (id, payment_id, amount_vnd, reason, corrects, reversed_on, journal_id, created_by)
-                          VALUES (%s, %s, %s, %s, %s, %s, %s, core.me())""", (rid, p["id"], part, reason, corrects, on, jid))
+        await ctx.exec("""INSERT INTO acct.corrections (id, kind, receivable_id, payment_id, amount_vnd, reason, corrects, corrected_on, journal_id, created_by)
+                          VALUES (%s, 'payment_reversal', %s, %s, %s, %s, %s, %s, %s, core.me())""", (rid, t["id"], p["id"], part, reason, corrects, on, jid))
         await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()
                           WHERE id = %s""", (part, p["line_id"]))
         left -= part
@@ -257,7 +257,7 @@ async def _reverse_basis(ctx: Ctx, inp: ReverseReceipt) -> dict[str, str]:
     if t is None:
         raise NotFound(f"Không có khoản phải thu mã {no}")
     again = inp.corrects.strip() and await ctx.val(
-        "SELECT 1 FROM acct.payment_reversals x JOIN acct.payments p ON p.id = x.payment_id WHERE p.receivable_id = %s AND x.corrects = %s LIMIT 1",
+        "SELECT 1 FROM acct.corrections x WHERE x.kind = 'payment_reversal' AND x.receivable_id = %s AND x.corrects = %s LIMIT 1",
         (t["id"], inp.corrects.strip()))
     if not again and inp.amount_vnd > t["paid_vnd"]:
         raise Invalid(f"Số đảo {_vnd(inp.amount_vnd)} vượt số đã thu của {t['code']} ({_vnd(t['paid_vnd'])})")
@@ -275,8 +275,8 @@ async def reverse_receipt(ctx: Ctx, inp: ReverseReceipt) -> dict[str, Any]:
     _need_approval(ctx)
     t = await _target(ctx, inp.code)
     if inp.corrects.strip():
-        done = await ctx.val("""SELECT sum(x.amount_vnd)::bigint FROM acct.payment_reversals x JOIN acct.payments p ON p.id = x.payment_id
-                                WHERE p.receivable_id = %s AND x.corrects = %s""", (t["id"], inp.corrects.strip()))
+        done = await ctx.val("""SELECT sum(x.amount_vnd)::bigint FROM acct.corrections x
+                                WHERE x.kind = 'payment_reversal' AND x.receivable_id = %s AND x.corrects = %s""", (t["id"], inp.corrects.strip()))
         if done is not None:
             if int(done) != inp.amount_vnd:
                 raise Conflict(f"{t['code']}: chứng từ {inp.corrects.strip()} đã đảo {_vnd(int(done))} — khác số lần này")
@@ -307,13 +307,13 @@ class CreditNote(Input):
            resource="acct", title="Giảm phải thu (giấy báo có)", importable=True, agent="propose", risk="money")
 async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
     """Giảm số phải thu của một khoản doanh thu: bên trả được giảm / thu hồi một phần, hoặc lập sai số. Nợ doanh thu / Có phải thu, một dòng
-    ``acct.receivable_credits`` (số dương + lý do + chứng từ). Đã thu nhiều hơn số mới ⇒ phần thừa tự đảo về tiền về chưa phân bổ. Giảm hết ⇒ khoản
+    ``acct.corrections`` loại ``receivable_credit`` (số dương + lý do + chứng từ). Đã thu nhiều hơn số mới ⇒ phần thừa tự đảo về tiền về chưa phân bổ. Giảm hết ⇒ khoản
     thành "đã huỷ". Hoa hồng mở theo phí đã thu tính trên số GỐC (không tăng vì phí giảm) — chính sách khác cần quyết định riêng."""
     _need_books(ctx)
     _need_approval(ctx)
     t = await _target(ctx, inp.code)
     ref = inp.corrects.strip()
-    if ref and (done := await ctx.val("SELECT amount_vnd FROM acct.receivable_credits WHERE receivable_id = %s AND corrects = %s", (t["id"], ref))):
+    if ref and (done := await ctx.val("SELECT amount_vnd FROM acct.corrections WHERE kind = 'receivable_credit' AND receivable_id = %s AND corrects = %s", (t["id"], ref))):
         if int(done) != inp.amount_vnd:
             raise Conflict(f"{t['code']}: chứng từ {ref} đã giảm {_vnd(int(done))} — khác số lần này")
         return {"code": t["code"], "credited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã giảm trước đó"}
@@ -341,15 +341,15 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
 async def reduce_receivable(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, ref: str, on: date, lines: list[tuple[str, int]], source: str,
                             memo: str, key: str = "") -> dict[str, Any]:
     """Giảm số phải thu của khoản ``t`` (đã khoá, đã kiểm) ``amount`` — MỘT đường cho giấy báo có và hoá đơn GTGT điều chỉnh giảm (0165): đã thu nhiều hơn
-    số mới ⇒ phần thừa về tiền chưa phân bổ trước; bút toán ``lines`` (Có phải thu đúng ``amount``) + một dòng ``acct.receivable_credits``; giảm hết ⇒ khoản
+    số mới ⇒ phần thừa về tiền chưa phân bổ trước; bút toán ``lines`` (Có phải thu đúng ``amount``) + một dòng ``acct.corrections`` loại ``receivable_credit``; giảm hết ⇒ khoản
     "đã huỷ". Trả {credit_id, journal_id, amount_vnd, status, released_vnd}."""
     over = amount - (t["amount_vnd"] - t["paid_vnd"])
     if over > 0:   # số mới thấp hơn số đã thu ⇒ phần thu thừa về chưa phân bổ trước, rồi mới giảm
         await release(ctx, t, over, reason=f"Giảm phải thu: {reason}", corrects=ref, on=on, guard=True)
     cid = uuid4()
     jid = (await ledger.post(ctx, key=key or f"acct.credit:{cid}", memo=memo[:300], source=source, ref=t["code"], lines=lines, entity=t["entity_id"], on=on)).journal_id
-    await ctx.exec("""INSERT INTO acct.receivable_credits (id, receivable_id, amount_vnd, reason, corrects, credited_on, journal_id, created_by)
-                      VALUES (%s, %s, %s, %s, %s, %s, %s, core.me())""", (cid, t["id"], amount, reason, ref, on, jid))
+    await ctx.exec("""INSERT INTO acct.corrections (id, kind, receivable_id, amount_vnd, reason, corrects, corrected_on, journal_id, created_by)
+                      VALUES (%s, 'receivable_credit', %s, %s, %s, %s, %s, %s, core.me())""", (cid, t["id"], amount, reason, ref, on, jid))
     if amount == t["amount_vnd"]:   # giảm hết: khoản thành "đã huỷ" (số phải thu không về 0 — ràng buộc số dương giữ nguyên)
         await ctx.exec("UPDATE acct.receivables SET status = 'void', credited_vnd = credited_vnd + %s WHERE id = %s", (amount, t["id"]))
         status, new = "void", 0

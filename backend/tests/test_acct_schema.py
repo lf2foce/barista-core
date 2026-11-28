@@ -17,7 +17,7 @@ from barista.kernel.errors import Conflict
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import Principal, elevate
 from tests import money_source
-from tests.conftest import Who, edge, ok, owner_val, q
+from tests.conftest import Who, approved, edge, ok, owner_val, q
 
 # Cột jsonb được phép trên bảng của ``acct`` — mỗi cột một lý do. Thêm cột jsonb mới vào bảng tiền ⇒ phải nêu lý do ở đây (hoặc làm cột thật).
 JSONB_ALLOWED = {
@@ -30,8 +30,9 @@ JSONB_ALLOWED = {
 }
 # Bảng TIỀN (số tiền + chứng từ): không cột nào tên payload, trừ đề nghị chi (lý do ở trên)
 MONEY_TABLES = ("payables", "payable_lines", "payouts", "payout_allocations", "advance_offsets", "payable_adjustments", "recovery_receipts",
-                "payments", "receivables", "placement_receipts", "line_deductions")
-APPEND_ONLY = ("payable_lines", "payable_adjustments", "payout_allocations", "advance_offsets", "recovery_receipts", "placement_receipts", "line_deductions")
+                "payments", "receivables", "placement_receipts", "line_deductions", "corrections", "bank_lines")
+APPEND_ONLY = ("payable_lines", "payable_adjustments", "payout_allocations", "advance_offsets", "recovery_receipts", "placement_receipts", "line_deductions",
+               "corrections")
 
 
 @pytest.fixture(autouse=True)
@@ -233,3 +234,65 @@ async def _money_ok() -> None:
     from barista.modules.acct import integrity
     assert await _rows(integrity._AR_DRIFT.format(cols="r.code")) == []   # type: ignore[arg-type]
     assert await _rows(integrity._LINE_DRIFT.format(cols="l.id")) == []   # type: ignore[arg-type]
+
+
+async def test_receipt_reversal_and_credit_note_are_one_append_only_book_and_payable_adjustments_stay_their_own(who: Who) -> None:
+    """P11: đảo phiếu thu và giấy báo có cùng sổ acct.corrections (theo ``kind``), mỗi dòng trỏ khoản phải thu nó sửa; dòng đảo trỏ thêm đúng phiếu thu của
+    khoản đó; chống lặp theo chứng từ như cũ; tổng lưu sẵn khớp dòng chi tiết; chỉ thêm. Điều chỉnh NGHĨA VỤ vẫn ở acct.payable_adjustments (thấy theo
+    nghĩa vụ) — điều chỉnh nghĩa vụ không sinh dòng trong sổ sửa của khoản phải thu."""
+    ketoan = await who("ketoan")
+    fee = await money_source.revenue(who, amount=50_000_000)
+    code = fee["code"]
+    await ok(ketoan, "acct.record_payment", code=code, amount_vnd=30_000_000, bank_ref=f"FT{uuid4().hex[:8].upper()}")
+    await approved(ketoan, "acct.reverse_receipt", code=code, amount_vnd=10_000_000, reason="Ghi nhầm khoản", corrects="R-1")
+    await approved(ketoan, "acct.credit_receivable", code=code, amount_vnd=5_000_000, reason="Giảm theo biên bản", corrects="BB-1")
+    # gọi lại cùng chứng từ ⇒ không sửa lần hai
+    await approved(ketoan, "acct.reverse_receipt", code=code, amount_vnd=10_000_000, reason="Ghi nhầm khoản", corrects="R-1")
+    await approved(ketoan, "acct.credit_receivable", code=code, amount_vnd=5_000_000, reason="Giảm theo biên bản", corrects="BB-1")
+    rows = await _rows("""SELECT c.kind, c.amount_vnd, c.corrects, c.payment_id IS NOT NULL AS on_payment, c.corrected_on,
+                                 (SELECT p.receivable_id FROM acct.payments p WHERE p.id = c.payment_id) = c.receivable_id AS same_receivable
+                          FROM acct.corrections c JOIN acct.receivables r ON r.id = c.receivable_id WHERE r.code = %s ORDER BY c.kind""", (code,))
+    assert [(r["kind"], r["amount_vnd"], r["corrects"], r["on_payment"]) for r in rows] == [
+        ("payment_reversal", 10_000_000, "R-1", True), ("receivable_credit", 5_000_000, "BB-1", False)]
+    assert rows[0]["same_receivable"] is True and all(r["corrected_on"] == today() for r in rows)
+    ar = (await _rows("SELECT amount_vnd, paid_vnd, credited_vnd, status FROM acct.receivables WHERE code = %s", (code,)))[0]
+    assert (ar["amount_vnd"], ar["paid_vnd"], ar["credited_vnd"], ar["status"]) == (45_000_000, 20_000_000, 5_000_000, "partial")
+    await _money_ok()
+    # hợp đồng đọc của gói không đổi: số đã thu sau đảo + ngày đảo gần nhất
+    async with db.tenant_tx(ketoan) as conn:
+        facts = await core_ctx(conn, ketoan, module=money_source.MODULE).call_system(
+            "acct.receipt_facts", source=f"{money_source.MODULE}.fee", refs=[code.removeprefix("DT-")])
+    assert [(f["amount_vnd"], f["paid_vnd"], f["last_reversed_on"]) for f in facts] == [(50_000_000, 20_000_000, today())]
+    # DB: chỉ thêm; dòng đảo phải trỏ phiếu thu CỦA khoản đó; giấy báo có không mang phiếu thu; đảo không vượt số của phiếu
+    with pytest.raises(Exception, match="chỉ thêm"):
+        async with db.owner_tx() as c:
+            await c.execute("UPDATE acct.corrections SET amount_vnd = 1 WHERE corrects = 'R-1'")
+    with pytest.raises(Exception, match="chỉ thêm"):
+        async with db.owner_tx() as c:
+            await c.execute("DELETE FROM acct.corrections WHERE corrects = 'BB-1'")
+    other = await money_source.revenue(who, amount=1_000_000)
+    base = """INSERT INTO acct.corrections (tenant_id, kind, receivable_id, payment_id, amount_vnd, reason, corrected_on, journal_id)
+              SELECT p.tenant_id, %s, {rid}, {pid}, %s, 'thử', current_date, (SELECT id FROM ledger.journals LIMIT 1)
+              FROM acct.payments p JOIN acct.receivables r ON r.id = p.receivable_id WHERE r.code = %s LIMIT 1"""
+    wrong_receivable = base.format(rid="(SELECT id FROM acct.receivables WHERE code = %s)", pid="p.id")
+    for sql, params, match in (
+            (wrong_receivable, ("payment_reversal", other["code"], 1, code), r"corrections_tenant_id_payment_id_receivable_id_fkey"),
+            (base.format(rid="p.receivable_id", pid="p.id"), ("receivable_credit", 1, code), r"corrections_parent_check"),
+            (base.format(rid="p.receivable_id", pid="NULL"), ("payment_reversal", 1, code), r"corrections_parent_check"),
+            (base.format(rid="p.receivable_id", pid="p.id"), ("payment_reversal", 30_000_000, code), r"vượt số của phiếu")):
+        with pytest.raises(Exception, match=match):
+            async with db.owner_tx() as c:
+                await c.execute(sql, params)   # type: ignore[arg-type]
+    assert await owner_val("SELECT privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'acct' AND table_name = 'corrections'"
+                           " AND grantee = 'barista_app' AND privilege_type NOT IN ('SELECT', 'INSERT') LIMIT 1") is None
+    # điều chỉnh nghĩa vụ: sổ riêng theo nghĩa vụ, không vào sổ sửa của khoản phải thu
+    before = await owner_val("SELECT count(*) FROM acct.corrections")
+    _, obligation, data = await money_source.payable(who, amount=8_000_000)
+    admin = await who("admin")
+    voided = await money_source.internal(admin, "acct.void_payables", source=data["source"], refs=[data["source_ref"]], action_key="huy-1", reason="Huỷ quyền thử")
+    assert voided == {"adjusted_vnd": 8_000_000}
+    assert await money_source.internal(admin, "acct.void_payables", source=data["source"], refs=[data["source_ref"]], action_key="huy-1",
+                                       reason="Huỷ quyền thử") == voided
+    adj = await _rows("SELECT amount_vnd, action_key FROM acct.payable_adjustments WHERE payable_id = %s", (obligation["payable_id"],))
+    assert [(a["amount_vnd"], a["action_key"]) for a in adj] == [(8_000_000, "huy-1")]
+    assert await owner_val("SELECT count(*) FROM acct.corrections") == before

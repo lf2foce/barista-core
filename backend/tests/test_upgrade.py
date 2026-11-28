@@ -5,12 +5,15 @@ runner theo gói (ánh xạ sổ cũ rồi chạy phần còn thiếu — đúng
 (scripts/dev-db.sh) — bị xoá sạch mỗi lần chạy."""
 
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from barista.kernel.migrate import BASELINE, LEDGER, LEGACY, chains, migrate, pending_plan, provenance, steps
 from barista.seed import reset_schemas
@@ -73,9 +76,13 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | {"crm/084_campaign_plan_routing.sql"}
 # đội + cột đội của phân công mà bản cũ còn đọc ⇒ DỪNG dịch vụ
 NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/112_team_terms.sql", "hr/068_structure_to_core.sql"}
 # ADR 0269 đợt 1 (schema gọn): bảng một-dòng-mỗi-vai thành cột core.roles (120), kb.files thành kb.documents.file_id (122), papers.settings vào pháp nhân +
-# tài khoản ngân hàng (finance/115 bỏ bảng) — bản cũ chạy song song còn đọc / ghi các bảng bị bỏ ⇒ DỪNG dịch vụ
+# tài khoản ngân hàng (finance/119 bỏ bảng) — bản cũ chạy song song còn đọc / ghi các bảng bị bỏ ⇒ DỪNG dịch vụ
 NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
                                      "base/123_remote_app_events_column.sql"}   # 123 (P7 phần an toàn): sự kiện app từ xa nhận thành cột mảng của core.remote_apps
+# ADR 0269 đợt 2: bảng tiền của Tài chính gọn lại — bỏ cột / bảng mà bản cũ còn đọc và ghi (payload, remittances, statement_lines, bank_out_lines,
+# payment_reversals, receivable_credits) ⇒ DỪNG dịch vụ
+ACCT_NEAT = {"finance/115_payable_facts.sql", "finance/116_payout_kinds.sql", "finance/117_bank_lines.sql", "finance/118_corrections.sql"}
+NEW_MAINTENANCE = NEW_MAINTENANCE | ACCT_NEAT
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
 NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
@@ -245,7 +252,7 @@ NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql
                                               "marketing/085_ad_control_team_scope.sql",
                                               # 074 (0211): cột acct.payables.due_on trống được — bản cũ không ghi / không đọc ⇒ không bảo trì
                                               "finance/074_payable_due_on.sql",
-                                              # 075 (0217): cột acct.statement_lines.deducted_vnd mặc định 0 + bảng khấu trừ mới rỗng + nới hai CHECK (với deducted_vnd = 0
+                                              # 075 (0217): cột acct.bank_lines.deducted_vnd mặc định 0 + bảng khấu trừ mới rỗng + nới hai CHECK (với deducted_vnd = 0
                                               # trùng CHECK cũ trên mọi dòng bản cũ ghi; NOT VALID rồi VALIDATE) — bản cũ không đọc / ghi khấu trừ ⇒ không bảo trì
                                               "finance/075_line_deductions.sql",
                                               # 076 (0223): hồ sơ điều tra khoản lệch — ba bảng mới rỗng, chỉ thêm ⇒ bản cũ không đọc ⇒ không bảo trì
@@ -1227,7 +1234,7 @@ async def test_0104_reclassifies_wallets_per_entity_without_replaying_cash_or_ex
                                "schedule/070_calendar.sql", "crm/069_appointments_on_calendar.sql",   # 0158
                                    "base/112_team_terms.sql", "hr/068_structure_to_core.sql",   # 0256
                                    "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
-                                   "base/123_remote_app_events_column.sql"}   # ADR 0269
+                                   "base/123_remote_app_events_column.sql"} | ACCT_NEAT   # ADR 0269
         await migrate(URL)
         assert await migrate(URL) == []
         async with await AsyncConnection[dict[str, Any]].connect(URL, row_factory=dict_row) as c:
@@ -1597,6 +1604,118 @@ async def test_0256_hr_structure_history_becomes_joined_spans_in_core_with_who_e
         await migrate(URL)
         async with await AsyncConnection.connect(URL, autocommit=True) as c:
             assert await (await c.execute("SELECT to_regclass('core.team_terms_migration_notes')")).fetchone() == (None,)   # ghi chú một lần: bỏ sau khi chép
+        assert await pending_plan(URL) == {"pending": [], "maintenance": []}
+    finally:
+        await reset_schemas(URL)
+
+
+async def _dict_conn() -> Any:
+    """Kết nối chủ DB trả dòng dạng dict (kiểu Any: test đọc cột theo tên)."""
+    return await psycopg.AsyncConnection.connect(URL, autocommit=True, row_factory=dict_row)   # type: ignore[arg-type]
+
+
+async def test_finance_115_to_118_carry_old_money_rows_into_the_neat_tables() -> None:
+    """ADR 0269 đợt 2 (finance/115–118): dữ liệu kiểu cũ sang bảng gọn không mất dòng nào, không đổi mã dòng. Nghĩa vụ / lệnh chi: dữ kiện trong payload
+    thành cột, dòng chi phí thành acct.payable_lines, dấu vân tay = acct.request_hash của payload cũ (gọi lại sau nâng cấp vẫn khớp). Chi trả thu hộ
+    thành acct.payouts loại remittance; dòng tiền ra thành acct.bank_lines chiều out (cùng mã với một dòng tiền vào vẫn là hai dòng); đảo phiếu thu +
+    giấy báo có thành acct.corrections trỏ đúng khoản phải thu. Bảng cũ / cột payload không còn; acct còn 27 bảng."""
+    await _db()
+    try:
+        await migrate(URL, until="finance/114_tenant_fks.sql")
+        tid, party, user_journal = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        multi = {"source": "pay.slip", "source_ref": "ky-10", "label": "Lương", "amount_vnd": 100, "expense_account": "expense:payroll", "basis": "phiếu 10",
+                 "party_id": str(party), "allow_offset": True, "liability_account": "payable:payroll",
+                 "expenses": [{"account": "expense:payroll", "amount_vnd": 70}, {"account": "expense:other", "amount_vnd": 30}]}
+        asked = {"source": "pay.payment", "source_ref": "chi-10", "party_id": str(party), "amount_vnd": 100, "label": "Chi lương"}
+        async with await _dict_conn() as c:
+            await c.execute("INSERT INTO core.tenants(id,name) VALUES(%s,'Công ty tiền cũ')", (tid,))
+            eid = (await (await c.execute("INSERT INTO core.legal_entities(tenant_id,code,name,is_default) VALUES(%s,'CHINH','Chính',true) RETURNING id",
+                                          (tid,))).fetchone() or {})["id"]
+            ins_payable = """INSERT INTO acct.payables(tenant_id,party_id,entity_id,source,source_ref,kind,label,amount_vnd,expense_account,payload)
+                             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id"""
+            p_multi = (await (await c.execute(ins_payable, (tid, party, eid, "pay.slip", "ky-10", "payable", "Lương", 100, "expense:payroll",
+                                                            Jsonb(multi)))).fetchone() or {})["id"]
+            p_open = (await (await c.execute(ins_payable, (tid, party, eid, "acct.opening", "lo:1", "payable", "Đầu kỳ", 50, "",
+                                                           Jsonb({"opening_batch": "lo", "ref": "HD1", "issued_on": "2026-01-05", "due_on": "2026-12-20"})))).fetchone() or {})["id"]
+            ins_payout = """INSERT INTO acct.payouts(tenant_id,party_id,entity_id,amount_vnd,source,source_ref,label,recipient_name,payload)
+                            VALUES(%s,%s,%s,%s,%s,%s,%s,'Người nhận',%s) RETURNING id"""
+            x_new = (await (await c.execute(ins_payout, (tid, party, eid, 100, "pay.payment", "chi-10", "Chi lương",
+                                                         Jsonb({**asked, "liability_account": "payable:payroll"})))).fetchone() or {})["id"]
+            x_old = (await (await c.execute(ins_payout, (tid, party, eid, 40, "wallet.request", "cu-1", "Rút cũ",
+                                                         Jsonb({"legacy_request_kind": "payout"})))).fetchone() or {})["id"]
+            x_bare = (await (await c.execute(ins_payout, (tid, party, eid, 10, "wallet.request", "cu-2", "Rút rất cũ", None))).fetchone() or {})["id"]
+            remits = {}
+            for status, ref, on in (("requested", "", None), ("transferred", "FT-R1", date(2026, 11, 3))):
+                remits[status] = (await (await c.execute(
+                    """INSERT INTO acct.remittances(tenant_id,account,payee_name,payee_bank,amount_vnd,reason,source,source_ref,status,bank_ref,transferred_on,entity_id)
+                       VALUES(%s,'held:chu-nha','Chủ nhà','0101 NH mẫu',%s,'Trả kỳ 10','hosting.rent','hd-1',%s,%s,%s,%s) RETURNING id""",
+                    (tid, 25, status, ref, on, eid))).fetchone() or {})["id"]
+            line = (await (await c.execute(
+                """INSERT INTO acct.statement_lines(tenant_id,received_on,amount_vnd,memo,payer,bank_ref,entity_id,allocated_vnd,status)
+                   VALUES(%s,'2026-11-02',60,'Tiền về','Khách','NB-1',%s,40,'open') RETURNING id""", (tid, eid))).fetchone() or {})["id"]
+            outs = {}
+            for ref, status, note in (("NB-1", "open", ""), ("RA-2", "ignored", "Thuê văn phòng")):
+                outs[ref] = (await (await c.execute(
+                    """INSERT INTO acct.bank_out_lines(tenant_id,entity_id,paid_on,amount_vnd,memo,payee,bank_ref,status,note)
+                       VALUES(%s,%s,'2026-11-02',60,'Tiền ra','Bên nhận',%s,%s,%s) RETURNING id""", (tid, eid, ref, status, note))).fetchone() or {})["id"]
+            rid = (await (await c.execute(
+                """INSERT INTO acct.receivables(tenant_id,code,source,source_ref,label,nature,amount_vnd,fee_vnd,revenue_account,payee_key,due_on,status,
+                                                paid_vnd,credited_vnd,entity_id)
+                   VALUES(%s,'TTGON001','test.order','d1','Đơn','revenue',95,95,'revenue:services','',core.today(),'partial',40,5,%s) RETURNING id""",
+                (tid, eid))).fetchone() or {})["id"]
+            pay = (await (await c.execute("""INSERT INTO acct.payments(tenant_id,receivable_id,line_id,amount_vnd,received_on,entity_id)
+                                             VALUES(%s,%s,%s,50,'2026-11-02',%s) RETURNING id""", (tid, rid, line, eid))).fetchone() or {})["id"]
+            rev = (await (await c.execute("""INSERT INTO acct.payment_reversals(tenant_id,payment_id,amount_vnd,reason,corrects,reversed_on,journal_id)
+                                             VALUES(%s,%s,10,'Ghi nhầm','R-1','2026-11-04',%s) RETURNING id""", (tid, pay, user_journal))).fetchone() or {})["id"]
+            cre = (await (await c.execute("""INSERT INTO acct.receivable_credits(tenant_id,receivable_id,amount_vnd,reason,corrects,credited_on,journal_id)
+                                             VALUES(%s,%s,5,'Giảm','BB-1','2026-11-05',%s) RETURNING id""", (tid, rid, user_journal))).fetchone() or {})["id"]
+        ran = await migrate(URL)
+        assert ACCT_NEAT <= set(ran)
+        async with await _dict_conn() as c:
+            async def one(sql: str, *params: Any) -> dict[str, Any]:
+                return (await (await c.execute(sql, params)).fetchone()) or {}   # type: ignore[arg-type]
+
+            assert (await one("SELECT count(*) AS n FROM pg_tables WHERE schemaname = 'acct'"))["n"] == 27
+            gone = await (await c.execute("""SELECT table_name FROM information_schema.tables WHERE table_schema = 'acct' AND table_name IN
+                                             ('remittances','statement_lines','bank_out_lines','payment_reversals','receivable_credits')""")).fetchall()
+            assert gone == [] and not (await one("""SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'acct'
+                                                    AND table_name IN ('payables','payouts') AND column_name = 'payload'"""))["n"]
+            p = await one("SELECT liability_account, allow_offset, basis, due_on, request_hash = acct.request_hash(%s) AS same FROM acct.payables WHERE id = %s",
+                          Jsonb(multi), p_multi)
+            assert (p["liability_account"], p["allow_offset"], p["basis"], p["due_on"], p["same"]) == ("payable:payroll", True, "phiếu 10", None, True)
+            lines = await (await c.execute("SELECT seq, account, amount_vnd FROM acct.payable_lines WHERE payable_id = %s ORDER BY seq", (p_multi,))).fetchall()
+            assert [tuple(r.values()) for r in lines] == [(1, "expense:payroll", 70), (2, "expense:other", 30)]
+            o = await one("SELECT liability_account, allow_offset, due_on FROM acct.payables WHERE id = %s", p_open)
+            assert (o["liability_account"], o["allow_offset"], o["due_on"]) == ("", False, date(2026, 12, 20))
+            assert (await one("SELECT count(*) AS n FROM acct.payable_lines WHERE payable_id = %s", p_open))["n"] == 0
+            x = await one("SELECT kind, liability_account, legacy_kind, request_hash = acct.request_hash(%s) AS same FROM acct.payouts WHERE id = %s",
+                          Jsonb(asked), x_new)
+            assert (x["kind"], x["liability_account"], x["legacy_kind"], x["same"]) == ("payout", "payable:payroll", "", True)
+            assert (await one("SELECT legacy_kind FROM acct.payouts WHERE id = %s", x_old))["legacy_kind"] == "payout"
+            assert (await one("SELECT request_hash FROM acct.payouts WHERE id = %s", x_bare))["request_hash"] == ""
+            r = await one("""SELECT kind, account, recipient_name, recipient_instruction, label, status, bank_ref, transferred_on, party_id, user_id, source,
+                                    source_ref, amount_vnd FROM acct.payouts WHERE id = %s""", remits["transferred"])
+            assert r == {"kind": "remittance", "account": "held:chu-nha", "recipient_name": "Chủ nhà", "recipient_instruction": "0101 NH mẫu",
+                         "label": "Trả kỳ 10", "status": "transferred", "bank_ref": "FT-R1", "transferred_on": date(2026, 11, 3), "party_id": None,
+                         "user_id": None, "source": "hosting.rent", "source_ref": "hd-1", "amount_vnd": 25}
+            assert (await one("SELECT status FROM acct.payouts WHERE id = %s", remits["requested"]))["status"] == "requested"
+            both = await (await c.execute("SELECT id, direction, status, payer, received_on FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = 'NB-1' "
+                                          "ORDER BY direction", (tid,))).fetchall()
+            assert [(b["id"], b["direction"], b["status"], b["payer"], b["received_on"]) for b in both] == [
+                (line, "in", "open", "Khách", date(2026, 11, 2)), (outs["NB-1"], "out", "open", "Bên nhận", date(2026, 11, 2))]
+            ign = await one("SELECT direction, status, note, allocated_vnd FROM acct.bank_lines WHERE id = %s", outs["RA-2"])
+            assert ign == {"direction": "out", "status": "ignored", "note": "Thuê văn phòng", "allocated_vnd": 0}
+            got = await (await c.execute("""SELECT id, kind, receivable_id, payment_id, amount_vnd, corrects, corrected_on, journal_id FROM acct.corrections
+                                            WHERE tenant_id = %s ORDER BY kind""", (tid,))).fetchall()
+            assert got == [{"id": rev, "kind": "payment_reversal", "receivable_id": rid, "payment_id": pay, "amount_vnd": 10, "corrects": "R-1",
+                            "corrected_on": date(2026, 11, 4), "journal_id": user_journal},
+                           {"id": cre, "kind": "receivable_credit", "receivable_id": rid, "payment_id": None, "amount_vnd": 5, "corrects": "BB-1",
+                            "corrected_on": date(2026, 11, 5), "journal_id": user_journal}]
+            # tổng lưu sẵn vẫn khớp dòng chi tiết sau khi dời: đã thu 40 = phiếu 50 − đảo 10; đã giảm 5; dòng sao kê đã phân bổ 40
+            drift = await one("""SELECT (SELECT paid_vnd FROM acct.receivables WHERE id = %s) AS paid, (SELECT allocated_vnd FROM acct.bank_lines WHERE id = %s) AS allocated,
+                                        (SELECT sum(amount_vnd) FROM acct.payments WHERE receivable_id = %s)
+                                        - (SELECT sum(amount_vnd) FROM acct.corrections WHERE payment_id = %s) AS net""", rid, line, rid, pay)
+            assert drift == {"paid": 40, "allocated": 40, "net": 40}
         assert await pending_plan(URL) == {"pending": [], "maintenance": []}
     finally:
         await reset_schemas(URL)

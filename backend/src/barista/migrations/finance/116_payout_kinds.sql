@@ -25,6 +25,10 @@ COMMENT ON COLUMN acct.payouts.approval_id IS 'Chỉ remittance: phiếu duyệt
 COMMENT ON COLUMN acct.payouts.label IS 'payout: chi cho việc gì (bắt buộc); remittance: lý do người xin nêu (trống được)';
 COMMENT ON COLUMN acct.payouts.recipient_instruction IS 'Tài khoản nhận chụp lại lúc lập (remittance: tài khoản người nhận do người xin nêu)';
 
+-- chống lặp theo (nguồn, tham chiếu) là của lệnh chi nghĩa vụ; một nguồn xin chi trả nhiều lần cho cùng tham chiếu là bình thường (như bảng cũ)
+DROP INDEX acct.uq_payouts_source;
+CREATE UNIQUE INDEX uq_payouts_source ON acct.payouts (tenant_id, source, source_ref) WHERE source <> '' AND kind = 'payout';
+
 INSERT INTO acct.payouts (id, tenant_id, kind, account, recipient_name, recipient_instruction, amount_vnd, label, source, source_ref, status, approval_id,
                           bank_ref, transferred_on, requested_by, created_at, decided_at, entity_id)
 SELECT id, tenant_id, 'remittance', account, payee_name, payee_bank, amount_vnd, reason, source, source_ref, status, approval_id,
@@ -41,9 +45,6 @@ ALTER TABLE acct.payouts
  ADD CONSTRAINT payouts_remittance_check CHECK (kind <> 'remittance' OR (
      account ~ '^(held|deposit):[a-z0-9_-]+$' AND btrim(recipient_name) <> '' AND party_id IS NULL AND user_id IS NULL
      AND confidential = '' AND liability_account = '' AND legacy_kind = '' AND status_note = ''));
--- chống lặp theo (nguồn, tham chiếu) là của lệnh chi nghĩa vụ; một nguồn xin chi trả nhiều lần cho cùng tham chiếu là bình thường (như bảng cũ)
-DROP INDEX acct.uq_payouts_source;
-CREATE UNIQUE INDEX uq_payouts_source ON acct.payouts (tenant_id, source, source_ref) WHERE source <> '' AND kind = 'payout';
 CREATE INDEX idx_payouts_remit_account ON acct.payouts (tenant_id, account, status) WHERE kind = 'remittance';
 
 -- Dữ kiện của lệnh không sửa; chỉ trạng thái + bằng chứng chuyển khoản (+ phiếu duyệt / lúc quyết của lệnh chi trả) đổi theo đúng vòng đời của loại

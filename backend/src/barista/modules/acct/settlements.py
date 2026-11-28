@@ -880,13 +880,14 @@ async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
         # 0156: số GỐC (trước giấy báo có) — mở quyền theo phí đã thu / phí gốc, giảm phí không làm hoa hồng mở nhanh hơn
         """SELECT r.source_ref, CASE WHEN r.status='void' THEN r.amount_vnd ELSE r.amount_vnd+r.credited_vnd END AS amount_vnd,
                   CASE WHEN %(before)s::date IS NULL THEN r.paid_vnd ELSE coalesce(p.paid, 0)::bigint END AS paid_vnd, r.status, r.category, p.last_received_on,
-                  (SELECT max(x.reversed_on) FROM acct.payment_reversals x JOIN acct.payments y ON y.id = x.payment_id
-                   WHERE y.receivable_id = r.id AND (%(before)s::date IS NULL OR x.reversed_on < %(before)s::date)) AS last_reversed_on
+                  (SELECT max(x.corrected_on) FROM acct.corrections x
+                   WHERE x.kind = 'payment_reversal' AND x.receivable_id = r.id
+                     AND (%(before)s::date IS NULL OR x.corrected_on < %(before)s::date)) AS last_reversed_on
            FROM acct.receivables r
            LEFT JOIN LATERAL (
                SELECT sum(y.left_vnd) AS paid, max(y.received_on) FILTER (WHERE y.left_vnd > 0) AS last_received_on
-               FROM (SELECT p.received_on, p.amount_vnd - coalesce((SELECT sum(x.amount_vnd) FROM acct.payment_reversals x
-                                                                 WHERE x.payment_id = p.id AND (%(before)s::date IS NULL OR x.reversed_on < %(before)s::date)), 0)
+               FROM (SELECT p.received_on, p.amount_vnd - coalesce((SELECT sum(x.amount_vnd) FROM acct.corrections x
+                                                                 WHERE x.payment_id = p.id AND (%(before)s::date IS NULL OR x.corrected_on < %(before)s::date)), 0)
                             AS left_vnd
                      FROM acct.payments p WHERE p.receivable_id = r.id AND (%(before)s::date IS NULL OR p.received_on < %(before)s::date)) y) p ON true
            WHERE r.source=%(source)s AND r.source_ref=ANY(%(refs)s)""",
