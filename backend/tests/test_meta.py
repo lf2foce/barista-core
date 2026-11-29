@@ -32,6 +32,26 @@ async def test_every_table_has_forced_rls_and_a_policy() -> None:
     assert missing == "", f"bảng thiếu RLS: {missing}"
 
 
+# Bảng DÙNG CHUNG cả bản cài (không thuộc công ty nào): danh tính đăng nhập, phiên, danh sách công ty, loại hồ sơ. Mọi bảng khác mang ``tenant_id`` —
+# kể cả bảng con có RLS qua bảng cha — để sao lưu / xuất / chuyển MỘT công ty (cloud ⇒ bản cài riêng) lọc được bằng một cột, không sót bảng nào mà không báo.
+# Thêm bảng chung mới ⇒ thêm vào đây kèm lý do trong review.
+SHARED_TABLES = {"core.identities", "core.login_codes", "core.mcp_clients", "core.session_key", "core.sessions", "core.subject_kinds", "core.tenants",
+                 "core.users"}
+
+
+async def test_every_company_table_has_a_tenant_id_column() -> None:
+    rows = await owner_val(
+        """SELECT coalesce(array_agg(n.nspname || '.' || c.relname ORDER BY 1), '{}') FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname = ANY(%s)
+             AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)""",
+        (list(BUSINESS_SCHEMAS),))
+    missing = sorted(set(rows) - SHARED_TABLES)
+    assert not missing, f"bảng thiếu cột tenant_id (xuất / chuyển một công ty sẽ bỏ sót): {missing}"
+    stale = sorted(SHARED_TABLES - set(rows))
+    assert not stale, f"SHARED_TABLES ghi bảng không còn là bảng chung (đã có tenant_id hoặc đã bỏ): {stale}"
+
+
 async def test_app_role_cannot_bypass_rls() -> None:
     assert await owner_val("SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = 'barista_app'") is False
 
