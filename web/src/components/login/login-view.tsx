@@ -58,8 +58,11 @@ export function LoginView() {
       const [cfg, sess] = await Promise.all([auth.config().catch((e: Error) => (setError(`Không kết nối được core: ${e.message}`), null)), auth.session().catch(() => null)]);
       if (!alive) return;
       setConfig(cfg);
-      setSession(sess);
-      if (sess && !sess.tenant_id && sess.tenants.length) setTenants(sess.tenants); // đã qua Google nhưng chưa chọn công ty
+      // cookie "vai dev" còn lại sau khi máy chủ tắt đăng nhập dev (chuyển production): core từ chối mọi lời gọi ⇒ xoá, đừng mời "Tiếp tục"
+      const stale = sess?.mode === "dev" && cfg !== null && !cfg.dev;
+      if (stale) void auth.logout().catch(() => null);
+      setSession(stale ? null : sess);
+      if (!stale && sess && !sess.tenant_id && sess.tenants.length) setTenants(sess.tenants); // đã qua Google nhưng chưa chọn công ty
       if (cfg?.dev) setLogins(cfg.dev_logins ?? (await auth.devLogins().catch(() => [])));   // BFF thường kèm sẵn danh sách vai
     })();
     return () => {
@@ -139,7 +142,7 @@ export function LoginView() {
         <header className="flex flex-col gap-1">
           <h1 className="t20">{signinApp ? `Đăng nhập ${signinApp}` : "Barista"}</h1>
           <p className="t14 text-muted-foreground">
-            {signinApp ? "Bằng tài khoản Google hoặc mã gửi tới email đã được thêm vào hệ thống." : "Mỗi người một trợ lý — thấy đúng phần dữ liệu của mình."}
+            {signinApp ? "Bằng tài khoản Google hoặc mã gửi tới email đã được thêm vào hệ thống." : "Mỗi người một trợ lý AI."}
           </p>
         </header>
         {error ? <p className="t14 flex items-start gap-2 text-bad" role="alert"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />{error}</p> : null}
