@@ -1383,11 +1383,31 @@ class ResourceRef(Input):
     resource_id: UUID = field("Người / phòng", hidden=True)
 
 
+async def _member_card(ctx: Ctx, user_id: UUID) -> dict[str, Any]:
+    """"Tìm người / phòng rảnh" liệt kê cả thành viên đang làm CHƯA có dòng Người & phòng (``_members_as_people`` — dòng mang mã tài khoản): mở dòng đó
+    ra lịch 14 ngày tới của người ấy, cùng phạm vi như danh sách (cả công ty, hoặc đội mình thuộc / quản lý). Không phải thành viên trong phạm vi ⇒ như
+    không có."""
+    u = await ctx.one("""SELECT u.id, u.name, t.name AS team, tm.team_id FROM core.memberships mb JOIN core.users u ON u.id = mb.user_id
+                         LEFT JOIN core.team_members tm ON tm.user_id = u.id AND tm.is_home LEFT JOIN core.teams t ON t.id = tm.team_id
+                         WHERE mb.active AND u.id = %s""", (user_id,))
+    if u is None or not (ctx.p.has_scope("schedule", "all") or u["id"] == ctx.p.user_id
+                         or u["team_id"] in set(ctx.p.member_teams) | set(ctx.p.managed_teams)):
+        raise NotFound("Không thấy người / phòng này")
+    now = datetime.now(zone())
+    rows = await _event_rows(ctx, now, now + timedelta(days=14), """AND e.status = 'booked' AND (EXISTS (SELECT 1 FROM schedule.bookings x
+                             WHERE x.event_id = e.id AND x.user_id = %(u)s AND x.released_at IS NULL)
+                             OR EXISTS (SELECT 1 FROM schedule.attendees a WHERE a.event_id = e.id AND a.user_id = %(u)s AND a.rsvp <> 'declined'))""",
+                             {"u": u["id"]})
+    blocks = [ui.b_text("Không giới hạn giờ (chưa khai trong Người & phòng).", "Giờ rảnh trong tuần"),
+              ui.b_list([{"title": x["title"], "subtitle": x["line"], "badge": f"{date.fromisoformat(x['day']):%d/%m}"} for x in rows], "14 ngày tới")]
+    return ui.card(u["name"], blocks, subtitle=" · ".join(x for x in (NATURE["person"], u["team"] or "") if x), icon="person.crop.circle")
+
+
 @m.query("resource", resource="schedule", title="Một người / phòng")
 async def resource(ctx: Ctx, inp: ResourceRef) -> dict[str, Any]:
     r = await ctx.one("SELECT * FROM schedule.resources WHERE id = %s", (inp.resource_id,))
     if r is None:
-        raise NotFound("Không thấy người / phòng này")
+        return await _member_card(ctx, inp.resource_id)
     win = await _windows(ctx, [r["id"]])
     hours = [{"title": WEEKDAY[d], "subtitle": ", ".join(f"{s // 60:02d}:{s % 60:02d}–{e // 60:02d}:{e % 60:02d}" for s, e in merged(ws))}
              for d, ws in sorted(win.get(r["id"], {}).items())]

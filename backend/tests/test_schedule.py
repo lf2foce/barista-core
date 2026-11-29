@@ -391,6 +391,10 @@ async def test_the_finder_says_how_many_are_free_and_why_the_others_are_not(co: 
     assert "khớp điều kiện" in none["empty"] and "Thêm điều kiện" in none["empty"]                       # có người / phòng, nhưng bộ lọc loại hết
     default = await q(admin, "schedule.find_free")                                                      # không điền gì: hôm nay, giờ tròn kế tiếp, một giờ sau
     assert default["title"].startswith("Rảnh ") and "Có " in default["note"] + default["empty"]
+    # mọi dòng của màn mở được (màn khai open=schedule.resource theo id dòng) — kể cả thành viên chưa có dòng Người & phòng (dòng mang mã tài khoản)
+    assert default["rows"] and {r["id"] for r in default["rows"]} - set(co["res"].values())
+    for r in default["rows"]:
+        assert (await q(admin, "schedule.resource", resource_id=r["id"]))["title"] == r["name"]
 
 
 async def test_empty_company_explains_itself_and_offers_the_next_step() -> None:
