@@ -20,7 +20,11 @@ INSTANCE_ARG="--instance $INSTANCE "
 case "${RELEASE_MODE:-rolling}" in
   rolling) RELEASE_COMMAND=manual-v2 ;;
   maintenance) RELEASE_COMMAND=manual-maintenance ;;
-  *) echo "RELEASE_MODE chỉ nhận rolling hoặc maintenance"; exit 1 ;;
+  rebuild)
+    # XOÁ DB của bản cài, dựng lại từ bản gốc migration (ADR 0269 C) — dữ liệu phải nạp lại sau. Phải gõ đúng tên bản cài để xác nhận.
+    [ "${REBUILD_DB:-}" = "$INSTANCE" ] || { echo "RELEASE_MODE=rebuild XOÁ DB của $INSTANCE: thêm REBUILD_DB=$INSTANCE để xác nhận" >&2; exit 1; }
+    RELEASE_COMMAND=manual-rebuild ;;
+  *) echo "RELEASE_MODE chỉ nhận rolling, maintenance hoặc rebuild"; exit 1 ;;
 esac
 cd "$(git rev-parse --show-toplevel)"
 INSTANCE_FILE=$(python3 deploy/packs.py instance "$INSTANCE")

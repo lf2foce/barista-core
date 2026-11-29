@@ -46,6 +46,9 @@ class FakeDeployment(ops.Deployment):
             raise RuntimeError("backup failed")
         return self.root / "before.dump"
 
+    def rebuild_database(self):
+        self.calls.append("rebuild")
+
     def migrate(self, image):
         self.calls.append("migrate")
         if self.fail == "migrate":
@@ -109,6 +112,30 @@ def test_maintenance_stops_old_workers_then_backs_up_then_migrates(tmp_path):
                                                         for s in ("api", "web")}}), "wait_stopped", "backup", "migrate"]
     assert json.loads((tmp_path / "release.json").read_text())["sha"] == SHA
     assert json.loads((tmp_path / "rollback.json").read_text())["restore_database_before_old_code"] is True
+
+
+def test_rebuild_stops_backs_up_then_empties_the_database_before_migrating_and_never_asks_the_old_ledger(tmp_path):
+    """Dựng lại DB (ADR 0269 C — bản gốc migration mới): dừng → SAO LƯU → xoá / tạo lại DB → migration; không hỏi kế hoạch migration (mã mới từ chối
+    đọc sổ của DB dựng từ chuỗi cũ). Sao lưu hỏng ⇒ không xoá gì, bản cũ chạy lại. Lượt thường KHÔNG bao giờ xoá DB."""
+    d = FakeDeployment(tmp_path)
+    d.release(SHA, 1, json.dumps(OLD), rebuild=True)
+    assert "plan" not in d.calls
+    order = [c for c in d.calls if isinstance(c, str)]
+    assert order[:4] == ["wait_stopped", "backup", "rebuild", "migrate"]
+    assert json.loads((tmp_path / "release.json").read_text())["mode"] == "rebuild"
+    assert json.loads((tmp_path / "rollback.json").read_text())["restore_database_before_old_code"] is True
+    bad = FakeDeployment(tmp_path / "x", fail="backup")
+    (tmp_path / "x").mkdir()
+    with pytest.raises(RuntimeError, match="backup failed"):
+        bad.release(SHA, 1, json.dumps(OLD), rebuild=True)
+    assert "rebuild" not in bad.calls and "migrate" not in bad.calls
+    for mode in ({"maintenance": True}, {}):
+        plain = FakeDeployment(tmp_path / "y", needs=bool(mode))
+        (tmp_path / "y").mkdir(exist_ok=True)
+        plain.release(SHA, 1, json.dumps(OLD), **mode)
+        assert "rebuild" not in plain.calls
+    script = (Path(__file__).resolve().parents[2] / "deploy/release.sh").read_text()
+    assert 'REBUILD_DB:-}" = "$INSTANCE"' in script   # phải gõ đúng tên bản cài mới xoá DB
 
 
 @pytest.mark.parametrize("failure", ["migrate", "smoke"])

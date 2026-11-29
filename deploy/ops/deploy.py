@@ -395,7 +395,19 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             raise RuntimeError("Bản sao lưu chuyển đổi rỗng")
         return path
 
-    def maintenance_release(self, sha: str, candidate: dict, old_file: str, old_images: dict[str, str], images: dict[str, str]) -> None:
+    def rebuild_database(self) -> None:
+        """XOÁ rồi tạo lại DB trống của bản cài (dịch vụ đã dừng, bản sao lưu đã có) — cho bản phát hành đổi BẢN GỐC migration (ADR 0269 C): mã mới từ chối
+        chạy chồng lên DB dựng từ chuỗi cũ, DB phải dựng lại từ bản gốc rồi nạp lại dữ liệu. Chủ DB + quyền nối như deploy/initdb; phần còn lại do migration."""
+        container = self.config["postgres_container"]
+        database = self.config.get("database_name", "barista")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", database):
+            raise ValueError(f"Tên DB không hợp lệ: {database!r}")
+        for sql in (f"DROP DATABASE IF EXISTS {database} WITH (FORCE)", f"CREATE DATABASE {database} OWNER barista_owner",
+                    f"GRANT CONNECT ON DATABASE {database} TO barista_app"):
+            command("docker", "exec", container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-c", sql)
+
+    def maintenance_release(self, sha: str, candidate: dict, old_file: str, old_images: dict[str, str], images: dict[str, str], *,
+                            rebuild: bool = False) -> None:
         if not self.config.get("postgres_container"):
             raise ValueError("Maintenance cần postgres_container trong operations.json để sao lưu đúng DB trước chuyển đổi")
         stopped = json.loads(old_file)
@@ -420,6 +432,8 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         write_private(self.root / "rollback.json", {"composeFile": old_file, "images": old_images, "database_backup": str(backup),
                                                    "mode": "maintenance", "restore_database_before_old_code": True})
         try:
+            if rebuild:
+                self.rebuild_database()   # sau sao lưu, trước migration: DB trống ⇒ migration dựng từ bản gốc mới
             self.migrate(images["api"])
             self.defaults_check(images["api"], can_block=False)
             self.apply(json.dumps(candidate), f"Maintenance deploy {sha[:12]}")
@@ -431,7 +445,8 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             self.wait_stopped()
             raise RuntimeError(f"Chuyển đổi lỗi; dịch vụ giữ dừng. Bản sao lưu: {backup}. Xem runbook 11 để phục hồi DB + bản cũ.") from error
 
-    def release(self, sha: str, generation: int, stack: str, *, maintenance: bool = False, images: dict[str, str] | None = None) -> None:
+    def release(self, sha: str, generation: int, stack: str, *, maintenance: bool = False, images: dict[str, str] | None = None,
+                rebuild: bool = False) -> None:
         """``stack``: deploy/stack.json của CHÍNH commit này — định nghĩa dịch vụ đi cùng code (đổi giới hạn RAM, thời gian rút… lên VPS
         theo commit); quay lui dùng bản đã lưu trong Dokploy. ``images``: ảnh ``build`` vừa dựng (api có gói mang thẻ riêng — ``api_tag``)."""
         if not SHA_RE.fullmatch(sha):
@@ -448,6 +463,13 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         candidate = json.loads(stack)
         for s in SERVICES:
             candidate["services"][s]["image"] = images[s]
+        if rebuild:
+            # DỰNG LẠI DB (``manual-rebuild``): không hỏi kế hoạch migration — mã mới từ chối đọc sổ của DB dựng từ chuỗi cũ; luôn là lượt bảo trì
+            self.maintenance_release(sha, candidate, old_file, old_images, images, rebuild=True)
+            write_private(state_file, {"sha": sha, "generation": generation, "at": datetime.now(UTC).isoformat(), "mode": "rebuild", "images": images})
+            self.prune(keep={sha, *(i.split(":")[-1] for i in (*images.values(), *old_images.values()))}, repos=repos_of(*images.values(), *old_images.values()))
+            print(f"Khoẻ sau dựng lại DB: {sha} — DB TRỐNG, nạp lại dữ liệu ngay", flush=True)
+            return
         plan = self.migration_plan(images["api"])
         # Lần phát hành ĐẦU của bản cài (bootstrap vừa tạo stack ảnh ":bootstrap", chưa có release.json): không có bản cũ nào chạy trên schema
         # ⇒ migration bảo trì của DB trống không cần dừng gì — rolling được. Đã từng phát hành thì luật như cũ.
@@ -634,7 +656,7 @@ def _read_source(into: Path) -> Path:
     return path
 
 
-def _ship(sha: str, generation: int | None, instance: dict, *, maintenance: bool = False) -> None:
+def _ship(sha: str, generation: int | None, instance: dict, *, maintenance: bool = False, rebuild: bool = False) -> None:
     root = Path(instance["root"])
     # một phát hành một lúc TRÊN MÁY (mọi bản cài: ảnh dùng chung + 8 GB RAM), rồi của bản cài: nhận mã + dựng + migration + deploy
     with (root.parent / ".barista-release.lock").open("w") as machine, (root / "deploy.lock").open("w") as lock:
@@ -645,7 +667,7 @@ def _ship(sha: str, generation: int | None, instance: dict, *, maintenance: bool
         if generation is None:   # chạy tay: dùng lại số lượt của bản đang chạy
             st = root / "release.json"
             generation = json.loads(st.read_text())["generation"] if st.exists() else 0
-        Deployment(instance).release(sha, generation, stack, maintenance=maintenance, images=images)
+        Deployment(instance).release(sha, generation, stack, maintenance=maintenance, images=images, rebuild=rebuild)
 
 
 def receive(instance: dict) -> None:
@@ -658,7 +680,7 @@ def receive(instance: dict) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> hoặc manual-maintenance <sha>"
+    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> | manual-maintenance <sha> | manual-rebuild <sha> (XOÁ DB, dựng lại từ bản gốc)"
     name = default_instance()   # khoá SSH ép `deploy.py receive` không nêu bản cài ⇒ bản cài chứa file này
     if args[:1] == ["--instance"] and len(args) >= 2:
         name, args = args[1], args[2:]
@@ -667,6 +689,9 @@ if __name__ == "__main__":
     target = load_instance(name)
     if args == ["receive"]:
         receive(target)
+    elif len(args) == 2 and args[0] == "manual-rebuild" and SHA_RE.fullmatch(args[1]):
+        # XOÁ DB của bản cài rồi dựng lại từ bản gốc (ADR 0269 C) — chỉ khi người vận hành nêu rõ; có sao lưu trước, dữ liệu phải nạp lại sau
+        _ship(args[1], None, target, rebuild=True)
     elif len(args) == 2 and args[0] in ("manual", "manual-v2", "manual-maintenance") and SHA_RE.fullmatch(args[1]):
         # người vận hành chạy tay (lần đầu): `git archive --format=tar.gz <sha> | ssh vps python3 deploy.py [--instance lc] manual <sha>`
         _ship(args[1], None, target, maintenance=args[0] == "manual-maintenance")
