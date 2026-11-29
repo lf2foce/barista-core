@@ -673,7 +673,9 @@ async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
 class SetField(Input):
     paper_id: UUID = ffield("Giấy", hidden=True)
     key: str = ffield("Ô cần điền", hidden=True, max_length=60)
-    value: str = ffield("Nội dung điền vào ô", max_length=500, help="Ghi đúng như sẽ in trên giấy — số tiền: 50.000.000 · ngày: 08/11/2026")
+    # ``audit=False``: lệnh này CHỈ nhận ô dữ kiện về người (địa chỉ, số giấy tờ… — ``f.person``) ⇒ giá trị không chép vào nhật ký thao tác (cả công ty
+    # quản trị đọc được, còn dữ kiện định danh thuộc quyền ``parties.identity``) và câu tóm tắt không lưu ở bảng chống lặp. Nhật ký vẫn có giấy, ô, người, lúc.
+    value: str = ffield("Nội dung điền vào ô", max_length=500, audit=False, help="Ghi đúng như sẽ in trên giấy — số tiền: 50.000.000 · ngày: 08/11/2026")
     reason: str = ffield("Căn cứ", "", max_length=500, help="Vd “khách cung cấp khi ký” — lưu cùng giấy, không in lên giấy")
 
 

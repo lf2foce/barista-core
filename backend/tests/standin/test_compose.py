@@ -133,6 +133,10 @@ async def test_order_slip_reads_live_numbers_and_issues_once(who: Who) -> None:
     bad = await executor.run(sale, "papers.set_field", {"paper_id": pid, "key": "amount_vnd", "value": "1.000.000"})
     assert bad.status == "invalid" and "hồ sơ gốc" in (bad.error or "")
     await ok(sale, "papers.set_field", paper_id=pid, key="customer_address", value="Số 9 phố Mẫu, Hà Nội", reason="khách cung cấp")
+    # dữ kiện về người không chép vào nhật ký thao tác / bảng chống lặp (rà Codex 29/11/2026): còn giấy, ô, người — không còn nguyên giá trị
+    logged = await owner_val("SELECT input::text FROM core.audit_log WHERE command = 'papers.set_field' AND input->>'paper_id' = %s ORDER BY at DESC LIMIT 1", (str(pid),))
+    assert "customer_address" in logged and "Số 9 phố Mẫu" not in logged and "omitted" in logged
+    assert await owner_val("SELECT count(*) FROM core.idempotency WHERE output::text LIKE %s", ("%Số 9 phố Mẫu%",)) == 0
     person = await owner_val("SELECT row_to_json(e) FROM papers.entries e WHERE document_id = %s AND key = 'customer_address'", (draft["paper_id"],))
     assert person["entered_by"] == str(sale.user_id) and person["reason"] == "khách cung cấp"
     assert await owner_val("SELECT sealed FROM papers.documents WHERE id = %s", (draft["paper_id"],)) is None   # đang lập: chưa có bản chốt (ADR 0269)
