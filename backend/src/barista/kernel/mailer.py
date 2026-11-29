@@ -6,7 +6,7 @@
 
 Chưa cấu hình ⇒ ``configured()`` False: nơi gọi tự quyết (đăng nhập bằng mã báo "chưa bật"; máy dev ghi mã ra log; hộp thư đi không cho bấm gửi).
 
-``send`` — thư chữ thuần của hệ thống (mã đăng nhập). ``send_message`` — thư của CÔNG TY (hộp thư đi): thân chữ + HTML, tệp đính kèm, ``Reply-To`` và TÊN
+``send`` — thư của hệ thống (mã đăng nhập: chữ + HTML). ``send_message`` — thư của CÔNG TY (hộp thư đi): thân chữ + HTML, tệp đính kèm, ``Reply-To`` và TÊN
 người gửi theo công ty; ĐỊA CHỈ gửi luôn là ``BARISTA_MAIL_FROM`` của bản cài (tên miền đã khai SPF / DKIM) — công ty chỉ đổi tên hiển thị + địa chỉ nhận
 trả lời, không giả địa chỉ gửi. ``build`` dựng thư (hàm thuần, test đọc header / phần đính kèm mà không cần máy chủ thư).
 """
@@ -97,9 +97,9 @@ def _send_sync(msg: EmailMessage) -> None:
         raise MailError(f"Máy chủ thư {u.hostname} không nhận thư: {type(e).__name__}") from e
 
 
-async def send(to: str, subject: str, text: str) -> None:
-    """Thư chữ thuần của hệ thống (mã đăng nhập)."""
-    await asyncio.to_thread(_send_sync, build(to, subject, text))
+async def send(to: str, subject: str, text: str, *, html: str = "") -> None:
+    """Thư của hệ thống (mã đăng nhập): chữ thuần, kèm bản HTML nếu có (trình đọc không vẽ HTML vẫn đọc được bản chữ)."""
+    await asyncio.to_thread(_send_sync, build(to, subject, text, html=html))
 
 
 async def send_message(to: str, subject: str, text: str, *, html: str = "", attachments: Sequence[Attachment] = (), reply_to: str = "",

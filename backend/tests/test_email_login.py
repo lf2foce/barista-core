@@ -26,7 +26,10 @@ Outbox = list[tuple[str, str, str]]
 def outbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[Outbox]:
     sent: Outbox = []
 
-    async def send(to: str, subject: str, text: str) -> None:
+    async def send(to: str, subject: str, text: str, *, html: str = "") -> None:
+        if html:   # bản HTML phải mang đúng mã của bản chữ
+            m = re.search(r"\b(\d{6})\b", text)
+            assert m and f">{m.group(1)}</div>" in html
         sent.append((to, subject, text))
 
     monkeypatch.setattr(mailer, "configured", lambda: True)

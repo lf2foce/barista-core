@@ -48,7 +48,7 @@ export function EmailCode({ onDone, onError }: { onDone: (r: Done) => void; onEr
       <form className="flex flex-col gap-2" onSubmit={(e) => (e.preventDefault(), void send())} aria-label="Đăng nhập bằng mã qua email">
         <label className="t12m text-muted-foreground" htmlFor="login-email">Hoặc nhận mã đăng nhập qua email</label>
         <div className="flex gap-2">
-          <Input id="login-email" type="email" autoComplete="email" inputMode="email" required placeholder="ban@congty.vn" value={email}
+          <Input id="login-email" type="email" autoComplete="email" inputMode="email" required placeholder="email@company.com" value={email}
                  onChange={(e) => setEmail(e.target.value)} className="h-9 max-w-[280px]" />
           <button type="submit" className={actionClass("default")} disabled={busy || !email.includes("@")}>
             {busy ? <Spinner className="size-3.5" /> : null}
