@@ -6,7 +6,11 @@
 * MỘT nơi kiểm, mọi cửa như nhau: executor gộp các ô ``x_<khoá>`` (form, Excel, công cụ trợ lý, API gửi phẳng) vào ``extra`` rồi kiểm kiểu ở đây
   (``check``) — trường lạ / sai kiểu bị từ chối; KHÔNG ``extra="allow"``. Form / schema công cụ / mẫu Excel thêm ô từ cùng định nghĩa (``specs``).
 * Ranh giới (0060): chỉ chữ · số · ngày · chọn một. Trường ảnh hưởng tiền, quyền, trạng thái nghiệp vụ không làm ở đây — đó là hợp đồng của module.
-* Chưa làm ở lát này: bắt buộc, quyền theo trường, luật điều kiện, lọc / chỉ mục theo trường.
+* LỊCH SỬ (api 1.87): đối tượng khai kèm loại hồ sơ của nó (``Module.extensible(…, kind="<module>.<loại>")``) ⇒ lệnh sửa gọi
+  ``await ctx.track_extra(đối tượng, id, extra cũ, extra mới)`` — mỗi trường đổi một dòng lịch sử (``kernel/history.py``), hiện cùng khối "Lịch sử thay đổi".
+* TÌM (api 1.87): ``search_cols`` trả các biểu thức chữ của trường đang dùng để đưa vào ``SearchTerms.match`` cạnh cột module khai — ô tìm của danh sách
+  khớp cả trường riêng.
+* Chưa làm: bắt buộc, quyền theo trường, luật điều kiện, bộ lọc riêng từng trường trên danh sách, chỉ mục theo trường.
 """
 
 import re
@@ -15,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 from barista.db import Conn
@@ -37,6 +41,7 @@ class Subject:
     key: str
     label: str
     module: str
+    kind: str = ""       # loại hồ sơ có lịch sử thay đổi của đối tượng này (``<module>.<loại>``, đã khai ``m.subject``); trống = trường riêng không ghi lịch sử
 
 
 @dataclass(frozen=True)
@@ -53,13 +58,20 @@ SUBJECTS: dict[str, Subject] = {}
 _cache: dict[UUID, tuple[float, dict[str, tuple[FieldDef, ...]]]] = {}
 
 
-def declare(key: str, label: str, module: str) -> Subject:
+def declare(key: str, label: str, module: str, kind: str = "") -> Subject:
     if not KEY.fullmatch(key):
         raise ValueError(f"đối tượng mở trường tuỳ biến {key!r}: khoá phải dạng chữ thường_gạch_dưới")
     if key in SUBJECTS:
         raise ValueError(f"đối tượng {key} đã có module {SUBJECTS[key].module} khai")
-    SUBJECTS[key] = Subject(key, label, module)
+    if kind and (kind.split(".")[0] != module or any(s.kind == kind for s in SUBJECTS.values())):
+        raise ValueError(f"đối tượng {key}: loại hồ sơ {kind!r} phải của chính module {module} và chưa gắn với đối tượng mở trường nào khác")
+    SUBJECTS[key] = Subject(key, label, module, kind)
     return SUBJECTS[key]
+
+
+def of_kind(kind: str) -> Subject | None:
+    """Đối tượng mở trường gắn với loại hồ sơ ``kind`` (lịch sử thay đổi của trường riêng) — None nếu không có."""
+    return next((s for s in SUBJECTS.values() if s.kind == kind), None)
 
 
 async def load(conn: Conn, tenant_id: UUID) -> dict[str, tuple[FieldDef, ...]]:
@@ -167,6 +179,13 @@ def schema_props(defs: tuple[FieldDef, ...]) -> dict[str, dict[str, Any]]:
             p["type"] = "string"
         out[PREFIX + d.key] = p
     return out
+
+
+def search_cols(fields: Mapping[str, tuple[FieldDef, ...]] | None, subject: str, column: LiteralString) -> tuple[LiteralString, ...]:
+    """Biểu thức SQL chữ của từng trường ĐANG DÙNG trên cột ``extra`` của bảng đối tượng (``column`` — vd ``"l.extra"``), để ô tìm của danh sách khớp cả
+    trường riêng: ``find.match("c.name", *extra_fields.search_cols(ctx.p.fields, "lead", "l.extra"))``. Công ty chưa thêm trường ⇒ rỗng (câu SQL không
+    đổi). Khoá trường đã qua ``KEY`` lúc tạo (chữ thường / số / gạch dưới) và kiểm lại ở đây nên ghép thẳng vào câu SQL được."""
+    return tuple(cast(LiteralString, f"{column}->>'{d.key}'") for d in of(fields, subject) if KEY.fullmatch(d.key))
 
 
 def shown(fields: Mapping[str, tuple[FieldDef, ...]] | None, subject: str, values: Mapping[str, Any] | None) -> list[tuple[str, str]]:

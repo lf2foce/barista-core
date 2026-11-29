@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString
 from uuid import UUID
 
 from psycopg import errors as pg
@@ -95,7 +95,7 @@ async def offering_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return [o for part in await ctx.plugs("crm.offering_options") for o in part]   # bằng quyền người xem: ai không được xem danh mục thì ô trống
 
 
-m.extensible("lead", "Khách / lead")   # công ty tự thêm trường cho lead (0060): giá trị ở crm.leads.extra, lõi kiểm kiểu ở executor
+m.extensible("lead", "Khách / lead", kind="crm.lead")   # công ty tự thêm trường cho lead (0060): giá trị ở crm.leads.extra, lõi kiểm kiểu ở executor; đổi giá trị có lịch sử
 
 
 class CreateLead(Input):
@@ -207,6 +207,8 @@ async def leads(ctx: Ctx, inp: LeadFilter) -> dict[str, Any]:
     from barista.modules.crm import idle  # nạp muộn: giữ thứ tự thao tác trong sổ đăng ký
 
     find = SearchTerms(inp.q)   # cùng cách khớp với ⌘K (0087): có dấu hay không, từng từ; SĐT khi gõ toàn số
+    own = extra_fields.search_cols(ctx.p.fields, "lead", "l.extra")   # ô tìm khớp cả trường riêng công ty tự thêm (0060); chưa có trường ⇒ câu SQL như cũ
+    own_match: LiteralString = " OR " + find.match(*own) if own else ""
     rows = await ctx.all(
         """WITH RECURSIVE tree AS (SELECT id FROM core.teams WHERE %(team)s <> ''
                                      AND (upper(code) = upper(%(team)s) OR name ILIKE '%%' || %(team)s || '%%')
@@ -221,7 +223,7 @@ async def leads(ctx: Ctx, inp: LeadFilter) -> dict[str, Any]:
                       count(*) FILTER (WHERE l.next_follow_up IS NOT NULL AND l.next_follow_up <= core.today() AND l.stage IN ('lead','prospect')) OVER () AS n_due
                FROM crm.leads l
                WHERE (%(st)s = '' OR (%(st)s = 'open' AND l.stage IN ('lead', 'prospect')) OR l.stage = %(st)s)
-                 AND (%(q)s = '' OR l.customer_id IN (SELECT c.id FROM crm.customers c WHERE """ + find.match("c.name", tel="c.phone") + """))
+                 AND (%(q)s = '' OR l.customer_id IN (SELECT c.id FROM crm.customers c WHERE """ + find.match("c.name", tel="c.phone") + """)""" + own_match + """)
                  AND (%(team)s = '' OR l.team_id IN (SELECT id FROM tree))
                  AND (%(own)s = '' OR l.owner_id = (SELECT u.id FROM core.users u WHERE lower(u.email) = lower(%(own)s)))
                ORDER BY due DESC, l.next_follow_up NULLS LAST, l.created_at DESC LIMIT 1000)
@@ -390,6 +392,7 @@ async def set_lead_fields(ctx: Ctx, inp: SetLeadFields) -> dict[str, Any]:
         raise Invalid("Không có gì mới để cập nhật")
     # ghép ở DB (extra || phần mới): hai người sửa hai trường khác nhau cùng lúc không đè mất của nhau
     await ctx.exec("UPDATE crm.leads SET extra = extra || %s, updated_at = now() WHERE id = %s", (Jsonb(inp.extra), inp.lead_id))
+    await ctx.track_extra("lead", inp.lead_id, lead["extra"], new)   # lịch sử thay đổi từng trường riêng (ADR 0246 / 0060)
     text = "; ".join(f"{label}: {value}" for label, value in extra_fields.shown(ctx.p.fields, "lead", inp.extra))
     await ctx.exec("INSERT INTO crm.activities (lead_id, kind, note, by_user) VALUES (%s, 'note', %s, %s)", (inp.lead_id, f"Thông tin riêng: {text}", ctx.p.user_id))
     return {"lead_id": inp.lead_id, "summary": f"{lead['name']}: {text}"}

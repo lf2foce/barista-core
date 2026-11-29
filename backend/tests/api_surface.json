@@ -1,5 +1,5 @@
 {
- "version": "1.86.0",
+ "version": "1.87.0",
  "names": [
   "Action",
   "Ask",
@@ -182,6 +182,7 @@
    "resolve"
   ],
   "extra_fields": [
+   "search_cols",
    "shown"
   ],
   "files": [

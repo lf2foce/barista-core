@@ -13,7 +13,7 @@ import logging
 import re
 import typing
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -364,6 +364,13 @@ class Ctx:
         Trả True nếu đã ghi."""
         from barista.kernel import history
         return await history.record(self, kind, subject_id, field_key, old, new)
+
+    async def track_extra(self, subject: str, subject_id: Any, old: Mapping[str, Any] | None, new: Mapping[str, Any] | None) -> int:
+        """Ghi LỊCH SỬ THAY ĐỔI của các TRƯỜNG RIÊNG công ty tự thêm (0060; api 1.87) cho một bản ghi của đối tượng ``subject`` (``Module.extensible(…, kind=)``):
+        ``old`` / ``new`` là cột ``extra`` trước / sau lệnh — mỗi trường ĐANG DÙNG có giá trị đổi một dòng (cùng luật với ``track``: cùng giao dịch, nạp
+        lịch sử thì im). Trả số trường đã ghi."""
+        from barista.kernel import history
+        return await history.record_extra(self, subject, subject_id, old, new)
 
     async def company(self) -> str:
         """Tên công ty đang chạy (giấy tờ, tin nhắn gửi khách, trang link công khai)."""

@@ -11,6 +11,7 @@
   này?" bằng quyền người hỏi). Mới nhất trước, nhãn người đọc, ngày "1 tháng 12, 2026", tiền đủ đồng.
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -18,7 +19,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic_core import to_jsonable_python
 
-from barista.kernel import packs, registry, ui
+from barista.kernel import extra_fields, packs, registry, ui
 from barista.kernel.clock import shown, zone
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Denied, NotFound
@@ -50,6 +51,50 @@ async def record(ctx: Ctx, kind: str, subject_id: Any, field_key: str, old: Any,
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (kind, subject_id, field_key, Jsonb(before), Jsonb(after), p.user_id, p.via, p.system, current_command() or module, current_trace()))
     return True
+
+
+_EXTRA_FMT = {"text": "text", "number": "number", "date": "date", "choice": "text"}
+
+
+def _tracked(ctx: Ctx, kind: str, key: str) -> registry.Tracked | None:
+    """Khai của một trường có lịch sử: trường module khai (``m.tracks``), hoặc TRƯỜNG RIÊNG công ty đang dùng (``x_<khoá>`` — nhãn và kiểu là dữ liệu của công
+    ty người xem, 0060). Trường riêng đã ngừng dùng ⇒ None (không hiện, như trên thẻ; dòng lịch sử vẫn còn)."""
+    if (t := registry.TRACKED.get((kind, key))) is not None or not key.startswith(extra_fields.PREFIX):
+        return t
+    s = extra_fields.of_kind(kind)
+    d = next((d for d in extra_fields.of(ctx.p.fields, s.key) if d.key == key[len(extra_fields.PREFIX):]), None) if s else None
+    return registry.Tracked(kind, key, d.label, s.module, _EXTRA_FMT[d.kind]) if s and d else None
+
+
+def _keys(ctx: Ctx, kind: str) -> list[str]:
+    s = extra_fields.of_kind(kind)
+    return [f for (k, f) in registry.TRACKED if k == kind] + [extra_fields.PREFIX + d.key for d in (extra_fields.of(ctx.p.fields, s.key) if s else ())]
+
+
+async def record_extra(ctx: Ctx, subject: str, subject_id: Any, old: Mapping[str, Any] | None, new: Mapping[str, Any] | None) -> int:
+    p, module, _ = sealed(ctx)
+    s = extra_fields.SUBJECTS.get(subject)
+    if s is None or not s.kind:
+        raise TypeError(f"ctx.track_extra: đối tượng {subject!r} chưa khai loại hồ sơ có lịch sử — m.extensible(…, kind=\"<module>.<loại>\")")
+    if s.module != module:
+        raise TypeError(f"ctx.track_extra: đối tượng {subject} thuộc module {s.module} — module {module or '(lõi)'} không ghi lịch sử hộ")
+    if ctx.readonly:
+        raise TypeError("Căn cứ chỉ đọc — không ghi lịch sử (0071)")
+    if HISTORICAL.get():
+        return 0
+    n = 0
+    for d in extra_fields.of(p.fields, subject):
+        before, after = to_jsonable_python((old or {}).get(d.key)), to_jsonable_python((new or {}).get(d.key))
+        if before == after:
+            continue
+        key = extra_fields.PREFIX + d.key
+        ctx.changes.append((s.kind, subject_id, key, before, after))
+        await ctx.conn.execute(
+            "INSERT INTO core.field_changes (subject_kind, subject_id, field, old_value, new_value, user_id, via, system, command, trace)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (s.kind, subject_id, key, Jsonb(before), Jsonb(after), p.user_id, p.via, p.system, current_command() or module, current_trace()))
+        n += 1
+    return n
 
 
 def _day(d: date) -> str:
@@ -103,7 +148,8 @@ def _matches(t: registry.Tracked, which: str) -> bool:
 
 async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limit: int = 50) -> tuple[list[dict[str, Any]], bool]:
     """Thay đổi người xem (``ctx``) thấy được của một đối tượng, mới nhất trước — (mục danh sách, còn nữa?). RLS lọc dòng; giá trị nhạy cảm che ở đây."""
-    keys = [f for (k, f), t in registry.TRACKED.items() if k == kind and _matches(t, which)]
+    known = {f: t for f in _keys(ctx, kind) if (t := _tracked(ctx, kind, f)) is not None}
+    keys = [f for f, t in known.items() if _matches(t, which)]
     if not keys:
         return [], False
     rows = await ctx.all("""SELECT f.at, f.field, f.old_value, f.new_value, f.user_id, f.via, f.system, f.trace, u.name AS who
@@ -112,7 +158,7 @@ async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limi
                             ORDER BY f.at DESC, f.id DESC LIMIT %s""", (kind, subject_id, keys, limit + 1))
     more = len(rows) > limit
     rows = rows[:limit]
-    people = {str(v) for r in rows if registry.TRACKED[(kind, r["field"])].fmt == "person"
+    people = {str(v) for r in rows if known[r["field"]].fmt == "person"
               for v in (r["old_value"], r["new_value"]) if v}
     names: dict[str, str] = {}
     if people:
@@ -120,7 +166,7 @@ async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limi
                  for u in await ctx.all("SELECT id, name, email FROM core.users WHERE id = ANY(%s::uuid[])", (sorted(people),))}
     items = []
     for r in rows:
-        t = registry.TRACKED[(kind, r["field"])]
+        t = known[r["field"]]
         seen = not t.needs or ctx.sees(list(t.needs))
         title = (f"{t.label}: {_value(t, r['old_value'], names)} → {_value(t, r['new_value'], names)}" if seen
                  else f"{t.label}: đã đổi (bạn không được xem giá trị)")
@@ -137,16 +183,17 @@ async def describe(ctx: Ctx) -> list[dict[str, str]]:
     for kind, sid, key, before, after in ctx.changes:
         slot = merged.setdefault((kind, str(sid), key), [before, after])
         slot[1] = after
-    people = {str(v) for (kind, _, key), (b, a) in merged.items() if registry.TRACKED[(kind, key)].fmt == "person" for v in (b, a) if v}
+    known = {(kind, key): t for (kind, _, key) in merged if (t := _tracked(ctx, kind, key)) is not None}
+    people = {str(v) for (kind, _, key), (b, a) in merged.items() if (kind, key) in known and known[(kind, key)].fmt == "person" for v in (b, a) if v}
     names: dict[str, str] = {}
     if people:
         names = {str(u["id"]): u["name"] or u["email"]
                  for u in await ctx.all("SELECT id, name, email FROM core.users WHERE id = ANY(%s::uuid[])", (sorted(people),))}
     out = []
     for (kind, _, key), (before, after) in merged.items():
-        if before == after:
+        if before == after or (kind, key) not in known:
             continue
-        t = registry.TRACKED[(kind, key)]
+        t = known[(kind, key)]
         if t.needs and not ctx.sees(list(t.needs)):
             out.append({"label": t.label, "before": "", "after": "đã đổi (bạn không được xem giá trị)"})
         else:

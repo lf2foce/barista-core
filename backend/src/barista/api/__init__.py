@@ -103,7 +103,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.86.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.87.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -269,6 +269,10 @@ __version__ = "1.86.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              + ``Module.config(key, label, read=, write=, order=, match=, mutable=)`` (ADR 0263 C — tài nguyên cấu hình gói tự khai cho gói cấu hình
 #                              công ty ``admin.export_config`` / ``admin.import_config``: truy vấn đọc trả mục ở dạng đầu vào của lệnh ghi sẵn có). Migration
 #                              base/117 (bảng ``admin.config_bundles`` giữ tệp đã tải lên + luật duyệt ``admin.import_config``) — chỉ thêm
+#                         1.87 (CHỈ THÊM, ADR 0269 / 0060): TRƯỜNG RIÊNG công ty cho đối tượng của GÓI đủ vòng — ``Module.extensible(đối tượng, nhãn, kind="<module>.<loại>")``
+#                              gắn loại hồ sơ để trường riêng có lịch sử; ``ctx.track_extra(đối tượng, id, extra cũ, extra mới)`` ghi mỗi trường đổi một dòng lịch sử
+#                              (hiện chung khối ``history.block`` / ``core.history``, nhãn theo công ty); ``extra_fields.search_cols(fields, đối tượng, cột)`` cho ô tìm
+#                              của danh sách khớp cả trường riêng. Cách khai: docstring ``barista/api/extra_fields.py``. Không migration
 
 __all__ = [
     "VN",

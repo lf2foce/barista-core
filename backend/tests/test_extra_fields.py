@@ -2,6 +2,7 @@
 (mọi cửa); giá trị nằm ở bảng của module; ngừng trường ⇒ ẩn, giá trị còn; định nghĩa đổi giữa lúc soạn và lúc xác nhận ⇒ kiểm lại."""
 
 import uuid
+from typing import Any
 
 import httpx
 
@@ -71,6 +72,16 @@ async def test_one_definition_reaches_form_assistant_and_server(who: Who) -> Non
     await ok(sale, "crm.set_lead_fields", lead_id=str(lead["lead_id"]), **{f"x_{k_rank}": "Bạc"})
     assert await owner_val("SELECT extra FROM crm.leads WHERE id = %s", (lead["lead_id"],)) == {k_text: "CT-88", k_rank: "Bạc"}   # ô trống giữ nguyên
 
+    # lịch sử từng trường riêng (api 1.87): nhãn + giá trị cũ → mới như trường module khai; ô tìm của danh sách khớp cả giá trị trường riêng
+    def changes(page: dict[str, Any]) -> list[str]:
+        return [i["title"] for b in page["blocks"] if b.get("type") == "list" for i in b["items"]]
+
+    hist = changes(await q(sale, "core.history", subject_kind="crm.lead", subject_id=str(lead["lead_id"])))
+    assert f"Hạng thẻ {tag}: Vàng → Bạc" in hist and not any("CT-88" in h for h in hist)   # trường không đổi ⇒ không có dòng
+    assert await owner_val("SELECT count(*) FROM core.field_changes WHERE subject_id = %s AND field = %s", (lead["lead_id"], f"x_{k_rank}")) == 1
+    assert [str(r["id"]) for r in (await q(sale, "crm.leads", q="ct-88 bạc"))["rows"]] == [str(lead["lead_id"])]
+    assert (await q(sale, "crm.leads", q="ct-88 kim cương"))["rows"] == []
+
     # trợ lý soạn đề xuất ⇒ quản trị ngừng trường ⇒ người bấm Xác nhận: kiểm lại theo định nghĩa hiện tại, không ghi trường đã ngừng
     draft = await executor.propose(sale.as_agent(), "crm.set_lead_fields", {"lead_id": str(lead["lead_id"]), f"x_{k_text}": "CT-99"})
     assert draft.status == "proposed" and draft.output["input"]["extra"] == {k_text: "CT-99"}
@@ -81,6 +92,11 @@ async def test_one_definition_reaches_form_assistant_and_server(who: Who) -> Non
     assert r.status == "invalid"
     assert (await owner_val("SELECT extra FROM crm.leads WHERE id = %s", (lead["lead_id"],)))[k_text] == "CT-88"   # giá trị đã ghi vẫn còn
     assert "CT-88" not in str(await q(sale, "crm.journey", lead_id=str(lead["lead_id"])))                          # nhưng không hiện nữa
+    assert (await q(sale, "crm.leads", q="ct-88"))["rows"] == []                                                    # trường đã ngừng ⇒ không tìm theo nó nữa
+    await ok(admin, "admin.save_field", subject="lead", key=k_rank, label=f"Hạng thẻ {tag}", kind="choice", options="Vàng, Bạc", active=False)
+    sale = await who("sale1")
+    assert not any("Hạng thẻ" in h for h in changes(await q(sale, "core.history", subject_kind="crm.lead", subject_id=str(lead["lead_id"]))))   # ngừng ⇒ lịch sử của trường ẩn
+    await ok(admin, "admin.save_field", subject="lead", key=k_rank, label=f"Hạng thẻ {tag}", kind="choice", options="Vàng, Bạc", active=True)
 
     r = await executor.run(admin, "admin.save_field", {"subject": "lead", "key": k_rank, "label": "Hạng", "kind": "text"})
     assert r.status == "invalid"                                                 # không đổi kiểu trường đã tạo

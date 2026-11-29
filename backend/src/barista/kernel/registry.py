@@ -1104,6 +1104,8 @@ class Module:
         number · choice + ``choices`` mã ⇒ nhãn). ``needs``: nhóm thông tin nhạy cảm (0239) — người xem thiếu quyền chỉ thấy "đã đổi", không thấy giá trị."""
         if kind.split(".")[0] != self.key:
             raise ValueError(f"module {self.key}: chỉ khai lịch sử cho đối tượng của chính mình ({self.key}.<loại>), không cho {kind}")
+        if field.startswith(extra_fields.PREFIX):
+            raise ValueError(f"lịch sử {kind}.{field}: tiền tố {extra_fields.PREFIX!r} dành cho trường riêng của công ty (ctx.track_extra)")
         if not KEY.fullmatch(field) or fmt not in HISTORY_FORMATS or bool(choices) != (fmt == "choice"):
             raise ValueError(f"lịch sử {kind}.{field}: khoá chữ thường_gạch_dưới, kiểu một trong {HISTORY_FORMATS}, ``choices`` đi cùng kiểu choice")
         if (kind, field) in TRACKED:
@@ -1191,11 +1193,12 @@ class Module:
         chứa nhãn). Chuỗi người đọc thấy dùng dấu ``[[khoá]]`` / ``[[khoá|l]]`` (kernel/vocab.py); gói ngành đặt nhãn mặc định ở ``Pack(vocab=...)``."""
         vocab.declare(key, label, meaning)
 
-    def extensible(self, subject: str, label: str) -> str:
+    def extensible(self, subject: str, label: str, *, kind: str = "") -> str:
         """Khai một ĐỐI TƯỢNG công ty được tự thêm trường (0060, 1.50) — vd ``m.extensible("lead", "Khách / lead")``. Module giữ giá trị trong cột
         ``extra jsonb`` của bảng đối tượng; lệnh tạo / sửa khai ``extra=<đối tượng>``; thẻ chi tiết hiện bằng ``extra_fields.shown``. Không dùng cho
-        tiền, quyền, trạng thái nghiệp vụ — những thứ đó là hợp đồng của module (code + test)."""
-        return extra_fields.declare(subject, label, self.key).key
+        tiền, quyền, trạng thái nghiệp vụ — những thứ đó là hợp đồng của module (code + test). ``kind`` (api 1.87): loại hồ sơ của chính module
+        (``<module>.<loại>``, đã khai ``m.subject``) ⇒ trường riêng có LỊCH SỬ THAY ĐỔI: lệnh sửa gọi ``ctx.track_extra`` (khối ``history.block`` hiện chung)."""
+        return extra_fields.declare(subject, label, self.key, kind).key
 
     def setting(self, name: str, label: str, *, default: bool, help: str) -> str:
         """Khai một CÀI ĐẶT CÔNG TY bật / tắt (0128) — khoá ``<module>.<tên>``. ``default`` đi kèm gói của module: bật gói ⇒ công ty có dòng mặc định
