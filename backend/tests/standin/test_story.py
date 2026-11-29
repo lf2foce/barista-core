@@ -9,7 +9,7 @@ from typing import Any
 
 from barista.kernel import executor, registry
 from barista.kernel.clock import today
-from tests.conftest import Who, ok, q
+from tests.conftest import Who, ok, owner_val, q
 from tests.standin import helpers, pack
 
 
@@ -66,6 +66,18 @@ async def test_story_pages_by_time_filters_by_type_and_gathers_related_records(w
     page2 = _items(await q(admin, "core.story", **page1[-1]["open"]["input"]))
     assert [i["title"] for i in page2] == ["Tin số 0"]                                                      # trang sau nối tiếp, không lặp
     assert (await executor.query(admin, "core.story", _story(o, types=["khong_co"]))).status == "invalid"
+    # NHIỀU DÒNG CÙNG THỜI ĐIỂM (một giao dịch ghi nhiều dòng cùng now()): ranh giới trang không cắt giữa nhóm — không mất, không lặp (rà Codex 29/11/2026)
+    await owner_val("""UPDATE talk.messages SET created_at = (SELECT min(created_at) FROM talk.messages WHERE body LIKE 'Tin số %%' AND thread_id = t.thread_id)
+                       FROM (SELECT DISTINCT thread_id FROM talk.messages WHERE body = 'Tin số 3' AND author_id = %s ORDER BY thread_id DESC LIMIT 1) t
+                       WHERE talk.messages.thread_id = t.thread_id AND body IN ('Tin số 0', 'Tin số 1', 'Tin số 2') RETURNING 1""", (sale3.user_id,))
+    seen_titles: list[str] = []
+    page = _items(await q(admin, "core.story", **_story(o, types=["message"], limit=2)))
+    for _ in range(5):
+        seen_titles += [i["title"] for i in page if i["title"] != "Xem cũ hơn"]
+        if page[-1]["title"] != "Xem cũ hơn":
+            break
+        page = _items(await q(admin, "core.story", **page[-1]["open"]["input"]))
+    assert sorted(seen_titles) == ["Tin số 0", "Tin số 1", "Tin số 2", "Tin số 3"]
 
     # HỒ SƠ LIÊN QUAN: đơn khai related=("flow.task",) và trả mã việc ⇒ dòng của việc đó gom vào dòng thời gian của đơn, ghi rõ thuộc hồ sơ nào
     title = f"Việc liên quan đơn {uuid.uuid4().hex[:6]}"

@@ -9,11 +9,12 @@
   dòng thời gian KHÔNG mở rộng quyền của sổ nào. Phần của module: người xem thiếu quyền (``resource=``) / gói tắt ⇒ phần đó không góp, không lỗi.
 * HỒ SƠ LIÊN QUAN: loại hồ sơ khai ``m.subject(…, related=(loại, …))`` và thao tác đối tượng trả ``related: [{kind, id}]`` ⇒ dòng của các hồ sơ đó (chỉ
   cái người xem THẤY, chỉ loại đã khai) gom vào dòng thời gian của hồ sơ cha, ghi rõ thuộc hồ sơ nào. Một tầng — không đi tiếp sang hồ sơ của hồ sơ.
-* CHIA TRANG theo thời điểm: mới nhất trước, ``before`` = mốc của dòng cuối trang trước; lọc theo loại dòng (``types``).
+* CHIA TRANG theo thời điểm: mới nhất trước, ``before`` = mốc của dòng cuối trang trước; các dòng CÙNG thời điểm với dòng cuối nằm trọn trong trang đó
+  (trang có thể dài hơn ``limit``) ⇒ trang sau lọc ``< mốc`` không mất, không lặp; lọc theo loại dòng (``types``).
 * HIỆN: khối là danh sách thường (``ui.b_list``) — web / Mac / iOS vẽ được ngay, không thêm loại khối.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +29,7 @@ TITLE = "Dòng thời gian"
 TYPES = registry.STORY_TYPES   # loại dòng ⇒ nhãn (công bố ở ``barista.api.story.TYPES``)
 BLOCK_ROWS = 8
 OLDER = "Xem cũ hơn"
+TIE_MAX = 200         # số dòng CÙNG một thời điểm tối đa lấy trọn vào một trang, mỗi nguồn (ranh giới trang không cắt giữa nhóm)
 RELATED_MAX = 12      # số hồ sơ liên quan gom tối đa cho một hồ sơ (một tầng)
 TONES = {"change": "muted", "approval": "warn", "command": "default", "file": "accent", "task": "default", "message": "default"}
 APPROVAL = {"pending": "đang chờ duyệt", "executed": "đã duyệt", "rejected": "bị từ chối", "failed": "duyệt xong nhưng chạy lỗi", "stale": "hết căn cứ"}
@@ -127,14 +129,27 @@ async def rows(ctx: Ctx, kind: str, sid: UUID, *, types: tuple[str, ...] = (), b
     if subj is None:
         return [], False
     targets = [(kind, sid, "")] + await _related(ctx, kind, subj)
-    merged: list[dict[str, Any]] = []
-    for k, i, label in targets:
-        got = await _core_rows(ctx, k, i, before, limit + 1)
-        for part in await ctx.plugs("core.story", kind=k, subject_id=i, before=before, limit=limit + 1):   # quyền NGƯỜI XEM: thiếu quyền / gói tắt ⇒ bỏ phần đó
-            got += [r for r in part if _valid(r)] if isinstance(part, list) else []
-        merged += [{**r, "of": label} for r in got if (before is None or r["at"] < before) and (not types or r["type"] in types)]
-    merged.sort(key=lambda r: r["at"], reverse=True)
-    return merged[:limit], len(merged) > limit
+
+    async def fetch(mark: datetime | None, n: int) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for k, i, label in targets:
+            got = await _core_rows(ctx, k, i, mark, n)
+            for part in await ctx.plugs("core.story", kind=k, subject_id=i, before=mark, limit=n):   # quyền NGƯỜI XEM: thiếu quyền / gói tắt ⇒ bỏ phần đó
+                got += [r for r in part if _valid(r)] if isinstance(part, list) else []
+            out += [{**r, "of": label} for r in got if (mark is None or r["at"] < mark) and (not types or r["type"] in types)]
+        out.sort(key=lambda r: r["at"], reverse=True)
+        return out
+
+    merged = await fetch(before, limit + 1)
+    if len(merged) <= limit:
+        return merged, False
+    # Còn trang sau. Mốc trang sau = thời điểm dòng cuối trang này (lọc ``at < mốc``) ⇒ MỌI dòng cùng thời điểm đó phải nằm trọn ở trang này, không thì mất
+    # hẳn (một giao dịch ghi nhiều dòng cùng ``now()`` — rà Codex 29/11/2026). Mỗi nguồn chỉ trả ``limit + 1`` dòng mới nhất nên có thể đã cắt giữa nhóm
+    # cùng thời điểm ⇒ hỏi lại các nguồn đúng nhóm đó (mốc + 1 µs — độ mịn của timestamptz), tối đa TIE_MAX dòng / nguồn. Trang có thể dài hơn ``limit``.
+    edge = merged[limit - 1]["at"]
+    again = await fetch(edge + timedelta(microseconds=1), TIE_MAX)
+    page = [r for r in merged if r["at"] > edge] + [r for r in again if r["at"] == edge]
+    return page, any(r["at"] < edge for r in merged) or any(r["at"] < edge for r in again)
 
 
 def _item(r: dict[str, Any]) -> dict[str, Any]:
