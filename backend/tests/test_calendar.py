@@ -5,7 +5,6 @@ lịch chung (sao chép lịch cũ giữ đủ mọi hẹn), gọi video và ngh
 import asyncio
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from pathlib import Path
 from typing import Any, LiteralString
 
 import pytest
@@ -305,36 +304,6 @@ async def _lead(sale: Principal, name: str = "") -> str:
     return str((await ok(sale, "crm.create_lead", name=name or f"Khách {uuid.uuid4().hex[:6]}", phone=fresh_phone()))["lead_id"])
 
 
-async def test_backfill_puts_every_existing_appointment_on_the_calendar_once(sales: dict[str, Any]) -> None:
-    w, tid = sales["who"], sales["tid"]
-    lead = await _lead(w["s1"], "Khách hẹn cũ")
-    base = datetime.combine(today() + timedelta(days=2), time(9), VN)
-    old = []
-    async with db.owner_tx() as conn:   # hẹn kiểu cũ (trước 0158): chỉ có dòng crm.appointments, chưa có lịch
-        for i, (kind, status) in enumerate((("meet", "scheduled"), ("visit", "done"), ("call", "cancelled"), ("meet", "missed"))):
-            cur = await conn.execute("""INSERT INTO crm.appointments (tenant_id, lead_id, kind, at, status, closed_at, created_by)
-                                        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                                     (tid, lead, kind, base + timedelta(hours=i), status, None if status == "scheduled" else base, w["s1"].user_id))
-            old.append((await cur.fetchone() or {})["id"])
-    sql = (Path(schedule.__file__).parents[2] / "migrations" / "crm" / "069_appointments_on_calendar.sql").read_text()
-    for _ in range(2):                                                                                    # chạy lại không tạo thêm
-        async with db.owner_tx() as conn:
-            await conn.execute(sql.encode())
-    rows = await owner_val("""SELECT jsonb_object_agg(e.source_ref, jsonb_build_object('n', (SELECT count(*) FROM schedule.events x WHERE x.tenant_id = e.tenant_id
-                                                                                                  AND x.source = e.source AND x.source_ref = e.source_ref),
-                                                       'starts', e.starts_at = a.at, 'status', e.status, 'kind', e.kind, 'vis', e.visibility,
-                                                       'who', (SELECT array_agg(rsvp) FROM schedule.attendees t WHERE t.event_id = e.id AND t.user_id = %s),
-                                                       'party', (SELECT count(*) FROM schedule.event_parties p WHERE p.event_id = e.id)))
-                              FROM schedule.events e JOIN crm.appointments a ON a.id::text = e.source_ref
-                              WHERE e.tenant_id = %s AND e.source = 'crm.appointment' AND a.id = ANY(%s)""", (w["s1"].user_id, tid, old))
-    assert set(rows) == {str(x) for x in old}                                                            # MỌI hẹn cũ có lịch
-    assert all(r["n"] == 1 and r["starts"] and r["vis"] == "private" and r["who"] == ["accepted"] and r["party"] == 1 for r in rows.values()), rows
-    assert [rows[str(x)]["status"] for x in old] == ["booked", "done", "cancelled", "done"]
-    assert [rows[str(x)]["kind"] for x in old] == ["customer_meeting", "site_visit", "callback", "customer_meeting"]
-    page = await q(w["s1"], "crm.agenda", days=7)                                                         # giờ hẹn đọc từ lịch chung
-    assert any("Khách hẹn cũ" in i["title"] and i["badge"] == "09:00" for b in page["blocks"] if b.get("type") == "list" for i in b["items"])
-
-
 async def test_appointments_live_on_the_calendar_and_follow_the_lead(sales: dict[str, Any]) -> None:
     w = sales["who"]
     lead = await _lead(w["s1"])
@@ -462,42 +431,42 @@ async def test_sales_see_when_colleagues_are_busy_not_what_and_team_leads_see_th
         ["sale:schedule:own", "team_lead:schedule:team", "team_lead:schedule.details:team"]                 # chính sách là dữ liệu: quản trị sửa được
 
 
-async def test_new_appointments_do_not_write_the_deprecated_at_copy_and_the_sweep_leaves_them_alone(sales: dict[str, Any]) -> None:
-    """crm/074: ``crm.appointments.at`` ngừng dùng — đặt / dời hẹn để rỗng, giờ chỉ ở lịch; vòng quét không động tới hẹn không có ``at``."""
-    w, tid = sales["who"], sales["tid"]
-    lead = await _lead(w["s1"], "Khách không bản chép giờ")
-    day = today() + timedelta(days=6)
-    out = await ok(w["s1"], "crm.schedule", lead_id=lead, kind="meet", day=day.isoformat(), time="10:00")
-    await ok(w["s1"], "crm.move_appointment", appointment_id=out["appointment_id"], day=day.isoformat(), time="11:30")
-    assert await owner_val("SELECT at IS NULL FROM crm.appointments WHERE id = %s", (out["appointment_id"],)) is True
-    assert await owner_val("SELECT to_char(starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI') FROM schedule.events WHERE id = %s", (out["event_id"],)) == "11:30"
-    # dòng không có ``at`` lẫn không có lịch (không thể xảy ra từ code mới) ⇒ quét bỏ qua, không đặt lịch theo giờ đoán
-    async with db.owner_tx() as conn:
-        orphan = (await (await conn.execute("INSERT INTO crm.appointments (tenant_id, lead_id, kind, created_by) VALUES (%s, %s, 'call', %s) RETURNING id",
-                                            (tid, lead, w["s1"].user_id))).fetchone() or {})["id"]
-    r = await executor.run(system_principal(tid), "crm.heal_appointments", {})
-    assert r.ok, r
-    assert await owner_val("SELECT count(*) FROM schedule.events WHERE tenant_id = %s AND source = 'crm.appointment' AND source_ref = %s", (tid, str(orphan))) == 0
-    assert await owner_val("SELECT count(*) FROM schedule.events WHERE id = %s AND status = 'booked'", (out["event_id"],)) == 1
+async def test_done_or_cancelled_on_the_calendar_is_what_crm_shows_at_once(sales: dict[str, Any]) -> None:
+    """ADR 0270 mục D — trạng thái + giờ hẹn có MỘT nguồn là lịch chung; ``crm.appointments`` không giữ bản chép (lỗi cũ: đánh dấu xong trên lịch mà CRM vẫn
+    "Sắp tới"). Xong / huỷ ngay trên lịch ⇒ hành trình khách, lịch hẹn khách, nút chốt thấy ngay; kết quả gặp (phần riêng của CRM) vẫn ghi được sau đó."""
+    w = sales["who"]
+    cols = set(await owner_val("SELECT array_agg(column_name::text) FROM information_schema.columns WHERE table_schema = 'crm' AND table_name = 'appointments'"))
+    assert not cols & {"at", "status", "closed_at"} and "outcome" in cols
 
+    def titles(page: dict[str, Any]) -> list[str]:
+        return [i["title"] for b in page["blocks"] if b.get("type") == "list" for i in b["items"]]
 
-async def test_appointments_written_by_the_old_version_get_their_event_on_the_next_sweep(sales: dict[str, Any]) -> None:
-    w, tid = sales["who"], sales["tid"]
-    lead = await _lead(w["s2"], "Khách lúc chuyển")
-    at = datetime.combine(today() + timedelta(days=4), time(11), VN)
-    async with db.owner_tx() as conn:   # bản cũ còn chạy sau migration: chỉ ghi crm.appointments
-        new = (await (await conn.execute("""INSERT INTO crm.appointments (tenant_id, lead_id, kind, at, created_by) VALUES (%s, %s, 'visit', %s, %s)
-                                            RETURNING id""", (tid, lead, at, w["s2"].user_id))).fetchone() or {})["id"]
-        gone = (await (await conn.execute("""INSERT INTO crm.appointments (tenant_id, lead_id, kind, at, status, closed_at, created_by)
-                                             VALUES (%s, %s, 'meet', %s, 'cancelled', now(), %s) RETURNING id""",
-                                          (tid, lead, at + timedelta(hours=3), w["s2"].user_id))).fetchone() or {})["id"]
-    for _ in range(2):
-        r = await executor.run(system_principal(tid), "crm.heal_appointments", {})
-        assert r.ok, r
-    assert await owner_val("""SELECT jsonb_object_agg(source_ref, status || '|' || (starts_at = %s)::text) FROM schedule.events
-                              WHERE tenant_id = %s AND source = 'crm.appointment' AND source_ref = ANY(%s)""", (at, tid, [str(new), str(gone)])) == \
-        {str(new): "booked|true", str(gone): "cancelled|false"}                                         # đúng một lịch mỗi hẹn, chạy lại không thêm
-    assert any("Khách lúc chuyển" in i["title"] for b in (await q(w["s2"], "crm.agenda", days=7))["blocks"] if b.get("type") == "list" for i in b["items"])
+    lead = await _lead(w["admin"], "Khách chốt trên lịch")
+    day = today() + timedelta(days=3)
+    out = await ok(w["admin"], "crm.schedule", lead_id=lead, kind="visit", day=day.isoformat(), time="15:00")
+    assert "Khách chốt trên lịch — tham quan" in titles(await q(w["admin"], "crm.agenda", days=7))
+    # buổi hẹn đã diễn ra (đẩy giờ về quá khứ); người phụ trách có quyền đặt lịch của đội (ở đây quản trị tự chăm khách — hẹn là lịch riêng tư, người
+    # ngoài lịch chỉ thấy "Bận") đánh dấu xong NGAY TRÊN LỊCH — không qua thẻ khách
+    await owner_val("UPDATE schedule.events SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' WHERE id = %s RETURNING 1", (out["event_id"],))
+    await ok(w["admin"], "schedule.mark_done", event_id=out["event_id"])
+    page = await q(w["admin"], "crm.journey", lead_id=lead)
+    assert "Tham quan — đã xong" in titles(page) and "Tham quan — sắp tới" not in titles(page)
+    assert "Khách chốt trên lịch — tham quan" not in titles(await q(w["admin"], "crm.agenda", days=7))        # không còn là hẹn sắp tới
+    assert (await executor.run(w["admin"], "crm.move_appointment", {"appointment_id": str(out["appointment_id"]), "day": day.isoformat(), "time": "16:00"})).status == "not_found"
+    assert (await executor.run(w["admin"], "crm.close_appointment", {"appointment_id": str(out["appointment_id"]), "status": "cancelled"})).status == "invalid"
+    assert "crm.close_appointment" in [a["command"] for a in page["actions"]]                              # kết quả gặp chưa ghi ⇒ còn nút chốt
+    await ok(w["admin"], "crm.close_appointment", appointment_id=out["appointment_id"], status="missed", note="Khách báo bận phút chót")
+    page = await q(w["admin"], "crm.journey", lead_id=lead)
+    assert "Tham quan — khách không tới" in titles(page) and "crm.close_appointment" not in [a["command"] for a in page["actions"]]
+    assert (await executor.run(w["admin"], "crm.close_appointment", {"appointment_id": str(out["appointment_id"]), "status": "done"})).status == "not_found"
+
+    other = await ok(w["admin"], "crm.schedule", lead_id=lead, kind="meet", day=day.isoformat(), time="09:00")
+    await ok(w["admin"], "schedule.cancel", event_id=other["event_id"], reason="Khách xin dời")                # huỷ ngay trên lịch
+    assert "Hẹn gặp — đã huỷ" in titles(await q(w["admin"], "crm.journey", lead_id=lead))
+    assert (await executor.run(w["admin"], "crm.close_appointment", {"appointment_id": str(other["appointment_id"]), "status": "done"})).status == "not_found"
+    # không còn hẹn sắp tới ⇒ đặt lại được và lịch hẹn khách chỉ thấy hẹn mới
+    again = await ok(w["admin"], "crm.schedule", lead_id=lead, kind="meet", day=day.isoformat(), time="10:00")
+    assert await owner_val("SELECT count(*) FROM schedule.events WHERE source = 'crm.appointment' AND source_ref = %s AND status = 'booked'", (str(again["appointment_id"]),)) == 1
 
 
 async def test_lowering_slots_lists_the_times_that_would_overflow(co: dict[str, Any]) -> None:

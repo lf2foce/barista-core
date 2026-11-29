@@ -23,7 +23,18 @@ from barista.api import (
     zone,
 )
 from barista.api.lead_labels import SOURCES
-from barista.modules.crm import ACTIVITY, APPT_KIND, APPT_STATUS, OUTCOMES, STAGES, appointment_times, interest_text, m, reveal
+from barista.modules.crm import (
+    ACTIVITY,
+    APPT_KIND,
+    APPT_STATUS,
+    OUTCOMES,
+    STAGES,
+    appointment_status,
+    appointment_times,
+    interest_text,
+    m,
+    reveal,
+)
 from barista.modules.crm.identity import _party_of_lead
 from barista.modules.crm.leads import invited, offering_names
 
@@ -182,12 +193,13 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
         out = OUTCOMES.get(a["outcome"], "") if a["outcome"] else ""
         rows.append({"at": a["at"], "title": f"{ACTIVITY[a['kind']]}{' — ' + out if out else ''}",
                      "subtitle": " · ".join(x for x in (a["note"], a["by_name"] or "") if x), "tone": "ok" if a["outcome"] == "connected" else ("warn" if a["outcome"] in ("no_answer", "busy") else "default")})
-    appts = await ctx.all("SELECT id, kind, place, note, status, created_at FROM crm.appointments WHERE lead_id = %s", (inp.lead_id,))
-    times = await appointment_times(ctx, [ap["id"] for ap in appts], cancelled=True)   # giờ hẹn từ lịch chung (0158), kể cả hẹn đã huỷ
+    appts = await ctx.all("SELECT id, kind, place, note, outcome, created_at FROM crm.appointments WHERE lead_id = %s", (inp.lead_id,))
+    times = await appointment_times(ctx, [ap["id"] for ap in appts], cancelled=True)   # giờ + trạng thái hẹn từ lịch chung (0158, ADR 0270), kể cả hẹn đã huỷ
     for ap in appts:
-        rows.append({"at": times[str(ap["id"])]["starts_at"] if str(ap["id"]) in times else ap["created_at"], "title": f"{APPT_KIND[ap['kind']]} — {APPT_STATUS[ap['status']].lower()}",
+        st = appointment_status(ap["outcome"], times.get(str(ap["id"])))
+        rows.append({"at": times[str(ap["id"])]["starts_at"] if str(ap["id"]) in times else ap["created_at"], "title": f"{APPT_KIND[ap['kind']]} — {APPT_STATUS[st].lower()}",
                      "subtitle": " · ".join(x for x in (ap["place"], ap["note"]) if x),
-                     "tone": "accent" if ap["status"] == "scheduled" else ("bad" if ap["status"] in ("cancelled", "missed") else "ok")})
+                     "tone": "accent" if st == "scheduled" else ("bad" if st in ("cancelled", "missed") else "ok")})
     for p in parts:
         rows += p.get("rows", [])
     rows.sort(key=lambda r: r["at"], reverse=True)
@@ -245,7 +257,8 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
     if lead["stage"] in ("lead", "prospect"):
         actions.append(ui.act("crm.log_activity", "Ghi chăm sóc", {"lead_id": str(lead["id"])}, "primary"))
         actions.append(ui.act("crm.schedule", "Đặt lịch hẹn", {"lead_id": str(lead["id"])}))
-        open_ = [ap for ap in appts if ap["status"] == "scheduled" and str(ap["id"]) in times]
+        # hẹn còn chốt được: chưa ghi kết quả và lịch chưa huỷ — gồm cả hẹn đã đánh dấu xong ngay trên lịch (ADR 0270: kết quả gặp là phần của CRM)
+        open_ = [ap for ap in appts if not ap["outcome"] and str(ap["id"]) in times and times[str(ap["id"])]["status"] != "cancelled"]
         for ap in sorted(open_, key=lambda x: times[str(x["id"])]["starts_at"])[:2]:
             at = times[str(ap["id"])]["starts_at"]
             actions.append(ui.act("crm.close_appointment", f"Chốt hẹn {at.astimezone(zone()):%H:%M %d/%m}", {"appointment_id": str(ap["id"])}))

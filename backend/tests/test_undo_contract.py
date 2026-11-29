@@ -73,15 +73,17 @@ async def test_create_task_undo_cancels_only_an_untouched_task(who: Who) -> None
 async def test_schedule_undo_cancels_unless_the_appointment_was_moved(who: Who) -> None:
     sale = await who("sale2")
     lead_id = await owner_val("""SELECT l.id FROM crm.leads l WHERE l.owner_id = %s AND l.stage IN ('lead', 'prospect')
-                                 AND NOT EXISTS (SELECT 1 FROM crm.appointments a WHERE a.lead_id = l.id AND a.status = 'scheduled') LIMIT 1""",
+                                 AND NOT EXISTS (SELECT 1 FROM crm.appointments a JOIN schedule.events e ON e.source = 'crm.appointment' AND e.source_ref = a.id::text
+                                                 WHERE a.lead_id = l.id AND e.status = 'booked') LIMIT 1""",
                               (sale.user_id,))
     day = (today() + timedelta(days=9)).isoformat()
     out = await ok(sale, "crm.schedule", lead_id=str(lead_id), kind="call", day=day, time="10:15")
     undo = _check_shape("crm.schedule", out)
     assert (await _run_undo(sale, undo)).status == "ok"
-    assert await owner_val("SELECT status FROM crm.appointments WHERE id = %s", (out["appointment_id"],)) == "cancelled"
+    # trạng thái hẹn chỉ ở lịch chung (ADR 0270)
+    assert await owner_val("SELECT status FROM schedule.events WHERE source = 'crm.appointment' AND source_ref = %s::text ORDER BY created_at DESC LIMIT 1", (str(out["appointment_id"]),)) == "cancelled"
     out = await ok(sale, "crm.schedule", lead_id=str(lead_id), kind="call", day=day, time="11:15")
     await ok(sale, "crm.move_appointment", appointment_id=str(out["appointment_id"]), day=day, time="16:15")
     r = await _run_undo(sale, out["undo"])
     assert r.status == "conflict" and "đã được dời" in r.error, r
-    assert await owner_val("SELECT status FROM crm.appointments WHERE id = %s", (out["appointment_id"],)) == "scheduled"
+    assert await owner_val("SELECT status FROM schedule.events WHERE source = 'crm.appointment' AND source_ref = %s::text ORDER BY created_at DESC LIMIT 1", (str(out["appointment_id"]),)) == "booked"

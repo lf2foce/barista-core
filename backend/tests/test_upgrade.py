@@ -88,6 +88,10 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | ACCT_NEAT
 # ⇒ DỪNG dịch vụ
 NEAT_3 = {"base/124_papers_sealed.sql", "meet/115_presence_one_stream.sql", "base/125_chat_turns.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | NEAT_3
+# ADR 0270 (người / lịch hẹn / giấy tờ): bỏ cột chép mà bản cũ còn đọc và ghi ⇒ DỪNG dịch vụ. crm/116: trạng thái + giờ lịch hẹn chỉ còn ở lịch chung
+# (bỏ crm.appointments.at / status / closed_at).
+SPINE_PEOPLE = {"crm/116_appointment_one_source.sql"}
+NEW_MAINTENANCE = NEW_MAINTENANCE | SPINE_PEOPLE
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
 NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
@@ -1239,7 +1243,7 @@ async def test_0104_reclassifies_wallets_per_entity_without_replaying_cash_or_ex
                                "schedule/070_calendar.sql", "crm/069_appointments_on_calendar.sql",   # 0158
                                    "base/112_team_terms.sql", "hr/068_structure_to_core.sql",   # 0256
                                    "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
-                                   "base/123_remote_app_events_column.sql"} | ACCT_NEAT | NEAT_3   # ADR 0269
+                                   "base/123_remote_app_events_column.sql"} | ACCT_NEAT | NEAT_3 | SPINE_PEOPLE   # ADR 0269, 0270
         await migrate(URL)
         assert await migrate(URL) == []
         async with await AsyncConnection[dict[str, Any]].connect(URL, row_factory=dict_row) as c:

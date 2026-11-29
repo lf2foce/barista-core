@@ -6,7 +6,7 @@ from uuid import UUID
 
 from barista.api import Ctx, Dim, Input, Measure, MetricIn, NoInput, Ratio, metrics, zone
 from barista.api.lead_labels import SOURCES
-from barista.modules.crm import STAGES, m
+from barista.modules.crm import STAGES, appointment_status, appointment_times, m
 
 
 class StatsInput(Input):
@@ -189,10 +189,28 @@ async def metric_leads(ctx: Ctx, inp: MetricIn) -> dict[str, Any]:
 @m.metric("metric_appointments", "Khách đặt lịch hẹn", "khách", resource="crm")
 async def metric_appointments(ctx: Ctx, inp: MetricIn) -> dict[str, Any]:
     """Số KHÁCH (không phải số lượt) có lịch gặp / tham quan đặt trong kỳ, chưa huỷ — vd mục tiêu "50 khách tham dự sự kiện"."""
-    return await metrics.run(ctx, inp, frm="crm.appointments a JOIN crm.leads l ON l.id = a.lead_id",
-                             where="a.kind IN ('meet', 'visit') AND a.status <> 'cancelled' AND (%(ctx)s = '' OR l.offering_code = %(ctx)s)",
-                             at="a.created_at", person="l.owner_id", team="l.team_id",
-                             value="count(DISTINCT l.customer_id)")
+    # "chưa huỷ" đọc từ LỊCH CHUNG (ADR 0270 — trạng thái hẹn một nguồn, crm không giữ bản chép) ⇒ không viết được thành một câu SQL của ``metrics.run``:
+    # đọc hẹn đặt trong kỳ bằng RLS của người xem, hỏi lịch trạng thái theo lô, rồi đếm khách phân biệt (cùng cách tính kỳ theo múi giờ công ty).
+    rows = await ctx.all(
+        """SELECT a.id, a.outcome, l.customer_id, l.owner_id, l.team_id FROM crm.appointments a JOIN crm.leads l ON l.id = a.lead_id
+           WHERE a.kind IN ('meet', 'visit') AND (%(ctx)s = '' OR l.offering_code = %(ctx)s)
+             AND a.created_at >= (%(since)s::date::timestamp AT TIME ZONE core.tz())
+             AND (%(until)s::date IS NULL OR a.created_at < (%(until)s::date::timestamp AT TIME ZONE core.tz()))""",
+        {"ctx": inp.context_code.upper(), "since": inp.since, "until": inp.until})
+    live = []
+    for i in range(0, len(rows), 2000):
+        part = rows[i:i + 2000]
+        times = await appointment_times(ctx, [r["id"] for r in part], cancelled=True)
+        live += [r for r in part if appointment_status(r["outcome"], times.get(str(r["id"]))) != "cancelled"]
+    out: dict[str, Any] = {"value": len({r["customer_id"] for r in live})}
+    if inp.group_by:
+        col = "owner_id" if inp.group_by == "person" else "team_id"
+        by: dict[str, set[Any]] = {}
+        for r in live:
+            if r[col] is not None:
+                by.setdefault(str(r[col]), set()).add(r["customer_id"])
+        out["rows"] = [{"key": k, "value": len(v)} for k, v in by.items()]
+    return out
 
 
 @m.metric("metric_calls", "Cuộc gọi khách", "cuộc", resource="crm")

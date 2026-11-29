@@ -870,7 +870,7 @@ def _own_source(ctx: Ctx, source: str, ref: str) -> None:
 
 
 BOOK_WHY = ("crm.schedule / move_appointment / chuyển người phụ trách (hẹn với khách của lead người gọi thấy qua RLS: sale phụ trách là người tham dự, khách "
-            "là bên ngoài, riêng tư) và vòng quét crm.heal_appointments (hẹn bản cũ ghi lúc chuyển, quyền hệ thống); meet.start / kết thúc (cuộc gọi trên đối tượng người gọi thấy: người gọi + người được gọi là người tham dự); "
+            "là bên ngoài, riêng tư); meet.start / kết thúc (cuộc gọi trên đối tượng người gọi thấy: người gọi + người được gọi là người tham dự); "
             "timekeeping.approve_leave (đơn nghỉ đã duyệt: chính người xin là người tham dự, riêng tư); gói khai consumes(\"booking\") xếp đối tượng của nó lên "
             "lịch (người đặt: thấy đối tượng của mình, mọi người / phòng nằm trong danh sách NGƯỜI ĐẶT thấy — vd một buổi: người phụ trách + phòng). Chỉ đặt lịch nguồn '<module gọi>.<loại>' "
             "(owned_by). Nguồn lực trùng / đủ lượt ⇒ Conflict nêu người / phòng và giờ, không ghi dở; người tham dự trùng giờ ⇒ chỉ cảnh báo (tên + giờ, "
@@ -991,7 +991,8 @@ class TimesOf(Input):
 
 
 @m.query("times_of", resource="schedule", title="Giờ lịch của các đối tượng của module", internal=True, agent="deny", callers=("crm",),
-         why="crm (lịch hẹn, thẻ buổi sáng, hành trình khách, nhắc trước giờ hẹn, gợi ý đặt lịch, hoàn tác) đọc GIỜ hẹn từ lịch — một nguồn — cho đúng "
+         why="crm (lịch hẹn, thẻ buổi sáng, hành trình khách, nhắc trước giờ hẹn, gợi ý đặt lịch, hoàn tác, chỉ số hẹn, tổng kết tháng) đọc GIỜ và TRẠNG THÁI hẹn "
+             "từ lịch — một nguồn, crm không giữ bản chép (ADR 0270) — cho đúng "
              "các hẹn người xem đã thấy qua RLS của lead (hoặc mọi hẹn của nguồn 'crm.<loại>' trong một khoảng, cho vòng quét quyền hệ thống). Chỉ nguồn "
              "của module gọi (owned_by). Trả mã đối tượng → mã lịch, giờ bắt đầu / kết thúc, trạng thái; không tên việc, không người, không lịch khác.")
 async def times_of(ctx: Ctx, inp: TimesOf) -> dict[str, Any]:

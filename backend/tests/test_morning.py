@@ -77,14 +77,15 @@ async def test_at_most_max_cards_a_day_best_ranked_first(who: Who, monkeypatch: 
 async def test_sale_gets_a_call_slot_for_overdue_follow_ups_and_can_dismiss(who: Who) -> None:
     sale = await who("sale2")
     lead_id = await owner_val("""SELECT l.id FROM crm.leads l WHERE l.owner_id = %s AND l.stage IN ('lead', 'prospect')
-                                 AND NOT EXISTS (SELECT 1 FROM crm.appointments a WHERE a.lead_id = l.id AND a.status = 'scheduled') LIMIT 1""",
+                                 AND NOT EXISTS (SELECT 1 FROM crm.appointments a JOIN schedule.events e ON e.source = 'crm.appointment' AND e.source_ref = a.id::text
+                                                 WHERE a.lead_id = l.id AND e.status = 'booked') LIMIT 1""",
                               (sale.user_id,))
     await owner_val("UPDATE crm.leads SET next_follow_up = %s WHERE id = %s RETURNING 1", (today() - timedelta(days=9), lead_id))
     await owner_val("DELETE FROM core.proposals WHERE user_id = %s RETURNING 1", (sale.user_id,))
     cards = await morning.cards(sale)
     card = next(c for c in cards if c["input"].get("lead_id") == str(lead_id))
     assert card["command"] == "crm.schedule" and "quá hẹn gọi lại 9 ngày" in card["reason"]
-    assert await owner_val("SELECT count(*) FROM crm.appointments WHERE lead_id = %s AND status = 'scheduled'", (lead_id,)) == 0
+    assert await owner_val("SELECT count(*) FROM crm.appointments WHERE lead_id = %s", (lead_id,)) == 0
     assert (await morning.decide(sale, UUID(card["id"]), "dismiss", None, "k2"))["status"] == "dismissed"
     await morning.prepare(sale)
     assert not any(c["input"].get("lead_id") == str(lead_id) for c in await morning.cards(sale))            # đã bỏ ⇒ không hỏi lại trong ngày

@@ -1,7 +1,8 @@
 """Lịch hẹn: hẹn gặp / tham quan / hẹn gọi, gộp với hạn gọi lại, việc đến hạn, đợt khách đóng tiền; nhắc trước giờ hẹn; gợi ý đặt lịch gọi.
 
 0158: GIỜ + NGƯỜI của hẹn nằm trên LỊCH CHUNG (``schedule.events`` nguồn ``crm.appointment`` — qua hợp đồng ``schedule.book`` / ``times_of`` /
-``finish`` / ``release``); ``crm.appointments`` giữ phần nghiệp vụ (loại hẹn, kết quả, lead, địa điểm, ghi chú). Mọi chỗ hiện giờ hẹn đọc từ lịch. Trùng giờ
+``finish`` / ``release``); ``crm.appointments`` giữ phần nghiệp vụ (loại hẹn, kết quả, lead, địa điểm, ghi chú). Mọi chỗ hiện giờ VÀ TRẠNG THÁI hẹn đọc
+từ lịch (ADR 0270 mục D — ``appointment_status``; không còn cột chép ``status`` / ``closed_at`` nên không có gì để đồng bộ). Trùng giờ
 với lịch khác của sale chỉ CẢNH BÁO (sale là người tham dự, không phải nguồn lực giữ cứng) — thay cho phép chặn ±60 phút cũ.
 """
 
@@ -10,16 +11,18 @@ from datetime import date, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from barista.api import Conflict, Ctx, Day, Event, Input, Invalid, NoInput, NotFound, can_run, field, fold, today, ui, zone
+from barista.api import Conflict, Ctx, Day, Input, Invalid, NoInput, NotFound, can_run, field, fold, today, ui, zone
 from barista.modules.crm import (
     APPT_CAL_KIND,
     APPT_KIND,
     APPT_MINUTES,
     APPT_SOURCE,
     APPT_STATUS,
+    appointment_status,
     appointment_times,
     book_appointment,
     m,
+    upcoming_appointments,
 )
 
 WEEKDAY = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"]
@@ -89,16 +92,21 @@ class CloseAppt(Input):
 @m.command("close_appointment", resource="crm", title="Chốt kết quả lịch hẹn", agent="propose")
 async def close_appointment(ctx: Ctx, inp: CloseAppt) -> dict[str, Any]:
     """Gặp / tham quan xong ⇒ tự ghi vào chăm sóc (đã liên hệ) để hạn gọi, thẻ buổi sáng và chia lead cùng thấy."""
-    # trên lịch chung (0158): đã gặp / khách không tới ⇒ lịch đã xong (giờ đó đã dùng); huỷ ⇒ nhả giờ
-    a = await ctx.one("SELECT * FROM crm.appointments WHERE id = %s AND status = 'scheduled' FOR UPDATE", (inp.appointment_id,))
-    if a is None:
+    # trên lịch chung (0158): đã gặp / khách không tới ⇒ lịch đã xong (giờ đó đã dùng); huỷ ⇒ nhả giờ. Trạng thái đọc TỪ LỊCH (ADR 0270): hẹn đã được
+    # đánh dấu xong ngay trên lịch vẫn ghi được KẾT QUẢ ở đây (đã gặp / khách không tới) — đó là phần riêng của CRM; hẹn đã huỷ / đã ghi kết quả thì không.
+    a = await ctx.one("SELECT * FROM crm.appointments WHERE id = %s AND outcome = '' FOR UPDATE", (inp.appointment_id,))
+    t = (await appointment_times(ctx, [a["id"]], cancelled=True)).get(str(a["id"])) if a else None
+    now = appointment_status("", t) if a else "cancelled"
+    if a is None or now == "cancelled":
         raise NotFound("Không thấy lịch hẹn (hoặc đã chốt rồi)")
+    if inp.status == "cancelled" and now != "scheduled":
+        raise Invalid("Lịch hẹn đã được đánh dấu xong trên lịch — chỉ ghi kết quả đã gặp / khách không tới")
     if inp.if_at is not None:   # khoá của Hoàn tác (0144): hẹn đã dời (trên lịch) sau lần trợ lý đặt
-        now_at = (await appointment_times(ctx, [a["id"]])).get(str(a["id"]), {}).get("starts_at")
+        now_at = t["starts_at"] if t else None
         if now_at is not None and now_at != inp.if_at:
             raise Conflict(f"Lịch hẹn đã được dời sang {now_at.astimezone(zone()):%H:%M %d/%m} sau đó — không huỷ đè lên lịch mới. Mở lịch hẹn để xem.")
-    await ctx.exec("UPDATE crm.appointments SET status = %s, closed_at = now(), note = CASE WHEN %s = '' THEN note ELSE %s END WHERE id = %s",
-                   (inp.status, inp.note, inp.note, a["id"]))
+    await ctx.exec("UPDATE crm.appointments SET outcome = %s, note = CASE WHEN %s = '' THEN note ELSE %s END WHERE id = %s",
+                   ("" if inp.status == "cancelled" else inp.status, inp.note, inp.note, a["id"]))
     if inp.status == "cancelled":
         await ctx.call_system("schedule.release", source=APPT_SOURCE, source_ref=str(a["id"]), reason=inp.note[:200] or "Huỷ hẹn")
     else:
@@ -127,30 +135,17 @@ class MoveAppt(Input):
 async def move_appointment(ctx: Ctx, inp: MoveAppt) -> dict[str, Any]:
     """Dời hẹn, giữ độ dài. Sale bận giờ mới ⇒ vẫn dời, kèm cảnh báo."""
     a = await ctx.one("""SELECT a.*, l.owner_id FROM crm.appointments a JOIN crm.leads l ON l.id = a.lead_id
-                         WHERE a.id = %s AND a.status = 'scheduled' FOR UPDATE OF a""", (inp.appointment_id,))
-    if a is None:
+                         WHERE a.id = %s AND a.outcome = '' FOR UPDATE OF a""", (inp.appointment_id,))
+    t = (await appointment_times(ctx, [a["id"]])).get(str(a["id"])) if a else None
+    if a is None or t is None or t["status"] != "booked":   # trạng thái từ lịch chung (ADR 0270): chỉ dời hẹn còn "đã đặt"
         raise NotFound("Không thấy lịch hẹn (hoặc đã chốt rồi)")
     at = _at(inp.day, inp.time)
     if at < datetime.now(zone()) - timedelta(minutes=5):
         raise Invalid("Giờ hẹn đã qua")
-    t = (await appointment_times(ctx, [a["id"]])).get(str(a["id"]))
     length = t["ends_at"] - t["starts_at"] if t else _length(a["kind"], 0)
     got = await book_appointment(ctx, a, at, at + length)
     return {"appointment_id": a["id"], "warnings": got["warnings"], "summary": f"Dời hẹn sang {at:%H:%M %d/%m}"
             + (f". Lưu ý: {'; '.join(got['warnings'])}" if got["warnings"] else "")}
-
-
-@m.on("schedule.booking_changed")
-async def on_booking_changed(ctx: Ctx, event: Event) -> None:
-    """Người dời / huỷ hẹn ngay trên LỊCH (không qua thẻ khách) ⇒ phần nghiệp vụ của hẹn khớp theo: huỷ ⇒ hẹn thành "đã huỷ" (dời thì giờ đã ở lịch — không còn bản chép ở hẹn)."""
-    p = event.payload
-    if p.get("source") != APPT_SOURCE:
-        return
-    a = await ctx.one("SELECT id, status FROM crm.appointments WHERE id = %s FOR UPDATE", (UUID(str(p["source_ref"])),))
-    if a is None or a["status"] != "scheduled":
-        return
-    if p.get("change") == "cancelled":
-        await ctx.exec("UPDATE crm.appointments SET status = 'cancelled', closed_at = now() WHERE id = %s", (a["id"],))
 
 
 class AgendaIn(Input):
@@ -166,12 +161,16 @@ def _day_label(d: date) -> str:
 
 async def open_appointments(ctx: Ctx, lo: datetime, hi: datetime, *, mine: bool) -> list[dict[str, Any]]:
     """Hẹn sắp tới chạm khoảng [lo, hi) của khách người xem thấy (RLS của lead; ``mine`` = khách tôi phụ trách), GIỜ đọc từ lịch chung."""
+    # lịch chung là chỉ mục "hẹn sắp tới" (ADR 0270): hỏi lịch các hẹn CÒN ĐẶT chạm khoảng (chỉ mã + giờ, quyền hệ thống), rồi đọc phần CRM của đúng các
+    # hẹn đó bằng RLS của người xem — không quét cả bảng hẹn, không giữ bản chép trạng thái
+    times = {ref: t for ref, t in (await ctx.call_system("schedule.times_of", source=APPT_SOURCE, since=lo, until=hi))["times"].items() if t["status"] == "booked"}
+    if not times:
+        return []
     rows = await ctx.all(
         """SELECT a.id, a.kind, a.place, a.note, c.name, l.id AS lead_id, l.offering_code, u.name AS owner
            FROM crm.appointments a JOIN crm.leads l ON l.id = a.lead_id JOIN crm.customers c ON c.id = l.customer_id
            LEFT JOIN core.users u ON u.id = l.owner_id
-           WHERE a.status = 'scheduled' AND (NOT %s OR l.owner_id = core.me()) LIMIT 5000""", (mine,))
-    times = await appointment_times(ctx, [r["id"] for r in rows], since=lo, until=hi)
+           WHERE a.id = ANY(%s) AND (NOT %s OR l.owner_id = core.me())""", ([UUID(k) for k in times], mine))
     out = []
     for r in rows:
         if (t := times.get(str(r["id"]))) and t["status"] == "booked" and lo <= t["starts_at"] < hi:
@@ -226,7 +225,7 @@ async def agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
 
 
 @m.command("remind_appointments", resource="crm", title="Nhắc lịch hẹn sắp tới", internal=True,
-           sweep="""SELECT DISTINCT tenant_id FROM crm.appointments WHERE status = 'scheduled'""")
+           sweep="""SELECT DISTINCT tenant_id FROM crm.appointments WHERE outcome = '' AND created_at > now() - interval '400 days'""")
 async def remind_appointments(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống): nhắc người phụ trách trước giờ hẹn 60 phút, MỘT lần cho mỗi hẹn (khoá chống lặp). Giờ hẹn đọc từ lịch chung."""
     now = datetime.now(zone())
@@ -235,45 +234,12 @@ async def remind_appointments(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     sent = 0
     for a in await ctx.all(
             """SELECT a.id, a.kind, a.place, c.name, l.owner_id, l.id AS lead_id FROM crm.appointments a JOIN crm.leads l ON l.id = a.lead_id
-               JOIN crm.customers c ON c.id = l.customer_id WHERE a.status = 'scheduled' AND a.id::text = ANY(%s)""", (list(starting),)):
+               JOIN crm.customers c ON c.id = l.customer_id WHERE a.id::text = ANY(%s)""", (list(starting),)):
         at = starting[str(a["id"])]
         sent += await ctx.notify([a["owner_id"]], kind="appointment", title=f"Sắp tới giờ hẹn {a['name']} — {at.astimezone(zone()):%H:%M}",
                                  body=a["place"] or APPT_KIND[a["kind"]], push=f"Còn chưa đầy 1 giờ nữa tới lịch hẹn ({at.astimezone(zone()):%H:%M})",
                                  open={"query": "crm.journey", "input": {"lead_id": str(a["lead_id"])}}, key=f"appt:{a['id']}")
     return {"sent": sent}
-
-
-@m.command("heal_appointments", resource="crm", title="Đưa hẹn chưa có trên lịch chung lên lịch", internal=True, agent="deny",
-           sweep="""SELECT DISTINCT tenant_id FROM crm.appointments WHERE created_at > now() - interval '30 days'""")
-async def heal_appointments(ctx: Ctx, inp: NoInput) -> dict[str, int]:
-    """Vòng quét (quyền hệ thống), chạy lại an toàn — vá khe lúc chuyển (0158): bản cũ còn chạy sau migration crm/069 tạo / chốt hẹn mà không chạm lịch
-    chung. Hẹn chưa có lịch ⇒ đặt lịch theo giờ đã ghi ở hẹn (cột ``at`` — NGỪNG dùng từ crm/074, chỉ còn dòng do BẢN CŨ ghi trong cửa sổ chuyển; dòng bản mới
-    để ``at`` rỗng và luôn có lịch cùng giao dịch ⇒ không có gì để vá), rồi chốt / nhả theo kết quả;
-    hẹn đã chốt mà lịch còn đang đặt ⇒ chốt / nhả lịch. Hẹn đã có lịch không đụng (giờ của nó ở lịch)."""
-    rows = await ctx.all("""SELECT id, lead_id, kind, at, status, created_by FROM crm.appointments WHERE created_at > now() - interval '30 days'
-                            ORDER BY created_at LIMIT 1000""")
-    times = await appointment_times(ctx, [r["id"] for r in rows], cancelled=True)
-    made = closed = 0
-    for a in rows:
-        t = times.get(str(a["id"]))
-        try:
-            async with ctx.conn.transaction():
-                if t is None:
-                    if a["at"] is None:
-                        continue   # không giờ để đặt (dòng bản mới đáng ra đã có lịch) — để người xử lý, không đoán giờ
-                    await book_appointment(ctx, a, a["at"], a["at"] + _length(a["kind"], 0), by=a["created_by"])
-                    made += 1
-                elif a["status"] == "scheduled" or t["status"] != "booked":
-                    continue
-                else:
-                    closed += 1
-                if a["status"] == "cancelled":
-                    await ctx.call_system("schedule.release", source=APPT_SOURCE, source_ref=str(a["id"]), reason="Huỷ hẹn")
-                elif a["status"] in ("done", "missed"):
-                    await ctx.call_system("schedule.finish", source=APPT_SOURCE, source_ref=str(a["id"]))
-        except (Conflict, Invalid, NotFound):
-            continue   # lead đã mất người phụ trách lẫn người đặt, … — để lần sau / người xử lý; không làm hỏng các hẹn khác
-    return {"made": made, "closed": closed}
 
 
 def _next_call_slot(now: datetime) -> tuple[date, str]:
@@ -287,8 +253,9 @@ async def suggestions(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
     """Nguồn gợi ý buổi sáng (0074 A): khách CỦA MÌNH quá hẹn gọi lại lâu nhất ⇒ đặt lịch gọi trong hôm nay (lệnh thật, chạy thử thành thẻ)."""
     rows = await ctx.all("""SELECT l.id, c.name, l.next_follow_up FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id
                             WHERE l.owner_id = core.me() AND l.stage IN ('lead', 'prospect') AND l.next_follow_up < core.today()
-                              AND NOT EXISTS (SELECT 1 FROM crm.appointments a WHERE a.lead_id = l.id AND a.status = 'scheduled')
-                            ORDER BY l.next_follow_up, c.name LIMIT 2""")
+                            ORDER BY l.next_follow_up, c.name LIMIT 40""")
+    booked = {a["lead_id"] for a in await upcoming_appointments(ctx, [r["id"] for r in rows])}   # đã có hẹn sắp tới (trạng thái từ lịch chung) ⇒ không gợi ý
+    rows = [r for r in rows if r["id"] not in booked][:2]
     day, time = _next_call_slot(datetime.now(zone()))
     t0 = today()
     return [{"command": "crm.schedule", "input": {"lead_id": str(r["id"]), "kind": "call", "day": day.isoformat(), "time": time,
@@ -354,7 +321,7 @@ async def plug_calendar_items(ctx: Ctx, inp: CalItemsIn) -> list[dict[str, Any]]
         return out
     rows = await ctx.all("""SELECT a.id, a.kind, a.place, l.id AS lead_id, l.offering_code, c.name FROM crm.appointments a
                             JOIN crm.leads l ON l.id = a.lead_id JOIN crm.customers c ON c.id = l.customer_id
-                            WHERE a.id = ANY(%s) AND a.status = 'scheduled'""", ([UUID(k) for k in times],))
+                            WHERE a.id = ANY(%s)""", ([UUID(k) for k, t in times.items() if t["status"] == "booked"],))
     movable = can_run(ctx.p, "crm.move_appointment")
     for r in rows:
         t = times[str(r["id"])]

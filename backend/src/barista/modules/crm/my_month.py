@@ -7,9 +7,10 @@ giao dịch có thể do người khác ghi). Đọc bằng RLS của người h
 
 from datetime import date, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from barista.api import Ctx, Input, Invalid, add_months, day_start, field, today, ui
-from barista.modules.crm import m
+from barista.modules.crm import APPT_SOURCE, m
 
 ROWS = (("contacted", "Khách đã liên hệ"), ("touches", "Lượt chăm sóc"), ("talked", "Lượt nói chuyện được / gặp"),
         ("new_leads", "Lead mới nhận"), ("appts_made", "Lịch hẹn đã đặt"), ("appts_done", "Hẹn đã gặp"),
@@ -25,8 +26,11 @@ SELECT (SELECT count(DISTINCT lead_id) FROM act) AS contacted,
        (SELECT count(*) FROM act WHERE outcome = 'connected' OR kind IN ('meet', 'visit')) AS talked,
        (SELECT count(*) FROM ev WHERE kind = 'assigned' AND data ->> 'to' = core.me()::text) AS new_leads,
        (SELECT count(*) FROM crm.appointments ap WHERE ap.created_by = core.me() AND ap.created_at >= %(lo)s AND ap.created_at < %(hi)s) AS appts_made,
+       -- hẹn đã gặp: trạng thái + giờ hẹn ở LỊCH CHUNG (ADR 0270) — ``held`` = hẹn có giờ trong kỳ mà lịch đã xong, ``in_range`` = mọi hẹn có giờ trong kỳ
+       -- (hẹn ghi "đã gặp" trước giờ ⇒ lịch nhả, kết quả CRM vẫn tính); khách không tới không tính
        (SELECT count(*) FROM crm.appointments ap JOIN crm.leads l ON l.id = ap.lead_id
-        WHERE ap.status = 'done' AND ap.closed_at >= %(lo)s AND ap.closed_at < %(hi)s AND (l.owner_id = core.me() OR ap.created_by = core.me())) AS appts_done,
+        WHERE ((ap.id = ANY(%(held)s) AND ap.outcome <> 'missed') OR (ap.id = ANY(%(in_range)s) AND ap.outcome = 'done'))
+          AND (l.owner_id = core.me() OR ap.created_by = core.me())) AS appts_done,
        (SELECT count(*) FROM ev WHERE kind = 'stage' AND to_stage = 'prospect' AND by_user = core.me()) AS to_prospect,
        (SELECT count(*) FROM ev WHERE kind = 'stage' AND to_stage = 'deal' AND (owner_id = core.me() OR by_user = core.me())) AS to_deal,
        (SELECT count(*) FROM ev WHERE kind = 'stage' AND to_stage = 'lost' AND by_user = core.me()) AS to_lost
@@ -76,7 +80,9 @@ async def my_month(ctx: Ctx, inp: MonthIn) -> dict[str, Any]:
         hi, same_hi = day_start(nxt), day_start(first)
 
     async def figures(lo: datetime, up: datetime) -> dict[str, int]:
-        row = await ctx.one(FIGURES, {"lo": lo, "hi": up})
+        times = (await ctx.call_system("schedule.times_of", source=APPT_SOURCE, since=lo, until=up, include_cancelled=True))["times"]
+        inside = {UUID(ref): t for ref, t in times.items() if lo <= t["starts_at"] < up}
+        row = await ctx.one(FIGURES, {"lo": lo, "hi": up, "in_range": list(inside), "held": [k for k, t in inside.items() if t["status"] == "done"]})
         return {k: int((row or {}).get(k) or 0) for k, _ in ROWS}
 
     cur, same = await figures(day_start(first), hi), await figures(day_start(prev), same_hi)

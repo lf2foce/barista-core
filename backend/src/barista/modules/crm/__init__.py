@@ -142,7 +142,9 @@ OUTCOMES = {"": "—", "connected": "Nói chuyện được", "no_answer": "Khô
 # Lịch hẹn: thẻ khách, thẻ buổi sáng và lịch cùng dùng
 APPT_KIND = {"meet": "Hẹn gặp", "visit": "Tham quan", "call": "Hẹn gọi"}
 APPT_STATUS = {"scheduled": "Sắp tới", "done": "Đã xong", "cancelled": "Đã huỷ", "missed": "Khách không tới"}
-# Lịch hẹn trên LỊCH CHUNG (0158): giờ + người ở schedule.events (nguồn crm.appointment), phần nghiệp vụ (loại, kết quả, lead, địa điểm, ghi chú) ở đây
+# Lịch hẹn trên LỊCH CHUNG (0158; ADR 0270 mục D): giờ + người + TRẠNG THÁI (đã đặt / đã xong / đã huỷ) ở schedule.events (nguồn crm.appointment) — MỘT
+# nguồn; ở đây chỉ phần riêng của CRM: lead, loại, địa điểm, ghi chú, KẾT QUẢ gặp (``outcome``: '' / 'done' / 'missed'). Trạng thái hiện cho người = hàm
+# ``appointment_status`` từ lịch + kết quả; không có bản chép nào để lệch (đánh dấu xong / huỷ ngay trên lịch ⇒ CRM thấy ngay).
 APPT_SOURCE = "crm.appointment"
 APPT_CAL_KIND = {"meet": ("customer_meeting", "Hẹn khách"), "visit": ("site_visit", "Tham quan"), "call": ("callback", "Hẹn gọi")}
 APPT_MINUTES = {"meet": 60, "visit": 90, "call": 15}   # độ dài mặc định khi người đặt không nêu
@@ -171,6 +173,25 @@ async def appointment_times(ctx: Ctx, ids: list[Any], *, since: datetime | None 
         return {}
     got = await ctx.call_system("schedule.times_of", source=APPT_SOURCE, refs=[str(i) for i in ids], since=since, until=until, include_cancelled=cancelled)
     return got["times"]
+
+
+def appointment_status(outcome: str, t: dict[str, Any] | None) -> str:
+    """Trạng thái một hẹn (khoá của ``APPT_STATUS``): kết quả CRM đã ghi thắng (đã gặp / khách không tới); chưa ghi ⇒ theo lịch chung — đã đặt ⇒ sắp tới,
+    đã xong ⇒ đã xong (chưa ghi kết quả), đã huỷ / không còn lịch ⇒ đã huỷ. ``t`` = dòng của ``appointment_times(…, cancelled=True)``."""
+    if outcome:
+        return outcome
+    if t is None or t["status"] == "cancelled":
+        return "cancelled"
+    return "scheduled" if t["status"] == "booked" else "done"
+
+
+async def upcoming_appointments(ctx: Ctx, lead_ids: list[Any]) -> list[dict[str, Any]]:
+    """Hẹn SẮP TỚI (lịch còn "đã đặt") của các lead — hẹn đọc bằng RLS của người làm, trạng thái + giờ từ lịch chung. Trả dòng hẹn kèm ``starts_at`` / ``ends_at``."""
+    if not lead_ids:
+        return []
+    appts = await ctx.all("SELECT id, lead_id, kind FROM crm.appointments WHERE lead_id = ANY(%s) AND outcome = ''", (list(lead_ids),))
+    times = await appointment_times(ctx, [a["id"] for a in appts])
+    return [{**a, "starts_at": t["starts_at"], "ends_at": t["ends_at"]} for a in appts if (t := times.get(str(a["id"]))) and t["status"] == "booked"]
 
 
 async def _stage_event(ctx: Ctx, lead_id: Any, kind: str, frm: str | None = None, to: str | None = None, reason: str = "",
@@ -216,11 +237,9 @@ async def _set_owner(ctx: Ctx, lead_id: Any, owner: UUID | None, *, team: UUID |
         await ctx.exec("UPDATE crm.customers SET team_id = %s WHERE id = %s AND owner_id IS NULL", (team, cid))
     was = prev["owner_id"]
     if owner != was:   # lịch hẹn đi theo khách (0158): hẹn sắp tới chuyển sang lịch của người phụ trách mới, giữ nguyên giờ
-        appts = await ctx.all("SELECT id, lead_id, kind FROM crm.appointments WHERE lead_id = %s AND status = 'scheduled'", (lead_id,))
-        times = await appointment_times(ctx, [a["id"] for a in appts], since=datetime.now(UTC) - timedelta(days=1))
-        for a in appts:
-            if (t := times.get(str(a["id"]))) and t["status"] == "booked":
-                await book_appointment(ctx, a, t["starts_at"], t["ends_at"])
+        for a in await upcoming_appointments(ctx, [lead_id]):
+            if a["ends_at"] > datetime.now(UTC) - timedelta(days=1):
+                await book_appointment(ctx, a, a["starts_at"], a["ends_at"])
     await _stage_event(ctx, lead_id, "assigned", reason=reason,
                        data={"from": str(was) if was else None, "to": str(owner) if owner else None, **(data or {})})
     await ctx.track(LEAD, lead_id, "owner", was, owner)
