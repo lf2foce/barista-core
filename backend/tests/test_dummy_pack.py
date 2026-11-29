@@ -88,7 +88,9 @@ def test_a_one_file_pack_shows_up_everywhere_without_touching_hub_files(demo_pac
     assert by["role"] == ["demo_clerk"] and by["team"] == ["TH"] and by["flow"] == ["thu"]
     assert {"demo_clerk|demo", "demo_clerk|kb.common", "admin|demo"} <= set(by["grant"])
     keys = [w.key for w in workspaces.workspaces()]
-    assert keys[:3] == ["sales", "demo", "marketing"]                                   # order=15 chen giữa, không sửa workspaces.py
+    # order=15 chen giữa hai phân hệ lõi (10 và 20), không sửa workspaces.py. So thứ tự TƯƠNG ĐỐI: gói ngoài đang cài được quyền đứng trước / chen giữa
+    # (``order`` là của gói) — test lõi không giả định môi trường chỉ có lõi.
+    assert [k for k in keys if k in ("sales", "demo", "marketing")] == ["sales", "demo", "marketing"]
     admin_ws = next(w for w in workspaces.workspaces() if w.key == "admin")
     assert admin_ws.screens[-1].key == "demo_entry"                                     # góp màn vào phân hệ của module khác
     assert workspaces.role_home("demo_clerk") == (("demo",), ("demo_list",))

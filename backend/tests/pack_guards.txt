@@ -15,3 +15,6 @@ tests/test_packs_industry.py
 tests/test_permission_matrix.py
 tests/test_system_calls.py
 tests/test_timezone.py
+# Test đọc SỔ ĐĂNG KÝ đã nạp (không quét mã) mà luật của nó áp cho lệnh của MỌI gói đang cài — liệt kê ở REGISTRY_GUARDS của tests/test_meta.py:
+# lệnh tiền / quyền trợ lý soạn thẻ được phải khai purpose + đảo được / không; nút không ô phải phân loại (ADR 0253).
+tests/test_preview_declarations.py

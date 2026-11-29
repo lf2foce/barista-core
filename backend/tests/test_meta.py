@@ -382,6 +382,11 @@ async def test_foreign_keys_between_company_tables_carry_the_company() -> None:
     assert bad == "", f"khoá ngoại thiếu tenant_id (ADR 0258): {bad}"
 
 
+# Test KHÔNG quét mã nhưng đọc sổ đăng ký đã nạp (lệnh / màn của mọi gói đang cài) và luật của nó phải giữ cả gói ngoài ⇒ cũng chạy lại sau khi cài gói.
+# Thêm ở đây có chủ đích (kèm dòng trong pack_guards.txt); test quét mã thì KHÔNG khai ở đây — phép kiểm dưới tự tìm.
+REGISTRY_GUARDS = {"tests/test_preview_declarations.py"}   # ADR 0253: lệnh tiền / quyền có purpose + khai đảo được; nút không ô đã phân loại
+
+
 def test_pack_guards_list_names_every_source_scanning_test() -> None:
     """0191: test đọc mã qua ``tests/module_src.py`` cũng quét gói ngoài đang cài — phát hành chạy lại đúng các file ghi ở ``tests/pack_guards.txt`` sau
     khi cài gói của bản cài. File test mới dùng ``module_src`` mà quên ghi vào danh sách ⇒ gói ngoài lọt luật đó."""
@@ -390,7 +395,8 @@ def test_pack_guards_list_names_every_source_scanning_test() -> None:
     scanning = {f"tests/{p.relative_to(here).as_posix()}" for p in sorted(here.rglob("test_*.py"))
                 if re.search(r"from tests\.module_src import [^\n]*\b(py_files|sql_files|module_files|module_of|declared)\b", p.read_text())
                 or re.search(r"from tests\.module_src import \(", p.read_text())}
-    assert scanning == listed, scanning ^ listed
+    assert listed >= REGISTRY_GUARDS and not REGISTRY_GUARDS & scanning, REGISTRY_GUARDS - listed
+    assert scanning == listed - REGISTRY_GUARDS, scanning ^ (listed - REGISTRY_GUARDS)
 
 
 # Màn chưa có câu "để làm gì" (cơ chế lõi G1 — ``Screen.about``) của các gói TRONG repo này, đo 24/11/2026. Chỉ được GIẢM: màn mới phải có ``about``; viết

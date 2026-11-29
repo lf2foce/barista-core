@@ -8,7 +8,7 @@ import {
   BookText, Brain, Briefcase, ChartBarBig, Settings, Send, Stethoscope, Paperclip, ToggleRight, SquarePen, Files, Hourglass,
   AppWindow, ArrowRightLeft, ShoppingBag, Zap, Book, CalendarPlus, ShoppingCart, ChartPie, ClipboardCheck, ShieldAlert, Folder, SquareFunction,
   Globe, ListTree, ListOrdered, Star, UserCog, UsersRound, CalendarSearch, IdCard, Phone, PhoneCall, Grid2x2, Table, Tag, Target, Type, Timer,
-  Trophy, Video, FileSearch, Image, Flag, List, Link, PanelLeft, Puzzle, Download,
+  Trophy, Video, FileSearch, Image, Flag, List, Link, PanelLeft, Puzzle, Download, Package, ScanText, Truck, ChartSpline, Network,
   type LucideIcon,
 } from "lucide-react";
 
@@ -44,6 +44,11 @@ const MAP: Record<string, LucideIcon> = {
   "square.grid.3x3": Grid3x3,
   "doc.text": FileText,
   "doc.text.magnifyingglass": FileSearch,   // gói ngoài lõi (thẩm định chứng từ)
+  "doc.text.viewfinder": ScanText,          // gói ngoài lõi (phiếu chụp ảnh, máy đọc)
+  "shippingbox": Package,                   // gói ngoài lõi (bán hàng / giao hàng)
+  "truck.box": Truck,                       // gói ngoài lõi (vận chuyển)
+  "chart.xyaxis.line": ChartSpline,         // gói ngoài lõi (bảng giá / đồ thị)
+  "network": Network,                       // gói ngoài lõi (kết nối kênh bán)
   "doc.text.fill": FileText,
   calendar: CalendarDays,
   "calendar.day.timeline.left": CalendarRange,
