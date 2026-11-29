@@ -23,6 +23,8 @@ from barista.api import (
     Screen,
     SearchIn,
     SearchTerms,
+    SubjectRef,
+    can_run,
     dong,
     field,
     parse_phone,
@@ -45,14 +47,21 @@ Pack(
         ("admin", "parties.contacts", "all", "read write manage"),
         ("director", "parties.contacts", "all", "read"),
         ("office", "parties", "all", "read"),
+        # ADR 0270 mục C: giấy tờ tuỳ thân & địa chỉ — tài nguyên RIÊNG, mặc định chỉ quản trị (số CCCD / hộ chiếu nhạy cảm hơn liên hệ); công ty mở cho vai
+        # khác ở màn "Ai thấy thông tin gì". Người soạn giấy tờ cho hồ sơ của mình không cần quyền này (hợp đồng hẹp identity_facts / note_identity).
+        ("admin", "parties.identity", "all", "read write manage"),
     ),
     # 0239 phần 3 (rà Codex F2 — nhãn nói đúng chỗ áp): liên hệ ở danh mục cá nhân; SĐT trên khách / lead theo nhóm "Khách & lead" của gói Khách hàng
     info_groups=(InfoGroup("contacts", "Liên hệ & sự đồng ý của từng người", "parties.contacts",
-                           "SĐT, email, quan hệ, sự đồng ý ở Cá nhân & tổ chức; SĐT trên màn khách / lead theo quyền Khách & lead"),),
+                           "SĐT, email, quan hệ, sự đồng ý ở Cá nhân & tổ chức; SĐT trên màn khách / lead theo quyền Khách & lead"),
+                 InfoGroup("identity_papers", "Giấy tờ tuỳ thân & địa chỉ của từng người", "parties.identity",
+                           "Số CCCD / hộ chiếu, ngày và nơi cấp, địa chỉ thường trú / liên hệ ở Cá nhân & tổ chức; trên giấy tờ soạn cho một hồ sơ thì người "
+                           "được soạn giấy của hồ sơ đó vẫn thấy để in", scopes=("all",))),
 )
 
 m = Module("parties", "Cá nhân & tổ chức", pack="directory", resources={"parties": "Danh mục cá nhân & tổ chức",
-                                                                       "parties.contacts": "Liên hệ, quan hệ & sự đồng ý của từng người"})
+                                                                       "parties.contacts": "Liên hệ, quan hệ & sự đồng ý của từng người",
+                                                                       "parties.identity": "Giấy tờ tuỳ thân & địa chỉ của từng người"})
 
 
 PARTY_KIND = {"person": "Cá nhân", "organization": "Tổ chức"}
@@ -68,7 +77,7 @@ class CreateParty(Input):
     kind: Literal["person", "organization"] = field("Loại", "person", options=PARTY_KIND)
 
 
-@m.command("create", resource="parties", action="manage", title="Thêm cá nhân / tổ chức", agent="propose")
+@m.command("create", resource="parties", action="manage", title="Thêm cá nhân / tổ chức", agent="propose", subject=("parties.party", "party_id"))
 async def create(ctx: Ctx, inp: CreateParty) -> dict[str, Any]:
     if not ctx.p.has_scope("parties", "all"):
         raise Denied("Cần phạm vi cả công ty")
@@ -88,7 +97,7 @@ class UpdateParty(Input):
     listed: bool = field("Hiện trong danh mục chọn", True, help="Bỏ chọn: không hiện ở ô chọn bên nhận tiền; tìm theo tên vẫn thấy")
 
 
-@m.command("update", resource="parties", action="manage", title="Sửa cá nhân / tổ chức", agent="propose")
+@m.command("update", resource="parties", action="manage", title="Sửa cá nhân / tổ chức", agent="propose", subject=("parties.party", "party_id"))
 async def update(ctx: Ctx, inp: UpdateParty) -> dict[str, Any]:
     """Sửa tên không đổi chứng từ đã ghi (lệnh chi, khoản hưởng giữ tên lúc lập). Người đang là thành viên công ty thì ngừng từ Quản trị
     (khoá thành viên), không ngừng riêng ở đây để hai nơi không lệch."""
@@ -488,6 +497,15 @@ async def _note_candidate(ctx: Ctx, a: UUID, b: UUID, reason: str) -> None:
                       ON CONFLICT (tenant_id, party_id, other_party_id) DO NOTHING""", (min(a, b), max(a, b), reason))
 
 
+def _contacts_changed(ctx: Ctx, party_id: UUID, kinds: set[str] | list[str]) -> None:
+    """MỘT chỗ báo "liên hệ của người này vừa đổi" (ADR 0270 mục C): mọi đường GHI ``parties.identifiers`` (thêm / bỏ liên hệ ở danh mục, thêm cho khách,
+    tìm-hoặc-tạo gắn thêm liên hệ cho người đã có, gộp / tách định danh) gọi qua đây. Module giữ KHOÁ TRA CỨU theo liên hệ (crm: SĐT chính của khách) nghe
+    sự kiện rồi đọc lại liên hệ HIỆN HÀNH qua ``parties.match_contacts``. Payload chỉ mang mã người + LOẠI liên hệ — không giá trị (sổ sự kiện không phải nơi
+    giữ SĐT / email)."""
+    if kinds:
+        ctx.emit("parties.contact_changed", party_id=party_id, kinds=sorted(kinds))
+
+
 class IdentifierIn(Input):
     kind: str
     value: str
@@ -518,7 +536,7 @@ async def ensure_person(ctx: Ctx, inp: EnsurePerson) -> dict[str, Any]:
         for kind, value in wanted:
             await ctx.exec("""INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, %s, %s, %s)
                               ON CONFLICT (tenant_id, kind, value) DO NOTHING""", (pid, kind, value, inp.source))
-        return {"party_id": pid, "created": True}
+        return {"party_id": pid, "created": True}   # người MỚI: chưa module nào giữ khoá tra cứu theo họ ⇒ không cần báo đổi liên hệ
     matchable = [(k, v) for k, v in wanted if k != "other"]   # "khác" là chữ tự do: giữ để liên hệ, không dùng để nhận ra người
     hits = await ctx.all("""SELECT i.kind, i.party_id, p.created_at FROM parties.identifiers i JOIN parties.parties p ON p.id = i.party_id
                             WHERE (i.kind, i.value) IN (SELECT * FROM unnest(%s::text[], %s::text[])) ORDER BY p.created_at, i.party_id""",
@@ -544,9 +562,13 @@ async def ensure_person(ctx: Ctx, inp: EnsurePerson) -> dict[str, Any]:
         pid = await ctx.val("INSERT INTO parties.parties (kind, display_name, listed) VALUES ('person', %s, false) RETURNING id", (inp.name,))
     for other in suspects:
         await _note_candidate(ctx, pid, other, "Một lần nhập có liên hệ trùng với người khác")
+    added: set[str] = set()
     for kind, value in wanted:   # liên hệ đã thuộc người khác thì giữ nguyên chỗ cũ
-        await ctx.exec("""INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, %s, %s, %s)
-                          ON CONFLICT (tenant_id, kind, value) DO NOTHING""", (pid, kind, value, inp.source))
+        if await ctx.exec("""INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, %s, %s, %s)
+                             ON CONFLICT (tenant_id, kind, value) DO NOTHING""", (pid, kind, value, inp.source)):
+            added.add(kind)
+    if not created:   # người ĐÃ CÓ nhận thêm liên hệ (vd khớp theo email, lần này có thêm số) ⇒ module giữ khoá tra cứu theo liên hệ khớp theo
+        _contacts_changed(ctx, pid, added)
     return {"party_id": pid, "created": created}
 
 
@@ -790,7 +812,7 @@ class SetBirthDate(Input):
     source: str = field("Căn cứ", "", max_length=120, example="Giấy khai sinh")
 
 
-@m.command("set_birth_date", resource="parties.contacts", action="manage", title="Ghi ngày sinh", agent="propose")
+@m.command("set_birth_date", resource="parties.contacts", action="manage", title="Ghi ngày sinh", agent="propose", subject=("parties.party", "party_id"))
 async def set_birth_date(ctx: Ctx, inp: SetBirthDate) -> dict[str, Any]:
     """Ngày sinh thuộc liên hệ & đồng ý, không thuộc danh mục: kế toán chọn bên nhận tiền không đọc được. Nhật ký thao tác không chép giá trị."""
     if not ctx.p.has_scope("parties.contacts", "all"):
@@ -832,10 +854,11 @@ async def _attach(ctx: Ctx, inp: AddIdentifier) -> dict[str, Any]:
         return {"party_id": inp.party_id, "kind": inp.kind, "value": value, "conflict": True}   # trả về, không báo lỗi: lỗi sẽ huỷ cả dòng nghi trùng vừa ghi
     if owner is None:
         await ctx.exec("INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, %s, %s, %s)", (inp.party_id, inp.kind, value, inp.source))
+        _contacts_changed(ctx, inp.party_id, {inp.kind})
     return {"party_id": inp.party_id, "kind": inp.kind, "value": value}
 
 
-@m.command("add_identifier", resource="parties.contacts", action="manage", title="Thêm liên hệ", agent="propose")
+@m.command("add_identifier", resource="parties.contacts", action="manage", title="Thêm liên hệ", agent="propose", subject=("parties.party", "party_id"))
 async def add_identifier(ctx: Ctx, inp: AddIdentifier) -> dict[str, Any]:
     return await _attach(ctx, inp)
 
@@ -856,11 +879,12 @@ class RemoveIdentifier(Input):
 
 @m.command("remove_identifier",
            purpose="Bỏ một cách liên hệ đã sai hoặc không còn dùng khỏi hồ sơ người đó.", reversible="Thêm lại liên hệ bằng “Thêm liên hệ”",
-           resource="parties.contacts", action="manage", title="Bỏ liên hệ", agent="propose")
+           resource="parties.contacts", action="manage", title="Bỏ liên hệ", agent="propose", subject=("parties.party", "party_id"))
 async def remove_identifier(ctx: Ctx, inp: RemoveIdentifier) -> dict[str, Any]:
     n = await ctx.exec("DELETE FROM parties.identifiers WHERE party_id = %s AND kind = %s AND value = %s", (inp.party_id, inp.kind, inp.value))
     if not n:
         raise NotFound("Không thấy liên hệ này")
+    _contacts_changed(ctx, inp.party_id, {inp.kind})
     return {"party_id": inp.party_id}
 
 
@@ -887,7 +911,7 @@ async def _relate(ctx: Ctx, inp: Relate) -> dict[str, Any]:
     return {"relation_id": rid}
 
 
-@m.command("relate", resource="parties.contacts", action="manage", title="Thêm quan hệ", agent="propose")
+@m.command("relate", resource="parties.contacts", action="manage", title="Thêm quan hệ", agent="propose", subject=("parties.party", "party_id"))
 async def relate(ctx: Ctx, inp: Relate) -> dict[str, Any]:
     return await _relate(ctx, inp)
 
@@ -993,7 +1017,7 @@ async def _record_consent(ctx: Ctx, inp: RecordConsent) -> dict[str, Any]:
     return {"consent_id": cid, "party_id": inp.party_id, "granted": inp.granted}
 
 
-@m.command("record_consent", resource="parties.contacts", title="Ghi sự đồng ý", agent="propose")
+@m.command("record_consent", resource="parties.contacts", title="Ghi sự đồng ý", agent="propose", subject=("parties.party", "party_id"))
 async def record_consent(ctx: Ctx, inp: RecordConsent) -> dict[str, Any]:
     return await _record_consent(ctx, inp)
 
@@ -1014,7 +1038,7 @@ class Merge(Input):
     into_party_id: UUID = field("Gộp vào", options_query="parties.options")
 
 
-@m.command("merge", resource="parties.contacts", action="manage", title="Gộp hai định danh là một người", agent="propose")
+@m.command("merge", resource="parties.contacts", action="manage", title="Gộp hai định danh là một người", agent="propose", subject=("parties.party", "party_id"))
 async def merge(ctx: Ctx, inp: Merge) -> dict[str, Any]:
     """Gộp bằng con trỏ (0111): không chuyển dòng nào ở module khác, tách lại được. Người có đăng nhập luôn là bên giữ lại."""
     if not ctx.p.has_scope("parties.contacts", "all"):
@@ -1033,6 +1057,7 @@ async def merge(ctx: Ctx, inp: Merge) -> dict[str, Any]:
     await ctx.exec("UPDATE parties.parties SET merged_into = %s WHERE id = %s", (keeper, loser))
     await ctx.exec("""UPDATE parties.merge_candidates SET status = 'merged', decided_by = %s, decided_at = now()
                       WHERE status = 'open' AND party_id = %s AND other_party_id = %s""", (ctx.p.user_id, min(a, b), max(a, b)))
+    _contacts_changed(ctx, keeper, {"phone", "email"})   # người giữ lại nay mang cả liên hệ của định danh bị gộp
     out: dict[str, Any] = {"party_id": keeper, "merged": loser, "summary": f"Đã gộp {rows[loser]['display_name']} vào {rows[keeper]['display_name']}"}
     left = await ctx.call_system_optional("acct.party_open_vnd", party_id=loser)
     if left and any(left.values()):
@@ -1051,13 +1076,15 @@ class Unmerge(Input):
 
 @m.command("unmerge",
            purpose="Tách hai định danh đã gộp nhầm để tiền và lịch sử trở về đúng từng người.", reversible="Gộp lại bằng “Gộp hai định danh là một người”",
-           resource="parties.contacts", action="manage", title="Tách định danh đã gộp", agent="propose")
+           resource="parties.contacts", action="manage", title="Tách định danh đã gộp", agent="propose", subject=("parties.party", "party_id"))
 async def unmerge(ctx: Ctx, inp: Unmerge) -> dict[str, Any]:
     if not ctx.p.has_scope("parties.contacts", "all"):
         raise Denied("Cần phạm vi cả công ty")
-    n = await ctx.exec("UPDATE parties.parties SET merged_into = NULL WHERE id = %s AND merged_into IS NOT NULL", (inp.party_id,))
-    if not n:
+    kept = await ctx.val("UPDATE parties.parties SET merged_into = NULL WHERE id = %s AND merged_into IS NOT NULL RETURNING old.merged_into", (inp.party_id,))
+    if kept is None:
         raise NotFound("Định danh này không ở trạng thái đã gộp")
+    for pid in (inp.party_id, kept):   # hai người lại tách liên hệ ⇒ khoá tra cứu ở module khác khớp lại cho từng người
+        _contacts_changed(ctx, pid, {"phone", "email"})
     await ctx.exec("""UPDATE parties.merge_candidates SET status = 'dismissed', decided_by = %s, decided_at = now()
                       WHERE status = 'merged' AND %s IN (party_id, other_party_id)""", (ctx.p.user_id, inp.party_id))
     return {"party_id": inp.party_id}
@@ -1091,6 +1118,265 @@ async def merge_candidates(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         note="Hệ thống không tự gộp. Gộp xong vẫn tách lại được; tiền và lịch sử giữ nguyên ở định danh gốc.")
 
 
+# ── Giấy tờ tuỳ thân & địa chỉ có loại (ADR 0270 mục C): MỘT nguồn cho mọi giấy tờ soạn về người đó ──
+
+ID_DOC_KIND = {"national_id": "CCCD / CMND", "passport": "Hộ chiếu", "other": "Giấy tờ khác"}
+ADDRESS_KIND = {"permanent": "Thường trú", "contact": "Liên hệ", "other": "Khác"}
+
+
+class IdDocumentIn(Input):
+    kind: Literal["national_id", "passport", "other"] = field("Loại giấy tờ", "national_id", options=ID_DOC_KIND)
+    number: str = field("Số", max_length=40, audit=False, example="001088000123")
+    issued_on: Day | None = field("Ngày cấp", None)
+    issued_by: str = field("Nơi cấp", "", max_length=200, example="Cục Cảnh sát QLHC về TTXH")
+    expires_on: Day | None = field("Có giá trị đến", None, help="Để trống nếu giấy không ghi hạn")
+    label: str = field("Tên giấy tờ", "", max_length=80, help="Chỉ cần khi là giấy tờ khác (vd Giấy đăng ký doanh nghiệp)")
+
+
+class SaveIdDocument(IdDocumentIn):
+    party_id: UUID = field("Người", hidden=True)
+    source: str = field("Nguồn", "", hidden=True)
+
+
+def _doc_number(kind: str, number: str) -> str:
+    """Số giấy tờ ghi một dạng: bỏ khoảng trắng, chữ hoa (hộ chiếu “b 1234567” = “B1234567”) — để hai lần nhập cùng một giấy là MỘT dòng."""
+    out = "".join(number.split()).upper()
+    if not out:
+        raise Invalid("Cần số giấy tờ")
+    if kind == "national_id" and not (out.isdigit() and len(out) in (9, 12)):
+        raise Invalid("Số CCCD gồm 12 chữ số (CMND cũ 9 chữ số)")
+    return out
+
+
+async def _save_id_document(ctx: Ctx, party_id: UUID, doc: IdDocumentIn, source: str) -> dict[str, Any]:
+    kind = await ctx.val("SELECT kind FROM parties.parties WHERE id = %s", (party_id,))
+    if kind is None:
+        raise NotFound("Không thấy cá nhân / tổ chức")
+    if kind != "person" and doc.kind != "other":
+        raise Invalid("Tổ chức không có CCCD / hộ chiếu — ghi là giấy tờ khác (mã số thuế ở mục riêng)")
+    if doc.issued_on and doc.issued_on > today():
+        raise Invalid("Ngày cấp ở tương lai")
+    if doc.issued_on and doc.expires_on and doc.expires_on < doc.issued_on:
+        raise Invalid("Hạn của giấy tờ trước ngày cấp")
+    number = _doc_number(doc.kind, doc.number)
+    # cùng người + loại + số ⇒ cập nhật dòng đó (bổ sung ngày / nơi cấp); số khác ⇒ giấy mới, giấy ghi SAU CÙNG của mỗi loại là giấy hiện hành
+    did = await ctx.val(
+        """INSERT INTO parties.id_documents (party_id, kind, number, label, issued_on, issued_by, expires_on, source, recorded_by)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (tenant_id, party_id, kind, number) DO UPDATE SET label = EXCLUDED.label, issued_on = coalesce(EXCLUDED.issued_on, id_documents.issued_on),
+               issued_by = coalesce(nullif(EXCLUDED.issued_by, ''), id_documents.issued_by), expires_on = coalesce(EXCLUDED.expires_on, id_documents.expires_on),
+               source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now() RETURNING id""",
+        (party_id, doc.kind, number, doc.label.strip(), doc.issued_on, doc.issued_by.strip(), doc.expires_on, source, ctx.p.user_id))
+    return {"party_id": party_id, "document_id": did}
+
+
+@m.command("save_id_document", resource="parties.identity", action="manage", title="Ghi giấy tờ tuỳ thân", agent="propose", subject=("parties.party", "party_id"))
+async def save_id_document(ctx: Ctx, inp: SaveIdDocument) -> dict[str, Any]:
+    """CCCD / hộ chiếu / giấy tờ khác của một người — nhập MỘT lần ở đây, mọi giấy tờ soạn về người đó đọc lại. Nhật ký thao tác không chép số."""
+    if not ctx.p.has_scope("parties.identity", "all"):
+        raise Denied("Cần phạm vi cả công ty")
+    return await _save_id_document(ctx, inp.party_id, inp, inp.source or "danh mục")
+
+
+class IdDocumentRef(Input):
+    document_id: UUID = field("Giấy tờ", hidden=True)
+
+
+@m.command("remove_id_document",
+           purpose="Bỏ một giấy tờ tuỳ thân ghi sai hoặc không còn dùng khỏi hồ sơ người đó.", reversible="Ghi lại bằng “Ghi giấy tờ tuỳ thân”",
+           resource="parties.identity", action="manage", title="Bỏ giấy tờ tuỳ thân", agent="propose", subject=("parties.party", "party_id"))
+async def remove_id_document(ctx: Ctx, inp: IdDocumentRef) -> dict[str, Any]:
+    pid = await ctx.val("DELETE FROM parties.id_documents WHERE id = %s RETURNING party_id", (inp.document_id,))
+    if pid is None:
+        raise NotFound("Không thấy giấy tờ này")
+    return {"party_id": pid}
+
+
+class SaveAddress(Input):
+    party_id: UUID = field("Người", hidden=True)
+    kind: Literal["permanent", "contact", "other"] = field("Loại địa chỉ", "permanent", options=ADDRESS_KIND)
+    address: str = field("Địa chỉ", max_length=400, audit=False, example="Số 1 phố Mẫu, phường Mẫu, Hà Nội")
+    source: str = field("Nguồn", "", hidden=True)
+
+
+async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, source: str) -> dict[str, Any]:
+    if not address.strip():
+        raise Invalid("Cần địa chỉ")
+    if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (party_id,)) is None:
+        raise NotFound("Không thấy cá nhân / tổ chức")
+    await ctx.exec("""INSERT INTO parties.addresses (party_id, kind, address, source, recorded_by) VALUES (%s, %s, %s, %s, %s)
+                      ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET address = EXCLUDED.address, source = EXCLUDED.source,
+                          recorded_by = EXCLUDED.recorded_by, at = now()""", (party_id, kind, " ".join(address.split()), source, ctx.p.user_id))
+    return {"party_id": party_id, "kind": kind}
+
+
+@m.command("save_address", resource="parties.identity", action="manage", title="Ghi địa chỉ", agent="propose", subject=("parties.party", "party_id"))
+async def save_address(ctx: Ctx, inp: SaveAddress) -> dict[str, Any]:
+    """Địa chỉ có loại (thường trú / liên hệ / khác) — mỗi loại một địa chỉ hiện hành cho một người; ghi lại là thay."""
+    if not ctx.p.has_scope("parties.identity", "all"):
+        raise Denied("Cần phạm vi cả công ty")
+    return await _save_address(ctx, inp.party_id, inp.kind, inp.address, inp.source or "danh mục")
+
+
+class AddressRef(Input):
+    party_id: UUID = field("Người", hidden=True)
+    kind: Literal["permanent", "contact", "other"] = field("Loại địa chỉ", hidden=True)
+
+
+@m.command("remove_address",
+           purpose="Bỏ một địa chỉ ghi sai hoặc không còn dùng khỏi hồ sơ người đó.", reversible="Ghi lại bằng “Ghi địa chỉ”",
+           resource="parties.identity", action="manage", title="Bỏ địa chỉ", agent="propose", subject=("parties.party", "party_id"))
+async def remove_address(ctx: Ctx, inp: AddressRef) -> dict[str, Any]:
+    if not await ctx.exec("DELETE FROM parties.addresses WHERE party_id = %s AND kind = %s", (inp.party_id, inp.kind)):
+        raise NotFound("Không thấy địa chỉ này")
+    return {"party_id": inp.party_id}
+
+
+class TaxCodeIn(Input):
+    party_id: UUID = field("Người", hidden=True)
+    tax_code: str = field("Mã số thuế", max_length=20, example="0100000091")
+
+
+async def _save_tax_code(ctx: Ctx, party_id: UUID, tax_code: str, source: str) -> dict[str, Any]:
+    """Mã số thuế có MỘT chỗ: ``parties.identifiers`` loại ``tax_code`` (khoá khớp tổ chức của ``_ensure_org``, duy nhất theo công ty). Mã đang thuộc người
+    khác ⇒ không chuyển, ghi nghi trùng."""
+    tax = "".join(tax_code.split())
+    if not tax or not all(c.isdigit() or c == "-" for c in tax):
+        raise Invalid(f"Mã số thuế “{tax_code}” chỉ gồm chữ số (và gạch nối chi nhánh)")
+    root = await _root(ctx, party_id)
+    owner = await ctx.val("SELECT party_id FROM parties.identifiers WHERE kind = 'tax_code' AND value = %s", (tax,))
+    if owner is not None and await _root(ctx, owner) != root:
+        await _note_candidate(ctx, root, await _root(ctx, owner), "Cùng mã số thuế")
+        return {"party_id": party_id, "conflict": True}
+    if owner is None:
+        await ctx.exec("DELETE FROM parties.identifiers WHERE party_id = %s AND kind = 'tax_code'", (party_id,))   # một người một mã số thuế hiện hành
+        await ctx.exec("INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, 'tax_code', %s, %s)", (party_id, tax, source))
+    return {"party_id": party_id}
+
+
+@m.command("set_tax_code", resource="parties.identity", action="manage", title="Ghi mã số thuế", agent="propose", subject=("parties.party", "party_id"))
+async def set_tax_code(ctx: Ctx, inp: TaxCodeIn) -> dict[str, Any]:
+    if not ctx.p.has_scope("parties.identity", "all"):
+        raise Denied("Cần phạm vi cả công ty")
+    out = await _save_tax_code(ctx, inp.party_id, inp.tax_code, "danh mục")
+    if out.get("conflict"):
+        out["warning"] = "Mã số thuế này đang thuộc một người / tổ chức khác: chưa ghi, đã đưa vào danh sách nghi trùng."
+    return out
+
+
+async def _identity(ctx: Ctx, ids: list[UUID]) -> dict[str, Any]:
+    """Giấy tờ HIỆN HÀNH (ghi sau cùng của mỗi loại), mã số thuế và địa chỉ theo loại của một người (mọi định danh đã gộp)."""
+    docs = await ctx.all("""SELECT DISTINCT ON (kind) id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents
+                            WHERE party_id = ANY(%s) ORDER BY kind, at DESC, id""", (ids,))
+    addrs = await ctx.all("SELECT DISTINCT ON (kind) kind, address FROM parties.addresses WHERE party_id = ANY(%s) ORDER BY kind, at DESC", (ids,))
+    tax = await ctx.val("SELECT value FROM parties.identifiers WHERE party_id = ANY(%s) AND kind = 'tax_code' ORDER BY created_at DESC LIMIT 1", (ids,))
+    return {"documents": {d["kind"]: {k: d[k] for k in ("number", "label", "issued_on", "issued_by", "expires_on")} for d in docs},
+            "addresses": {a["kind"]: a["address"] for a in addrs}, "tax_code": tax or ""}
+
+
+@m.query("identity_facts", resource="parties", title="Giấy tờ tuỳ thân và địa chỉ của một người (gói khác gọi)", internal=True, agent="deny",
+         callers=("papers",), family="identity",
+         why="papers và gói khai consumes(\"identity\") soạn GIẤY TỜ cho một hồ sơ (giao dịch, khoản hưởng…): người soạn đã đọc hồ sơ đó bằng quyền của "
+             "họ và giấy phải in tên + giấy tờ tuỳ thân + địa chỉ của người trên hồ sơ. Trước ADR 0270 người soạn gõ lại các dữ kiện này trên TỪNG tờ; nay đọc "
+             "một nguồn. Trả giấy tờ hiện hành theo loại {number, label, issued_on, issued_by, expires_on}, mã số thuế, địa chỉ theo loại — không liên hệ, "
+             "không ngày sinh, không quan hệ, không người khác."
+             " [id: người gọi thấy — party_id của người trên hồ sơ mà module gọi đã đọc bằng RLS của người soạn (khách của giao dịch, người hưởng của khoản)]")
+async def identity_facts(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
+    return await _identity(ctx, await _cluster(ctx, inp.party_id))
+
+
+class NoteIdentity(Input):
+    party_id: UUID
+    document: IdDocumentIn | None = None
+    address_kind: Literal["", "permanent", "contact", "other"] = ""
+    address: str = field("Địa chỉ", "", audit=False)
+    tax_code: str = ""
+    source: str = ""
+
+
+@m.command("note_identity", resource="parties", title="Ghi giấy tờ tuỳ thân / địa chỉ của người trên hồ sơ (gói khác gọi)", internal=True, agent="deny",
+           callers=("papers",), family="identity",
+           why="papers và gói khai consumes(\"identity\"): người soạn giấy cho một hồ sơ họ thấy điền dữ kiện THUỘC NGƯỜI (CCCD, địa chỉ thường trú, mã số "
+               "thuế) ⇒ ghi về người đó để tờ sau không hỏi lại (ADR 0270 mục E) — người soạn thường không có quyền danh mục. Ghi đúng một giấy tờ / một địa chỉ "
+               "/ một mã số thuế cho party đó, kèm ai ghi và nguồn; mã số thuế đang thuộc người khác ⇒ không chuyển, ghi nghi trùng. Trả {party_id, conflict}."
+               " [id: người gọi thấy — party_id của người trên hồ sơ mà module gọi đã đọc bằng RLS của người soạn]")
+async def note_identity(ctx: Ctx, inp: NoteIdentity) -> dict[str, Any]:
+    out: dict[str, Any] = {"party_id": inp.party_id}
+    if inp.document is not None:
+        await _save_id_document(ctx, inp.party_id, inp.document, inp.source)
+    if inp.address_kind and inp.address.strip():
+        await _save_address(ctx, inp.party_id, inp.address_kind, inp.address, inp.source)
+    if inp.tax_code.strip():
+        out["conflict"] = bool((await _save_tax_code(ctx, inp.party_id, inp.tax_code, inp.source)).get("conflict"))
+    return out
+
+
+class NoteBirthDate(Input):
+    party_id: UUID
+    born_on: Day = field("Ngày sinh", audit=False)
+    source: str = ""
+
+
+@m.command("note_birth_date", resource="parties", title="Ghi ngày sinh của khách khi chưa có", internal=True, agent="deny", callers=("crm",), family="identity",
+           why="crm.create_lead (và gói khai consumes(\"identity\") có ô ngày sinh trên đối tượng của nó): ngày sinh có MỘT nguồn là parties.birth_dates (ADR "
+               "0270 — crm không còn cột chép). Người nhập khách thường không có quyền Liên hệ ⇒ CHỈ ĐIỀN KHI CHƯA CÓ: ngày sinh đã ghi KHÔNG bị đè (tuổi quyết "
+               "định ai phải đồng ý thay trẻ em — ADR 0112; sửa là việc của người có quyền Liên hệ ở danh mục). Trả {recorded, differs} — không trả ngày đã ghi."
+               " [id: người gọi thấy — party_id của khách mà crm vừa tạo / đọc bằng RLS của người nhập]")
+async def note_birth_date(ctx: Ctx, inp: NoteBirthDate) -> dict[str, Any]:
+    if inp.born_on > today() or inp.born_on.year < 1900:
+        raise Invalid("Ngày sinh không hợp lệ")
+    if await ctx.val("SELECT kind FROM parties.parties WHERE id = %s", (inp.party_id,)) != "person":
+        return {"recorded": False, "differs": False}
+    born, _ = await _birth(ctx, await _cluster(ctx, inp.party_id))
+    if born is not None:
+        return {"recorded": False, "differs": born != inp.born_on}
+    await ctx.exec("""INSERT INTO parties.birth_dates (party_id, born_on, source, recorded_by) VALUES (%s, %s, %s, %s)
+                      ON CONFLICT (tenant_id, party_id) DO NOTHING""", (inp.party_id, inp.born_on, inp.source, ctx.p.user_id))
+    return {"recorded": True, "differs": False}
+
+
+class BirthdaysIn(Input):
+    days: int = field("Số ngày tới", 7, ge=0, le=60)
+
+
+@m.query("birthdays_soon", resource="parties", title="Người có sinh nhật trong những ngày tới", internal=True, agent="deny", callers=("crm",),
+         why="crm.reminders (nhắc sinh nhật khách): ngày sinh chỉ ở parties.birth_dates (ADR 0270). Trả CHỈ mã định danh (mọi mã của cùng một người đã gộp) + "
+             "NGÀY SINH NHẬT SẮP TỚI (ngày / tháng của năm nay hoặc năm sau) — không năm sinh, không tuổi, không tên, không liên hệ; bên gọi tự lọc lại bằng RLS "
+             "của người xem (chỉ khách họ thấy mới thành dòng nhắc). [id: không nhận mã người — đầu vào chỉ là số ngày]")
+async def birthdays_soon(ctx: Ctx, inp: BirthdaysIn) -> list[dict[str, Any]]:
+    rows = await ctx.all(
+        """SELECT party_id, next_on FROM (
+               SELECT b.party_id, CASE WHEN x.this_year < core.today() THEN (x.this_year + interval '1 year')::date ELSE x.this_year END AS next_on
+               FROM parties.birth_dates b CROSS JOIN LATERAL (
+                   SELECT (b.born_on + make_interval(years => (extract(year FROM core.today()) - extract(year FROM b.born_on))::int))::date AS this_year) x) y
+           WHERE next_on - core.today() <= %s ORDER BY next_on LIMIT 2000""", (inp.days,))
+    return [{"party_ids": await _cluster(ctx, r["party_id"]), "next_on": r["next_on"]} for r in rows]
+
+
+@m.query("match_contacts", resource="parties", title="Liên hệ hiện hành để khớp khoá tra cứu", internal=True, agent="deny", callers=("crm",),
+         why="crm giữ SĐT chính của khách làm KHOÁ TRA CỨU (một SĐT = một khách, tìm theo số) và băm liên hệ gửi chuyển đổi quảng cáo (crm.lead_match_keys): cả "
+             "hai phải theo liên hệ HIỆN HÀNH ở danh mục (ADR 0270 — crm không giữ bản chép email; SĐT chính khớp lại khi nghe parties.contact_changed). Trả CHỈ "
+             "SĐT (E.164) và email của người đó (mọi định danh đã gộp), theo thứ tự ghi — không tên, không kênh khác, không đồng ý."
+             " [id: module gọi tự có — party_id đọc từ sự kiện parties.contact_changed của chính danh mục, hoặc từ khách của lead trong hàng chuyển đổi]")
+async def match_contacts(ctx: Ctx, inp: ClusterIn) -> dict[str, list[str]]:
+    rows = await ctx.all("SELECT kind, value FROM parties.identifiers WHERE party_id = ANY(%s) AND kind IN ('phone', 'email') ORDER BY created_at, value",
+                         (await _cluster(ctx, inp.party_id),))
+    return {"phones": [r["value"] for r in rows if r["kind"] == "phone"], "emails": [r["value"] for r in rows if r["kind"] == "email"]}
+
+
+@m.subject("parties.party", "Cá nhân / tổ chức", view="parties.person")
+async def subject_party(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+    """Người / tổ chức như một HỒ SƠ (ADR 0270 mục C): tệp, trao đổi, dòng thời gian bám vào được. Gọi bằng quyền người hỏi — thấy hồ sơ = đọc được liên hệ cả
+    công ty (hàm ``parties.subject_visible_party`` ở DB cùng luật)."""
+    if not (ctx.p.can("parties.contacts", "read") and ctx.p.has_scope("parties.contacts", "all")):
+        raise NotFound("Không thấy cá nhân / tổ chức")
+    p = await ctx.one("SELECT p.id, p.display_name, p.user_id, " + ACTIVE + " AS usable FROM parties.parties p WHERE p.id = %s", (inp.subject_id,))
+    if p is None:
+        raise NotFound("Không thấy cá nhân / tổ chức")
+    return {"title": p["display_name"], "owner_id": p["user_id"], "team_id": None, "state": "active" if p["usable"] else "done",
+            "open": {"query": "parties.person", "input": {"party_id": str(p["id"])}}}
+
+
 @m.query("person", resource="parties.contacts", min_scope="all", title="Thông tin một người")
 async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     root = await _root(ctx, inp.party_id)
@@ -1111,12 +1397,27 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
            JOIN parties.parties a ON a.id = r.party_id JOIN parties.parties b ON b.id = r.related_party_id
            WHERE r.ended_on IS NOT NULL AND (r.party_id = ANY(%(i)s) OR r.related_party_id = ANY(%(i)s)) ORDER BY r.ended_on DESC LIMIT 20""", {"i": ids})
     s = await consent_states(ctx, root)
+    # giấy tờ tuỳ thân + địa chỉ: RLS theo parties.identity — người không có quyền thì ba danh sách rỗng, khối không hiện (không lộ là có hay không)
+    ident = await _identity(ctx, ids) if ctx.p.can("parties.identity", "read") else {"documents": {}, "addresses": {}, "tax_code": ""}
+    doc_rows = await ctx.all("SELECT id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents WHERE party_id = ANY(%s) ORDER BY kind, at DESC",
+                             (ids,)) if ident["documents"] else []
     blocks: list[dict[str, Any]] = []
     if s["born_on"]:
         blocks.append(ui.b_text(f"**Ngày sinh:** {s['born_on']:%d/%m/%Y} ({s['age']} tuổi)"
                                 + (" · các định danh đã gộp ghi khác nhau, cần sửa" if s["birth_conflict"] else ""), ""))
     blocks.append(ui.b_list([{"title": f"{IDENTIFIER_KIND.get(c['kind'], c['kind'])}: {phone_display(c['value']) if c['kind'] == 'phone' else c['value']}",
                                   "subtitle": c["source"]} for c in contacts], "Liên hệ"))
+    if doc_rows or ident["tax_code"]:
+        papers = [{"title": f"{d['label'] or ID_DOC_KIND[d['kind']]}: {d['number']}",
+                   "subtitle": " · ".join(x for x in (f"cấp {d['issued_on']:%d/%m/%Y}" if d["issued_on"] else "", d["issued_by"],
+                                                      f"hạn {d['expires_on']:%d/%m/%Y}" if d["expires_on"] else "") if x),
+                   "badge": "Hết hạn" if d["expires_on"] and d["expires_on"] < today() else "", "tone": "warn" if d["expires_on"] and d["expires_on"] < today() else "default"}
+                  for d in doc_rows]
+        if ident["tax_code"]:
+            papers.append({"title": f"Mã số thuế: {ident['tax_code']}", "subtitle": ""})
+        blocks.append(ui.b_list(papers, "Định danh"))
+    if ident["addresses"]:
+        blocks.append(ui.b_list([{"title": f"{ADDRESS_KIND[k]}: {v}", "subtitle": ""} for k, v in ident["addresses"].items()], "Địa chỉ"))
     if rels:
         blocks.append(ui.b_list([{"title": f"{r['who']} — {RELATION_KIND[r['kind']].lower()} — {r['whom']}", "subtitle": r["note"]} for r in rels], "Quan hệ"))
     if ended:   # vết: quan hệ kết thúc vẫn đọc được, kể cả khi vòng quét đủ tuổi tự kết thúc
@@ -1132,6 +1433,9 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     actions = [ui.act("parties.add_identifier", "Thêm liên hệ", {"party_id": str(root)}), ui.act("parties.relate", "Thêm quan hệ", {"party_id": str(root)}),
                ui.act("parties.set_birth_date", "Ghi ngày sinh", {"party_id": str(root)}),
                ui.act("parties.record_consent", "Ghi sự đồng ý", {"party_id": str(root)})]
+    if can_run(ctx.p, "parties.save_id_document"):
+        actions += [ui.act("parties.save_id_document", "Ghi giấy tờ tuỳ thân", {"party_id": str(root)}), ui.act("parties.save_address", "Ghi địa chỉ", {"party_id": str(root)}),
+                    ui.act("parties.set_tax_code", "Ghi mã số thuế", {"party_id": str(root)})]
     actions += [ui.act("parties.unmerge", f"Tách {x['display_name']}", {"party_id": str(x["id"])}, "destructive") for x in merged]
     return ui.card(p["display_name"], blocks, subtitle=PARTY_KIND[p["kind"]], icon="person.crop.circle", actions=actions)
 

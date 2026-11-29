@@ -388,8 +388,10 @@ async def test_conversions_are_off_by_default_and_send_only_hashes_when_on(wired
     assert (await _sweep(tid, "mkt.send_ad_conversions"))["sent"] == 1
     assert ch.in_tx == [False]   # gửi chuyển đổi khi không giữ giao dịch nào
     sent = ch.converted[-1]
-    phone, email = await owner_val("""SELECT ARRAY[c.phone, c.email] FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s""",
-                                   (uuid.UUID(lead),))
+    # email của khách chỉ ở danh mục (ADR 0270): dấu băm tính từ liên hệ HIỆN HÀNH của người đó
+    phone, email = await owner_val("""SELECT ARRAY[c.phone, (SELECT i.value FROM parties.identifiers i WHERE i.party_id = c.party_id AND i.kind = 'email'
+                                                              ORDER BY i.created_at LIMIT 1)]
+                                      FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s""", (uuid.UUID(lead),))
     assert sent["match"] == {"email_sha256": _sha(email.strip().lower()), "phone_sha256": _sha(phone.removeprefix("+")), "phone_e164_sha256": _sha(phone)}
     assert phone not in str(sent) and email.strip().lower() not in str(sent).lower()
     assert sent["ad_ref"] == s["a"] and sent["value_vnd"] == 50_000_000 and sent["event"] == "won"

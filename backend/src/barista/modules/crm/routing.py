@@ -145,8 +145,8 @@ async def intake_lead(ctx: Ctx, inp: IntakeLeadIn) -> dict[str, Any]:
     party = await ctx.call_system("parties.ensure_person", name=inp.name, identifiers=contacts, source=inp.source)
     row = await _customer_of(ctx, party["party_id"], phone)
     if row is None:
-        cid = await ctx.val("INSERT INTO crm.customers (name, phone, email, note, party_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-                            (inp.name, phone, inp.email, inp.note, party["party_id"]))
+        cid = await ctx.val("INSERT INTO crm.customers (name, phone, note, party_id) VALUES (%s, %s, %s, %s) RETURNING id",
+                            (inp.name, phone, inp.note, party["party_id"]))   # email đã ở danh mục (ensure_person) — crm không giữ bản chép (ADR 0270)
         keep_owner = None
     else:
         cid, keep_owner = row["id"], row["owner_id"]

@@ -125,6 +125,7 @@ def _reads_contact(sql: str) -> bool:
 ALLOW = {
     ("identity.py", "_customer_of"): "khớp khách khi nạp lead (so số, không trả số ra)",
     ("identity.py", "_party_of_lead"): "dùng nội bộ để thêm liên hệ / nối giao dịch, không trả số",
+    ("identity.py", "follow_party_contacts"): "bên nghe parties.contact_changed (quyền hệ thống): khớp SĐT chính của khách theo danh mục, không trả gì ra (ADR 0270)",
     ("calls.py", "leads_for_phones"): "tổng đài: bên gọi đã có số (nhật ký cuộc gọi), chỉ trả mã lead",
     ("deal_link.py", "lead_match_keys"): "chỉ dấu băm SHA-256 cho kênh quảng cáo",
     ("reports.py", "health_report"): "chỉ trả TÊN khách nghi trùng số, không trả số",

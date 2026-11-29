@@ -1,5 +1,6 @@
 """Hợp đồng nội bộ cho gói có thương vụ (họ ``lead_conversion`` — gói khai ``consumes("lead_conversion")``; 0186): gắn khách với giao dịch (khớp bằng quyền người nhập — 0125), đưa lead về tiềm năng khi giao dịch huỷ."""
 
+import hashlib
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -149,8 +150,17 @@ async def lead_ad_of(ctx: Ctx, inp: LeadId) -> dict[str, Any] | None:
              "thường), phone_sha256 (SĐT E.164 chỉ chữ số, không dấu +), phone_e164_sha256 (SĐT E.164 có dấu +)} — '' khi thiếu; không bao giờ SĐT / "
              "email gốc. [id: module gọi tự có — lead_id lấy từ hàng chuyển đổi mkt tạo khi nghe crm.lead_outcome_recorded]")
 async def lead_match_keys(ctx: Ctx, inp: LeadId) -> dict[str, str] | None:
-    return await ctx.one(
-        """SELECT CASE WHEN btrim(c.email) <> '' THEN encode(sha256(convert_to(lower(btrim(c.email)), 'UTF8')), 'hex') ELSE '' END AS email_sha256,
-                  CASE WHEN c.phone LIKE '+%%' THEN encode(sha256(convert_to(substr(c.phone, 2), 'UTF8')), 'hex') ELSE '' END AS phone_sha256,
-                  CASE WHEN c.phone LIKE '+%%' THEN encode(sha256(convert_to(c.phone, 'UTF8')), 'hex') ELSE '' END AS phone_e164_sha256
-           FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s""", (inp.lead_id,))
+    # băm theo liên hệ HIỆN HÀNH ở danh mục (ADR 0270 mục C): email chỉ có ở parties.identifiers; SĐT = số chính của khách nếu danh mục còn giữ số đó,
+    # không thì số đầu tiên đang có (số đã bỏ ở danh mục không được gửi đi nữa)
+    c = await ctx.one("SELECT c.party_id, c.phone FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s", (inp.lead_id,))
+    if c is None:
+        return None
+    now = await ctx.call_system("parties.match_contacts", party_id=c["party_id"])
+    phone = c["phone"] if c["phone"] in now["phones"] else next(iter(now["phones"]), "")
+    email = next((e.strip().lower() for e in now["emails"] if e.strip()), "")
+
+    def sha(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest() if text else ""
+
+    e164 = phone if phone.startswith("+") else ""
+    return {"email_sha256": sha(email), "phone_sha256": sha(e164[1:]), "phone_e164_sha256": sha(e164)}

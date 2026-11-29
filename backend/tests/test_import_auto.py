@@ -500,7 +500,9 @@ def test_datetimes_without_offset_are_company_local_time_and_explicit_offsets_ar
 
 
 async def _birthdays(tid: UUID) -> list[str]:
-    return await owner_val("SELECT array_agg(name || '=' || birthday::text ORDER BY name) FROM crm.customers WHERE tenant_id = %s", (tid,))
+    # ngày sinh của khách có MỘT nguồn ở danh mục (parties.birth_dates — ADR 0270): lệnh nhập khách ghi về đó
+    return await owner_val("""SELECT array_agg(c.name || '=' || b.born_on::text ORDER BY c.name) FROM crm.customers c
+                              JOIN parties.birth_dates b ON b.tenant_id = c.tenant_id AND b.party_id = c.party_id WHERE c.tenant_id = %s""", (tid,))
 
 
 def _bday_sheet(rows: list[list[Any]]) -> bytes:

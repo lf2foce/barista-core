@@ -160,11 +160,14 @@ async def create_lead(ctx: Ctx, inp: CreateLead) -> dict[str, Any]:
         try:
             async with ctx.conn.transaction():
                 customer_id = await ctx.val(
-                    """INSERT INTO crm.customers (name, phone, email, birthday, owner_id, team_id, note, party_id)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                    (inp.name, inp.phone, inp.email, inp.birthday, owner, team, inp.note, party["party_id"]))
+                    """INSERT INTO crm.customers (name, phone, owner_id, team_id, note, party_id)
+                       VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+                    (inp.name, inp.phone, owner, team, inp.note, party["party_id"]))   # email / ngày sinh: MỘT nguồn ở danh mục (ADR 0270) — không cột chép
         except pg.UniqueViolation as e:
             raise Conflict("Khách này đã là khách của người khác trong công ty — báo trưởng nhóm nếu cần chuyển khách") from e
+    born = None
+    if inp.birthday is not None:   # ngày sinh thuộc NGƯỜI: ghi về danh mục khi chưa có; đã có ngày khác ⇒ giữ ngày cũ, báo để người có quyền Liên hệ sửa
+        born = await ctx.call_system("parties.note_birth_date", party_id=party["party_id"], born_on=inp.birthday, source="crm")
     interest = {k: v for k, v in {"budget_vnd": inp.budget_vnd, "wishes": inp.wishes.strip()}.items() if v not in (None, "")}
     try:
         async with ctx.conn.transaction():
@@ -181,6 +184,8 @@ async def create_lead(ctx: Ctx, inp: CreateLead) -> dict[str, Any]:
     ctx.emit("crm.lead_created", lead_id=lead_id, campaign_id=campaign and campaign["id"], source=inp.source,
              offering_code=offering["code"] if offering else "")
     return {"lead_id": lead_id, "customer_id": customer_id,
+            **({"warning": "Ngày sinh của khách đã được ghi khác ở Cá nhân & tổ chức — giữ ngày đã ghi; người có quyền Liên hệ sửa ở đó nếu cần."}
+               if born and born["differs"] else {}),
             "subject": {"label": f"{inp.name} · {offering['code'] if offering else 'chưa chọn [[offering|l]]'}",
                         "open": {"query": "crm.journey", "input": {"lead_id": str(lead_id)}}}}
 
@@ -501,22 +506,20 @@ async def reminders(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for r in follow:
         rows.append({"id": f"f-{r['id']}", "kind": "follow_up", "when": r["next_follow_up"], "customer": r["name"],
                      "phone": r["phone"], "detail": f"Gọi lại khách quan tâm {r['offering_code'] or '[[offering|l]]'}", "amount": None})
-    bdays = await ctx.all(
-            """WITH b AS (
-                   SELECT c.id, c.name, c.phone, c.birthday, ARRAY(SELECT l.id FROM crm.leads l WHERE l.customer_id = c.id) AS lead_ids,
-                          (c.birthday + make_interval(years => (extract(year FROM core.today()) - extract(year FROM c.birthday))::int))::date AS this_year
-                   FROM crm.customers c WHERE c.birthday IS NOT NULL)
-               SELECT * FROM (SELECT id, name, phone, birthday, lead_ids,
-                                     CASE WHEN this_year < core.today() THEN (this_year + interval '1 year')::date ELSE this_year END AS next_bday
-                              FROM b) x
-               WHERE next_bday - %s::date <= 7""", (today(),))   # lọc 7 ngày trong SQL — không kéo mọi khách có ngày sinh về (N11)
+    # ngày sinh có MỘT nguồn ở danh mục (ADR 0270): danh mục trả các định danh có sinh nhật trong 7 ngày tới (chỉ mã + ngày sinh nhật, không năm sinh);
+    # ở đây lọc lại bằng RLS của người xem — chỉ khách họ thấy mới thành dòng nhắc. Lọc 7 ngày ở danh mục — không kéo mọi khách có ngày sinh về (N11)
+    soon = {str(pid): b["next_on"] for b in await ctx.call_system("parties.birthdays_soon", days=7) for pid in b["party_ids"]}
+    bdays = await ctx.all("""SELECT c.id, c.name, c.phone, c.party_id, ARRAY(SELECT l.id FROM crm.leads l WHERE l.customer_id = c.id) AS lead_ids
+                             FROM crm.customers c WHERE c.party_id = ANY(%s)""", ([UUID(k) for k in soon],)) if soon else []
+    for r in bdays:
+        r["next_bday"] = soon[str(r["party_id"])]
     hidden = await reveal.gated(ctx, (i for r in bdays for i in r["lead_ids"]))
     for r in bdays:
         if r["lead_ids"] and all(str(i) in hidden for i in r["lead_ids"]):   # dòng theo KHÁCH: che khi mọi lead người xem thấy của khách đang che (0214)
             r["phone"] = reveal.mask_phone(r["phone"])
         if (r["next_bday"] - today()).days <= 7:
             rows.append({"id": f"b-{r['id']}", "kind": "birthday", "when": r["next_bday"], "customer": r["name"],
-                         "phone": r["phone"], "detail": f"Sinh nhật ({r['birthday']:%d/%m})", "amount": None})
+                         "phone": r["phone"], "detail": f"Sinh nhật ({r['next_bday']:%d/%m})", "amount": None})
     for part in await ctx.plugs("crm.customer_due", days=7):
         for r in part:
             rows.append({"id": r["id"], "kind": "installment", "when": r["due_on"], "customer": r["customer"],

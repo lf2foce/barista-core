@@ -85,7 +85,28 @@ async def _party_of_lead(ctx: Ctx, lead_id: UUID) -> dict[str, Any]:
 @m.on("parties.party_renamed")
 async def follow_party_name(ctx: Ctx, event: Event) -> None:
     """Danh mục là nơi sửa tên người (0111); khách hiện theo tên đó."""
-    await ctx.exec("UPDATE crm.customers SET name = %s WHERE party_id = %s", (event.payload["name"], event.payload["party_id"]))
+    for c in await ctx.all("UPDATE crm.customers SET name = %s WHERE party_id = %s AND name IS DISTINCT FROM %s RETURNING id",
+                           (event.payload["name"], event.payload["party_id"], event.payload["name"])):
+        # module giữ tên khách làm khoá tìm trên đối tượng của nó (vd giao dịch của gói ngành) khớp theo — cùng dạng với parties.party_renamed (mã + tên mới)
+        ctx.emit("crm.customer_renamed", customer_id=c["id"], name=event.payload["name"])
+
+
+@m.on("parties.contact_changed")
+async def follow_party_contacts(ctx: Ctx, event: Event) -> None:
+    """SĐT chính của khách là KHOÁ TRA CỨU của crm (một SĐT = một khách, tìm theo số) nhưng nguồn là danh mục (ADR 0270 mục C): MỌI đường ghi liên hệ ở danh
+    mục (thêm / bỏ ở Cá nhân & tổ chức, thêm cho khách, gắn thêm khi tìm-hoặc-tạo, gộp / tách định danh) phát ``parties.contact_changed`` ⇒ khớp lại ở đây:
+    số chính không còn ở danh mục ⇒ thay bằng số khác của người đó (hoặc để trống); khách chưa có số mà người đó nay có ⇒ nhận số đầu tiên chưa là số chính
+    của khách khác."""
+    if "phone" not in (event.payload.get("kinds") or []):
+        return
+    party_id = event.payload["party_id"]
+    ids = await ctx.call_system("parties.cluster", party_id=party_id)
+    phones = (await ctx.call_system("parties.match_contacts", party_id=party_id))["phones"]
+    for c in await ctx.all("SELECT id, phone FROM crm.customers WHERE party_id = ANY(%s) ORDER BY created_at FOR UPDATE", (ids,)):
+        if c["phone"] is not None and c["phone"] in phones:
+            continue
+        taken = {r["phone"] for r in await ctx.all("SELECT phone FROM crm.customers WHERE phone = ANY(%s)", (phones,))}
+        await ctx.exec("UPDATE crm.customers SET phone = %s WHERE id = %s", (next((p for p in phones if p not in taken), None), c["id"]))
 
 
 @m.search("search_customers", "Khách", resource="crm", rank=10, more=("crm.leads", {"stage": ""}))

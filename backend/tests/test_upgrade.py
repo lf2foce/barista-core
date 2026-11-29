@@ -89,8 +89,8 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | ACCT_NEAT
 NEAT_3 = {"base/124_papers_sealed.sql", "meet/115_presence_one_stream.sql", "base/125_chat_turns.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | NEAT_3
 # ADR 0270 (người / lịch hẹn / giấy tờ): bỏ cột chép mà bản cũ còn đọc và ghi ⇒ DỪNG dịch vụ. crm/116: trạng thái + giờ lịch hẹn chỉ còn ở lịch chung
-# (bỏ crm.appointments.at / status / closed_at).
-SPINE_PEOPLE = {"crm/116_appointment_one_source.sql"}
+# (bỏ crm.appointments.at / status / closed_at). crm/117: ngày sinh + email của khách chỉ còn ở danh mục (bỏ crm.customers.birthday / email).
+SPINE_PEOPLE = {"crm/116_appointment_one_source.sql", "crm/117_customer_one_source.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | SPINE_PEOPLE
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
@@ -266,6 +266,11 @@ NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql
                                               "finance/075_line_deductions.sql",
                                               # 076 (0223): hồ sơ điều tra khoản lệch — ba bảng mới rỗng, chỉ thêm ⇒ bản cũ không đọc ⇒ không bảo trì
                                               "finance/076_discrepancy_dossiers.sql"}
+
+# ADR 0270 (người / giấy tờ): file CHỈ THÊM (bảng / cột / dòng quyền / loại hồ sơ mới, bản cũ không đọc) ⇒ không bảo trì. directory/115: giấy tờ tuỳ thân +
+# địa chỉ có loại của party, tài nguyên parties.identity, loại hồ sơ parties.party. base/127: bỏ cột chết core.users.birthday (không mã nào đọc / ghi).
+SPINE_ADDED = {"directory/115_identity_papers_addresses.sql", "base/127_users_drop_birthday.sql"}
+NEW_FILES = NEW_FILES | SPINE_ADDED
 
 
 def old_layout() -> list[tuple[str, str, Path]]:
