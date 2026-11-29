@@ -14,8 +14,8 @@
    Module mới: `Module("khoa", "Tên", pack="...")`; đối tượng cho quy trình / trao đổi ⇒ `@m.subject` + hàm thấy-được ở DB
    (`core.subject_kinds`, 0046).
 5. Bảng mới ⇒ `core.secure_table` / `secure_child` / `secure_tenant` trong migration MỚI. `test_meta` sẽ chặn nếu quên.
-   `migrations/base/000_baseline/NN_<module>.sql` là BẢN GỐC (schema cuối của chuỗi cũ 001–186 — KHÔNG thêm / sửa ở đây); migration mới là
-   `migrations/<gói của module>/NNN_<tên>.sql`, số lớn hơn mọi file của gói đó, dòng đầu `-- module: <khoá>` và chỉ đụng schema của module đó
-   (0085, 0130). Số chỉ cần không trùng TRONG gói — hỏi phiên đang làm song song trên cùng gói trước khi lấy số.
+   `migrations/<gói>/000_baseline/NN_<module>.sql` là BẢN GỐC của gói (schema sau toàn bộ chuỗi trước 29/11/2026 — KHÔNG thêm / sửa ở đây); migration
+   mới là `migrations/<gói của module>/NNN_<tên>.sql`, số lớn hơn mọi file đánh số của gói đó (bắt đầu từ 001), dòng đầu `-- module: <khoá>` và chỉ đụng
+   schema của module đó (0130, 0269). Số chỉ cần không trùng TRONG gói — hỏi phiên đang làm song song trên cùng gói trước khi lấy số.
 6. Màn mới ⇒ `workspaces.py` (truy vấn + nút + nút dòng + mở chi tiết; `max_scope` nếu là màn cá nhân).
 7. Test: quyền (ai được / không được, kể cả trợ lý), và luồng nghiệp vụ trên Postgres thật.

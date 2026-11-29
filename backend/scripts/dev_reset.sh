@@ -85,7 +85,7 @@ fi
 echo "== Nhân bản $TPL → $DB"
 drop_db "$DB"
 "${PSQL[@]}" -c "CREATE DATABASE $DB OWNER barista_owner TEMPLATE $TPL" -c "GRANT CONNECT ON DATABASE $DB TO barista_app" \
-  -c "REVOKE TEMP ON DATABASE $DB FROM PUBLIC, barista_app"   # quyền cấp DB không đi theo DB mẫu — migration 057 đặt lại ở DB gốc, lõi từ chối chạy nếu app còn TEMP
+  -c "REVOKE TEMP ON DATABASE $DB FROM PUBLIC, barista_app"   # quyền cấp DB không đi theo DB mẫu — bản gốc của gói nền đặt ở DB gốc, lõi từ chối chạy nếu app còn TEMP
 use_db "$DB"
 echo "== Lớp bồi theo hôm nay (lead cần gọi, hẹn, đợt đóng tiền)"
 "$PY" -m barista.seed_devmock --daily

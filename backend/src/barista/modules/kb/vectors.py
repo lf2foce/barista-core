@@ -1,6 +1,6 @@
 """Tìm theo NGHĨA cho kho tài liệu (quyết định 0141): vector của từng đoạn + gộp với tìm từ khoá bằng RRF (k=60) ở ``kb.search``.
 
-Hai cách cất vector, chọn lúc chạy theo KIỂU CỘT ``kb.chunks.embedding`` (migration ``base/052`` chọn theo việc DB có pgvector hay không):
+Hai cách cất vector, chọn lúc chạy theo KIỂU CỘT ``kb.chunks.embedding`` (bản gốc của gói nền chọn theo việc DB có pgvector hay không — ``migrations/base/000_baseline``, module kb):
 
 * ``pgvector`` — cột ``vector`` + chỉ mục HNSW cosine (biểu thức ``embedding::vector(768)``, một phần ``embed_dims = 768``). Truy vấn bật
   ``hnsw.iterative_scan`` ⇒ chỉ mục quét tiếp tới khi đủ đoạn QUA bộ lọc quyền (không "lấy top-k rồi lọc").
@@ -44,7 +44,7 @@ from barista.modules.kb import m
 log = logging.getLogger("barista.kb.vectors")
 
 RRF_K = 60
-INDEX_DIMS = 768          # chỉ mục HNSW dựng cho số chiều này (migration base/052)
+INDEX_DIMS = 768          # chỉ mục HNSW dựng cho số chiều này (bản gốc của gói nền, module kb)
 RETRY_AFTER = "1 hour"    # đoạn nhúng hỏng: vòng quét thử lại sau chừng này (không đốt lượt gọi mỗi phút)
 
 
@@ -191,7 +191,7 @@ CLAIM_FOR = "5 minutes"   # việc nhúng giữ đoạn tối đa chừng này (
 
 
 def _needs(c: str, model: str, dims: int) -> str:
-    """Đoạn THIẾU vector hoặc vector KHÁC model / số chiều ``model`` / ``dims``; viết thành khoảng để dùng chỉ mục một phần (migration base/052)."""
+    """Đoạn THIẾU vector hoặc vector KHÁC model / số chiều ``model`` / ``dims``; viết thành khoảng để dùng chỉ mục một phần (bản gốc của gói nền, module kb)."""
     lit = "'" + model.replace("'", "''") + "'"
     return (f"({c}embedding IS NULL OR {c}embed_model < {lit} OR {c}embed_model > {lit} "
             f"OR ({c}embed_model = {lit} AND {c}embed_dims <> {int(dims)}))")
@@ -494,7 +494,7 @@ async def upgrade(owner_url: str) -> str:
         s = ext[0]
         b = await backend(conn)
         if b.kind == "none":
-            return "Chưa chạy migration base/052 — chạy migrate trước"
+            return "Chưa có cột kb.chunks.embedding — chạy migrate trước"
         async with conn.transaction():
             if b.kind == "array":
                 await conn.execute(cast(LiteralString,

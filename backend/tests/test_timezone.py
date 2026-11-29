@@ -44,9 +44,9 @@ VN_ALLOWED = {
 }
 # Tên múi Việt Nam viết thẳng trong chuỗi (SQL ``AT TIME ZONE '…'``, ZoneInfo("…")) — SQL dùng ``core.tz()``, Python dùng ``clock.zone()``.
 LITERAL_ALLOWED = {"kernel/clock.py", "config.py"}
-# Migration đã chạy không sửa được (0085): đây là các file có sẵn tên múi trước 0169; file MỚI không được thêm.
-MIGRATION_LITERAL_ALLOWED = {"base/000_baseline/00_core.sql", "base/005_ai_budget.sql", "base/045_ledger_posted_on_period_locks.sql",
-                             "timekeeping/065_timekeeping.sql", "base/074_company_timezone.sql"}
+# Bản gốc (ADR 0269) mang tên múi ở hai chỗ có từ trước 0169: mặc định của cột múi giờ công ty (core) + ngày hạch toán mặc định của bút toán (ledger);
+# migration MỚI không được thêm (SQL dùng ``core.tz()``).
+MIGRATION_LITERAL_ALLOWED = {"base/000_baseline/00_core.sql", "base/000_baseline/01_ledger.sql"}
 ZONEINFO_ALLOWED = {"kernel/clock.py"}
 
 

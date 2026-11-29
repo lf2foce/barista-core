@@ -190,7 +190,7 @@ async def test_a_packs_own_migrations_run_after_the_packs_it_needs_and_stay_put_
     env = {"BARISTA_FILES_STORE": "local", "BARISTA_FILES_DIR": str(tmp_path / "files"), "BARISTA_FILES_SIGN_SECRET": "test"}
     first = run(MIGRATE, site, URL, "reset", **env)
     at = first["ran"].index("sample/001_notes.sql")   # sau lõi và gói nó cần (crm); gói ngành khác xếp theo khoá
-    assert at > first["ran"].index("crm/038_offering_columns.sql") and not [k for k in first["ran"][at + 1:] if k.startswith(("base/", "crm/"))]
+    assert [k for k in first["ran"][:at] if k.startswith("crm/")] and not [k for k in first["ran"][at + 1:] if k.startswith(("base/", "crm/"))]
     assert first["plan"] == {"pending": [], "maintenance": []}
     removed = run(MIGRATE, None, URL, "keep", **env)
     assert removed == {"ran": [], "plan": {"pending": [], "maintenance": []}}

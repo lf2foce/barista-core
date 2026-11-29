@@ -152,7 +152,7 @@ async def reset_schemas(owner_url: str) -> None:
                                  " AND nspname <> 'public'")
         for (s,) in await cur.fetchall():
             await conn.execute(f'DROP SCHEMA IF EXISTS "{s}" CASCADE')  # type: ignore[arg-type]
-        await conn.execute("DROP TABLE IF EXISTS public.barista_migrations, public.barista_pack_migrations")   # sổ cũ (một dãy số) + sổ theo gói (0130)
+        await conn.execute("DROP TABLE IF EXISTS public.barista_migrations, public.barista_pack_migrations")   # sổ theo gói (0130) + sổ một dãy số của DB đời trước (reset một DB dev cũ vẫn sạch)
 
 
 # Ánh xạ MISA mẫu của tài khoản do LÕI khai — GIẢ ĐỊNH, kế toán khách xác nhận (ADR 0104 §10). Người hưởng có thể là tổ chức ngoài nên "payable" không

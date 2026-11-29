@@ -3,16 +3,15 @@ và PROD lệch schema mà không ai biết).
 
 Bố cục: mỗi gói một thư mục ``<package của gói>/migrations/<khoá gói>/`` (gói trong repo: ``barista/migrations/<gói>/`` — ``kernel/loader.py``
 ``Entry.migrations``). Trong thư mục: ``NNN_<tên>.sql`` (dòng đầu ``-- module: <khoá>``), số tăng dần TRONG gói (hai gói cùng số không sao);
-gói nền còn có ``000_baseline/NN_<module>.sql`` — BẢN GỐC (0085), chạy trước, là MỘT mục khi kiểm số. ``deployment.json`` (tuỳ chọn) của gói:
+mỗi gói có ``000_baseline/NN_<module>.sql`` — BẢN GỐC (0269), chạy trước, là MỘT mục khi kiểm số. ``deployment.json`` (tuỳ chọn) của gói:
 ``{"maintenance": [tên file]}`` — migration cần dừng dịch vụ.
 
 Thứ tự chạy: gói theo đúng thứ tự nạp (nền trước, rồi tầng → phụ thuộc → khoá); trong gói theo tên. Sổ: ``public.barista_pack_migrations``
 khoá ``(pack, name)``. Mã một migration ở kế hoạch phát hành / ``until`` / ``steps``: ``"<gói>/<tên>"``.
 
-Sổ CŨ (một dãy số chung, ``public.barista_migrations`` khoá ``filename``) — bản cài dựng trước 0130: mỗi dòng ánh xạ sang ``(gói, tên)`` theo TÊN
-file (file giữ nguyên tên + nội dung khi chuyển vào thư mục gói, nên checksum giữ nguyên), tự chạy đầu mỗi lần migrate, không chạy lại file nào,
-chạy lại không sao (``ON CONFLICT DO NOTHING``). Sổ cũ để nguyên (vết lịch sử). Kế hoạch phát hành (chỉ đọc) tính ánh xạ
-trong bộ nhớ. Lịch sử chung trước 0130 xếp theo module dòng đầu (gói của module ĐẦU TIÊN khai). Gói đã gỡ: dòng sổ của nó được giữ, không kiểm.
+BẢN GỐC MỚI (ADR 0269 mục C, 29/11/2026): toàn bộ chuỗi trước đó của MỖI gói nén thành ``000_baseline/`` của gói đó (lịch sử: ``docs/migrations-history.md``).
+DB dựng từ chuỗi cũ (sổ còn ghi file không còn trong gói, checksum bản gốc khác, hay còn sổ một dãy số ``public.barista_migrations`` của thời trước
+0130) gặp mã này ⇒ DỪNG với lời "dựng lại DB" — không tự chạy gì, không ánh xạ sổ cũ (``STALE``).
 
 DỜI / TÁCH / ĐỔI TÊN GÓI một migration ĐÃ CHẠY (``provenance.json`` của gói NHẬN — 0130, ghi chú 08/11): ``{"renamed_from": [khoá gói cũ],
 "files": {tên mới: {"from": "<gói cũ>/<tên cũ>", "sha256": checksum của file cũ}}}``. Dòng sổ ``(gói cũ, tên)`` của gói đổi tên ⇒ ``(gói này,
@@ -38,16 +37,17 @@ from barista.kernel import loader
 
 BASELINE = "000_baseline"
 LEDGER = "public.barista_pack_migrations"
-LEGACY = "public.barista_migrations"
+LEGACY = "public.barista_migrations"   # sổ một dãy số của thời trước 0130 — chỉ còn để NHẬN RA DB cũ (không đọc, không ánh xạ)
+STALE = "DB dựng trước bản gốc mới (ADR 0269) — dựng lại DB từ bản gốc, không chạy chồng"
 PROVENANCE = "provenance.json"
 Key = tuple[str, str]   # (gói, tên trong thư mục gói)
 
 
 def steps() -> dict[str, Callable[[AsyncConnection[Any]], Awaitable[object]]]:
-    """BƯỚC DỮ LIỆU bằng Python chạy NGAY TRƯỚC SQL của migration mang mã, trong CÙNG giao dịch (việc SQL không làm được: đẩy thân tệp vào kho
-    đối tượng — 0122). Lỗi ⇒ cả migration hoàn. Bước phải chạy lại được (chỉ làm phần chưa làm)."""
-    from barista.kernel import files
-    return {"base/042_files_required.sql": files.move_bytea_into_store}
+    """BƯỚC DỮ LIỆU bằng Python chạy NGAY TRƯỚC SQL của migration mang mã, trong CÙNG giao dịch (việc SQL không làm được — vd đẩy thân tệp vào kho
+    đối tượng, 0122): ``{"<gói>/<tên>": hàm nhận kết nối}``. Lỗi ⇒ cả migration hoàn. Bước phải chạy lại được (chỉ làm phần chưa làm). Sau bản gốc
+    0269 chưa migration nào cần bước."""
+    return {}
 
 
 @dataclass(frozen=True)
@@ -183,7 +183,7 @@ def policy() -> set[str]:
 
 def ordering_errors(chains_: Iterable[tuple[str, Iterable[str]]], applied: Iterable[Key], retired: Iterable[Key] = ()) -> list[str]:
     """TRONG MỖI GÓI: hai file trùng số; file số nhỏ tới sau khi số lớn hơn đã chạy ở máy đích (DB ở mỗi nơi dựng theo trình tự khác nhau);
-    sổ ghi file không còn trong gói (xoá file / DB dựng từ chuỗi trước bản gốc 0085). Bản gốc là MỘT mục. Gói không cài: dòng sổ bỏ qua.
+    sổ ghi file không còn trong gói (xoá file / DB dựng từ chuỗi trước bản gốc 0269 — ``STALE``). Bản gốc là MỘT mục. Gói không cài: dòng sổ bỏ qua.
     File đã nghỉ (dời / tách sang chỗ khác — ``provenance.json``): dòng sổ bỏ qua."""
     errors: list[str] = []
     done = set(applied) - set(retired)
@@ -197,8 +197,7 @@ def ordering_errors(chains_: Iterable[tuple[str, Iterable[str]]], applied: Itera
             seen[num] = top
         mine = {n for p, n in done if p == pack}
         if stale := sorted(mine - set(names)):
-            errors.append(f"Gói {pack}: DB còn ghi migration không có trong gói ({', '.join(stale[:3])}{'…' if len(stale) > 3 else ''}) — DB dựng "
-                          "từ chuỗi trước bản gốc (0085) hoặc file đã bị xoá: dựng lại DB, không chạy chồng")
+            errors.append(f"Gói {pack}: DB còn ghi migration không có trong gói ({', '.join(stale[:3])}{'…' if len(stale) > 3 else ''}) — {STALE}")
         elif mine:
             last = max(names.index(n) for n in mine)
             errors += [f"Migration {pack}/{n} chưa chạy nhưng đứng trước {pack}/{names[last]} đã chạy — đổi sang số lớn hơn rồi phát hành"
@@ -210,46 +209,27 @@ def _checksum(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def _changed(pack: str, name: str) -> str:
+    """File đã chạy mà nội dung khác: file BẢN GỐC ⇒ DB dựng từ bản gốc đời trước (``STALE``); file thường ⇒ ai đó sửa migration đã chạy."""
+    if name.startswith(f"{BASELINE}/"):
+        return f"Bản gốc {pack}/{name} trong DB khác bản trong mã — {STALE}"
+    return f"Migration {pack}/{name} đã chạy nhưng nội dung đã đổi — tạo file mới thay vì sửa"
+
+
 async def _table(conn: AsyncConnection, name: str) -> bool:
     row = await (await conn.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))).fetchone()
     return bool(row and row[0])
 
 
-def legacy_keys(legacy: Iterable[str], chains_: list[tuple[str, dict[str, Path]]], *, fresh: bool = True,
-                retired: Iterable[Key] = ()) -> dict[str, Key]:
-    """Dòng sổ cũ ⇒ khoá mới theo TÊN file (chỉ dòng CHƯA ánh xạ — bên gọi lọc). Tên ở hai gói đã cài ⇒ lỗi (không đoán). Tên không có ở gói
-    nào đã cài ⇒ tên của một file ĐÃ NGHỈ (``retired`` — bên gọi ánh xạ tiếp qua ``provenance.json``), không thì bỏ qua: file của gói đã gỡ
-    (0130 — dòng sổ của gói không cài không kiểm). Sổ cũ không có dòng bản gốc nào ⇒ DB dựng từ chuỗi trước bản gốc 0085 ⇒ lỗi (dựng lại,
-    không chạy chồng) — chỉ xét khi sổ mới còn trống (``fresh``)."""
-    legacy = list(legacy)
-    if fresh and legacy and not any(f.startswith(f"{BASELINE}/") for f in legacy):
-        raise RuntimeError(f"DB còn ghi migration không có trong repo ({', '.join(sorted(legacy)[:3])}{'…' if len(legacy) > 3 else ''}) — DB "
-                           "dựng từ chuỗi trước bản gốc (0085): dựng lại DB, không chạy chồng")
-    where: dict[str, list[str]] = {}
-    for pack, found in chains_:
-        for name in found:
-            where.setdefault(name, []).append(pack)
-    gone: dict[str, list[str]] = {}
-    for pack, name in retired:
-        gone.setdefault(name, []).append(pack)
-    out = {}
-    for filename in legacy:
-        packs = where.get(filename) or gone.get(filename, [])
-        if len(packs) > 1:
-            raise RuntimeError(f"Sổ migration cũ: {filename} có ở nhiều gói ({', '.join(packs)}) — không ánh xạ được")
-        if packs:
-            out[filename] = (packs[0], filename)
-    return out
-
-
-Carry = dict[Key, tuple[str, Any, str | None]]   # khoá ⇒ (checksum, lúc chạy, moved_from) — dòng sẽ ghi vào sổ mới
+Carry = dict[Key, tuple[str, Any, str | None]]   # khoá ⇒ (checksum, lúc chạy, moved_from) — dòng sẽ ghi thêm vào sổ
 
 
 async def _applied(conn: AsyncConnection, chains_: list[tuple[str, dict[str, Path]]],
                    prov: Provenance) -> tuple[dict[Key, str], Carry]:
-    """(sổ mới, dòng CẦN GHI THÊM vào sổ mới). Dòng cần ghi: (1) sổ cũ CHƯA ánh xạ (tên đã có trong sổ mới, gói nào cũng được, bỏ qua — gỡ gói
-    hay gói khác sau này dùng lại một tên cũ không làm vỡ); checksum phải khớp file ở chỗ mới, hoặc với file đã nghỉ thì khớp ``sha256`` khai;
-    (2) ánh xạ ``provenance.json``: gói đổi tên, file dời / tách — tới khi không còn gì mới (dời nối tiếp)."""
+    """(sổ, dòng CẦN GHI THÊM vào sổ theo ``provenance.json``: gói đổi tên, file dời / tách — tới khi không còn gì mới (dời nối tiếp)). DB còn sổ
+    một dãy số của thời trước 0130 ⇒ DỪNG (``STALE``)."""
+    if await _table(conn, LEGACY):
+        raise RuntimeError(f"DB còn sổ migration một dãy số ({LEGACY}) — {STALE}")
     new: dict[Key, str] = {}
     when: dict[Key, Any] = {}
     if await _table(conn, LEDGER):
@@ -257,19 +237,7 @@ async def _applied(conn: AsyncConnection, chains_: list[tuple[str, dict[str, Pat
         for p, n, c, at in await cur.fetchall():
             new[(p, n)], when[(p, n)] = c, at
     paths = {(pack, n): p for pack, found in chains_ for n, p in found.items()}
-    expected = {old: sha for old, sha in prov.moved.values()}
     carry: Carry = {}
-    if await _table(conn, LEGACY):
-        mapped = {n for _, n in new}
-        cur = await conn.execute(f"SELECT filename, checksum, applied_at FROM {LEGACY}")
-        rows = {f: (c, at) for f, c, at in await cur.fetchall() if f not in mapped}
-        for filename, key in legacy_keys(rows, chains_, fresh=not new, retired=prov.retired).items():
-            checksum, at = rows[filename]
-            # file đã nghỉ: so với checksum khai ở gói nhận; gói nhận đã gỡ ⇒ không có gì để so (như dòng sổ của gói không cài)
-            want = _checksum(paths[key]) if key in paths else expected.get(key, checksum)
-            if want != checksum:
-                raise RuntimeError(f"Migration {filename} (nay {key[0]}/{key[1]}) đã chạy nhưng nội dung đã đổi")
-            carry[key] = (checksum, at, None)
     while True:
         have = {**{k: (c, when[k]) for k, c in new.items()}, **{k: (c, at) for k, (c, at, _) in carry.items()}}
         add: Carry = {}
@@ -290,7 +258,7 @@ async def _applied(conn: AsyncConnection, chains_: list[tuple[str, dict[str, Pat
 
 async def pending_plan(owner_url: str) -> dict[str, list[str]]:
     """Chỉ đọc: bản phát hành kiểm trước khi chạm dịch vụ / DB (deploy/ops/deploy.py chạy từ ẢNH MỚI). Hợp đồng: ``{"pending": [mã],
-    "maintenance": [mã]}``, mã = ``"<gói>/<tên>"``. DB còn sổ cũ / file đã dời ⇒ ánh xạ trong bộ nhớ (không ghi)."""
+    "maintenance": [mã]}``, mã = ``"<gói>/<tên>"``. File đã dời / gói đổi tên ⇒ ánh xạ trong bộ nhớ (không ghi)."""
     chains_ = chains()
     prov = provenance(chains_)
     maintenance = policy()
@@ -305,7 +273,7 @@ async def pending_plan(owner_url: str) -> dict[str, list[str]]:
         for name, path in found.items():
             if (pack, name) in done:
                 if _checksum(path) != done[(pack, name)]:
-                    raise RuntimeError(f"Migration {pack}/{name} đã chạy nhưng nội dung đã đổi")
+                    raise RuntimeError(_changed(pack, name))
             else:
                 pending.append(f"{pack}/{name}")
     return {"pending": pending, "maintenance": [n for n in pending if n in maintenance]}
@@ -320,11 +288,12 @@ async def migrate(owner_url: str, *, until: str | None = None) -> list[str]:
     async with await AsyncConnection.connect(owner_url, autocommit=True) as conn:
         # Nhiều tiến trình cùng khởi động (deploy nhiều bản) ⇒ chỉ một bên chạy; bên kia chờ rồi thấy đã chạy hết. Khoá theo phiên.
         await conn.execute("SELECT pg_advisory_lock(hashtextextended('barista-migrations', 0))")
+        if await _table(conn, LEGACY):   # DB của thời trước 0130: dừng TRƯỚC khi ghi bất cứ gì (kể cả tạo sổ)
+            raise RuntimeError(f"DB còn sổ migration một dãy số ({LEGACY}) — {STALE}")
         await conn.execute(f"CREATE TABLE IF NOT EXISTS {LEDGER} (pack TEXT NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL,"
                            " applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), moved_from TEXT, PRIMARY KEY (pack, name))")
-        await conn.execute(f"ALTER TABLE {LEDGER} ADD COLUMN IF NOT EXISTS moved_from TEXT")   # sổ dựng trước khi có dời / tách file
         new, carry = await _applied(conn, chains_, prov)
-        if carry:   # sổ cũ + file dời / tách / gói đổi tên ⇒ khoá mới — không chạy file nào, giữ checksum (file dời nguyên) + lúc chạy
+        if carry:   # file dời / tách / gói đổi tên ⇒ khoá mới — không chạy file nào, giữ checksum (file dời nguyên) + lúc chạy
             async with conn.transaction():
                 for (pack, name), (checksum, at, origin) in carry.items():
                     await conn.execute(f"INSERT INTO {LEDGER} (pack, name, checksum, applied_at, moved_from) VALUES (%s, %s, %s, %s, %s)"
@@ -342,7 +311,7 @@ async def migrate(owner_url: str, *, until: str | None = None) -> list[str]:
                 checksum = hashlib.sha256(body.encode()).hexdigest()
                 if (pack, name) in new:
                     if new[(pack, name)] != checksum:
-                        raise RuntimeError(f"Migration {key} đã chạy nhưng nội dung đã đổi — tạo file mới thay vì sửa")
+                        raise RuntimeError(_changed(pack, name))
                 else:
                     origin = "/".join(prov.origin((pack, name)))
                     async with conn.transaction():

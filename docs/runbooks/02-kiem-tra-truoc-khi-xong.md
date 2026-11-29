@@ -6,9 +6,10 @@ cd ../macos && swift build && swift run BaristaDesk --check-contract            
 ```
 
 Migration theo GÓI (0130), đọc đúng thứ tự chạy: gói theo thứ tự nạp (`kernel/loader.py`: nền → năng lực → ngành, gói cần trước), trong gói
-theo tên. Gói nền: `backend/src/barista/migrations/base/000_baseline/NN_<module>.sql` (bản gốc — schema cuối của chuỗi 001–186 cũ, KHÔNG sửa;
-lịch sử: `docs/migrations-history.md`) rồi `base/NNN_<tên>.sql`; gói khác: `migrations/<gói>/NNN_<tên>.sql` (dòng đầu `-- module: <khoá>`).
-Mã = `<gói>/<tên>`; runner + `pending_plan` chặn trùng số / tới muộn TRONG một gói, DB dựng trước bản gốc (0085) — lỗi ở máy dev: `seed --reset`.
+theo tên. MỖI gói: `migrations/<gói>/000_baseline/NN_<module>.sql` (bản gốc — schema của gói sau toàn bộ chuỗi trước 29/11/2026, ADR 0269 mục C; KHÔNG
+sửa; lịch sử: `docs/migrations-history.md`) rồi `migrations/<gói>/NNN_<tên>.sql` (dòng đầu `-- module: <khoá>`; số bắt đầu lại từ 001 trong từng gói).
+Mã = `<gói>/<tên>`; runner + `pending_plan` chặn trùng số / tới muộn TRONG một gói, và DỪNG với lời "DB dựng trước bản gốc mới — dựng lại DB" khi DB
+dựng từ chuỗi cũ — ở máy dev: `seed --reset`. So hai DB có giống hệt nhau không (schema, quyền, dữ liệu migration chèn): `scripts/schema_compare.py`.
 
 Đo độ trễ trợ lý theo từng sự kiện: gửi một câu tới `POST /v1/assistant/chat/stream` và in thời điểm mỗi dòng NDJSON
 (bước / thẻ / chữ đầu / xong). Thời gian thường nằm ở số lượt gọi model — xem quyết định 0012 trước khi tối ưu chỗ khác.

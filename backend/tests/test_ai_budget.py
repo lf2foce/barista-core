@@ -75,7 +75,7 @@ def test_every_usage_surface_in_code_is_one_the_database_accepts() -> None:
     from tests.module_src import py_files
 
     src = Path(__file__).resolve().parents[1] / "src" / "barista"
-    # ràng buộc hiện hành = lần định nghĩa SAU CÙNG trong các migration của gói nền (094 nới thêm "docread" — 0232)
+    # ràng buộc hiện hành = lần định nghĩa SAU CÙNG trong các migration của gói nền (bản gốc rồi các file sau)
     defs = [(f, re.search(r"ai_usage_surface_check CHECK \(\(?surface = ANY \(ARRAY\[(.*?)\]", f.read_text(), re.S))
             for f in sorted((src / "migrations" / "base").rglob("*.sql"), key=lambda f: (f.parent.name != "000_baseline", f.name))]
     last = [m for _, m in defs if m][-1]
