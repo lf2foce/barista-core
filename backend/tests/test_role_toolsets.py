@@ -155,8 +155,9 @@ async def test_bench_every_question_is_reachable_and_the_stable_part_is_small(wh
     picks = tb.CASES + tb.OUTSIDE if full else [c for r in tb.ROLES for c in ([x for x in tb.CASES if x.role == r][:1] + [x for x in tb.OUTSIDE if x.role == r][:1])]
     rows = [await tb.run_case(await who(c.role), c) for c in picks]
     assert all(r["ok"] for r in rows), [r["ask"] for r in rows if not r["ok"]]
-    # trần 12.500 (15/11, anh Anh: "vượt tí không sao"): thêm công cụ lõi apps.answer — trả lời bằng khối, 0220 lát 5 (~450 token, đã làm phẳng lược đồ)
-    assert all(r["tools_tokens_first"] <= 12_500 for r in rows), [(r["role"], r["tools_tokens_first"]) for r in rows]
+    # trần 14.000 (ADR 0270, 29/11; trước 12.500 từ 15/11): TẠM tới khi gọn mô tả công cụ của LÕI (backlog) — với 12.500 gói ngành phải bớt công cụ thiết yếu
+    # của vai (nhập giao dịch, hồ sơ giao dịch, lịch đóng tiền; bảng hàng + giao dịch của trưởng nhóm). Gói giữ biên ≥ 500 token dưới trần.
+    assert all(r["tools_tokens_first"] <= 14_000 for r in rows), [(r["role"], r["tools_tokens_first"]) for r in rows]
     if full:
         inside = rows[: len(tb.CASES)]
         out = {"rows": inside, "outside": rows[len(tb.CASES):], "summary": tb.summarize(inside), "summary_outside": tb.summarize(rows[len(tb.CASES):])}
