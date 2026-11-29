@@ -35,7 +35,7 @@ async def test_the_model_sees_the_image_but_the_conversation_never_stores_it(who
     out = await chat.chat_turn(sale1, "Cập nhật khách từ ảnh này", emit=_noop, images=[(PNG, "image/png")],
                                model=Capture(["Ảnh không rõ SĐT, anh/chị gửi lại giúp em."]))
     assert any(isinstance(c, BinaryContent) and c.data == PNG and c.media_type == "image/png" for c in seen)   # model đọc được ảnh
-    raw = json.dumps(await owner_val("SELECT turns FROM core.chat_threads WHERE id = %s", (out["thread_id"],)), ensure_ascii=False)
+    raw = json.dumps(await owner_val("SELECT jsonb_agg(body ORDER BY seq) FROM core.chat_turns WHERE thread_id = %s", (out["thread_id"],)), ensure_ascii=False)
     assert base64.b64encode(PNG).decode() not in raw and chat.IMAGE_GONE in raw                                  # DB không giữ ảnh
     turn = (await chat.load_thread(sale1, out["thread_id"]))["turns"][0]                                          # type: ignore[index]
     assert turn["attachments"] == [{"kind": "image", "media_type": "image/png", "bytes": len(PNG)}]

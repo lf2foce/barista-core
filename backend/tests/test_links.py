@@ -143,7 +143,8 @@ async def test_a_link_created_through_the_assistant_never_lands_in_chat_history_
     after = Log()
     await chat.decide(people["kt1"], card["id"], "confirm", card["input"], "k-req-1", emit=after, model=model)
     assert await owner_val("SELECT count(*) FROM core.public_links WHERE tenant_id = %s", (tid,)) == 1   # đã tạo thật (người bấm)
-    turns = json.dumps(await owner_val("SELECT turns FROM core.chat_threads WHERE user_id = %s ORDER BY updated_at DESC LIMIT 1",
+    turns = json.dumps(await owner_val("""SELECT jsonb_agg(t.body ORDER BY t.seq) FROM core.chat_turns t WHERE t.thread_id =
+                                          (SELECT id FROM core.chat_threads WHERE user_id = %s ORDER BY updated_at DESC LIMIT 1)""",
                                        (people["kt1"].user_id,)), ensure_ascii=False)
     assert "once_link" not in turns and "/c/" not in turns                                  # lịch sử chat không giữ mã link
     assert "once_link" not in json.dumps(model.returns, ensure_ascii=False, default=str)    # model không nhìn thấy mã link

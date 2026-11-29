@@ -146,8 +146,8 @@ async def test_assistant_writes_memory_as_a_proposal_with_its_turn_as_source(who
     card = first.proposals()[0]
     assert await owner_val("SELECT count(*) FROM memory.items WHERE text = %s", (text,)) == 0                # chưa ghi gì
     await chat.decide(sale1, card["id"], "confirm", card["input"], "k-mem-1", emit=Log(), model=model)
-    turn = await owner_val("""SELECT t->>'trace' FROM core.chat_threads c, jsonb_array_elements(c.turns) t WHERE c.id = %s
-                              AND t->>'role' = 'assistant' LIMIT 1""", (out["thread_id"],))
+    turn = await owner_val("""SELECT body->>'trace' FROM core.chat_turns WHERE thread_id = %s
+                              AND body->>'role' = 'assistant' ORDER BY seq LIMIT 1""", (out["thread_id"],))
     assert await owner_val("SELECT sources->0->>'trace' FROM memory.items WHERE text = %s", (text,)) == f"chat:{turn}"
 
 
@@ -158,8 +158,8 @@ async def test_dismissed_proposals_are_signals_in_the_audit_log(who: Who) -> Non
     first = Log()
     out = await chat.chat_turn(sale1, "Nhớ giúp điều này", emit=first, model=model)
     await chat.decide(sale1, first.proposals()[0]["id"], "dismiss", {}, "k-dis-1", emit=Log(), model=model)
-    turn = await owner_val("""SELECT t->>'trace' FROM core.chat_threads c, jsonb_array_elements(c.turns) t WHERE c.id = %s
-                              AND t->>'role' = 'assistant' LIMIT 1""", (out["thread_id"],))
+    turn = await owner_val("""SELECT body->>'trace' FROM core.chat_turns WHERE thread_id = %s
+                              AND body->>'role' = 'assistant' ORDER BY seq LIMIT 1""", (out["thread_id"],))
     trail = await owner_val("SELECT jsonb_agg(jsonb_build_array(via, status) ORDER BY id) FROM core.audit_log WHERE trace = %s",
                             (f"chat:{turn}",))
     assert trail == [["agent", "proposed"], ["human", "dismissed"]]

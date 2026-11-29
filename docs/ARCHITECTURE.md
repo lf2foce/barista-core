@@ -97,7 +97,7 @@ Mở app là vào trợ lý (chat + thẻ, ngôn ngữ thiết kế chép từ B
 | Duyệt chỉ do người | ✅ `core.decide` cấm agent ở cả trần lẫn handler |
 | Số liệu không do model bịa | ✅ thẻ vẽ từ kết quả truy vấn; model chỉ nhận bản rút gọn để tóm tắt |
 | Nhật ký phân biệt agent / người | ✅ `core.audit_log.via` |
-| Cuộc trò chuyện riêng từng người | ✅ `core.chat_threads` RLS theo người (quản trị cũng không đọc được) |
+| Cuộc trò chuyện riêng từng người | ✅ `core.chat_threads` + lượt ở `core.chat_turns` (mỗi lượt một dòng — ADR 0269), RLS theo người (quản trị cũng không đọc được) |
 | Model đổi được | ✅ Pydantic AI, một chuỗi cấu hình `BARISTA_LLM_MODEL` |
 | Việc nhiều ngày (theo khách tới khi đóng tiền), agent chủ động theo sự kiện | ✅ 30/10 — `work` + DBOS: sự kiện mở / đánh thức việc, trợ lý của MỘT người xử lý ngoại lệ (0021) |
 | Kho tài liệu + RAG theo quyền, giấy tờ, nguồn ngoài (Drive) | ✅ kho theo kệ, giấy tờ NĐ 30, lớp quyền nguồn ngoài (VÀ kệ) — xem `decisions/` 0015–0017 |

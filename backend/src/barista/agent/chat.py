@@ -688,10 +688,31 @@ class ToolRun:
 
 # ── Lưu cuộc trò chuyện (riêng từng người — RLS user_id = core.me()) ──
 
+# Lượt của một cuộc trò chuyện theo thứ tự (``core.chat_turns`` — mỗi lượt một dòng, ADR 0269); cuộc chưa có lượt ⇒ mảng rỗng.
+_TURNS = "coalesce((SELECT jsonb_agg(u.body ORDER BY u.seq) FROM core.chat_turns u WHERE u.thread_id = c.id), '[]'::jsonb) AS turns"
+
+
 async def load_thread(p: Principal, thread_id: UUID) -> dict[str, Any] | None:
     async with db.tenant_tx(p, read_only=True) as conn:
-        cur = await conn.execute("SELECT id, title, turns, updated_at, mode FROM core.chat_threads WHERE id = %s", (thread_id,))
+        cur = await conn.execute(f"SELECT c.id, c.title, {_TURNS}, c.updated_at, c.mode FROM core.chat_threads c WHERE c.id = %s", (thread_id,))
         return await cur.fetchone()
+
+
+async def _locked(conn: Conn, thread_id: UUID) -> dict[str, Any] | None:
+    """KHOÁ dòng cuộc trò chuyện rồi MỚI đọc các lượt (hai câu: câu đọc chạy sau khi đã có khoá ⇒ thấy bản lượt trước vừa ghi, không phải ảnh chụp lúc
+    còn chờ khoá). Không thấy cuộc trò chuyện (không phải của người này) ⇒ None."""
+    cur = await conn.execute("SELECT id FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
+    if await cur.fetchone() is None:
+        return None
+    cur = await conn.execute("SELECT body FROM core.chat_turns WHERE thread_id = %s ORDER BY seq", (thread_id,))
+    return {"turns": [r["body"] for r in await cur.fetchall()]}
+
+
+async def _put_turn(conn: Conn, thread_id: UUID, idx: int, turn: dict[str, Any]) -> None:
+    """Ghi lại ĐÚNG một lượt (thẻ đề xuất vừa được quyết / phần chạy tiếp) — gọi khi đang giữ khoá của ``_locked``. Lượt thứ ``idx`` là dòng ``seq = idx + 1``
+    (seq liền nhau: cấp dưới khoá dòng cuộc trò chuyện, không xoá từng lượt)."""
+    await conn.execute("UPDATE core.chat_turns SET body = %s WHERE thread_id = %s AND seq = %s", (Jsonb(turn), thread_id, idx + 1))
+    await conn.execute("UPDATE core.chat_threads SET updated_at = now() WHERE id = %s", (thread_id,))
 
 
 def _decision_status(entry: dict[str, Any]) -> str:
@@ -721,12 +742,13 @@ def with_states(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return turns
 
 
-_UNSETTLED = """SELECT id, title, turns FROM core.chat_threads
-                WHERE updated_at > now() - interval '30 days'
-                  AND (jsonb_path_exists(turns, '$[*].pending.calls.* ? (@.status == "running" || @.status == "needs_reconciliation")')
-                       OR jsonb_path_exists(turns, '$[*].asides.* ? (@.status == "running" || @.status == "needs_reconciliation")')
-                       OR jsonb_path_exists(turns, '$[*].decided[*] ? (@.status == "running" || @.status == "needs_reconciliation")'))
-                ORDER BY updated_at DESC LIMIT 20"""
+_UNSETTLED = f"""SELECT c.id, c.title, {_TURNS} FROM core.chat_threads c
+                 WHERE c.updated_at > now() - interval '30 days'
+                   AND EXISTS (SELECT 1 FROM core.chat_turns t WHERE t.thread_id = c.id
+                               AND (jsonb_path_exists(t.body, '$.pending.calls.* ? (@.status == "running" || @.status == "needs_reconciliation")')
+                                    OR jsonb_path_exists(t.body, '$.asides.* ? (@.status == "running" || @.status == "needs_reconciliation")')
+                                    OR jsonb_path_exists(t.body, '$.decided[*] ? (@.status == "running" || @.status == "needs_reconciliation")')))
+                 ORDER BY c.updated_at DESC LIMIT 20"""
 
 
 async def reconciliation_cards(p: Principal) -> list[dict[str, Any]]:
@@ -750,18 +772,23 @@ async def list_threads(p: Principal) -> list[dict[str, Any]]:
 
 
 async def _save(p: Principal, thread_id: UUID | None, new_turns: list[dict[str, Any]], title: str, mode: str = "assistant") -> UUID:
+    """Thêm lượt vào cuối cuộc trò chuyện (chưa có / không phải của người này ⇒ mở cuộc mới). Mỗi lượt một dòng — không ghi lại các lượt cũ (ADR 0269)."""
     async with db.tenant_tx(p) as conn:
-        if thread_id:
-            cur = await conn.execute("UPDATE core.chat_threads SET turns = turns || %s, updated_at = now() WHERE id = %s RETURNING id",
-                                     (Jsonb(new_turns), thread_id))
+        tid: UUID | None = None
+        if thread_id:   # UPDATE giữ khoá dòng cuộc trò chuyện tới hết giao dịch ⇒ số thứ tự lượt cấp ở câu sau không trùng với lượt chạy song song
+            cur = await conn.execute("UPDATE core.chat_threads SET updated_at = now() WHERE id = %s RETURNING id", (thread_id,))
             row = await cur.fetchone()
-            if row:
-                return row["id"]
-        cur = await conn.execute("INSERT INTO core.chat_threads (user_id, title, turns, mode) VALUES (%s, %s, %s, %s) RETURNING id",
-                                 (p.user_id, title[:80], Jsonb(new_turns), mode))
-        row = await cur.fetchone()
-        assert row is not None
-        return row["id"]
+            tid = row["id"] if row else None
+        if tid is None:
+            cur = await conn.execute("INSERT INTO core.chat_threads (user_id, title, mode) VALUES (%s, %s, %s) RETURNING id", (p.user_id, title[:80], mode))
+            row = await cur.fetchone()
+            assert row is not None
+            tid = row["id"]
+        await conn.execute("""INSERT INTO core.chat_turns (thread_id, seq, body)
+                              SELECT %s, (SELECT coalesce(max(seq), 0) FROM core.chat_turns WHERE thread_id = %s) + t.n, t.body
+                              FROM jsonb_array_elements(%s) WITH ORDINALITY AS t(body, n)""", (tid, tid, Jsonb(new_turns)))
+        assert tid is not None
+        return tid
 
 
 FULL_TURNS = 4            # số lượt gần nhất giữ NGUYÊN (gồm lời gọi + kết quả công cụ) để hỏi tiếp được
@@ -1157,12 +1184,13 @@ def _limit(run: ToolRun) -> dict[str, Any]:
 
 # ── Người quyết đề xuất ⇒ chạy tiếp (quyết định 0049) ──
 
-_FIND = """SELECT id, turns FROM core.chat_threads
-           WHERE updated_at > now() - interval '30 days'
-             AND (jsonb_path_exists(turns, '$[*].pending.calls.*.card_id ? (@ == $c)', jsonb_build_object('c', %s::text))
-                  OR jsonb_path_exists(turns, '$[*].asides.*.card_id ? (@ == $c)', jsonb_build_object('c', %s::text))
-                  OR jsonb_path_exists(turns, '$[*].decided[*].card_id ? (@ == $c)', jsonb_build_object('c', %s::text)))
-           ORDER BY updated_at DESC LIMIT 1"""
+_FIND = f"""SELECT c.id, {_TURNS} FROM core.chat_threads c
+            WHERE c.updated_at > now() - interval '30 days'
+              AND EXISTS (SELECT 1 FROM core.chat_turns t WHERE t.thread_id = c.id
+                          AND (jsonb_path_exists(t.body, '$.pending.calls.*.card_id ? (@ == $c)', jsonb_build_object('c', %s::text))
+                               OR jsonb_path_exists(t.body, '$.asides.*.card_id ? (@ == $c)', jsonb_build_object('c', %s::text))
+                               OR jsonb_path_exists(t.body, '$.decided[*].card_id ? (@ == $c)', jsonb_build_object('c', %s::text))))
+            ORDER BY c.updated_at DESC LIMIT 1"""
 
 
 def _locate(turns: list[dict[str, Any]], card_id: str) -> tuple[int, str | None, dict[str, Any]] | None:
@@ -1235,8 +1263,7 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
 
     if decision == "dismiss":
         async with db.tenant_tx(p) as conn:
-            cur = await conn.execute("SELECT turns FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
-            locked = await cur.fetchone()
+            locked = await _locked(conn, thread_id)
             spot = _locate(locked["turns"], card_id) if locked else None
             if locked is None or spot is None:
                 await emit({"type": "error", "message": "Đề xuất này không còn chờ (cuộc trò chuyện đã cũ hoặc không phải của bạn)."})
@@ -1255,13 +1282,12 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
                 pend = turns[idx]["pending"]
                 pend["calls"][call_id].update(outcome)
                 resume = _may_resume(pend, idx, turns)
-            await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(turns), thread_id))
+            await _put_turn(conn, thread_id, idx, turns[idx])
     elif decision in preview.RECONCILED_MESSAGE:
         # ĐỐI SOÁT (rà 22/11): thẻ ``needs_reconciliation`` (gọi ngoài lỗi lưng chừng, quá hạn, tiến trình chết giữa chừng) chỉ đóng được bằng người đã
         # xem hệ ngoài: "đã thực hiện" ⇒ coi như xong (KHÔNG chạy lại lệnh) · "chưa thực hiện" ⇒ lỗi, muốn làm thì đề xuất mới. Không gọi ra ngoài lần nào.
         async with db.tenant_tx(p) as conn:
-            cur = await conn.execute("SELECT turns FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
-            locked = await cur.fetchone()
+            locked = await _locked(conn, thread_id)
             spot = _locate(locked["turns"], card_id) if locked else None
             if locked is None or spot is None:
                 await emit({"type": "error", "message": "Đề xuất này không còn chờ (cuộc trò chuyện đã cũ hoặc không phải của bạn)."})
@@ -1278,7 +1304,7 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
             entry.update(outcome)   # thẻ đã qua phần chạy tiếp nằm ở ``decided`` (mã lời gọi None) — sửa tại chỗ, không chạy tiếp lần hai
             if call_id is not None and call_id != ASIDE:
                 resume = _may_resume(turns[idx]["pending"], idx, turns)
-            await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(turns), thread_id))
+            await _put_turn(conn, thread_id, idx, turns[idx])
     else:
         # MỖI ĐỀ XUẤT CHỈ CHẠY ĐÚNG MỘT LẦN (ADR 0253) và DÙNG MỘT KẾT NỐI (rà Codex 21/11): khoá dòng cuộc trò chuyện và ghi kết quả trong
         # CÙNG giao dịch với lệnh (``executor.run(..., claim=, on_prepare=, on_done=, on_fail=)``). Với lệnh có ``op.prepare`` gọi hệ ngoài,
@@ -1304,8 +1330,7 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
 
         async def _claim(conn: Conn, prepared: bool) -> executor.Result | None:
             nonlocal turns, idx, locked_call_id, locked_entry, already, gone
-            cur = await conn.execute("SELECT turns FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
-            locked = await cur.fetchone()
+            locked = await _locked(conn, thread_id)
             sp = _locate(locked["turns"], card_id) if locked else None
             if locked is None or sp is None:
                 gone = True
@@ -1326,7 +1351,7 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
 
         async def _on_prepare(conn: Conn) -> None:
             _set_card({"status": "running", "message": "Đang thực hiện…", "started_at": time.time()}, may_resume=False)
-            await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(turns), thread_id))
+            await _put_turn(conn, thread_id, idx, turns[idx])
 
         async def _on_done(conn: Conn, r: executor.Result) -> None:
             nonlocal outcome
@@ -1335,14 +1360,13 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
                        **({"approval_id": str(r.approval_id)} if r.approval_id else {}),
                        "result": {"status": r.status, **outcome_of(r.status), "output": executor.jsonable(executor.storable(r.output)), "error": r.error}}
             _set_card(outcome, may_resume=True)
-            await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(turns), thread_id))
+            await _put_turn(conn, thread_id, idx, turns[idx])
 
         async def _on_fail(conn: Conn, r: executor.Result) -> None:
             # giao dịch MỚI (lượt gọi ngoài đã nhả kết nối) ⇒ đọc lại cuộc trò chuyện, cập nhật ``turns`` / ``idx`` dùng chung: phần chạy tiếp bên dưới
             # đọc đúng bản vừa ghi (thẻ lỗi là thẻ cuối của lượt ⇒ lượt vẫn chạy tiếp, model nhận kết quả thật của các thẻ khác — rà 22/11)
             nonlocal outcome, turns, idx, locked_call_id
-            cur = await conn.execute("SELECT turns FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
-            locked = await cur.fetchone()
+            locked = await _locked(conn, thread_id)
             sp = _locate(locked["turns"], card_id) if locked else None
             if locked is None or sp is None or sp[1] is None or sp[2]["status"] != "running":
                 return
@@ -1352,7 +1376,7 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
             outcome = {"status": status, "message": _decision_message({"message": r.error or "Thực hiện lỗi"}, status),
                        "result": {"status": r.status, **outcome_of(r.status), "output": None, "error": r.error}}
             _set_card(outcome, may_resume=True)
-            await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(turns), thread_id))
+            await _put_turn(conn, thread_id, idx, turns[idx])
 
         edited = "input" in init_entry and init_entry["input"] != executor.jsonable(input)
         with executor.tracing(f"chat:{row['turns'][init_idx].get('trace', '')}"):
@@ -1434,8 +1458,7 @@ async def _save_resumed(p: Principal, thread_id: UUID, idx: int, calls: dict[str
                         packed: list[dict[str, Any]] | None, waiting: bool, *, interrupted: str = "") -> None:
     """Ghi phần chạy tiếp vào đúng lượt đã soạn đề xuất (khoá cuộc trò chuyện)."""
     async with db.tenant_tx(p) as conn:
-        cur = await conn.execute("SELECT turns FROM core.chat_threads WHERE id = %s FOR UPDATE", (thread_id,))
-        locked = await cur.fetchone()
+        locked = await _locked(conn, thread_id)
         assert locked is not None
         fresh = locked["turns"]
         t = fresh[idx]
@@ -1453,7 +1476,7 @@ async def _save_resumed(p: Principal, thread_id: UUID, idx: int, calls: dict[str
             t.pop("pending", None)
         if interrupted and interrupted != live_turns.STOPPED:
             t["interrupted"] = interrupted
-        await conn.execute("UPDATE core.chat_threads SET turns = %s, updated_at = now() WHERE id = %s", (Jsonb(fresh), thread_id))
+        await _put_turn(conn, thread_id, idx, t)
 
 
 # Gợi ý của trợ lý theo VAI: lõi KHÔNG viết câu nào của ngành — câu nằm ở gói sở hữu thao tác (``Role.suggest / showcase`` của vai gói mình; ``Pack.hints``

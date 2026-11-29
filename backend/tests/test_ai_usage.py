@@ -30,7 +30,7 @@ async def test_runs_that_hit_the_limit_still_count_and_offer_to_continue(who: Wh
     assert "Tiếp tục" in out["text"] and row["ok"] is False and row["requests"] > 5          # đã tốn token dù không ra câu trả lời
     done = log.of("done")[-1]
     assert done["limit"] == {"steps": 20, "continue": chat.CONTINUE}                        # trợ lý thường: trần chung 20, app vẽ nút Tiếp tục
-    saved = await owner_val("SELECT turns->-1 FROM core.chat_threads WHERE id = %s", (out["thread_id"],))
+    saved = await owner_val("SELECT body FROM core.chat_turns WHERE thread_id = %s ORDER BY seq DESC LIMIT 1", (out["thread_id"],))
     assert saved["limit"]["steps"] == 20                                                     # mở lại cuộc trò chuyện vẫn thấy lượt dừng vì chạm trần
     calm = Log()
     await chat.chat_turn(sale1, "Chào em", emit=calm, model=Scripted(["Chào anh."]))

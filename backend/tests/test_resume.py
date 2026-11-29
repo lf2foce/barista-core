@@ -152,10 +152,40 @@ async def test_assistant_proposal_and_the_persons_confirmation_share_one_trace(w
     lead = first.proposals()[0]
     await chat.decide(sale1, lead["id"], "confirm", lead["input"], "k-trace-1", emit=Log(), model=model)
     trail = await owner_val("""SELECT jsonb_agg(jsonb_build_array(via, status) ORDER BY id) FROM core.audit_log
-                               WHERE command = 'crm.create_lead' AND trace = (SELECT 'chat:' || (t->>'trace') FROM core.chat_threads c,
-                               jsonb_array_elements(c.turns) t WHERE c.id = %s AND t->>'role' = 'assistant' LIMIT 1)""", (out["thread_id"],))
+                               WHERE command = 'crm.create_lead' AND trace = (SELECT 'chat:' || (body->>'trace') FROM core.chat_turns
+                               WHERE thread_id = %s AND body->>'role' = 'assistant' ORDER BY seq LIMIT 1)""", (out["thread_id"],))
     assert trail == [["agent", "proposed"], ["human", "ok"]]                                     # cùng một vết: trợ lý soạn → người xác nhận
     page = await executor.query(admin, "admin.agent_actions", {"days": 1})
     row = next(r for r in page.output["rows"] if r["command"] == "crm.create_lead" and r["step"] == "Người xác nhận" and r["who"] == sale1.name)
     chain = (await executor.query(admin, "admin.trace", {"audit_id": row["id"]})).output
     assert [i["title"].split(":")[0] for i in chain["blocks"][0]["items"]] == ["Trợ lý soạn đề xuất", "Người xác nhận"]
+
+
+async def test_each_turn_is_its_own_row_and_a_decision_rewrites_only_its_turn(who: Who) -> None:
+    """ADR 0269: lượt mới = dòng mới (seq liền nhau), không ghi lại các lượt cũ; người quyết thẻ ⇒ chỉ dòng của lượt có thẻ đổi; lượt riêng từng người (RLS)."""
+    from barista.db import db
+
+    sale1, sale2 = await who("sale1"), await who("sale2")
+    phone = fresh_phone()
+    model = Scripted(["Chào anh/chị.", [call("crm.create_lead", name="Khách theo lượt", phone=phone, offering_code="HSR")], "Đã thêm ạ."])
+    out = await chat.chat_turn(sale1, "Xin chào", emit=Log(), model=model)
+    tid = out["thread_id"]
+    first = await owner_val("SELECT jsonb_agg(jsonb_build_array(seq, body) ORDER BY seq) FROM core.chat_turns WHERE thread_id = %s", (tid,))
+    assert [s for s, _ in first] == [1, 2] and [b["role"] for _, b in first] == ["user", "assistant"]
+    second = Log()
+    await chat.chat_turn(sale1, "Thêm khách", emit=second, model=model, thread_id=tid)
+    rows = await owner_val("SELECT jsonb_agg(jsonb_build_array(seq, body) ORDER BY seq) FROM core.chat_turns WHERE thread_id = %s", (tid,))
+    assert [s for s, _ in rows] == [1, 2, 3, 4] and rows[:2] == first and rows[3][1]["pending"]
+    card = second.proposals()[0]
+    await chat.decide(sale1, card["id"], "confirm", card["input"], "k-rows-1", emit=Log(), model=model)
+    after = await owner_val("SELECT jsonb_agg(jsonb_build_array(seq, body) ORDER BY seq) FROM core.chat_turns WHERE thread_id = %s", (tid,))
+    assert after[:3] == rows[:3] and "pending" not in after[3][1] and after[3][1]["decided"][0]["status"] == "ok" and await _customers(phone) == 1
+    loaded = await chat.load_thread(sale1, tid)
+    assert loaded is not None and [t["role"] for t in loaded["turns"]] == ["user", "assistant", "user", "assistant"]
+    assert await chat.load_thread(sale2, tid) is None
+    async with db.tenant_tx(sale2, read_only=True) as conn:   # đọc thẳng bảng: lượt của người khác không lộ
+        cur = await conn.execute("SELECT count(*) AS n FROM core.chat_turns WHERE thread_id = %s", (tid,))
+        assert (await cur.fetchone())["n"] == 0   # type: ignore[index]
+    async with db.tenant_tx(sale1) as conn:   # không xoá từng lượt (chỉ thêm + ghi lại thân lượt của mình)
+        with pytest.raises(Exception, match="permission denied"):
+            await conn.execute("DELETE FROM core.chat_turns WHERE thread_id = %s", (tid,))
