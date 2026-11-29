@@ -7,6 +7,11 @@ khi việc xong / dừng. Tiến trình chết ⇒ ``DBOS.launch()`` lần sau c
 DBOS chỉ giữ NHỊP (ngủ / thức / chạy lại). Trạng thái việc nằm ở ``work.items`` — xoá sạch dữ liệu DBOS thì vòng đối soát
 dựng lại workflow từ bảng. Hệ thống DBOS dùng schema ``dbos`` trong cùng database (một bản sao lưu cho cả hai).
 
+GIỮ HẠN (ADR 0269 mục D): DBOS không tự dọn — mỗi bước / lần ngủ của một workflow là một dòng ``dbos.operation_outputs`` giữ mãi. ``prune_once`` (chạy
+trong vòng đối soát, nhịp ``work_prune_s``) xoá workflow ĐÃ KẾT THÚC quá ``work_history_days`` ngày bằng API của thư viện (``DBOS.list_workflows`` lọc
+trạng thái kết thúc + ``completed_before`` ⇒ ``DBOS.delete_workflows`` — xoá cả đầu vào / kết quả / bước của workflow đó). Workflow đang chạy / đang ngủ
+(``PENDING`` / ``ENQUEUED`` / ``DELAYED``) không bao giờ nằm trong danh sách; không tự ``DELETE`` bảng của thư viện.
+
 PHIÊN BẢN (quyết định 0026): DBOS chỉ chạy tiếp workflow cùng "application version"; mặc định version = băm mã nguồn
 workflow ⇒ sửa một dòng trong ``follow`` là mọi việc đang ngủ thành mồ côi sau deploy. Nên version CỐ ĐỊNH (``WORKFLOW_VERSION``)
 và nằm trong ID workflow. Sửa ``work.step`` (nội dung một bước) KHÔNG cần đổi. Đổi THỨ TỰ / SỐ bước, ``recv`` trong
@@ -17,8 +22,10 @@ việc mở chưa có workflow ID mới ⇒ khởi động lại từ bảng ``w
 import asyncio
 import contextvars
 import logging
+import time
 from collections.abc import Coroutine
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -32,6 +39,8 @@ log = logging.getLogger("barista.work")
 MAX_SLEEP_S = 6 * 3600   # ngủ tối đa một lèo — dù hẹn 1 ngày vẫn tự dậy kiểm 4 lần/ngày (sửa tay dữ liệu, lệch giờ…)
 ERROR_SLEEP_S = 300      # bước lỗi (DB chập chờn…) ⇒ ngủ ngần này rồi thử lại, không bỏ việc
 WORKFLOW_VERSION = "1"  # xem đầu file: chỉ tăng khi đổi thứ tự / số bước của ``follow``
+TERMINAL = ("SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED")   # workflow đã kết thúc (mọi trạng thái còn lại là đang chạy / chờ chạy)
+PRUNE_BATCH = 500
 _running = False
 
 
@@ -107,12 +116,38 @@ async def reconcile_once() -> int:
     return n
 
 
+async def prune_once(*, before: datetime | None = None) -> int:
+    """Dọn sổ DBOS: xoá workflow ĐÃ KẾT THÚC trước ``before`` (mặc định: quá ``work_history_days`` ngày) cùng đầu vào / kết quả / các bước của nó. Trả số
+    workflow đã xoá. Việc còn mở mà workflow của nó đã kết thúc lỗi từ lâu ⇒ vòng đối soát dựng lại từ ``work.items`` (như khi dữ liệu DBOS mất)."""
+    if not _running or (before is None and settings.work_history_days <= 0):
+        return 0
+    cutoff = (before or datetime.now(UTC) - timedelta(days=settings.work_history_days)).isoformat()
+    n = 0
+    while True:
+        old = await DBOS.list_workflows_async(status=list(TERMINAL), completed_before=cutoff, limit=PRUNE_BATCH, load_input=False, load_output=False)
+        ids = [w.workflow_id for w in old if w.status in TERMINAL]   # kiểm lại trạng thái từng dòng: không dựa riêng vào bộ lọc của thư viện
+        if not ids:
+            return n
+        await DBOS.delete_workflows_async(ids)
+        n += len(ids)
+        if len(old) < PRUNE_BATCH:
+            return n
+
+
 async def _reconcile_forever(interval_s: float) -> None:
+    pruned_at: float | None = None
     while True:
         try:
             await reconcile_once()
         except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
             log.exception("đối soát việc theo dõi lỗi")
+        if settings.work_prune_s > 0 and (pruned_at is None or time.monotonic() - pruned_at >= settings.work_prune_s):
+            pruned_at = time.monotonic()
+            try:
+                if n := await prune_once():
+                    log.info("đã dọn %d workflow kết thúc quá %d ngày khỏi sổ DBOS", n, settings.work_history_days)
+            except Exception:
+                log.exception("dọn sổ DBOS lỗi")
         await asyncio.sleep(interval_s)
 
 

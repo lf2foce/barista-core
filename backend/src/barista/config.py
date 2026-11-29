@@ -163,6 +163,10 @@ class Settings(BaseSettings):
     work_engine: bool = True
     dbos_database_url: str = ""  # trống ⇒ dùng owner_database_url (schema "dbos" trong cùng database)
     work_reconcile_s: float = 300.0
+    # Giữ hạn sổ DBOS (ADR 0269 mục D): workflow ĐÃ KẾT THÚC quá ngần này ngày bị dọn cùng mọi bước / tin của nó (dbos.operation_outputs…) — workflow
+    # đang chạy / đang ngủ không bao giờ bị đụng; trạng thái việc nằm ở work.items nên dọn không mất gì. 0 = không dọn.
+    work_history_days: int = 14
+    work_prune_s: float = 21600.0   # nhịp dọn (6 giờ); lượt đầu ngay khi tiến trình lên
     # Vòng quét hạn xử lý lead (quyết định 0034): chấm hạn gọi, thu hồi, chia lại hàng chờ. 0 = tắt.
     leadflow_sweep_s: float = 60.0
     morning_interval_s: float = 900.0   # vòng soạn đề xuất buổi sáng (0074 A) — mỗi công ty một lượt / ngày sau 6 giờ của công ty đó (0169); 0 = tắt

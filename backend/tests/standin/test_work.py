@@ -3,7 +3,7 @@ theo dõi ở gói nền: mở khi ký (người phụ trách chọn theo ma tr�
 công cụ hẹp, quyền nạp lại mỗi lần chạy, DBOS chỉ giữ nhịp, bảng đo kết quả."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -134,6 +134,24 @@ async def test_dbos_sleeps_then_wakes_on_receipt(who: Who, company: UUID, monkey
         handle = await work_runtime.DBOS.retrieve_workflow_async(work_runtime.workflow_id(item))
         assert await asyncio.wait_for(handle.get_result(), timeout=15) == "done"
         assert await owner_val("SELECT status FROM work.items WHERE id = %s", (item,)) == "done"
+
+        # GIỮ HẠN sổ DBOS (ADR 0269 mục D): chỉ workflow ĐÃ KẾT THÚC quá hạn bị dọn (cùng các bước của nó); workflow đang ngủ thì không bao giờ
+        _, sleeping, _ = await _signed(who, days_ago=40)
+        for _ in range(100):
+            if await owner_val("SELECT status FROM work.items WHERE id = %s", (sleeping,)) == "waiting":
+                break
+            await asyncio.sleep(0.1)
+        done_id, live_id = work_runtime.workflow_id(item), work_runtime.workflow_id(sleeping)
+        steps = "SELECT count(*) FROM dbos.operation_outputs WHERE workflow_uuid = %s"
+        assert await owner_val(steps, (done_id,)) > 0 and await owner_val(steps, (live_id,)) > 0
+        assert await work_runtime.prune_once() == 0                                          # vừa xong: còn trong hạn giữ (14 ngày)
+        assert await work_runtime.DBOS.get_workflow_status_async(done_id) is not None
+        assert await work_runtime.prune_once(before=datetime.now(UTC) + timedelta(minutes=1)) >= 1
+        assert await work_runtime.DBOS.get_workflow_status_async(done_id) is None and await owner_val(steps, (done_id,)) == 0
+        live = await work_runtime.DBOS.get_workflow_status_async(live_id)
+        assert live is not None and live.status == "PENDING" and await owner_val(steps, (live_id,)) > 0   # đang ngủ ⇒ nguyên vẹn
+        assert await owner_val("SELECT status FROM work.items WHERE id = %s", (item,)) == "done"            # trạng thái việc không nằm ở DBOS
+        await work_runtime.DBOS.cancel_workflow_async(live_id)   # không để workflow ngủ lại cho lần khởi động DBOS sau trong cùng DB test
     finally:
         work_runtime.shutdown()
 
