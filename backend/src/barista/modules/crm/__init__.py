@@ -75,7 +75,10 @@ Pack("crm", "Khách hàng",
                                      "Giao dịch nào đang chờ tôi xác nhận?"),
                              grants=(("crm", "all", "read write"), ("leadflow", "all", "read write"), ("kb.common", "all", "read"),
                                      ("papers", "team", "read write"), ("flow", "team", "read write"), ("flow.templates", "all", "read"),
-                                     ("talk", "team", "read write"), ("training", "own", "read write"),)),
+                                     ("talk", "team", "read write"), ("training", "own", "read write"),
+                                     # 0270 C: vai lập hợp đồng xem / sửa giấy tờ tuỳ thân, địa chỉ của khách — quyền lên tài nguyên của gói Danh bạ, khai ở VAI
+                                     # (lệnh ghi của tài nguyên này đòi `manage`; không ở Pack.grants của gói ngành: test_pack_grants_only_open_the_packs_own_resources)
+                                     ("parties.identity", "all", "read write manage"),)),
          "coordinator": Role("Điều phối lead", ai_tier="basic", tools=("leadflow", "crm.leads", "crm.create_lead"),
                              home=("sales", ("leads", "overview", "campaigns")),
                              picker=("Chức năng", "Team Digital: nạp lead nguồn ngoài, chia cho sale (có gợi ý người nhận) — không thấy tiền.", "Còn lead nào đang chờ tôi chia?"),

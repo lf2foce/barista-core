@@ -64,6 +64,11 @@ async def test_identity_papers_and_typed_addresses_live_on_the_person_and_are_pr
     assert number in str(seen) and "Số 2 phố Mẫu" in str(seen)
     assert "parties.save_id_document" not in {a["command"] for a in seen["actions"]}
     assert (await executor.run(director, "parties.save_id_document", {"party_id": pid, "kind": "passport", "number": "C7654321"})).status == "denied"
+    # sales admin (vai lập hợp đồng) đọc và sửa được — quyền khai ở VAI (29/11/2026)
+    sa = await who("salesadmin")
+    async with db.tenant_tx(sa) as conn:   # không có quyền Danh bạ cả công ty ⇒ không mở trang người; giấy tờ thấy được ở tầng DB (hồ sơ giao dịch đọc qua đó)
+        assert (await (await conn.execute("SELECT count(*) AS n FROM parties.id_documents WHERE party_id = %s", (pid,))).fetchone() or {})["n"] == 2
+    assert sa.can("parties.identity", "manage")   # sửa trên hồ sơ giao dịch (hợp đồng hẹp của gói ngành); trang người của Danh bạ cần thêm quyền Danh bạ
     # riêng tư: kế toán (có quyền danh mục) và sale không có parties.identity — kiểm ở tầng DB ngay dưới
     for p in (accountant, sale):   # RLS ở DB: bảng con không trả dòng nào cho người thiếu quyền, kể cả kế toán có quyền danh mục
         async with db.tenant_tx(p) as conn:
