@@ -273,6 +273,13 @@ async def test_a_renamed_pack_takes_over_the_ledger_rows_of_its_old_key(monkeypa
         got = await _ledger(URL)
         assert {k: v[0] for k, v in got.items() if k[0] == "training"} == {k: v[0] for k, v in mine.items()}
         assert all(got[k][1] == f"learning/{k[1]}" for k in mine)
+        # bản cài còn đặt khoá cũ ở BARISTA_PACKS ⇒ lời dừng lúc khởi động nêu khoá mới (kernel/packs.check_config đọc cùng ``renamed_from``)
+        from barista.config import settings
+        from barista.kernel import packs
+
+        monkeypatch.setattr(settings, "packs", "learning,kpi")
+        with pytest.raises(RuntimeError, match=r"learning \(nay là training\)"):
+            packs.check_config()
     finally:
         await reset_schemas(URL)
 
