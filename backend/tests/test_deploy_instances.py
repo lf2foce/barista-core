@@ -78,6 +78,10 @@ def test_the_sample_install_renders_byte_identical_to_the_pinned_files():
     gated = '          "traefik.http.routers.demo-web.middlewares": "demo-gate,demo-edge",'
     assert stack.count(gated) == 1
     stack = stack.replace(gated, '        "traefik.http.routers.demo-web.middlewares": "demo-edge",')
+    # tên công ty mẫu bỏ nhãn "(dữ liệu giả)" 29/11/2026 — bản ghim mang tên cũ
+    named = '"BARISTA_DEMO_COMPANY": "Sàn mẫu"'
+    assert stack.count(named) == 1
+    stack = stack.replace(named, '"BARISTA_DEMO_COMPANY": "Sàn mẫu (dữ liệu giả)"')
     assert hashlib.sha256(stack.encode()).hexdigest() == STACK_SHA256
     assert hashlib.sha256(compose.encode()).hexdigest() == COMPOSE_SHA256
 
@@ -491,7 +495,7 @@ async def test_the_one_person_shop_profile_is_a_core_company_packs_only_add_thei
     real = md.entry_points
     monkeypatch.setattr(md, "entry_points", lambda **kw: md.EntryPoints([]) if kw.get("group") == seed.SAMPLE_GROUP else real(**kw))
     assert "cua-hang" in seed.profiles() and seed.profile_packs("cua-hang") == ()
-    tid = await seed.shop_company(name=f"Cửa hàng thử {uuid.uuid4().hex[:6]} (dữ liệu giả)")
+    tid = await seed.shop_company(name=f"Cửa hàng thử {uuid.uuid4().hex[:6]}")
     chu = await seed.who(tid, "chu", seed.SHOP_DOMAIN)
     assert {"finance", "talk"} <= set(await seed._packs_on(tid))
     members = await seed._owner_rows("SELECT count(*) AS n FROM core.memberships WHERE tenant_id = %s AND active", (tid,))

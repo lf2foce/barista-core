@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import eval_assistant as ev
 
 DOMAIN = "luong-vanphong.demo"
-TENANT = "Công ty Văn phòng Mẫu Sao Mai (dữ liệu giả)"
+TENANT = "Công ty Văn phòng Mẫu Sao Mai"
 ROLE_NAME = {"nvchi": "nhân viên", "nvbinh": "nhân viên", "nvan": "nhân viên", "truongkd": "trưởng đội", "nhansu": "nhân sự", "luong": "phụ trách lương",
              "ketoan": "kế toán"}
 APPROVE = {"core.decide"}

@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # đăng nhập dev nhận cả khi không có X-Demo-Key — app iPhone / Mac gọi thẳng API (không qua BFF giữ khoá) cũng thấy trang chọn vai như web. deploy.py
     # đặt theo file bản cài, không đặt tay; production từ chối khởi động khi bật (barista/production.py).
     demo_open: bool = False
-    demo_company: str = ""   # tên công ty của bản cài demo (seed) — trống = "Sàn mẫu (dữ liệu giả)"; bản cài cho khách đặt tên khách
+    demo_company: str = ""   # tên công ty của bản cài demo (seed) — trống = "Sàn mẫu"; bản cài cho khách đặt tên khách
     # Gói MẶC ĐỊNH của bản cài (vd "crm,finance,marketing,talk"), cách nhau dấu phẩy — trống = mọi gói đều mặc định (máy dev). Mọi công
     # ty có quyền bật các gói này; gói khác vẫn bày ở chợ gói ("Liên hệ để mở"), nhà cung cấp cấp quyền khi khách trả tiền (python -m barista.entitle).
     packs: str = ""

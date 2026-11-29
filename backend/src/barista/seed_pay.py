@@ -73,7 +73,7 @@ async def _runs(luong: Principal) -> dict[str, Any]:
 SERVICE_ROWS = [("ktvlan", "goi_dau", 6), ("ktvlan", "massage", 3), ("ktvlan", "cham_soc_da", 2), ("ktvmai", "massage", 5), ("ktvmai", "goi_dau", 4)]
 
 
-async def service_shop(domain: str = SERVICE_DOMAIN, name: str = "Cơ sở Chăm sóc Mẫu Hoa (dữ liệu giả)", *, runs: bool = True) -> dict[str, Any]:
+async def service_shop(domain: str = SERVICE_DOMAIN, name: str = "Cơ sở Chăm sóc Mẫu Hoa", *, runs: bool = True) -> dict[str, Any]:
     """Kỹ thuật viên cộng tác hưởng theo lượt; lượt dịch vụ nhập từ bảng Excel của cơ sở qua Nhập dữ liệu — đúng lệnh như nhập tay, từng dòng."""
     tid = await create_tenant(name, domain, people=[("chu", "Kiều Bảo Ngọc", "admin", "QT", True), *OFFICE,
                                                      ("ktvlan", "Lý Thị Lan", "staff", "HCNS", False), ("ktvmai", "Vương Ngọc Mai", "staff", "HCNS", False)],
@@ -100,7 +100,7 @@ STAFF = [("truongkd", "Đặng Quốc Việt", "team_lead", "KD-A", True, 24_000
          ("nvbinh", "Phí Thị Bình", "sale", "KD-A", False, 13_000_000), ("nvchi", "Lương Bảo Chi", "staff", "KD-A", False, 11_000_000)]
 
 
-async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng Mẫu Sao Mai (dữ liệu giả)", *, runs: bool = True,
+async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng Mẫu Sao Mai", *, runs: bool = True,
                  close: bool = True) -> dict[str, Any]:
     """Công ty văn phòng: Nhân sự (``nhansu``) đặt địa điểm theo IP văn phòng + giờ hành chính, gán chấm công, cấp phép năm; nhân viên kinh doanh chấm
     theo giờ vào / ra (nhập lịch sử như tệp máy chấm, có IP), trưởng đội xét giờ có cờ + duyệt đơn; tháng trước đã chốt cả công ty ⇒ công sang Lương;

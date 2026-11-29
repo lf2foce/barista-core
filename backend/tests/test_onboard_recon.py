@@ -99,7 +99,7 @@ async def test_go_live_refuses_until_steps_runs_and_signatures_are_done_then_run
     assert r.status == "invalid" and "chưa ký" in (r.error or "")
     r = await executor.run(admin, "onboard.sign", {"run_id": str(final.run_id)})
     assert r.status == "invalid" and "lý do" in (r.error or "")   # còn lệch ⇒ ký phải ghi lý do chấp nhận
-    await approved(admin, "onboard.sign", run_id=str(final.run_id), note="Chấp nhận lệch tháng 10 (dữ liệu giả)")
+    await approved(admin, "onboard.sign", run_id=str(final.run_id), note="Chấp nhận lệch tháng 10")
     assert await _blockers(gd) == []
     r = await executor.run(gd, "onboard.go_live", {"cut_date": cut, "note": "Theo biên bản go / no-go giả"})
     assert r.status == "ok", r.error   # chủ tài khoản duy nhất ⇒ chạy ngay (nhật ký ghi tự duyệt)
@@ -153,7 +153,7 @@ async def test_exceptions_alone_block_go_live_until_signed_with_a_reason_and_eve
     assert any("ngoại lệ chưa ký" in b for b in blockers), blockers
     r = await executor.run(admin, "onboard.sign", {"run_id": str(final.run_id), "note": "  "})
     assert r.status == "invalid"
-    await approved(admin, "onboard.sign", run_id=str(final.run_id), note="Dòng 2 không có tên ở hệ cũ — bỏ (dữ liệu giả)")
+    await approved(admin, "onboard.sign", run_id=str(final.run_id), note="Dòng 2 không có tên ở hệ cũ — bỏ")
     assert await owner_val("SELECT exceptions FROM onboard.signoffs WHERE run_id = %s", (final.run_id,)) == 1
     assert await _blockers(gd) == []
     # nguồn thứ hai mới chạy thử ⇒ ngày chuyển lại bị chặn vì nguồn đó chưa có lượt cuối

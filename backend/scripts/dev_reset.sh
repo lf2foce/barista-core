@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DỰNG LẠI DB DEV GIẢ (runbook 18) — công ty "Sàn mẫu (dữ liệu giả)": nền = hồ sơ san-moi-gioi-demo (9 tháng lịch sử, câu chuyện phân tích) của gói Bất động sản + các gói của bản cài
+# DỰNG LẠI DB DEV GIẢ (runbook 18) — công ty "Sàn mẫu": nền = hồ sơ san-moi-gioi-demo (9 tháng lịch sử, câu chuyện phân tích) của gói Bất động sản + các gói của bản cài
 # sàn môi giới + ngân sách / Meta / chấm công / lương / đào tạo…, rồi lớp BỒI (seed_devmock) cho mọi màn.
 #
 # NHANH: phần nặng (migration + nền + lớp bồi tĩnh; đo 15/11: ~1–4 phút máy rảnh, gấp mấy lần khi máy bận) dựng MỘT lần vào DB MẪU `<db>_template`; mỗi lần reset chỉ xoá DB dev, nhân bản từ DB mẫu (vài giây)
@@ -56,7 +56,7 @@ new_db() {
 
 SITE="$PWD/.dev-site"
 export PYTHONPATH="$PWD/src:$("$PY" scripts/dev_packs.py "$SITE" "$PACKS_DIR" $DEV_PACKS)"
-unset BARISTA_ENV BARISTA_PACKS BARISTA_DEMO_COMPANY   # máy dev: mọi gói đã cài đều bật được; tên công ty mặc định đã là "Sàn mẫu (dữ liệu giả)"
+unset BARISTA_ENV BARISTA_PACKS BARISTA_DEMO_COMPANY   # máy dev: mọi gói đã cài đều bật được; tên công ty mặc định đã là "Sàn mẫu"
 use_db() {
   export BARISTA_DATABASE_URL="postgresql://barista_app:barista_app@localhost:5432/$1"
   export BARISTA_OWNER_DATABASE_URL="postgresql://barista_owner:barista_owner@localhost:5432/$1"
@@ -94,7 +94,7 @@ echo "== File Excel thử nhập"
 echo "== Xong sau $(( $(date +%s) - T0 )) giây"
 cat <<MSG
 
-Đăng nhập dev (không mật khẩu; màn đầu chọn vai) — công ty "Sàn mẫu (dữ liệu giả)":
+Đăng nhập dev (không mật khẩu; màn đầu chọn vai) — công ty "Sàn mẫu":
 MSG
 psql -h "${PGHOST:-localhost}" -d "$DB" -At -F '  ' -c "SELECT rpad(u.email, 26), rpad(m.role, 15), u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.active ORDER BY array_position(ARRAY['director','admin','accountant','team_lead','sale','sales_admin','marketing_head','marketer','coordinator','payroll','hr_officer','office','staff'], m.role), u.email" | sed 's/^/  /'
 cat <<MSG

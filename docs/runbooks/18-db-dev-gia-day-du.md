@@ -15,7 +15,7 @@ Cần Postgres local (`dev-db.sh` chạy tự động), python của lõi có đ
 
 | DB | Là gì | Dùng để |
 |---|---|---|
-| `barista_erp_dev` | **GIẢ** — công ty "Sàn mẫu (dữ liệu giả)", dựng bằng lệnh trên | bấm thử, quay / chụp màn hình demo, dev hằng ngày |
+| `barista_erp_dev` | **GIẢ** — công ty "Sàn mẫu", dựng bằng lệnh trên | bấm thử, quay / chụp màn hình demo, dev hằng ngày |
 | `barista_erp_dev_template` | **GIẢ** — bản dựng sẵn để nhân bản | không nối app vào; script tự quản |
 | `barista_erp_accounting` | GIẢ — công ty dịch vụ kế toán (runbook 01) | thử gói kế toán |
 | `barista_erp_test_<mã>_gw*`, `barista_erp_upgrade_*` | tạm của pytest | tự xoá khi xong |

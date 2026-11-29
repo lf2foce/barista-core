@@ -8,7 +8,7 @@
  "db_host": "bank-postgres",
  "api_host": "bank-api.vi-du.test",
  "web_host": "bank.vi-du.test",
- "demo_company": "Ngân hàng Mẫu (dữ liệu giả)",
+ "demo_company": "Ngân hàng Mẫu",
  "seed_profile": "bank",
  "gate_user": "bank",
  "cron_file": "/etc/cron.d/bank-backup",

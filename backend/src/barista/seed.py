@@ -32,7 +32,7 @@ from barista.kernel.migrate import migrate
 from barista.kernel.principal import Principal, system_principal
 
 # Tên công ty demo là CẤU HÌNH của bản cài (BARISTA_DEMO_COMPANY), không phải của lõi — mặc định đánh dấu rõ là dữ liệu giả.
-TENANT = settings.demo_company.strip() or "Công ty mẫu (dữ liệu giả)"
+TENANT = settings.demo_company.strip() or "Công ty mẫu"
 COMPANY = settings.demo_company.strip() or "Công ty mẫu"
 BRAND = settings.demo_company.strip() or "Mẫu"   # phần tên riêng ghép vào tên pháp nhân GIẢ
 # Pháp nhân (0099): công ty mẫu nhiều pháp nhân — mặc định "CHINH" (tên công ty) + hai pháp nhân dịch vụ / miền Nam. Tên, mã số thuế GIẢ; gói ngành
@@ -685,7 +685,7 @@ async def sample_company(name: str = TENANT, profile: str = "sample", extra_pack
 # chính, công tắc của công ty một người); gói đã cài khai ``PROFILES`` chứa "cua-hang" được bật và tự góp dữ liệu mẫu của nó (``prepare`` / ``seed`` /
 # ``finish`` của phần mẫu) — gói không tạo công ty, không biết gói khác. Bộ gói thực tế = gói bản cài ghim (chỉ gói đã cài mới có phần mẫu).
 SHOP_PROFILE = "cua-hang"
-SHOP_NAME = "Cửa hàng mẫu (dữ liệu giả)"
+SHOP_NAME = "Cửa hàng mẫu"
 SHOP_DOMAIN = "cuahang.demo"
 SHOP_PEOPLE = [("chu", "Nguyễn Thị Hoa", "admin", "QT", True)]
 SHOP_PACKS = ("finance", "talk")
