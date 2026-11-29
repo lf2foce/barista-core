@@ -6,13 +6,13 @@
   được). ``papers`` không biết ngành nào; ô chung (pháp nhân, người ký, ngày lập) đọc ở ``core.legal_entities`` (một nguồn — ADR 0269) + tài khoản nhận tiền của pháp nhân ở Tài chính.
 * SỐ SỐNG (ADR 0251 — sửa 0118): bản chưa cấp số LUÔN là số mới nhất của hồ sơ — mở / tải / ban hành đều đọc lại ``papers.field_values`` bằng quyền người
   đang xem; không có "bản N", không có "Cập nhật số từ hồ sơ". Chỉ dữ kiện NGƯỜI NHẬP (ô hồ sơ không giữ) lưu theo giấy (``papers.entries``: ai, lúc nào,
-  căn cứ). Ban hành = chốt số (MỘT bản chốt ở ``revisions`` + ``fields``, ``via='issue'``) + cấp số + cất .docx đóng băng (``kernel/files.py``, 0122);
+  căn cứ). Ban hành = chốt số (MỘT bản chốt trên chính tờ giấy — ``papers.documents.sealed``, ADR 0269) + cấp số + cất .docx đóng băng (``kernel/files.py``, 0122);
   số đổi giữa lúc xem và lúc bấm ⇒ căn cứ của lệnh (0071, ``issue_basis``) báo "xem lại". Còn ô thiếu ⇒ không ban hành.
 """
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -150,16 +150,16 @@ def _mark(rows: dict[str, dict[str, Any]], rec: dict[str, Any]) -> str:
     return mark({"entity": str(rec.get("entity_id") or ""), **{k: r["value"] if r["origin"] == "record" else None for k, r in rows.items()}})
 
 
-async def _write_rev(ctx: Ctx, doc_id: Any, rev: int, rows: dict[str, dict[str, Any]], body: str, mk: str) -> None:
-    """BẢN CHỐT lúc ban hành (0251): ô nào từ hồ sơ nào / người nhập — trang của giấy đã cấp số đọc từ đây (số không đổi theo hồ sơ nữa)."""
-    await ctx.exec("""INSERT INTO papers.revisions (document_id, rev, via, mark, body, missing, changes, created_by)
-                      VALUES (%s, %s, 'issue', %s, %s, '{}', '[]', %s)""", (doc_id, rev, mk, body, ctx.p.user_id))
-    async with ctx.conn.cursor() as cur:
-        await cur.executemany(
-            """INSERT INTO papers.fields (document_id, rev, key, label, kind, value, display, origin, source, reason, entered_by, entered_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            [(doc_id, rev, r["key"], r["label"], r["kind"], None if r["value"] is None else Jsonb(r["value"]), r["display"], r["origin"],
-              Jsonb(r["source"]), r["reason"], r["entered_by"], r["entered_at"]) for r in rows.values()])
+def _sealed(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """BẢN CHỐT lúc ban hành (0251; một cột của tờ giấy — ADR 0269): ô nào từ hồ sơ nào / ai nhập lúc nào — trang của giấy đã cấp số đọc từ đây (số không
+    đổi theo hồ sơ nữa)."""
+    return {r["key"]: {"label": r["label"], "kind": r["kind"], "value": r["value"], "display": r["display"], "origin": r["origin"], "source": r["source"],
+                       "reason": r["reason"], "entered_by": str(r["entered_by"]) if r["entered_by"] else None,
+                       "entered_at": r["entered_at"].isoformat() if r["entered_at"] else None} for r in rows.values()}
+
+
+def _unsealed(sealed: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    return {k: {**r, "key": k, "entered_at": datetime.fromisoformat(r["entered_at"]) if r.get("entered_at") else None} for k, r in (sealed or {}).items()}
 
 
 def _content(t: dict[str, Any], filled: Any, notes: list[str]) -> dict[str, Any]:
@@ -601,7 +601,7 @@ COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / 
 
 async def freeze(ctx: Ctx, d: dict[str, Any]) -> None:
     """Gọi từ ``papers.issue`` (đã khoá dòng, đã kiểm thẩm quyền): đọc số MỚI NHẤT bằng quyền người bấm; còn ô thiếu ⇒ chặn; đủ ⇒ CHỐT nội dung lên giấy
-    + một bản chốt nguồn từng ô (``via='issue'``). Số đổi giữa lúc xem và lúc bấm đã bị căn cứ của lệnh chặn trước handler (``issue_basis``)."""
+    + bản chốt nguồn từng ô (``sealed``). Số đổi giữa lúc xem và lúc bấm đã bị căn cứ của lệnh chặn trước handler (``issue_basis``)."""
     t, subj, rec, sheet = await live(ctx, d)
     if rec.get("blocked"):
         raise Invalid(f"{rec['title']}: {rec['blocked']} — không {FAMILIES[family_of(d['authority'])]['issue'].lower()} được")
@@ -612,10 +612,8 @@ async def freeze(ctx: Ctx, d: dict[str, Any]) -> None:
                 ([f"hồ sơ còn thiếu: {_label(subj, record_)} — bổ sung ở hồ sơ gốc"] if record_ else []) + \
                 ([f"còn thiếu: {_label(subj, person)} — chạm ô trống trên giấy để điền"] if person else [])
         raise Invalid(f"Chưa {FAMILIES[family_of(d['authority'])]['issue'].lower()} được — " + "; ".join(parts) + ".")
-    rev = d["rev"] + 1
-    await ctx.exec("UPDATE papers.documents SET content = %s, title = %s, rev = %s WHERE id = %s",
-                   (Jsonb(_content(t, sheet.filled, sheet.notes)), sheet.filled.title.upper(), rev, d["id"]))
-    await _write_rev(ctx, d["id"], rev, sheet.rows, sheet.filled.markdown, sheet.mark)
+    await ctx.exec("UPDATE papers.documents SET content = %s, title = %s, sealed = %s WHERE id = %s",
+                   (Jsonb(_content(t, sheet.filled, sheet.notes)), sheet.filled.title.upper(), Jsonb(executor.jsonable(_sealed(sheet.rows))), d["id"]))
 
 
 async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
@@ -829,7 +827,7 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
         compose = await _compose_panel(ctx, d, subj, sheet, fill_ok)
     else:
         content = d["content"]
-        rows = {r["key"]: r for r in await ctx.all("SELECT * FROM papers.fields WHERE document_id = %s AND rev = %s", (d["id"], d["rev"]))}
+        rows = _unsealed(d["sealed"])
         head.append(await _belongs(ctx, d, subj, d["summary"].removeprefix(t["name"] + " — ")))
         head.append(ui.field("Số", d["symbol"] or "—"))
     actions += tail_actions(ctx, d)

@@ -135,7 +135,7 @@ async def test_order_slip_reads_live_numbers_and_issues_once(who: Who) -> None:
     await ok(sale, "papers.set_field", paper_id=pid, key="customer_address", value="Số 9 phố Mẫu, Hà Nội", reason="khách cung cấp")
     person = await owner_val("SELECT row_to_json(e) FROM papers.entries e WHERE document_id = %s AND key = 'customer_address'", (draft["paper_id"],))
     assert person["entered_by"] == str(sale.user_id) and person["reason"] == "khách cung cấp"
-    assert await owner_val("SELECT count(*) FROM papers.revisions WHERE document_id = %s", (draft["paper_id"],)) == 0   # không còn "bản N" khi đang lập
+    assert await owner_val("SELECT sealed FROM papers.documents WHERE id = %s", (draft["paper_id"],)) is None   # đang lập: chưa có bản chốt (ADR 0269)
 
     # hồ sơ đổi ⇒ giấy tự theo, không nút "cập nhật số"; người đang xem bản cũ bấm phát hành ⇒ "xem lại" (căn cứ 0071), không cấp số
     seen = next(a for a in (await q(admin, "papers.view", paper_id=pid))["actions"] if a["command"] == "papers.issue")["basis"]
@@ -165,8 +165,11 @@ async def test_order_slip_reads_live_numbers_and_issues_once(who: Who) -> None:
     assert (await q(admin, "papers.export", paper_id=pid))["docx_b64"] == first
     assert "giai đoạn 2" not in str((await q(admin, "papers.view", paper_id=pid))["sheet"])   # trang đã phát hành đọc bản chốt
     assert (await executor.run(sale, "papers.set_field", {"paper_id": pid, "key": "customer_address", "value": "x"})).status == "invalid"
-    revs = await owner_val("SELECT array_agg(via ORDER BY rev) FROM papers.revisions WHERE document_id = %s", (draft["paper_id"],))
-    assert revs == ["issue"]
+    sealed = await owner_val("SELECT sealed FROM papers.documents WHERE id = %s", (draft["paper_id"],))   # MỘT bản chốt, trên chính tờ giấy (ADR 0269)
+    assert sealed["customer_address"]["origin"] == "person" and sealed["customer_address"]["entered_by"] == str(sale.user_id)
+    assert sealed["customer_address"]["entered_at"] and sealed["customer_address"]["reason"] == "khách cung cấp"
+    assert any(c["origin"] == "record" and c["value"] is not None for c in sealed.values())
+    assert any("nhập" in f["value"] for sec in issued["sections"] for f in sec.get("fields", []))   # trang đã phát hành hiện ai nhập / lúc nào từ bản chốt
     row = next(r for r in (await q(admin, "papers.list", family="record"))["rows"] if str(r["id"]) == pid)
     assert row["state"] == "record.issued" and row["can_issue"] is False
 

@@ -83,6 +83,9 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/1
 # payment_reversals, receivable_credits) ⇒ DỪNG dịch vụ
 ACCT_NEAT = {"finance/115_payable_facts.sql", "finance/116_payout_kinds.sql", "finance/117_bank_lines.sql", "finance/118_corrections.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | ACCT_NEAT
+# ADR 0269 đợt 3: bản chốt giấy tờ thành cột papers.documents.sealed (bỏ papers.revisions / fields mà bản cũ còn ghi lúc ban hành) ⇒ DỪNG dịch vụ
+NEAT_3 = {"base/124_papers_sealed.sql"}
+NEW_MAINTENANCE = NEW_MAINTENANCE | NEAT_3
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
 NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
@@ -1234,7 +1237,7 @@ async def test_0104_reclassifies_wallets_per_entity_without_replaying_cash_or_ex
                                "schedule/070_calendar.sql", "crm/069_appointments_on_calendar.sql",   # 0158
                                    "base/112_team_terms.sql", "hr/068_structure_to_core.sql",   # 0256
                                    "base/120_role_config_columns.sql", "base/122_kb_document_file.sql", "finance/119_paper_bank_account.sql",
-                                   "base/123_remote_app_events_column.sql"} | ACCT_NEAT   # ADR 0269
+                                   "base/123_remote_app_events_column.sql"} | ACCT_NEAT | NEAT_3   # ADR 0269
         await migrate(URL)
         assert await migrate(URL) == []
         async with await AsyncConnection[dict[str, Any]].connect(URL, row_factory=dict_row) as c:

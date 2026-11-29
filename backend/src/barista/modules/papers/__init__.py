@@ -783,8 +783,8 @@ async def _store_issued(ctx: Ctx, paper_id: UUID) -> None:
     assert d is not None
     name = f"{d['symbol'].replace('/', '-')} {d['kind_label']}.docx"
     stored = await files.put(ctx, render_docx(d, await settings(ctx)), name, DOCX)
-    await ctx.exec("INSERT INTO papers.files (document_id, rev, file_id, role, filename, created_by) VALUES (%s, %s, %s, 'issued', %s, %s)",
-                   (d["id"], d["rev"], stored.id, name, ctx.p.user_id))
+    await ctx.exec("INSERT INTO papers.files (document_id, file_id, role, filename, created_by) VALUES (%s, %s, 'issued', %s, %s)",
+                   (d["id"], stored.id, name, ctx.p.user_id))
 
 
 async def _issued_file(ctx: Ctx, paper_id: UUID) -> tuple[str, bytes] | None:
