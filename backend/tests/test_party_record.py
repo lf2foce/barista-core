@@ -59,11 +59,13 @@ async def test_identity_papers_and_typed_addresses_live_on_the_person_and_are_pr
     assert _titles(page, "Địa chỉ") == ["Liên hệ: Toà Mẫu, quận Mẫu, Hà Nội", "Thường trú: Số 2 phố Mẫu, phường Mẫu, Hà Nội"]
     assert {"parties.save_id_document", "parties.save_address", "parties.set_tax_code"} <= {a["command"] for a in page["actions"]}
 
-    # riêng tư: giám đốc đọc được LIÊN HỆ (parties.contacts) nhưng không có parties.identity ⇒ không thấy số giấy tờ / địa chỉ, không có nút ghi
+    # giám đốc có parties.identity CHỈ ĐỌC (mặc định 29/11/2026) ⇒ thấy số giấy tờ / địa chỉ nhưng không có nút ghi, lệnh ghi bị từ chối
     seen = await q(director, "parties.person", party_id=pid)
-    assert number not in str(seen) and "Số 2 phố Mẫu" not in str(seen) and not _titles(seen, "Định danh") and not _titles(seen, "Địa chỉ")
+    assert number in str(seen) and "Số 2 phố Mẫu" in str(seen)
     assert "parties.save_id_document" not in {a["command"] for a in seen["actions"]}
-    for p in (director, accountant, sale):   # RLS ở DB: bảng con không trả dòng nào cho người thiếu quyền, kể cả kế toán có quyền danh mục
+    assert (await executor.run(director, "parties.save_id_document", {"party_id": pid, "kind": "passport", "number": "C7654321"})).status == "denied"
+    # riêng tư: kế toán (có quyền danh mục) và sale không có parties.identity — kiểm ở tầng DB ngay dưới
+    for p in (accountant, sale):   # RLS ở DB: bảng con không trả dòng nào cho người thiếu quyền, kể cả kế toán có quyền danh mục
         async with db.tenant_tx(p) as conn:
             assert (await (await conn.execute("SELECT count(*) AS n FROM parties.id_documents")).fetchone() or {})["n"] == 0
             assert (await (await conn.execute("SELECT count(*) AS n FROM parties.addresses")).fetchone() or {})["n"] == 0

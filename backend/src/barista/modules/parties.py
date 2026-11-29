@@ -49,9 +49,11 @@ Pack(
         ("admin", "parties.contacts", "all", "read write manage"),
         ("director", "parties.contacts", "all", "read"),
         ("office", "parties", "all", "read"),
-        # ADR 0270 mục C: giấy tờ tuỳ thân & địa chỉ — tài nguyên RIÊNG, mặc định chỉ quản trị (số CCCD / hộ chiếu nhạy cảm hơn liên hệ); công ty mở cho vai
-        # khác ở màn "Ai thấy thông tin gì". Người soạn giấy tờ cho hồ sơ của mình không cần quyền này (hợp đồng hẹp identity_facts / note_identity).
+        # ADR 0270 mục C: giấy tờ tuỳ thân & địa chỉ — tài nguyên RIÊNG (số CCCD / hộ chiếu nhạy cảm hơn liên hệ): mặc định quản trị quản lý, giám đốc xem;
+        # gói thêm vai nghiệp vụ của mình (vd vai lập hợp đồng). Công ty sửa ở màn "Ai thấy thông tin gì". Người soạn giấy tờ cho hồ sơ của mình không cần
+        # quyền này (hợp đồng hẹp identity_facts / note_identity) — chủ dự án chọn giữ 29/11/2026; công tắc chặt hơn: backlog.
         ("admin", "parties.identity", "all", "read write manage"),
+        ("director", "parties.identity", "all", "read"),
     ),
     # 0239 phần 3 (rà Codex F2 — nhãn nói đúng chỗ áp): liên hệ ở danh mục cá nhân; SĐT trên khách / lead theo nhóm "Khách & lead" của gói Khách hàng
     info_groups=(InfoGroup("contacts", "Liên hệ & sự đồng ý của từng người", "parties.contacts",

@@ -45,18 +45,18 @@ CREATE TABLE parties.addresses (
 CALL core.secure_table('parties.addresses', 'parties.identity');
 GRANT SELECT, INSERT, UPDATE, DELETE ON parties.addresses TO barista_app;
 
--- Quyền mặc định mới của gói cho công ty có trước (Pack(grants=…) chỉ chạy khi cài mới): quản trị quản lý giấy tờ tuỳ thân & địa chỉ. Theo dõi bằng
+-- Quyền mặc định mới của gói cho công ty có trước (Pack(grants=…) chỉ chạy khi cài mới): quản trị quản lý, giám đốc xem giấy tờ tuỳ thân & địa chỉ. Theo dõi bằng
 -- pack_installs (như base/118): quản trị đã gỡ dòng quyền thì không tự cấp lại.
 INSERT INTO core.grants (tenant_id, role, resource, scope, actions)
-SELECT r.tenant_id, r.key, 'parties.identity', 'all', ARRAY['read', 'write', 'manage']
+SELECT r.tenant_id, r.key, 'parties.identity', 'all', CASE WHEN r.key = 'admin' THEN ARRAY['read', 'write', 'manage'] ELSE ARRAY['read'] END
 FROM core.roles r JOIN core.tenant_packs tp ON tp.tenant_id = r.tenant_id AND tp.pack = 'directory'
-WHERE r.key = 'admin'
+WHERE r.key IN ('admin', 'director')
   AND NOT EXISTS (SELECT 1 FROM core.pack_installs i WHERE i.tenant_id = r.tenant_id AND i.kind = 'grant' AND i.key = r.key || '|parties.identity')
 ON CONFLICT DO NOTHING;
 INSERT INTO core.pack_installs (tenant_id, kind, key, pack, version)
 SELECT r.tenant_id, 'grant', r.key || '|parties.identity', 'directory', NULL
 FROM core.roles r JOIN core.tenant_packs tp ON tp.tenant_id = r.tenant_id AND tp.pack = 'directory'
-WHERE r.key = 'admin'
+WHERE r.key IN ('admin', 'director')
 ON CONFLICT DO NOTHING;
 
 -- Người / tổ chức là LOẠI HỒ SƠ (m.subject): tệp, trao đổi, dòng thời gian bám được vào một người. Ai thấy hồ sơ = ai đọc được LIÊN HỆ của người đó cả
