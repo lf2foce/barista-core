@@ -144,7 +144,7 @@ async def test_end_publishes_client_reported_attendance_and_outsiders(co: tuple[
     assert (await executor.run(p["admin"], "meet.presence", {"call_id": cid, "event": "connected"})).status == "denied"   # không có ghế
     with pytest.raises(Exception, match="row-level security"):            # báo thay người khác: DB chặn
         async with db.tenant_tx(p["truong"]) as conn:
-            await conn.execute("INSERT INTO meet.presence (call_id, seat, user_id, event) VALUES (%s, 'a', %s, 'ended')", (cid, p["sale1"].user_id))
+            await conn.execute("INSERT INTO meet.presence (call_id, seat, user_id, event, source) VALUES (%s, 'a', %s, 'ended', 'client')", (cid, p["sale1"].user_id))
     await ok(p["sale1"], "meet.presence", call_id=cid, event="ended", detail="hangup")
     card = await q(p["truong"], "meet.call", call_id=cid)
     ends = next(b for b in card["blocks"] if b["type"] == "list")["items"]

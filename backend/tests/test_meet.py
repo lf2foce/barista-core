@@ -68,7 +68,7 @@ async def test_who_can_start_join_or_see_a_call_follows_who_can_see_the_subject(
     # đổi người phụ trách ⇒ người cũ mất cuộc gọi NGAY, không có bản sao quyền nào để đồng bộ
     await ok(p["truong"], "crm.assign", lead_id=subj["subject_id"], owner_email=p["sale2"].email)
     assert (await executor.query(p["sale1"], "meet.call", {"call_id": cid})).status == "not_found"
-    assert (await _rows(p["sale1"], "SELECT count(*) AS n FROM meet.participants WHERE call_id = %s", (cid,)))[0]["n"] == 0
+    assert (await _rows(p["sale1"], "SELECT count(*) AS n FROM meet.presence WHERE call_id = %s", (cid,)))[0]["n"] == 0
     assert (await q(p["sale2"], "meet.call", call_id=cid))["title"]
     assert await owner_val("SELECT count(*) FROM meet.calls WHERE id = %s", (cid,)) == 1
 
@@ -126,9 +126,9 @@ async def test_clicks_are_an_append_only_log_and_the_end_event_never_guesses_min
     # chỉ ghi được lần bấm của CHÍNH mình; không sửa / xoá được dòng nào (kể cả viết SQL thẳng)
     async with db.tenant_tx(p["sale1"]) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await conn.execute("INSERT INTO meet.participants (call_id, user_id, event, source) VALUES (%s, %s, 'join', 'click')",
+            await conn.execute("INSERT INTO meet.presence (call_id, user_id, event, source) VALUES (%s, %s, 'join', 'click')",
                                (cid, p["truong"].user_id))
-    for sql in ("UPDATE meet.participants SET at = now() WHERE call_id = %s", "DELETE FROM meet.participants WHERE call_id = %s",
+    for sql in ("UPDATE meet.presence SET at = now() WHERE call_id = %s", "DELETE FROM meet.presence WHERE call_id = %s",
                 "UPDATE meet.calls SET join_url = 'https://khac.example' WHERE id = %s"):
         async with db.tenant_tx(p["sale1"]) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -143,7 +143,7 @@ async def test_clicks_are_an_append_only_log_and_the_end_event_never_guesses_min
     assert by[str(p["sale1"].user_id)]["seconds"] is None                                               # bấm Gọi mà không bấm Rời ⇒ không đo được
     assert isinstance(by[str(p["truong"].user_id)]["seconds"], int)
     assert "name" not in str(att) and "Trưởng nhóm thử" not in str(ev)                                    # sự kiện chỉ mang mã và số
-    assert await owner_val("SELECT count(*) FROM meet.participants WHERE call_id = %s AND source = 'click'", (cid,)) == 3
+    assert await owner_val("SELECT count(*) FROM meet.presence WHERE call_id = %s AND source = 'click'", (cid,)) == 3
     assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND kind = 'meet'", (p["sale1"].user_id,)) == 0  # người tự kết thúc không tự nhận
 
 

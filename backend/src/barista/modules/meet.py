@@ -187,7 +187,7 @@ async def _ends(ctx: Ctx, call_id: UUID) -> list[End]:
                              LEFT JOIN core.users u ON u.id = s.user_id LEFT JOIN meet.invites i ON i.id = s.invite_id
                              WHERE s.call_id = %s ORDER BY s.seat""", (call_id,))
     got = presence_seconds(await ctx.all("""SELECT coalesce(user_id, invite_id) AS who, event, at, client_at FROM meet.presence
-                                             WHERE call_id = %s ORDER BY id""", (call_id,)))
+                                             WHERE call_id = %s AND source = 'client' ORDER BY id""", (call_id,)))
     out = []
     for s in seats:
         who = s["user_id"] or s["invite_id"]
@@ -217,7 +217,7 @@ async def _facts(ctx: Ctx, call_id: UUID) -> Facts | None:
     """Sự thật trung tính của cuộc gọi trực tiếp, đọc bằng quyền người hỏi (RLS). Không có ghế a ⇒ None."""
     clicks = {r["user_id"]: r for r in await ctx.all(
         """SELECT user_id, (array_agg(event ORDER BY id DESC))[1] AS last, min(at) FILTER (WHERE event = 'join') AS first
-           FROM meet.participants WHERE call_id = %s GROUP BY user_id""", (call_id,))}
+           FROM meet.presence WHERE call_id = %s AND source = 'click' GROUP BY user_id""", (call_id,))}
     sides: dict[str, Side] = {}
     for e in await _ends(ctx, call_id):
         k = clicks.get(e.user_id) if e.user_id else None
@@ -259,7 +259,7 @@ def ring_view(c: dict[str, Any], f: Facts, role: str) -> tuple[str, str, str]:
 
 
 async def _log(ctx: Ctx, call_id: UUID) -> list[dict[str, Any]]:
-    return await ctx.all("SELECT user_id, event, at FROM meet.participants WHERE call_id = %s ORDER BY id", (call_id,))
+    return await ctx.all("SELECT user_id, event, at FROM meet.presence WHERE call_id = %s AND source = 'click' ORDER BY id", (call_id,))
 
 
 async def _subject(ctx: Ctx, kind: str, sid: UUID) -> dict[str, Any] | None:
@@ -280,7 +280,7 @@ async def _call(ctx: Ctx, call_id: UUID, *, lock: bool = False) -> dict[str, Any
 
 
 async def _click(ctx: Ctx, call_id: UUID, event: str) -> None:
-    await ctx.exec("INSERT INTO meet.participants (call_id, user_id, event, source) VALUES (%s, core.me(), %s, 'click')", (call_id, event))
+    await ctx.exec("INSERT INTO meet.presence (call_id, user_id, event, source) VALUES (%s, core.me(), %s, 'click')", (call_id, event))
 
 
 def _host(url: str) -> str:
@@ -530,7 +530,7 @@ async def leave(ctx: Ctx, inp: CallRef) -> dict[str, Any]:
     c = await _call(ctx, inp.call_id)
     if c["status"] != "active":
         raise Conflict("Cuộc gọi đã kết thúc")
-    last = await ctx.val("SELECT event FROM meet.participants WHERE call_id = %s AND user_id = core.me() ORDER BY id DESC LIMIT 1", (c["id"],))
+    last = await ctx.val("SELECT event FROM meet.presence WHERE call_id = %s AND source = 'click' AND user_id = core.me() ORDER BY id DESC LIMIT 1", (c["id"],))
     if last != "join":
         raise Conflict("Anh/chị chưa bấm tham gia cuộc gọi này")
     await _click(ctx, c["id"], "leave")
@@ -826,8 +826,8 @@ async def _presence(ctx: Ctx, c: dict[str, Any], inp: PresenceIn, *, invite_id: 
     if inp.event == "connected" and c["status"] != "active":
         raise Conflict("Cuộc gọi đã kết thúc")
     seat = await _my_seat(ctx, c["id"])
-    await ctx.exec("""INSERT INTO meet.presence (call_id, seat, user_id, invite_id, event, detail, client_at)
-                      VALUES (%s, %s, CASE WHEN %s::uuid IS NULL THEN core.me() END, %s, %s, %s, %s)""",
+    await ctx.exec("""INSERT INTO meet.presence (call_id, seat, user_id, invite_id, event, source, detail, client_at)
+                      VALUES (%s, %s, CASE WHEN %s::uuid IS NULL THEN core.me() END, %s, %s, 'client', %s, %s)""",
                    (c["id"], seat, invite_id, invite_id, inp.event, inp.detail, inp.client_at))
     return {"call_id": c["id"], "event": inp.event}
 
@@ -1139,7 +1139,7 @@ async def call(ctx: Ctx, inp: CallRef) -> dict[str, Any]:
             if ctx.p.via != "agent":
                 blocks.append(ui.b_callout("accent", "Link cuộc gọi", f"Người ngoài công ty vào bằng link này ({_host(c['join_url'])}). Lượt của họ không được ghi tự động.",
                                            draft=c["join_url"]))
-            last = await ctx.val("SELECT event FROM meet.participants WHERE call_id = %s AND user_id = core.me() ORDER BY id DESC LIMIT 1", (c["id"],))
+            last = await ctx.val("SELECT event FROM meet.presence WHERE call_id = %s AND source = 'click' AND user_id = core.me() ORDER BY id DESC LIMIT 1", (c["id"],))
             if last == "join":
                 actions.append(ui.act("meet.leave", "Rời", ref, "instant"))
             in_now = len({r["user_id"] for r in log if r["event"] == "join"} - {r["user_id"] for r in log if r["event"] == "leave"})
@@ -1178,7 +1178,7 @@ async def calls(ctx: Ctx, inp: ListIn) -> dict[str, Any]:
     """Cuộc gọi trên những đối tượng người xem thấy (RLS), mới nhất trước; truyền đối tượng ⇒ chỉ của đối tượng đó."""
     rows = await ctx.all(
         """SELECT c.id, c.title, c.status, c.started_at, c.ended_at, u.name AS started_by, CASE WHEN c.confirmed_at IS NOT NULL THEN 'yes' WHEN c.status = 'ended' THEN 'no' ELSE '' END AS confirmed,
-                  (SELECT count(DISTINCT p.user_id) FROM meet.participants p WHERE p.call_id = c.id AND p.event = 'join') AS clicked
+                  (SELECT count(DISTINCT p.user_id) FROM meet.presence p WHERE p.call_id = c.id AND p.source = 'click' AND p.event = 'join') AS clicked
            FROM meet.calls c JOIN core.users u ON u.id = c.started_by
            WHERE (%(k)s = '' OR c.subject_kind = %(k)s) AND (%(s)s::uuid IS NULL OR c.subject_id = %(s)s::uuid)
            ORDER BY c.started_at DESC LIMIT 300""", {"k": inp.subject_kind, "s": inp.subject_id})

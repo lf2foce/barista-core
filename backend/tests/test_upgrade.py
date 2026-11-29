@@ -83,8 +83,9 @@ NEW_MAINTENANCE = NEW_MAINTENANCE | {"base/120_role_config_columns.sql", "base/1
 # payment_reversals, receivable_credits) ⇒ DỪNG dịch vụ
 ACCT_NEAT = {"finance/115_payable_facts.sql", "finance/116_payout_kinds.sql", "finance/117_bank_lines.sql", "finance/118_corrections.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | ACCT_NEAT
-# ADR 0269 đợt 3: bản chốt giấy tờ thành cột papers.documents.sealed (bỏ papers.revisions / fields mà bản cũ còn ghi lúc ban hành) ⇒ DỪNG dịch vụ
-NEAT_3 = {"base/124_papers_sealed.sql"}
+# ADR 0269 đợt 3: bản chốt giấy tờ thành cột papers.documents.sealed (bỏ papers.revisions / fields mà bản cũ còn ghi lúc ban hành); lượt bấm vào / rời
+# cuộc gọi nhập vào luồng meet.presence (bỏ meet.participants) ⇒ DỪNG dịch vụ
+NEAT_3 = {"base/124_papers_sealed.sql", "meet/115_presence_one_stream.sql"}
 NEW_MAINTENANCE = NEW_MAINTENANCE | NEAT_3
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
