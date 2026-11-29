@@ -9,6 +9,8 @@ import ast
 import importlib
 import importlib.util
 import json
+import re
+from collections import Counter
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -19,7 +21,7 @@ from barista.kernel import registry
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import elevate
 from tests.conftest import Who
-from tests.module_src import SRC, declared, module_files, rel
+from tests.module_src import SRC, declared, module_files, outside, rel, sql_files
 
 SURFACE = Path(__file__).with_name("api_surface.json")
 
@@ -824,3 +826,49 @@ async def test_a_ctx_built_on_a_recycled_id_is_not_sealed_by_the_dead_ones_recor
         executor._CTXS[id(x)] = (ghost, *record[1:])
         x.conn = conn                      # trước sửa: TypeError "Ctx.conn cố định từ lúc lõi dựng"
         executor._CTXS.pop(id(x), None)
+
+
+# ── Dữ liệu mẫu và TEST của gói cũng chỉ chạm bề mặt công bố ──
+# Mã module của gói đã bị chặn SQL ngoài schema của mình (tests/test_meta.py). Còn hai chỗ lọt: dụng cụ nạp MẪU của gói (``sample/``, ``seed_*.py``) và bộ
+# TEST của gói — chúng viết SQL thẳng vào bảng của lõi / gói khác thì lõi đổi tên một cột là gói CŨ gãy trên lõi MỚI dù bề mặt ``barista.api`` không đổi.
+# Luật: SQL ở hai chỗ đó chỉ nêu schema của CHÍNH gói (kiểm RLS / bảng của mình thì được); cần dữ liệu module khác ⇒ thao tác / truy vấn công bố.
+# Chỗ đang vi phạm do gói khai ở ``core_guards.json`` › ``foreign_sql``: ``"<sample|tests>|<schema>": "<số>: lý do"`` — số chỉ được GIẢM.
+_SQL_AT = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(?:ONLY\s+)?([a-z_]+)\.[a-z_]+", re.IGNORECASE)
+
+
+def _schemas() -> set[str]:
+    sql = [f.read_text() for f in sql_files()]
+    renamed = dict(re.findall(r"ALTER SCHEMA ([a-z_]+) RENAME TO ([a-z_]+)", "\n".join(sql)))
+    return {renamed.get(m, m) for text in sql for m in re.findall(r"CREATE SCHEMA (?:IF NOT EXISTS )?([a-z_]+)", text)} - {"dbos"}
+
+
+def foreign_sql(text: str, own: set[str], known: set[str]) -> list[str]:
+    """Schema NGOÀI gói mà một đoạn mã nêu trong SQL (mỗi lần nêu một phần tử)."""
+    return [s.lower() for s in _SQL_AT.findall(text) if s.lower() in known and s.lower() not in own]
+
+
+def test_pack_samples_and_tests_write_no_sql_against_other_modules() -> None:
+    known = _schemas()
+    assert foreign_sql("SELECT 1 FROM acct.payables p JOIN deals.deals d ON true", {"deals"}, known) == ["acct"]
+    assert foreign_sql("x = await ctx.call('acct.receivables')  # from the docs", {"deals"}, known) == []
+    found: Counter[str] = Counter()
+    for o in outside():
+        own = set(o.modules)
+        tests = o.root.parents[1] / "tests"   # gói cài từ cây nguồn (editable): <gói>/src/<package> ⇒ <gói>/tests; cài từ wheel thì không có test để quét
+        areas = {"sample": o.other, "tests": sorted(tests.rglob("*.py")) if tests.is_dir() else []}
+        for area, files in areas.items():
+            for f in files:
+                for schema in foreign_sql(f.read_text(encoding="utf-8"), own, known):
+                    found[f"{o.key}|{area}|{schema}"] += 1
+    ceilings: dict[str, int] = {}   # khoá "<sample|tests>|<schema>" lặp giữa các gói ⇒ đọc từng file gói (``declared`` đòi khoá duy nhất toàn cục)
+    for o in outside():
+        data = json.loads((o.root / "core_guards.json").read_text(encoding="utf-8")).get("foreign_sql", {}) if (o.root / "core_guards.json").is_file() else {}
+        for k, why in data.items():
+            head = why.split(":", 1)[0].strip()
+            assert head.isdigit() and why.split(":", 1)[1].strip(), f"{o.key}: foreign_sql[{k!r}] phải dạng \"<số>: <lý do>\""
+            ceilings[f"{o.key}|{k}"] = int(head)
+    over = {k: (n, ceilings.get(k, 0)) for k, n in sorted(found.items()) if n > ceilings.get(k, 0)}
+    assert not over, (f"dữ liệu mẫu / test của gói viết SQL chạm schema ngoài gói (gói|chỗ|schema: (đang có, trần gói khai)) {over} — dùng thao tác / truy vấn "
+                      "công bố (ok / q / ctx.call), hoặc ghi \"<sample|tests>|<schema>\": \"<số>: <lý do>\" vào <package>/core_guards.json › foreign_sql")
+    stale = sorted(k for k, c in ceilings.items() if found.get(k, 0) < c)
+    assert not stale, f"core_guards.json › foreign_sql: {stale} đã giảm — hạ số (hết thì xoá dòng) để không tăng lại"
