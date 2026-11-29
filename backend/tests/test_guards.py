@@ -9,13 +9,14 @@ Không có màn nào liệt kê điểm cắm (07/11/2026): nguồn duy nhất l
 và runbook 12; thêm màn liệt kê thì thêm kiểm khớp ở đây.
 """
 
+import ast
 import re
 from pathlib import Path
 
 import barista.main  # noqa: F401 — nạp mọi module để registry đủ
 from barista.config import settings
 from barista.kernel import registry
-from tests.module_src import declared, module_files
+from tests.module_src import declared, module_files, py_files, rel
 
 RUNBOOK = Path(__file__).resolve().parents[2] / "docs" / "runbooks" / "12-them-mot-goi.md"
 
@@ -162,3 +163,72 @@ def test_pack_grants_only_open_the_packs_own_resources() -> None:
     bad = [f"{p.key}: {role} · {res} (thuộc gói {presets.resource_pack(res)})"
            for p in registry.PACKS.values() for role, res, _scope, _actions in p.grants if presets.resource_pack(res) != p.key]
     assert not bad, "Pack.grants lên tài nguyên của gói khác:\n" + "\n".join(bad)
+
+
+# ── Bảng tiền gộp theo loại (ADR 0269): đọc phải nêu loại ──
+# ``acct.bank_lines`` giữ dòng sao kê HAI chiều (``direction``), ``acct.payouts`` giữ HAI loại lệnh tiền ra (``kind``). Câu đọc quên lọc không lỗi — nó
+# cộng tiền ra vào tiền về, hoặc đưa lệnh chi trả thu hộ vào danh sách chi nghĩa vụ. Mỗi câu SQL (một chuỗi trong mã) có ``FROM / JOIN`` bảng đó phải
+# nêu cột loại của ĐÚNG bảng đó (qua bí danh nếu có); câu cố ý đọc cả hai loại / tra theo khoá chính ghi vào danh sách cho phép, mỗi dòng một lý do.
+KIND_COLUMNS = {"acct.bank_lines": "direction", "acct.payouts": "kind"}
+# {"<file>|<hàm>|<bảng>": lý do}
+ANY_KIND_READS: dict[str, str] = {}
+ANY_KIND_READS |= declared("any_kind_reads")
+_SQL_KEYWORDS = {"where", "on", "join", "left", "right", "inner", "cross", "group", "order", "limit", "set", "for", "using", "union", "returning", "as"}
+
+
+def _text(node: ast.AST) -> str | None:
+    """Nội dung của một biểu thức chuỗi: hằng, f-string (phần chèn thành ``{}``), hoặc các chuỗi nối bằng ``+`` (vế không phải chuỗi thành ``{}``)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else "{}" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left), _text(node.right)
+        return None if left is None and right is None else f"{'{}' if left is None else left}{'{}' if right is None else right}"
+    return None
+
+
+def _strings(tree: ast.AST) -> list[tuple[str, str]]:
+    """(hàm chứa, nội dung) của mọi biểu thức chuỗi trong file — MỘT câu SQL viết thành f-string / nối ``+`` tính là một chuỗi."""
+    out: list[tuple[str, str]] = []
+
+    def walk(node: ast.AST, fn: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            fn = node.name
+        if (text := _text(node)) is not None:
+            out.append((fn, text))
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, fn)
+
+    walk(tree, "")
+    return out
+
+
+def _reads_without_kind(text: str, table: str, column: str) -> bool:
+    if table == "acct.payouts" and "acct.payout_allocations" in text:
+        return False   # nối qua phân bổ nghĩa vụ: phân bổ chỉ trỏ vào lệnh kind='payout' (trigger acct.check_allocation_party)
+    for hit in re.finditer(rf"\b(?:FROM|JOIN)\s+{re.escape(table)}\b(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?", text, re.I):
+        alias = hit.group(1) if hit.group(1) and hit.group(1).lower() not in _SQL_KEYWORDS else ""
+        if not re.search(rf"(?<![\w.]){column}\b" + (rf"|\b{alias}\.{column}\b" if alias else ""), text):
+            return True
+    return False
+
+
+def test_reads_of_merged_money_tables_name_the_kind() -> None:
+    bare, seen = [], set()
+    for f in py_files():
+        src = f.read_text()
+        if not any(t in src for t in KIND_COLUMNS):
+            continue
+        for fn, text in _strings(ast.parse(src)):
+            for table, column in KIND_COLUMNS.items():
+                if table in text and _reads_without_kind(text, table, column):
+                    key = f"{rel(f)}|{fn}|{table}"
+                    seen.add(key)
+                    if key not in ANY_KIND_READS:
+                        bare.append(f"{key} (thiếu {column})")
+    assert not bare, f"đọc bảng tiền gộp mà không nêu loại — thêm điều kiện, hoặc ghi lý do vào ANY_KIND_READS / core_guards.json của gói: {sorted(set(bare))}"
+    assert len(KIND_COLUMNS) == 2 and any("acct/" in rel(f) for f in py_files())   # test không rỗng
+    stale = sorted(k for k in ANY_KIND_READS if k not in seen and (k.startswith("modules/") or k.startswith("kernel/")))
+    assert not stale, f"ANY_KIND_READS còn dòng không khớp câu đọc nào: {stale}"

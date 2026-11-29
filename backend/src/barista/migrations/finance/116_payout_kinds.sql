@@ -44,7 +44,7 @@ ALTER TABLE acct.payouts
      AND account IS NULL AND approval_id IS NULL AND requested_by IS NULL AND decided_at IS NULL)),
  ADD CONSTRAINT payouts_remittance_check CHECK (kind <> 'remittance' OR (
      account ~ '^(held|deposit):[a-z0-9_-]+$' AND btrim(recipient_name) <> '' AND party_id IS NULL AND user_id IS NULL
-     AND confidential = '' AND liability_account = '' AND legacy_kind = '' AND status_note = ''));
+     AND confidential = '' AND liability_account = '' AND status_note = ''));
 CREATE INDEX idx_payouts_remit_account ON acct.payouts (tenant_id, account, status) WHERE kind = 'remittance';
 
 -- Dữ kiện của lệnh không sửa; chỉ trạng thái + bằng chứng chuyển khoản (+ phiếu duyệt / lúc quyết của lệnh chi trả) đổi theo đúng vòng đời của loại

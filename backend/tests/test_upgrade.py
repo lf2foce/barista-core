@@ -1688,10 +1688,10 @@ async def test_finance_115_to_118_carry_old_money_rows_into_the_neat_tables() ->
             o = await one("SELECT liability_account, allow_offset, due_on FROM acct.payables WHERE id = %s", p_open)
             assert (o["liability_account"], o["allow_offset"], o["due_on"]) == ("", False, date(2026, 12, 20))
             assert (await one("SELECT count(*) AS n FROM acct.payable_lines WHERE payable_id = %s", p_open))["n"] == 0
-            x = await one("SELECT kind, liability_account, legacy_kind, request_hash = acct.request_hash(%s) AS same FROM acct.payouts WHERE id = %s",
+            x = await one("SELECT kind, liability_account, request_hash = acct.request_hash(%s) AS same FROM acct.payouts WHERE id = %s",
                           Jsonb(asked), x_new)
-            assert (x["kind"], x["liability_account"], x["legacy_kind"], x["same"]) == ("payout", "payable:payroll", "", True)
-            assert (await one("SELECT legacy_kind FROM acct.payouts WHERE id = %s", x_old))["legacy_kind"] == "payout"
+            assert (x["kind"], x["liability_account"], x["same"]) == ("payout", "payable:payroll", True)
+            assert (await one("SELECT request_hash FROM acct.payouts WHERE id = %s", x_old))["request_hash"] == ""   # lệnh cũ không lập qua yêu cầu
             assert (await one("SELECT request_hash FROM acct.payouts WHERE id = %s", x_bare))["request_hash"] == ""
             r = await one("""SELECT kind, account, recipient_name, recipient_instruction, label, status, bank_ref, transferred_on, party_id, user_id, source,
                                     source_ref, amount_vnd FROM acct.payouts WHERE id = %s""", remits["transferred"])

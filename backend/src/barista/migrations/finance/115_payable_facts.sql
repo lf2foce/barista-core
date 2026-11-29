@@ -2,8 +2,8 @@
 -- ADR 0269 (đợt 2, J1) — nghĩa vụ và lệnh chi: một sự thật một chỗ. Cột ``payload`` (jsonb) của ``acct.payables`` / ``acct.payouts`` chép lại các cột
 -- của chính dòng (nguồn, tham chiếu, nhãn, số tiền, tài khoản chi phí, pháp nhân, bên nhận) để so chống lặp, đồng thời GIẤU dữ kiện mã đọc: tài khoản nợ
 -- gộp, cờ cho cấn ứng, các dòng chi phí. Sau migration này:
---   * dữ kiện là CỘT thật: ``liability_account`` ('' = payable:<bên nhận>), ``allow_offset``, ``basis`` (căn cứ nguồn nêu), ``legacy_kind`` (lệnh chi cũ
---     chưa có phân bổ);
+--   * dữ kiện là CỘT thật: ``liability_account`` ('' = payable:<bên nhận>), ``allow_offset``, ``basis`` (căn cứ nguồn nêu). Dấu "lệnh chi cũ chưa có phân bổ" trong
+--     payload (``legacy_request_kind``) KHÔNG thành cột: lệnh chi nào lập qua thao tác cũng có phân bổ, DB dựng mới không có lệnh kiểu đó;
 --   * chống lặp so bằng ``request_hash`` — dấu vân tay của yêu cầu lúc lập (``acct.request_hash``: cùng một hàm cho dòng cũ lẫn lời gọi mới, nên gọi lại
 --     một nghĩa vụ ghi trước migration vẫn khớp);
 --   * nghĩa vụ chia NHIỀU dòng chi phí có dòng riêng ``acct.payable_lines`` (tiền + tài khoản, khoá ngoại cùng công ty, chỉ thêm, thấy theo nghĩa vụ cha —
@@ -61,15 +61,12 @@ ALTER TABLE acct.payables DROP COLUMN payload;
 -- ── Lệnh chi ──
 ALTER TABLE acct.payouts
  ADD COLUMN liability_account TEXT NOT NULL DEFAULT '' CHECK (liability_account = '' OR liability_account ~ '^[a-z_]+:[^[:space:]]+$'),
- ADD COLUMN request_hash TEXT NOT NULL DEFAULT '' CHECK (request_hash ~ '^([0-9a-f]{64})?$'),
- ADD COLUMN legacy_kind TEXT NOT NULL DEFAULT '' CHECK (legacy_kind IN ('', 'payout', 'advance'));
+ ADD COLUMN request_hash TEXT NOT NULL DEFAULT '' CHECK (request_hash ~ '^([0-9a-f]{64})?$');
 COMMENT ON COLUMN acct.payouts.liability_account IS 'Tài khoản nợ gộp của các nghĩa vụ lệnh này chi (huỷ lệnh trả về đúng tài khoản đó); trống = payable:<bên nhận>';
 COMMENT ON COLUMN acct.payouts.request_hash IS 'acct.request_hash của yêu cầu lập chi — gọi lại cùng (nguồn, tham chiếu) khác dấu ⇒ xung đột';
-COMMENT ON COLUMN acct.payouts.legacy_kind IS 'Lệnh chi lập trước khi có phân bổ nghĩa vụ (không có dòng acct.payout_allocations): loại phiếu gốc; lệnh thường để trống';
 ALTER TABLE acct.payouts DISABLE TRIGGER payout_protected;
 UPDATE acct.payouts SET
  liability_account = coalesce(payload ->> 'liability_account', ''),
- legacy_kind = CASE WHEN payload ->> 'legacy_request_kind' IN ('payout', 'advance') THEN payload ->> 'legacy_request_kind' ELSE '' END,
- request_hash = CASE WHEN payload IS NULL THEN '' ELSE acct.request_hash(payload - 'liability_account') END;
+ request_hash = CASE WHEN payload IS NULL OR payload ? 'legacy_request_kind' THEN '' ELSE acct.request_hash(payload - 'liability_account') END;
 ALTER TABLE acct.payouts ENABLE TRIGGER payout_protected;
 ALTER TABLE acct.payouts DROP COLUMN payload;

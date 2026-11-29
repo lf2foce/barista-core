@@ -249,7 +249,7 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
             inp.amount_vnd,
             withheld,
             inp.expense_account,
-            Jsonb(inp.tax_basis or ({"deductions": [d.model_dump() for d in inp.deductions]} if inp.deductions else {})),
+            Jsonb(inp.tax_basis),
             inp.confidential,
             inp.due_on,
             inp.liability_account,
@@ -581,33 +581,8 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
             (a["id"], a["amount_vnd"] + a["fee_vnd"], f"cancel:{p['id']}", reason, jid),
         )
         return
-    if not allocations:
-        if p["legacy_kind"] != "payout":
-            raise Invalid("Lệnh ứng lịch sử cần xử lý bằng chứng đầu kỳ")
-        await ledger.ensure_account(ctx, liability, p["recipient_name"], "liability", p["user_id"])
-        jid = (await ledger.post(
-            ctx,
-            key=f"acct.cancel:{p['id']}",
-            memo=reason,
-            source="acct.cancel",
-            entity=p["entity_id"],
-            lines=[("payout:clearing", p["amount_vnd"]), (liability, -p["amount_vnd"])],
-            on=today(),
-        )).journal_id
-        await ctx.exec(
-            "INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,label,amount_vnd,journal_id) "
-            "VALUES(%s,%s,%s,'acct.opening',%s,%s,%s,%s)",
-            (
-                p["party_id"],
-                p["user_id"],
-                p["entity_id"],
-                f"cancel:{p['id']}",
-                reason,
-                p["amount_vnd"],
-                jid,
-            ),
-        )
-        return
+    if not allocations:   # không thể có trên DB dựng mới: prepare_payout luôn ghi phân bổ cùng giao dịch (ADR 0269)
+        raise Invalid("Lệnh chi không có phân bổ nghĩa vụ: cần xử lý bằng chứng từ đầu kỳ")
     await ledger.post(
         ctx,
         key=f"acct.cancel:{p['id']}",
@@ -629,7 +604,7 @@ async def cancel_payout(ctx: Ctx, inp: CancelPayout) -> dict[str, Any]:
     if not p:
         raise NotFound("Không thấy lệnh chi")
     await _lock(ctx, p["party_id"], p["entity_id"])
-    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s FOR UPDATE", (inp.payout_id,))
+    p = await ctx.one("SELECT * FROM acct.payouts WHERE id=%s AND kind='payout' FOR UPDATE", (inp.payout_id,))
     assert p
     await _cancel(ctx, p, inp.reason, inp.investigation)
     return {"payout_id": p["id"], "status": "cancelled"}
