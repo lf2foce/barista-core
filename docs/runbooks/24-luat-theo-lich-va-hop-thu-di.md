@@ -42,6 +42,9 @@ Quản trị › Luật tự động › Đặt luật:
 3. Đích: một người hoặc một đội (luật theo lịch không có “người phụ trách bản ghi”).
 4. Lưu ⇒ luật **chạy thử** trước (chỉ ghi “sẽ làm gì” vào các lần chạy); đúng ý thì bấm “Chạy thật”.
 
+Điều kiện để luật chạy: công ty đã bật việc tự chạy "Luật tự động" (`flow.automations`, Quản trị › Việc tự chạy — mặc định TẮT, ADR 0270 mục F); gửi email còn
+cần việc tự chạy gửi thư (`outbound.delivery`). Xác nhận + chạy thử một luật thật: runbook 23 mục 6.
+
 Hành vi: vòng quét mỗi phút chọn luật tới giờ, mỗi lượt chạy đúng một lần (hai tiến trình không chạy đôi). Máy chủ nghỉ / luật tắt lâu hơn 6 giờ ⇒ lượt lỡ
 ghi “Bỏ lượt … không chạy bù”, chạy tiếp từ lượt kế — không dồn nhiều thông báo một lúc. Bật lại luật ⇒ lượt kế tính từ lúc bật.
 

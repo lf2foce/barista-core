@@ -46,7 +46,7 @@ from barista.api import (
 from barista.kernel import registry
 from barista.modules.acct import G_IN, G_SETUP, m
 from barista.modules.acct import dossier_logic as L
-from barista.modules.acct.common import _vnd
+from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
 from barista.modules.acct.reconcile import FEE_TOLERANCE
 
 log = logging.getLogger("barista.acct.dossier")
@@ -144,7 +144,7 @@ async def _world(ctx: Ctx) -> dict[str, Any]:
 
 
 def _line_dict(r: dict[str, Any]) -> dict[str, Any]:
-    return {"id": r["id"], "received_on": r["received_on"], "amount_vnd": r["amount_vnd"], "left": r["amount_vnd"] + r["deducted_vnd"] - r["allocated_vnd"],
+    return {"id": r["id"], "received_on": r["received_on"], "amount_vnd": r["amount_vnd"], "left": line_left(r),
             "memo": r["memo"], "payer": r["payer"], "bank_ref": r["bank_ref"], "entity_id": r["entity_id"], "status": r["status"]}
 
 
@@ -211,7 +211,7 @@ async def _evaluate(ctx: Ctx, d: dict[str, Any]) -> str | None:
     """Kiểm điều kiện xong BẰNG CODE: trả trạng thái mới nếu hồ sơ phải đóng, None nếu còn mở. Đóng rồi thì đánh thức việc theo dõi."""
     if d["status"] != "open":
         return None
-    ln = await ctx.one("SELECT status, amount_vnd + deducted_vnd - allocated_vnd AS left FROM acct.bank_lines WHERE direction = 'in' AND id = %s", (d["line_id"],))
+    ln = await ctx.one(f"SELECT status, {LINE_LEFT} AS left FROM acct.bank_lines WHERE direction = 'in' AND id = %s", (d["line_id"],))
     if ln is None:
         return None
     new, note = None, ""

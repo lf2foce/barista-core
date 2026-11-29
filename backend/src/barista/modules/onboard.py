@@ -52,7 +52,8 @@ CORE_STEPS: tuple[OnboardStep, ...] = (
     OnboardStep("legacy_frozen", 6, "Khoá nhập liệu ở hệ cũ (chỉ đọc) trước lượt chuyển cuối", evidence="Lúc khoá, ai khoá"),
     OnboardStep("quiet_check", 6, "Kiểm im sau nạp đạt trên bản sao DB (scripts/check_quiet_after_load.py in IM)", evidence="Lúc chạy, kết quả"),
     OnboardStep("go_no_go", 6, "Họp go / no-go: quyết định chuyển, người quyết", evidence="Biên bản go / no-go"),
-    OnboardStep("automations_on", 7, "Bật các luật tự động đang chạy thử (Quy trình › Luật tự động) sau ngày chuyển", required=False),
+    OnboardStep("automations_on", 7, "Chốt danh sách việc tự chạy cần bật và bật từng việc (Quản trị › Việc tự chạy), bật các luật tự động đang chạy thử (Quy trình › Luật tự động), "
+                "chạy thử một luật thật — sau ngày chuyển", required=False),
     OnboardStep("hypercare", 7, "Trực sau chuyển 2–4 tuần: nhật ký sự cố, mức dùng màn (Báo cáo chạy song song, Sức khoẻ dữ liệu)", required=False,
                 evidence="Nhật ký sự cố"),
 )

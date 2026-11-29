@@ -35,6 +35,8 @@ uv run python -m barista.operator create-company --name "Công ty Mẫu" --admin
 - Người được mời thành **chủ tài khoản** (người duy nhất bấm được ngày chuyển, và người duyệt mặc định của chuỗi ký / ngày chuyển). Vai mặc định `admin`;
   giám đốc của khách: `--admin-role director`. Người đó đăng nhập bằng Google với ĐÚNG email này (runbook 09).
 - Trợ lý AI mặc định TẮT; bật bằng `--ai` khi khách đã đồng ý.
+- Mọi **việc tự chạy** (nhắc hạn, luật tự động, gửi thư / webhook, kéo kết nối ngoài…) mặc định TẮT ở công ty mới — `create-company` không bật việc nào;
+  danh sách cần bật được chốt và bật ở mục 6 (sau ngày chuyển).
 - Lần trước lỗi giữa chừng (công ty cùng tên chưa có ai) ⇒ chạy lại lệnh, nó làm tiếp. Công ty cùng tên đã có người ⇒ từ chối.
 - Tham số chung của cửa nhà vận hành đứng TRƯỚC tên lệnh con (vd `python -m barista.operator --tenant <mã công ty> set-grant …`); `create-company` không
   cần `--tenant`. Lệnh chạy được cả trên bản thử (không chỉ bản `production`).
@@ -240,11 +242,28 @@ trong CÙNG một giao dịch (một bước lỗi ⇒ không bước nào ghi, 
 | Khoá kỳ kế toán tới hết ngày trước ngày chuyển | Tài chính | Tiến mốc khoá kỳ của mọi pháp nhân đang dùng (cơ chế khoá kỳ của sổ cái); đã khoá tới đó (vd lô đầu kỳ đã khoá) ⇒ giữ nguyên |
 
 Kết quả từng bước + ngày chuyển hiện trên đầu màn Đưa công ty vào dùng. **Không có hoàn tác ngày chuyển.** Cần dừng tự động hoá ⇒ tắt luật ở Quy trình › Luật tự
-động; mở lại kỳ kế toán ⇒ `acct.reopen_period` (có duyệt).
+động (một luật) hoặc tắt việc tự chạy "Luật tự động" ở Quản trị › Việc tự chạy (mọi luật — việc đang chờ được giữ, bật lại chạy tiếp); mở lại kỳ kế toán ⇒ `acct.reopen_period` (có duyệt).
 
 Chưa có lệnh — làm tay theo danh sách việc (không bịa bước tự chạy):
 - **Kích hoạt lead đỗ** nạp từ hệ cũ (gói Khách hàng): giao lại từ hàng chờ / chuyển người giữ, theo đợt — đừng kích hoạt hàng nghìn lead cùng lúc (runbook 16).
-- **Bật luật tự động** đang chạy thử (Quy trình › Luật tự động) sau ngày chuyển.
+- **Xác nhận danh sách việc tự chạy cần bật, rồi bật luật tự động.** Mọi *việc tự chạy* của công ty mặc định TẮT (ADR 0270 mục F) và là cổng ĐỘC LẬP với
+  công tắc của từng luật: luật đang "bật" ở Quy trình › Luật tự động vẫn KHÔNG chạy khi việc tự chạy "Luật tự động" (`flow.automations`) còn tắt. Không có
+  đường "bật hết", cài / tạo công ty / ngày chuyển không tự bật gì — làm tay, sau ngày chuyển, theo thứ tự:
+  1. Cùng chủ tài khoản của khách chốt DANH SÁCH việc tự chạy công ty muốn bật (Quản trị › Việc tự chạy — mỗi dòng ghi bật thì ai nhận gì, gửi gì ra
+     ngoài): thường là nhắc việc (`flow.reminders`), luật tự động (`flow.automations`), hạn xử lý lead (`leadflow.sla`), nhắc công nợ (`acct.collections`),
+     gửi thư (`outbound.delivery`), gửi ra ứng dụng kết nối (`core.webhooks`), kéo kết nối ngoài (`connectors.pull`). Ghi danh sách đã chốt vào biên bản
+     ngày chuyển. Việc không ai yêu cầu thì ĐỂ TẮT.
+  2. Bật TỪNG việc trong danh sách: quản trị bấm Bật ở màn đó (qua chủ tài khoản duyệt), hoặc nhà vận hành
+     `uv run python -m barista.operator --tenant "<công ty>" set-background <khoá> on --by "<tên>" --why "<theo biên bản ngày chuyển>"`. Hai bộ máy của bản
+     cài cũng mặc định tắt và bật ở cấu hình bản cài khi công ty cần: `BARISTA_WORK_ENGINE=true` (trợ lý theo dõi việc nhiều ngày — runbook 07),
+     `BARISTA_MORNING_INTERVAL_S` (đề xuất buổi sáng).
+  3. Bật các luật đang chạy thử (Quy trình › Luật tự động → Chạy thật).
+  4. **Chạy thử MỘT luật thật** để chắc cả hai cổng đã mở: chọn một luật vô hại (vd luật tạo việc nhắc), làm đúng thao tác kích hoạt nó trên một bản ghi
+     thử (hoặc đợi lượt kế của luật theo lịch), rồi mở thẻ luật xem "lượt chạy" mới nhất có kết quả, và màn Quản trị › Việc tự chạy có "Lần chạy gần
+     nhất" của việc vừa bật. Không thấy lượt chạy ⇒ kiểm theo thứ tự: việc tự chạy đã bật chưa → luật đang "chạy thật" chưa → Quản trị › Sự kiện lỗi.
+  Tắt một việc tự chạy về sau: việc đã xếp hàng mà chưa chạy (phản ứng đã giao cho luật tự động, thư webhook chờ gửi / chờ thử lại, thư chờ gửi) được GIỮ
+  CHỜ — không chạy, không gửi, không mất — và chạy tiếp khi bật lại; cột "Đang giữ chờ" ở màn Việc tự chạy đếm chúng. Sự kiện xảy ra TRONG LÚC tắt không
+  được chạy bù.
 - **Ngày bắt đầu nhắc nợ** của khoản phải thu còn mở: kế toán trưởng của khách chọn — chưa có cài đặt riêng.
 
 ## 7. Trực sau chuyển

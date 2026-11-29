@@ -37,7 +37,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _accept
-from barista.modules.acct.common import _vnd, locked_message, receivable_subject
+from barista.modules.acct.common import LINE_LEFT, _vnd, locked_message, receivable_subject
 from barista.modules.acct.receivables import _target, void_books
 
 # ── Danh mục khoản thu / chi ──
@@ -405,10 +405,10 @@ async def record_unapplied(ctx: Ctx, inp: Unapplied) -> dict[str, Any]:
 async def unapplied(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Tiền đã vào sổ mà chưa ghi vào khoản nào (trả thừa, đảo phiếu thu, tiền về trước khi có khoản phải thu). Tổng các dòng = số dư tài khoản "tiền
     về chưa phân bổ" của sổ cái (trừ số dư đầu kỳ nạp theo lô)."""
-    rows = await ctx.all("""SELECT id, received_on, payer, memo, bank_ref, amount_vnd, allocated_vnd, amount_vnd + deducted_vnd - allocated_vnd AS left_vnd
-                            FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND accepted_at IS NOT NULL AND amount_vnd + deducted_vnd > allocated_vnd
+    rows = await ctx.all(f"""SELECT id, received_on, payer, memo, bank_ref, amount_vnd, allocated_vnd, {LINE_LEFT} AS left_vnd
+                            FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND accepted_at IS NOT NULL AND {LINE_LEFT} > 0
                             ORDER BY received_on, id LIMIT 2000""")
-    total = int(await ctx.val("""SELECT coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd), 0)::bigint FROM acct.bank_lines
+    total = int(await ctx.val(f"""SELECT coalesce(sum({LINE_LEFT}), 0)::bigint FROM acct.bank_lines
                                  WHERE direction = 'in' AND status = 'open' AND accepted_at IS NOT NULL""") or 0)
     books = -await ledger.balance(ctx, "unapplied:bank")
     return ui.table(rows, [ui.col("received_on", "Ngày", "date"), ui.col("left_vnd", "Chưa phân bổ", "money"), ui.col("payer", "Bên chuyển"),

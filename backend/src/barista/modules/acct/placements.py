@@ -26,7 +26,7 @@ from barista.api import Conflict, Ctx, Input, Invalid, NotFound, entities, today
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _accept, _cash_line
-from barista.modules.acct.common import _vnd, locked_message
+from barista.modules.acct.common import _vnd, line_left, locked_message
 from barista.modules.acct.payouts import _owned_accounts
 
 ledger.declare({
@@ -162,7 +162,7 @@ async def place_refund(ctx: Ctx, inp: PlaceRefund) -> dict[str, Any]:
     if line["entity_id"] != entity:
         raise Invalid("Tiền về tài khoản của pháp nhân khác pháp nhân đứng tên thoả thuận — ghi tay bút toán nội bộ")
     await _accept(ctx, line)
-    if (room := line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"]) < inp.amount_vnd:
+    if (room := line_left(line)) < inp.amount_vnd:
         raise Conflict(f"Dòng sao kê {inp.bank_ref} chỉ còn {_vnd(room)} chưa phân bổ")
     await _ensure(ctx, placed, interest, inp.label)
     posted = await ledger.post(ctx, key=key, memo=inp.label[:300], source="acct.place", ref=inp.bank_ref.strip()[:200], lines=lines,

@@ -2,8 +2,9 @@
 file này KHÔNG import file nào của package (không vòng)."""
 
 import re
+from collections.abc import Mapping
 from datetime import date
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 from barista.api import (
@@ -46,6 +47,19 @@ async def locked_task(ctx: Ctx, title: str, notes: str, *, key: str) -> None:
     # toán — không mượn danh kế toán (0144: không job_for trong chuỗi do người khởi đầu)
     await ctx.call("flow.create_task", title=title[:300], notes=notes[:4000], due_on=today().isoformat(), assignee_email=email)
     _locked_told[mark] = today()
+
+
+# ── PHẦN CÒN PHÂN BỔ ĐƯỢC của một dòng sao kê chiều ``in`` — MỘT định nghĩa cho cả Tài chính (docs/MONEY-INVARIANTS.md) ──
+# = số tiền dòng + khấu trừ của bên trả − đã phân bổ. Khấu trừ (ADR 0217: bên trả giữ lại phí / thuế, tiền thật về ít hơn số gộp) mở thêm phần phân bổ
+# được, nên "đã phân bổ" có thể LỚN HƠN số tiền dòng: thực nhận 90, khấu trừ 10, đã ghi gộp 100 ⇒ còn 0; đảo phiếu 5 ⇒ còn 5 (không phải 90 − 95 = −5).
+# Cùng con số nhìn từ phía ngân hàng: tiền thật đã ghi thu = đã phân bổ − khấu trừ ⇒ tiền về chưa ghi = số tiền dòng − (đã phân bổ − khấu trừ).
+# Mọi màn, ô số, dòng chi tiết, kiểm "còn đủ để ghi không" dùng ĐÚNG hai tên dưới đây — không tự viết lại công thức (test_money_owners chặn).
+LINE_LEFT: LiteralString = "(amount_vnd + deducted_vnd - allocated_vnd)"   # trong câu SQL đọc ``acct.bank_lines`` không bí danh
+
+
+def line_left(line: Mapping[str, Any]) -> int:
+    """Phần còn phân bổ được của MỘT dòng sao kê đã nạp (cần đủ ba cột ``amount_vnd`` / ``deducted_vnd`` / ``allocated_vnd``)."""
+    return int(line["amount_vnd"]) + int(line["deducted_vnd"]) - int(line["allocated_vnd"])
 
 
 def _vnd(n: int) -> str:

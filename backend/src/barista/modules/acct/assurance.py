@@ -27,7 +27,7 @@ from typing import Any, LiteralString
 from barista.api import Ctx, Dim, Input, Measure, Ratio, Screen, add_months, field, today, ui
 from barista.modules.acct import G_REPORT, m
 from barista.modules.acct import dossier_logic as L
-from barista.modules.acct.common import _vnd
+from barista.modules.acct.common import LINE_LEFT, _vnd
 from barista.modules.acct.dossier import STATUS
 
 # Một dòng = một hồ sơ khoản lệch. ``source`` = phần đầu (trước dấu chấm) nguồn của khoản phải thu ĐẦU TIÊN hồ sơ nhắm tới — đọc từ ứng viên đã chụp trong hồ sơ
@@ -118,7 +118,7 @@ class AssuranceIn(Input):
 # Tiền về đã nằm trên sao kê quá ngần này ngày mà chưa ghi vào công nợ — chưa chắc đã thành hồ sơ khoản lệch (vòng quét chỉ dựng hồ sơ cho dòng khớp
 # được một phần / sai mẫu), nên màn KHÔNG được báo xanh chỉ vì "không còn hồ sơ mở" (rà 23/11/2026: ô xanh trong khi còn dòng chưa khớp từ 01/11).
 STALE_DAYS = 3
-STALE_SQL: LiteralString = """SELECT count(*) AS n, coalesce(sum(amount_vnd - allocated_vnd), 0)::bigint AS amount_vnd, min(received_on) AS since
+STALE_SQL: LiteralString = f"""SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 0)::bigint AS amount_vnd, min(received_on) AS since
                                FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND received_on <= %s"""
 
 

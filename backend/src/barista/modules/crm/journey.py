@@ -168,33 +168,43 @@ async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]] | None:
             ids = None
         if not ids:
             return []
-        leads = [r["id"] for r in await ctx.all("SELECT l.id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE c.party_id = ANY(%s) LIMIT 50", (ids,))]
+        leads = [r["id"] for r in await ctx.all("SELECT l.id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE c.party_id = ANY(%s)", (ids,))]
     if not leads:
         return []
     open_ = {str(i): {"query": "crm.journey", "input": {"lead_id": str(i)}} for i in leads}
-    args = {"l": leads, "b": inp.before, "n": inp.limit}
+    # Ba nguồn con, mỗi nguồn một tiền tố khoá: s = chuyển chặng, a = chăm sóc, p = lịch hẹn. Mỗi nguồn lọc loại dòng TRƯỚC, lấy ``limit`` dòng đầu sau con trỏ
+    # (lịch hẹn: giờ hẹn ở module Lịch nên gom đủ rồi để ``story.page`` cắt) ⇒ loại ít dòng (lịch hẹn) không bị loại nhiều dòng (chăm sóc) che mất.
     out: list[dict[str, Any]] = []
-    names = {r["key"]: r["label"] for r in await ctx.all("SELECT key, label FROM crm.stages")}
-    names.update(STAGES)
-    for e in await ctx.all("""SELECT e.lead_id, e.kind, e.from_stage, e.to_stage, e.at, e.reason, u.name AS by_name FROM crm.stage_events e
-                              LEFT JOIN core.users u ON u.id = e.by_user WHERE e.lead_id = ANY(%(l)s) AND (%(b)s::timestamptz IS NULL OR e.at < %(b)s)
-                              ORDER BY e.at DESC LIMIT %(n)s""", args):
-        title = {"created": "Thêm khách / lead", "assigned": "Đổi người phụ trách khách"}.get(e["kind"]) or \
-            f"Chuyển chặng: {names.get(e['from_stage'] or '', e['from_stage'] or '—')} → {names.get(e['to_stage'] or '', e['to_stage'] or '—')}"
-        out.append(story.row(e["at"], "stage", title, detail=e["reason"] or "", actor=e["by_name"] or "", open=open_[str(e["lead_id"])]))
-    for a in await ctx.all("""SELECT a.lead_id, a.kind, a.outcome, a.at, u.name AS by_name FROM crm.activities a LEFT JOIN core.users u ON u.id = a.by_user
-                              WHERE a.lead_id = ANY(%(l)s) AND (%(b)s::timestamptz IS NULL OR a.at < %(b)s) ORDER BY a.at DESC LIMIT %(n)s""", args):
-        res = OUTCOMES.get(a["outcome"], "") if a["outcome"] else ""
-        out.append(story.row(a["at"], "call" if a["kind"] == "call" else "note", f"Chăm sóc: {ACTIVITY[a['kind']].lower()}" + (f" — {res.lower()}" if res else ""),
-                             actor=a["by_name"] or "", open=open_[str(a["lead_id"])]))   # ghi chú chăm sóc KHÔNG đưa ra đây: nội dung ở thẻ khách, theo quyền xem khách
-    appts = await ctx.all("SELECT id, lead_id, kind, outcome, created_at FROM crm.appointments WHERE lead_id = ANY(%s) ORDER BY created_at DESC LIMIT 200", (leads,))
-    times = await appointment_times(ctx, [ap["id"] for ap in appts], cancelled=True)
-    for ap in appts:
-        t = times.get(str(ap["id"]))
-        at = t["starts_at"] if t else ap["created_at"]
-        if inp.before is None or at < inp.before:
-            out.append(story.row(at, "calendar", f"{APPT_KIND[ap['kind']]} — {APPT_STATUS[appointment_status(ap['outcome'], t)].lower()}", open=open_[str(ap["lead_id"])]))
-    return sorted(out, key=lambda r: r["at"], reverse=True)[:inp.limit]
+    if story.wants(inp, "stage"):
+        names = {r["key"]: r["label"] for r in await ctx.all("SELECT key, label FROM crm.stages")}
+        names.update(STAGES)
+        at, tie = story.after(inp, "s", id=int)
+        for e in await ctx.all("""SELECT e.id, e.lead_id, e.kind, e.from_stage, e.to_stage, e.at, e.reason, u.name AS by_name FROM crm.stage_events e
+                                  LEFT JOIN core.users u ON u.id = e.by_user
+                                  WHERE e.lead_id = ANY(%s) AND (%s::timestamptz IS NULL OR (e.at, e.id) < (%s, %s))
+                                  ORDER BY e.at DESC, e.id DESC LIMIT %s""", (leads, at, at, tie, inp.limit)):
+            title = {"created": "Thêm khách / lead", "assigned": "Đổi người phụ trách khách"}.get(e["kind"]) or \
+                f"Chuyển chặng: {names.get(e['from_stage'] or '', e['from_stage'] or '—')} → {names.get(e['to_stage'] or '', e['to_stage'] or '—')}"
+            out.append(story.row(e["at"], "stage", title, key=story.key(e["id"], "s"), detail=e["reason"] or "", actor=e["by_name"] or "",
+                                 open=open_[str(e["lead_id"])]))
+    if story.wants(inp, "call", "note"):
+        at, tie = story.after(inp, "a")
+        for a in await ctx.all("""SELECT a.id, a.lead_id, a.kind, a.outcome, a.at, u.name AS by_name FROM crm.activities a LEFT JOIN core.users u ON u.id = a.by_user
+                                  WHERE a.lead_id = ANY(%s) AND ((a.kind = 'call' AND %s) OR (a.kind <> 'call' AND %s))
+                                    AND (%s::timestamptz IS NULL OR (a.at, a.id) < (%s, %s))
+                                  ORDER BY a.at DESC, a.id DESC LIMIT %s""", (leads, story.wants(inp, "call"), story.wants(inp, "note"), at, at, tie, inp.limit)):
+            res = OUTCOMES.get(a["outcome"], "") if a["outcome"] else ""
+            out.append(story.row(a["at"], "call" if a["kind"] == "call" else "note", f"Chăm sóc: {ACTIVITY[a['kind']].lower()}" + (f" — {res.lower()}" if res else ""),
+                                 key=story.key(a["id"], "a"), actor=a["by_name"] or "",
+                                 open=open_[str(a["lead_id"])]))   # ghi chú chăm sóc KHÔNG đưa ra đây: nội dung ở thẻ khách, theo quyền xem khách
+    if story.wants(inp, "calendar"):
+        appts = await ctx.all("SELECT id, lead_id, kind, outcome, created_at FROM crm.appointments WHERE lead_id = ANY(%s)", (leads,))
+        times = await appointment_times(ctx, [ap["id"] for ap in appts], cancelled=True)
+        for ap in appts:
+            t = times.get(str(ap["id"]))
+            out.append(story.row(t["starts_at"] if t else ap["created_at"], "calendar", f"{APPT_KIND[ap['kind']]} — {APPT_STATUS[appointment_status(ap['outcome'], t)].lower()}",
+                                 key=story.key(ap["id"], "p"), open=open_[str(ap["lead_id"])]))
+    return story.page(inp, out)
 
 
 @m.query("journey", resource="crm", title="Hành trình khách")

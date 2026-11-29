@@ -1,5 +1,5 @@
 {
- "version": "1.88.0",
+ "version": "1.89.0",
  "names": [
   "Action",
   "Ask",
@@ -285,9 +285,13 @@
   ],
   "story": [
    "TYPES",
+   "after",
    "block",
+   "key",
+   "page",
    "row",
-   "seen"
+   "seen",
+   "wants"
   ],
   "tenancy": [
    "active_members",

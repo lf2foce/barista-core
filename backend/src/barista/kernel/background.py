@@ -13,13 +13,22 @@ Ba loại việc không do người bấm, phân biệt rõ:
 MỘT CHỖ LỌC cho từng khung chạy (module không rải ``if``): vòng quét — ``sweeps.sweep_once``; bên nghe — ``executor.flush_events`` (không giao việc);
 vòng buổi sáng — ``agent/morning.run_once``; bộ máy việc nhiều ngày — ``work_runtime``; webhook ra app từ xa — ``webhooks.enqueue``.
 
+CÔNG TẮC ĐƯỢC THI HÀNH LÚC CHẠY, không chỉ lúc xếp hàng. Việc đã nằm trong hàng đợi (bên nghe đã được giao việc, thư webhook đang chờ / chờ thử lại) mà công
+ty TẮT việc nền trước lượt chạy kế ⇒ GIỮ CHỜ: không chạy, không gửi, không đánh dấu xong, không tính lần thử, không mất; bật lại thì chạy tiếp từ lượt kế.
+Hai lớp, cùng một định nghĩa ở file này:
+  * lúc THUÊ lô (``events.dispatch_once`` / ``webhooks.dispatch_once``): câu chọn bỏ qua dòng đang bị giữ (``HELD_DELIVERIES_SQL`` / ``on_sql``) ⇒ hàng bị
+    giữ không chiếm lô, không làm nghẽn việc của công ty khác / bên nghe khác, không quay vòng bận;
+  * ngay TRƯỚC khi chạy bên nghe / gửi ra ngoài (``events._deliver`` / ``webhooks._deliver``): kiểm lại ``is_on`` (tắt giữa lúc thuê và lúc chạy) ⇒ trả lượt thuê.
+Việc ĐANG thực thi lúc tắt (bên nghe đã vào, thư đang gửi) chạy xong: công tắc không ngắt giữa chừng một giao dịch. Vòng quét, vòng buổi sáng, bộ máy việc
+nhiều ngày đọc công tắc ở đầu MỖI lượt / bước nên hàng đợi của chúng (thư chờ gửi, lượt luật tự động xếp hàng, việc đang theo dõi) tự được giữ khi tắt.
+
 Vì sao một sổ RIÊNG mà không dùng ``core.settings`` (cùng dạng công ty × khoá × bật): công tắc cài đặt đi kèm mặc định của gói (``admin.install_defaults``
 ghi sẵn), nằm trong gói cấu hình chép giữa công ty (``admin.export_config``), trợ lý được đề xuất đổi và không qua duyệt — cả bốn đều là đường làm một
 việc nền "tự bật" ở công ty chưa ai quyết. Việc tự chạy cần luật ngược lại: không mặc định, không chép, trợ lý cấm, có duyệt — và thêm "lần chạy gần nhất".
 """
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 from barista.db import Conn, db
@@ -63,6 +72,26 @@ async def ran(pairs: Iterable[tuple[UUID, str]]) -> None:
         return
     async with db.owner_tx() as conn, conn.cursor() as cur:
         await cur.executemany("UPDATE core.background SET last_run_at = now() WHERE tenant_id = %s AND job = %s", rows)
+
+
+def held_subscribers() -> tuple[list[str], list[str]]:
+    """Hai mảng song song (tên bên nghe, việc nền của nó) cho MỌI bên nghe thuộc một việc nền — kể cả tên cũ đã đổi (``registry.REPLACED``: việc giao dưới tên
+    cũ do bên nghe mới xử lý). Tham số của ``HELD_DELIVERIES_SQL``."""
+    pairs = {name: sub.background for name, sub in registry.SUBSCRIBERS.items() if sub.background}
+    pairs |= {old: pairs[new] for old, new in registry.REPLACED.items() if new in pairs and old not in registry.SUBSCRIBERS}
+    names = sorted(pairs)
+    return names, [pairs[n] for n in names]
+
+
+# Điều kiện "việc giao ``d`` (``core.deliveries``) đang bị GIỮ": bên nghe của nó thuộc một việc nền mà công ty của dòng chưa bật. Hai tham số: ``held_subscribers()``.
+HELD_DELIVERIES_SQL: LiteralString = """EXISTS (SELECT 1 FROM unnest(%s::text[], %s::text[]) AS g(subscriber, job)
+                                 WHERE g.subscriber = d.subscriber AND NOT EXISTS (SELECT 1 FROM core.background b
+                                     WHERE b.tenant_id = d.tenant_id AND b.job = g.job AND b.enabled))"""
+
+
+def on_sql(alias: LiteralString) -> LiteralString:
+    """Điều kiện "công ty của dòng ``alias`` đang bật việc nền ``%s``" (một tham số: khoá việc nền) — cho câu thuê lô của khung chạy xuyên công ty."""
+    return f"EXISTS (SELECT 1 FROM core.background b WHERE b.tenant_id = {alias}.tenant_id AND b.job = %s AND b.enabled)"
 
 
 def subscriber_on(jobs: frozenset[str] | set[str], sub: Any) -> bool:

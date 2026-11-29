@@ -293,11 +293,15 @@ async def story_rows(ctx: Ctx, inp: registry.StoryIn) -> list[dict[str, Any]] | 
     hồi không hiện chữ. Phòng / tin riêng tự là luồng trò chuyện, không kể lại thành dòng thời gian."""
     if inp.kind.startswith("talk."):
         return None
+    if not story.wants(inp, "message"):
+        return []
+    at, tie = story.after(inp, id=int)
     rows = await ctx.all("""SELECT msg.id, msg.body, msg.created_at, msg.recalled_at IS NOT NULL AS recalled, u.name AS author
                             FROM talk.messages msg JOIN talk.threads t ON t.id = msg.thread_id LEFT JOIN core.users u ON u.id = msg.author_id
-                            WHERE t.subject_kind = %s AND t.subject_id = %s AND (%s::timestamptz IS NULL OR msg.created_at < %s)
-                            ORDER BY msg.created_at DESC LIMIT %s""", (inp.kind, inp.subject_id, inp.before, inp.before, inp.limit))
-    return [story.row(r["created_at"], "message", "Tin đã thu hồi" if r["recalled"] else " ".join(r["body"].split())[:140], actor=r["author"] or "",
+                            WHERE t.subject_kind = %s AND t.subject_id = %s AND (%s::timestamptz IS NULL OR (msg.created_at, msg.id) < (%s, %s))
+                            ORDER BY msg.created_at DESC, msg.id DESC LIMIT %s""", (inp.kind, inp.subject_id, at, at, tie, inp.limit))
+    return [story.row(r["created_at"], "message", "Tin đã thu hồi" if r["recalled"] else " ".join(r["body"].split())[:140], key=story.key(r["id"]),
+                      actor=r["author"] or "",
                       open={"query": "talk.thread", "input": {"subject_kind": inp.kind, "subject_id": str(inp.subject_id), "around": r["id"]}})
             for r in rows]
 

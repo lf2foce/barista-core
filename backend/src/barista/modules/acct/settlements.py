@@ -13,6 +13,7 @@ from pydantic import Field
 from barista.api import Conflict, Ctx, Denied, Input, Invalid, Money, NoInput, NotFound, entities, field, money, today, ui
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
+from barista.modules.acct.common import LINE_LEFT, line_left
 
 
 def _source(ctx: Ctx, source: str) -> None:
@@ -1164,8 +1165,8 @@ class RecoveryReceipt(Input):
 @m.query("recovery_line_options", resource="acct", title="Dòng sao kê còn tiền chưa phân bổ", min_scope="all")
 async def recovery_line_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     rows = await ctx.all(
-        "SELECT id,received_on,amount_vnd+deducted_vnd-allocated_vnd AS rest,memo FROM acct.bank_lines WHERE direction = 'in' AND status='open' "
-        "AND amount_vnd+deducted_vnd>allocated_vnd ORDER BY received_on DESC LIMIT 200"
+        f"SELECT id,received_on,{LINE_LEFT} AS rest,memo FROM acct.bank_lines WHERE direction = 'in' AND status='open' "
+        f"AND {LINE_LEFT} > 0 ORDER BY received_on DESC LIMIT 200"
     )
     return [{"value": str(r["id"]), "label": f"{r['received_on']:%d/%m/%Y} — còn {money(r['rest'])} — {r['memo'][:60]}"} for r in rows]
 
@@ -1190,7 +1191,7 @@ async def recover_payment(ctx: Ctx, inp: RecoveryReceipt) -> dict[str, Any]:
         if old["amount_vnd"] != inp.amount_vnd:
             raise Conflict("IDEMPOTENCY_CONFLICT: tiền hoàn đã đổi")
         return {"recovered_vnd": old["amount_vnd"]}
-    if inp.amount_vnd > await _advance_left(ctx, p["id"]) or inp.amount_vnd > line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"]:
+    if inp.amount_vnd > await _advance_left(ctx, p["id"]) or inp.amount_vnd > line_left(line):
         raise Invalid("Tiền hoàn vượt dư cần thu hoặc phần sao kê chưa phân bổ")
     await _accept(ctx, line)
     code = ("advance:" if p["kind"] == "advance" else "recovery:") + str(p["party_id"])

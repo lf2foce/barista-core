@@ -941,12 +941,15 @@ async def end_relation(ctx: Ctx, inp: EndRelation) -> dict[str, Any]:
 async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]]:
     """Phần của danh mục trên DÒNG THỜI GIAN của một người (ADR 0270 mục B, C): các lần ghi đồng ý / rút đồng ý — bằng quyền người xem (RLS liên hệ). Giấy tờ
     tuỳ thân và địa chỉ KHÔNG kể ở đây (quyền riêng ``parties.identity``); đổi tên / liên hệ do lõi kể từ lịch sử trường."""
+    if not story.wants(inp, "note"):
+        return []
     ids = await _cluster(ctx, inp.subject_id)
-    rows = await ctx.all("""SELECT c.purpose, c.granted, c.source, c.at, u.name AS who FROM parties.consents c LEFT JOIN core.users u ON u.id = c.recorded_by
-                            WHERE c.party_id = ANY(%s) AND (%s::timestamptz IS NULL OR c.at < %s) ORDER BY c.at DESC LIMIT %s""",
-                         (ids, inp.before, inp.before, inp.limit))
+    at, tie = story.after(inp)
+    rows = await ctx.all("""SELECT c.id, c.purpose, c.granted, c.source, c.at, u.name AS who FROM parties.consents c LEFT JOIN core.users u ON u.id = c.recorded_by
+                            WHERE c.party_id = ANY(%s) AND (%s::timestamptz IS NULL OR (c.at, c.id) < (%s, %s)) ORDER BY c.at DESC, c.id DESC LIMIT %s""",
+                         (ids, at, at, tie, inp.limit))
     return [story.row(r["at"], "note", f"{CONSENT_PURPOSE.get(r['purpose'], r['purpose'])}: {'đồng ý' if r['granted'] else 'không đồng ý'}",
-                      detail=r["source"] or "", actor=r["who"] or "") for r in rows]
+                      key=story.key(r["id"]), detail=r["source"] or "", actor=r["who"] or "") for r in rows]
 
 
 # VIỆC TỰ CHẠY (ADR 0270 mục F): mặc định TẮT ở mọi công ty — quản trị bật ở Quản trị › Việc tự chạy

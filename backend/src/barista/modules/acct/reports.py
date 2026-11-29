@@ -22,7 +22,7 @@ from barista.api import (
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import fee_earned
-from barista.modules.acct.common import _UUID_RE, _misa_account, _vnd
+from barista.modules.acct.common import _UUID_RE, LINE_LEFT, _misa_account, _vnd
 
 
 def _month(d: date) -> str:
@@ -339,5 +339,6 @@ async def collections(ctx: Ctx, inp: CollectIn) -> dict[str, Any]:
                            WHERE starts_with(source, %(s)s) AND status IN ('open', 'partial')
                            GROUP BY coalesce(party_id::text, party) ORDER BY rest DESC LIMIT 5""", prm)   # 0177: cùng tên khác mã ⇒ hai dòng
     # rà 23/11/2026: công nợ "quá hạn" trong khi phần lớn tiền đã về ngân hàng, chỉ chờ kế toán ghi — màn điều hành phải thấy được phần này
-    unrecorded = await ctx.val("SELECT coalesce(sum(amount_vnd - allocated_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
+    # cùng định nghĩa "phần còn phân bổ được" với dòng chi tiết ở Đối soát sao kê / Tiền về chưa phân bổ (``common.LINE_LEFT`` — có tính khấu trừ của bên trả)
+    unrecorded = await ctx.val(f"SELECT coalesce(sum({LINE_LEFT}), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     return {"recognized": recognized, "received": received, "aging": ag, "top_parties": top, "unrecorded_vnd": int(unrecorded or 0)}

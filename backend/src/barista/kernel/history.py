@@ -146,19 +146,19 @@ def _matches(t: registry.Tracked, which: str) -> bool:
     return not w or w == t.field or w in fold(t.label)
 
 
-async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limit: int = 50, before: datetime | None = None,
+async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limit: int = 50, before: datetime | None = None, before_id: int | None = None,
                   ) -> tuple[list[dict[str, Any]], bool]:
     """Thay đổi người xem (``ctx``) thấy được của một đối tượng, mới nhất trước — (mục danh sách, còn nữa?). RLS lọc dòng; giá trị nhạy cảm che ở đây.
-    Mỗi mục mang thêm ``at`` / ``who`` / ``how`` (dòng thời gian của hồ sơ — ``kernel/story.py`` — xếp chung với dòng của module khác); ``before``: chỉ dòng
-    cũ hơn mốc này (chia trang theo thời điểm)."""
+    Mỗi mục mang thêm ``at`` / ``who`` / ``how`` (dòng thời gian của hồ sơ — ``kernel/story.py`` — xếp chung với dòng của module khác); ``before`` (+ ``before_id``): chỉ dòng
+    đứng sau con trỏ ``(at, id) < (before, before_id)`` — thiếu ``before_id`` = mọi dòng cũ hơn ``before``. Mỗi mục mang ``change_id`` (mã dòng — khoá ổn định)."""
     known = {f: t for f in _keys(ctx, kind) if (t := _tracked(ctx, kind, f)) is not None}
     keys = [f for f, t in known.items() if _matches(t, which)]
     if not keys:
         return [], False
-    rows = await ctx.all("""SELECT f.at, f.field, f.old_value, f.new_value, f.user_id, f.via, f.system, f.trace, u.name AS who
+    rows = await ctx.all("""SELECT f.id, f.at, f.field, f.old_value, f.new_value, f.user_id, f.via, f.system, f.trace, u.name AS who
                             FROM core.field_changes f LEFT JOIN core.users u ON u.id = f.user_id
-                            WHERE f.subject_kind = %s AND f.subject_id = %s AND f.field = ANY(%s) AND (%s::timestamptz IS NULL OR f.at < %s)
-                            ORDER BY f.at DESC, f.id DESC LIMIT %s""", (kind, subject_id, keys, before, before, limit + 1))
+                            WHERE f.subject_kind = %s AND f.subject_id = %s AND f.field = ANY(%s) AND (%s::timestamptz IS NULL OR (f.at, f.id) < (%s, %s))
+                            ORDER BY f.at DESC, f.id DESC LIMIT %s""", (kind, subject_id, keys, before, before, -1 if before_id is None else before_id, limit + 1))
     more = len(rows) > limit
     rows = rows[:limit]
     people = {str(v) for r in rows if known[r["field"]].fmt == "person"
@@ -176,7 +176,7 @@ async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limi
         who = r["who"] or ("Hệ thống" if r["user_id"] is None else "Người đã rời công ty")
         how = _how(r)
         items.append({"title": title, "subtitle": " · ".join(x for x in (who, _when(r["at"]), how) if x), "tone": "muted",
-                      "at": r["at"], "who": who, "how": how})
+                      "at": r["at"], "who": who, "how": how, "change_id": r["id"]})
     return items, more
 
 

@@ -535,11 +535,16 @@ STORY_TYPES = {"change": "Đổi thông tin", "approval": "Phiếu duyệt", "co
 
 
 class StoryIn(BaseModel):
-    """Đầu vào của thao tác GÓP DÒNG THỜI GIAN (``Module.story``): hồ sơ nào, chỉ dòng CŨ HƠN ``before`` (None = từ mới nhất), tối đa ``limit`` dòng."""
+    """Đầu vào của thao tác GÓP DÒNG THỜI GIAN (``Module.story``): hồ sơ nào + MỘT CON TRỎ ỔN ĐỊNH (api 1.89). Phần góp trả các dòng đứng SAU con trỏ theo thứ
+    tự (``at`` giảm dần, ``key`` giảm dần — ``key`` so theo thứ tự ký tự): ``(at, key) < (before, before_key)``; ``before`` None = từ mới nhất; ``before_key``
+    rỗng = mọi dòng có ``at < before``. ``types``: chỉ các loại dòng này (rỗng = mọi loại) — lọc TRƯỚC khi cắt ``limit``. Tối đa ``limit`` dòng; trả ít hơn
+    ``limit`` = phần góp ĐÃ HẾT dòng. Dựng bằng ``barista.api.story`` (``after`` / ``wants`` / ``key`` / ``page``)."""
     model_config = ConfigDict(extra="forbid")
     kind: str
     subject_id: UUID
     before: datetime | None = None
+    before_key: str = ""
+    types: tuple[str, ...] = ()
     limit: int = 30
 
 
@@ -1301,17 +1306,27 @@ class Module:
         return key
 
     def story(self, label: str, *, resource: str | None = None, kinds: tuple[str, ...] = ()):
-        """GÓP DÒNG vào DÒNG THỜI GIAN của hồ sơ (ADR 0270 mục B, api 1.88) — điểm cắm chung ``core.story``, mỗi module MỘT thao tác góp:
+        """GÓP DÒNG vào DÒNG THỜI GIAN của hồ sơ (ADR 0270 mục B, api 1.88; con trỏ ổn định 1.89) — điểm cắm chung ``core.story``, mỗi module MỘT thao tác góp:
 
             @m.story("Đợt thanh toán trên dòng thời gian", resource="<tài nguyên của module>", kinds=("<module>.<loại>", …))
             async def story_rows(ctx, inp: StoryIn) -> list[dict] | None:
-                rows = await ctx.all("SELECT … WHERE … AND (%s::timestamptz IS NULL OR at < %s) ORDER BY at DESC LIMIT %s", …)   # bằng quyền NGƯỜI XEM (RLS)
-                return [story.row(r["at"], "money", f"Thu đợt {r['seq']}", detail=…, actor=r["by_name"], open={"query": …, "input": {…}}) for r in rows]
+                if not story.wants(inp, "money"):                       # lọc loại dòng TRƯỚC khi đọc / cắt
+                    return []
+                at, tie = story.after(inp)                              # con trỏ ổn định (thời điểm + mã dòng) — id uuid; bigint: story.after(inp, id=int)
+                rows = await ctx.all("SELECT … WHERE … AND (%s::timestamptz IS NULL OR (p.at, p.id) < (%s, %s)) ORDER BY p.at DESC, p.id DESC LIMIT %s",
+                                     (…, at, at, tie, inp.limit))       # bằng quyền NGƯỜI XEM (RLS)
+                return [story.row(r["at"], "money", f"Thu đợt {r['seq']}", key=story.key(r["id"]), detail=…, actor=r["by_name"],
+                                  open={"query": …, "input": {…}}) for r in rows]
 
         Lõi gọi bằng quyền người đang xem hồ sơ: ``resource`` = quyền người xem phải có để phần này hiện — thiếu quyền / gói của module tắt ⇒ phần đó KHÔNG
         góp, không lỗi (thẻ vẫn mở). ``kinds``: các loại hồ sơ thao tác này góp cho (của mình hay của module khác — vd tiền góp vào dòng thời gian của giao
-        dịch); rỗng = được hỏi cho mọi loại; loại khác ⇒ lõi không gọi handler. Trả các dòng MỚI NHẤT TRƯỚC, cũ hơn ``inp.before``, tối đa ``inp.limit``; dựng
-        dòng bằng ``barista.api.story.row`` (loại dòng thuộc ``STORY_TYPES``). Handler chỉ đọc bảng của chính module; cần dữ liệu module khác ⇒ ``ctx.call``."""
+        dịch); rỗng = được hỏi cho mọi loại; loại khác ⇒ lõi không gọi handler.
+        HỢP ĐỒNG PHÂN TRANG (api 1.89 — ``StoryIn``): mỗi dòng mang ``key`` ỔN ĐỊNH, duy nhất trong phần góp (``story.key(mã dòng, tiền tố)``); trả các dòng
+        đứng sau con trỏ ``(inp.before, inp.before_key)``, đúng ``inp.types``, xếp (``at`` giảm, ``key`` giảm), tối đa ``inp.limit`` — lọc loại TRƯỚC giới hạn;
+        trả ít hơn ``limit`` = đã hết. Phần góp nhiều nguồn con / một bản ghi nhiều mốc: mỗi nguồn con một tiền tố khoá cùng độ dài
+        (``story.after(inp, "a")`` + ``story.key(id, "a")``) rồi ``return story.page(inp, rows)``; nguồn nhỏ tính trong Python: gom đủ dòng rồi ``story.page``.
+        Lõi KIỂM từng lô trả về (thiếu ``key``, sai thứ tự, không sau con trỏ, sai loại, quá ``limit``) — phần góp sai hợp đồng bị bỏ khỏi trang VÀ trang ghi
+        rõ phần nào chưa hiện được (không âm thầm mất dòng). Handler chỉ đọc bảng của chính module; cần dữ liệu module khác ⇒ ``ctx.call``."""
         if bad := [k for k in kinds if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", k)]:
             raise ValueError(f"module {self.key}: Module.story(kinds=) phải là loại hồ sơ dạng <module>.<loại> ({bad})")
         register = self.plug(STORY_POINT, label, resource=resource)

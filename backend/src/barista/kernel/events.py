@@ -10,7 +10,7 @@ import logging
 from uuid import UUID
 
 from barista.db import db, set_session
-from barista.kernel import packs, registry
+from barista.kernel import background, packs, registry
 from barista.kernel.executor import core_ctx, flush_events, historical, map_error, run_after
 from barista.kernel.principal import Lease, system_principal
 
@@ -42,6 +42,11 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
                 # chỉ còn ở việc tạo TRƯỚC 0059 (từ nay việc chỉ tạo cho bên nghe của gói đang bật, và còn việc chờ thì không tắt được gói)
                 await conn.execute("UPDATE core.deliveries SET status = 'done', done_at = now(), last_error = 'bỏ qua: gói chưa bật'"
                                    " WHERE id = %s", (delivery_id,))
+                return False
+            if sub.background and not await background.is_on(conn, tenant_id, sub.background):
+                # công ty đã TẮT việc nền của bên nghe sau khi việc này được giao (ADR 0270 mục F): GIỮ CHỜ — không chạy, không tính lần thử, vẫn 'pending';
+                # trả lượt thuê để bật lại là chạy ngay (câu thuê lô bỏ qua dòng đang giữ ⇒ không quay vòng)
+                await conn.execute("UPDATE core.deliveries SET next_at = now() WHERE id = %s", (delivery_id,))
                 return False
             p = system_principal(tenant_id, d["actor"])
             if p.session_key() != sysp.session_key():
@@ -75,13 +80,15 @@ LEASE_S = 120
 
 async def dispatch_once(limit: int = 50) -> int:
     """Nhận một lô việc đến hạn bằng cách THUÊ (đẩy next_at ra sau LEASE_S giây) trong một giao dịch ngắn: nhiều worker
-    chạy song song lấy các lô khác nhau; worker chết giữa chừng ⇒ hết hạn thuê, việc tự quay lại hàng đợi."""
+    chạy song song lấy các lô khác nhau; worker chết giữa chừng ⇒ hết hạn thuê, việc tự quay lại hàng đợi.
+    Việc của bên nghe thuộc một VIỆC NỀN mà công ty đang TẮT không được thuê (giữ chờ — ``kernel/background.py``): không chiếm lô của việc khác."""
     async with db.owner_tx() as conn:
         cur = await conn.execute(
-            """UPDATE core.deliveries SET next_at = now() + make_interval(secs => %s)
-               WHERE id IN (SELECT id FROM core.deliveries WHERE status = 'pending' AND next_at <= now()
-                            ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)
-               RETURNING id, tenant_id""", (LEASE_S, limit))
+            f"""UPDATE core.deliveries SET next_at = now() + make_interval(secs => %s)
+               WHERE id IN (SELECT d.id FROM core.deliveries d WHERE d.status = 'pending' AND d.next_at <= now()
+                              AND NOT {background.HELD_DELIVERIES_SQL}
+                            ORDER BY d.id LIMIT %s FOR UPDATE OF d SKIP LOCKED)
+               RETURNING id, tenant_id""", (LEASE_S, *background.held_subscribers(), limit))
         due = sorted(await cur.fetchall(), key=lambda r: r["id"])
     done = 0
     for d in due:

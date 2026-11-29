@@ -13,6 +13,9 @@
 * Gửi song song: tối đa ``CONCURRENCY`` thư một lúc, ``PER_ENDPOINT`` thư một lúc mỗi máy nhận, mỗi thư hết giờ ``TIMEOUT_S`` ⇒ một máy nhận chậm không
   chặn các app khác. Thuê lô ``LEASE_S`` (lớn hơn trường hợp xấu nhất của một lô); ghi kết quả chỉ khi còn đúng lượt thuê của mình (``next_at`` lúc thuê)
   ⇒ hai bản chạy song song không ghi đè nhau.
+* VIỆC TỰ CHẠY (ADR 0270 mục F): gửi ra ngoài là việc nền ``core.webhooks``. Kiểm ở ba chỗ của khung này — lúc xếp thư (``enqueue``), lúc THUÊ lô và ngay
+  TRƯỚC khi gửi (``_deliver``). Công ty tắt khi thư còn chờ / chờ thử lại ⇒ thư GIỮ CHỜ (không gửi, không tính lần thử, vẫn ``pending``); bật lại ⇒ gửi tiếp.
+  Thư đang gửi lúc tắt thì gửi xong.
 """
 
 import asyncio
@@ -190,7 +193,9 @@ def _body(d: dict[str, Any]) -> bytes:
 async def _finish(d: dict[str, Any], status: str, *, code: int | None = None, error: str = "") -> None:
     """Ghi kết quả CHỈ khi thư còn đúng lượt thuê của mình (``next_at`` = lúc thuê) — hết thuê mà bản khác đã thuê lại thì không ghi đè."""
     async with db.owner_tx() as c:
-        if status == "retry":
+        if status == "hold":   # việc nền đang tắt: trả lượt thuê, không đổi gì khác (câu thuê lô bỏ qua thư của công ty đang tắt ⇒ không quay vòng)
+            await c.execute("UPDATE core.webhook_deliveries SET next_at = now() WHERE id = %s AND status = 'pending' AND next_at = %s", (d["id"], d["lease"]))
+        elif status == "retry":
             await c.execute(
                 """UPDATE core.webhook_deliveries SET attempts = attempts + 1, last_status = %s, last_error = %s,
                        status = CASE WHEN attempts + 1 >= %s THEN 'dead' ELSE 'pending' END,
@@ -203,6 +208,10 @@ async def _finish(d: dict[str, Any], status: str, *, code: int | None = None, er
 
 
 async def _deliver(d: dict[str, Any]) -> bool:
+    async with db.owner.connection() as c:   # công ty tắt việc nền giữa lúc thuê và lúc gửi ⇒ giữ chờ (kiểm NGAY TRƯỚC khi gửi ra ngoài)
+        if not await background.is_on(c, d["tenant_id"], background.WEBHOOKS):
+            await _finish(d, "hold")
+            return False
     if d["app_status"] != "active":
         await _finish(d, "cancelled", error="app đã bị thu hồi")
         return False
@@ -241,12 +250,14 @@ async def dispatch_once(limit: int = BATCH) -> int:
     thư quay lại hàng đợi. Gửi song song có trần chung + trần mỗi máy nhận."""
     async with db.owner_tx() as c:
         cur = await c.execute(
-            """UPDATE core.webhook_deliveries w SET next_at = now() + make_interval(secs => %s)
+            f"""UPDATE core.webhook_deliveries w SET next_at = now() + make_interval(secs => %s)
                FROM core.remote_apps a
-               WHERE a.id = w.app_id AND w.id IN (SELECT id FROM core.webhook_deliveries WHERE status = 'pending' AND next_at <= now()
-                                                  ORDER BY next_at LIMIT %s FOR UPDATE SKIP LOCKED)
+               WHERE a.id = w.app_id AND w.id IN (SELECT q.id FROM core.webhook_deliveries q WHERE q.status = 'pending' AND q.next_at <= now()
+                                                    AND {background.on_sql("q")}
+                                                  ORDER BY q.next_at LIMIT %s FOR UPDATE OF q SKIP LOCKED)
                RETURNING w.id, w.next_at AS lease, w.tenant_id, w.app_id, w.event, w.data, w.occurred_at, a.status AS app_status, a.webhook_url,
-                         a.secret_version, a.name, a.client_id, a.service_user_id, a.installed_by, a.sponsor_role""", (LEASE_S, limit))
+                         a.secret_version, a.name, a.client_id, a.service_user_id, a.installed_by, a.sponsor_role""",
+            (LEASE_S, background.WEBHOOKS, limit))
         due = await cur.fetchall()
     overall = asyncio.Semaphore(CONCURRENCY)
     per_host: dict[str, asyncio.Semaphore] = {}

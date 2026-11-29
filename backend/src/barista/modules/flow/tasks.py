@@ -79,23 +79,29 @@ async def story_rows(ctx: Ctx, inp: registry.StoryIn) -> list[dict[str, Any]]:
     sơ chính là hồ sơ theo chặng), việc xong, hồ sơ theo chặng mở cho nó. Bằng quyền người xem (RLS của flow.tasks / flow.cases)."""
     by_case = inp.kind == "flow.case"
     scope = "((t.subject_kind = %(k)s AND t.subject_id = %(i)s) OR (%(case)s AND t.case_id = %(i)s) OR (%(own)s AND t.id = %(i)s))"   # việc: chính nó
-    args = {"k": inp.kind, "i": inp.subject_id, "case": by_case, "own": inp.kind == TASK_SUBJECT, "b": inp.before, "n": inp.limit}
+    args: dict[str, Any] = {"k": inp.kind, "i": inp.subject_id, "case": by_case, "own": inp.kind == TASK_SUBJECT, "n": inp.limit}
+    after = "(%(b)s::timestamptz IS NULL OR ({at}, {id}) < (%(b)s, %(t)s)) ORDER BY {at} DESC, {id} DESC LIMIT %(n)s"   # con trỏ ổn định của một nguồn con
     out = []
-    for t in await ctx.all(f"""SELECT t.id, t.title, t.created_at, u.name AS who, a.name AS assignee FROM flow.tasks t
-                               LEFT JOIN core.users u ON u.id = t.created_by LEFT JOIN core.users a ON a.id = t.assignee_id
-                               WHERE {scope} AND (%(b)s::timestamptz IS NULL OR t.created_at < %(b)s) ORDER BY t.created_at DESC LIMIT %(n)s""", args):
-        out.append(story.row(t["created_at"], "task", f"Giao việc: {t['title']}", actor=t["who"] or "",
-                             detail=f"cho {t['assignee']}" if t["assignee"] else "", open=_task_open(t["id"])))
-    for t in await ctx.all(f"""SELECT t.id, t.title, t.done_at, a.name AS assignee FROM flow.tasks t LEFT JOIN core.users a ON a.id = t.assignee_id
-                               WHERE {scope} AND t.done_at IS NOT NULL AND (%(b)s::timestamptz IS NULL OR t.done_at < %(b)s)
-                               ORDER BY t.done_at DESC LIMIT %(n)s""", args):
-        out.append(story.row(t["done_at"], "task", f"Xong việc: {t['title']}", actor=t["assignee"] or "", open=_task_open(t["id"]), tone="ok"))
-    for c in await ctx.all("""SELECT c.id, c.title, c.opened_at, u.name AS who FROM flow.cases c LEFT JOIN core.users u ON u.id = c.owner_id
-                              WHERE c.subject_kind = %(k)s AND c.subject_id = %(i)s AND (%(b)s::timestamptz IS NULL OR c.opened_at < %(b)s)
-                              ORDER BY c.opened_at DESC LIMIT %(n)s""", args):
-        out.append(story.row(c["opened_at"], "stage", f"Mở hồ sơ theo chặng: {c['title']}", actor=c["who"] or "",
-                             open={"query": "flow.case", "input": {"case_id": str(c["id"])}}))
-    return out
+    if story.wants(inp, "task"):   # hai nguồn con của việc: c = lúc giao, d = lúc xong
+        b, t_ = story.after(inp, "c")
+        for t in await ctx.all(f"""SELECT t.id, t.title, t.created_at, u.name AS who, a.name AS assignee FROM flow.tasks t
+                                   LEFT JOIN core.users u ON u.id = t.created_by LEFT JOIN core.users a ON a.id = t.assignee_id
+                                   WHERE {scope} AND {after.format(at="t.created_at", id="t.id")}""", {**args, "b": b, "t": t_}):
+            out.append(story.row(t["created_at"], "task", f"Giao việc: {t['title']}", key=story.key(t["id"], "c"), actor=t["who"] or "",
+                                 detail=f"cho {t['assignee']}" if t["assignee"] else "", open=_task_open(t["id"])))
+        b, t_ = story.after(inp, "d")
+        for t in await ctx.all(f"""SELECT t.id, t.title, t.done_at, a.name AS assignee FROM flow.tasks t LEFT JOIN core.users a ON a.id = t.assignee_id
+                                   WHERE {scope} AND t.done_at IS NOT NULL AND {after.format(at="t.done_at", id="t.id")}""", {**args, "b": b, "t": t_}):
+            out.append(story.row(t["done_at"], "task", f"Xong việc: {t['title']}", key=story.key(t["id"], "d"), actor=t["assignee"] or "",
+                                 open=_task_open(t["id"]), tone="ok"))
+    if story.wants(inp, "stage"):   # o = hồ sơ theo chặng mở cho hồ sơ này
+        b, t_ = story.after(inp, "o")
+        for c in await ctx.all(f"""SELECT c.id, c.title, c.opened_at, u.name AS who FROM flow.cases c LEFT JOIN core.users u ON u.id = c.owner_id
+                                   WHERE c.subject_kind = %(k)s AND c.subject_id = %(i)s AND {after.format(at="c.opened_at", id="c.id")}""",
+                               {**args, "b": b, "t": t_}):
+            out.append(story.row(c["opened_at"], "stage", f"Mở hồ sơ theo chặng: {c['title']}", key=story.key(c["id"], "o"), actor=c["who"] or "",
+                                 open={"query": "flow.case", "input": {"case_id": str(c["id"])}}))
+    return story.page(inp, out)
 
 
 # ── Việc trỏ tới đối tượng nghiệp vụ (0117) ──

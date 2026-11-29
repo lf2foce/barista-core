@@ -62,7 +62,7 @@ def test_every_plug_point_is_actually_asked_by_its_owner_module() -> None:
     src.setdefault("core", "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[1] / "src" / "barista" / "kernel").glob("*.py"))))
     unasked = [p for p in sorted(registry.PLUGS)
                if (p.split(".")[0] in src or p not in EXTERNAL_PLUG_POINTS)
-               and f'plugs("{p}"' not in src.get(p.split(".")[0], "") and f'plugged("{p}"' not in src.get(p.split(".")[0], "")]
+               and not any(f'{ask}("{p}"' in src.get(p.split(".")[0], "") for ask in ("plugs", "plug", "plugged"))]   # plug: hỏi TỪNG phần cắm (1.89)
     assert not unasked, f"điểm cắm mà module chủ không hỏi (ctx.plugs): {unasked}"
     for p in registry.PLUGS:
         if p in EXTERNAL_PLUG_POINTS and p.split(".")[0] not in registry.MODULES:

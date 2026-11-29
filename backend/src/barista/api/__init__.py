@@ -105,7 +105,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.88.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.89.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -289,6 +289,12 @@ __version__ = "1.88.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              công ty (sổ ``core.background``, migration base/128) — vòng quét của gói CHƯA khai tự thành một việc nền riêng mang tên lệnh và
 #                              KHÔNG chạy cho tới khi công ty bật (Quản trị › Việc tự chạy / ``operator set-background``). Test của gói dùng công ty của bộ test
 #                              lõi (fixture ``demo`` bật hết); công ty test tự tạo ⇒ ``tests.conftest.background_on(tenant)``
+#                         1.89 (CHỈ THÊM — rà độc lập 29/11/2026, ADR 0270 mục B) DÒNG THỜI GIAN chia trang bằng CON TRỎ ỔN ĐỊNH + lọc loại dòng TRƯỚC giới hạn:
+#                              ``StoryIn`` thêm ``before_key`` / ``types`` (mặc định rỗng); ``story.row(..., key=)`` khoá ổn định của dòng; trợ giúp ``story.key(mã, tiền
+#                              tố)``, ``story.after(inp, tiền tố, id=)``, ``story.wants(inp, loại…)``, ``story.page(inp, rows)``. Phần góp trả các dòng đứng sau con trỏ
+#                              ``(before, before_key)``, đúng ``types``, xếp (``at`` giảm, ``key`` giảm), tối đa ``limit`` (ít hơn = đã hết). Lõi KIỂM từng lô: phần góp
+#                              chưa theo hợp đồng (dòng không khoá…) vẫn NẠP được nhưng bị bỏ khỏi trang và trang báo rõ ⇒ gói có ``@m.story`` sửa phần góp và khai
+#                              ``requires-core >=1.89``. Truy vấn ``core.story`` thêm ô con trỏ ``before_source`` / ``before_key`` (lối “Xem cũ hơn” mang sẵn). Không migration
 
 __all__ = [
     "VN",

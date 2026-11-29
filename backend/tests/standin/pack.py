@@ -379,11 +379,19 @@ async def subject_order(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
 RELATED: dict[str, list[dict[str, Any]]] = {}
 
 
+STORY_UNKEYED = False   # test bật: phần góp trả dòng KHÔNG khoá (như một gói chưa theo hợp đồng con trỏ) — lõi phải phát hiện và báo
+
+
 async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]]:
     """Phần gói góp lên DÒNG THỜI GIAN của đơn (điểm cắm chung của lõi) — bằng quyền NGƯỜI XEM: mốc ký đơn."""
-    rows = await ctx.all("""SELECT code, signed_at FROM orderdesk.orders WHERE id = %s AND signed_at IS NOT NULL AND (%s::timestamptz IS NULL OR signed_at < %s)
-                            ORDER BY signed_at DESC LIMIT %s""", (inp.subject_id, inp.before, inp.before, inp.limit))
-    return [story.row(r["signed_at"], "stage", f"Ký đơn {r['code']}", open={"query": "orderdesk.case_file", "input": {"code": r["code"]}}, tone="ok") for r in rows]
+    if not story.wants(inp, "stage"):
+        return []
+    at, tie = story.after(inp)
+    rows = await ctx.all("""SELECT id, code, signed_at FROM orderdesk.orders
+                            WHERE id = %s AND signed_at IS NOT NULL AND (%s::timestamptz IS NULL OR (signed_at, id) < (%s, %s))
+                            ORDER BY signed_at DESC, id DESC LIMIT %s""", (inp.subject_id, at, at, tie, inp.limit))
+    return [story.row(r["signed_at"], "stage", f"Ký đơn {r['code']}", key="" if STORY_UNKEYED else story.key(r["id"]),
+                      open={"query": "orderdesk.case_file", "input": {"code": r["code"]}}, tone="ok") for r in rows]
 
 
 async def stage_paid(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import m
-from barista.modules.acct.common import _vnd, locked_message, receivable_subject
+from barista.modules.acct.common import _vnd, line_left, locked_message, receivable_subject
 from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
 # ── Tiền vào: một giao dịch ngân hàng = một dòng; phiếu thu = phần phân bổ của dòng (quyết định 0057) ──
@@ -48,7 +48,7 @@ async def _cash_line(ctx: Ctx, *, amount: int, received_on: date, bank_ref: str,
     if ref:
         line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND bank_ref = %s FOR UPDATE", (ref,))
         if line is not None:
-            rest = line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"]
+            rest = line_left(line)
             if line["status"] == "ignored" or rest < amount:
                 raise Conflict(f"Mã giao dịch {ref} đã ghi" + (f" — còn chưa phân bổ {_vnd(rest)}" if rest > 0 else ""))
             return line
@@ -91,7 +91,7 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
     chuyển từ "chưa phân bổ" sang tài khoản theo BẢN CHẤT tiền; phát ``acct.payment_received`` — gói nguồn phản ứng (ghi nhận của gói, việc
     theo dõi, hồ sơ chuyển chặng…)."""
     t = await _target(ctx, ref)
-    left = line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"]   # 0217: khấu trừ của bên trả mở thêm phần phân bổ được
+    left = line_left(line)   # 0217: khấu trừ của bên trả mở thêm phần phân bổ được
     if amount <= 0 or amount > left:
         raise Invalid(f"Dòng tiền này chỉ còn {_vnd(left)} chưa phân bổ")
     if t["status"] in ("paid", "void"):
@@ -129,7 +129,7 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
                       decided_by = core.me(), decided_at = now() WHERE id = %s AND direction = 'in'""", (allocated, allocated, line["id"]))
     line["allocated_vnd"] = allocated
     return {"ref": t["code"], "status": status, "amount_vnd": amount, "payment_id": pid, "fee_vnd": fee_now, "party": t["party"],
-            "line_id": line["id"], "line_left": line["amount_vnd"] + line["deducted_vnd"] - allocated}
+            "line_id": line["id"], "line_left": line_left(line)}
 
 
 # Ô của MỘT dòng sao kê → (nhãn, tên cột hay gặp trong file ngân hàng) — MỘT nguồn cho form, mẫu Excel và bộ đọc sao kê theo tài khoản (``bank.py``);

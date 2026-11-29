@@ -417,6 +417,68 @@ async def test_a_slow_endpoint_does_not_stall_others_and_late_results_do_not_ove
     assert st["relet"] == {"s": "pending", "a": 0, "e": ""}
 
 
+async def _webhooks_switch(tid: UUID, on: bool) -> None:
+    await owner_val("UPDATE core.background SET enabled = %s WHERE tenant_id = %s AND job = 'core.webhooks' RETURNING 1", (on, tid))
+
+
+async def test_queued_and_retrying_webhooks_are_held_while_sending_out_is_switched_off(company: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rà Codex 29/11/2026 (F3): công tắc "gửi ra ứng dụng kết nối" được thi hành lúc GỬI. Thư đã xếp (và thư đang chờ thử lại) mà công ty tắt trước lượt gửi
+    kế ⇒ giữ chờ: không gửi, không tính lần thử, vẫn pending — kể cả hai worker cùng chạy; bật lại ⇒ gửi đúng một lần. Thư ĐANG gửi lúc tắt thì gửi xong."""
+    admin, owner, tid = company["admin"], company["giamdoc"], company["tid"]
+    got = await _approve_as_owner(owner, await executor.run(admin, "connect.install", {
+        "name": "App giữ chờ", "grants": GRANTS, "events": "lead.assigned", "webhook_url": HOOK_URL}))
+    await ok(admin, "connect.claim_secret", app_id=got["app_id"])
+    app_id = UUID(got["app_id"])
+    sent: list[str] = []
+    answer = [500]
+
+    async def sender(url: str, body: bytes, headers: dict[str, str]) -> int:
+        sent.append(headers["webhook-id"])
+        if answer[0] == -1:   # công ty tắt việc nền TRONG LÚC thư đang gửi
+            await _webhooks_switch(tid, False)
+            return 200
+        return answer[0]
+
+    async def state() -> list[dict[str, Any]]:
+        return await owner_val("""SELECT jsonb_agg(jsonb_build_object('s', status, 'a', attempts, 'due', next_at <= now()) ORDER BY created_at)
+                                  FROM core.webhook_deliveries WHERE app_id = %s""", (app_id,))
+
+    webhooks.use_sender(sender)
+    try:
+        # 1. thư chờ gửi → tắt → hai worker dispatch: không gửi, vẫn pending, không bị đẩy lùi → bật → gửi (máy nhận lỗi ⇒ chờ thử lại)
+        await ok(admin, "leadflow.intake", name="Khách giữ chờ", phone=fresh_phone())
+        assert await state() == [{"s": "pending", "a": 0, "due": True}]
+        await _webhooks_switch(tid, False)
+        await asyncio.gather(webhooks.dispatch_once(), webhooks.dispatch_once())
+        assert sent == [] and await state() == [{"s": "pending", "a": 0, "due": True}]
+        await _webhooks_switch(tid, True)
+        await asyncio.gather(webhooks.dispatch_once(), webhooks.dispatch_once())
+        assert len(sent) == 1 and await state() == [{"s": "pending", "a": 1, "due": False}]
+        # 2. thư đang chờ THỬ LẠI tới hạn → tắt → dispatch: không gửi, số lần thử giữ nguyên → bật → gửi xong
+        await owner_val("UPDATE core.webhook_deliveries SET next_at = now() WHERE app_id = %s RETURNING 1", (app_id,))
+        await _webhooks_switch(tid, False)
+        await asyncio.gather(webhooks.dispatch_once(), webhooks.dispatch_once())
+        assert len(sent) == 1 and await state() == [{"s": "pending", "a": 1, "due": True}]
+        # 2b. worker đã THUÊ thư rồi công ty mới tắt ⇒ kiểm lại ngay trước khi gửi: giữ chờ, trả lượt thuê
+        with monkeypatch.context() as mp:
+            mp.setattr(webhooks.background, "on_sql", lambda alias: "%s::text IS NOT NULL")
+            await webhooks.dispatch_once()
+        assert len(sent) == 1 and await state() == [{"s": "pending", "a": 1, "due": True}]
+        await _webhooks_switch(tid, True)
+        answer[0] = 200
+        assert await webhooks.drain() == 1 and len(sent) == 2 and sent[0] == sent[1]
+        assert await state() == [{"s": "done", "a": 2, "due": False}]
+        # 3. tắt trong lúc thư ĐANG gửi ⇒ thư đó gửi xong; sự kiện sau khi tắt không xếp thư mới
+        await ok(admin, "leadflow.intake", name="Khách đang gửi", phone=fresh_phone())
+        answer[0] = -1
+        assert await webhooks.drain() == 1 and len(sent) == 3
+        assert [x["s"] for x in await state()] == ["done", "done"]
+        await ok(admin, "leadflow.intake", name="Khách sau khi tắt", phone=fresh_phone())
+        assert len(await state()) == 2
+    finally:
+        webhooks.use_sender(None)
+
+
 async def test_apps_cannot_run_what_the_assistant_is_denied_unless_the_op_opts_in(company: dict[str, Any]) -> None:
     """Review 08/11 (THẤP): app không chạy thao tác trợ lý bị cấm (vd tạm ngừng nhận lead) — chỉ lệnh khai ``apps=True`` (nạp lead). Bảng ghi loại
     người làm nhận 'app'."""

@@ -44,6 +44,7 @@ from barista.api import (
 from barista.db import db
 from barista.kernel import (
     alerts,
+    background,
     clock,
     company_settings,
     config_bundle,
@@ -2151,6 +2152,13 @@ async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     jobs = _background_jobs(await _enabled(ctx))
     have = {r["job"]: r for r in await ctx.all("""SELECT b.job, b.enabled, b.enabled_at, b.last_run_at, u.name AS who
                                                  FROM core.background b LEFT JOIN core.users u ON u.id = b.enabled_by""")}
+    # việc đã xếp hàng đang GIỮ CHỜ vì việc nền của nó tắt (bên nghe đã được giao việc, thư webhook chờ gửi) — bật lại thì chạy tiếp (kernel/background.py)
+    names, of = background.held_subscribers()
+    held = {r["job"]: r["n"] for r in await ctx.all(f"""SELECT g.job, count(*) AS n FROM core.deliveries d JOIN unnest(%s::text[], %s::text[]) AS g(subscriber, job)
+                                                           ON g.subscriber = d.subscriber
+                                                       WHERE d.status = 'pending' AND {background.HELD_DELIVERIES_SQL} GROUP BY g.job""", (names, of, names, of))}
+    if n := await ctx.val(f"SELECT count(*) FROM core.webhook_deliveries w WHERE w.status = 'pending' AND NOT {background.on_sql('w')}", (background.WEBHOOKS,)):
+        held[background.WEBHOOKS] = n
     rows = []
     for k, b in sorted(jobs.items(), key=lambda kv: (registry.pack_title(registry.MODULE_PACK.get(kv[1].module, "base")), kv[1].label)):
         r = have.get(k)
@@ -2158,15 +2166,18 @@ async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         rows.append({"id": k, "label": b.label, "help": b.help or "Vòng quét định kỳ của phân hệ này (module chưa mô tả thêm).",
                      "pack": registry.pack_title(registry.MODULE_PACK.get(b.module, "base")), "module": registry.MODULES.get(b.module, b.module),
                      "state": "on" if on else "off", "enabled": on,
+                     "held": held.get(k, 0), "waiting": f"{held[k]} việc đang giữ chờ" if held.get(k) else "",
                      "changed": f"{r['who'] or 'Hệ thống'} · {_when(r['enabled_at'])}" if r else "Chưa bật lần nào",
                      "last_run": _when(r["last_run_at"]) if r and r["last_run_at"] else "Chưa chạy"})
     return ui.table(rows, [ui.col("label", "Việc tự chạy", width=320),
                            ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"}, tones={"on": "green", "off": "gray"}),
                            ui.col("help", "Khi bật", width=420), ui.col("module", "Phân hệ"), ui.col("pack", "Gói"),
-                           ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("changed", "Đổi lần cuối", width=220)],
+                           ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("waiting", "Đang giữ chờ", width=170),
+                           ui.col("changed", "Đổi lần cuối", width=220)],
                     title="Việc tự chạy",
                     note="Những việc hệ thống tự làm không cần người bấm. Mặc định TẮT cho công ty mới — bật từng việc khi công ty đã sẵn sàng (đổi qua "
-                         "chủ tài khoản duyệt). Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
+                         "chủ tài khoản duyệt). Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế; việc đã xếp hàng mà chưa chạy được GIỮ CHỜ (không chạy, "
+                         "không gửi ra ngoài, không mất) và chạy tiếp khi bật lại. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
                          "hết hạn, kiểm sổ tiền, đồng bộ giữa các phân hệ) luôn chạy và không có ở đây.")
 
 
@@ -2192,7 +2203,7 @@ async def _background_change(ctx: Ctx, inp: SetBackground) -> str:
            resource="core.admin", action="manage", title="Bật / tắt việc tự chạy", agent="deny", risk="authority", category="setup")
 async def set_background(ctx: Ctx, inp: SetBackground) -> dict[str, Any]:
     """Bật / tắt MỘT việc tự chạy của gói đang bật (ADR 0270 mục F). Trợ lý không bật thay; mặc định qua chủ tài khoản duyệt (chuỗi đổi quyền). Bật không
-    chạy bù việc đã lỡ lúc tắt — việc tự chạy từ lượt kế của khung chạy."""
+    chạy bù sự kiện xảy ra lúc tắt — việc tự chạy từ lượt kế của khung chạy; việc đã xếp hàng TRƯỚC lúc tắt được giữ chờ và chạy tiếp khi bật lại."""
     return await _apply_background(ctx, inp)
 
 
@@ -2483,10 +2494,13 @@ async def _blockers(ctx: Ctx, pack: str) -> list[str]:
     mine = [name for name, sub in registry.SUBSCRIBERS.items() if sub.pack == pack or pack in sub.needs]
     mine += [old for old, new in registry.REPLACED.items() if new in mine]  # lượt cũ còn chờ cũng thuộc gói xử lý mới
     # "dead" (hết lượt thử) = CHƯA xử lý, không phải xong ⇒ cũng chặn; chỉ hết chặn khi chạy lại thành công hoặc quản trị bỏ qua có lý do
-    if mine and (r := await ctx.one("""SELECT count(*) AS n, count(*) FILTER (WHERE status = 'dead' OR attempts > 0) AS failing FROM core.deliveries
-                                         WHERE status IN ('pending', 'dead') AND subscriber = ANY(%s)""", (mine,))) and r["n"]:
+    if mine and (r := await ctx.one(f"""SELECT count(*) AS n, count(*) FILTER (WHERE d.status = 'dead' OR d.attempts > 0) AS failing,
+                                               count(*) FILTER (WHERE d.status = 'pending' AND {background.HELD_DELIVERIES_SQL}) AS held
+                                        FROM core.deliveries d WHERE d.status IN ('pending', 'dead') AND d.subscriber = ANY(%s)""",
+                                    (*background.held_subscribers(), mine))) and r["n"]:
         out.append(f"{r['n']} phản ứng của gói với sự kiện đã xảy ra chưa chạy xong"
                    + (f" ({r['failing']} đang lỗi / hết lượt thử — Quản trị › Sự kiện lỗi: chạy lại, hoặc bỏ qua có lý do)" if r["failing"]
+                      else f" ({r['held']} đang giữ chờ vì việc tự chạy của nó đang tắt — Quản trị › Việc tự chạy: bật lại để chạy nốt)" if r["held"]
                       else " (đợi vài giây rồi thử lại)"))
     for mod, pk in registry.MODULE_PACK.items():
         if pk == pack and registry.get(f"{mod}.pack_blockers") is not None:

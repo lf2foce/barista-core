@@ -472,18 +472,22 @@ class Ctx:
     async def plugs(self, point: str, /, *, system: bool = False, **inp: Any) -> list[Any]:
         """Hỏi mọi gói đang bật đã cắm vào điểm của CHÍNH module này (0110). Mặc định chạy bằng quyền người gọi: gói tắt / thiếu quyền ⇒ bỏ phần đó.
         ``system``: tra cứu hẹp không phụ thuộc người xem (danh mục, số đếm) — vẫn qua hợp đồng họ thao tác ``Module.consumes("plug")``."""
-        me, module, _ = sealed(self)
-        if point.split(".")[0] != module:
-            raise Denied(f"Điểm cắm {point} chỉ module chủ được hỏi")
         out = []
         for name in registry.PLUGS.get(point, ()):
-            try:
-                got = await (invoke(self, name, inp, elevate=True) if system else invoke(self, name, inp, as_principal=me, allow_internal=True))
-            except (packs.PackOff, Denied):
-                continue
-            if got is not None:
+            if (got := await self.plug(point, name, system=system, **inp)) is not None:
                 out.append(got)
         return out
+
+    async def plug(self, point: str, name: str, /, *, system: bool = False, **inp: Any) -> Any:
+        """Hỏi MỘT phần cắm (tên trong ``registry.PLUGS[point]``) của điểm thuộc CHÍNH module này — cùng luật như ``plugs``; gói tắt / thiếu quyền / không góp
+        gì ⇒ None. Cho module chủ cần hỏi từng phần với đầu vào riêng (dòng thời gian: mỗi phần góp một con trỏ trang)."""
+        me, module, _ = sealed(self)
+        if point.split(".")[0] != module or name not in registry.PLUGS.get(point, ()):
+            raise Denied(f"Điểm cắm {point} chỉ module chủ được hỏi")
+        try:
+            return await (invoke(self, name, inp, elevate=True) if system else invoke(self, name, inp, as_principal=me, allow_internal=True))
+        except (packs.PackOff, Denied):
+            return None
 
     async def plugged(self, point: str) -> bool:
         """Có gói đang bật nào cắm vào điểm này không — phân biệt "không có danh mục" với "có danh mục mà không khớp"."""

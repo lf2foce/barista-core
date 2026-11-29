@@ -420,16 +420,17 @@ async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]] | None:
                   (SELECT min(f.created_at) FROM papers.files f WHERE f.document_id = d.id AND f.role = 'issued') AS issued_at
            FROM papers.documents d LEFT JOIN core.users u ON u.id = d.created_by LEFT JOIN core.users iu ON iu.id = d.issued_by
            WHERE (%(one)s AND d.id = %(i)s) OR (NOT %(one)s AND d.subject_kind = %(k)s AND d.subject_id = %(i)s)
-           ORDER BY d.created_at DESC LIMIT 200""", {"one": one, "k": inp.kind, "i": inp.subject_id}))
+           ORDER BY d.created_at DESC""", {"one": one, "k": inp.kind, "i": inp.subject_id})) if story.wants(inp, "paper") else []
     out = []
     for d in docs:
         go = {"query": "papers.view", "input": {"paper_id": str(d["id"])}}
         verb = FAMILIES[family_of(d["authority"])]
         if d["issued_at"]:
-            out.append(story.row(d["issued_at"], "paper", f"{verb['issue']} {d['kind_label']} số {d['symbol']}", actor=d["issuer"] or "", open=go, tone="ok"))
-        out.append(story.row(d["created_at"], "paper", f"Lập {d['kind_label']}" + (f" {d['ref']}" if d["ref"] else ""), actor=d["author"] or "", open=go))
-    out = [r for r in out if inp.before is None or r["at"] < inp.before]
-    return sorted(out, key=lambda r: r["at"], reverse=True)[:inp.limit]
+            out.append(story.row(d["issued_at"], "paper", f"{verb['issue']} {d['kind_label']} số {d['symbol']}", key=story.key(d["id"], "i"),
+                                 actor=d["issuer"] or "", open=go, tone="ok"))
+        out.append(story.row(d["created_at"], "paper", f"Lập {d['kind_label']}" + (f" {d['ref']}" if d["ref"] else ""), key=story.key(d["id"], "c"),
+                             actor=d["author"] or "", open=go))
+    return story.page(inp, out)   # giấy của MỘT hồ sơ là tập nhỏ: gom đủ hai mốc của từng tờ rồi cắt trang theo con trỏ
 
 
 @m.subject("papers.document", "Giấy tờ", view="papers.view")

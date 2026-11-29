@@ -45,7 +45,7 @@ from barista.api import (
 )
 from barista.modules.acct import G_IN, G_OUT, G_SETUP, m
 from barista.modules.acct.cash_in import STATEMENT_COLUMNS
-from barista.modules.acct.common import _vnd
+from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
 from barista.modules.acct.reconcile import MATCH, _matched
 
 # ── Mẫu cột của tài khoản: ô dòng sao kê → danh sách tên cột trong file của ngân hàng đó (thêm vào tên cột hay gặp, không thay) ──
@@ -493,7 +493,7 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
                               " AND received_on >= %s AND received_on <= %s", (d.replace(day=1), d)) or 0)
     out = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'out' AND received_on = %s", (d,)) or 0)
     total = sum(x["amount_vnd"] for x in lines)
-    left = [x for x in lines if x["status"] == "open" and x["amount_vnd"] + x["deducted_vnd"] > x["allocated_vnd"]]
+    left = [x for x in lines if x["status"] == "open" and line_left(x) > 0]
     hints = {r["id"]: r for r in await _matched(ctx, [x["id"] for x in left])} if left else {}
     by_acc: dict[str, int] = defaultdict(int)
     for x in lines:
@@ -501,7 +501,7 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Tiền về", total, "money", tone="green" if total else None, hint=f"{len(lines)} dòng"),
         ui.kpi("Đã khớp & ghi thu", sum(max(0, x["allocated_vnd"] - x["deducted_vnd"]) for x in lines), "money"),   # tiền thật: phần bên trả giữ lại (0217) không về tài khoản
-        ui.kpi("Chưa ghi thu", sum(x["amount_vnd"] + x["deducted_vnd"] - x["allocated_vnd"] for x in left), "money", tone="red" if left else None,
+        ui.kpi("Chưa ghi thu", sum(line_left(x) for x in left), "money", tone="red" if left else None,
                hint=f"{len(left)} dòng" if left else ""),
         ui.kpi("Luỹ kế tháng", month, "money"), ui.kpi("Tiền ra (sao kê)", out, "money")])]
     if not lines:
@@ -516,7 +516,7 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
                                   "tone": "ok" if r["rest"] <= 0 else "warn", "open": {"query": "acct.receivables", "input": {"q": r["code"], "status": ""}}}
                                  for r in paid], "Đã khớp khoản phải thu"))
     if left:
-        blocks.append(ui.b_list([{"title": f"{x['payer'] or x['memo'][:60] or 'Không rõ bên chuyển'} — {_vnd(x['amount_vnd'] + x['deducted_vnd'] - x['allocated_vnd'])}",
+        blocks.append(ui.b_list([{"title": f"{x['payer'] or x['memo'][:60] or 'Không rõ bên chuyển'} — {_vnd(line_left(x))}",
                                   "subtitle": (f"{MATCH[h['match']]} {h['code']} · " if (h := hints.get(x["id"])) and h["code"] else "Chưa khớp khoản nào · ")
                                               + (x["memo"][:120] or ""),
                                   "tone": "bad", "open": {"query": "acct.reconcile", "input": {}}} for x in left], "Chưa ghi thu — kế toán đối soát"))
@@ -551,7 +551,7 @@ async def cash_moves(ctx: Ctx, inp: Range) -> dict[str, Any]:
     where = "" if acc is None else " AND bank_account_id = %(a)s"
     prm = {"s": since, "u": until, "a": acc["id"] if acc else None}
     ins = await ctx.all("SELECT bank_account_id AS acc, count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,"
-                        " coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd) FILTER (WHERE status = 'open'), 0)::bigint AS open"
+                        f" coalesce(sum({LINE_LEFT}) FILTER (WHERE status = 'open'), 0)::bigint AS open"
                         " FROM acct.bank_lines WHERE direction = 'in' AND status <> 'ignored' AND received_on BETWEEN %(s)s AND %(u)s" + where
                         + " GROUP BY 1", prm)
     lines, _payouts, pairs = await _out_state(ctx, since, until)
@@ -605,8 +605,8 @@ async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     if _digest_sent.get(key) == t or datetime.now(zone()).hour < DIGEST_HOUR:
         return {"sent": 0}
     d = t - timedelta(days=1)
-    r = await ctx.one("""SELECT count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,
-                                coalesce(sum(amount_vnd + deducted_vnd - allocated_vnd) FILTER (WHERE status = 'open'), 0)::bigint AS open
+    r = await ctx.one(f"""SELECT count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,
+                                coalesce(sum({LINE_LEFT}) FILTER (WHERE status = 'open'), 0)::bigint AS open
                          FROM acct.bank_lines WHERE direction = 'in' AND received_on = %s AND status <> 'ignored'""", (d,))
     people = await ctx.call_system("admin.members_with_grant", resource="acct", action="read", scope="all")
     assert r is not None

@@ -19,7 +19,7 @@ from barista.api import (
 )
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _allocate, _payer_gate
-from barista.modules.acct.common import _vnd
+from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
 from barista.modules.acct.receivables import _rest, _target
 
 # ── Đối soát sao kê (họp khách 31/10 — docs/clients/<khách>, F02/F03 — quyết định 0055) ──
@@ -216,7 +216,7 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
 
 async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[str, Any]]:
     # dòng đã ghi một phần (tiền thừa sau lần phân bổ trước) chỉ khớp tiếp phần CHƯA phân bổ
-    lines = await ctx.all("""SELECT id, received_on, amount_vnd + deducted_vnd - allocated_vnd AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
+    lines = await ctx.all(f"""SELECT id, received_on, {LINE_LEFT} AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
                                     bank_ref, source, entity_id, accepted_at FROM acct.bank_lines
                              WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
     receivables = await ctx.all("""SELECT id, code, source, party, amount_vnd, paid_vnd, due_on, status, match_hints, match_keys, entity_id, invoice_no
@@ -318,7 +318,7 @@ async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool
     t = await _target(ctx, no)
     if ref and no != r["code"]:   # người CHỌN khoản khác khoản code đã khớp ⇒ kiểm bên chuyển (0156)
         _payer_gate(line, t, confirm_payer)
-    left, rest = line["amount_vnd"] + line["deducted_vnd"] - line["allocated_vnd"], _rest(t)
+    left, rest = line_left(line), _rest(t)
     if rest <= 0:
         raise Invalid(f"{no} đã thu đủ / đã huỷ — không ghi thêm")
     out = await _allocate(ctx, line, no, min(left, rest))
@@ -379,13 +379,13 @@ class IgnoreLine(Input):
 
 @m.command("ignore_line", resource="acct", title="Bỏ qua dòng sao kê")
 async def ignore_line(ctx: Ctx, inp: IgnoreLine) -> dict[str, Any]:
-    line = await ctx.one("SELECT allocated_vnd, amount_vnd, accepted_at FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE",
+    line = await ctx.one("SELECT allocated_vnd, deducted_vnd, amount_vnd, accepted_at FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE",
                          (inp.line_id,))
     if line is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     if line["allocated_vnd"] or line["accepted_at"] is not None:   # 0156: đã vào sổ (kể cả khi phiếu thu đã đảo hết) ⇒ không bỏ qua được
         # tiền đã vào sổ ⇒ không "bỏ qua" được phần còn lại: phân bổ vào khoản khác; hoàn / ghi khác chờ khách chốt luật (G17)
-        raise Invalid(f"Dòng đã ghi {_vnd(line['allocated_vnd'])} — phần còn lại {_vnd(line['amount_vnd'] - line['allocated_vnd'])} là tiền về "
+        raise Invalid(f"Dòng đã ghi {_vnd(line['allocated_vnd'])} — phần còn lại {_vnd(line_left(line))} là tiền về "
                       "chưa phân bổ: phân bổ vào khoản khác (Ghi phiếu thu, chọn khoản)")
     await ctx.exec("""UPDATE acct.bank_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
                       WHERE id = %s AND direction = 'in'""", (inp.note, inp.line_id))

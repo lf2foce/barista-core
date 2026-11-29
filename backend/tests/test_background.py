@@ -3,6 +3,7 @@ tắt); khung chạy bỏ qua công ty chưa bật ở MỘT chỗ; việc giữ
 
 Hai công ty của bộ test (``demo``) được fixture bật hết việc nền; test ở đây tạo công ty RIÊNG chưa bật gì."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -164,3 +165,81 @@ async def test_operator_door_turns_one_job_on_with_a_name_and_a_reason() -> None
     r = await executor.run(sysp, "admin.operator_set_background", {**who_, "job": "flow.reminders", "enabled": True})
     assert r.status == "ok", r.error
     assert await owner_val("SELECT array_agg(job) FROM core.background WHERE tenant_id = %s AND enabled", (tid,)) == ["flow.reminders"]
+
+
+async def _switch(tenant_id: UUID, job: str, on: bool) -> None:
+    await owner_val("""INSERT INTO core.background (tenant_id, job, enabled) VALUES (%s, %s, %s)
+                       ON CONFLICT (tenant_id, job) DO UPDATE SET enabled = EXCLUDED.enabled RETURNING 1""", (tenant_id, job, on))
+
+
+async def _probe_deliveries(p: Any, n: int = 1) -> list[int]:
+    """``n`` việc giao cho bên nghe của việc nền "luật tự động" (cò dò không chạm nghiệp vụ nào; công ty chưa có luật ⇒ bên nghe chạy mà không làm gì)."""
+    from barista.db import db
+    trigger = next(t for t in registry.TRIGGERS if all(s.event_type != t for s in registry.SUBSCRIBERS.values()))
+    tag = uuid.uuid4().hex
+    async with db.tenant_tx(p) as conn:
+        await executor.flush_events(conn, p, [(trigger, {"probe": tag})] * n)
+    async with db.owner.connection() as conn:
+        cur = await conn.execute("""SELECT d.id FROM core.deliveries d JOIN core.events e ON e.id = d.event_id
+                                    WHERE e.payload->>'probe' = %s AND d.subscriber = 'flow.run_automations' ORDER BY d.id""", (tag,))
+        return [r["id"] for r in await cur.fetchall()]
+
+
+async def _state(ids: list[int]) -> list[tuple[str, int]]:
+    from barista.db import db
+    async with db.owner.connection() as conn:
+        cur = await conn.execute("SELECT status, attempts FROM core.deliveries WHERE id = ANY(%s) ORDER BY id", (ids,))
+        return [(r["status"], r["attempts"]) for r in await cur.fetchall()]
+
+
+async def test_work_already_queued_for_a_listener_is_held_while_its_job_is_off_and_runs_when_it_is_back_on(who: Who) -> None:
+    """Rà Codex 29/11/2026 (F3): công tắc được thi hành lúc GIAO, không chỉ lúc xếp hàng. Việc đã giao cho bên nghe của một việc nền mà công ty tắt trước lượt
+    phát kế ⇒ giữ chờ (không chạy, không tính lần thử, không mất); việc đang chờ THỬ LẠI cũng vậy; hai worker cùng lúc không chạy nó; hàng bị giữ dài hơn một
+    lô không chặn việc của công ty khác; bật lại ⇒ chạy đúng một lần."""
+    job = "flow.automations"
+    tid, domain = await _fresh_company()
+    mine = await seed.who(tid, "sale1", domain)
+    await background_on(tid, job)
+    held = await _probe_deliveries(mine, 60)                      # nhiều hơn một lô (50), mã nhỏ hơn việc của công ty khác bên dưới
+    retrying = held[0]
+    await owner_val("UPDATE core.deliveries SET attempts = 1, last_error = 'lỗi lần trước' WHERE id = %s RETURNING 1", (retrying,))
+    other = await _probe_deliveries(await who("sale1"))          # công ty của bộ test vẫn bật
+    assert len(held) == 60 and len(other) == 1
+    await _switch(tid, job, False)
+    try:
+        await asyncio.gather(events.dispatch_once(), events.dispatch_once())    # hai worker, mỗi worker MỘT lô
+        assert await _state(other) == [("done", 1)]                             # không nghẽn sau 60 việc bị giữ
+        assert await _state(held) == [("pending", 1)] + [("pending", 0)] * 59   # không chạy, không tính lần thử, lỗi cũ còn nguyên
+        assert await events.drain() == 0
+        row = next(r for r in (await q(await seed.who(tid, "admin", domain), "admin.background"))["rows"] if r["id"] == job)
+        assert row["state"] == "off" and row["held"] == 60 and row["waiting"] == "60 việc đang giữ chờ"   # quản trị thấy việc đang giữ
+        assert await owner_val("SELECT count(*) FROM core.deliveries WHERE id = ANY(%s) AND next_at <= now()", (held,)) == 60   # không bị thuê / đẩy lùi
+        await _switch(tid, job, True)
+        await asyncio.gather(events.drain(), events.drain())
+        assert await _state(held) == [("done", 2)] + [("done", 1)] * 59         # mỗi việc chạy đúng một lần
+    finally:
+        await owner_val("DELETE FROM core.deliveries WHERE id = ANY(%s) RETURNING 1", (held + other,))
+
+
+async def test_a_job_switched_off_between_leasing_and_running_holds_the_listener() -> None:
+    """Lớp thứ hai của cùng hợp đồng: worker đã thuê việc rồi công ty mới tắt ⇒ ngay trước khi vào bên nghe kiểm lại, giữ chờ và trả lượt thuê."""
+    job = "flow.automations"
+    tid, domain = await _fresh_company()
+    await background_on(tid, job)
+    ids = await _probe_deliveries(await seed.who(tid, "sale1", domain))
+    await _switch(tid, job, False)
+    try:
+        assert await events._deliver(tid, ids[0]) is False
+        assert await _state(ids) == [("pending", 0)]
+        assert await owner_val("SELECT next_at <= now() FROM core.deliveries WHERE id = %s", (ids[0],)) is True
+        await _switch(tid, job, True)
+        assert await events._deliver(tid, ids[0]) is True and await _state(ids) == [("done", 1)]
+    finally:
+        await owner_val("DELETE FROM core.deliveries WHERE id = ANY(%s) RETURNING 1", (ids,))
+
+
+def test_every_listener_of_a_background_job_is_covered_by_the_hold_rule() -> None:
+    names, jobs = background.held_subscribers()
+    assert "flow.run_automations" in names and len(names) == len(jobs)
+    assert {n for n, s in registry.SUBSCRIBERS.items() if s.background} <= set(names)
+    assert all(j in registry.BACKGROUND for j in jobs)
