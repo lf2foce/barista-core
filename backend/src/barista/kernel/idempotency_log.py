@@ -44,7 +44,7 @@ async def set_idempotency_retention(ctx: Ctx, inp: SetIdempotencyRetention) -> d
 
 
 @m.command("purge_idempotency", resource="core.admin", title="Xoá khoá chống lặp quá cửa sổ phát lại", internal=True,
-           sweep="""SELECT t.id AS tenant_id FROM core.tenants t WHERE t.idempotency_keep_days IS NOT NULL
+           always="dọn khoá chống lặp quá cửa sổ phát lại theo hạn giữ công ty đặt — dọn dữ liệu, không báo ai, không ra ngoài", sweep="""SELECT t.id AS tenant_id FROM core.tenants t WHERE t.idempotency_keep_days IS NOT NULL
                     AND EXISTS (SELECT 1 FROM core.idempotency i WHERE i.tenant_id = t.id
                                 AND i.created_at < now() - make_interval(days => t.idempotency_keep_days))""")
 async def purge_idempotency(ctx: Ctx, inp: NoInput) -> dict[str, int]:

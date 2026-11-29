@@ -69,7 +69,7 @@ _drift_alerted: dict[str, date] = {}   # công ty → ngày đã báo (mỗi ti�
 
 
 @m.command("check_money", resource=None, title="Kiểm bất biến tiền", internal=True, agent="deny",
-           sweep=_AR_DRIFT.format(cols="r.tenant_id") + " UNION " + _LINE_DRIFT.format(cols="l.tenant_id"))
+           always="kiểm bất biến tiền (sổ lệch) — lưới an toàn của sổ cái: chỉ khi có lệch mới ghi lỗi hệ thống báo quản trị / nhà vận hành; tắt là giấu lỗi tiền", sweep=_AR_DRIFT.format(cols="r.tenant_id") + " UNION " + _LINE_DRIFT.format(cols="l.tenant_id"))
 async def check_money(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét: công ty có số tiền lệch ⇒ LỖI HỆ THỐNG (ghi nhật ký kèm mã lệch, quản trị nhận thông báo, nhà vận hành nhận tin) — mỗi công
     ty một lần / ngày; ngày sau còn lệch thì báo lại. Hết lệch ⇒ vòng quét không chọn công ty này nữa."""

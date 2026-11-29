@@ -94,7 +94,9 @@ SPINE_PEOPLE = {"crm/116_appointment_one_source.sql", "crm/117_customer_one_sour
 NEW_MAINTENANCE = NEW_MAINTENANCE | SPINE_PEOPLE
 # 0258: khoá ngoại theo công ty — mỗi gói một file gọi core.tenant_fks (chỉ siết ràng buộc) ⇒ không bảo trì
 TENANT_FKS = {f"{p}/114_tenant_fks.sql" for p in ("base", "books", "crm", "directory", "finance", "hr", "kpi", "marketing", "meet", "mgmt", "pay", "schedule", "talk", "timekeeping", "training", "word")}
-NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
+NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/126_subject_keys.sql",   # ADR 0270 A: cột khoá hồ sơ (trống được) + chỉ mục trên nhật ký / phiếu duyệt / đề xuất / sự kiện — chỉ THÊM ⇒ không bảo trì
+                                                         "base/128_background.sql",   # ADR 0270 F: bảng mới core.background (việc tự chạy) + dòng luật duyệt — chỉ THÊM ⇒ không bảo trì
+                                                         "base/116_onboard.sql",   # 0263: schema mới onboard (bảng mới, bản cũ không đọc) ⇒ không bảo trì
                                                          "base/117_config_bundle.sql",   # 0263 C: bảng mới admin.config_bundles (bản cũ không đọc) ⇒ không bảo trì
                                                          "crm/115_lead_steps.sql",   # 0264: chỉ THÊM bảng / cột có mặc định / giá trị CHECK — bản cũ bỏ qua ⇒ không bảo trì
                                                          "base/115_usage_reads_query.sql",   # 0260: thêm tên truy vấn vào bộ đếm lượt đọc (cột + khoá chính; bản cũ chạy song song chỉ mất số đếm) ⇒ không bảo trì
@@ -266,11 +268,14 @@ NEW_FILES = NEW_MAINTENANCE | RLS_INITPLAN | TENANT_FKS | {"base/116_onboard.sql
                                               "finance/075_line_deductions.sql",
                                               # 076 (0223): hồ sơ điều tra khoản lệch — ba bảng mới rỗng, chỉ thêm ⇒ bản cũ không đọc ⇒ không bảo trì
                                               "finance/076_discrepancy_dossiers.sql"}
-
 # ADR 0270 (người / giấy tờ): file CHỈ THÊM (bảng / cột / dòng quyền / loại hồ sơ mới, bản cũ không đọc) ⇒ không bảo trì. directory/115: giấy tờ tuỳ thân +
 # địa chỉ có loại của party, tài nguyên parties.identity, loại hồ sơ parties.party. base/127: bỏ cột chết core.users.birthday (không mã nào đọc / ghi).
-SPINE_ADDED = {"directory/115_identity_papers_addresses.sql", "base/127_users_drop_birthday.sql"}
+# base/129: dữ kiện người nhập của giấy tờ khoá theo hồ sơ (thêm cột, dòng cũ giữ document_id), tờ giấy là loại hồ sơ papers.document. word/115: văn bản Word
+# mang cặp khoá hồ sơ (cột trống được) + loại hồ sơ word.document.
+SPINE_ADDED = {"directory/115_identity_papers_addresses.sql", "base/127_users_drop_birthday.sql", "base/129_papers_on_the_record.sql",
+               "word/115_document_subject.sql"}
 NEW_FILES = NEW_FILES | SPINE_ADDED
+
 
 
 def old_layout() -> list[tuple[str, str, Path]]:

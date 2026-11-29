@@ -34,6 +34,9 @@ log = logging.getLogger("barista.outbound")
 
 m = Module("outbound", "Hộp thư đi", pack="base",
            resources={"outbound": "Hộp thư đi — tin gửi ra ngoài (email) chờ bấm gửi / đã gửi; quản lý = tên người gửi của công ty"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
+DELIVERY = m.background("delivery", "Gửi thư trong hộp thư đi",
+    help="Thư người dùng đã bấm gửi (và thư hẹn giờ tới hạn) trong hộp thư đi được gửi ra ngoài qua máy chủ thư của bản cài, lỗi tạm thì thử lại. Tắt: thư nằm ở trạng thái chờ gửi.")
 
 CHANNELS = {"email": "Email"}
 PURPOSE = {"transactional": "Nghiệp vụ (giấy tờ, xác nhận, nhắc hạn)", "care": "Chăm sóc", "marketing": "Tiếp thị"}
@@ -375,7 +378,7 @@ async def _prepare_delivery(prep: Prep, inp: NoInput) -> list[dict[str, Any]]:
 
 
 @m.command("deliver", resource="outbound", title="Gửi thư trong hộp thư đi", internal=True, agent="deny", prepare=_prepare_delivery,
-           sweep="""SELECT DISTINCT tenant_id FROM outbound.messages WHERE status = 'queued' AND next_at <= now()
+           background="outbound.delivery", sweep="""SELECT DISTINCT tenant_id FROM outbound.messages WHERE status = 'queued' AND next_at <= now()
                     AND (lease_until IS NULL OR lease_until < now())""")
 async def deliver(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống): ghi kết quả lượt gửi — chỉ khi thư còn đúng lượt thuê của lượt này (hai tiến trình không ghi đè nhau)."""

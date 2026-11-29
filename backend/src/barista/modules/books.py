@@ -103,6 +103,9 @@ Pack("books", "Sổ sách & nghĩa vụ",
 
 m = Module("books", "Sổ sách & nghĩa vụ", pack="books", resources={"books": "Sổ sách — kỳ sổ sách, nghĩa vụ & hạn nộp",
                                                                    "books.setup": "Sổ sách — thiết lập dịch vụ, danh mục nghĩa vụ"}, setup=('books.setup',))
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
+PERIODS = m.background("periods", "Mở kỳ sổ sách đến hạn và áp phiên bản quy định mới",
+    help="Mỗi tháng kỳ sổ sách mới tự mở kèm nghĩa vụ và hạn nộp, người phụ trách được báo; bộ quy định có phiên bản mới thì danh mục nghĩa vụ đổi theo và báo người phụ trách / soát xét.")
 
 PERIOD = "books.period"
 CADENCE = {"monthly": "Tháng", "quarterly": "Quý", "yearly": "Năm"}
@@ -268,7 +271,7 @@ class SyncRules(Input):
 
 
 @m.command("sync_rules", resource="books", title="Áp phiên bản quy định mới", internal=True,
-           sweep="SELECT tenant_id FROM books.setup WHERE reg_pack <> '' AND (rules_synced_on IS NULL OR rules_synced_on < core.today_of(tenant_id))")
+           background="books.periods", sweep="SELECT tenant_id FROM books.setup WHERE reg_pack <> '' AND (rules_synced_on IS NULL OR rules_synced_on < core.today_of(tenant_id))")
 async def sync_rules(ctx: Ctx, inp: SyncRules) -> dict[str, int]:
     """Phiên bản quy định mới có hiệu lực GIỮA hai kỳ ⇒ danh mục nghĩa vụ đổi ngay (không đợi mở kỳ sau) + báo người phụ trách / soát xét. Kỳ đang
     mở GIỮ hạn đã tính — luật mới áp cho kỳ kết thúc từ ngày hiệu lực (0067). Mỗi công ty mỗi ngày một lần (``rules_synced_on``)."""
@@ -298,7 +301,7 @@ class OpenDue(Input):
 
 # tháng sau kỳ mới nhất (chưa có ⇒ kỳ bắt đầu) đã hết và chưa vượt kỳ cuối
 @m.command("open_due", resource="books", title="Mở kỳ sổ sách đến hạn", internal=True,
-           sweep="""SELECT s.tenant_id FROM books.setup s
+           background="books.periods", sweep="""SELECT s.tenant_id FROM books.setup s
                     CROSS JOIN LATERAL (SELECT coalesce((SELECT max(p.period_start) + interval '1 month' FROM books.periods p
                                                          WHERE p.tenant_id = s.tenant_id), s.start_period)::date AS next) n
                     WHERE n.next < date_trunc('month', core.today_of(s.tenant_id)) AND (s.end_period IS NULL OR n.next <= s.end_period)""")

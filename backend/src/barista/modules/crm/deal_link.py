@@ -8,7 +8,7 @@ from uuid import UUID
 from psycopg import errors as pg
 
 from barista.api import Conflict, Ctx, Denied, Input, NotFound, Principal, field, parse_phone
-from barista.modules.crm import _set_owner, _stage_event, m
+from barista.modules.crm import _set_owner, _stage_event, m, reveal
 from barista.modules.crm.identity import _customer_of, _not_yours, _party_of_lead, _seen
 from barista.modules.crm.leads import LeadRef
 
@@ -142,6 +142,22 @@ class LeadId(Input):
              "[id: module gọi tự có — lead_id đọc từ sự kiện crm.lead_outcome_recorded của chính crm]")
 async def lead_ad_of(ctx: Ctx, inp: LeadId) -> dict[str, Any] | None:
     return await ctx.one("SELECT campaign_id, ad_id, coalesce(captured_at, created_at) AS captured_at FROM crm.leads WHERE id = %s", (inp.lead_id,))
+
+
+class CustomerPhoneIn(Input):
+    customer_id: UUID
+    lead_id: UUID | None = None
+
+
+@m.query("customer_phone", resource="crm", title="SĐT chính của một khách (theo quyền người xem)", internal=True, agent="deny")
+async def customer_phone(ctx: Ctx, inp: CustomerPhoneIn) -> dict[str, Any]:
+    """Chỉ chạy bằng ``call_as`` (quyền + RLS khách của NGƯỜI XEM — thiếu quyền Khách hàng / không thấy khách ⇒ không có số): gói có thương vụ in SĐT khách
+    lên giấy tờ của thương vụ mà không bắt người soạn gõ lại số hệ thống đã có (ADR 0270 mục E). Lead của thương vụ đang che liên hệ (0214 —
+    ``reveal.gated``) ⇒ không trả số."""
+    c = await ctx.one("SELECT c.phone FROM crm.customers c WHERE c.id = %s", (inp.customer_id,))
+    if c is None or not c["phone"] or (inp.lead_id is not None and await reveal.gated(ctx, [inp.lead_id])):
+        return {"phone": None}
+    return {"phone": c["phone"]}
 
 
 @m.query("lead_match_keys", resource="crm", title="Dấu băm liên hệ của lead (chuyển đổi quảng cáo)", internal=True, agent="deny", callers=("mkt",),

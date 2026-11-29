@@ -41,12 +41,14 @@ from barista.api import (
     Pack,
     Screen,
     SearchIn,
+    StoryIn,
     SubjectRef,
     WorkIn,
     dong,
     field,
     ledger,
     metrics,
+    story,
     today,
     ui,
 )
@@ -150,11 +152,6 @@ class Filter(Input):
 
 class FeeRef(Input):
     code: str = field("Khoản phí đơn", max_length=60, example="PD-DH-0001")
-
-
-class SeenIn(Input):
-    subject_kind: str
-    ids: list[str]
 
 
 class FieldValuesIn(Input):
@@ -341,6 +338,8 @@ async def case_file(ctx: Ctx, inp: Ref) -> dict[str, Any]:
     page: dict[str, Any] = await ctx.call("flow.case", subject_kind=ORDER, subject_id=d["id"])
     # module CHỦ hồ sơ đặt nút "Soạn ấn phẩm" trên thẻ của mình (ADR 0249) — gói Ấn phẩm tắt / người xem không chạy được ⇒ nút tự ẩn
     page["actions"] = [*(page.get("actions") or []), ui.act("compose.brochure", "Soạn ấn phẩm", {"kind": "demo_order", "subject": str(d["id"])})]
+    if told := await story.block(ctx, ORDER, d["id"]):   # dòng thời gian của đơn (ADR 0270 mục B) — khối chung của lõi, gói chỉ đặt vào thẻ
+        page["blocks"] = [*page["blocks"], told]
     return page
 
 
@@ -372,7 +371,19 @@ async def subject_order(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
     if d is None:
         raise NotFound("Không thấy đơn")
     return {"title": f"{d['customer']} — {d['title']} ({d['code']})", "owner_id": d["owner_id"], "team_id": d["team_id"],
-            "state": "cancelled" if d["status"] == "cancelled" else "active", "open": {"query": "orderdesk.case_file", "input": {"code": d["code"]}}}
+            "state": "cancelled" if d["status"] == "cancelled" else "active", "open": {"query": "orderdesk.case_file", "input": {"code": d["code"]}},
+            "related": RELATED.get(str(d["id"]), [])}
+
+
+# HỒ SƠ LIÊN QUAN của một đơn (ADR 0270 mục B) — gói thật đọc từ bảng của mình (vd giao dịch ⇒ lead, căn); gói thế vai để test đặt thẳng {mã đơn: [{kind, id}]}
+RELATED: dict[str, list[dict[str, Any]]] = {}
+
+
+async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]]:
+    """Phần gói góp lên DÒNG THỜI GIAN của đơn (điểm cắm chung của lõi) — bằng quyền NGƯỜI XEM: mốc ký đơn."""
+    rows = await ctx.all("""SELECT code, signed_at FROM orderdesk.orders WHERE id = %s AND signed_at IS NOT NULL AND (%s::timestamptz IS NULL OR signed_at < %s)
+                            ORDER BY signed_at DESC LIMIT %s""", (inp.subject_id, inp.before, inp.before, inp.limit))
+    return [story.row(r["signed_at"], "stage", f"Ký đơn {r['code']}", open={"query": "orderdesk.case_file", "input": {"code": r["code"]}}, tone="ok") for r in rows]
 
 
 async def stage_paid(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
@@ -567,12 +578,6 @@ async def plug_field_catalog(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
             "starters": [{"key": "phieu_xac_nhan_don", "name": "Phiếu xác nhận đơn", "abbr": "PXN", "body": ORDER_SLIP, "signers": ["BÊN CUNG CẤP", "KHÁCH HÀNG"]}]}
 
 
-async def plug_subjects_seen(ctx: Ctx, inp: SeenIn) -> list[str] | None:
-    if inp.subject_kind != ORDER:
-        return None
-    return [str(r["id"]) for r in await ctx.all("SELECT id FROM orderdesk.orders WHERE id::text = ANY(%s)", (inp.ids,))]
-
-
 async def plug_field_values(ctx: Ctx, inp: FieldValuesIn) -> dict[str, Any] | None:
     """Đọc bằng quyền NGƯỜI SOẠN (RLS của đơn)."""
     if inp.subject_kind != ORDER:
@@ -745,9 +750,10 @@ def register() -> Module:
     m.term("service_order", "Đơn", "một đơn khách đặt công ty làm dịch vụ, có lịch thanh toán và phí")
     m.trigger("orderdesk.order_signed", "Ký đơn dịch vụ", {"code": "Mã đơn", "amount_vnd": "Giá trị đơn (đồng)"}, open=("orderdesk.case_file", {"code": "code"}))
 
-    m.command("create", resource="orderdesk", title="Mở [[service_order|l]]", agent="propose", importable=True)(create)
-    m.command("sign", resource="orderdesk", title="Ký [[service_order|l]]", agent="propose")(sign)
-    m.command("cancel", resource="orderdesk", title="Huỷ [[service_order|l]]", agent="propose")(cancel)
+    # khoá hồ sơ trên dấu vết (ADR 0270 mục A): mã đơn nằm ở KẾT QUẢ của ba lệnh này (đầu vào là mã chữ ``code``)
+    m.command("create", resource="orderdesk", title="Mở [[service_order|l]]", agent="propose", importable=True, subject=(ORDER, "order_id"))(create)
+    m.command("sign", resource="orderdesk", title="Ký [[service_order|l]]", agent="propose", subject=(ORDER, "order_id"))(sign)
+    m.command("cancel", resource="orderdesk", title="Huỷ [[service_order|l]]", agent="propose", subject=(ORDER, "order_id"))(cancel)
     m.command("pay_stage", resource="orderdesk", title="Ghi khách trả một đợt", agent="propose")(pay_stage)
     m.command("follow_stage", resource="orderdesk", title="Giao việc thu một đợt", agent="propose")(follow_stage)
     m.command("settle", resource="orderdesk", title="Ghi khách trả phần còn lại", agent="propose", basis=settle_basis)(settle)
@@ -757,7 +763,9 @@ def register() -> Module:
     m.query("report_year", resource="orderdesk", title="Đơn ký theo năm (báo cáo quản trị)", min_scope="all")(report_year)
     m.query("line_options", resource="orderdesk", title="Dòng dịch vụ")(line_options)
 
-    m.subject(ORDER, "Đơn dịch vụ")(subject_order)
+    m.subject(ORDER, "Đơn dịch vụ", related=("flow.task",))(subject_order)
+    # mốc của đơn chỉ người có thẩm quyền chứng từ đơn thấy (giám đốc xem được đơn nhưng KHÔNG có quyền này ⇒ phần gói không góp, dòng thời gian vẫn mở)
+    m.story("Mốc của đơn trên dòng thời gian", resource="orderdesk.papers", kinds=(ORDER,))(story_rows)
     m.checker("stage_paid", "Khách đã trả đủ một đợt", ORDER, "seq=<số đợt>")(stage_paid)
     m.checker("signed", "Hợp đồng dịch vụ đã ký", ORDER)(signed)
     m.checker("fee_paid", "Khách đã trả phí dịch vụ", ORDER)(fee_paid)
@@ -781,7 +789,6 @@ def register() -> Module:
             why="health._collect (Sức khoẻ dữ liệu — health.overview, min_scope all): tình trạng dữ liệu của module này cả công ty. Trả {rank, issues, "
                 "notes, fresh} — câu + số đếm, có thể kèm mã đơn để sửa; không thân dữ liệu nghiệp vụ.")(health_report)
     m.plug("papers.field_catalog", "Ô số liệu đơn cho Soạn thảo")(plug_field_catalog)
-    m.plug("papers.subjects_seen", "Đơn người xem đọc được", resource="orderdesk")(plug_subjects_seen)
     m.plug("papers.field_values", "Số liệu một đơn cho Soạn thảo", resource="orderdesk")(plug_field_values)
     m.plug("compose.brochure", "Tờ giới thiệu thế vai cho Soạn với AI", resource="orderdesk")(plug_brochure)
 

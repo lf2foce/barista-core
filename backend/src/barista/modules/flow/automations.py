@@ -691,7 +691,7 @@ async def _propose(ctx: Ctx, r: Mapping[str, Any], op: registry.Op, inp: dict[st
     return filed, errors
 
 
-@m.on_trigger()
+@m.on_trigger(background="flow.automations")
 async def run_automations(ctx: Ctx, event: Event) -> None:
     """Mỗi cò ⇒ các luật đang bật của cò đó: điều kiện đúng ⇒ (chưa chạy với sự kiện này, chưa chạm trần, người đặt luật còn quyền) hành động
     bằng quyền NGƯỜI ĐẶT LUẬT. Lỗi nghiệp vụ (mất quyền với đội, đội đã bỏ…) ⇒ ghi "Lỗi", không thử lại vô hạn."""
@@ -731,7 +731,7 @@ async def _dated_rows(ctx: Ctx, source: str, since: date, until: date) -> list[d
 
 
 @m.command("sweep_dated_automations", resource="flow.automations", title="Xét luật tự động theo ngày", internal=True, agent="deny",
-           sweep="""SELECT DISTINCT tenant_id FROM flow.automations WHERE active AND date_source IS NOT NULL
+           background="flow.automations", sweep="""SELECT DISTINCT tenant_id FROM flow.automations WHERE active AND date_source IS NOT NULL
                     AND (swept_at IS NULL OR swept_at < now() - interval '1 hour')""")
 async def sweep_dated_automations(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống, mỗi luật ~mỗi giờ, từ ``FROM_HOUR`` giờ công ty): luật theo ngày đang bật ⇒ bản ghi có NGÀY + độ lệch tới hạn trong
@@ -770,7 +770,7 @@ async def sweep_dated_automations(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     return {"queued": queued}
 
 
-@m.on(DUE_EVENT)
+@m.on(DUE_EVENT, background="flow.automations")
 async def run_dated_automation(ctx: Ctx, event: Event) -> None:
     """MỘT lần luật theo ngày tới hạn với một bản ghi: chạy hành động bằng quyền người đặt luật (nạp lại lúc này), ghi kết quả vào đúng hàng đã giữ chỗ.
     Lỗi hệ thống ⇒ ném ra: outbox thử lại, hàng vẫn "Đang chờ chạy" (khoá chống lặp ⇒ thử lại không nhân đôi)."""
@@ -798,7 +798,7 @@ async def _finish_run(ctx: Ctx, run_id: int, out: Outcome) -> None:
 # ── Luật theo lịch (ADR 0265 mục 1) ──
 
 @m.command("sweep_scheduled_automations", resource="flow.automations", title="Xét luật tự động theo lịch", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM flow.automations WHERE active AND schedule IS NOT NULL AND next_run_at <= now()")
+           background="flow.automations", sweep="SELECT DISTINCT tenant_id FROM flow.automations WHERE active AND schedule IS NOT NULL AND next_run_at <= now()")
 async def sweep_scheduled_automations(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét mỗi phút (quyền hệ thống): luật theo lịch tới hạn ⇒ khoá dòng luật (``SKIP LOCKED`` — hai tiến trình không lấy trùng), đẩy
     ``next_run_at`` sang lượt kế SAU BÂY GIỜ trong cùng phiên ghi, giữ chỗ (luật, lượt) — chỉ mục duy nhất ⇒ một lượt chạy một lần — rồi phát
@@ -830,7 +830,7 @@ async def sweep_scheduled_automations(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     return {"queued": queued}
 
 
-@m.on(SCHEDULE_EVENT)
+@m.on(SCHEDULE_EVENT, background="flow.automations")
 async def run_scheduled_automation(ctx: Ctx, event: Event) -> None:
     """MỘT lượt của luật theo lịch: hành động bằng quyền người đặt luật (nạp lại lúc này), kết quả ghi vào đúng hàng đã giữ chỗ. Lỗi hệ thống ⇒ ném ra:
     outbox thử lại, hàng vẫn "Đang chờ chạy" (khoá chống lặp theo (luật, lượt) ⇒ thử lại không nhân đôi)."""
@@ -937,7 +937,7 @@ async def _prepare_drafts(prep: Prep, inp: NoInput) -> list[dict[str, Any]]:
 
 @m.command("run_automation_drafts", resource="flow.automations", title="Trợ lý soạn theo luật tự động", internal=True, agent="deny",
            prepare=_prepare_drafts,
-           sweep="""SELECT DISTINCT tenant_id FROM flow.automation_runs WHERE status = 'queued' AND job IS NOT NULL
+           background="flow.automations", sweep="""SELECT DISTINCT tenant_id FROM flow.automation_runs WHERE status = 'queued' AND job IS NOT NULL
                     AND (lease_until IS NULL OR lease_until < now())""")
 async def run_automation_drafts(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống): ghi kết quả lượt soạn — chỉ khi việc còn đúng lượt thuê của lượt này — rồi báo từng người nhận (lời trợ lý + số thẻ

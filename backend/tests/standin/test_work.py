@@ -11,10 +11,11 @@ import pytest
 from pydantic_ai import ToolCallPart
 
 from barista import work_runtime
+from barista.config import settings
 from barista.kernel import events, executor
 from barista.kernel.clock import today
 from barista.modules import work
-from tests.conftest import Who, approved, ok, owner_val, q
+from tests.conftest import Who, approved, background_on, ok, owner_val, q
 from tests.standin import helpers
 from tests.test_assistant import Scripted
 
@@ -176,3 +177,61 @@ async def test_outcomes_count_what_code_closed_and_where_people_stepped_in(who: 
     after = row(await q(gd, "work.outcomes", days="30"))
     assert (after["opened"] - before["opened"], after["done"] - before["done"], after["touched"] - before["touched"]) == (2, 2, 1)
     assert (await executor.query(await who("sale1"), "work.outcomes", {"days": "30"})).status == "denied"
+
+
+async def _until(sql: str, params: Any, want: Any) -> None:
+    for _ in range(150):
+        if await owner_val(sql, params) == want:
+            return
+        await asyncio.sleep(0.1)
+    assert await owner_val(sql, params) == want
+
+
+async def test_follow_ends_after_its_rounds_and_reconcile_starts_a_new_workflow_for_the_same_item(who: Who, company: UUID,
+                                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 0270 mục F: một workflow ``follow`` kết thúc sau N vòng (SUCCESS, trả "rollover") dù việc còn mở — sổ DBOS không phình trong workflow sống; vòng
+    đối soát dựng workflow MỚI cho CÙNG ``work.items``, không mất trạng thái. Công ty tắt việc nền ⇒ workflow dừng ở lần thức kế, bật lại ⇒ dựng lại."""
+    monkeypatch.setattr(work, "_has_model", lambda: False)
+    monkeypatch.setattr(settings, "work_follow_rounds", 2)
+    ketoan = await who("ketoan")
+    status, wid_status = "SELECT status FROM work.items WHERE id = %s", "SELECT status FROM dbos.workflow_status WHERE workflow_uuid = %s"
+    work_runtime.init()
+    await work_runtime.launch(reconcile=False)
+    try:
+        inv, item, fee = await _signed(who, days_ago=40)                 # ký ⇒ việc thu phí mở ⇒ workflow chạy vòng 1 rồi ngủ
+        await _until(status, (item,), "waiting")
+        wid = work_runtime.workflow_id(item)
+        assert wid.startswith("work:v2:")
+        first = await work_runtime.DBOS.retrieve_workflow_async(wid)
+        note = await owner_val("SELECT last_note FROM work.items WHERE id = %s", (item,))
+        await work_runtime.wake(item)                                     # hết giấc 1 ⇒ vòng 2
+        await work_runtime.wake(item)                                     # hết giấc 2 ⇒ đủ 2 vòng ⇒ workflow kết thúc
+        assert await asyncio.wait_for(first.get_result(), timeout=20) == work_runtime.ROLLOVER
+        assert await owner_val(wid_status, (wid,)) == "SUCCESS"
+        assert await owner_val(status, (item,)) == "waiting"             # việc CÒN MỞ, trạng thái nằm ở work.items
+        steps_before = await owner_val("SELECT count(*) FROM dbos.operation_outputs WHERE workflow_uuid = %s", (wid,))
+
+        assert await work_runtime.reconcile_once() >= 1                   # đối soát: workflow đã kết thúc mà việc còn mở ⇒ dựng workflow mới cùng ID
+        await _until(wid_status, (wid,), "PENDING")
+        assert await owner_val(status, (item,)) == "waiting" and await owner_val("SELECT last_note FROM work.items WHERE id = %s", (item,)) == note
+        assert await owner_val("SELECT count(*) FROM dbos.operation_outputs WHERE workflow_uuid = %s", (wid,)) < steps_before   # sổ bắt đầu lại, không cộng dồn
+
+        # công ty TẮT việc nền ⇒ lần thức kế workflow dừng ("paused"), đối soát bỏ qua công ty; bật lại ⇒ dựng lại và chạy tới khi xong
+        second = await work_runtime.DBOS.retrieve_workflow_async(wid)
+        await owner_val("UPDATE core.background SET enabled = false WHERE tenant_id = %s AND job = %s RETURNING 1", (company, work_runtime.JOB))
+        await work_runtime.wake(item)
+        assert await asyncio.wait_for(second.get_result(), timeout=20) == work_runtime.PAUSED
+        assert await owner_val(status, (item,)) == "waiting"
+        await work_runtime.reconcile_once()
+        assert await owner_val(wid_status, (wid,)) == "SUCCESS"          # công ty đang tắt ⇒ đối soát KHÔNG dựng lại
+        await background_on(company, work_runtime.JOB)
+        assert await work_runtime.reconcile_once() >= 1
+        await _until(wid_status, (wid,), "PENDING")
+        await ok(ketoan, "acct.record_payment", code=inv, amount_vnd=fee, bank_ref=f"RO-{inv}")
+        await events.drain()
+        last = await work_runtime.DBOS.retrieve_workflow_async(wid)
+        assert await asyncio.wait_for(last.get_result(), timeout=20) == "done"
+        assert await owner_val(status, (item,)) == "done"
+    finally:
+        await background_on(company, work_runtime.JOB)
+        work_runtime.shutdown()

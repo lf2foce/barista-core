@@ -9,12 +9,12 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from barista.db import set_session
-from barista.kernel import auth, company_settings, operator_door, registry, screens, search, skill_specs, ui
+from barista.kernel import auth, background, company_settings, operator_door, registry, screens, search, skill_specs, ui
 from barista.kernel.approvals import open_of, resolve_step
 from barista.kernel.clock import zone, zone_label
 from barista.kernel.datasets import Dim, Measure
 from barista.kernel.errors import Denied, Invalid, NotFound
-from barista.kernel.executor import Ctx, basis_changed, basis_of, can_run, invoke, jsonable, map_error, stale_message
+from barista.kernel.executor import Ctx, basis_changed, basis_of, can_run, invoke, jsonable, map_error, stale_message, subject_of
 from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.principal import issued, system_principal
 from barista.kernel.registry import InfoGroup, Module, Pack, Question, Role
@@ -122,7 +122,8 @@ Pack("base", "Nền",
                      *((f"admin.{c}", "access_change") for c in ("set_grant", "set_info_access", "set_rule", "set_chain", "upsert_role", "update_member",
                                                                   "invite_user", "add_team", "remove_team", "upsert_team",
                                                                   "import_config",   # gói cấu hình (0263 C): MỘT phiếu cho cả tệp
-                                                                  "set_agent_policy", "set_agent_trust", "set_agent_preset")),   # nới tự chủ trợ lý (0143 / 0144) = cấp quyền
+                                                                  "set_agent_policy", "set_agent_trust", "set_agent_preset",   # nới tự chủ trợ lý (0143 / 0144) = cấp quyền
+                                                                  "set_background")),   # bật một việc tự chạy (ADR 0270 F) = cho hệ thống tự làm thay người
                      ("kb.save_shelf", "access_change"),   # mở thêm người đọc kệ hạn chế = cấp quyền đọc tài liệu
                      # app từ xa (0140): cài / đổi quyền / xoay khoá = cấp quyền cho một người gọi ngoài ⇒ như đổi quyền người
                      *((f"connect.{c}", "access_change") for c in ("install", "set_access", "rotate_secret"))),
@@ -206,6 +207,16 @@ m = Module("core", "Lõi", pack="base", setup=("core.admin",), resources={
     "core.ai_skills": "Kỹ năng trợ lý (cách làm việc hay gặp — soạn, duyệt, ngừng)",
     "core.ai_tools": "Công cụ trợ lý theo vai (vai mang sẵn nhóm công cụ nào — không cấp quyền)",
 })
+
+# VIỆC TỰ CHẠY của lõi (ADR 0270 mục F) — mặc định TẮT ở mọi công ty; quản trị bật từng việc ở Quản trị › Việc tự chạy (``kernel/background.py``)
+MORNING = m.background("morning", "Trợ lý soạn đề xuất buổi sáng",
+                       help="Mỗi sáng (sau 6 giờ của công ty) trợ lý tự soạn cho từng người vài thẻ đề xuất việc nên làm hôm nay từ dữ liệu của họ — người "
+                            "bấm Xác nhận mới chạy. Tắt: không ai nhận thẻ buổi sáng.")
+WEBHOOKS = m.background("webhooks", "Gửi sự kiện ra ứng dụng kết nối (webhook)",
+                        help="Mỗi khi có sự kiện mà một ứng dụng kết nối của công ty đã đăng ký nhận, hệ thống tự gửi tin (đã ký) tới địa chỉ của ứng dụng "
+                             "đó, lỗi thì thử lại. Tắt: không tin nào được xếp gửi (bật sau không gửi bù sự kiện cũ).")
+if (MORNING, WEBHOOKS) != (background.MORNING, background.WEBHOOKS):   # khung chạy đọc đúng hai khoá này
+    raise RuntimeError("khoá việc nền của lõi lệch kernel/background.py")
 
 # Nhà cung cấp AI THỨ HAI (agent/llm.py, runbook 15): bản cài có thể khai chuỗi dự phòng, nhưng dữ liệu công ty chỉ tới nhà thứ hai khi công ty BẬT
 # công tắc này (chính sách là dữ liệu — quản trị đổi ở Cài đặt công ty). Mặc định TẮT: cần thoả thuận xử lý dữ liệu với nhà cung cấp thứ hai trước.
@@ -348,8 +359,9 @@ async def _stale(ctx: Ctx, a: dict[str, Any], decisions: list[dict[str, Any]], c
         await invoke(ctx, a["on_reject"], a["input"], as_principal=system_principal(ctx.p.tenant_id, a["requested_by"]), trusted=True)
     await ctx.exec("UPDATE core.approvals SET status = 'stale', decisions = %s, approver_ids = '{}', error = %s, updated_at = now()"
                    " WHERE id = %s", (Jsonb(decisions), msg, a["id"]))
-    await ctx.exec("INSERT INTO core.audit_log (user_id, via, command, input, status, error, ref) VALUES (%s, 'human', %s, %s, 'conflict', %s, %s)",
-                   (ctx.p.user_id, a["command"], Jsonb(a["input"]), msg, str(a["id"])))
+    await ctx.exec("INSERT INTO core.audit_log (user_id, via, command, input, status, error, ref, subject_kind, subject_id)"
+                   " VALUES (%s, 'human', %s, %s, 'conflict', %s, %s, %s, %s)",
+                   (ctx.p.user_id, a["command"], Jsonb(a["input"]), msg, str(a["id"]), a["subject_kind"], a["subject_id"]))
     await ctx.notify([a["requested_by"]], kind="approval_done", title=f"Phiếu hết căn cứ: {a['summary']}", body=msg,
                      push="Một phiếu của anh/chị cần làm lại", open=open_of(a["id"]))
     return {"status": "stale", "warning": msg, "changed": changed}   # "warning": app giữ hộp thoại, hiện câu này thay vì "Đã xong"
@@ -444,10 +456,12 @@ async def _execute(ctx: Ctx, a: dict[str, Any], decisions: list[dict[str, Any]],
         # lệnh quản trị chạy sau duyệt (vd đổi quyền — 0029) ⇒ kênh tức thì nạp lại quyền như khi chạy thẳng (0115)
         await ctx.exec("SELECT pg_notify('barista_auth', %s)", (str(ctx.p.tenant_id),))
     await ctx.exec(
-        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref)"
-        " VALUES (%s, %s, %s, 'human', %s, %s, %s, %s, %s)",
+        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, subject_kind, subject_id)"
+        " VALUES (%s, %s, %s, 'human', %s, %s, %s, %s, %s, %s, %s)",
         (a["requested_by"], list(approvers), target.system, a["command"], Jsonb(a["input"]),
-         "ok" if status == "executed" else "error", error or note, str(a["id"])))
+         "ok" if status == "executed" else "error", error or note, str(a["id"]),
+         # hồ sơ của lệnh vừa chạy sau duyệt (ADR 0270): lệnh TẠO hồ sơ chỉ có mã sau khi chạy ⇒ đọc lại từ kết quả, không thì khoá đã ghi trên phiếu
+         *(subject_of(a["command"], a["input"], result) or (a["subject_kind"], a["subject_id"]))))
     await ctx.exec("UPDATE core.approvals SET status = %s, decisions = %s, approver_ids = '{}', result = %s, error = %s,"
                    " updated_at = now() WHERE id = %s",
                    (status, Jsonb(decisions), Jsonb(result), error, a["id"]))
@@ -756,4 +770,5 @@ from barista.kernel import (  # noqa: E402, F401
     rail,
     record_files,
     screen_usage,
+    story,
 )

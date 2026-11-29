@@ -102,7 +102,7 @@ async def _already(ctx: Ctx, inp: AttachIn, *, sha: str = "", file_id: UUID | No
                          (inp.subject_kind, inp.subject_id, file_id, sha))
 
 
-@m.command("attach_file", resource=None, title="Gắn tệp vào hồ sơ", agent="deny", category="core")   # tệp do NGƯỜI thả / chọn — trợ lý không gắn thay
+@m.command("attach_file", subject=("*subject_kind", "subject_id"), resource=None, title="Gắn tệp vào hồ sơ", agent="deny", category="core")   # tệp do NGƯỜI thả / chọn — trợ lý không gắn thay
 async def attach_file(ctx: Ctx, inp: AttachIn) -> dict[str, Any]:
     """MỘT cửa gắn tệp vào một hồ sơ / khách / việc: tải lên, hoặc lấy theo tham chiếu tệp module khác đang giữ (tin đính kèm…) — không chép thân tệp.
     Ai thấy hồ sơ thì gắn được; cùng nội dung đã có trên hồ sơ ⇒ không thêm bản thứ hai."""

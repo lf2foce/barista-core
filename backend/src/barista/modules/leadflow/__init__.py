@@ -46,6 +46,11 @@ from barista.api import (
 from barista.api.lead_labels import SOURCES
 
 m = Module("leadflow", "Chia lead & hạn xử lý", pack="crm", resources={"leadflow": "Chia lead & hạn xử lý"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy. Chia lead NGAY lúc lead được tạo là phản
+# ứng trong lệnh của người nhập (theo luật chia công ty đặt) — không thuộc việc nền này.
+SLA = m.background("sla", "Chấm hạn xử lý lead, nhắc, thu hồi và chia lại hàng chờ",
+                   help="Mỗi phút hệ thống tự chấm hạn gọi / hạn bấm nhận của từng lead, nhắc người giữ, báo trưởng nhóm, thu hồi lead quá hạn và chia "
+                        "lại cho người khác theo luật chia; lead của người nghỉ được chuyển. Tắt: lead nằm yên với người đang giữ.")
 m.consumes("plug")   # điểm cắm của chính module: leadflow.contact_proof (tổng đài), leadflow.away (nghỉ phép — chấm công)
 MEMBERS_ONLY = m.setting(
     "members_only", "Người nhận lead chỉ nhận và thấy lead, căn của [[offering|l]] mình là thành viên", default=False,

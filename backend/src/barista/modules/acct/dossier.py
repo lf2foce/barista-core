@@ -261,7 +261,7 @@ async def _refresh(ctx: Ctx, w: dict[str, Any], d: dict[str, Any]) -> bool:
 @m.command("scan_discrepancies", resource="acct", title="Dựng và làm mới hồ sơ khoản lệch", internal=True,
            # BẬT THEO CÔNG TY (soát 14/11): chỉ công ty đã đặt ít nhất một luật phân công khoản lệch còn hiệu lực, và chỉ dòng nhận TỪ NGÀY đặt luật
            # đầu tiên — bật không làm bùng hàng loạt hồ sơ / việc cho dòng tồn cũ (dòng cũ: lập tay ``acct.build_dossier``)
-           sweep="""SELECT tenant_id FROM acct.bank_lines l WHERE l.direction = 'in' AND l.status = 'open' AND l.received_on < core.today_of(l.tenant_id)
+           background="acct.collections", sweep="""SELECT tenant_id FROM acct.bank_lines l WHERE l.direction = 'in' AND l.status = 'open' AND l.received_on < core.today_of(l.tenant_id)
                        AND l.received_on >= (SELECT min(r.created_at)::date FROM acct.discrepancy_rules r WHERE r.tenant_id = l.tenant_id AND r.active)
                        AND NOT EXISTS (SELECT 1 FROM acct.discrepancy_dossiers d WHERE d.tenant_id = l.tenant_id AND d.line_id = l.id)
                     UNION SELECT tenant_id FROM acct.discrepancy_dossiers WHERE status = 'open' AND refreshed_at < now() - interval '20 minutes'""")

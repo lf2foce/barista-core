@@ -39,6 +39,7 @@ from barista.api import (
     ratelimit,
     record_files,
     regulations,
+    story,
     tenancy,
     web,
 )
@@ -84,6 +85,7 @@ from barista.kernel.registry import (
     Question,
     Role,
     SearchIn,
+    StoryIn,
     SubjectRef,
     WorkIn,
 )
@@ -103,7 +105,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.87.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.88.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -273,6 +275,20 @@ __version__ = "1.87.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              gắn loại hồ sơ để trường riêng có lịch sử; ``ctx.track_extra(đối tượng, id, extra cũ, extra mới)`` ghi mỗi trường đổi một dòng lịch sử
 #                              (hiện chung khối ``history.block`` / ``core.history``, nhãn theo công ty); ``extra_fields.search_cols(fields, đối tượng, cột)`` cho ô tìm
 #                              của danh sách khớp cả trường riêng. Cách khai: docstring ``barista/api/extra_fields.py``. Không migration
+#                         1.88 (CHỈ THÊM, ADR 0270 — xương sống hồ sơ). Mục A — KHOÁ HỒ SƠ trên mọi dấu vết: ``@m.command(..., subject=("<module>.<loại>", "<ô>"))``
+#                              nay là khai HỒ SƠ lệnh tác động cho cả executor: ô tìm ở đầu vào, không có thì ở kết quả (lệnh tạo trả mã); loại ``"*<ô>"`` = loại nằm ở
+#                              ô đầu vào (lệnh chung mọi loại hồ sơ). Executor ghi ``(subject_kind, subject_id)`` lên ``core.audit_log`` / ``core.approvals`` /
+#                              ``core.proposals`` / ``core.events`` — module KHÔNG tự ghi. ``m.subject(loại, nhãn, view="<truy vấn mở thẻ>")`` ⇒ lệnh có
+#                              ``shows=(truy vấn đó, ô)`` khỏi khai ``subject=``; ``m.subject(..., related=("<loại khác>", …))`` + khoá ``related`` trong kết quả thao tác
+#                              đối tượng (mục B). Lệnh ghi của gói chưa khai: nêu số ở ``core_guards.json`` › ``commands_without_subject``. Migration base/126 — chỉ thêm cột
+#                              Mục B — DÒNG THỜI GIAN là cơ chế lõi: ``@m.story(nhãn, resource=, kinds=)`` trên ``async (ctx, inp: StoryIn)`` góp dòng cho hồ sơ
+#                              (điểm cắm chung ``core.story``); ``story.row(at, loại, tiêu đề, …)``, ``story.block(ctx, loại, id)`` khối cho thẻ, ``story.TYPES``;
+#                              truy vấn ``core.story`` (chia trang theo thời điểm, lọc loại dòng, gom hồ sơ ``related``). Không migration
+#                              Mục F — KHÔNG GÌ TỰ CHẠY KHI CHƯA BẬT: ``Module.background(tên, nhãn, help=)`` khai việc nền (khoá ``<module>.<tên>``);
+#                              ``@m.command(..., sweep=…, background=<khoá>)`` / ``always="<lý do>"``; ``@m.on(sự kiện, background=<khoá>)``. Mặc định TẮT ở mọi
+#                              công ty (sổ ``core.background``, migration base/128) — vòng quét của gói CHƯA khai tự thành một việc nền riêng mang tên lệnh và
+#                              KHÔNG chạy cho tới khi công ty bật (Quản trị › Việc tự chạy / ``operator set-background``). Test của gói dùng công ty của bộ test
+#                              lõi (fixture ``demo`` bật hết); công ty test tự tạo ⇒ ``tests.conftest.background_on(tenant)``
 
 __all__ = [
     "VN",
@@ -323,6 +339,7 @@ __all__ = [
     "Screen",
     "SearchIn",
     "SearchTerms",
+    "StoryIn",
     "SubjectRef",
     "WorkIn",
     "Workspace",
@@ -375,6 +392,7 @@ __all__ = [
     "shown",
     "skill",
     "snake_from_name",
+    "story",
     "tenancy",
     "today",
     "ui",

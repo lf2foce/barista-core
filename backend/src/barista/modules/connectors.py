@@ -31,6 +31,9 @@ from barista.kernel.executor import Prep
 log = logging.getLogger("barista.connectors")
 
 m = Module("connectors", "Kết nối ngoài", pack="base", resources={"connectors": "Kết nối ra hệ ngoài (khoá, đồng bộ, webhook)"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
+PULL = m.background("pull", "Kéo dữ liệu từ kết nối ngoài theo lịch",
+    help="Mỗi kết nối ra hệ ngoài đang bật sẽ tự gọi hệ đó theo lịch của bộ nối và nạp dữ liệu mới về (lead, đơn, số liệu…), thử lại mục lỗi. Tắt: kết nối vẫn lưu, không tự kéo.")
 
 STATUS = {"active": "Đang chạy", "paused": "Tạm dừng"}
 MODE = {"live": "Chạy thật", "record_only": "Chỉ ghi nhận"}
@@ -180,7 +183,7 @@ async def _prepare_sync(prep: Prep, inp: NoInput) -> list[dict[str, Any]]:
     return results + list(await asyncio.gather(*jobs))
 
 
-@m.command("sync", resource="connectors", title="Đồng bộ kết nối ngoài", internal=True, agent="deny", sweep=DUE, prepare=_prepare_sync)
+@m.command("sync", resource="connectors", title="Đồng bộ kết nối ngoài", internal=True, agent="deny", background="connectors.pull", sweep=DUE, prepare=_prepare_sync)
 async def sync(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét của MỘT công ty. ``ctx.prepared`` None (gọi lồng / chạy thử) ⇒ chỉ thử lại mục chờ."""
     out = {"connections": 0, "items": 0, "parked": 0, "errors": 0, "retried": 0}

@@ -233,7 +233,7 @@ async def _steps_past_hold(ctx: Ctx, st: dict[str, Any], cache: dict[Any, list[d
 
 
 @m.command("enforce_sla", resource="leadflow", title="Chấm hạn xử lý lead", internal=True,
-           sweep="SELECT DISTINCT tenant_id FROM leadflow.lead_state WHERE status IN ('offered', 'waiting', 'contacted', 'queued') AND imported_at IS NULL")
+           background="leadflow.sla", sweep="SELECT DISTINCT tenant_id FROM leadflow.lead_state WHERE status IN ('offered', 'waiting', 'contacted', 'queued') AND imported_at IS NULL")
 async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Một vòng quét của MỘT công ty: người giữ còn được giữ không, đồng bộ người giữ, liên hệ đầu, nghỉ phép, bấm nhận, chấm hạn, nhắc, báo trưởng
     nhóm, thu hồi, tuổi hàng chờ, lead của người đã nghỉ, rồi chia lại hàng chờ."""

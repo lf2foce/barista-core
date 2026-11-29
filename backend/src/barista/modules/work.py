@@ -48,6 +48,11 @@ from barista.kernel.principal import system_principal
 log = logging.getLogger("barista.work")
 
 m = Module("work", "Việc theo dõi", pack="base", resources={"work": "Việc trợ lý theo dõi"})
+# VIỆC TỰ CHẠY (ADR 0270 mục F) — mặc định TẮT ở mọi công ty: chưa bật thì việc theo dõi vẫn được GHI NHẬN (mở, đóng theo dữ liệu khi có người bấm) nhưng
+# bộ máy nhiều ngày (``work_runtime`` — DBOS) không giữ nhịp cho công ty đó: không tự kiểm lại, không lượt trợ lý, không thông báo.
+FOLLOW = m.background("follow", "Trợ lý theo dõi việc nhiều ngày (nhắc thu, đôn việc tới khi xong)",
+                      help="Mỗi việc theo dõi đang mở được trợ lý tự kiểm lại theo nhịp cho tới khi xong: quá hạn thì soạn đề xuất / báo người phụ trách, "
+                           "có tin mới (tiền về, người bấm đã xử lý) thì kiểm ngay. Tắt: việc vẫn ghi nhận, không tự chạy.")
 
 STATUS = {"active": "Đang theo", "waiting": "Cần bạn xem", "done": "Xong", "failed": "Dừng (lỗi)", "cancelled": "Đã dừng"}
 TONES = {"active": "blue", "waiting": "orange", "done": "green", "failed": "red", "cancelled": "gray"}

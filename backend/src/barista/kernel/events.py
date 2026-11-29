@@ -24,7 +24,8 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
     try:
         async with db.tenant_tx(sysp) as conn:
             cur = await conn.execute(
-                """SELECT d.id, d.subscriber, e.id AS event_id, e.type, e.payload, e.actor, e.created_at AS event_at, e.historical
+                """SELECT d.id, d.subscriber, e.id AS event_id, e.type, e.payload, e.actor, e.created_at AS event_at, e.historical,
+                          e.subject_kind, e.subject_id
                    FROM core.deliveries d JOIN core.events e ON e.id = d.event_id
                    WHERE d.id = %s AND d.status = 'pending' FOR UPDATE OF d SKIP LOCKED""", (delivery_id,))
             d = await cur.fetchone()
@@ -49,7 +50,8 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
             # sự kiện của một lần NẠP LỊCH SỬ (0185) ⇒ bên nghe chạy cùng chế độ (không thông báo / việc theo dõi), sự kiện nó phát tiếp cũng mang dấu
             with historical(d["historical"]):
                 await sub.handler(ctx, registry.Event(d["event_id"], d["type"], d["payload"], d["actor"], d["event_at"]))
-                await flush_events(conn, p, ctx.events)  # bên nghe phát tiếp ⇒ chuỗi sự kiện
+                # bên nghe phát tiếp ⇒ chuỗi sự kiện; sự kiện con thừa hưởng HỒ SƠ của sự kiện gốc (ADR 0270) trừ khi lệnh lồng đã gắn hồ sơ riêng
+                await flush_events(conn, p, ctx.events, subject=(d["subject_kind"], d["subject_id"]) if d["subject_id"] else None)
             await conn.execute("UPDATE core.deliveries SET status = 'done', attempts = attempts + 1, done_at = now() WHERE id = %s",
                                (delivery_id,))
         await run_after(ctx)

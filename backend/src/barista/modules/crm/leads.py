@@ -30,6 +30,7 @@ from barista.api import (
 from barista.api.lead_labels import CONTACT_KIND, SOURCES
 from barista.modules.crm import (
     ACTIVITY,
+    LEAD,
     OUTCOMES,
     STAGE_TONES,
     STAGES,
@@ -131,7 +132,7 @@ async def _leads_existing(ctx: Ctx, keys: list[tuple[str, ...]]) -> dict[tuple[s
     return {(r["phone"].lower(), r["offering_code"].lower()): {"name": r["name"]} for r in rows}
 
 
-@m.command("create_lead",
+@m.command("create_lead", subject=(LEAD, "lead_id"),
            purpose="Đưa một khách mới vào danh sách chăm sóc, có người phụ trách rõ ràng, để không bỏ sót khách đã hỏi.", reversible="Chuyển khách sang chặng Mất nếu thêm nhầm (lead không xoá hẳn được)",
            resource="crm", title="Thêm khách / lead", importable=True, import_key=ImportKey(("phone", "offering_code"), _leads_existing),
            extra="lead")
@@ -282,7 +283,7 @@ class LogActivity(Input):
     next_follow_up: Day | None = field("Hẹn chăm sóc lại", None)
 
 
-@m.command("log_activity", resource="crm", title="Ghi chăm sóc", agent="allow")  # ghi chú, không đổi tiền / quyền
+@m.command("log_activity", subject=(LEAD, "lead_id"), resource="crm", title="Ghi chăm sóc", agent="allow")  # ghi chú, không đổi tiền / quyền
 async def log_activity(ctx: Ctx, inp: LogActivity) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM crm.leads WHERE id = %s", (inp.lead_id,)):
         raise NotFound("Không thấy lead")
@@ -435,7 +436,7 @@ class SetStage(Input):
 
 # auto=True (ADR 0246): luật tự động của công ty được chuyển chặng (vd hẹn chăm sóc lại quá 7 ngày ⇒ "Không liên lạc được") — việc ghi rủi ro thấp, người
 # đảo được bằng chính lệnh này; giai đoạn Giao dịch vẫn không đặt tay được, sang "Mất" vẫn cần lý do (giá trị cố định của luật)
-@m.command("set_stage", resource="crm", title="Chuyển chặng", risk="low", auto=True)
+@m.command("set_stage", subject=(LEAD, "lead_id"), resource="crm", title="Chuyển chặng", risk="low", auto=True)
 async def set_stage(ctx: Ctx, inp: SetStage) -> dict[str, Any]:
     """Chặng là dữ liệu công ty (0153), giai đoạn do code ép: giai đoạn "Giao dịch" chỉ đến từ việc tạo giao dịch thật (module Giao dịch) — không
     đánh dấu tay; sang "Mất" cần lý do (chọn trong danh mục — ADR 0246). Chọn lại đúng chặng đang có ⇒ không ghi gì. Lý do của lần mất gần nhất ở lại
@@ -473,7 +474,7 @@ class Assign(Input):
     owner_email: str = field("Giao cho", options_query="admin.member_options")
 
 
-@m.command("assign", resource="crm", action="manage", title="Chuyển người phụ trách")
+@m.command("assign", subject=(LEAD, "lead_id"), resource="crm", action="manage", title="Chuyển người phụ trách")
 async def assign(ctx: Ctx, inp: Assign) -> dict[str, Any]:
     """Trưởng nhóm chuyển trong đội mình (RLS chặn chuyển sang đội ngoài phạm vi); giám đốc chuyển toàn công ty. Trạng thái chia lead đi theo
     trong CÙNG giao dịch (hạn mới cho người mới — 0153). Chọn lại đúng người đang phụ trách ⇒ không đổi gì (không đặt lại đồng hồ hạn)."""

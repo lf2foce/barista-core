@@ -17,6 +17,15 @@ workflow ⇒ sửa một dòng trong ``follow`` là mọi việc đang ngủ th�
 và nằm trong ID workflow. Sửa ``work.step`` (nội dung một bước) KHÔNG cần đổi. Đổi THỨ TỰ / SỐ bước, ``recv`` trong
 ``follow`` ⇒ tăng ``WORKFLOW_VERSION``: bản cũ không được chạy tiếp (đúng — lịch sử cũ không khớp mã mới), vòng đối soát thấy
 việc mở chưa có workflow ID mới ⇒ khởi động lại từ bảng ``work.items``. Không mất việc vì trạng thái không nằm trong DBOS.
+
+VÒNG CÓ HẠN (ADR 0270 mục F, phiên bản 2): một workflow ``follow`` KẾT THÚC sau ``work_follow_rounds`` vòng (trả ``ROLLOVER``, trạng thái DBOS ``SUCCESS``) dù
+việc còn mở — việc sống vài tháng không còn là MỘT workflow sống mang hàng nghìn dòng bước trong sổ DBOS. Vòng đối soát thấy việc còn mở mà workflow của nó
+đã kết thúc ⇒ xoá workflow cũ (API của thư viện, cùng đường với ``prune_once``) rồi khởi động workflow MỚI cùng ID; trạng thái việc nằm ở ``work.items``
+nên không mất gì, bước đầu của workflow mới kiểm lại theo dữ liệu.
+
+VIỆC TỰ CHẠY (ADR 0270 mục F): bộ máy này là việc nền ``work.follow`` — chỉ giữ nhịp cho công ty ĐÃ BẬT (sổ ``core.background``, mặc định tắt). Chưa bật:
+``start`` / ``wake`` không làm gì, vòng đối soát bỏ qua công ty đó, workflow đang ngủ của công ty vừa tắt dừng ở lần thức kế (trả ``PAUSED``). Bật lại ⇒ vòng
+đối soát dựng lại từ ``work.items``.
 """
 
 import asyncio
@@ -32,13 +41,17 @@ from uuid import UUID
 from dbos import DBOS, SetWorkflowID
 
 from barista.config import settings
+from barista.db import db
+from barista.kernel import background
 from barista.modules import work
 
 log = logging.getLogger("barista.work")
 
 MAX_SLEEP_S = 6 * 3600   # ngủ tối đa một lèo — dù hẹn 1 ngày vẫn tự dậy kiểm 4 lần/ngày (sửa tay dữ liệu, lệch giờ…)
 ERROR_SLEEP_S = 300      # bước lỗi (DB chập chờn…) ⇒ ngủ ngần này rồi thử lại, không bỏ việc
-WORKFLOW_VERSION = "1"  # xem đầu file: chỉ tăng khi đổi thứ tự / số bước của ``follow``
+WORKFLOW_VERSION = "2"  # xem đầu file: chỉ tăng khi đổi thứ tự / số bước của ``follow`` (2: vòng có hạn + dừng khi công ty tắt việc nền — ADR 0270)
+ROLLOVER, PAUSED = "rollover", "paused"   # ``follow`` kết thúc mà việc CÒN MỞ: hết số vòng của một workflow / công ty đã tắt việc nền
+JOB = work.FOLLOW   # khoá việc nền của bộ máy này (module ``work`` khai)
 TERMINAL = ("SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED")   # workflow đã kết thúc (mọi trạng thái còn lại là đang chạy / chờ chạy)
 PRUNE_BATCH = 500
 _running = False
@@ -48,15 +61,23 @@ def workflow_id(item_id: UUID | str) -> str:
     return f"work:v{WORKFLOW_VERSION}:{item_id}"
 
 
+async def _on(tenant_id: UUID) -> bool:
+    async with db.owner.connection() as conn:
+        return await background.is_on(conn, tenant_id, JOB)
+
+
 @DBOS.step(retries_allowed=True, max_attempts=3, interval_seconds=2.0)
 async def run_step(tenant_id: str, item_id: str) -> dict[str, Any]:
+    if not await _on(UUID(tenant_id)):   # công ty đã tắt việc nền giữa chừng ⇒ workflow dừng ở đây, việc giữ nguyên trạng thái (bật lại: đối soát dựng lại)
+        return {"final": True, "status": PAUSED, "sleep_s": 0}
     return await work.step(UUID(tenant_id), UUID(item_id))
 
 
 # Mỗi lần khởi động lại tiến trình (deploy) tính một lần "khôi phục"; việc sống vài tháng qua hàng trăm lần deploy ⇒ trần cao.
 @DBOS.workflow(max_recovery_attempts=10_000)
-async def follow(tenant_id: str, item_id: str) -> str:
-    while True:
+async def follow(tenant_id: str, item_id: str, rounds: int) -> str:
+    """``rounds``: số vòng tối đa của MỘT workflow (đầu vào ⇒ phát lại sau khi tiến trình chết vẫn đúng con số lúc khởi động)."""
+    for _ in range(max(1, rounds)):
         try:
             r = await run_step(tenant_id, item_id)
         except Exception as e:   # bước lỗi sau khi thử lại ⇒ log, trả trạng thái error để nghỉ rồi chạy lại (việc không mất)
@@ -65,6 +86,7 @@ async def follow(tenant_id: str, item_id: str) -> str:
         if r["final"]:
             return str(r["status"])
         await DBOS.recv_async("wake", timeout_seconds=max(1, min(int(r["sleep_s"]), MAX_SLEEP_S)))
+    return ROLLOVER   # hết số vòng mà việc còn mở ⇒ kết thúc workflow này; vòng đối soát dựng workflow mới cho cùng việc
 
 
 async def _outside_dbos[T](coro: Coroutine[Any, Any, T]) -> T:
@@ -75,13 +97,13 @@ async def _outside_dbos[T](coro: Coroutine[Any, Any, T]) -> T:
 
 
 async def start(tenant_id: UUID, item_id: UUID) -> None:
-    """Bắt đầu theo dõi một việc. Cùng ID ⇒ đã có workflow thì không tạo thêm (gọi bao nhiêu lần cũng được)."""
-    if not _running:
+    """Bắt đầu theo dõi một việc. Cùng ID ⇒ đã có workflow thì không tạo thêm (gọi bao nhiêu lần cũng được). Công ty chưa bật việc nền ⇒ không làm gì."""
+    if not _running or not await _on(tenant_id):
         return
 
     async def go() -> None:
         with SetWorkflowID(workflow_id(item_id)):
-            await DBOS.start_workflow_async(follow, str(tenant_id), str(item_id))
+            await DBOS.start_workflow_async(follow, str(tenant_id), str(item_id), settings.work_follow_rounds)
 
     await _outside_dbos(go())
 
@@ -100,11 +122,22 @@ async def wake(item_id: UUID) -> None:
 
 
 async def reconcile_once() -> int:
-    """Lưới an toàn: mọi việc đang mở phải có workflow sống. Lỡ tín hiệu, workflow lỗi, dữ liệu DBOS bị xoá ⇒ dựng lại."""
+    """Lưới an toàn: mọi việc đang mở CỦA CÔNG TY ĐÃ BẬT việc nền phải có workflow sống. Lỡ tín hiệu, workflow lỗi, dữ liệu DBOS bị xoá, workflow hết số
+    vòng (``ROLLOVER``) / dừng vì công ty từng tắt (``PAUSED``) ⇒ dựng lại."""
     n = 0
+    on = await background.tenants_on(JOB)
+    ran: set[tuple[UUID, str]] = set()
     for tenant_id, item_id, overdue in await work.open_items():
+        if tenant_id not in on:
+            continue
+        ran.add((tenant_id, JOB))
         status = await DBOS.get_workflow_status_async(workflow_id(item_id))
         if status is None:
+            await start(tenant_id, item_id)
+            n += 1
+        elif status.status in ("SUCCESS", "CANCELLED"):
+            # workflow đã kết thúc mà việc còn mở (hết số vòng / từng bị dừng): xoá bản cũ khỏi sổ DBOS rồi chạy workflow mới CÙNG ID — trạng thái ở work.items
+            await DBOS.delete_workflows_async([workflow_id(item_id)])
             await start(tenant_id, item_id)
             n += 1
         elif status.status in ("ERROR", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"):
@@ -113,6 +146,7 @@ async def reconcile_once() -> int:
             n += 1
         elif overdue:
             await wake(item_id)
+    await background.ran(ran)
     return n
 
 

@@ -509,7 +509,7 @@ class OpenCase(Input):
     owner_email: str = field("Người phụ trách", "", options_query="admin.member_options", placeholder="Chính bạn")
 
 
-@m.command("open_case", resource="flow", title="Mở hồ sơ")
+@m.command("open_case", subject=("flow.case", "case_id"), resource="flow", title="Mở hồ sơ")
 async def open_case(ctx: Ctx, inp: OpenCase) -> dict[str, Any]:
     """Hồ sơ tự do (quy trình không bám đối tượng) — người hoặc trợ lý mở; quy trình bám đối tượng thì tự mở khi có đối tượng."""
     tpl = await _active_template(ctx, inp.key)
@@ -543,7 +543,7 @@ class MarkItem(Input):
     note: str = field("Ghi chú / lý do", "", max_length=500, help="Bắt buộc khi trả lại; khi xác nhận đạt nên ghi đã đối chiếu với gì")
 
 
-@m.command("mark_item", resource="flow", title="Xác nhận mục hồ sơ",
+@m.command("mark_item", subject=("flow.case", "case_id"), resource="flow", title="Xác nhận mục hồ sơ",
            description="Người xác nhận một mục chưa có nguồn dữ liệu khác (bản chụp CCCD, phiếu có chữ ký). Trả lại ⇒ hồ sơ lùi về đúng chặng "
                        "của mục đó và người phụ trách nhận việc bổ sung. Trợ lý chỉ soạn đề xuất.")
 async def mark_item(ctx: Ctx, inp: MarkItem) -> dict[str, Any]:
@@ -637,7 +637,7 @@ STUCK_SQL = """SELECT c.id, c.title, c.stage_key, c.owner_id, c.team_id, c.stage
 
 # hồ sơ kẹt chặng quá hạn mẫu khai mà chưa có việc "hồ sơ kẹt" đang mở (H12) — chỉ công ty có hồ sơ như vậy mới chạy lệnh
 @m.command("escalate_stuck", resource="flow", title="Báo hồ sơ kẹt chặng", internal=True,
-           sweep="""SELECT DISTINCT c.tenant_id FROM flow.cases c JOIN flow.templates t ON t.id = c.template_id
+           background="flow.reminders", sweep="""SELECT DISTINCT c.tenant_id FROM flow.cases c JOIN flow.templates t ON t.id = c.template_id
                     CROSS JOIN LATERAL jsonb_array_elements(t.stages) st
                     WHERE c.status = 'open' AND NOT c.historical AND st.value->>'key' = c.stage_key AND (st.value->>'max_days') IS NOT NULL
                       AND c.stage_since < now() - make_interval(days => (st.value->>'max_days')::int)

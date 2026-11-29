@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 
 from barista import presets, workspaces
+from barista.db import db
 from barista.kernel import attention, executor, packs, registry, screens
 from barista.kernel.attention import Line
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput
-from barista.kernel.registry import Flow, Module, Pack, Role
+from barista.kernel.registry import Flow, Module, Pack, Role, SubjectRef
 from barista.kernel.screens import Desk, Screen, Workspace
 from tests.conftest import Who, ok, owner_val, q
 
@@ -59,13 +60,10 @@ def demo_pack() -> Iterator[None]:
         return {"subject_id": "00000000-0000-0000-0000-00000000d0d0", "ref": inp.ref.upper(), "title": f"Đồ {inp.ref.upper()}",
                 "values": {"thing_name": f"Đồ {inp.ref.upper()}", "thing_price": 1_250_000}}
 
-    class SeenIn(Input):
-        subject_kind: str
-        ids: list[str]
-
-    @m.plug("papers.subjects_seen", "Đồ thử người xem thấy", resource="demo")
-    async def _seen(ctx: Ctx, inp: SeenIn) -> list[str] | None:
-        return inp.ids if inp.subject_kind == "demo.thing" else None
+    # loại hồ sơ của giấy tờ là loại hồ sơ của LÕI (ADR 0270 mục E): gói khai m.subject — quyền xem giấy hỏi core.subject_visible, không còn điểm cắm riêng
+    @m.subject("demo.thing", "Đồ thử")
+    async def _thing(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+        return {"title": "Đồ thử", "owner_id": None, "team_id": None, "state": "active", "open": None}
 
     # đường HTTP riêng của gói (kênh tức thì, tệp…): khai ngay trong module — http_api.py gắn theo sổ đăng ký, không sửa lõi HTTP
     @m.route("GET", "/v1/demo/things/{ref}/file")
@@ -79,6 +77,7 @@ def demo_pack() -> Iterator[None]:
         live.extend(old) if isinstance(live, list) else live.update(old)
     registry.PLUGS.clear()
     registry.PLUGS.update(plugs)
+    registry.SUBJECTS.pop("demo.thing", None)
 
 
 def test_a_one_file_pack_shows_up_everywhere_without_touching_hub_files(demo_pack: None) -> None:
@@ -124,6 +123,9 @@ async def test_the_pack_supplies_fields_to_compose_without_papers_naming_it(demo
     tenant = admin.tenant_id
     await owner_val("INSERT INTO core.tenant_packs (tenant_id, pack) VALUES (%s, 'demo') RETURNING 1", (tenant,))
     packs.invalidate(tenant)
+    async with db.owner_tx() as conn:   # phần migration của gói thật: hàm "ai thấy hồ sơ" + dòng sổ loại hồ sơ (gói giả: ai cũng thấy đồ thử)
+        await conn.execute("CREATE FUNCTION core.demo_thing_visible(id uuid) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT true'")
+        await conn.execute("INSERT INTO core.subject_kinds (kind, visible_fn, pack) VALUES ('demo.thing', 'core.demo_thing_visible', 'demo')")
     try:
         await owner_val("""INSERT INTO core.grants (tenant_id, role, resource, scope, actions) VALUES (%s, 'admin', 'demo', 'all', '{read,write}')
                            ON CONFLICT DO NOTHING RETURNING 1""", (tenant,))
@@ -141,6 +143,9 @@ async def test_the_pack_supplies_fields_to_compose_without_papers_naming_it(demo
     finally:
         await owner_val("DELETE FROM core.grants WHERE tenant_id = %s AND resource = 'demo' RETURNING 1", (tenant,))
         await owner_val("DELETE FROM core.tenant_packs WHERE tenant_id = %s AND pack = 'demo' RETURNING 1", (tenant,))
+        async with db.owner_tx() as conn:
+            await conn.execute("DELETE FROM core.subject_kinds WHERE kind = 'demo.thing'")
+            await conn.execute("DROP FUNCTION core.demo_thing_visible(uuid)")
         packs.invalidate(tenant)
 
 

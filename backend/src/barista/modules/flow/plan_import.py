@@ -81,7 +81,7 @@ def _row_of(r: PlanImportRow) -> Row:
     return Row(r.line, r.title, r.code, r.row_id, r.level, r.start_on, r.due_on, r.duration, r.assignee_email.strip().lower(), r.after, r.percent, r.phase, r.notes)
 
 
-@m.command("import_plan", resource="flow", title="Nhập kế hoạch từ Excel", importable=True, agent="deny",
+@m.command("import_plan", subject=("flow.plan", "plan_id"), resource="flow", title="Nhập kế hoạch từ Excel", importable=True, agent="deny",
            import_table=ImportTable("tasks", preset=("plan_id", "plan_title")))
 async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
     """Nhập một bảng việc (WBS, hạng mục, bắt đầu / kết thúc, số ngày, người phụ trách, việc trước, % hoàn thành) thành kế hoạch — hoặc cập nhật kế hoạch đã chọn từ

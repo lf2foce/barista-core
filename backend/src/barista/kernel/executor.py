@@ -31,6 +31,7 @@ from barista.db import Conn, db, set_session
 from barista.kernel import (
     alerts,
     approvals,
+    background,
     clock,
     company_settings,
     extra_fields,
@@ -504,7 +505,7 @@ class Ctx:
         if op.module != module and module not in op.callers:
             raise Denied(f"{command}: module {module or '(không rõ)'} không có trong hợp đồng quyền hệ thống ({', '.join(op.callers) or 'không khai'})")
         payload = to_jsonable_python(input)
-        aid = await approvals.create(self.conn, self.p, chain=chain, command=command, input=payload,
+        aid = await approvals.create(self.conn, self.p, chain=chain, command=command, input=payload, subject=registry.subject_key(op, payload),
                                      summary=summary, run_as="system", on_reject=on_reject, basis=await basis_of(self, op, payload))
         self.pending_approval = aid
         return aid
@@ -799,6 +800,7 @@ async def invoke(parent: Ctx, name: str, inp: dict[str, Any] | BaseModel, *, ele
             raise Invalid(f"“{op.title}” phải qua duyệt ở công ty này — không chạy kèm trong thao tác khác; làm riêng lệnh đó để gửi phiếu duyệt")
         t1, t2 = ui._PARTS.set(None), ui._PAGING.set(None)   # gọi lồng luôn nhận thẻ / bảng đủ — phần tải sau và trang chỉ của lượt ngoài cùng
         t3 = _COMMAND.set(op.name) if op.kind == "command" else None   # truy vấn lồng không đổi "lệnh đang chạy"
+        mark = len(child.events)
         try:
             out = await op.handler(child, model)
         finally:
@@ -811,10 +813,12 @@ async def invoke(parent: Ctx, name: str, inp: dict[str, Any] | BaseModel, *, ele
             await set_session(parent.conn, pp)
     if child.pending_approval:
         parent.pending_approval = child.pending_approval
+    if op.kind == "command":
+        _tag_events(child.events, mark, registry.subject_key(op, model.model_dump(mode="json"), out))   # sự kiện của lệnh LỒNG mang hồ sơ của chính nó
     if op.kind == "command" and principal.kind_of(p) == principal.JOB:
         # LỆNH chạy bằng tay cầm "việc": nhật ký ghi NGƯỜI (quyền dùng) + đây là việc nền của module nào + ai khởi đầu (người gây ra sự kiện, nếu có)
         with tracing(f"job:{pmod}" + (f":initiator={pp.user_id}" if pp.user_id else "")):
-            await _audit(parent.conn, p, name, model.model_dump(mode="json"), "ok")
+            await _audit(parent.conn, p, name, model.model_dump(mode="json"), "ok", out=out)
     # ĐIỂM CHẶN GHI (0124): kết quả gọi lồng chảy vào module khác — nhiều nơi LƯU chữ đó (tên luồng trao đổi, tiêu đề yêu cầu / hồ sơ, thông báo). Đổi dấu nhãn
     # thành nhãn công ty NGAY ĐÂY nên dữ liệu lưu luôn là chữ thật (ảnh chụp lúc ghi), không bao giờ là dấu ``[[…]]``. Bên gọi là worker (quyền hệ thống,
     # không mang nhãn) ⇒ nạp nhãn công ty từ bộ nhớ đệm.
@@ -914,8 +918,22 @@ async def run_after(ctx: Ctx) -> None:
     ctx.after.clear()
 
 
-async def flush_events(conn: Conn, p: Principal, events: list[tuple[str, dict[str, Any]]]) -> None:
-    """Ghi sự kiện + việc giao cho từng bên nghe. Bên nghe thuộc gói ĐANG TẮT không nhận việc — quyết định LÚC sự kiện xảy ra, cùng giao dịch với
+SUBJECT_KEY = "_subject"   # khoá dành riêng trong payload lúc CHỜ ghi: hồ sơ của lệnh lồng đã phát sự kiện — ``flush_events`` chuyển thành cột rồi bỏ
+
+
+def _tag_events(events: list[tuple[str, dict[str, Any]]], start: int, subject: tuple[str, UUID] | None) -> None:
+    """Sự kiện phát từ vị trí ``start`` (trong một lệnh lồng) chưa mang hồ sơ ⇒ gắn hồ sơ của lệnh đó (ADR 0270 mục A)."""
+    if subject is None:
+        return
+    for i in range(start, len(events)):
+        if SUBJECT_KEY not in events[i][1]:
+            events[i] = (events[i][0], {**events[i][1], SUBJECT_KEY: [subject[0], str(subject[1])]})
+
+
+async def flush_events(conn: Conn, p: Principal, events: list[tuple[str, dict[str, Any]]], *, subject: tuple[str, Any] | None = None) -> None:
+    """``subject`` (ADR 0270 mục A): hồ sơ của LỆNH đã phát các sự kiện này (executor tính từ khai ``subject=`` của lệnh; bên nghe: hồ sơ của sự kiện gốc) —
+    ghi vào cột ``core.events.subject_kind / subject_id``; sự kiện của lệnh lồng đã mang hồ sơ riêng (``_tag_events``) thì giữ hồ sơ đó.
+    Ghi sự kiện + việc giao cho từng bên nghe. Bên nghe thuộc gói ĐANG TẮT không nhận việc — quyết định LÚC sự kiện xảy ra, cùng giao dịch với
     lệnh gây ra nó (lệnh đã giữ khoá trạng thái gói): sự kiện xảy ra khi gói bật thì phản ứng chắc chắn chạy (tắt gói bị chặn khi còn việc chờ —
     admin.set_pack); xảy ra khi gói tắt thì không có phản ứng, bật lại không chạy bù."""
     on = await packs.enabled(conn, p.tenant_id) if events else frozenset()
@@ -924,11 +942,20 @@ async def flush_events(conn: Conn, p: Principal, events: list[tuple[str, dict[st
     for event_type, payload in events:
         if depth:
             payload = {**payload, CHAIN_KEY: depth}
-        cur = await conn.execute("INSERT INTO core.events (type, payload, actor, historical) VALUES (%s, %s, %s, %s) RETURNING id",
-                                 (event_type, Jsonb(payload), p.user_id, past))
+        own = payload.get(SUBJECT_KEY)
+        if own is not None:
+            payload = {k: v for k, v in payload.items() if k != SUBJECT_KEY}
+        kind, sid = own or subject or (None, None)
+        cur = await conn.execute("INSERT INTO core.events (type, payload, actor, historical, subject_kind, subject_id)"
+                                 " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id", (event_type, Jsonb(payload), p.user_id, past, kind, sid))
         row = await cur.fetchone()
         assert row is not None
         subs = [s for s in registry.subscribers_for(event_type) if packs.subscriber_on(on, s)]
+        if any(s.background for s in subs):
+            # bên nghe thuộc một VIỆC NỀN (ADR 0270 mục F — vd động cơ luật tự động): công ty chưa bật việc đó ⇒ không giao việc (như gói tắt: quyết lúc sự
+            # kiện xảy ra, bật sau không chạy bù). MỘT chỗ lọc cho mọi bên nghe; bên nghe không khai việc nền (giữ dữ liệu nhất quán) luôn nhận.
+            jobs = await background.jobs_on(conn, p.tenant_id)
+            subs = [s for s in subs if background.subscriber_on(jobs, s)]
         if subs:
             async with conn.cursor() as c:
                 await c.executemany("INSERT INTO core.deliveries (event_id, subscriber) VALUES (%s, %s)",
@@ -1011,11 +1038,19 @@ def tracing(trace: str) -> Iterator[None]:
         _trace.reset(token)
 
 
-async def _audit(conn: Conn, p: Principal, command: str, inp: Any, status: str, error: str = "", ref: str = "") -> None:
+def subject_of(command: str, inp: Any, out: Any = None) -> tuple[str, UUID] | None:
+    """(loại, mã) hồ sơ của một lần gọi ``command`` theo khai của lệnh (ADR 0270 mục A) — MỘT chỗ cho nhật ký, phiếu duyệt, thẻ đề xuất, sự kiện."""
+    op = registry.get(command)
+    return registry.subject_key(op, jsonable(inp), out) if op is not None and op.kind == "command" else None
+
+
+async def _audit(conn: Conn, p: Principal, command: str, inp: Any, status: str, error: str = "", ref: str = "", out: Any = None) -> None:
+    """``out``: kết quả lệnh (nếu đã chạy) — lệnh TẠO hồ sơ trả mã ở kết quả, khoá hồ sơ đọc từ đó khi đầu vào chưa có."""
+    kind, sid = subject_of(command, inp, out) or (None, None)
     await conn.execute(
-        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, trace)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (p.user_id, list(p.approved_by), p.system, p.via, command, Jsonb(_loggable(command, inp)), status, error[:2000], ref, _trace.get()),
+        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, trace, subject_kind, subject_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (p.user_id, list(p.approved_by), p.system, p.via, command, Jsonb(_loggable(command, inp)), status, error[:2000], ref, _trace.get(), kind, sid),
     )
 
 
@@ -1362,7 +1397,7 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                 brief = await _brief_for_approval(conn, p, op, model, payload)
                 if what and not brief["changes"]:   # mô tả của luật duyệt (``sensitive``) là "đổi gì" — thẻ phiếu hiện nó như dòng thay đổi
                     brief = {**brief, "changes": [{"label": "Nội dung đổi", "before": "", "after": what}]}
-                aid = await approvals.create(conn, p, chain=chain, command=name, input=payload,
+                aid = await approvals.create(conn, p, chain=chain, command=name, input=payload, subject=registry.subject_key(op, payload),
                                              summary=brief["title"] + (f" — {what}" if what else ""), preview=brief,
                                              run_as="requester", basis=basis)
                 ctx.pending_approval = aid
@@ -1387,10 +1422,10 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                         out = jsonable(await op.handler(ctx, model))
                 except NeedsConfirmation:
                     return await _propose(conn, p, op, model, payload)
-                await flush_events(conn, p, ctx.events)
+                await flush_events(conn, p, ctx.events, subject=registry.subject_key(op, payload, out))
             else:
                 out = jsonable(await op.handler(ctx, model))
-                await flush_events(conn, p, ctx.events)
+                await flush_events(conn, p, ctx.events, subject=registry.subject_key(op, payload, out))
             if not need_prepare:
                 if note:
                     await approvals.tell_admins_self_approved(conn, p, op.title + (f" — {what}" if what else ""))
@@ -1400,7 +1435,8 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                     # lệnh quản trị có thể đổi quyền / thành viên / gói ⇒ báo các kênh tức thì đang giữ quyền nạp sẵn (0115) — gửi khi commit
                     await conn.execute("SELECT pg_notify('barista_auth', %s)", (str(p.tenant_id),))
                 if not (quiet and isinstance(out, dict) and not any(out.values())):
-                    await _audit(conn, p, name, payload, status, error=note, ref=str(ctx.pending_approval or (autorun_ref(op, payload, out) if autorun else "")))
+                    await _audit(conn, p, name, payload, status, error=note, out=out,
+                                 ref=str(ctx.pending_approval or (autorun_ref(op, payload, out) if autorun else "")))
                 if key:
                     await conn.execute(
                         "INSERT INTO core.idempotency (key, command, input_hash, status, output) VALUES (%s, %s, %s, %s, %s)",

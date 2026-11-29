@@ -280,7 +280,7 @@ SWEEP = cast(LiteralString, f"""SELECT tenant_id FROM (
 
 
 @m.command("embed_sweep", resource="kb.common", title="Nhúng các đoạn tài liệu còn thiếu vector", internal=True, agent="deny",
-           sweep=SWEEP)
+           always="giữ bản chỉ mục tìm kiếm khớp tài liệu người dùng đã tải lên (nhúng đoạn còn thiếu) — theo hồ sơ nhúng công ty đã đặt, không báo ai", sweep=SWEEP)
 async def embed_sweep(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét: công ty còn đoạn chưa nhúng ⇒ sau commit KHỞI ĐỘNG việc nền (không chờ) — vòng quét chung (hạn xử lý của mọi module) không bao giờ
     đợi nhà cung cấp model. Hồ sơ nhúng của công ty (tắt / chưa có khoá) do việc nền kiểm — không làm gì thì thoát ngay."""

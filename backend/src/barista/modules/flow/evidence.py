@@ -103,7 +103,7 @@ async def check_task(ctx: Ctx, inp: CheckTaskIn) -> dict[str, int]:
 
 
 @m.command("check_tasks", resource=None, title="Kiểm lại việc chờ bằng chứng", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM flow.tasks WHERE " + WATCHED
+           always="đối soát việc chờ bằng chứng với dữ kiện của hồ sơ (sự kiện có thể lỡ) — chỉ đóng / mở lại việc theo dữ liệu đã có, như bên nghe subject.changed", sweep="SELECT DISTINCT tenant_id FROM flow.tasks WHERE " + WATCHED
                  + " AND (checked_at IS NULL OR checked_at < now() - interval '30 minutes')")
 async def check_tasks(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét đối soát (quyền hệ thống): sự kiện có thể lỡ / gói không phát sự kiện ⇒ mỗi 30 phút kiểm lại việc chờ bằng chứng. Chọn việc ĐANG MỞ
@@ -141,7 +141,7 @@ async def wake_checked_tasks(ctx: Ctx, event: Event) -> None:
         await ctx.call_system("flow.check_task", task_id=r["id"])
 
 
-@m.command("recheck_task", resource="flow", title="Kiểm tra lại bằng chứng", agent="allow",
+@m.command("recheck_task", subject=("flow.task", "task_id"), resource="flow", title="Kiểm tra lại bằng chứng", agent="allow",
            description="Chạy bộ kiểm của việc ngay bây giờ — đạt thì việc tự đóng. Không ghi gì khác; trợ lý được làm thẳng.")
 async def recheck_task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     """Thay cho nút "Xong" của việc có bộ kiểm: người (hoặc trợ lý) nói "đã làm xong" ⇒ kiểm dữ kiện thật; chưa đạt thì nói thiếu gì."""
@@ -182,7 +182,7 @@ def _overridable(t: dict[str, Any]) -> None:
         raise Invalid("Việc đã đóng / đã huỷ — không cần ngoại lệ")
 
 
-@m.command("request_override", resource="flow", title="Xin đóng / huỷ việc không cần bằng chứng", agent="deny",
+@m.command("request_override", subject=("flow.task", "task_id"), resource="flow", title="Xin đóng / huỷ việc không cần bằng chứng", agent="deny",
            description="Việc có bộ kiểm mà dữ kiện không thể vào hệ thống, hoặc không cần làm nữa: ghi lý do, trưởng nhóm (chuỗi duyệt “Đóng việc "
                        "không cần bằng chứng”) duyệt thì việc đóng / huỷ, ghi rõ ai xin, ai duyệt, vì sao. Trợ lý không xin thay.")
 async def request_override(ctx: Ctx, inp: OverrideIn) -> dict[str, Any]:

@@ -18,6 +18,7 @@ from barista.modules.crm import (
     APPT_MINUTES,
     APPT_SOURCE,
     APPT_STATUS,
+    LEAD,
     appointment_status,
     appointment_times,
     book_appointment,
@@ -50,7 +51,7 @@ def _length(kind: str, minutes: int) -> timedelta:
     return timedelta(minutes=minutes or APPT_MINUTES[kind])
 
 
-@m.command("schedule", resource="crm", title="Đặt lịch hẹn", agent="propose", promotable=True, risk="low", target="appointment_id",   # 0143
+@m.command("schedule", subject=(LEAD, "lead_id"), resource="crm", title="Đặt lịch hẹn", agent="propose", promotable=True, risk="low", target="appointment_id",   # 0143
            undone_by=("crm.close_appointment:status=cancelled", "crm.move_appointment"))
 async def schedule(ctx: Ctx, inp: Schedule) -> dict[str, Any]:
     """Đặt hẹn gặp, đi xem (tham quan) hay hẹn gọi cho khách của mình — giờ trên lịch chung của sale phụ trách. Sale đã có lịch khác cùng giờ ⇒ vẫn
@@ -89,7 +90,7 @@ class CloseAppt(Input):
                                    help="Hoàn tác (0144): hẹn đã được dời sau đó ⇒ từ chối, không huỷ đè lên lịch mới")
 
 
-@m.command("close_appointment", resource="crm", title="Chốt kết quả lịch hẹn", agent="propose")
+@m.command("close_appointment", subject=(LEAD, "lead_id"), resource="crm", title="Chốt kết quả lịch hẹn", agent="propose")
 async def close_appointment(ctx: Ctx, inp: CloseAppt) -> dict[str, Any]:
     """Gặp / tham quan xong ⇒ tự ghi vào chăm sóc (đã liên hệ) để hạn gọi, thẻ buổi sáng và chia lead cùng thấy."""
     # trên lịch chung (0158): đã gặp / khách không tới ⇒ lịch đã xong (giờ đó đã dùng); huỷ ⇒ nhả giờ. Trạng thái đọc TỪ LỊCH (ADR 0270): hẹn đã được
@@ -122,7 +123,7 @@ async def close_appointment(ctx: Ctx, inp: CloseAppt) -> dict[str, Any]:
         was = await ctx.val("UPDATE crm.leads SET next_follow_up = %s, updated_at = now() WHERE id = %s RETURNING old.next_follow_up",
                             (inp.next_follow_up, a["lead_id"]))
         await ctx.track("crm.lead", a["lead_id"], "next_follow_up", was, inp.next_follow_up)
-    return {"appointment_id": a["id"], "status": inp.status}
+    return {"appointment_id": a["id"], "lead_id": a["lead_id"], "status": inp.status}
 
 
 class MoveAppt(Input):
@@ -131,7 +132,7 @@ class MoveAppt(Input):
     time: str = field("Giờ mới", "09:00", kind="time", max_length=5)
 
 
-@m.command("move_appointment", resource="crm", title="Dời lịch hẹn", agent="propose")
+@m.command("move_appointment", subject=(LEAD, "lead_id"), resource="crm", title="Dời lịch hẹn", agent="propose")
 async def move_appointment(ctx: Ctx, inp: MoveAppt) -> dict[str, Any]:
     """Dời hẹn, giữ độ dài. Sale bận giờ mới ⇒ vẫn dời, kèm cảnh báo."""
     a = await ctx.one("""SELECT a.*, l.owner_id FROM crm.appointments a JOIN crm.leads l ON l.id = a.lead_id
@@ -144,7 +145,7 @@ async def move_appointment(ctx: Ctx, inp: MoveAppt) -> dict[str, Any]:
         raise Invalid("Giờ hẹn đã qua")
     length = t["ends_at"] - t["starts_at"] if t else _length(a["kind"], 0)
     got = await book_appointment(ctx, a, at, at + length)
-    return {"appointment_id": a["id"], "warnings": got["warnings"], "summary": f"Dời hẹn sang {at:%H:%M %d/%m}"
+    return {"appointment_id": a["id"], "lead_id": a["lead_id"], "warnings": got["warnings"], "summary": f"Dời hẹn sang {at:%H:%M %d/%m}"
             + (f". Lưu ý: {'; '.join(got['warnings'])}" if got["warnings"] else "")}
 
 
@@ -224,7 +225,12 @@ async def agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
                    ask={"title": "Nhờ trợ lý xếp lịch", "prompt": "Giúp tôi xếp lịch tuần này: "})
 
 
-@m.command("remind_appointments", resource="crm", title="Nhắc lịch hẹn sắp tới", internal=True,
+# VIỆC TỰ CHẠY (ADR 0270 mục F): mặc định TẮT ở mọi công ty — quản trị bật ở Quản trị › Việc tự chạy
+REMINDERS = m.background("reminders", "Nhắc lịch hẹn khách sắp tới",
+                         help="Trước giờ hẹn 60 phút, người phụ trách khách nhận một thông báo (trong app + đẩy ra điện thoại), mỗi lịch hẹn một lần.")
+
+
+@m.command("remind_appointments", resource="crm", title="Nhắc lịch hẹn sắp tới", internal=True, background=REMINDERS,
            sweep="""SELECT DISTINCT tenant_id FROM crm.appointments WHERE outcome = '' AND created_at > now() - interval '400 days'""")
 async def remind_appointments(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống): nhắc người phụ trách trước giờ hẹn 60 phút, MỘT lần cho mỗi hẹn (khoá chống lặp). Giờ hẹn đọc từ lịch chung."""

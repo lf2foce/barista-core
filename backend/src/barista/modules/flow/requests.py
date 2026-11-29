@@ -51,7 +51,7 @@ class RequestTeam(Input):
     plan_id: UUID | None = field("Kế hoạch", None, hidden=True)
 
 
-@m.command("request_team", resource="flow", title="Nhờ phòng khác")
+@m.command("request_team", subject=("flow.request", "request_id"), resource="flow", title="Nhờ phòng khác")
 async def request_team(ctx: Ctx, inp: RequestTeam) -> dict[str, Any]:
     """Việc cần người của phòng khác mà mình không giao được ⇒ nhờ PHÒNG: trưởng phòng nhận và tự chia người, hoặc từ chối kèm lý do."""
     milestone = None
@@ -93,7 +93,7 @@ async def _open_request(ctx: Ctx, request_id: UUID) -> dict[str, Any]:
     return r
 
 
-@m.command("accept_request", resource="flow", title="Nhận việc phòng khác nhờ")
+@m.command("accept_request", subject=("flow.request", "request_id"), resource="flow", title="Nhận việc phòng khác nhờ")
 async def accept_request(ctx: Ctx, inp: AcceptRequest) -> dict[str, Any]:
     """Trưởng phòng nhận: giao cho người trong phòng (theo phạm vi của mình) ⇒ thành việc thật (vào kế hoạch nếu có), báo người nhờ + người nhận."""
     r = await _open_request(ctx, inp.request_id)
@@ -130,7 +130,7 @@ class DeclineRequest(Input):
     note: str = field("Lý do", kind="textarea", max_length=500, help="Người nhờ cần biết để tìm cách khác (thuê ngoài, dời mốc…)")
 
 
-@m.command("decline_request", resource="flow", title="Từ chối việc phòng khác nhờ")
+@m.command("decline_request", subject=("flow.request", "request_id"), resource="flow", title="Từ chối việc phòng khác nhờ")
 async def decline_request(ctx: Ctx, inp: DeclineRequest) -> dict[str, Any]:
     if len(inp.note.strip()) < 3:
         raise Invalid("Ghi lý do từ chối để người nhờ tìm cách khác")
@@ -155,7 +155,7 @@ class RequestVendor(Input):
     plan_id: UUID | None = field("Kế hoạch", None, hidden=True)
 
 
-@m.command("request_vendor",
+@m.command("request_vendor", subject=("flow.request", "request_id"),
            purpose="Xin duyệt thuê một bên ngoài làm việc, để cam kết chi được người có thẩm quyền duyệt trước khi giao việc.", irreversible=True, effect="Gửi cam kết chi thuê ngoài lên người duyệt; sau khi duyệt, hệ thống mở yêu cầu thuê và giao việc cho người liên quan ngay, không rút lại được.",
            resource="flow", title="Thuê ngoài")
 async def request_vendor(ctx: Ctx, inp: RequestVendor) -> dict[str, Any]:
@@ -214,7 +214,7 @@ async def _upload_shelves(ctx: Ctx) -> list[dict[str, Any]]:
         return []
 
 
-@m.command("send_brief", resource="flow", title="Gửi đề bài thuê ngoài (link)", shows=("asks.request", "once_link"))
+@m.command("send_brief", subject=("flow.request", "request_id"), resource="flow", title="Gửi đề bài thuê ngoài (link)", shows=("asks.request", "once_link"))
 async def send_brief(ctx: Ctx, inp: SendBrief) -> dict[str, Any]:
     """Link một lần cho bên thuê ngoài (qua Zalo / email): đề bài + hạn; họ gửi báo giá và nộp bàn giao qua link (asks, 0075), người xin được
     báo khi có. NGÂN SÁCH TỐI ĐA là số nội bộ — không gửi ra ngoài. Chỉ việc thuê ngoài đã duyệt chi."""
@@ -278,7 +278,7 @@ def _attn_requests(o: Any) -> Line | None:
 
 # nhờ phòng quá 2 ngày chưa ai nhận ⇒ báo trưởng của đội CHA CHUNG gần nhất của hai phòng (một lần)
 @m.command("escalate_requests", resource="flow", title="Đẩy việc nhờ chưa ai nhận", internal=True, agent="deny",
-           sweep="""SELECT DISTINCT tenant_id FROM flow.requests WHERE kind = 'team' AND status = 'open' AND escalated_at IS NULL
+           background="flow.reminders", sweep="""SELECT DISTINCT tenant_id FROM flow.requests WHERE kind = 'team' AND status = 'open' AND escalated_at IS NULL
                     AND created_at < now() - interval '2 days'""")
 async def escalate_requests(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     rows = await ctx.all("""SELECT r.id, r.title, r.to_team, r.requested_by, t.name AS team FROM flow.requests r JOIN core.teams t ON t.id = r.to_team

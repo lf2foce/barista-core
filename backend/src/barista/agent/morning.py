@@ -17,7 +17,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from barista.db import Conn, db
-from barista.kernel import attention, auth, clock, executor, registry
+from barista.kernel import attention, auth, background, clock, executor, registry
 from barista.kernel import preview as previews
 from barista.kernel.clock import today
 from barista.kernel.forms import field_specs
@@ -64,13 +64,18 @@ async def prepare(p: Principal, day: date | None = None) -> int:
         o: dict[str, Any] = r.output
         async with db.tenant_tx(p) as conn:
             await conn.execute(
-                """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview)
-                   VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview, subject_kind, subject_id)
+                   VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                 (day, s["key"], o["command"], o["brief"]["title"], o["brief"]["reason"], Jsonb(o["input"]),
-                 Jsonb(o.get("basis")) if o.get("basis") else None, int(s.get("rank", 500)), Jsonb(o["brief"])))
+                 Jsonb(o.get("basis")) if o.get("basis") else None, int(s.get("rank", 500)), Jsonb(o["brief"]), *_subject(o["command"], o["input"])))
         have.add(s["key"])
         made += 1
     return made
+
+
+def _subject(command: str, inp: Any) -> tuple[Any, Any]:
+    """(loại, mã) hồ sơ của lệnh đích theo khai của lệnh (ADR 0270 mục A) — thẻ đề xuất tra ngược được theo hồ sơ; lệnh không gắn hồ sơ ⇒ (None, None)."""
+    return executor.subject_of(command, inp) or (None, None)
 
 
 async def file_cards(p: Principal, prefix: str, cards: list[dict[str, Any]], reason: str, *, rank: int = 50) -> int:
@@ -84,10 +89,11 @@ async def file_cards(p: Principal, prefix: str, cards: list[dict[str, Any]], rea
         day = today()   # trong giao dịch: múi giờ công ty (0169)
         for i, c in enumerate(props, 1):
             cur = await conn.execute(
-                """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview)
-                   VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id""",
+                """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview, subject_kind, subject_id)
+                   VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id""",
                 (day, f"{prefix}:{i}", c["command"], str(c.get("title") or c["command"])[:300], reason[:300], Jsonb(c.get("input") or {}),
-                 Jsonb(c["basis"]) if c.get("basis") else None, rank, Jsonb(c["brief"]) if c.get("brief") else None))
+                 Jsonb(c["basis"]) if c.get("basis") else None, rank, Jsonb(c["brief"]) if c.get("brief") else None,
+                 *_subject(c["command"], c.get("input") or {})))
             n += 1 if await cur.fetchone() else 0
     return n
 
@@ -124,9 +130,10 @@ async def file_outside(p: Principal, source: str, source_name: str, command: str
         if n and n["n"] >= OUTSIDE_PER_DAY:
             return {"status": "limit", "error": f"Hôm nay đã soạn {OUTSIDE_PER_DAY} đề xuất từ ứng dụng AI — người dùng xử lý bớt trong Barista rồi soạn tiếp."}
         cur = await conn.execute(
-            """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview)
-               VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (day, key, o["command"], title, reason, Jsonb(o["input"]), Jsonb(o.get("basis")) if o.get("basis") else None, 40, Jsonb(o["brief"])))
+            """INSERT INTO core.proposals (user_id, day, key, command, title, reason, input, basis, rank, preview, subject_kind, subject_id)
+               VALUES (core.me(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (day, key, o["command"], title, reason, Jsonb(o["input"]), Jsonb(o.get("basis")) if o.get("basis") else None, 40, Jsonb(o["brief"]),
+             *_subject(o["command"], o["input"])))
         row = await cur.fetchone()
     assert row is not None
     return {"status": "proposed", "id": str(row["id"]), "title": title}
@@ -367,18 +374,21 @@ async def prepare_tenant(tenant_id: UUID, day: date) -> tuple[int, int]:
 
 
 async def run_once(now: datetime | None = None) -> int:
-    """Mỗi công ty một lượt / ngày khi đã qua ``START_HOUR`` giờ CỦA CÔNG TY ĐÓ (0169): cùng một lúc, công ty ở Hà Nội đã sáng, công ty ở London chưa."""
+    """Mỗi công ty một lượt / ngày khi đã qua ``START_HOUR`` giờ CỦA CÔNG TY ĐÓ (0169): cùng một lúc, công ty ở Hà Nội đã sáng, công ty ở London chưa.
+    VIỆC TỰ CHẠY (ADR 0270 mục F): chỉ công ty đã BẬT việc nền "đề xuất buổi sáng" — lọc ở đúng chỗ này."""
     now = now or datetime.now(UTC)
     async with db.owner.connection() as conn:
+        on = (await background.enabled(conn)).get(background.MORNING, set())
         cur = await conn.execute("SELECT id, timezone FROM core.tenants ORDER BY created_at")
-        due = [(r["id"], d) for r in await cur.fetchall()
-               if (local := now.astimezone(clock.of(r["timezone"]))).hour >= START_HOUR and (d := local.date())]
+        due = [(r["id"], d) for r in await cur.fetchall() if r["id"] in on
+               and (local := now.astimezone(clock.of(r["timezone"]))).hour >= START_HOUR and (d := local.date())]
         cur = await conn.execute("SELECT tenant_id, day FROM core.proposal_runs WHERE tenant_id = ANY(%s) AND day = ANY(%s)",
                                  ([t for t, _ in due], list({d for _, d in due})))
         done = {(r["tenant_id"], r["day"]) for r in await cur.fetchall()}
     tenants = [(t, d) for t, d in due if (t, d) not in done]
     for t, d in tenants:
         await prepare_tenant(t, d)
+    await background.ran((t, background.MORNING) for t, _ in tenants)
     return len(tenants)
 
 

@@ -24,7 +24,7 @@ import re
 import typing
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal, LiteralString
 from uuid import UUID
 
@@ -193,6 +193,9 @@ class Op:
     # bằng quyền người xem; ``purpose`` = vì sao người ta làm việc này (một câu nghiệp vụ, mặc định cho thẻ không có lý do riêng của nguồn gợi ý);
     # ``effect`` = HỆ QUẢ bằng chữ người đọc ("Cấp số chính thức, sau đó không sửa được…"); ``irreversible`` = không đảo được (⇒ phải có ``effect``,
     # nút không ô nào hiện hộp nói hệ quả); ``reversible`` = cách đảo ("Bấm Bỏ ghim"). Đảo được còn do ``undone_by`` / ``agent="allow"`` — KHÔNG suy từ ``risk``.
+    # KHOÁ HỒ SƠ (ADR 0270 mục A): cùng khai ``subject`` đó là thứ EXECUTOR dùng để ghi ``(subject_kind, subject_id)`` lên nhật ký lệnh, phiếu duyệt, thẻ đề xuất
+    # và sự kiện lệnh phát — module không tự ghi. Ô mang mã tìm ở ĐẦU VÀO trước, không có thì ở KẾT QUẢ (lệnh tạo mới trả mã); loại viết ``"*<ô>"`` = loại nằm ở ô
+    # đầu vào đó (lệnh chung cho mọi loại hồ sơ — vd gắn tệp). Không khai mà ``shows=`` trỏ màn hồ sơ đã khai ``m.subject(view=)`` ⇒ suy ra (``subject_decl``).
     subject: tuple[str, str] | None = None
     purpose: str = ""
     effect: str = ""
@@ -222,6 +225,9 @@ class Subscriber:
     event_type: str
     handler: Callable[..., Awaitable[None]]
     needs: tuple[str, ...] = ()   # gói cần THÊM ngoài gói của module (vd bên nghe sự kiện ký giao dịch thuộc nghiệp vụ môi giới BĐS)
+    # VIỆC NỀN (ADR 0270 mục F) bên nghe này thuộc về — công ty chưa bật việc đó ⇒ sự kiện vẫn ghi, bên này KHÔNG nhận việc (như gói tắt). Rỗng (mặc định) =
+    # phản ứng giữ dữ liệu nhất quán giữa module, luôn chạy.
+    background: str = ""
     # module + gói của bên nghe GHI RÕ lúc khai (review 08/11): lõi không bao giờ suy module từ tên chuỗi (``"flow.zz.grab".split(".")[0]``)
     module: str = ""
     pack: str = ""
@@ -438,6 +444,11 @@ SUBSCRIBERS: dict[str, Subscriber] = {}
 #   SUBJECTS["<module>.<loại>"] = (nhãn, thao tác nội bộ trả {title, owner_id, team_id, state: active|done|cancelled, open?})
 #   CHECKERS["<module>.<bộ kiểm>"] = (nhãn, loại đối tượng, gợi ý tham số) — thao tác nội bộ trả {status, value?, at?}
 SUBJECTS: dict[str, tuple[str, str]] = {}
+# MÀN HỒ SƠ của một loại (ADR 0270): truy vấn mở thẻ ⇒ loại hồ sơ (``m.subject(view=)``) — lệnh có ``shows=(truy vấn đó, ô)`` khỏi khai ``subject=`` lần nữa.
+SUBJECT_VIEWS: dict[str, str] = {}
+# HỒ SƠ LIÊN QUAN (ADR 0270 mục B): loại ⇒ các loại hồ sơ con / liên quan mà dòng thời gian của nó gom thêm (``m.subject(related=)``); mã cụ thể do thao tác
+# đối tượng trả ở khoá ``related`` — chỉ loại đã khai ở đây mới được gom, không bảng liên kết tự do.
+SUBJECT_RELATED: dict[str, tuple[str, ...]] = {}
 CHECKERS: dict[str, tuple[str, str, str]] = {}
 # TRƯỜNG CÓ LỊCH SỬ THAY ĐỔI (ADR 0246, api 1.69): (loại đối tượng, khoá trường) ⇒ khai của module sở hữu đối tượng (``Module.tracks``); lệnh đổi trường
 # gọi ``ctx.track`` — lõi ghi ``core.field_changes`` (kernel/history.py), không biết module nào.
@@ -474,6 +485,25 @@ DOC_TYPES: dict[str, DocType] = {}
 # Vòng quét định kỳ (sweeps.py): lệnh nội bộ khai ``sweep=`` = câu SQL trả cột ``tenant_id`` của các công ty đang có việc tới hạn cho lệnh đó.
 # SQL nằm trong module (chỉ đọc bảng của chính module — test_meta kiểm như mọi SQL khác), bộ điều phối không biết ngành nào.
 SWEEPS: dict[str, LiteralString] = {}
+# VIỆC TỰ CHẠY (ADR 0270 mục F): thứ gì tự chạy không người bấm (vòng quét, bên nghe của một luật tự động, vòng nền của lõi) thuộc MỘT "việc nền" có khoá
+# ``<module>.<tên>`` do module KHAI (``Module.background``) — công ty bật TỪNG việc ở Quản trị › Việc tự chạy (sổ ``core.background``, mặc định TẮT cho mọi
+# công ty). Khung chạy vòng quét (``sweeps.py``) bỏ qua công ty chưa bật — module không tự ``if``. Vòng quét KHÔNG khai gì ⇒ tự thành một việc nền riêng mang
+# tên lệnh (an toàn mặc định: chưa bật thì không chạy). Vòng quét chỉ GIỮ DỮ LIỆU NHẤT QUÁN / dọn dẹp (không báo ai, không liên hệ ra ngoài, không mở việc)
+# khai ``always="<lý do>"`` ⇒ chạy cho mọi công ty, không có công tắc — danh sách chốt ở ``tests/test_background.py``.
+
+
+@dataclass(frozen=True)
+class Background:
+    key: str
+    label: str            # tên việc quản trị đọc ("Nhắc việc đến hạn mỗi sáng")
+    help: str             # bật thì điều gì tự xảy ra (ai nhận gì, gửi gì ra ngoài)
+    module: str
+    declared: bool = True   # False = vòng quét không khai, lõi tự đặt việc nền theo tên lệnh
+
+
+BACKGROUND: dict[str, Background] = {}
+SWEEP_JOB: dict[str, str] = {}       # lệnh vòng quét ⇒ khoá việc nền (vòng quét không có ở đây và có ở SWEEP_ALWAYS = luôn chạy)
+SWEEP_ALWAYS: dict[str, str] = {}    # lệnh vòng quét luôn chạy ⇒ lý do
 
 
 @dataclass(frozen=True)
@@ -496,6 +526,23 @@ class SubjectRef(BaseModel):
     subject_id: UUID
 
 
+# DÒNG THỜI GIAN CỦA HỒ SƠ (ADR 0270 mục B, api 1.88): điểm cắm chung ``core.story`` — module nào có thứ liên quan tới một hồ sơ ``(loại, mã)`` thì GÓP dòng
+# (``Module.story``); lõi (``kernel/story.py``) hỏi mọi phần góp bằng QUYỀN NGƯỜI XEM (``ctx.plugs``) và xếp chung với phần lõi tự góp. Loại dòng là từ vựng
+# CỐ ĐỊNH của lõi (bộ lọc + nhãn) — module chọn một trong số này.
+STORY_POINT = "core.story"
+STORY_TYPES = {"change": "Đổi thông tin", "approval": "Phiếu duyệt", "command": "Thao tác", "file": "Tệp", "paper": "Giấy tờ", "money": "Tiền",
+               "task": "Việc", "message": "Trao đổi", "calendar": "Lịch", "call": "Cuộc gọi", "stage": "Chặng", "note": "Ghi nhận"}
+
+
+class StoryIn(BaseModel):
+    """Đầu vào của thao tác GÓP DÒNG THỜI GIAN (``Module.story``): hồ sơ nào, chỉ dòng CŨ HƠN ``before`` (None = từ mới nhất), tối đa ``limit`` dòng."""
+    model_config = ConfigDict(extra="forbid")
+    kind: str
+    subject_id: UUID
+    before: datetime | None = None
+    limit: int = 30
+
+
 class WorkIn(BaseModel):
     """Đầu vào của thao tác LOẠI VIỆC (``Module.work_kind``): đối tượng theo dõi (số hoá đơn, mã giao dịch#đợt…)."""
     model_config = ConfigDict(extra="forbid")
@@ -514,6 +561,35 @@ RESOURCE_MODULE: dict[str, str] = {}   # tài nguyên → module khai nó (⇒ g
 # không hiện ở ma trận quyền / danh sách chọn, ``admin.set_grant`` từ chối, DB chặn bằng trigger (migration base/082); thao tác trên nó không hiện ở Nhật
 # ký thao tác của khách. Nhà vận hành chạy bằng quyền hệ thống (``python -m barista.ai_policy``).
 OPERATOR_RESOURCES: set[str] = set()
+
+
+def subject_decl(op: Op) -> tuple[str, str] | None:
+    """Khai HỒ SƠ của một lệnh (ADR 0270 mục A): ``subject=`` khai rõ, hoặc suy từ ``shows=`` khi truy vấn kết quả là màn hồ sơ của một loại
+    (``m.subject(view=)``). None = lệnh không gắn hồ sơ nào (cấu hình, thao tác cá nhân) hoặc chưa khai."""
+    if op.subject is not None:
+        return op.subject
+    if op.kind == "command" and op.shows is not None and (kind := SUBJECT_VIEWS.get(op.shows[0])):
+        return kind, op.shows[1]
+    return None
+
+
+def subject_key(op: Op, payload: Any, out: Any = None) -> tuple[str, UUID] | None:
+    """(loại, mã) hồ sơ của MỘT lần gọi lệnh — đọc theo ``subject_decl``: ô ở đầu vào trước, không có thì ở kết quả. Loại chưa khai ``m.subject`` (gói của nó
+    chưa cài), ô trống hoặc không phải mã ⇒ None: dấu vết để trống khoá, không bao giờ ghi khoá đoán."""
+    decl = subject_decl(op)
+    if decl is None:
+        return None
+    kind, key = decl
+    inp = payload if isinstance(payload, dict) else {}
+    if kind.startswith("*"):
+        kind = str(inp.get(kind[1:]) or "")
+    if kind not in SUBJECTS:
+        return None
+    raw = inp.get(key) or (out.get(key) if isinstance(out, dict) else None)
+    try:
+        return (kind, raw if isinstance(raw, UUID) else UUID(str(raw))) if raw else None
+    except ValueError:
+        return None
 
 
 def grantable() -> dict[str, str]:
@@ -796,6 +872,12 @@ def validate() -> None:
     bad = []
     bad += [f"module {m}: gói {p} lạ" for m, p in MODULE_PACK.items() if p not in PACKS]
     bad += [f"tệp của hồ sơ: {k} chưa khai m.subject (Module.record_files chỉ cho đối tượng đã khai)" for k in RECORD_FILES if k not in SUBJECTS]
+    bad += [f"{o.name}: subject= trỏ loại {o.subject[0]} — module {o.subject[0].split('.')[0]} đã nạp mà chưa khai m.subject loại đó (ADR 0270)"
+            for o in OPS.values() if o.subject is not None and not o.subject[0].startswith("*") and o.subject[0] not in SUBJECTS
+            and o.subject[0].split(".")[0] in MODULES]
+    bad += [f"{o.name}: subject= lấy loại ở ô {o.subject[0][1:]} không có trong đầu vào" for o in OPS.values()
+            if o.subject is not None and o.subject[0].startswith("*") and o.subject[0][1:] not in o.input.model_fields]
+    bad += [f"màn hồ sơ {q} (m.subject(view=)) không phải truy vấn đã khai" for q in SUBJECT_VIEWS if q not in OPS or OPS[q].kind != "query"]
     bad += [f"gói {p.key}: requires gói {r} lạ" for p in PACKS.values() for r in p.requires if r not in PACKS]
     bad += [f"gói {p.key}: gói năng lực không được bắt buộc gói ngành {r}" for p in PACKS.values() if p.kind != "industry"
             for r in p.requires if pack_kind(r) == "industry"]
@@ -950,6 +1032,8 @@ class Module:
             raise ValueError(f"{full}: lệnh không đảo được (irreversible) không có reversible= / undone_by=")
         if (subject or purpose or effect or irreversible or reversible) and kind != "command":
             raise ValueError(f"{full}: mô tả bản chạy thử (subject / purpose / effect / irreversible / reversible) chỉ cho lệnh ghi (ADR 0253)")
+        if subject is not None and not (len(subject) == 2 and re.fullmatch(r"\*[a-z][a-z0-9_]*|[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", subject[0]) and subject[1]):
+            raise ValueError(f"{full}: subject= là (\"<module>.<loại>\" hoặc \"*<ô mang loại>\", \"<ô mang mã ở đầu vào / kết quả>\") — ADR 0270")
         if extra and not (kind == "command" and extra in extra_fields.SUBJECTS and extra_fields.SUBJECTS[extra].module == self.key):
             raise ValueError(f"{full}: extra={extra!r} chỉ cho lệnh của module đã khai đối tượng đó (Module.extensible)")
         if not NAME.fullmatch(name):
@@ -1029,8 +1113,11 @@ class Module:
                 prepare: Callable[..., Awaitable[Any]] | None = None, consistent: bool = False, import_key: ImportKey | None = None,
                 import_table: ImportTable | None = None, extra: str = "", auto: bool = False, intent: tuple[str, ...] = (), basis_required: str = "",
                 subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "", irreversible: bool = False, reversible: str = "",
-                prepare_writes: bool = True, upload: str = ""):
-        """``upload`` (ADR 0262, 1.86): lệnh nhận MỘT tệp người tải lên — xem ``Op.upload``.
+                prepare_writes: bool = True, upload: str = "", background: str = "", always: str = ""):
+        """``background`` / ``always`` (ADR 0270 mục F, 1.88) — CHỈ cho vòng quét (``sweep=``): ``background="<module>.<tên>"`` = vòng quét thuộc việc nền đã khai
+        bằng ``Module.background`` (công ty chưa bật ⇒ khung vòng quét bỏ qua công ty đó); ``always="<lý do>"`` = vòng quét chỉ giữ dữ liệu nhất quán / dọn dẹp,
+        luôn chạy cho mọi công ty; không khai cả hai ⇒ lõi tự coi là một việc nền riêng mang tên lệnh (mặc định TẮT).
+        ``upload`` (ADR 0262, 1.86): lệnh nhận MỘT tệp người tải lên — xem ``Op.upload``.
         ``prepare_writes`` (1.79): bước ``prepare`` có GHI ra hệ ngoài không — mặc định True. Khai False cho bước chỉ đọc (thử kết nối, đọc số liệu):
         thẻ đề xuất không bị chiếm ``running`` trước khi gọi, lỗi mạng để thẻ vẫn chờ (bấm lại được) thay vì khoá ở "cần đối soát".
         ``subject`` / ``purpose`` / ``effect`` / ``irreversible`` / ``reversible`` (ADR 0253, 1.77): mô tả cho NGƯỜI DUYỆT — xem ``Op``. Lệnh tiền / quyền
@@ -1067,6 +1154,22 @@ class Module:
             raise ValueError(f"{self.key}.{name}: prepare chỉ cho lệnh người gọi trực tiếp hoặc vòng quét (không cho lệnh nội bộ khác)")
         if basis_required and basis is None:
             raise ValueError(f"{self.key}.{name}: basis_required cần basis=")
+        full = f"{self.key}.{name}"
+        if (background or always) and not sweep:
+            raise ValueError(f"{full}: background= / always= chỉ cho vòng quét (sweep=) — ADR 0270 mục F")
+        if background and always:
+            raise ValueError(f"{full}: vòng quét hoặc thuộc một việc nền (background=) hoặc luôn chạy (always=), không cả hai")
+        if sweep and always:
+            if len(always.strip()) < 20:
+                raise ValueError(f"{full}: always= cần lý do (vì sao vòng quét này không báo ai / không ra ngoài / không mở việc — luôn chạy được)")
+            SWEEP_ALWAYS[full] = always.strip()
+        elif sweep and background:
+            if background not in BACKGROUND or BACKGROUND[background].module != self.key:
+                raise ValueError(f"{full}: việc nền {background} chưa khai ở module này (Module.background đứng trước lệnh)")
+            SWEEP_JOB[full] = background
+        elif sweep:
+            BACKGROUND.setdefault(full, Background(full, title, "", self.key, declared=False))
+            SWEEP_JOB[full] = full
         return self._register("command", name, resource, action, title, description, internal, importable, agent=agent,
                               shows=shows, needs=needs, public=public, category=category, sweep=sweep, basis=basis, callers=callers, why=why,
                               family=family, aside=aside, sensitive=sensitive, apps=apps, promotable=promotable, target=target, undone_by=undone_by, risk=risk,
@@ -1090,9 +1193,21 @@ class Module:
         return self._register("query", name, resource, action, title, description, internal, False, min_scope, agent, needs=needs, public=public,
                               category=category, callers=callers, why=why, family=family, prepare=prepare, info=info)
 
-    def subject(self, kind: str, label: str):
+    def subject(self, kind: str, label: str, *, view: str = "", related: tuple[str, ...] = ()):
         """Khai một loại ĐỐI TƯỢNG mà quy trình có thể bám (giao dịch, hợp đồng, học viên…): thao tác nội bộ nhận ``{subject_id}``,
-        trả ``{title, owner_id, team_id, state, open}``. Module phát ``subject.created`` / ``subject.changed`` khi dữ kiện đổi."""
+        trả ``{title, owner_id, team_id, state, open}``. Module phát ``subject.created`` / ``subject.changed`` khi dữ kiện đổi.
+        ``view`` (ADR 0270, 1.88): truy vấn MỞ THẺ của loại này (``<module>.<truy vấn>``) — lệnh khai ``shows=(truy vấn đó, ô)`` được lõi coi là lệnh của hồ sơ
+        loại này (khoá hồ sơ trên nhật ký / phiếu duyệt / đề xuất), không phải khai ``subject=`` lần nữa.
+        ``related``: các LOẠI hồ sơ liên quan (vd một giao dịch ⇒ loại hồ sơ của khách và của mặt hàng: ``("<module>.<loại>", …)``) — thao tác đối tượng trả thêm ``related: [{kind, id}]``; dòng
+        thời gian của hồ sơ này (``core.story``) gom cả dòng của các hồ sơ đó mà người xem thấy. Chỉ loại khai ở đây được gom; loại của gói chưa cài ⇒ bỏ qua."""
+        if view:
+            if not view.startswith(self.key + ".") or SUBJECT_VIEWS.get(view, kind) != kind:
+                raise ValueError(f"đối tượng {kind}: view={view!r} phải là truy vấn của chính module và chỉ thuộc một loại hồ sơ")
+            SUBJECT_VIEWS[view] = kind
+        if bad := [r for r in related if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", r) or r == kind]:
+            raise ValueError(f"đối tượng {kind}: related= phải là các loại hồ sơ khác dạng <module>.<loại> ({bad})")
+        if related:
+            SUBJECT_RELATED[kind] = tuple(dict.fromkeys(related))
         SUBJECTS[kind] = (label, f"{self.key}.subject_{kind.split('.')[-1]}")
         return self.query(f"subject_{kind.split('.')[-1]}", resource=None, title=f"Đối tượng quy trình: {label}", internal=True, family="subject")
 
@@ -1171,6 +1286,45 @@ class Module:
         short = point.split(".")[-1]
         PLUGS.setdefault(point, []).append(f"{self.key}.plug_{short}")
         return self.query(f"plug_{short}", resource=resource, action=action, title=label, internal=True, agent="deny", family="plug", prepare=prepare)
+
+    def background(self, name: str, label: str, *, help: str) -> str:
+        """Khai một VIỆC TỰ CHẠY của module (ADR 0270 mục F, api 1.88) — khoá ``<module>.<tên>``: thứ chạy KHÔNG người bấm (nhắc hạn, kéo dữ liệu ngoài, gửi
+        thư, luật tự động…). Mặc định TẮT ở mọi công ty; quản trị bật từng việc ở Quản trị › Việc tự chạy (có duyệt). Gắn vào vòng quét bằng
+        ``@m.command(..., sweep=…, background=<khoá>)`` và / hoặc bên nghe bằng ``@m.on(sự kiện, background=<khoá>)`` — khung chạy của lõi bỏ qua công ty chưa
+        bật, module KHÔNG tự kiểm. ``label``: tên việc quản trị đọc; ``help``: bật thì điều gì tự xảy ra (ai nhận gì, gửi gì ra ngoài). Trả khoá."""
+        key = f"{self.key}.{name}"
+        if not NAME.fullmatch(name) or key in BACKGROUND:
+            raise ValueError(f"việc nền {key}: tên chữ thường_gạch_dưới, không khai hai lần")
+        if not label.strip() or len(help.strip()) < 20:
+            raise ValueError(f"việc nền {key}: cần nhãn + câu help nói rõ bật thì điều gì tự xảy ra")
+        BACKGROUND[key] = Background(key, label.strip(), help.strip(), self.key)
+        return key
+
+    def story(self, label: str, *, resource: str | None = None, kinds: tuple[str, ...] = ()):
+        """GÓP DÒNG vào DÒNG THỜI GIAN của hồ sơ (ADR 0270 mục B, api 1.88) — điểm cắm chung ``core.story``, mỗi module MỘT thao tác góp:
+
+            @m.story("Đợt thanh toán trên dòng thời gian", resource="<tài nguyên của module>", kinds=("<module>.<loại>", …))
+            async def story_rows(ctx, inp: StoryIn) -> list[dict] | None:
+                rows = await ctx.all("SELECT … WHERE … AND (%s::timestamptz IS NULL OR at < %s) ORDER BY at DESC LIMIT %s", …)   # bằng quyền NGƯỜI XEM (RLS)
+                return [story.row(r["at"], "money", f"Thu đợt {r['seq']}", detail=…, actor=r["by_name"], open={"query": …, "input": {…}}) for r in rows]
+
+        Lõi gọi bằng quyền người đang xem hồ sơ: ``resource`` = quyền người xem phải có để phần này hiện — thiếu quyền / gói của module tắt ⇒ phần đó KHÔNG
+        góp, không lỗi (thẻ vẫn mở). ``kinds``: các loại hồ sơ thao tác này góp cho (của mình hay của module khác — vd tiền góp vào dòng thời gian của giao
+        dịch); rỗng = được hỏi cho mọi loại; loại khác ⇒ lõi không gọi handler. Trả các dòng MỚI NHẤT TRƯỚC, cũ hơn ``inp.before``, tối đa ``inp.limit``; dựng
+        dòng bằng ``barista.api.story.row`` (loại dòng thuộc ``STORY_TYPES``). Handler chỉ đọc bảng của chính module; cần dữ liệu module khác ⇒ ``ctx.call``."""
+        if bad := [k for k in kinds if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", k)]:
+            raise ValueError(f"module {self.key}: Module.story(kinds=) phải là loại hồ sơ dạng <module>.<loại> ({bad})")
+        register = self.plug(STORY_POINT, label, resource=resource)
+
+        def deco(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+            async def plug_story(ctx: Any, inp: StoryIn) -> Any:
+                return await fn(ctx, inp) if not kinds or inp.kind in kinds else None
+
+            plug_story.__doc__ = fn.__doc__
+            register(plug_story)
+            return fn
+
+        return deco
 
     def connector(self, cls: Any) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
         """Khai một BỘ NỐI ra hệ ngoài (ADR 0244, api 1.65) + LỆNH NHẬN của gói: ``@m.connector(BộNối)`` trên ``async (ctx, inp: connector.Delivery)``.
@@ -1383,13 +1537,17 @@ class Module:
         if verify:
             INBOUND_VERIFY[self.key] = verify
 
-    def on_trigger(self) -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
-        """Bên nghe MỌI cò tự động hoá đã khai (``Module.trigger``) — cho động cơ luật "Nếu… thì…"; cò của gói đang tắt không phát nên không tới."""
+    def on_trigger(self, *, background: str = "") -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
+        """Bên nghe MỌI cò tự động hoá đã khai (``Module.trigger``) — cho động cơ luật "Nếu… thì…"; cò của gói đang tắt không phát nên không tới.
+        ``background``: việc nền bên nghe thuộc về (ADR 0270 mục F) — công ty chưa bật ⇒ không nhận việc; xem ``Module.on``."""
+        if background and (background not in BACKGROUND or BACKGROUND[background].module != self.key):
+            raise ValueError(f"module {self.key}: việc nền {background} chưa khai ở module này (Module.background)")
+
         def deco(fn: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
             name = f"{self.key}.{fn.__name__}"
             if name in SUBSCRIBERS:
                 raise ValueError(f"bên nghe {name} khai hai lần")
-            SUBSCRIBERS[name] = Subscriber(name, ANY_TRIGGER, fn, module=self.key, pack=MODULE_PACK[self.key])
+            SUBSCRIBERS[name] = Subscriber(name, ANY_TRIGGER, fn, background=background, module=self.key, pack=MODULE_PACK[self.key])
             return fn
         return deco
 
@@ -1458,9 +1616,11 @@ class Module:
         NGƯỜI XEM — góp vào phân hệ ``into``. Lỗi / không quyền ⇒ không góp gì (menu không vỡ)."""
         scr.PERSONAL.append(scr.PersonalSource(into, query))
 
-    def on(self, event_type: str, *, needs: tuple[str, ...] = (), replaces: tuple[str, ...] = ()
+    def on(self, event_type: str, *, needs: tuple[str, ...] = (), replaces: tuple[str, ...] = (), background: str = "",
            ) -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
-        """``needs``: gói cần thêm để bên nghe chạy (tắt ⇒ sự kiện vẫn ghi, bên này không phản ứng). ``replaces``: tên bên nghe CŨ (cùng sự
+        """``background`` (ADR 0270 mục F): bên nghe thuộc VIỆC NỀN ``<module>.<tên>`` đã khai (``Module.background``) — công ty chưa bật việc đó ⇒ không nhận
+        việc (sự kiện vẫn ghi). Chỉ cho phản ứng TỰ CHẠY (chạy luật tự động, gửi ra ngoài); phản ứng giữ dữ liệu nhất quán giữa module KHÔNG khai (luôn chạy).
+        ``needs``: gói cần thêm để bên nghe chạy (tắt ⇒ sự kiện vẫn ghi, bên này không phản ứng). ``replaces``: tên bên nghe CŨ (cùng sự
         kiện, cùng payload) mà bên này thay — việc còn giao cho tên cũ chạy bằng bên này (đổi bản không mất phản ứng)."""
         def deco(fn: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
             name = f"{self.key}.{fn.__name__}"
@@ -1468,7 +1628,9 @@ class Module:
                 raise ValueError(f"bên nghe {name} khai hai lần")
             if not NAME.fullmatch(fn.__name__):
                 raise ValueError(f"bên nghe {name}: tên hàm phải dạng chữ thường_gạch_dưới")
-            SUBSCRIBERS[name] = Subscriber(name, event_type, fn, needs, module=self.key, pack=MODULE_PACK[self.key])
+            if background and (background not in BACKGROUND or BACKGROUND[background].module != self.key):
+                raise ValueError(f"bên nghe {name}: việc nền {background} chưa khai ở module này (Module.background)")
+            SUBSCRIBERS[name] = Subscriber(name, event_type, fn, needs, background, module=self.key, pack=MODULE_PACK[self.key])
             for old in replaces:
                 if old in REPLACED or old in SUBSCRIBERS:
                     raise ValueError(f"bên nghe {old} đã có / đã được thay")

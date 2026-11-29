@@ -23,7 +23,7 @@ from barista.http_api import app
 from barista.kernel import executor, ratelimit, remote_apps, webhooks
 from barista.kernel.clock import today
 from barista.kernel.principal import Grant, Principal
-from tests.conftest import edge, fresh_phone, ok, owner_val
+from tests.conftest import background_on, edge, fresh_phone, ok, owner_val
 
 _seq = itertools.count(1)
 PEOPLE = [("admin", "Quản trị", "admin", "QT", True), ("giamdoc", "Giám đốc", "director", "HQ", True),
@@ -72,6 +72,7 @@ async def company() -> dict[str, Any]:
     ratelimit.reset()
     domain = f"ra{next(_seq)}.demo"
     tid = await seed.create_tenant(f"Công ty app {domain}", domain, people=PEOPLE)
+    await background_on(tid, "core.webhooks")   # gửi webhook ra app là việc tự chạy, mặc định tắt (ADR 0270 F) — công ty của test này bật
     people = {k: await seed.who(tid, k, domain) for k, *_ in PEOPLE}
     await ok(people["admin"], "leadflow.set_rule", name="Chia lead", effective_from=(today() - timedelta(days=1)).isoformat(), roles=["sale"],
              cap_uncalled=0, first_call_min=15, max_recalls=2, days="all", open_at="00:00", close_at="24:00")

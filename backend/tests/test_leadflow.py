@@ -492,11 +492,15 @@ async def test_rules_are_dated_offering_specific_and_never_change_issued_deadlin
 async def test_periodic_sweep_runs_every_tenant_quietly() -> None:
     """Vòng quét của tiến trình: quá hạn thì thu hồi; lượt rỗng không để rác trong nhật ký thao tác."""
     from barista import sweeps
+    from tests.conftest import background_on
     tid, dom = await _core_company()
     admin = await _p(tid, dom, "admin")
     await _rule(admin)
     out = await _intake(admin)
     await _exec("UPDATE leadflow.lead_state SET first_call_due = now() - interval '1 minute' WHERE lead_id = %s", (out["lead_id"],))
+    await sweeps.sweep_once()
+    assert await _owner(out["lead_id"]) == out["assigned_to"]   # công ty mới chưa bật việc nền "chấm hạn lead" (ADR 0270 F) ⇒ vòng quét bỏ qua, lead nằm yên
+    await background_on(tid, "leadflow.sla")
     await sweeps.sweep_once()
     assert await _owner(out["lead_id"]) != out["assigned_to"]
     before = await owner_val("SELECT count(*) FROM core.audit_log WHERE tenant_id = %s AND command = 'leadflow.enforce_sla'", (tid,))

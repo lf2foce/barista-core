@@ -146,16 +146,19 @@ def _matches(t: registry.Tracked, which: str) -> bool:
     return not w or w == t.field or w in fold(t.label)
 
 
-async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limit: int = 50) -> tuple[list[dict[str, Any]], bool]:
-    """Thay đổi người xem (``ctx``) thấy được của một đối tượng, mới nhất trước — (mục danh sách, còn nữa?). RLS lọc dòng; giá trị nhạy cảm che ở đây."""
+async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limit: int = 50, before: datetime | None = None,
+                  ) -> tuple[list[dict[str, Any]], bool]:
+    """Thay đổi người xem (``ctx``) thấy được của một đối tượng, mới nhất trước — (mục danh sách, còn nữa?). RLS lọc dòng; giá trị nhạy cảm che ở đây.
+    Mỗi mục mang thêm ``at`` / ``who`` / ``how`` (dòng thời gian của hồ sơ — ``kernel/story.py`` — xếp chung với dòng của module khác); ``before``: chỉ dòng
+    cũ hơn mốc này (chia trang theo thời điểm)."""
     known = {f: t for f in _keys(ctx, kind) if (t := _tracked(ctx, kind, f)) is not None}
     keys = [f for f, t in known.items() if _matches(t, which)]
     if not keys:
         return [], False
     rows = await ctx.all("""SELECT f.at, f.field, f.old_value, f.new_value, f.user_id, f.via, f.system, f.trace, u.name AS who
                             FROM core.field_changes f LEFT JOIN core.users u ON u.id = f.user_id
-                            WHERE f.subject_kind = %s AND f.subject_id = %s AND f.field = ANY(%s)
-                            ORDER BY f.at DESC, f.id DESC LIMIT %s""", (kind, subject_id, keys, limit + 1))
+                            WHERE f.subject_kind = %s AND f.subject_id = %s AND f.field = ANY(%s) AND (%s::timestamptz IS NULL OR f.at < %s)
+                            ORDER BY f.at DESC, f.id DESC LIMIT %s""", (kind, subject_id, keys, before, before, limit + 1))
     more = len(rows) > limit
     rows = rows[:limit]
     people = {str(v) for r in rows if known[r["field"]].fmt == "person"
@@ -172,7 +175,8 @@ async def entries(ctx: Ctx, kind: str, subject_id: Any, *, which: str = "", limi
                  else f"{t.label}: đã đổi (bạn không được xem giá trị)")
         who = r["who"] or ("Hệ thống" if r["user_id"] is None else "Người đã rời công ty")
         how = _how(r)
-        items.append({"title": title, "subtitle": " · ".join(x for x in (who, _when(r["at"]), how) if x), "tone": "muted"})
+        items.append({"title": title, "subtitle": " · ".join(x for x in (who, _when(r["at"]), how) if x), "tone": "muted",
+                      "at": r["at"], "who": who, "how": how})
     return items, more
 
 
@@ -201,6 +205,11 @@ async def describe(ctx: Ctx) -> list[dict[str, str]]:
     return out
 
 
+def _shown(item: dict[str, Any]) -> dict[str, Any]:
+    """Mục danh sách như app nhận — bỏ các khoá chỉ để xếp dòng thời gian."""
+    return {k: v for k, v in item.items() if k not in ("at", "who", "how")}
+
+
 def _open(kind: str, subject_id: Any) -> dict[str, Any]:
     return {"query": "core.history", "input": {"subject_kind": kind, "subject_id": str(subject_id)}}
 
@@ -210,6 +219,7 @@ async def block(ctx: Ctx, kind: str, subject_id: Any, *, limit: int = BLOCK_ROWS
     items, more = await entries(ctx, kind, subject_id, limit=limit)
     if not items:
         return None
+    items = [_shown(i) for i in items]
     if more:
         items.append({"title": "Xem toàn bộ lịch sử thay đổi", "tone": "accent", "open": _open(kind, subject_id)})
     return ui.b_list(items, TITLE)
@@ -241,6 +251,7 @@ async def field_history(ctx: Ctx, inp: HistoryIn) -> dict[str, Any]:
     if subject is None:
         raise NotFound("Không thấy hồ sơ này (hoặc bạn không có quyền xem)")
     items, more = await entries(ctx, inp.subject_kind, inp.subject_id, which=inp.which, limit=inp.limit)
+    items = [_shown(i) for i in items]
     blocks = [ui.b_list(items, f"{len(items)} thay đổi gần nhất" if more else "") if items
               else ui.b_callout("muted", "Chưa có thay đổi nào được ghi", "Lịch sử bắt đầu từ lúc trường được theo dõi; dữ liệu nạp từ hệ cũ không có lịch sử.")]
     return ui.card(f"{TITLE} · {title}" if title else TITLE, blocks, subtitle=subject[0], icon="clock.arrow.circlepath",

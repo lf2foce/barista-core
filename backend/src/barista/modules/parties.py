@@ -30,6 +30,7 @@ from barista.api import (
     parse_phone,
     phone_display,
     regulations,
+    story,
     today,
     ui,
     zone,
@@ -1430,6 +1431,10 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
         blocks.append(ui.b_list([{"title": f"{CONSENT_PURPOSE.get(c['purpose'], c['purpose'])}: {'đồng ý' if c['granted'] else 'không đồng ý'}",
                                   "subtitle": " · ".join(x for x in (c["given_by"] and f"{c['given_by']} đồng ý thay", c["source"]) if x),
                                   "badge": f"{c['at'].astimezone(zone()):%d/%m/%Y}"} for c in consents], "Lịch sử đồng ý"))
+    # DÒNG THỜI GIAN của một người (ADR 0270 mục B, C) — trang tổng: các module GÓP phần của mình (lead + chăm sóc của Khách hàng, lịch có người này, giấy
+    # tờ, trao đổi, tệp, thao tác ở danh mục…), mỗi phần đọc bằng QUYỀN NGƯỜI XEM ở module đó; module người xem không có quyền thì không góp
+    if told := await story.block(ctx, "parties.party", root):
+        blocks.append(told)
     actions = [ui.act("parties.add_identifier", "Thêm liên hệ", {"party_id": str(root)}), ui.act("parties.relate", "Thêm quan hệ", {"party_id": str(root)}),
                ui.act("parties.set_birth_date", "Ghi ngày sinh", {"party_id": str(root)}),
                ui.act("parties.record_consent", "Ghi sự đồng ý", {"party_id": str(root)})]

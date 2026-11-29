@@ -76,6 +76,7 @@ async def standin(demo: dict[str, Any]) -> AsyncIterator[UUID]:
                             ON CONFLICT DO NOTHING""", (_tenant, pack.PACK))
         packs.invalidate(_tenant)
         vocab.invalidate(_tenant)
+        await core.background_on(_tenant)   # việc tự chạy mặc định tắt (ADR 0270 F) — công ty thế vai của bộ test bật hết, kể cả việc của gói thế vai
         yield _tenant
         await events.drain()
     finally:
@@ -88,6 +89,7 @@ async def standin(demo: dict[str, Any]) -> AsyncIterator[UUID]:
             packs.invalidate(t)
             vocab.invalidate(t)
         await _owner("DELETE FROM core.subject_kinds WHERE kind = %s", (pack.ORDER,))
+        await _owner("DELETE FROM core.background WHERE job LIKE %s", (pack.MODULE + ".%",))   # việc nền của gói đã gỡ khỏi sổ đăng ký
         _restore(snap)
 
 

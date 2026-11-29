@@ -192,7 +192,7 @@ class PlanRemind(Input):
     note: str = field("Lời nhắn", "", kind="textarea", max_length=500)
 
 
-@m.command("remind_plan", resource="flow", title="Nhắc người đang chậm",
+@m.command("remind_plan", subject=("flow.plan", "plan_id"), resource="flow", title="Nhắc người đang chậm",
            description="Gửi mỗi người một thông báo về các việc quá hạn hoặc tới hạn trong 3 ngày. Người phụ trách kế hoạch nhắc được cả việc của "
                        "phòng khác; người khác chỉ nhắc được việc mình xem được.")
 async def remind_plan(ctx: Ctx, inp: PlanRemind) -> dict[str, Any]:
@@ -277,7 +277,7 @@ class SetPlan(Input):
     note: str = field("Ghi chú", "", kind="textarea", max_length=500)
 
 
-@m.command("set_plan", resource="flow", title="Nghiệm thu / huỷ / mở lại kế hoạch")
+@m.command("set_plan", subject=("flow.plan", "plan_id"), resource="flow", title="Nghiệm thu / huỷ / mở lại kế hoạch")
 async def set_plan(ctx: Ctx, inp: SetPlan) -> dict[str, Any]:
     """Kế hoạch CHỈ đóng khi người phụ trách (hoặc quản lý có quyền ghi) quyết — hết việc là "Chờ nghiệm thu", không tự đóng. Nghiệm thu khi
     mọi việc đã xong / huỷ (tính trên CẢ kế hoạch); huỷ ⇒ huỷ luôn các việc chưa xong và báo người nhận; mở lại giữ nguyên trạng thái từng việc."""
@@ -416,7 +416,7 @@ class PlanRef(Input):
     plan_id: UUID = field("Kế hoạch", hidden=True)
 
 
-@m.subject(PLAN_SUBJECT, "Kế hoạch")
+@m.subject(PLAN_SUBJECT, "Kế hoạch", view="flow.plan")   # lệnh có shows=("flow.plan", …) tự mang khoá hồ sơ (ADR 0270)
 async def subject_plan(ctx: Ctx, inp: registry.SubjectRef) -> dict[str, Any]:
     """Kế hoạch như một ĐỐI TƯỢNG (0117): trao đổi của kế hoạch là luồng trên chính nó — thấy kế hoạch (phạm vi, hoặc có một việc trong đó) mới
     đọc được, không phải "phòng dự án" có danh sách thành viên tự quản. Gọi bằng quyền người hỏi ⇒ không thấy thì NotFound."""
@@ -622,7 +622,7 @@ async def metric_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 # đo mục tiêu mỗi giờ cho kế hoạch đang chạy; chậm ⇒ báo NGƯỜI GIAO mục tiêu (không phải người phụ trách — người đó thấy trên thẻ / buổi sáng),
 # tối đa 3 ngày một lần
 @m.command("check_goals", resource="flow", title="Đo mục tiêu kế hoạch", internal=True, agent="deny",
-           sweep="""SELECT DISTINCT tenant_id FROM flow.plans WHERE status = 'open' AND goal_metric IS NOT NULL
+           background="flow.reminders", sweep="""SELECT DISTINCT tenant_id FROM flow.plans WHERE status = 'open' AND goal_metric IS NOT NULL
                     AND (goal_measured_at IS NULL OR goal_measured_at < now() - interval '1 hour')""")
 async def check_goals(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     ps = await ctx.all("""SELECT * FROM flow.plans WHERE status = 'open' AND goal_metric IS NOT NULL

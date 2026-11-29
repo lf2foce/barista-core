@@ -494,7 +494,7 @@ async def _confirm(ctx: Ctx) -> int:
 
 
 @m.command("dispatch_ad_changes", resource="mkt.ad_control", title="Gửi thay đổi quảng cáo đã duyệt lên kênh", internal=True, agent="deny",
-           sweep=DISPATCH_DUE, prepare=_prepare_dispatch)
+           background="mkt.ad_sync", sweep=DISPATCH_DUE, prepare=_prepare_dispatch)
 async def dispatch_ad_changes(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét của MỘT công ty: thay đổi ``queued`` (đã duyệt) ⇒ kênh — lỗi tạm thử lại lượt sau (tối đa ``MAX_ATTEMPTS``), lỗi hẳn ⇒ ``failed`` + báo người
     xin; rồi đối chiếu thay đổi đã gửi / làm tay với lần đọc kênh gần nhất. Kênh được gọi ở bước chuẩn bị, NGOÀI mọi giao dịch; handler chỉ ghi.
@@ -663,7 +663,7 @@ async def run_watch(ctx: Ctx) -> dict[str, int]:
     return out
 
 
-@m.command("watch_ads", resource="mkt.ad_control", title="Theo dõi hiệu quả quảng cáo", internal=True, agent="deny", sweep=WATCH_DUE)
+@m.command("watch_ads", resource="mkt.ad_control", title="Theo dõi hiệu quả quảng cáo", internal=True, agent="deny", background="mkt.ad_sync", sweep=WATCH_DUE)
 async def watch_ads(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét mỗi ngày của MỘT công ty đã lưu chính sách quảng cáo (theo dõi bật) — chỉ tạo phát hiện / đề xuất, không bao giờ gọi kênh."""
     return await run_watch(ctx)
@@ -785,7 +785,7 @@ async def _record_conversion(ctx: Ctx, res: dict[str, Any]) -> str | None:
     return "sent"
 
 
-@m.command("send_ad_conversions", resource="mkt.ad_control", title="Gửi chuyển đổi về kênh quảng cáo", internal=True, agent="deny", sweep=CONVERT_DUE,
+@m.command("send_ad_conversions", resource="mkt.ad_control", title="Gửi chuyển đổi về kênh quảng cáo", internal=True, agent="deny", background="mkt.ad_sync", sweep=CONVERT_DUE,
            prepare=_prepare_conversions)
 async def send_ad_conversions(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét của MỘT công ty: chuyển đổi chờ gửi ⇒ kênh. Kênh được gọi ở bước chuẩn bị, NGOÀI mọi giao dịch (dấu băm lấy từ crm ngay trước khi gửi,

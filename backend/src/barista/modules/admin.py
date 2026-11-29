@@ -1849,7 +1849,7 @@ async def set_agent_preset(ctx: Ctx, inp: SetAgentPreset) -> dict[str, Any]:
 
 
 @m.command("review_agent_policies", resource="core.admin", title="Rà lệnh trợ lý được tự làm", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM core.agent_policies WHERE mode = 'allow' AND basis IS NOT NULL")
+           always="rào an toàn của trợ lý: lệnh đã nới mà trợ lý làm lỗi / bị đảo quá ngưỡng thì tự HẠ về đề xuất — tắt là để trợ lý tiếp tục tự làm sai", sweep="SELECT DISTINCT tenant_id FROM core.agent_policies WHERE mode = 'allow' AND basis IS NOT NULL")
 async def review_agent_policies(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (quyền hệ thống): lệnh được nới mà trong 7 ngày trợ lý tự làm LỖI + bị người ĐẢO (sửa / huỷ — ``_reversals``) đạt ngưỡng công ty ⇒
     tự hạ về đề xuất (gỡ dòng nới), báo chủ tài khoản — nới lại phải qua duyệt như lần đầu. Lời báo mẫu, không gọi model."""
@@ -2128,6 +2128,99 @@ async def _apply_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
                    (inp.key, inp.enabled))
     return {"key": inp.key, "enabled": inp.enabled, "summary": f"{s.label}: {'bật' if inp.enabled else 'tắt'}", "subject": {"label": s.label, "open": None},
             "changes": [{"label": "Công tắc", "before": "Bật" if was else "Tắt", "after": "Bật" if inp.enabled else "Tắt"}]}
+
+
+# ── VIỆC TỰ CHẠY (ADR 0270 mục F): không gì tự chạy khi chưa bật — sổ core.background, khoá do module khai (``Module.background`` / vòng quét) ──
+
+def _background_jobs(on: set[str] | frozenset[str]) -> dict[str, registry.Background]:
+    """Việc nền của các gói công ty ĐANG BẬT (gói tắt ⇒ việc của nó không có gì để bật)."""
+    return {k: b for k, b in registry.BACKGROUND.items() if registry.MODULE_PACK.get(b.module, "base") in on}
+
+
+def _when(at: Any) -> str:
+    if at is None:
+        return ""
+    t = clock.shown(at).astimezone(clock.zone())
+    return f"{t.day} tháng {t.month}, {t.year} {t:%H:%M}"
+
+
+@m.query("background", resource="core.admin", title="Việc tự chạy")
+async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mọi việc hệ thống TỰ CHẠY không người bấm (nhắc hạn, kéo dữ liệu ngoài, gửi thư, luật tự động, đề xuất buổi sáng…) của các gói đang bật: đang bật /
+    tắt, ai bật lúc nào, lần chạy gần nhất. Mặc định TẮT — công ty bật từng việc."""
+    jobs = _background_jobs(await _enabled(ctx))
+    have = {r["job"]: r for r in await ctx.all("""SELECT b.job, b.enabled, b.enabled_at, b.last_run_at, u.name AS who
+                                                 FROM core.background b LEFT JOIN core.users u ON u.id = b.enabled_by""")}
+    rows = []
+    for k, b in sorted(jobs.items(), key=lambda kv: (registry.pack_title(registry.MODULE_PACK.get(kv[1].module, "base")), kv[1].label)):
+        r = have.get(k)
+        on = bool(r and r["enabled"])
+        rows.append({"id": k, "label": b.label, "help": b.help or "Vòng quét định kỳ của phân hệ này (module chưa mô tả thêm).",
+                     "pack": registry.pack_title(registry.MODULE_PACK.get(b.module, "base")), "module": registry.MODULES.get(b.module, b.module),
+                     "state": "on" if on else "off", "enabled": on,
+                     "changed": f"{r['who'] or 'Hệ thống'} · {_when(r['enabled_at'])}" if r else "Chưa bật lần nào",
+                     "last_run": _when(r["last_run_at"]) if r and r["last_run_at"] else "Chưa chạy"})
+    return ui.table(rows, [ui.col("label", "Việc tự chạy", width=320),
+                           ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"}, tones={"on": "green", "off": "gray"}),
+                           ui.col("help", "Khi bật", width=420), ui.col("module", "Phân hệ"), ui.col("pack", "Gói"),
+                           ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("changed", "Đổi lần cuối", width=220)],
+                    title="Việc tự chạy",
+                    note="Những việc hệ thống tự làm không cần người bấm. Mặc định TẮT cho công ty mới — bật từng việc khi công ty đã sẵn sàng (đổi qua "
+                         "chủ tài khoản duyệt). Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
+                         "hết hạn, kiểm sổ tiền, đồng bộ giữa các phân hệ) luôn chạy và không có ở đây.")
+
+
+@m.query("background_options", resource="core.admin", title="Việc tự chạy có thể bật / tắt")
+async def background_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return [{"value": k, "label": b.label} for k, b in _background_jobs(await _enabled(ctx)).items()]
+
+
+class SetBackground(Input):
+    job: str = field("Việc tự chạy", options_query="admin.background_options")
+    enabled: bool = field("Bật", True)
+
+
+async def _background_change(ctx: Ctx, inp: SetBackground) -> str:
+    """Mô tả cho người duyệt (mọi lần gọi đều thuộc luật duyệt công ty đặt cho lệnh này)."""
+    b = registry.BACKGROUND.get(inp.job)
+    return f"{'BẬT' if inp.enabled else 'TẮT'} việc tự chạy “{b.label if b else inp.job}”"
+
+
+@m.command("set_background", sensitive=_background_change,
+           purpose="Cho phép (hoặc dừng) hệ thống tự làm một việc không cần người bấm — chỉ bật khi công ty đã sẵn sàng nhận thông báo / liên hệ của việc đó.",
+           reversible="Bật / tắt lại việc này (dữ liệu giữ nguyên; thứ đã gửi / đã báo thì không thu lại)",
+           resource="core.admin", action="manage", title="Bật / tắt việc tự chạy", agent="deny", risk="authority", category="setup")
+async def set_background(ctx: Ctx, inp: SetBackground) -> dict[str, Any]:
+    """Bật / tắt MỘT việc tự chạy của gói đang bật (ADR 0270 mục F). Trợ lý không bật thay; mặc định qua chủ tài khoản duyệt (chuỗi đổi quyền). Bật không
+    chạy bù việc đã lỡ lúc tắt — việc tự chạy từ lượt kế của khung chạy."""
+    return await _apply_background(ctx, inp)
+
+
+async def _apply_background(ctx: Ctx, inp: SetBackground) -> dict[str, Any]:
+    """Ghi một việc tự chạy — MỘT chỗ kiểm cho lệnh của quản trị lẫn cửa nhà vận hành (0206)."""
+    b = _background_jobs(await _enabled(ctx)).get(inp.job)
+    if b is None:
+        raise NotFound("Không có việc tự chạy này (hoặc gói của nó chưa bật)")
+    was = bool(await ctx.val("SELECT enabled FROM core.background WHERE job = %s", (inp.job,)))
+    await ctx.exec("""INSERT INTO core.background (job, enabled, enabled_by) VALUES (%s, %s, %s)
+                      ON CONFLICT (tenant_id, job) DO UPDATE SET enabled = EXCLUDED.enabled, enabled_by = EXCLUDED.enabled_by, enabled_at = now()""",
+                   (inp.job, inp.enabled, ctx.p.user_id))
+    return {"job": inp.job, "enabled": inp.enabled, "summary": f"{b.label}: {'bật' if inp.enabled else 'tắt'}", "subject": {"label": b.label, "open": None},
+            "changes": [{"label": "Việc tự chạy", "before": "Bật" if was else "Tắt", "after": "Bật" if inp.enabled else "Tắt"}]}
+
+
+class OperatorBackground(SetBackground):
+    by: str = operator_door.by_field()
+    why: str = operator_door.why_field()
+
+
+@m.command("operator_set_background", resource=operator_door.RESOURCE, action="manage", title="Bật / tắt việc tự chạy (nhà vận hành)", internal=True,
+           agent="deny", category="setup")
+async def operator_set_background(ctx: Ctx, inp: OperatorBackground) -> dict[str, Any]:
+    """Cùng kiểm như ``set_background`` (việc đã khai, gói của nó đang bật), không thành phiếu duyệt: nhà vận hành bật việc tự chạy cho công ty lúc đưa
+    vào dùng / dựng bản demo, theo yêu cầu của công ty. Nhật ký ghi người vận hành + lý do. Không có đường "bật hết" — từng việc một."""
+    operator_door.require_who(inp)
+    return await _apply_background(ctx, inp)
 
 
 class OperatorSetting(SetSetting):
@@ -3383,6 +3476,10 @@ _STORE_SCREENS = (
            row_actions=(A("admin.set_term", "Đổi chữ", bind={"term": "id"}, prefill={"label": "label"}, style="primary"),)),
     Screen("settings", "Cài đặt công ty", "switch.2", "admin.settings",
            row_actions=(A("admin.set_setting", "Đổi", bind={"key": "id"}, prefill={"enabled": "enabled"}, style="primary"),)),
+    Screen("background", "Việc tự chạy", "clock.badge.checkmark", "admin.background",
+           about="Những việc hệ thống tự làm không cần người bấm (nhắc hạn, gửi thư, kéo dữ liệu ngoài, luật tự động…) — mặc định tắt, bật từng việc.",
+           row_actions=(A("admin.set_background", "Bật", bind={"job": "id"}, preset={"enabled": True}, when={"state": ["off"]}, style="primary"),
+                        A("admin.set_background", "Tắt", bind={"job": "id"}, preset={"enabled": False}, when={"state": ["on"]}, style="destructive"))),
     Screen("field_defs", "Trường riêng của công ty", "rectangle.and.pencil.and.ellipsis", "admin.field_defs",
            actions=(A("admin.save_field", "Thêm trường", style="primary"),),
            row_actions=(A("admin.save_field", "Sửa", bind={"key": "key", "subject": "subject", "kind": "kind"},
@@ -3463,7 +3560,7 @@ _ADMIN_SCREENS = (
 # (web gấp lại). Khoá màn giữ nguyên ⇒ ghim cũ vẫn trỏ đúng (``manifest`` tìm màn theo khoá khi phân hệ đổi). Màn góp từ module khác (``m.screens("admin", …)``) giữ nhóm
 # "Hệ thống" của chúng và đứng cuối.
 _GROUP_OF = {
-    **dict.fromkeys(("profile", "brand", "settings", "legal_entities"), "Công ty"),
+    **dict.fromkeys(("profile", "brand", "settings", "background", "legal_entities"), "Công ty"),
     **dict.fromkeys(("users", "teams", "permissions", "chains", "info_access"), "Người & quyền"),
     **dict.fromkeys(("packs",), "Gói & ứng dụng"),
     **dict.fromkeys(("agent", "agent_actions", "ai_usage"), "Trợ lý AI"),

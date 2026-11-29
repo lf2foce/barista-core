@@ -585,7 +585,7 @@ STALE: LiteralString = "12 hours"
 
 
 @m.command("end_stale", resource="meet", title="Đóng cuộc gọi bị bỏ quên", internal=True, agent="deny",
-           sweep=f"SELECT DISTINCT tenant_id FROM meet.calls WHERE status = 'active' AND started_at < now() - interval '{STALE}'")
+           always="đóng cuộc gọi bị bỏ quên để thẻ không báo đang gọi mãi — dọn trạng thái của chính cuộc gọi, không báo ai, không ra ngoài", sweep=f"SELECT DISTINCT tenant_id FROM meet.calls WHERE status = 'active' AND started_at < now() - interval '{STALE}'")
 async def end_stale(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Link ngoài không báo khi nào cuộc gọi tan: không ai bấm kết thúc thì đóng sau một khoảng dài để thẻ không báo "đang gọi" mãi và sự kiện vẫn được phát."""
     rows = await ctx.all("SELECT * FROM meet.calls WHERE status = 'active' AND started_at < now() - %s::interval FOR UPDATE SKIP LOCKED", (STALE,))
@@ -1051,7 +1051,7 @@ async def link_presence(ctx: Ctx, inp: PresenceIn) -> dict[str, Any]:
 
 
 @m.command("purge_signals", resource="meet", title="Xoá tín hiệu cuộc gọi đã xong", internal=True, agent="deny",
-           sweep=f"""SELECT DISTINCT s.tenant_id FROM meet.signals s JOIN meet.calls c ON c.id = s.call_id
+           always="xoá tín hiệu nối cuộc gọi (có địa chỉ IP) đã hết dùng — dọn dữ liệu, giữ hạn lưu thông tin cá nhân", sweep=f"""SELECT DISTINCT s.tenant_id FROM meet.signals s JOIN meet.calls c ON c.id = s.call_id
                      WHERE c.status = 'ended' OR s.at < now() - interval '{SIGNAL_KEEP}'""")
 async def purge_signals(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Tín hiệu (SDP / ICE, có địa chỉ IP) chỉ cần lúc nối: xoá khi cuộc gọi kết thúc hoặc sau 2 giờ."""

@@ -238,7 +238,7 @@ LINK_PARTY_NAMES = 200   # số tên bên nợ khác nhau chạy bù mỗi lư�
 
 
 @m.command("link_receivable_parties", resource="acct", title="Gắn bên nợ (định danh) cho khoản phải thu cũ", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM acct.receivables WHERE party_id IS NULL AND party <> ''")
+           always="chạy bù một lần gắn định danh bên nợ cho khoản phải thu cũ chỉ có tên — giữ dữ liệu nhất quán với danh mục, không báo ai, không mở việc", sweep="SELECT DISTINCT tenant_id FROM acct.receivables WHERE party_id IS NULL AND party <> ''")
 async def link_receivable_parties(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Chạy bù (0177): khoản phải thu cũ chỉ có TÊN bên nợ ⇒ khớp tên chuẩn hoá với tổ chức đã có trong danh mục, chưa có thì TẠO qua
     ``parties.ensure_counterparty`` (không ghi thẳng bảng parties); ghi ``party_id`` + tên hiện của định danh (tên viết khác hoa / dấu cùng một bên).
@@ -482,7 +482,7 @@ async def receivable_totals(ctx: Ctx, inp: TotalsFor) -> dict[str, dict[str, int
 
 
 @m.command("follow_overdue", resource="acct", title="Mở việc nhắc khoản phải thu quá hạn", internal=True,
-           sweep="""SELECT DISTINCT tenant_id FROM acct.receivables WHERE status IN ('open', 'partial') AND followed_at IS NULL
+           background="acct.collections", sweep="""SELECT DISTINCT tenant_id FROM acct.receivables WHERE status IN ('open', 'partial') AND followed_at IS NULL
                     AND due_on < core.today_of(tenant_id)""")
 async def follow_overdue(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét: khoản phải thu chung QUÁ HẠN chưa thu đủ, chưa mở việc ⇒ đánh dấu + phát ``acct.receivable_overdue`` (Việc theo dõi mở việc

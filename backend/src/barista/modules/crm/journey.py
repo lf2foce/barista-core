@@ -12,12 +12,14 @@ from barista.api import (
     Event,
     Input,
     NotFound,
+    StoryIn,
     SubjectRef,
     extra_fields,
     field,
     history,
     phone_display,
     record_files,
+    story,
     today,
     ui,
     zone,
@@ -27,6 +29,7 @@ from barista.modules.crm import (
     ACTIVITY,
     APPT_KIND,
     APPT_STATUS,
+    LEAD,
     OUTCOMES,
     STAGES,
     appointment_status,
@@ -136,15 +139,54 @@ class JourneyIn(Input):
     lead_id: UUID = field("Lead", hidden=True)
 
 
-@m.subject("crm.lead", "Khách / lead")
+@m.subject("crm.lead", "Khách / lead", view="crm.journey", related=("parties.party",))
 async def subject_lead(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
     """Khách như một ĐỐI TƯỢNG (trao đổi gắn vào khách — 0046). Gọi bằng quyền người hỏi ⇒ không thấy lead thì NotFound."""
-    lead = await ctx.one("""SELECT l.id, l.owner_id, l.team_id, l.offering_code, c.name FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id
+    lead = await ctx.one("""SELECT l.id, l.owner_id, l.team_id, l.offering_code, c.name, c.party_id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id
                             WHERE l.id = %s""", (inp.subject_id,))
     if lead is None:
         raise NotFound("Không thấy lead")
     return {"title": f"{lead['name']} · {lead['offering_code'] or 'chưa chọn [[offering|l]]'}", "owner_id": lead["owner_id"], "team_id": lead["team_id"],
-            "state": "active", "open": {"query": "crm.journey", "input": {"lead_id": str(lead["id"])}}}
+            "state": "active", "open": {"query": "crm.journey", "input": {"lead_id": str(lead["id"])}},
+            "related": [{"kind": "parties.party", "id": lead["party_id"]}] if lead["party_id"] else []}   # người của khách (ADR 0270): hồ sơ người gom lead của họ
+
+
+@m.story("Khách & lead trên dòng thời gian", resource="crm", kinds=(LEAD, "parties.party"))
+async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]] | None:
+    """Phần của Khách hàng trên DÒNG THỜI GIAN chung (ADR 0270 mục B) — bằng quyền người xem (RLS của lead): chuyển chặng, chăm sóc, lịch hẹn của MỘT lead;
+    với hồ sơ một NGƯỜI (``parties.party``): của mọi lead người đó là khách (người xem thấy được). Hồ sơ khác (giao dịch…) gom qua ``related=`` tới lead.
+    Thẻ Hành trình khách vẫn tự dựng dòng thời gian đầy đủ của nó (kèm phần gói cắm ``crm.lead_story``) — đây là bản kể cho các hồ sơ KHÁC."""
+    if inp.kind == LEAD:
+        leads = [inp.subject_id]
+    else:
+        ids = await ctx.call_system("parties.cluster", party_id=inp.subject_id)
+        leads = [r["id"] for r in await ctx.all("SELECT l.id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE c.party_id = ANY(%s) LIMIT 50", (ids,))]
+    if not leads:
+        return []
+    open_ = {str(i): {"query": "crm.journey", "input": {"lead_id": str(i)}} for i in leads}
+    args = {"l": leads, "b": inp.before, "n": inp.limit}
+    out: list[dict[str, Any]] = []
+    names = {r["key"]: r["label"] for r in await ctx.all("SELECT key, label FROM crm.stages")}
+    names.update(STAGES)
+    for e in await ctx.all("""SELECT e.lead_id, e.kind, e.from_stage, e.to_stage, e.at, e.reason, u.name AS by_name FROM crm.stage_events e
+                              LEFT JOIN core.users u ON u.id = e.by_user WHERE e.lead_id = ANY(%(l)s) AND (%(b)s::timestamptz IS NULL OR e.at < %(b)s)
+                              ORDER BY e.at DESC LIMIT %(n)s""", args):
+        title = {"created": "Thêm khách / lead", "assigned": "Đổi người phụ trách khách"}.get(e["kind"]) or \
+            f"Chuyển chặng: {names.get(e['from_stage'] or '', e['from_stage'] or '—')} → {names.get(e['to_stage'] or '', e['to_stage'] or '—')}"
+        out.append(story.row(e["at"], "stage", title, detail=e["reason"] or "", actor=e["by_name"] or "", open=open_[str(e["lead_id"])]))
+    for a in await ctx.all("""SELECT a.lead_id, a.kind, a.outcome, a.at, u.name AS by_name FROM crm.activities a LEFT JOIN core.users u ON u.id = a.by_user
+                              WHERE a.lead_id = ANY(%(l)s) AND (%(b)s::timestamptz IS NULL OR a.at < %(b)s) ORDER BY a.at DESC LIMIT %(n)s""", args):
+        res = OUTCOMES.get(a["outcome"], "") if a["outcome"] else ""
+        out.append(story.row(a["at"], "call" if a["kind"] == "call" else "note", f"Chăm sóc: {ACTIVITY[a['kind']].lower()}" + (f" — {res.lower()}" if res else ""),
+                             actor=a["by_name"] or "", open=open_[str(a["lead_id"])]))   # ghi chú chăm sóc KHÔNG đưa ra đây: nội dung ở thẻ khách, theo quyền xem khách
+    appts = await ctx.all("SELECT id, lead_id, kind, outcome, created_at FROM crm.appointments WHERE lead_id = ANY(%s) ORDER BY created_at DESC LIMIT 200", (leads,))
+    times = await appointment_times(ctx, [ap["id"] for ap in appts], cancelled=True)
+    for ap in appts:
+        t = times.get(str(ap["id"]))
+        at = t["starts_at"] if t else ap["created_at"]
+        if inp.before is None or at < inp.before:
+            out.append(story.row(at, "calendar", f"{APPT_KIND[ap['kind']]} — {APPT_STATUS[appointment_status(ap['outcome'], t)].lower()}", open=open_[str(ap["lead_id"])]))
+    return sorted(out, key=lambda r: r["at"], reverse=True)[:inp.limit]
 
 
 @m.query("journey", resource="crm", title="Hành trình khách")
@@ -288,7 +330,7 @@ class AddContact(Input):
     value: str = field("Giá trị", max_length=200)
 
 
-@m.command("add_contact", resource="crm", title="Thêm liên hệ cho khách", agent="propose")
+@m.command("add_contact", subject=(LEAD, "lead_id"), resource="crm", title="Thêm liên hệ cho khách", agent="propose")
 async def add_contact(ctx: Ctx, inp: AddContact) -> dict[str, Any]:
     """Liên hệ thuộc người (0111). Liên hệ đang thuộc người khác ⇒ không chuyển, ghi vào danh sách nghi trùng. Khách chưa có SĐT thì SĐT này thành số chính."""
     c = await _party_of_lead(ctx, inp.lead_id)
@@ -312,7 +354,7 @@ class ContactConsent(Input):
     note: str = field("Ghi chú", "", max_length=500)
 
 
-@m.command("record_consent", resource="crm", title="Ghi sự đồng ý của khách", agent="propose")
+@m.command("record_consent", subject=(LEAD, "lead_id"), resource="crm", title="Ghi sự đồng ý của khách", agent="propose")
 async def record_consent(ctx: Ctx, inp: ContactConsent) -> dict[str, Any]:
     """Chỉ thêm (0111): rút đồng ý là một dòng mới; ghi lại ai ghi, ghi qua đâu. Chỉ khách người gọi được xem."""
     c = await _party_of_lead(ctx, inp.lead_id)

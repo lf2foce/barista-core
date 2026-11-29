@@ -36,6 +36,7 @@ from barista.api import (
     Pack,
     Prep,
     Screen,
+    SubjectRef,
     ai,
     convert,
     field,
@@ -43,7 +44,9 @@ from barista.api import (
     today,
     ui,
     web,
+    zone,
 )
+from barista.kernel import registry
 from barista.modules.word import docx_model as dm
 from barista.modules.word import forms
 
@@ -91,13 +94,38 @@ def _model(data: bytes) -> dict[str, Any]:
 
 # ── Tải lên ──
 
+# ── Gắn hồ sơ (ADR 0270 mục E): văn bản mang CÙNG cặp khoá hồ sơ với giấy tờ / ấn phẩm; vẫn là văn bản riêng của người tạo ──
+
+DOC = "word.document"
+
+
+async def _subject_title(ctx: Ctx, kind: str, subject_id: UUID | None) -> dict[str, Any] | None:
+    """Hồ sơ như NGƯỜI GỌI thấy (thao tác đối tượng của module sở hữu, bằng quyền người gọi) — None: loại chưa khai / không thấy / gói tắt."""
+    if not kind or subject_id is None or kind == DOC or kind not in registry.SUBJECTS:
+        return None
+    try:
+        return await ctx.call_as_optional(registry.SUBJECTS[kind][1], ctx.p, subject_id=subject_id)
+    except NotFound:
+        return None
+
+
+async def _check_subject(ctx: Ctx, kind: str, subject_id: UUID | None) -> tuple[str, UUID | None]:
+    if not kind and subject_id is None:
+        return "", None
+    if await _subject_title(ctx, kind, subject_id) is None:
+        raise NotFound("Không thấy hồ sơ này (hoặc bạn không có quyền xem)")
+    return kind, subject_id
+
+
 class AddIn(Input):
     filename: str = field("Tên file", max_length=300)
     title: str = field("Tên văn bản", "", max_length=200, help="Trống = tên file")
     data_b64: str = field("Nội dung (base64)", max_length=28_000_000, audit=False)
+    subject_kind: str = field("Loại hồ sơ", "", hidden=True, max_length=60)   # tải lên TỪ một hồ sơ ⇒ gắn sẵn (màn hồ sơ điền hai ô này)
+    subject_id: UUID | None = field("Hồ sơ", None, hidden=True)
 
 
-@m.command("add", resource=None, title="Thêm văn bản Word", agent="deny")
+@m.command("add", resource=None, title="Thêm văn bản Word", agent="deny", subject=(DOC, "document_id"))
 async def add(ctx: Ctx, inp: AddIn) -> dict[str, Any]:
     """Nhận một file .docx (qua đường tải lên của gói), kiểm đọc được rồi lưu thành văn bản mới, phiên bản 1."""
     name = inp.filename.strip()
@@ -111,7 +139,8 @@ async def add(ctx: Ctx, inp: AddIn) -> dict[str, Any]:
     if int(await ctx.val("SELECT count(*) FROM word.documents WHERE archived_at IS NULL") or 0) >= MAX_DOCS:
         raise Invalid(f"Đã có {MAX_DOCS} văn bản — cất bớt văn bản cũ rồi thêm tiếp")
     title = (inp.title.strip() or name[:-5].strip() or "Văn bản")[:200]
-    did = await ctx.val("INSERT INTO word.documents (title, origin) VALUES (%s, %s) RETURNING id", (title, name[:200]))
+    kind, sid = await _check_subject(ctx, inp.subject_kind, inp.subject_id)
+    did = await ctx.val("INSERT INTO word.documents (title, origin, subject_kind, subject_id) VALUES (%s, %s, %s, %s) RETURNING id", (title, name[:200], kind, sid))
     await _add_version(ctx, did, 1, data, name, "Tải lên")
     return {"document_id": did, "title": title, "summary": f"Đã thêm văn bản “{title}”"}
 
@@ -120,9 +149,11 @@ class CreateIn(Input):
     title: str = field("Tên văn bản", "", max_length=200, help="Trống = “Văn bản mới” — đổi tên ngay trên trang soạn")
     form: str = field("Khung thể thức", "", max_length=40, hidden=True, help="Khoá khung (forms.FORMS); trống ⇒ nhận theo lời mô tả")
     brief: str = field("Lời mô tả", "", max_length=2000, hidden=True, audit=False)
+    subject_kind: str = field("Loại hồ sơ", "", hidden=True, max_length=60)   # soạn TỪ một hồ sơ ⇒ gắn sẵn
+    subject_id: UUID | None = field("Hồ sơ", None, hidden=True)
 
 
-@m.command("create", resource=None, title="Tạo văn bản Word mới", agent="deny")
+@m.command("create", resource=None, title="Tạo văn bản Word mới", agent="deny", subject=(DOC, "document_id"))
 async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
     """Văn bản TRẮNG khổ A4 (thể thức hành chính) ở khu vực riêng của người tạo, phiên bản 1 — mở thẳng trình soạn; viết bằng tay hoặc nhờ trợ lý
     soạn thảo viết từ trang trắng. Không hỏi gì thêm (0225): tên mặc định, đổi tên tại chỗ."""
@@ -132,7 +163,8 @@ async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
     # KHUNG THỂ THỨC (0251 lát 2): code dựng bố cục theo loại (người chọn, hoặc nhận theo lời mô tả) — AI chỉ viết chữ vào khung. Không loại nào khớp ⇒ trang trắng
     key = inp.form if inp.form in forms.FORMS else forms.infer(inp.brief or inp.title) if (inp.brief or inp.form) else ""
     data = forms.build(key, await _letterhead(ctx), today()) if key else dm.blank()
-    did = await ctx.val("INSERT INTO word.documents (title, origin) VALUES (%s, %s) RETURNING id", (title, "Tạo mới"))
+    kind, sid = await _check_subject(ctx, inp.subject_kind, inp.subject_id)
+    did = await ctx.val("INSERT INTO word.documents (title, origin, subject_kind, subject_id) VALUES (%s, %s, %s, %s) RETURNING id", (title, "Tạo mới", kind, sid))
     await _add_version(ctx, did, 1, data, _filename(title), "Tạo mới" + (f" · {forms.FORMS[key].label}" if key and key != "trang" else ""))
     return {"document_id": did, "title": title, "form": key, "summary": f"Đã tạo văn bản “{title}”"}
 
@@ -143,7 +175,7 @@ class SendIn(Input):
     note: str = field("Lời nhắn", "", kind="textarea", max_length=2000, audit=False)
 
 
-@m.command("send", resource=None, title="Gửi văn bản vào phòng", agent="deny")
+@m.command("send", resource=None, title="Gửi văn bản vào phòng", agent="deny", subject=(DOC, "document_id"))
 async def send(ctx: Ctx, inp: SendIn) -> dict[str, Any]:
     """Gửi PHIÊN BẢN ĐANG LƯU (file .docx) vào một phòng / cuộc nhắn riêng: thành một tin kèm tệp — người trong phòng xem / tải về, KHÔNG sửa
     bản của người gửi (bản gốc vẫn ở khu vực riêng, sửa tiếp được). Đi qua lệnh gửi tệp của gói Trao đổi bằng QUYỀN NGƯỜI GỬI (gói đó kiểm loại tệp,
@@ -173,7 +205,7 @@ class DocIn(Input):
 
 # App chỉ vẽ (bất biến 7): khối `word` mang sẵn tên thao tác + đường tải lên — mã web không viết cứng tên thao tác của gói
 CLIENT_OPS: dict[str, Any] = {"upload_url": "/v1/word/upload", "ops": {k: f"word.{k}" for k in (
-    "home", "view", "save", "versions", "restore", "archive", "rename", "assist", "create", "send")}}
+    "home", "view", "save", "versions", "restore", "archive", "rename", "assist", "create", "send", "attach")}}
 
 
 @m.query("view", resource=None, title="Mở văn bản Word")
@@ -198,6 +230,11 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
         block["share"] = {"targets": targets}
     # MỘT giao diện soạn (27/11): mở văn bản từ đâu (danh sách "File Word đã mở", vừa tải lên…) web cũng vẽ đúng màn Soạn thảo — agent bên trái, văn bản bên
     # phải — với văn bản này; ``studio`` nói thao tác của màn đó (cùng mô tả gói góp cho màn Soạn thảo của Giấy tờ). Chỉ THÊM trường: app chưa biết ⇒ bỏ qua.
+    # THUỘC HỒ SƠ NÀO (ADR 0270 mục E): tên hồ sơ như người xem thấy + lối mở; gỡ được. Hồ sơ không còn thấy ⇒ không lộ tên, chỉ còn nút gỡ.
+    if d["subject_id"]:
+        subj = await _subject_title(ctx, d["subject_kind"], d["subject_id"])
+        block["record"] = {"subject_kind": d["subject_kind"], "subject_id": str(d["subject_id"]), "title": str((subj or {}).get("title") or ""),
+                           "open": (subj or {}).get("open"), "detach": ui.act("word.attach", "Gỡ khỏi hồ sơ", {"document_id": str(d["id"])})}
     spec = _studio_spec()
     block["studio"] = {"title": "Bạn cần soạn gì?", "subtitle": "Mô tả bằng lời tự nhiên — agent viết thẳng vào văn bản bên phải.", "examples": [],
                        "doc": {k: v for k, v in spec.items() if isinstance(v, str) and k not in ("title", "module")}, "forms": spec["forms"], "kinds": []}
@@ -217,16 +254,74 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return ui.card("Văn bản Word", [block, ui.b_text(names)], subtitle="Tải file Word lên để sửa ngay trong app", icon="doc.richtext")
 
 
+class ListIn(Input):
+    subject_kind: str = field("Loại hồ sơ", "", hidden=True, agent=False, max_length=60)   # lọc theo HỒ SƠ — màn hồ sơ mở "văn bản Word của hồ sơ này"
+    subject_id: UUID | None = field("Hồ sơ", None, hidden=True, agent=False)
+
+
 @m.query("list", resource=None, title="Văn bản Word của tôi")
-async def list_(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def list_(ctx: Ctx, inp: ListIn) -> dict[str, Any]:
     rows = await ctx.all("""SELECT d.id, d.title, d.origin, d.version, d.updated_at, v.size_bytes
                             FROM word.documents d JOIN word.versions v ON v.document_id = d.id AND v.version = d.version
-                            WHERE d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 500""")
+                            WHERE d.archived_at IS NULL AND (%(sid)s::uuid IS NULL OR (d.subject_kind = %(sk)s AND d.subject_id = %(sid)s))
+                            ORDER BY d.updated_at DESC LIMIT 500""", {"sk": inp.subject_kind, "sid": inp.subject_id})
     for r in rows:
         r["size"] = f"{max(1, round(r.pop('size_bytes') / 1024))} KB"
     return ui.table(rows, [ui.col("title", "Văn bản", width=320), ui.col("version", "Phiên bản", "number"), ui.col("updated_at", "Sửa lúc", "datetime"),
                            ui.col("size", "Cỡ file"), ui.col("origin", "File gốc")],
                     title="Văn bản Word", empty="Chưa có văn bản nào — bấm “Tải file Word lên”", note="Chỉ mình bạn thấy các văn bản này.")
+
+
+class OfSubject(Input):
+    subject_kind: str = field("Loại hồ sơ", max_length=60)
+    subject_id: UUID = field("Hồ sơ")
+
+
+@m.query("of_subject", resource=None, title="Văn bản Word của một hồ sơ")
+async def of_subject(ctx: Ctx, inp: OfSubject) -> dict[str, Any]:
+    """Khối "Văn bản Word" cho màn hồ sơ của module / gói sở hữu hồ sơ (ADR 0270 mục E): các văn bản CỦA NGƯỜI XEM đã gắn vào hồ sơ đó + nút soạn mới / gắn
+    văn bản đang có — đã điền sẵn hồ sơ, người dùng không gõ mã."""
+    rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND subject_kind = %s AND subject_id = %s
+                            ORDER BY updated_at DESC LIMIT 20""", (inp.subject_kind, inp.subject_id))
+    items = [{"title": r["title"], "subtitle": f"Phiên bản {r['version']} · sửa {r['updated_at'].astimezone(zone()):%d/%m/%Y %H:%M}", "tone": "accent",
+              "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows] or \
+            [{"title": "Chưa có văn bản Word nào của bạn gắn hồ sơ này", "subtitle": "Văn bản Word là của riêng người soạn", "tone": "muted"}]
+    out = ui.b_list(items, "Văn bản Word")
+    ref = {"subject_kind": inp.subject_kind, "subject_id": str(inp.subject_id)}
+    out["actions"] = [ui.act("word.create", "Soạn văn bản Word cho hồ sơ này", ref), ui.act("word.attach", "Gắn văn bản đang có", ref)]
+    return out
+
+
+class AttachIn(Input):
+    document_id: UUID = field("Văn bản", options_query="word.options")
+    subject_kind: str = field("Loại hồ sơ", "", hidden=True, max_length=60)
+    subject_id: UUID | None = field("Hồ sơ", None, hidden=True)
+
+
+@m.query("options", resource=None, title="Chọn văn bản Word", agent="deny")
+async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    rows = await ctx.all("SELECT id, title FROM word.documents WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 300")
+    return [{"value": str(r["id"]), "label": r["title"]} for r in rows]
+
+
+@m.command("attach", resource=None, title="Gắn văn bản Word vào hồ sơ", agent="deny", subject=(DOC, "document_id"),
+           purpose="Gắn một văn bản Word của mình vào hồ sơ (giao dịch, khách…) để mở lại từ đúng hồ sơ đó; để trống hồ sơ là gỡ.",
+           reversible="Gỡ khỏi hồ sơ hoặc gắn sang hồ sơ khác bất kỳ lúc nào — văn bản không đổi.")
+async def attach(ctx: Ctx, inp: AttachIn) -> dict[str, Any]:
+    """Màn hồ sơ gọi với hồ sơ điền sẵn; người dùng chỉ chọn văn bản (không gõ mã — ADR 0225). Phải THẤY hồ sơ mới gắn được; không đổi ai đọc được văn bản."""
+    d = await _doc(ctx, inp.document_id, lock=True)
+    kind, sid = await _check_subject(ctx, inp.subject_kind, inp.subject_id)
+    await ctx.exec("UPDATE word.documents SET subject_kind = %s, subject_id = %s, updated_at = now() WHERE id = %s", (kind, sid, d["id"]))
+    return {"document_id": d["id"], "summary": f"Đã gắn “{d['title']}” vào hồ sơ" if sid else f"Đã gỡ “{d['title']}” khỏi hồ sơ"}
+
+
+@m.subject(DOC, "Văn bản Word", view="word.view")
+async def subject_document(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+    """Văn bản Word như một HỒ SƠ (ADR 0270): lệnh trên văn bản mang khoá của nó. Chỉ chủ văn bản thấy (RLS) ⇒ người khác NotFound."""
+    d = await _doc(ctx, inp.subject_id)
+    return {"title": d["title"], "owner_id": d["owner_id"], "team_id": None, "state": "done" if d["archived_at"] else "active",
+            "open": {"query": "word.view", "input": {"document_id": str(d["id"])}},
+            "related": [{"kind": d["subject_kind"], "id": d["subject_id"]}] if d["subject_id"] else []}
 
 
 @m.query("versions", resource=None, title="Các phiên bản của văn bản")
@@ -252,7 +347,7 @@ class SaveIn(Input):
     note: str = field("Ghi chú", "", max_length=200)
 
 
-@m.command("save", resource=None, title="Lưu thay đổi văn bản Word", agent="deny")
+@m.command("save", resource=None, title="Lưu thay đổi văn bản Word", agent="deny", subject=(DOC, "document_id"))
 async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
     """Áp các thay đổi của người sửa vào ĐÚNG file của phiên bản đã mở, lưu thành phiên bản kế tiếp. Văn bản đã có bản mới hơn ⇒ ``Conflict``."""
     d = await _doc(ctx, inp.document_id, lock=True)
@@ -507,7 +602,7 @@ async def _assist(prep: Prep, inp: AssistIn) -> dict[str, Any]:
     return {"ids": [x.id for x in items], "out": out.model_dump(), "refs": sources}
 
 
-@m.command("assist", resource=None, title="Trợ lý soạn thảo trong văn bản Word", agent="deny", prepare=_assist)
+@m.command("assist", resource=None, title="Trợ lý soạn thảo trong văn bản Word", agent="deny", subject=(DOC, "document_id"), prepare=_assist)
 async def assist(ctx: Ctx, inp: AssistIn) -> dict[str, Any]:
     """Trả ĐỀ XUẤT của model cho các đoạn người gửi — code lọc: chỉ giữ mã đoạn có trong danh sách gửi lên, bỏ đề xuất trùng chữ cũ. Không ghi gì:
     người áp dụng trên trang giấy rồi tự lưu (phiên bản mới như mọi lần sửa). ``agent="deny"``: trợ lý chat không tự gọi thay người."""
@@ -558,7 +653,7 @@ class RestoreIn(Input):
     version: int = field("Phiên bản", ge=1)
 
 
-@m.command("restore", resource=None, title="Khôi phục phiên bản cũ", agent="deny")
+@m.command("restore", resource=None, title="Khôi phục phiên bản cũ", agent="deny", subject=(DOC, "document_id"))
 async def restore(ctx: Ctx, inp: RestoreIn) -> dict[str, Any]:
     """Quay về một phiên bản cũ bằng cách THÊM phiên bản mới chép từ nó — không xoá gì."""
     d = await _doc(ctx, inp.document_id, lock=True)
@@ -576,7 +671,7 @@ class RenameIn(Input):
     title: str = field("Tên văn bản", max_length=200)
 
 
-@m.command("rename", resource=None, title="Đổi tên văn bản", agent="deny")
+@m.command("rename", resource=None, title="Đổi tên văn bản", agent="deny", subject=(DOC, "document_id"))
 async def rename(ctx: Ctx, inp: RenameIn) -> dict[str, Any]:
     if not inp.title.strip():
         raise Invalid("Tên không được trống")
@@ -587,7 +682,7 @@ async def rename(ctx: Ctx, inp: RenameIn) -> dict[str, Any]:
 
 @m.command("archive",
            purpose="Văn bản không còn cần ở danh sách — cất đi cho gọn.", irreversible=True, effect="Cất văn bản khỏi danh sách; phiên bản và tệp vẫn còn trong kho theo thời hạn lưu nhưng không có nút mở lại.",
-           resource=None, title="Cất văn bản", agent="deny")
+           resource=None, title="Cất văn bản", agent="deny", subject=(DOC, "document_id"))
 async def archive(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
     """Cất khỏi danh sách (không xoá: phiên bản và file còn nguyên trong kho theo thời hạn lưu của công ty)."""
     d = await _doc(ctx, inp.document_id, lock=True)

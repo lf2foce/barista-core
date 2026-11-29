@@ -32,9 +32,12 @@ from barista.api import (
     Screen,
     SearchIn,
     SearchTerms,
+    StoryIn,
+    SubjectRef,
     can_run,
     field,
     files,
+    story,
     today,
     ui,
     web,
@@ -171,12 +174,14 @@ m.config("print", "Thông tin in trên giấy tờ", read="papers.config_print",
 # ── Soạn nháp ──
 
 async def _insert(ctx: Ctx, *, kind: str, kind_label: str, title: str, abbr: str, layout: str, summary: str, recipient: str,
-                  content: dict[str, Any], ref: str, authority: str = OFFICE) -> dict[str, Any]:
+                  content: dict[str, Any], ref: str, authority: str = OFFICE, subject_kind: str = "", subject_id: UUID | None = None) -> dict[str, Any]:
     team = await ctx.home_team(ctx.p.user_id)
     pid = await ctx.val(
-        """INSERT INTO papers.documents (kind, kind_label, title, abbr, layout, year, summary, recipient, content, ref, created_by, team_id, authority)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (kind, kind_label, title, abbr, layout, today().year, summary, recipient, Jsonb(content), ref, ctx.p.user_id, team, authority))
+        """INSERT INTO papers.documents (kind, kind_label, title, abbr, layout, year, summary, recipient, content, ref, created_by, team_id, authority,
+                                         subject_kind, subject_id)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (kind, kind_label, title, abbr, layout, today().year, summary, recipient, Jsonb(content), ref, ctx.p.user_id, team, authority,
+         subject_kind if subject_id else "", subject_id))
     return {"paper_id": pid, "status": "draft", "summary": summary}
 
 
@@ -192,6 +197,9 @@ class Draft(Input):
     ref: str = field("Liên quan", "", max_length=200)
     authority: str = field("Thẩm quyền ban hành", "", max_length=80,
                            help="Tài nguyên thẩm quyền của loại giấy (ADR 0251) — trống = văn bản hành chính (papers.office); chứng từ của gói: tài nguyên gói khai")
+    # ADR 0270 mục E: giấy gói soạn mang CẶP KHOÁ HỒ SƠ (không chỉ ``ref`` chữ) ⇒ hiện ở "Giấy tờ của hồ sơ", ban hành xong tệp gắn về hồ sơ
+    subject_kind: str = field("Loại hồ sơ", "", max_length=60)
+    subject_id: UUID | None = field("Hồ sơ", None)
 
 
 @m.command("save_draft", resource="papers", title="Lưu bản soạn (cho gói)", internal=True, agent="deny", family="paper_draft",
@@ -212,8 +220,11 @@ async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
     authority = inp.authority or OFFICE
     if authority not in registry.RESOURCES:
         raise Invalid(f"Thẩm quyền {authority} chưa được khai (tài nguyên của module)")
+    if (inp.subject_id is None) != (not inp.subject_kind) or (inp.subject_kind and inp.subject_kind not in registry.SUBJECTS):
+        raise Invalid("Hồ sơ của giấy cần cả loại (đã khai m.subject) lẫn mã")
     return await _insert(ctx, kind=inp.kind, kind_label=inp.kind_label, title=inp.title.upper(), abbr=inp.abbr.upper(), layout=inp.layout,
-                         summary=inp.summary, recipient=inp.recipient, content=inp.content, ref=inp.ref, authority=authority)
+                         summary=inp.summary, recipient=inp.recipient, content=inp.content, ref=inp.ref, authority=authority,
+                         subject_kind=inp.subject_kind, subject_id=inp.subject_id)
 
 
 class Letter(Input):
@@ -261,7 +272,7 @@ async def _authorized(ctx: Ctx, paper_id: UUID, *, discard: bool = False) -> dic
     return d
 
 
-@m.command("issue", resource="papers", action="write", title="Ban hành / phát hành (cấp số)", agent="deny", basis=_issue_basis, consistent=True,
+@m.command("issue", resource="papers", action="write", subject=("papers.document", "paper_id"), title="Ban hành / phát hành (cấp số)", agent="deny", basis=_issue_basis, consistent=True,
            basis_required="Mở lại giấy để xem bản mới nhất rồi bấm lại — giấy theo hồ sơ chỉ phát hành đúng bản bạn vừa xem")
 async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     """Chốt số + cấp số liên tục theo loại trong năm (từ 01 mỗi năm) + cất .docx đóng băng. Thẩm quyền theo LOẠI giấy (``manage`` trên tài nguyên thẩm
@@ -286,11 +297,15 @@ async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     symbol = f"{n:02d}/{d['abbr']}-{short}" if d["abbr"] else f"{n:02d}/{short}-VP"
     await ctx.exec("UPDATE papers.documents SET status = 'issued', number = %s, symbol = %s, issued_by = %s, issued_on = core.today()"
                    " WHERE id = %s", (n, symbol, ctx.p.user_id, d["id"]))
-    await _store_issued(ctx, d["id"])   # MỌI giấy ban hành (cả công văn tự do — ADR 0249 lát 4): tệp đóng băng lúc cấp số
+    file_id = await _store_issued(ctx, d["id"])   # MỌI giấy ban hành (cả công văn tự do — ADR 0249 lát 4): tệp đóng băng lúc cấp số
+    await _onto_record(ctx, d, file_id)
+    # hồ sơ gốc BIẾT mình vừa có giấy số mấy (ADR 0270 mục E): sự kiện mang cặp khoá hồ sơ của giấy — không tên, không nội dung
+    ctx.emit("papers.issued", paper_id=d["id"], kind=d["kind"], kind_label=d["kind_label"], symbol=symbol,
+             subject_kind=d["subject_kind"] or None, subject_id=d["subject_id"])
     return {"paper_id": d["id"], "symbol": symbol, "summary": f"{d['kind_label']} số {symbol} — {FAMILIES[family_of(d['authority'])]['status']['issued'].lower()}"}
 
 
-@m.command("void", resource="papers", action="write", title="Cho hết hiệu lực", agent="deny")
+@m.command("void", resource="papers", action="write", subject=("papers.document", "paper_id"), title="Cho hết hiệu lực", agent="deny")
 async def void(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     """Giấy đã cấp số ⇒ hết hiệu lực (số giữ nguyên, tệp ban hành giữ nguyên); bản chưa cấp số ⇒ bỏ. Cùng thẩm quyền với ban hành loại giấy đó."""
     d = await _authorized(ctx, inp.paper_id, discard=True)
@@ -306,6 +321,9 @@ class PaperFilter(Input):
     family: str = field("Họ giấy", "", options={"": "Tất cả", **{k: f["label"] for k, f in FAMILIES.items()}})
     status: str = field("Trạng thái", "", options={"": "Tất cả", **STATUS})
     kind: str = field("Loại", "", options_query="papers.kind_options")
+    # lọc theo HỒ SƠ (ADR 0270 mục E) — màn hồ sơ mở "mọi giấy tờ của hồ sơ này" bằng cặp khoá; người dùng không gõ hai ô này
+    subject_kind: str = field("Loại hồ sơ", "", hidden=True, agent=False, max_length=60)
+    subject_id: UUID | None = field("Hồ sơ", None, hidden=True, agent=False)
 
 
 @m.query("kind_options", resource="papers", title="Loại giấy tờ đã có")
@@ -344,7 +362,9 @@ async def list_papers(ctx: Ctx, inp: PaperFilter) -> dict[str, Any]:
     rows = await ctx.all(
         LIST_SQL + """ WHERE (%(s)s = '' OR d.status = %(s)s) AND (%(k)s = '' OR d.kind = %(k)s)
                          AND (%(f)s = '' OR (d.authority = %(office)s) = (%(f)s = 'office'))
-                       ORDER BY d.created_at DESC LIMIT 1000""", {"s": inp.status, "k": inp.kind, "f": inp.family, "office": OFFICE})
+                         AND (%(sid)s::uuid IS NULL OR (d.subject_kind = %(sk)s AND d.subject_id = %(sid)s))
+                       ORDER BY d.created_at DESC LIMIT 1000""",
+        {"s": inp.status, "k": inp.kind, "f": inp.family, "office": OFFICE, "sk": inp.subject_kind, "sid": inp.subject_id})
     rows = rows_of(ctx, await compose.visible(ctx, rows))
     labels = FAMILIES[inp.family]["status"] if inp.family else {"draft": "Chưa cấp số", "issued": "Đã cấp số", "void": "Hết hiệu lực"}
     month = today().replace(day=1)
@@ -361,6 +381,69 @@ async def list_papers(ctx: Ctx, inp: PaperFilter) -> dict[str, Any]:
               "Chứng từ gắn với một hồ sơ (vd hợp đồng) lập ngay từ hồ sơ đó.",
         kpis=[ui.kpi(labels["draft"], drafts, tone="orange" if drafts else None), ui.kpi(f"{labels['issued']} tháng này", issued),
               ui.kpi(labels["void"], voided)])
+
+
+class OfSubject(Input):
+    subject_kind: str = field("Loại hồ sơ", max_length=60)
+    subject_id: UUID = field("Hồ sơ")
+    limit: int = field("Số dòng", 8, ge=1, le=50)
+
+
+@m.query("of_subject", resource="papers", title="Giấy tờ của một hồ sơ")
+async def of_subject(ctx: Ctx, inp: OfSubject) -> dict[str, Any]:
+    """Chiều NGƯỢC của giấy tờ (ADR 0270 mục E): mọi giấy đã lập / đã cấp số cho MỘT hồ sơ — khối "Giấy tờ" đặt trên màn hồ sơ của module / gói sở hữu hồ sơ
+    (gọi bằng quyền người xem: ``ctx.call_optional("papers.of_subject", subject_kind=…, subject_id=…)``), và trợ lý hỏi "hồ sơ này đã có giấy gì?". Chỉ giấy
+    người xem đọc được (RLS giấy tờ + thấy hồ sơ nguồn); bản chưa cấp số của người khác không hiện."""
+    rows = await ctx.all(LIST_SQL + " WHERE d.subject_kind = %s AND d.subject_id = %s ORDER BY d.created_at DESC LIMIT %s",
+                         (inp.subject_kind, inp.subject_id, inp.limit + 1))
+    rows = rows_of(ctx, await compose.visible(ctx, rows))
+    items = [{"title": " ".join(x for x in (r["kind_label"], r["symbol"] if r["symbol"] != "—" else "") if x),
+              "subtitle": " · ".join(x for x in (STATES[r["state"]], f"{r['on']:%d/%m/%Y}", r["author"] or "") if x),
+              "badge": STATES[r["state"]], "tone": {"draft": "warn", "issued": "ok", "void": "muted"}[r["status"]],
+              "open": {"query": "papers.view", "input": {"paper_id": str(r["id"])}}} for r in rows[:inp.limit]]
+    if len(rows) > inp.limit:
+        items.append({"title": "Xem tất cả giấy tờ của hồ sơ", "tone": "accent",
+                      "open": {"query": "papers.list", "input": {"subject_kind": inp.subject_kind, "subject_id": str(inp.subject_id)}}})
+    if not items:
+        items = [{"title": "Chưa có giấy tờ nào cho hồ sơ này", "subtitle": "Giấy lập từ hồ sơ và giấy đã phát hành hiện ở đây", "tone": "muted"}]
+    return ui.b_list(items, "Giấy tờ")
+
+
+@m.story("Giấy tờ trên dòng thời gian của hồ sơ", resource="papers")
+async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]] | None:
+    """Phần của Giấy tờ trên DÒNG THỜI GIAN (ADR 0270 mục B, E): giấy lập cho hồ sơ (lúc lập) và giấy đã cấp số (lúc tệp đóng băng được cất). Với chính tờ
+    giấy (``papers.document``): hai mốc của nó. Bằng quyền người xem — RLS giấy tờ + thấy hồ sơ nguồn; bản đang lập của người khác không hiện."""
+    one = inp.kind == "papers.document"
+    docs = await compose.visible(ctx, await ctx.all(
+        """SELECT d.id, d.kind_label, d.symbol, d.ref, d.authority, d.created_at, d.template_version_id, d.subject_kind, d.subject_id,
+                  u.name AS author, iu.name AS issuer,
+                  (SELECT min(f.created_at) FROM papers.files f WHERE f.document_id = d.id AND f.role = 'issued') AS issued_at
+           FROM papers.documents d LEFT JOIN core.users u ON u.id = d.created_by LEFT JOIN core.users iu ON iu.id = d.issued_by
+           WHERE (%(one)s AND d.id = %(i)s) OR (NOT %(one)s AND d.subject_kind = %(k)s AND d.subject_id = %(i)s)
+           ORDER BY d.created_at DESC LIMIT 200""", {"one": one, "k": inp.kind, "i": inp.subject_id}))
+    out = []
+    for d in docs:
+        go = {"query": "papers.view", "input": {"paper_id": str(d["id"])}}
+        verb = FAMILIES[family_of(d["authority"])]
+        if d["issued_at"]:
+            out.append(story.row(d["issued_at"], "paper", f"{verb['issue']} {d['kind_label']} số {d['symbol']}", actor=d["issuer"] or "", open=go, tone="ok"))
+        out.append(story.row(d["created_at"], "paper", f"Lập {d['kind_label']}" + (f" {d['ref']}" if d["ref"] else ""), actor=d["author"] or "", open=go))
+    out = [r for r in out if inp.before is None or r["at"] < inp.before]
+    return sorted(out, key=lambda r: r["at"], reverse=True)[:inp.limit]
+
+
+@m.subject("papers.document", "Giấy tờ", view="papers.view")
+async def subject_document(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+    """Tờ giấy như một HỒ SƠ (ADR 0270): lệnh trên giấy (điền ô, viết đoạn, phát hành, gửi) mang khoá của chính tờ giấy trên nhật ký / phiếu duyệt / đề
+    xuất. Gọi bằng quyền người hỏi — không đọc được giấy (RLS) hoặc không thấy hồ sơ nguồn ⇒ NotFound."""
+    d = await ctx.one("SELECT * FROM papers.documents WHERE id = %s", (inp.subject_id,))
+    if d is None:
+        raise NotFound("Không thấy giấy tờ")
+    await compose.require_seen(ctx, d)
+    related = [{"kind": d["subject_kind"], "id": d["subject_id"]}] if d["subject_id"] and d["subject_kind"] in registry.SUBJECTS else []
+    return {"title": " ".join(x for x in (d["kind_label"], d["symbol"], d["ref"]) if x), "owner_id": d["created_by"], "team_id": d["team_id"],
+            "state": "active" if d["status"] == "draft" else "done", "open": {"query": "papers.view", "input": {"paper_id": str(d["id"])}},
+            "related": related}
 
 
 @m.query("pending", resource="papers", title="Giấy chờ ban hành / phát hành")
@@ -776,7 +859,7 @@ async def search_papers(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-async def _store_issued(ctx: Ctx, paper_id: UUID) -> None:
+async def _store_issued(ctx: Ctx, paper_id: UUID) -> UUID:
     """Bản ban hành ⇒ dựng .docx MỘT lần (nội dung + cài đặt công ty lúc cấp số), cất ở kho tệp; tải về / xem bản in sau luôn là đúng tệp này — đổi tên
     công ty, người ký, mẫu… sau đó không đổi văn bản đã phát hành."""
     d = await ctx.one("SELECT * FROM papers.documents WHERE id = %s", (paper_id,))
@@ -785,6 +868,18 @@ async def _store_issued(ctx: Ctx, paper_id: UUID) -> None:
     stored = await files.put(ctx, render_docx(d, await settings(ctx)), name, DOCX)
     await ctx.exec("INSERT INTO papers.files (document_id, file_id, role, filename, created_by) VALUES (%s, %s, 'issued', %s, %s)",
                    (d["id"], stored.id, name, ctx.p.user_id))
+    return stored.id
+
+
+async def _onto_record(ctx: Ctx, d: dict[str, Any], file_id: UUID) -> None:
+    """Tệp đóng băng lúc ban hành thành TỆP CỦA HỒ SƠ (ADR 0270 mục E; ``core.record_files`` — ADR 0249): CÙNG một tệp theo tham chiếu (``files.grant`` +
+    lệnh ``core.attach_file`` — đúng một cửa gắn, không chép thân tệp, không INSERT thẳng). Chạy bằng quyền người bấm ban hành (đã đọc được hồ sơ nguồn —
+    ``require_seen``). Giấy không thuộc hồ sơ nào, hoặc loại hồ sơ không nhận tệp ⇒ bỏ qua: việc ban hành không phụ thuộc bước này."""
+    kind = d["subject_kind"]
+    if not d["subject_id"] or kind not in registry.RECORD_FILES or kind not in registry.SUBJECTS:
+        return
+    grant = await files.grant(ctx, file_id, "core")
+    await ctx.call("core.attach_file", subject_kind=kind, subject_id=d["subject_id"], file_id=file_id, grant=grant, label="Giấy tờ đã phát hành")
 
 
 async def _issued_file(ctx: Ctx, paper_id: UUID) -> tuple[str, bytes] | None:

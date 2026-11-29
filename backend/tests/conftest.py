@@ -165,6 +165,10 @@ async def demo() -> AsyncIterator[dict[str, Any]]:
     for setup in OTHER_SETUP:
         await setup(other)
     tid = await seed.create_tenant(seed.TENANT, seed.DOMAIN)
+    # VIỆC TỰ CHẠY (ADR 0270 mục F) mặc định TẮT ở mọi công ty kể cả công ty mẫu — bộ test thử chính các việc đó nên hai công ty CỦA BỘ TEST bật hết ở đây
+    # (fixture, không phải ``seed``). Test cần công ty "chưa bật gì" tự tạo công ty riêng (tests/test_background.py).
+    await background_on(other)
+    await background_on(tid)
     out = await seed.seed_business(tid)
     async with db.owner.connection() as c:
         seeded_at = (await (await c.execute("SELECT clock_timestamp() AS t")).fetchone())["t"]   # type: ignore[index]
@@ -227,6 +231,16 @@ def who(demo: dict[str, Any]) -> Who:
         return await seed.who(demo["other"] if other else demo["tenant"], local, OTHER_DOMAIN if other else seed.DOMAIN)
 
     return f
+
+
+async def background_on(tenant_id: UUID, *jobs: str) -> None:
+    """Bật việc tự chạy (ADR 0270 mục F) cho MỘT công ty của test — không nêu việc nào ⇒ mọi việc đang khai trong sổ đăng ký. Ghi thẳng sổ bằng kết nối chủ
+    (thiết lập của test; đường thật là ``admin.set_background`` qua duyệt — tests/test_background.py)."""
+    from barista.kernel import registry
+
+    async with db.owner_tx() as conn, conn.cursor() as cur:
+        await cur.executemany("""INSERT INTO core.background (tenant_id, job, enabled) VALUES (%s, %s, true)
+                                 ON CONFLICT (tenant_id, job) DO UPDATE SET enabled = true""", [(tenant_id, j) for j in (jobs or tuple(registry.BACKGROUND))])
 
 
 async def q(p: Principal, name: str, **inp: Any) -> Any:

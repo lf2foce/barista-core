@@ -109,6 +109,10 @@ Pack("marketing", "Marketing",
 m = Module("mkt", "Marketing", pack="marketing", resources={"mkt": "Chiến dịch & chi phí quảng cáo",
                                                            "mkt.ad_control": "Điều khiển quảng cáo trên kênh (đề xuất, thay đổi, chuyển đổi)",
                                                            "mkt.ad_policy": "Chính sách quảng cáo (ngưỡng theo dõi / duyệt, gửi chuyển đổi về kênh)"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
+AD_SYNC = m.background("ad_sync", "Gửi thay đổi và chuyển đổi lên kênh quảng cáo, theo dõi hiệu quả quảng cáo",
+                       help="Thay đổi quảng cáo đã duyệt được gửi lên kênh quảng cáo; kết quả của lead được gửi về kênh làm chuyển đổi; mỗi ngày hiệu quả "
+                            "quảng cáo được rà theo chính sách công ty và thành phát hiện / đề xuất. Tắt: mọi thứ nằm ở trạng thái chờ gửi.")
 m.consumes("plug")   # điểm cắm của chính module (0209): mkt.ad_objects / ad_apply / ad_convert — gói kênh quảng cáo cắm, hỏi bằng quyền hệ thống
 
 CHANNELS = {"facebook": "Facebook", "google": "Google", "tiktok": "TikTok", "zalo": "Zalo", "event": "Sự kiện",

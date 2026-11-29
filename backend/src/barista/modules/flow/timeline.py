@@ -45,7 +45,7 @@ class SetTaskTiming(Input):
                                       help="Việc này chỉ bắt đầu sau khi các việc đã chọn xong (cùng kế hoạch, không vòng). Không chọn = giữ; chọn rỗng = bỏ hết")
 
 
-@m.command("set_task_timing", resource="flow", title="Lịch của việc (bắt đầu · giai đoạn · chờ việc)")
+@m.command("set_task_timing", subject=("flow.task", "task_id"), resource="flow", title="Lịch của việc (bắt đầu · giai đoạn · chờ việc)")
 async def set_task_timing(ctx: Ctx, inp: SetTaskTiming) -> dict[str, Any]:
     """Đặt ngày bắt đầu / giai đoạn / việc phải xong trước của MỘT việc — để dòng thời gian kế hoạch vẽ đúng. Ngày bắt đầu không sau hạn; phụ thuộc chỉ
     giữa các việc CÙNG kế hoạch và không tạo vòng. Chỉ đổi lịch, không đổi người làm / hạn (dùng "Giao lại / dời hạn")."""

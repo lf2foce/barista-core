@@ -28,6 +28,7 @@ from barista.api import (
     notify,
     num,
     record_files,
+    story,
     today,
     ui,
     zone,
@@ -70,6 +71,31 @@ async def subject_task(ctx: Ctx, inp: registry.SubjectRef) -> dict[str, Any]:
         raise NotFound("Không thấy việc")
     return {"title": t["title"], "owner_id": t["assignee_id"], "team_id": t["team_id"],
             "state": {"done": "done", "cancelled": "cancelled"}.get(t["status"], "active"), "open": _task_open(t["id"])}
+
+
+@m.story("Việc và hồ sơ theo chặng trên dòng thời gian của hồ sơ", resource="flow")
+async def story_rows(ctx: Ctx, inp: registry.StoryIn) -> list[dict[str, Any]]:
+    """Phần của Quy trình & việc trên DÒNG THỜI GIAN của một hồ sơ bất kỳ (ADR 0270 mục B): việc giao trên hồ sơ đó (kể cả việc thuộc hồ sơ theo chặng khi hồ
+    sơ chính là hồ sơ theo chặng), việc xong, hồ sơ theo chặng mở cho nó. Bằng quyền người xem (RLS của flow.tasks / flow.cases)."""
+    by_case = inp.kind == "flow.case"
+    scope = "((t.subject_kind = %(k)s AND t.subject_id = %(i)s) OR (%(case)s AND t.case_id = %(i)s) OR (%(own)s AND t.id = %(i)s))"   # việc: chính nó
+    args = {"k": inp.kind, "i": inp.subject_id, "case": by_case, "own": inp.kind == TASK_SUBJECT, "b": inp.before, "n": inp.limit}
+    out = []
+    for t in await ctx.all(f"""SELECT t.id, t.title, t.created_at, u.name AS who, a.name AS assignee FROM flow.tasks t
+                               LEFT JOIN core.users u ON u.id = t.created_by LEFT JOIN core.users a ON a.id = t.assignee_id
+                               WHERE {scope} AND (%(b)s::timestamptz IS NULL OR t.created_at < %(b)s) ORDER BY t.created_at DESC LIMIT %(n)s""", args):
+        out.append(story.row(t["created_at"], "task", f"Giao việc: {t['title']}", actor=t["who"] or "",
+                             detail=f"cho {t['assignee']}" if t["assignee"] else "", open=_task_open(t["id"])))
+    for t in await ctx.all(f"""SELECT t.id, t.title, t.done_at, a.name AS assignee FROM flow.tasks t LEFT JOIN core.users a ON a.id = t.assignee_id
+                               WHERE {scope} AND t.done_at IS NOT NULL AND (%(b)s::timestamptz IS NULL OR t.done_at < %(b)s)
+                               ORDER BY t.done_at DESC LIMIT %(n)s""", args):
+        out.append(story.row(t["done_at"], "task", f"Xong việc: {t['title']}", actor=t["assignee"] or "", open=_task_open(t["id"]), tone="ok"))
+    for c in await ctx.all("""SELECT c.id, c.title, c.opened_at, u.name AS who FROM flow.cases c LEFT JOIN core.users u ON u.id = c.owner_id
+                              WHERE c.subject_kind = %(k)s AND c.subject_id = %(i)s AND (%(b)s::timestamptz IS NULL OR c.opened_at < %(b)s)
+                              ORDER BY c.opened_at DESC LIMIT %(n)s""", args):
+        out.append(story.row(c["opened_at"], "stage", f"Mở hồ sơ theo chặng: {c['title']}", actor=c["who"] or "",
+                             open={"query": "flow.case", "input": {"case_id": str(c["id"])}}))
+    return out
 
 
 # ── Việc trỏ tới đối tượng nghiệp vụ (0117) ──
@@ -431,7 +457,7 @@ async def _new_task(ctx: Ctx, *, title: str, notes: str, assignee: UUID | None, 
 
 # Thêm việc là thao tác LÕI của trợ lý (0095 tầng 1): mọi vai đều giao / tự ghi việc, câu nào cũng có thể kết thúc bằng "rồi tạo việc …" — không để
 # nó phụ thuộc vào việc tìm theo câu hỏi hay trần dung lượng.
-@m.command("create_task", resource="flow", title="Thêm việc", category="core", promotable=True, risk="low", target="task_id",   # 0143
+@m.command("create_task", subject=("flow.task", "task_id"), resource="flow", title="Thêm việc", category="core", promotable=True, risk="low", target="task_id",   # 0143
            undone_by=("flow.set_task:status=cancelled",))
 async def create_task(ctx: Ctx, inp: CreateTask) -> dict[str, Any]:
     """Giao cho người khác / đội cần quyền với phạm vi đó (RLS chặn ghi ngoài phạm vi). Trợ lý chỉ soạn đề xuất. Bộ kiểm KHÔNG bắt buộc: người
@@ -520,7 +546,7 @@ class SetTask(Input):
 
 # auto=True (ADR 0246): luật tự động được đổi trạng thái việc (vd quá hạn 14 ngày ⇒ Kẹt / Huỷ) — rủi ro thấp, người đảo được bằng chính lệnh này;
 # việc có bộ kiểm vẫn không đóng tay được (chặn ở dưới + DB)
-@m.command("set_task", resource="flow", title="Đổi trạng thái việc", risk="low", auto=True)
+@m.command("set_task", subject=("flow.task", "task_id"), resource="flow", title="Đổi trạng thái việc", risk="low", auto=True)
 async def set_task(ctx: Ctx, inp: SetTask) -> dict[str, Any]:
     """Kéo thẻ trên bảng = lệnh này. Chỉ thấy (nên chỉ đổi được) việc trong phạm vi của mình — RLS."""
     t = await _task_for_change(ctx, inp.task_id)
@@ -583,7 +609,7 @@ async def tasks(ctx: Ctx, inp: TasksIn) -> dict[str, Any]:
 
 
 @m.command("remind_due", resource="flow", title="Nhắc việc đến hạn", internal=True,
-           sweep="""SELECT DISTINCT tenant_id FROM flow.tasks WHERE status IN ('todo', 'doing', 'blocked')
+           background="flow.reminders", sweep="""SELECT DISTINCT tenant_id FROM flow.tasks WHERE status IN ('todo', 'doing', 'blocked')
                     AND assignee_id IS NOT NULL AND due_on <= core.today_of(tenant_id)""")
 async def remind_due(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (mỗi phút, quyền hệ thống): từ 8 giờ sáng, MỖI NGƯỜI MỘT thông báo / ngày gộp việc hạn hôm nay + quá hạn — không báo

@@ -1,5 +1,5 @@
 {
- "version": "1.87.0",
+ "version": "1.88.0",
  "names": [
   "Action",
   "Ask",
@@ -48,6 +48,7 @@
   "Screen",
   "SearchIn",
   "SearchTerms",
+  "StoryIn",
   "SubjectRef",
   "VN",
   "WorkIn",
@@ -101,6 +102,7 @@
   "shown",
   "skill",
   "snake_from_name",
+  "story",
   "tenancy",
   "today",
   "ui",
@@ -280,6 +282,11 @@
    "require_verified",
    "upcoming",
    "version_on"
+  ],
+  "story": [
+   "TYPES",
+   "block",
+   "row"
   ],
   "tenancy": [
    "active_members",

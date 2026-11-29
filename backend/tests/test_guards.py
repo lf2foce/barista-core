@@ -58,6 +58,8 @@ def test_every_plug_point_is_actually_asked_by_its_owner_module() -> None:
     """Điểm cắm không ai hỏi = gói cắm vào mà không bao giờ chạy (êm, không lỗi). Module chủ phải gọi ``ctx.plugs("<điểm>")``; điểm nút phải có
     ``Action(slot="<điểm>")`` (``registry.validate`` đã kiểm phía nút, ở đây kiểm phía dữ liệu)."""
     src = {key: "\n".join(f.read_text() for f in files) for key, files in module_files().items()}
+    # module "core" (lõi) nằm ở kernel/, không ở modules/ — điểm cắm của lõi (``core.story``, ADR 0270) do mã kernel hỏi
+    src.setdefault("core", "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[1] / "src" / "barista" / "kernel").glob("*.py"))))
     unasked = [p for p in sorted(registry.PLUGS)
                if (p.split(".")[0] in src or p not in EXTERNAL_PLUG_POINTS)
                and f'plugs("{p}"' not in src.get(p.split(".")[0], "") and f'plugged("{p}"' not in src.get(p.split(".")[0], "")]

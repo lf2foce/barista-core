@@ -92,7 +92,7 @@ class TaskFromMessage(Input):
     notes: str = field("Ghi chú", "", kind="textarea", max_length=4000)
 
 
-@m.command("task_from_message", resource="flow", title="Tạo việc từ tin nhắn", agent="propose")
+@m.command("task_from_message", subject=("flow.task", "task_id"), resource="flow", title="Tạo việc từ tin nhắn", agent="propose")
 async def task_from_message(ctx: Ctx, inp: TaskFromMessage) -> dict[str, Any]:
     """Một tin trong trao đổi ⇒ một việc: đối tượng nghiệp vụ của luồng thành đối tượng của việc (phòng / tin riêng ⇒ không có), việc dẫn về tin gốc,
     tin hiện "Đã tạo việc" cho người thấy việc. Người nhận phải đọc được trao đổi. Không bộ kiểm. Trợ lý chỉ đề xuất: người bấm mới tạo."""

@@ -572,7 +572,7 @@ async def _recipients(ctx: Ctx, rows: list[dict[str, Any]]) -> dict[str, list[UU
 
 
 @m.command("remind_credentials", resource="hr.credentials", title="Nhắc chứng chỉ sắp / đã hết hạn", internal=True, agent="deny",
-           sweep="SELECT DISTINCT c.tenant_id" + _DUE)
+           background="hr.credential_reminders", sweep="SELECT DISTINCT c.tenant_id" + _DUE)
 async def remind_credentials(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Một lượt của MỘT công ty: mốc tới hạn chưa xử lý (sắp hết hạn trong số ngày báo trước của loại / đã hết hạn) của chứng chỉ hiện hành ⇒ ghi sổ
     nhắc (khoá chính chặn lặp) rồi gửi bản gộp theo người nhận. Không có ai để báo vẫn ghi sổ (không quét lại mãi)."""

@@ -74,6 +74,13 @@ G_IN, G_AR, G_OUT = "Tiền về & đối soát", "Phải thu", "Chi & phải tr
 G_BOOK, G_REPORT, G_SETUP = "Sổ sách & thuế", "Báo cáo & kiểm soát", "Thiết lập"
 
 m = Module("acct", "Kế toán", pack="finance", resources={"acct": "Kế toán (khoản phải thu, tiền về, chi, dòng tiền)"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật từng việc ở Quản trị › Việc tự chạy
+COLLECTIONS = m.background("collections", "Theo dõi khoản phải thu quá hạn và khoản tiền về còn lệch",
+                           help="Khoản phải thu quá hạn chưa thu đủ tự mở việc nhắc thu cho trợ lý của người phụ trách; dòng tiền về để mở quá lâu tự "
+                                "thành hồ sơ khoản lệch kèm việc theo dõi, đủ điều kiện thì tự đóng.")
+DIGESTS = m.background("digests", "Bản tin tiền về hôm qua và báo trước tháng âm tiền",
+                       help="Mỗi sáng người đọc được Kế toán cả công ty nhận một thông báo tiền về hôm qua (bao nhiêu chưa khớp); dự phóng dòng tiền có "
+                            "tháng âm thì nhận báo trước (một lần mỗi tuần cho mỗi tháng âm).")
 # NGHIỆP VỤ CÔNG TY CÓ DÙNG (api 1.63, ``Screen(feature=)``): công ty không làm việc này thì tắt ⇒ màn không lên menu của vai nào. Mặc định BẬT.
 USE_REMITTANCES = m.setting("use_remittances", "Công ty có thu hộ rồi chi trả lại", default=True,
                             help="Bật: Kế toán có màn Chi trả thu hộ (tiền thu hộ bên khác, chờ chuyển trả). Tắt: ẩn với mọi vai (dữ liệu đã có giữ nguyên, "

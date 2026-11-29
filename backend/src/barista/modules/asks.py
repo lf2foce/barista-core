@@ -41,6 +41,9 @@ from barista.config import settings
 from barista.kernel import registry
 
 m = Module("asks", "Yêu cầu gửi bên ngoài", pack="base", resources={"asks": "Yêu cầu gửi bên ngoài qua link (nộp giấy tờ / trả lời, có hạn)"})
+# VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
+REMINDERS = m.background("reminders", "Nhắc hạn yêu cầu gửi bên ngoài",
+    help="Yêu cầu gửi bên ngoài còn mục chưa nộp mà hạn tới ngày mai hoặc đã qua: người gửi nhận một thông báo mỗi ngày để tự nhắc bên ngoài (bên ngoài không nhận gì tự động).")
 
 LINK = "asks.request"
 ITEM_KIND = {"file": "Nộp tệp", "choice": "Chọn một", "text": "Trả lời"}
@@ -389,7 +392,7 @@ async def notify_owner(ctx: Ctx, inp: NotifyIn) -> dict[str, Any]:
 
 
 @m.command("remind", resource="asks", title="Nhắc hạn yêu cầu gửi bên ngoài", internal=True, agent="deny",
-           sweep="""SELECT DISTINCT tenant_id FROM asks.requests WHERE status = 'open' AND due_on IS NOT NULL
+           background="asks.reminders", sweep="""SELECT DISTINCT tenant_id FROM asks.requests WHERE status = 'open' AND due_on IS NOT NULL
                     AND due_on <= core.today_of(tenant_id) + 1 AND (reminded_on IS NULL OR reminded_on < core.today_of(tenant_id))""")
 async def remind(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét: yêu cầu còn mục chưa gửi, hạn từ ngày mai trở về trước ⇒ báo người gửi (mỗi ngày một lần). Bên ngoài không nhận nhắc tự động:

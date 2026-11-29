@@ -60,8 +60,12 @@ def test_irreversible_commands_say_what_happens(op: registry.Op) -> None:
 def test_declared_subject_points_at_a_real_kind_and_field(op: registry.Op) -> None:
     assert op.subject is not None
     kind, field = op.subject
+    if kind.startswith("*"):   # lệnh chung cho mọi loại hồ sơ (ADR 0270): loại nằm ở ô đầu vào
+        assert kind[1:] in op.input.model_fields and field in op.input.model_fields, f"{op.name}: ô {kind[1:]} / {field} không có trong đầu vào"
+        return
     assert kind in registry.SUBJECTS, f"{op.name}: loại {kind} chưa khai bằng m.subject"
-    assert field in op.input.model_fields, f"{op.name}: ô {field} không có trong đầu vào"
+    # ô mang mã: ở đầu vào, hoặc (lệnh TẠO hồ sơ — ADR 0270) ở kết quả; ô kết quả không kiểm tĩnh được ⇒ tên phải là mã (``id`` / ``…_id``)
+    assert field in op.input.model_fields or field == "id" or field.endswith("_id"), f"{op.name}: ô {field} không có trong đầu vào và không phải ô mã của kết quả"
 
 
 def test_pending_exceptions_are_real_and_still_needed() -> None:

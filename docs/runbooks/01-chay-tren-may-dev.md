@@ -10,6 +10,12 @@ BARISTA_LLM_API_KEY_FILE=/đường/dẫn/.env BARISTA_LLM_API_KEY_VAR=TEN_BIEN_
 cd ../macos && swift run BaristaDesk                   # app Mac
 ```
 
+- **Công ty mẫu KHÔNG tự chạy gì (ADR 0270):** mọi việc tự chạy (nhắc hạn, chấm hạn lead, luật tự động, đề xuất buổi sáng, trợ lý theo dõi việc nhiều
+  ngày, gửi thư / webhook, kéo kết nối ngoài) mặc định TẮT ở mọi công ty kể cả công ty mẫu và mọi hồ sơ nạp mẫu — demo cần thấy tính năng nào chạy thì bật
+  đúng việc đó: trong app ở Quản trị › Việc tự chạy (công ty mẫu có nhiều chủ tài khoản thì qua duyệt), hoặc từ dòng lệnh từng việc một:
+  `uv run python -m barista.operator --tenant "<tên công ty>" set-background flow.reminders on --by "<tên>" --why "demo nhắc việc"` (khoá hay dùng:
+  `flow.reminders`, `flow.automations`, `leadflow.sla`, `acct.collections`, `acct.digests`, `work.follow`, `core.morning`, `outbound.delivery`).
+  Hai bộ máy của bản cài cũng mặc định tắt: `BARISTA_WORK_ENGINE=true` (việc nhiều ngày — runbook 07), `BARISTA_MORNING_INTERVAL_S=900` (đề xuất buổi sáng).
 - `seed --reset` nạp hồ sơ `sample`: CÔNG TY MẪU trung tính của lõi (thương mại – dịch vụ) + phần mẫu của gói ngành ĐANG CÀI khai mình thuộc hồ sơ này.
   Repo lõi không còn gói ngành nào (ADR 0187 / 0191) ⇒ không cài gói thì chỉ có công ty trung tính; `--profile pay-demo` (Lương) là của lõi.
 - **Sàn môi giới mẫu (Bất động sản + Hoa hồng — gói ở `barista-packs`)**: cài hai gói vào môi trường lõi, rồi MỌI lệnh chạy bằng `uv run --no-sync`

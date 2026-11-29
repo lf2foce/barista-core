@@ -33,7 +33,7 @@ import httpx
 
 from barista.config import settings
 from barista.db import Conn, db, set_session
-from barista.kernel import registry, remote_apps
+from barista.kernel import background, registry, remote_apps
 from barista.kernel.principal import Principal, system_principal
 
 log = logging.getLogger("barista.webhooks")
@@ -58,7 +58,8 @@ def by_event(event_type: str) -> list[registry.Webhook]:
 
 async def enqueue(conn: Conn, p: Principal, event_id: int, event_type: str, payload: dict[str, Any]) -> int:
     """Trong giao dịch của sự kiện: mỗi app ĐANG HOẠT ĐỘNG đăng ký tên công bố của sự kiện này một thư. Chỉ chép khoá mã module khai. Sự kiện xảy
-    ra trong phiên link công khai (0064 — phiên đó không đọc cấu hình công ty) ⇒ tra danh sách app bằng quyền hệ thống của công ty, rồi trả phiên."""
+    ra trong phiên link công khai (0064 — phiên đó không đọc cấu hình công ty) ⇒ tra danh sách app bằng quyền hệ thống của công ty, rồi trả phiên.
+    VIỆC TỰ CHẠY (ADR 0270 mục F): gửi ra ngoài là việc nền ``core.webhooks`` — công ty chưa bật ⇒ không xếp thư nào (bật sau không gửi bù sự kiện cũ)."""
     hooks = by_event(event_type)
     if not hooks:
         return 0
@@ -66,18 +67,18 @@ async def enqueue(conn: Conn, p: Principal, event_id: int, event_type: str, payl
     if sysp is not None:
         await set_session(conn, sysp)
     try:
-        return await _enqueue(conn, hooks, event_id, payload)
+        return await _enqueue(conn, hooks, event_id, payload, p.tenant_id)
     finally:
         if sysp is not None:
             await set_session(conn, p)
 
 
-async def _enqueue(conn: Conn, hooks: list[registry.Webhook], event_id: int, payload: dict[str, Any]) -> int:
+async def _enqueue(conn: Conn, hooks: list[registry.Webhook], event_id: int, payload: dict[str, Any], tenant_id: Any) -> int:
     cur = await conn.execute(
         """SELECT a.id AS app_id, e.event FROM core.remote_apps a CROSS JOIN LATERAL unnest(a.events) AS e(event)
            WHERE e.event = ANY(%s) AND a.status = 'active' AND a.webhook_url <> ''""", ([h.name for h in hooks],))
     subs = await cur.fetchall()
-    if not subs:
+    if not subs or not await background.is_on(conn, tenant_id, background.WEBHOOKS):
         return 0
     data = {h.name: {k: payload.get(k) for k in h.ids if payload.get(k) is not None} for h in hooks}
     async with conn.cursor() as c:

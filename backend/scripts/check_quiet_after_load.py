@@ -51,6 +51,13 @@ async def main() -> int:
     loader.load()
     await db.open(settings.database_url, settings.owner_database_url)
     try:
+        # VIỆC TỰ CHẠY mặc định TẮT ở mọi công ty (ADR 0270 mục F) ⇒ không bật thì lần kiểm này im một cách vô nghĩa. Bản SAO này bật MỌI việc nền đã khai
+        # cho mọi công ty rồi mới quét: câu hỏi của phép kiểm là "nếu công ty bật hết thì dữ liệu nạp có im không". Chỉ ghi vào bản sao (xem đầu file).
+        async with db.owner_tx() as conn:
+            for job in registry.BACKGROUND:
+                await conn.execute("""INSERT INTO core.background (tenant_id, job, enabled) SELECT id, %s, true FROM core.tenants
+                                      ON CONFLICT (tenant_id, job) DO UPDATE SET enabled = true""", (job,))
+        print(f"đã bật {len(registry.BACKGROUND)} việc tự chạy cho mọi công ty của bản sao (mặc định tắt — ADR 0270)")
         before = await _counts()
         for i in range(rounds):
             ran = await sweeps.sweep_once()

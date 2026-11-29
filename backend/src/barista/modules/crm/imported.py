@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime
 
 from barista.api import Ctx, Denied, Input, Invalid, NotFound, field
-from barista.modules.crm import ACTIVITY, OUTCOMES, m
+from barista.modules.crm import ACTIVITY, LEAD, OUTCOMES, m
 
 ORIGIN = r"^[a-z][a-z0-9_]{1,39}$"
 
@@ -41,7 +41,7 @@ class ImportActivityIn(Input):
                                               help="Hệ nguồn cho người làm khai giờ riêng — chỉ lưu để tra, không dùng chấm hạn")
 
 
-@m.command("import_activity", resource="crm", action="manage", title="Nạp chăm sóc từ hệ khác (giữ giờ gốc)", category="setup", importable=True,
+@m.command("import_activity", subject=(LEAD, "lead_id"), resource="crm", action="manage", title="Nạp chăm sóc từ hệ khác (giữ giờ gốc)", category="setup", importable=True,
            agent="deny", min_scope="all")
 async def import_activity(ctx: Ctx, inp: ImportActivityIn) -> dict[str, Any]:
     """MỘT dòng chăm sóc đã xảy ra ở hệ khác ⇒ ``crm.activities`` (``source = 'import'``) giữ giờ gốc + người làm. Không thông báo, không hẹn, không

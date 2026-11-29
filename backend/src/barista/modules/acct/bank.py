@@ -596,7 +596,7 @@ _digest_sent: dict[str, date] = {}   # công ty → ngày đã gửi (mỗi ti�
 
 
 @m.command("cash_digest", resource=None, title="Bản tin tiền về hôm qua", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on = core.today_of(tenant_id) - 1 AND status <> 'ignored'")
+           background="acct.digests", sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on = core.today_of(tenant_id) - 1 AND status <> 'ignored'")
 async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét: một thông báo / người / ngày cho thành viên đọc được Kế toán phạm vi cả công ty (ma trận quyền — không viết cứng vai): tiền về hôm
     qua bao nhiêu, bao nhiêu chưa khớp. Bấm ⇒ thẻ "Tiền về" của hôm qua. Tin đẩy không mang số tiền (đi qua máy chủ ngoài)."""
@@ -627,7 +627,7 @@ _low_checked: dict[str, date] = {}   # công ty → ngày đã kiểm (mỗi ti�
 
 
 @m.command("cash_low_alert", resource=None, title="Báo trước tháng dự phóng âm tiền", internal=True, agent="deny",
-           sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on >= core.today_of(tenant_id) - 60")
+           background="acct.digests", sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on >= core.today_of(tenant_id) - 60")
 async def cash_low_alert(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Vòng quét buổi sáng: chạy đúng truy vấn ``acct.cashflow`` (quyền hệ thống, số gộp — nghĩa vụ mật chỉ là tổng) và đọc trường ``alert`` (tháng
     đầu tiên âm tiền — code tính, không model). Có ⇒ một thông báo cho mỗi người đọc được Kế toán phạm vi cả công ty (ma trận quyền, không viết cứng

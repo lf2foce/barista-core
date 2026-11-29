@@ -41,6 +41,10 @@ class TemplateError(ValueError):
     """Thân mẫu sai cú pháp / dùng ô lạ — lời báo cho người soạn mẫu (kèm số dòng)."""
 
 
+# Dữ kiện thuộc NGƯỜI mà giấy tờ đọc / ghi ở danh mục cá nhân & tổ chức (khoá ⇒ kiểu ô): giấy tờ tuỳ thân hiện hành, địa chỉ có loại, mã số thuế.
+FACTS = {"id_number": "text", "id_issued_on": "date", "id_issued_by": "text", "permanent_address": "text", "contact_address": "text", "tax_code": "text"}
+
+
 @dataclass(frozen=True)
 class Field:
     key: str
@@ -49,6 +53,10 @@ class Field:
     columns: tuple[Field, ...] = ()   # chỉ cho ``rows``: cột của bảng (kiểu như ô thường)
     help: str = ""
     person: bool = False   # người soạn được nhập khi hồ sơ trống (gói khai từng ô); mặc định KHÔNG — ô từ hồ sơ / công ty chỉ lấy từ nguồn
+    # DỮ KIỆN THUỘC NGƯỜI (ADR 0270 mục E): ô này là một dữ kiện định danh của MỘT NGƯỜI trên hồ sơ (``whose`` = vai gói đặt, vd "buyer"; gói trả mã người
+    # ở ``people`` của ``papers.field_values``) — đọc từ danh mục cá nhân & tổ chức, người soạn điền thì GHI VỀ người đó; tờ nào về người đó cũng có sẵn.
+    fact: str = ""
+    whose: str = ""
 
     @staticmethod
     def of(raw: dict[str, Any]) -> Field:
@@ -62,7 +70,11 @@ class Field:
             raise ValueError(f"khoá ô lạ: {raw.get('key')!r}")
         if raw.get("person") and kind == "rows":
             raise ValueError(f"ô bảng {raw.get('key')} chỉ lấy từ hồ sơ")
-        return Field(str(raw["key"]), str(raw.get("label") or raw["key"]), kind, cols, str(raw.get("help") or ""), bool(raw.get("person")))
+        fact, whose = str(raw.get("fact") or ""), str(raw.get("whose") or "")
+        if fact and (fact not in FACTS or not whose or kind != FACTS[fact]):
+            raise ValueError(f"ô {raw.get('key')}: dữ kiện thuộc người phải là một trong {sorted(FACTS)}, đúng kiểu, và nêu whose (vai của người đó trên hồ sơ)")
+        return Field(str(raw["key"]), str(raw.get("label") or raw["key"]), kind, cols, str(raw.get("help") or ""), bool(raw.get("person")) or bool(fact), fact,
+                     whose)
 
 
 @dataclass(frozen=True)

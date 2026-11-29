@@ -91,7 +91,8 @@ async def build(ctx: Ctx, op: registry.Op, payload: dict[str, Any], out: Any, *,
 
 
 async def _subject(ctx: Ctx, op: registry.Op, payload: dict[str, Any], given: dict[str, Any]) -> dict[str, Any] | None:
-    if op.subject is not None and (kind := op.subject[0]) in registry.SUBJECTS and (sid := payload.get(op.subject[1])):
+    if (key := registry.subject_key(op, payload, given)) is not None:   # cùng khai với khoá hồ sơ trên nhật ký / phiếu duyệt (ADR 0270 mục A)
+        kind, sid = key
         try:
             got = await ctx.call_as(registry.SUBJECTS[kind][1], ctx.p, subject_id=sid)
         except Exception:   # không thấy / gói của đối tượng tắt ⇒ thẻ không có nhãn hồ sơ (không làm hỏng việc soạn thẻ)

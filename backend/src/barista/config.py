@@ -159,8 +159,12 @@ class Settings(BaseSettings):
     alert_burst_quiet_s: float = 900.0     # tối đa một tin "lỗi dồn dập" / ngần ấy giây
     alert_burst_calm_s: float = 180.0      # dưới ngưỡng liên tục ngần ấy giây ⇒ tin "đã hết lỗi"
     alert_instance: str = ""               # tên bản cài trong tin; trống ⇒ tên máy của ``public_api_url``
-    # Việc theo dõi nhiều ngày (quyết định 0021): DBOS giữ nhịp ngủ / thức. Tắt ⇒ việc vẫn ghi nhận, chỉ không tự chạy.
-    work_engine: bool = True
+    # Việc theo dõi nhiều ngày (quyết định 0021): DBOS giữ nhịp ngủ / thức. Tắt ⇒ việc vẫn ghi nhận, chỉ không tự chạy. MẶC ĐỊNH TẮT (ADR 0270 mục F —
+    # không gì tự chạy khi chưa bật): bản cài muốn dùng thì đặt BARISTA_WORK_ENGINE=true, RỒI từng công ty bật việc nền "work.follow" ở Quản trị › Việc tự chạy.
+    work_engine: bool = False
+    # Một workflow ``follow`` kết thúc sau ngần này vòng (ngủ / thức) rồi được vòng đối soát dựng lại — sổ DBOS không phình trong workflow sống (ADR 0270 F).
+    # 200 vòng ≈ 50 ngày với việc chỉ tự dậy 4 lần / ngày; việc bị đánh thức nhiều thì ngắn hơn. Tối thiểu 1.
+    work_follow_rounds: int = 200
     dbos_database_url: str = ""  # trống ⇒ dùng owner_database_url (schema "dbos" trong cùng database)
     work_reconcile_s: float = 300.0
     # Giữ hạn sổ DBOS (ADR 0269 mục D): workflow ĐÃ KẾT THÚC quá ngần này ngày bị dọn cùng mọi bước / tin của nó (dbos.operation_outputs…) — workflow
@@ -169,7 +173,9 @@ class Settings(BaseSettings):
     work_prune_s: float = 21600.0   # nhịp dọn (6 giờ); lượt đầu ngay khi tiến trình lên
     # Vòng quét hạn xử lý lead (quyết định 0034): chấm hạn gọi, thu hồi, chia lại hàng chờ. 0 = tắt.
     leadflow_sweep_s: float = 60.0
-    morning_interval_s: float = 900.0   # vòng soạn đề xuất buổi sáng (0074 A) — mỗi công ty một lượt / ngày sau 6 giờ của công ty đó (0169); 0 = tắt
+    # vòng soạn đề xuất buổi sáng (0074 A) — mỗi công ty ĐÃ BẬT việc nền "core.morning" một lượt / ngày sau 6 giờ của công ty đó (0169). MẶC ĐỊNH 0 = TẮT
+    # (ADR 0270 mục F): bản cài muốn dùng thì đặt BARISTA_MORNING_INTERVAL_S=900, rồi từng công ty bật ở Quản trị › Việc tự chạy.
+    morning_interval_s: float = 0.0
     # Đăng nhập Google (quyết định 0040). client ID của mọi ứng dụng Barista (web / iOS / macOS) — id_token phải có aud thuộc danh sách này.
     google_client_ids: list[str] = []
     google_app_client_id: str = ""        # client ID app Mac dùng (loại "iOS" của Google, cũng chạy trên macOS) — trả cho app qua /v1/auth/config

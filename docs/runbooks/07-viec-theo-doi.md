@@ -5,13 +5,17 @@ Mã: `backend/src/barista/modules/work.py` (nghiệp vụ, chạy được khôn
 
 ## Chạy
 
-- Server tự bật DBOS (`BARISTA_WORK_ENGINE=1`, mặc định). Hệ thống DBOS nằm ở schema `dbos` trong cùng database
-  (`BARISTA_DBOS_DATABASE_URL` trống ⇒ dùng `BARISTA_OWNER_DATABASE_URL`). Sao lưu database là sao lưu cả hai.
-- Tắt (`BARISTA_WORK_ENGINE=0`): việc vẫn được mở / ghi, chỉ không tự kiểm. Bật lại ⇒ vòng đối soát (5 phút, ngay khi khởi
-  động) dựng workflow cho mọi việc đang mở.
+- MẶC ĐỊNH TẮT (ADR 0270 — không gì tự chạy khi chưa bật), hai lớp: (1) bản cài bật bộ máy bằng `BARISTA_WORK_ENGINE=true`; (2) từng công ty bật việc
+  tự chạy "Trợ lý theo dõi việc nhiều ngày" (`work.follow`) ở Quản trị › Việc tự chạy (hoặc nhà vận hành:
+  `python -m barista.operator --tenant "<công ty>" set-background work.follow on --by … --why …`). Thiếu một trong hai: việc vẫn được mở / ghi, chỉ
+  không tự kiểm. Bật lại ⇒ vòng đối soát (5 phút, ngay khi khởi động) dựng workflow cho mọi việc đang mở của công ty đã bật.
+- Hệ thống DBOS nằm ở schema `dbos` trong cùng database (`BARISTA_DBOS_DATABASE_URL` trống ⇒ dùng `BARISTA_OWNER_DATABASE_URL`). Sao lưu database là
+  sao lưu cả hai.
+- Một workflow kết thúc sau `BARISTA_WORK_FOLLOW_ROUNDS` vòng ngủ / thức (mặc định 200) dù việc còn mở; vòng đối soát xoá workflow cũ khỏi sổ DBOS và
+  dựng workflow mới cho cùng việc — trạng thái nằm ở `work.items` nên không mất gì (sổ DBOS không phình theo tuổi của việc).
 - Trợ lý xử lý ngoại lệ cần khoá model như chat (runbook [01](01-chay-tren-may-dev.md)); không có khoá ⇒ soạn dự thảo + lời
   báo mẫu.
-- Demo trên dữ liệu mẫu: `seed --reset` rồi bật server ⇒ ~10 giây sau: 4 việc xong (đã thu), 1 "Cần bạn xem" (GD-HSR-10B06
+- Demo trên dữ liệu mẫu: `seed --reset`, bật `work.follow` cho công ty mẫu (lệnh `set-background` ở trên), rồi bật server với `BARISTA_WORK_ENGINE=true` ⇒ ~10 giây sau: 4 việc xong (đã thu), 1 "Cần bạn xem" (GD-HSR-10B06
   quá hạn 5 ngày, trợ lý đã soạn dự thảo), 3 đang theo. Đăng nhập kế toán ⇒ màn ghim đầu "Việc đang theo". Ghi phiếu thu đủ
   cho HD-GD-HSR-10B06 ⇒ việc đóng sau ~1 giây.
 

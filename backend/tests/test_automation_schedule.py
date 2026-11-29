@@ -22,7 +22,7 @@ from barista.kernel.forms import field_specs
 from barista.kernel.principal import Principal, system_principal
 from barista.modules.flow import automations as auto
 from barista.modules.flow import timetable
-from tests.conftest import ok, owner_val, q
+from tests.conftest import background_on, ok, owner_val, q
 
 PEOPLE = [("admin", "Quản trị", "admin", "QT", True), ("gd", "Giám đốc", "director", "QT", False), ("nv", "Nhân viên", "staff", "QT", False)]
 
@@ -30,6 +30,7 @@ PEOPLE = [("admin", "Quản trị", "admin", "QT", True), ("gd", "Giám đốc",
 async def _company(packs: tuple[str, ...] = ("findings",)) -> tuple[UUID, dict[str, Principal]]:
     d = f"lich{uuid.uuid4().hex[:6]}.test"
     tid = await seed.create_tenant(f"Công ty lịch {d}", d, people=PEOPLE, packs=packs, about="thử luật theo lịch")
+    await background_on(tid, "flow.automations")   # luật tự động là việc tự chạy, mặc định tắt (ADR 0270 F) — công ty của test này bật
     return tid, {k[0]: await seed.who(tid, k[0], d) for k in PEOPLE}
 
 

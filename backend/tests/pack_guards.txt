@@ -13,6 +13,7 @@ tests/test_phone_display.py
 tests/test_pack_surface.py
 tests/test_packs_industry.py
 tests/test_permission_matrix.py
+tests/test_subject_keys.py
 tests/test_system_calls.py
 tests/test_timezone.py
 # Test đọc SỔ ĐĂNG KÝ đã nạp (không quét mã) mà luật của nó áp cho lệnh của MỌI gói đang cài — liệt kê ở REGISTRY_GUARDS của tests/test_meta.py:

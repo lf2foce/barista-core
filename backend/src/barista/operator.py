@@ -7,6 +7,7 @@ hai), qua CÙNG executor bằng quyền hệ thống (một cửa — bất bi�
   uv run python -m barista.operator --tenant "Sàn mẫu" create-role phenau_feed "Nguồn dữ liệu Phê Nâu" --by "Anh" --why "app nạp dữ liệu MKT"
   uv run python -m barista.operator --tenant "Sàn mẫu" set-grant phenau_feed mkt all read,write --by "Anh" --why "app nạp dữ liệu MKT"
   uv run python -m barista.operator --tenant "Sàn mẫu" set-setting acct.use_remittances off --by "Anh" --why "công ty không thu hộ"
+  uv run python -m barista.operator --tenant "Sàn mẫu" set-background flow.reminders on --by "Anh" --why "công ty yêu cầu bật nhắc việc"
   uv run python -m barista.operator --tenant "Sàn mẫu" install-app --name "Phê Nâu" --like-role phenau_feed \\
       --grants "mkt:all:read,write catalog:all:read,write" --secret-file /root/phenau-app.env --by "Anh" --why "HĐ 11/2026"
   uv run python -m barista.operator --tenant "Sàn mẫu" rotate-app "Phê Nâu" --secret-file /root/phenau-app-2.env --by "Anh" --why "lộ khoá"
@@ -35,7 +36,7 @@ from barista.db import db
 from barista.kernel import executor
 from barista.kernel.principal import system_principal
 
-WRITES = ("create-company", "set-grant", "set-setting", "create-role", "role-tools-defaults", "skills-defaults", "install-defaults", "install-app", "rotate-app", "revoke-app", "app-shadow", "decide")
+WRITES = ("create-company", "set-grant", "set-setting", "set-background", "create-role", "role-tools-defaults", "skills-defaults", "install-defaults", "install-app", "rotate-app", "revoke-app", "app-shadow", "decide")
 NO_ACTIONS = ("", "-", "none")
 
 
@@ -207,6 +208,9 @@ async def main(a: argparse.Namespace) -> None:
         elif a.cmd == "set-setting":
             out = await run(tid, "admin.operator_set_setting", {"key": a.key, "enabled": a.state == "on", **who}, dry_run=dry)
             print(f"{tag}{name}: {out['summary']}")
+        elif a.cmd == "set-background":
+            out = await run(tid, "admin.operator_set_background", {"job": a.job, "enabled": a.state == "on", **who}, dry_run=dry)
+            print(f"{tag}{name}: {out['summary']}")
         elif a.cmd == "create-role":
             out = await run(tid, "admin.operator_create_role", {"key": a.key, "label": a.label, "copy_from": a.copy_from, **who}, dry_run=dry)
             print(f"{tag}{name}: {out['summary']}")
@@ -268,6 +272,10 @@ def parser() -> argparse.ArgumentParser:
                         "công ty không làm thì tắt để ẩn màn của nó")
     st.add_argument("key", help="khoá cài đặt, vd acct.use_remittances")
     st.add_argument("state", choices=("on", "off"))
+    bg = sub.add_parser("set-background", parents=[write], help="bật / tắt MỘT việc tự chạy của công ty (ADR 0270 — mặc định mọi việc tắt; cùng kiểm như "
+                        "Quản trị › Việc tự chạy, không thành phiếu). Danh sách khoá: màn Quản trị › Việc tự chạy")
+    bg.add_argument("job", help="khoá việc tự chạy, vd flow.reminders, leadflow.sla, work.follow, core.morning")
+    bg.add_argument("state", choices=("on", "off"))
     r = sub.add_parser("create-role", parents=[write], help="tạo vai mới (vd vai tích hợp chỉ làm khuôn cho app)")
     r.add_argument("key")
     r.add_argument("label")

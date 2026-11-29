@@ -44,6 +44,7 @@ from barista.modules.papers import (
 )
 from barista.modules.papers.template import (
     CONTROL,
+    FACTS,
     KINDS,
     PARAGRAPH_MAX,
     Field,
@@ -94,6 +95,8 @@ async def subjects(ctx: Ctx) -> dict[str, Subject]:
             authority = raw.get("authority") or OFFICE
             if authority not in registry.RESOURCES:
                 raise RuntimeError(f"{raw['subject_kind']}: thẩm quyền {authority} chưa khai là tài nguyên của module nào")
+            if raw["subject_kind"] not in registry.SUBJECTS:   # MỘT sổ loại hồ sơ — của lõi (ADR 0270 mục E): quyền xem giấy = core.subject_visible của loại đó
+                raise RuntimeError(f"{raw['subject_kind']}: loại hồ sơ của giấy tờ phải là loại hồ sơ đã khai m.subject (core.subject_kinds)")
             out[raw["subject_kind"]] = Subject(raw["subject_kind"], raw["label"], raw.get("ref_label") or "Mã hồ sơ",
                                                {**{f.key: f for f in COMMON}, **own}, list(raw.get("starters") or []), authority)
     return out
@@ -125,16 +128,37 @@ async def _common(ctx: Ctx, entity_id: Any, draft_on: date) -> dict[str, Any]:
             "draft_date": draft_on.isoformat()}
 
 
+async def person_facts(ctx: Ctx, subj: Subject, keys: list[str], rec: dict[str, Any]) -> dict[str, Any]:
+    """DỮ KIỆN THUỘC NGƯỜI của các ô ``fact`` (ADR 0270 mục E): giấy tờ tuỳ thân hiện hành / địa chỉ / mã số thuế của người giữ vai ``whose`` trên hồ sơ —
+    đọc ở danh mục cá nhân & tổ chức (một nguồn), cho đúng những người gói đã trả ở ``people`` SAU KHI đọc hồ sơ bằng quyền người soạn. Danh mục tắt / hồ
+    sơ không nêu người ⇒ rỗng (ô thành ô thiếu, người soạn điền — điền xong ghi về người đó)."""
+    people = {str(k): v for k, v in (rec.get("people") or {}).items() if v}
+    wanted = {subj.fields[k].whose for k in keys if subj.fields[k].fact and subj.fields[k].whose in people}
+    got: dict[str, dict[str, Any]] = {}
+    for role in sorted(wanted):
+        facts = await ctx.call_system_optional("parties.identity_facts", party_id=people[role])
+        if facts:
+            doc = facts["documents"].get("national_id") or facts["documents"].get("passport") or {}
+            got[role] = {"id_number": doc.get("number"), "id_issued_on": doc.get("issued_on"), "id_issued_by": doc.get("issued_by"),
+                         "permanent_address": facts["addresses"].get("permanent"), "contact_address": facts["addresses"].get("contact"),
+                         "tax_code": facts["tax_code"]}
+    return jsonable({k: got[f.whose][f.fact] for k in keys if (f := subj.fields[k]).fact and f.whose in got and not empty(got[f.whose].get(f.fact))})
+
+
 def _rows(subj: Subject, keys: list[str], rec: dict[str, Any], common: dict[str, Any],
-          carried: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Ô của một bản: giá trị hồ sơ trước; hồ sơ trống ⇒ giữ dữ kiện người đã nhập ở bản trước; không có cả hai ⇒ ô thiếu (value None)."""
+          carried: dict[str, dict[str, Any]], facts: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Ô của một bản: giá trị hồ sơ trước; ô dữ kiện thuộc NGƯỜI ⇒ danh mục cá nhân & tổ chức (``facts``); hồ sơ trống ⇒ dữ kiện người đã nhập cho HỒ SƠ này
+    (kể cả nhập trên tờ khác); không có gì ⇒ ô thiếu (value None)."""
     values = {**common, **jsonable(rec.get("values") or {})}
     src = {"subject_kind": subj.kind, "subject_id": str(rec["subject_id"]), "ref": rec["ref"]}
     out = {}
     for k in keys:
         f = subj.fields[k]
         v = values.get(k)
-        if not empty(v):
+        if empty(v) and facts and not empty(facts.get(k)):   # dữ kiện của người trên hồ sơ — một nguồn ở danh mục, không phải chữ người gõ trên tờ này
+            out[k] = {"key": k, "label": f.label, "kind": f.kind, "value": facts[k], "display": fmt(facts[k], f.kind), "origin": "record",
+                      "source": {"party": True}, "reason": "", "entered_by": None, "entered_at": None}
+        elif not empty(v):
             out[k] = {"key": k, "label": f.label, "kind": f.kind, "value": v, "display": fmt(v, f.kind), "origin": "record",
                       "source": {"common": True} if k in COMMON_KEYS else src, "reason": "", "entered_by": None, "entered_at": None}
         elif k in carried and f.person:   # ô công ty / ô hồ sơ không bao giờ lấy dữ kiện người nhập, kể cả bản cũ lỡ có
@@ -490,7 +514,8 @@ async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
     rec = await record(ctx, t["subject_kind"], inp.ref)
     if rec.get("blocked"):
         raise Invalid(f"{rec['title']}: {rec['blocked']} — không lập {t['name'].lower()} được")
-    sheet = await _sheet(ctx, subj, blocks, rec, today(), {})
+    # dữ kiện đã nhập cho hồ sơ này trên tờ trước có sẵn ngay ở tờ mới (ADR 0270 mục E)
+    sheet = await _sheet(ctx, subj, blocks, rec, today(), await _entries(ctx, {"subject_kind": t["subject_kind"], "subject_id": rec["subject_id"]}, subj))
     out = await _insert(ctx, kind=KIND_PREFIX + t["key"], kind_label=t["name"], title=sheet.filled.title.upper(), abbr=t["abbr"], layout="contract",
                         summary=f"{t['name']} — {rec['title']}", recipient="", content=_content(t, sheet.filled, sheet.notes), ref=rec["ref"],
                         authority=t["authority"] or subj.authority)
@@ -512,7 +537,8 @@ class Sheet:
 
 async def _sheet(ctx: Ctx, subj: Subject, blocks: list[Any], rec: dict[str, Any], draft_on: date,
                  entries: dict[str, dict[str, Any]], paragraphs: dict[str, str] | None = None) -> Sheet:
-    rows = _rows(subj, list(used(blocks)), rec, await _common(ctx, rec.get("entity_id"), draft_on), entries)
+    keys = list(used(blocks))
+    rows = _rows(subj, keys, rec, await _common(ctx, rec.get("entity_id"), draft_on), entries, await person_facts(ctx, subj, keys, rec))
     marks, notes = await _notes(ctx, rows)
     filled = fill(blocks, subj.fields, {k: r["value"] for k, r in rows.items()}, marks, paragraphs)
     for b in filled.blocks:   # lớp của tờ giấy: ô CÔNG TY (pháp nhân, tài khoản…) tách khỏi số từ hồ sơ — sửa ở hai chỗ khác nhau
@@ -531,10 +557,11 @@ def sheet_basis(subj: Subject, d: dict[str, Any], sheet: Sheet) -> dict[str, str
             mark({"title": sheet.filled.title, "body": sheet.filled.markdown, "notes": sheet.notes})}
 
 
-async def _entries(ctx: Ctx, doc_id: Any, subj: Subject) -> dict[str, dict[str, Any]]:
-    """Dữ kiện người nhập của giấy — dòng mới nhất mỗi ô; chỉ ô gói cho người nhập (ô công ty / ô hồ sơ không bao giờ lấy từ đây)."""
+async def _entries(ctx: Ctx, d: dict[str, Any], subj: Subject) -> dict[str, dict[str, Any]]:
+    """Dữ kiện người nhập của HỒ SƠ (ADR 0270 mục E — khoá (loại hồ sơ, mã hồ sơ, ô), không theo tờ): dòng mới nhất mỗi ô, nhập trên tờ nào của hồ sơ cũng
+    dùng chung ⇒ tờ sau có sẵn, không gõ lại. Chỉ ô gói cho người nhập (ô công ty / ô hồ sơ không bao giờ lấy từ đây). Đọc bằng RLS: ai thấy hồ sơ."""
     got = await ctx.all("""SELECT DISTINCT ON (key) key, value, display, reason, entered_by, entered_at FROM papers.entries
-                           WHERE document_id = %s ORDER BY key, entered_at DESC, id DESC""", (doc_id,))
+                           WHERE subject_kind = %s AND subject_id = %s ORDER BY key, entered_at DESC, id DESC""", (d["subject_kind"], d["subject_id"]))
     return {r["key"]: {"key": r["key"], "label": subj.fields[r["key"]].label, "kind": subj.fields[r["key"]].kind, "value": r["value"],
                        "display": r["display"], "origin": "person", "source": {"person": True}, "reason": r["reason"],
                        "entered_by": r["entered_by"], "entered_at": r["entered_at"]}
@@ -583,7 +610,7 @@ async def live(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, di
     """Giấy chưa cấp số theo SỐ MỚI NHẤT, bằng quyền NGƯỜI ĐANG XEM / BẤM (0251) — mở, tải, ban hành đều qua đây."""
     t, subj, blocks = await _template_of(ctx, d)
     rec = await _record_of(ctx, d)
-    return t, subj, rec, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d["id"], subj), await _paragraphs(ctx, d["id"], blocks))
+    return t, subj, rec, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d, subj), await _paragraphs(ctx, d["id"], blocks))
 
 
 async def live_document(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
@@ -632,7 +659,7 @@ async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
         rec = await _record_of(ctx, d, clicker=True)
     except (NotFound, Invalid):
         return {}   # hồ sơ mất / trỏ chỗ khác ⇒ handler báo lỗi rõ
-    return sheet_basis(subj, d, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d["id"], subj),
+    return sheet_basis(subj, d, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d, subj),
                                              await _paragraphs(ctx, d["id"], blocks)))
 
 
@@ -675,9 +702,42 @@ async def set_field(ctx: Ctx, inp: SetField) -> dict[str, Any]:
         value = parse_value(inp.value, f.kind)
     except ValueError as e:
         raise Invalid(f"{f.label}: {e}") from None
-    await ctx.exec("INSERT INTO papers.entries (document_id, key, value, display, reason, entered_by) VALUES (%s, %s, %s, %s, %s, %s)",
-                   (d["id"], inp.key, Jsonb(value), fmt(value, f.kind), inp.reason.strip(), ctx.p.user_id))
+    party = (rec.get("people") or {}).get(f.whose) if f.fact else None
+    if party and await _note_fact(ctx, party, f, value, f"giấy {d['kind_label']} {d['ref']}".strip()):
+        # dữ kiện THUỘC NGƯỜI ⇒ ghi về người đó ở danh mục (một nguồn): giấy này và mọi giấy sau về người đó đọc lại như số sống — không lưu bản chép theo giấy
+        return {"paper_id": d["id"], "key": inp.key, "summary": f"{f.label}: {fmt(value, f.kind)} — đã ghi vào hồ sơ của người đó, giấy sau không phải điền lại"}
+    # dữ kiện thuộc HỒ SƠ: khoá theo hồ sơ (không theo tờ) — ``document_id`` chỉ ghi "nhập trên tờ nào"
+    await ctx.exec("""INSERT INTO papers.entries (document_id, subject_kind, subject_id, key, value, display, reason, entered_by)
+                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                   (d["id"], d["subject_kind"], d["subject_id"], inp.key, Jsonb(value), fmt(value, f.kind), inp.reason.strip(), ctx.p.user_id))
     return {"paper_id": d["id"], "key": inp.key, "summary": f"{f.label}: {fmt(value, f.kind)}"}
+
+
+async def _note_fact(ctx: Ctx, party_id: Any, f: Field, value: Any, source: str) -> bool:
+    """Ghi MỘT dữ kiện thuộc người về danh mục cá nhân & tổ chức (hợp đồng hẹp ``parties.note_identity`` — người soạn đã đọc hồ sơ có người này bằng quyền của
+    họ). Ngày / nơi cấp bổ sung vào giấy tờ tuỳ thân hiện hành; chưa có số giấy tờ thì chưa ghi được (False ⇒ lưu theo hồ sơ như dữ kiện thường). Danh mục
+    tắt ⇒ False."""
+    assert f.fact in FACTS
+    if f.fact in ("permanent_address", "contact_address"):
+        got = await ctx.call_system_optional("parties.note_identity", party_id=party_id, address_kind=f.fact.removesuffix("_address"), address=str(value), source=source)
+    elif f.fact == "tax_code":
+        got = await ctx.call_system_optional("parties.note_identity", party_id=party_id, tax_code=str(value), source=source)
+        if got and got.get("conflict"):
+            raise Invalid("Mã số thuế này đang thuộc một người / tổ chức khác trong danh mục — kiểm tra lại (đã ghi vào danh sách nghi trùng)")
+    else:
+        now = (await ctx.call_system_optional("parties.identity_facts", party_id=party_id) or {}).get("documents", {})
+        doc = now.get("national_id") or now.get("passport")
+        if f.fact == "id_number":
+            number = "".join(str(value).split())
+            kind = "national_id" if number.isdigit() else "passport"   # CCCD / CMND chỉ có chữ số; có chữ ⇒ hộ chiếu
+            got = await ctx.call_system_optional("parties.note_identity", party_id=party_id, document={"kind": kind, "number": number}, source=source)
+        elif doc is None:
+            return False
+        else:
+            got = await ctx.call_system_optional("parties.note_identity", party_id=party_id, source=source, document={
+                "kind": "national_id" if "national_id" in now else "passport", "number": doc["number"],
+                **({"issued_on": value} if f.fact == "id_issued_on" else {"issued_by": str(value)})})
+    return got is not None
 
 
 class WriteParagraph(Input):
@@ -717,15 +777,15 @@ async def write_paragraph(ctx: Ctx, inp: WriteParagraph) -> dict[str, Any]:
 
 async def seen(ctx: Ctx, docs: list[dict[str, Any]]) -> set[str]:
     """Mã những giấy theo mẫu trong ``docs`` mà người xem đọc được hồ sơ nguồn — một lần hỏi mỗi loại hồ sơ. Gói tắt / không trả ⇒ không thấy."""
-    by: dict[str, list[str]] = {}
-    for d in docs:
-        if d.get("template_version_id") is not None:
-            by.setdefault(d["subject_kind"], []).append(str(d["subject_id"]))
-    ok: set[str] = set()
-    for kind, ids in by.items():
-        for got in await ctx.plugs("papers.subjects_seen", subject_kind=kind, ids=sorted(set(ids))):
-            ok |= {str(x) for x in got}
-    return {str(d["id"]) for d in docs if d.get("template_version_id") is not None and str(d["subject_id"]) in ok}
+    # MỘT sổ loại hồ sơ (ADR 0270 mục E): hỏi thẳng Postgres ``core.subject_visible`` — hàm của module sở hữu hồ sơ, chạy bằng quyền người xem (không còn
+    # điểm cắm ``papers.subjects_seen`` riêng của giấy tờ). Loại chưa khai / gói của nó tắt ⇒ không thấy.
+    pairs = sorted({(d["subject_kind"], str(d["subject_id"])) for d in docs if d.get("template_version_id") is not None and d.get("subject_id")})
+    if not pairs:
+        return set()
+    rows = await ctx.all("""SELECT k, i FROM unnest(%s::text[], %s::uuid[]) AS x(k, i) WHERE core.subject_visible(k, i)""",
+                         ([k for k, _ in pairs], [i for _, i in pairs]))
+    ok = {(r["k"], str(r["i"])) for r in rows}
+    return {str(d["id"]) for d in docs if d.get("template_version_id") is not None and (d["subject_kind"], str(d["subject_id"])) in ok}
 
 
 async def visible(ctx: Ctx, docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -782,6 +842,8 @@ async def _compose_panel(ctx: Ctx, d: dict[str, Any], subj: Subject, sheet: Shee
 def _source(r: dict[str, Any], names: dict[str, str]) -> str:
     if r["origin"] == "person":
         return f"{r['display']} — {names.get(str(r['entered_by']), 'người nhập')} nhập {_when(r['entered_at'])}" + (f" · {r['reason']}" if r["reason"] else "")
+    if r["source"].get("party"):
+        return f"{r['display']} — từ hồ sơ của người đó ở Cá nhân & tổ chức"
     return f"{r['display']} — {'thông tin công ty' if r['source'].get('common') else 'từ hồ sơ ' + str(r['source'].get('ref', ''))}"
 
 
@@ -817,6 +879,12 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
                 else:
                     gaps.append(ui.field(f.label, "Hồ sơ chưa có (hoặc bạn không được xem) — bổ sung ở hồ sơ gốc" if not f.person else "Người lập giấy điền"))
             sections.append(ui.section(f"Còn thiếu — chưa {fam['issue'].lower()} được", gaps))
+        # dữ kiện đã nhập cho HỒ SƠ (có thể từ tờ trước) hiện sẵn — chip sửa được (ADR 0225, 0270): sửa một lần, mọi tờ của hồ sơ theo
+        typed = [r for r in rows.values() if r["origin"] == "person"]
+        if typed and fill_ok:
+            again = [ui.act("papers.set_field", f"Sửa: {r['label']}", {"paper_id": str(d["id"]), "key": r["key"]}, values={"value": r["display"]}) for r in typed]
+            sections.append(ui.section("Đã nhập cho hồ sơ này — dùng chung cho mọi giấy của hồ sơ, sửa được",
+                                       [ui.field(r["label"], r["display"], action=a) for r, a in zip(typed, again, strict=True)]))
         if sheet.company:   # ô CÔNG TY: một dòng, không bắt điền từng giấy; người quản trị thấy đường tới đúng màn khai
             admin = ctx.p.can("core.admin", "manage")   # người khai được (quản trị) mới có đường tới màn khai; người khác chỉ đọc một dòng
             sections.append(ui.section("", [ui.field("Thông tin công ty", f"Công ty chưa khai {_label(subj, sheet.company).lower()} — {COMPANY_FIX}",

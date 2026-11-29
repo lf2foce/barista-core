@@ -46,6 +46,7 @@ from barista.api import (
     like,
     line,
     num,
+    story,
     ui,
     web,
     zone,
@@ -286,6 +287,21 @@ class ThreadIn(SubjectIn):
     around: int | None = field("Mở quanh tin", None, ge=1, hidden=True, help="Mở luồng quanh một tin (từ kết quả tìm)")
 
 
+@m.story("Trao đổi trên dòng thời gian của hồ sơ", resource="talk")
+async def story_rows(ctx: Ctx, inp: registry.StoryIn) -> list[dict[str, Any]] | None:
+    """Phần của Trao đổi trên DÒNG THỜI GIAN của một hồ sơ (ADR 0270 mục B): tin trong luồng gắn hồ sơ đó — ai thấy hồ sơ thì thấy luồng (RLS); tin đã thu
+    hồi không hiện chữ. Phòng / tin riêng tự là luồng trò chuyện, không kể lại thành dòng thời gian."""
+    if inp.kind.startswith("talk."):
+        return None
+    rows = await ctx.all("""SELECT msg.id, msg.body, msg.created_at, msg.recalled_at IS NOT NULL AS recalled, u.name AS author
+                            FROM talk.messages msg JOIN talk.threads t ON t.id = msg.thread_id LEFT JOIN core.users u ON u.id = msg.author_id
+                            WHERE t.subject_kind = %s AND t.subject_id = %s AND (%s::timestamptz IS NULL OR msg.created_at < %s)
+                            ORDER BY msg.created_at DESC LIMIT %s""", (inp.kind, inp.subject_id, inp.before, inp.before, inp.limit))
+    return [story.row(r["created_at"], "message", "Tin đã thu hồi" if r["recalled"] else " ".join(r["body"].split())[:140], actor=r["author"] or "",
+                      open={"query": "talk.thread", "input": {"subject_kind": inp.kind, "subject_id": str(inp.subject_id), "around": r["id"]}})
+            for r in rows]
+
+
 @m.query("thread", resource="talk", title="Trao đổi trên một hồ sơ / khách / phòng / tin riêng")
 async def thread(ctx: Ctx, inp: ThreadIn) -> dict[str, Any]:
     """Trao đổi về một đối tượng (100 tin gần nhất; ``before`` ⇒ tin cũ hơn; ``around`` ⇒ quanh một tin) — người gọi phải thấy được đối tượng."""
@@ -328,7 +344,7 @@ class Post(Input):
     reply_to: int | None = field("Trả lời tin", None, ge=1, hidden=True)
 
 
-@m.command("post", resource="talk", title="Gửi vào trao đổi")   # KHÔNG promotable: trợ lý chỉ soạn trong trao đổi (0115) — tin đã gửi người khác đã đọc
+@m.command("post", subject=("*subject_kind", "subject_id"), resource="talk", title="Gửi vào trao đổi")   # KHÔNG promotable: trợ lý chỉ soạn trong trao đổi (0115) — tin đã gửi người khác đã đọc
 async def post(ctx: Ctx, inp: Post) -> dict[str, Any]:
     """Nhắn tin / gửi tin / thông báo / báo cho mọi người trong MỘT luồng trao đổi (hồ sơ, phòng nhắn tin nhóm, tin riêng đã mở). Trợ lý chỉ soạn (người bấm mới gửi). Gửi lại cùng khoá chống lặp ⇒ không thành hai tin. Chữ tin không vào nhật ký (0115)."""
     if not inp.body.strip():
@@ -463,7 +479,7 @@ class PostFile(Input):
     content_b64: str = field("Nội dung tệp (base64)", "", hidden=True, audit=False, agent=False, max_length=FILE_MAX * 4 // 3 + 8)
 
 
-@m.command("post_file", resource="talk", title="Gửi tệp vào trao đổi", agent="deny")
+@m.command("post_file", subject=("*subject_kind", "subject_id"), resource="talk", title="Gửi tệp vào trao đổi", agent="deny")
 async def post_file(ctx: Ctx, inp: PostFile) -> dict[str, Any]:
     """MỘT tệp = MỘT tin (kèm chú thích nếu có). Nội dung tệp đi KÈM lệnh (``ctx.files["file"]`` — route ``POST /v1/talk/files`` đọc từ thân
     request, chặn cỡ ngay khi đọc), đầu vào chỉ mang cỡ + sha256 ⇒ nhật ký / chống lặp không giữ nội dung. Kiểm cỡ + loại theo nội dung ở server;
@@ -686,7 +702,7 @@ class FollowIn(Input):
     following: bool = field("Theo dõi", True, hidden=True)
 
 
-@m.command("follow",
+@m.command("follow", subject=("*subject_kind", "subject_id"),
            reversible="Bấm lại để bỏ theo dõi",
            resource="talk", title="Theo dõi / bỏ theo dõi trao đổi", agent="deny")
 async def follow(ctx: Ctx, inp: FollowIn) -> dict[str, Any]:
