@@ -283,7 +283,7 @@ __version__ = "1.88.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              đối tượng (mục B). Lệnh ghi của gói chưa khai: nêu số ở ``core_guards.json`` › ``commands_without_subject``. Migration base/126 — chỉ thêm cột
 #                              Mục B — DÒNG THỜI GIAN là cơ chế lõi: ``@m.story(nhãn, resource=, kinds=)`` trên ``async (ctx, inp: StoryIn)`` góp dòng cho hồ sơ
 #                              (điểm cắm chung ``core.story``); ``story.row(at, loại, tiêu đề, …)``, ``story.block(ctx, loại, id)`` khối cho thẻ, ``story.TYPES``;
-#                              truy vấn ``core.story`` (chia trang theo thời điểm, lọc loại dòng, gom hồ sơ ``related``). Không migration
+#                              truy vấn ``core.story`` (chia trang theo thời điểm, lọc loại dòng, gom hồ sơ ``related``); ``story.seen(ctx, loại, id)`` hồ sơ như người gọi thấy. Không migration
 #                              Mục F — KHÔNG GÌ TỰ CHẠY KHI CHƯA BẬT: ``Module.background(tên, nhãn, help=)`` khai việc nền (khoá ``<module>.<tên>``);
 #                              ``@m.command(..., sweep=…, background=<khoá>)`` / ``always="<lý do>"``; ``@m.on(sự kiện, background=<khoá>)``. Mặc định TẮT ở mọi
 #                              công ty (sổ ``core.background``, migration base/128) — vòng quét của gói CHƯA khai tự thành một việc nền riêng mang tên lệnh và

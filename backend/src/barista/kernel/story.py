@@ -50,8 +50,10 @@ def _when(at: datetime) -> str:
     return f"{t.day} tháng {t.month}, {t.year} {t:%H:%M}"
 
 
-async def _seen(ctx: Ctx, kind: str, sid: Any) -> dict[str, Any] | None:
-    """Hồ sơ như NGƯỜI XEM thấy (thao tác đối tượng của module sở hữu) — None: loại lạ / không thấy / gói của hồ sơ tắt."""
+async def seen(ctx: Ctx, kind: str, sid: Any) -> dict[str, Any] | None:
+    """Hồ sơ như NGƯỜI XEM thấy (thao tác đối tượng của module sở hữu, bằng quyền người xem): ``{title, owner_id, team_id, state, open, related?}`` — None: loại
+    chưa khai ``m.subject`` / không thấy / gói của hồ sơ tắt. Công bố ở ``barista.api.story.seen``: module gắn thứ của mình vào hồ sơ của module KHÁC (văn bản,
+    giấy tờ…) kiểm "người gọi thấy hồ sơ này" bằng đúng hàm này trước khi ghi cặp khoá."""
     if kind not in registry.SUBJECTS:
         return None
     try:
@@ -63,7 +65,7 @@ async def _seen(ctx: Ctx, kind: str, sid: Any) -> dict[str, Any] | None:
 
 async def _related(ctx: Ctx, kind: str, subj: dict[str, Any]) -> list[tuple[str, UUID, str]]:
     """(loại, mã, nhãn) các hồ sơ liên quan người xem THẤY — chỉ loại hồ sơ cha đã khai ``related=``; trùng / chính nó / mã hỏng ⇒ bỏ."""
-    allowed, out, seen = registry.SUBJECT_RELATED.get(kind, ()), [], set()
+    allowed, out, done = registry.SUBJECT_RELATED.get(kind, ()), [], set()
     for r in subj.get("related") or [] if allowed else []:
         if not isinstance(r, dict) or r.get("kind") not in allowed or len(out) >= RELATED_MAX:
             continue
@@ -71,10 +73,10 @@ async def _related(ctx: Ctx, kind: str, subj: dict[str, Any]) -> list[tuple[str,
             rid = r["id"] if isinstance(r.get("id"), UUID) else UUID(str(r.get("id")))
         except ValueError:
             continue
-        if (r["kind"], rid) in seen:
+        if (r["kind"], rid) in done:
             continue
-        seen.add((r["kind"], rid))
-        if (got := await _seen(ctx, r["kind"], rid)) is not None:
+        done.add((r["kind"], rid))
+        if (got := await seen(ctx, r["kind"], rid)) is not None:
             out.append((r["kind"], rid, f"{registry.SUBJECTS[r['kind']][0]}: {got.get('title') or ''}".strip(": ")))
     return out
 
@@ -121,7 +123,7 @@ async def rows(ctx: Ctx, kind: str, sid: UUID, *, types: tuple[str, ...] = (), b
                subj: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], bool]:
     """Các dòng người xem thấy của hồ sơ ``(kind, sid)`` + hồ sơ liên quan, mới nhất trước — (dòng, còn nữa?). ``subj``: hồ sơ đã tra sẵn (khỏi tra lại).
     Chỉ chạy trong thao tác của LÕI (điểm cắm chỉ module chủ hỏi được) — module khác dùng ``block`` / gọi truy vấn ``core.story``."""
-    subj = subj or await _seen(ctx, kind, sid)
+    subj = subj or await seen(ctx, kind, sid)
     if subj is None:
         return [], False
     targets = [(kind, sid, "")] + await _related(ctx, kind, subj)
@@ -178,7 +180,7 @@ async def story(ctx: Ctx, inp: StoryQuery) -> dict[str, Any]:
     tiền, giấy tờ, lịch… của nó và của hồ sơ liên quan, mới nhất trước. Chỉ khi người hỏi THẤY hồ sơ; mỗi phần hiện theo quyền của người hỏi với phần đó."""
     if bad := [t for t in inp.types if t not in registry.STORY_TYPES]:
         raise Invalid(f"Loại dòng lạ: {', '.join(bad)} — một trong {', '.join(registry.STORY_TYPES)}")
-    subj = await _seen(ctx, inp.subject_kind, inp.subject_id)
+    subj = await seen(ctx, inp.subject_kind, inp.subject_id)
     if subj is None:
         raise NotFound("Không thấy hồ sơ này (hoặc bạn không có quyền xem)")
     got, more = await rows(ctx, inp.subject_kind, inp.subject_id, types=tuple(inp.types), before=inp.before, limit=inp.limit, subj=subj)

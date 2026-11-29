@@ -17,7 +17,7 @@ export type WordTable = { t: "table"; id: string; cols: number[]; rows: { cells:
 export type WordBlock = WordPara | WordTable;
 export type WordPage = { w: number; h: number; ml: number; mr: number; mt: number; mb: number };
 export type WordDocRef = { id: string; title: string; version: number; updatedAt: string };
-export type WordOps = { home: string; view: string; save: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string };
+export type WordOps = { home: string; view: string; save: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string; attach: string };
 export type WordData = {
   documentId: string; title: string; version: number; editable: boolean; page: WordPage; blocks: WordBlock[]; notes: string[];
   docxUrl: string; pdfUrl: string; documents: WordDocRef[];
@@ -25,6 +25,8 @@ export type WordData = {
   ops: WordOps; uploadUrl: string;
   /** Gửi vào phòng: nơi gửi do máy chủ liệt kê (null = công ty chưa bật Tin nhắn / người này không dùng được ⇒ không vẽ nút). */
   share: { targets: { value: string; label: string }[] } | null;
+  /** Hồ sơ văn bản đang gắn vào (ADR 0270): tên như người xem thấy + lối mở do máy chủ gửi; null = chưa gắn. */
+  record: { title: string; open: { query: string; input: Record<string, string> } | null } | null;
   /** Cuộc trò chuyện với agent của văn bản (màn Soạn thảo) — server lưu, mở lại văn bản là thấy lại. */
   chat: { role: "user" | "agent"; text: string; note?: string; sources?: AssistSource[] }[];
   /** Mô tả màn Soạn thảo gửi kèm văn bản (``word.view``): có ⇒ mở văn bản là vào màn Soạn thảo (agent bên trái) — một giao diện soạn. */
@@ -101,8 +103,14 @@ export function decodeWord(x: unknown): WordData {
         const sources = decodeSources(t.sources);
         return { role: t.role as "user" | "agent", text: str(t.text), ...(str(t.note) ? { note: str(t.note) } : {}), ...(sources.length ? { sources } : {}) };
       }),
-    ops: { home: op(ops.home), view: op(ops.view), save: op(ops.save), versions: op(ops.versions), restore: op(ops.restore), archive: op(ops.archive), rename: op(ops.rename), assist: op(ops.assist), create: op(ops.create), send: op(ops.send) },
+    ops: { home: op(ops.home), view: op(ops.view), save: op(ops.save), versions: op(ops.versions), restore: op(ops.restore), archive: op(ops.archive), rename: op(ops.rename), assist: op(ops.assist), create: op(ops.create), send: op(ops.send), attach: op(ops.attach) },
     uploadUrl: /^\/v1\/[a-z0-9_/-]+$/.test(str(o.upload_url)) ? str(o.upload_url) : "",
+    record: o.record && typeof o.record === "object" ? (() => {
+      const r = obj(o.record), go = obj(r.open);
+      const input: Record<string, string> = {};
+      for (const [k, v] of Object.entries(obj(go.input))) if (typeof v === "string") input[k] = v;
+      return { title: str(r.title), open: op(go.query) ? { query: op(go.query), input } : null };
+    })() : null,
     share: o.share && typeof o.share === "object" ? {
       targets: arr(obj(o.share).targets).map((t) => ({ value: str(obj(t).value), label: str(obj(t).label) })).filter((t) => t.value && t.label),
     } : null,

@@ -25,7 +25,7 @@ ALWAYS = {"core.purge_idempotency", "core.purge_import_rows", "admin.review_agen
           "acct.link_receivable_parties", "acct.check_money", "meet.end_stale", "meet.purge_signals"}
 # Vòng quét của module trong repo CHƯA khai việc nền (lõi tự coi mỗi lệnh là một việc nền riêng, mặc định tắt) — module sở hữu gom vào việc nền có nhãn
 # (``Module.background`` + ``background=``) hoặc khai ``always=``; chỉ được GIẢM.
-UNDECLARED = {"parties.end_guardians_of_age", "schedule.extend_series", "crm.remind_appointments", "crm.heal_appointments"}
+UNDECLARED: set[str] = set()
 
 
 def _ours() -> set[str]:

@@ -17,7 +17,7 @@ from barista import seed
 from barista.http_api import app
 from barista.kernel import executor, registry
 from barista.modules.word import docx_model as dm
-from tests.conftest import ok, q
+from tests.conftest import ok, owner_val, q
 
 PEOPLE = [("chu", "Trần Minh Khôi", "admin", "QT", True), ("an", "Lê Hoài An", "staff", "HCNS", False), ("binh", "Đỗ Thanh Bình", "staff", "HCNS", False)]
 
@@ -246,7 +246,7 @@ def test_the_pack_is_optional_and_every_write_is_closed_to_the_assistant() -> No
     assert pack.kind == "capability" and not pack.always_on and registry.MODULE_PACK["word"] == "word"
     writes = [o for o in registry.OPS.values() if o.module == "word" and o.kind == "command"]
     assert {o.name for o in writes} == {"word.add", "word.save", "word.restore", "word.rename", "word.archive", "word.assist",
-                                         "word.create", "word.send"}
+                                         "word.create", "word.send", "word.attach"}
     assert all(o.agent == "deny" for o in writes)
 
 
@@ -613,3 +613,30 @@ async def test_review_against_ticked_documents_names_the_document_each_mismatch_
     # một giao diện soạn: văn bản mở từ đâu cũng kèm mô tả màn Soạn thảo (cùng thao tác với màn Soạn thảo của Giấy tờ)
     assert opened["studio"]["doc"] == {k: v for k, v in word._studio_spec().items() if isinstance(v, str) and k not in ("title", "module")}
     assert opened["studio"]["doc"]["assist"] == "word.assist" and opened["studio"]["forms"]                              # đọc lại vẫn biết lần rà đó so với mấy tài liệu
+
+
+async def test_a_document_is_attached_to_a_record_its_owner_sees_and_found_from_it() -> None:
+    """ADR 0270 mục E: văn bản Word gắn hồ sơ bằng cùng cặp khoá (subject_kind, subject_id) với giấy tờ — phải THẤY hồ sơ mới gắn được; từ hồ sơ liệt kê
+    được văn bản CỦA NGƯỜI XEM; gỡ được; văn bản vẫn là của riêng người tạo (người khác thấy hồ sơ cũng không thấy văn bản)."""
+    w = await _company()
+    an, binh = w["an"], w["binh"]
+    lead = str((await ok(an, "flow.create_task", title="Việc Văn Bản"))["task_id"])               # một hồ sơ của gói nền (việc của riêng An)
+    ref = {"subject_kind": "flow.task", "subject_id": lead}
+    made = await ok(an, "word.create", title="Thư gửi khách", **ref)                             # soạn TỪ hồ sơ: gắn sẵn
+    did = str(made["document_id"])
+    block = next(b for b in (await q(an, "word.view", document_id=did))["blocks"] if b.get("type") == "word")
+    assert block["record"]["subject_id"] == lead and block["record"]["open"]["query"] and "Việc Văn Bản" in block["record"]["title"]
+    mine = await q(an, "word.of_subject", **ref)
+    assert [i["title"] for i in mine["items"]] == ["Thư gửi khách"] and {a["command"] for a in mine["actions"]} == {"word.create", "word.attach"}
+    assert [r["title"] for r in (await q(an, "word.list", **ref))["rows"]] == ["Thư gửi khách"]
+    assert (await q(an, "word.list"))["rows"]                                                    # không lọc: mọi văn bản của mình
+    # người khác không thấy việc của An ⇒ không gắn được văn bản của mình vào đó
+    theirs = str((await ok(binh, "word.create", title="Của Bình"))["document_id"])
+    assert (await executor.run(binh, "word.attach", {"document_id": theirs, **ref})).status == "not_found"
+    assert (await executor.run(binh, "word.create", {"title": "Lén gắn", **ref})).status == "not_found"
+    assert not any(i.get("open") for i in (await q(binh, "word.of_subject", **ref))["items"])    # văn bản là của riêng người tạo
+    log = await owner_val("SELECT row_to_json(a) FROM core.audit_log a WHERE command = 'word.create' AND subject_id = %s", (did,))
+    assert log["subject_kind"] == "word.document"                                                # lệnh trên văn bản mang khoá của nó (mục A)
+    out = await ok(an, "word.attach", document_id=did)                                           # để trống hồ sơ = gỡ
+    assert "gỡ" in out["summary"].lower() and not any(i.get("open") for i in (await q(an, "word.of_subject", **ref))["items"])
+    assert "record" not in next(b for b in (await q(an, "word.view", document_id=did))["blocks"] if b.get("type") == "word")

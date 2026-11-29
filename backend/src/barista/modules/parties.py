@@ -23,6 +23,7 @@ from barista.api import (
     Screen,
     SearchIn,
     SearchTerms,
+    StoryIn,
     SubjectRef,
     can_run,
     dong,
@@ -447,9 +448,11 @@ def normalized(kind: str, value: str) -> str:
 async def _root(ctx: Ctx, party_id: UUID) -> UUID:
     """Đi theo con trỏ gộp tới người đang giữ lại. Không có dòng ⇒ NotFound (khác công ty hoặc không có quyền)."""
     root = await ctx.val(
-        """WITH RECURSIVE up AS (SELECT id, merged_into FROM parties.parties WHERE id = %s
-                                 UNION SELECT p.id, p.merged_into FROM parties.parties p JOIN up ON p.id = up.merged_into)
-           SELECT id FROM up WHERE merged_into IS NULL""", (party_id,))
+        # câu đọc mở đầu bằng SELECT (CTE đệ quy nằm trong truy vấn con): chạy được cả trong bước tính CĂN CỨ chỉ-đọc của lệnh khác (0071 — giấy tờ đọc người
+        # trên hồ sơ lúc tính căn cứ phát hành, ADR 0270)
+        """SELECT q.id FROM (WITH RECURSIVE up AS (SELECT id, merged_into FROM parties.parties WHERE id = %s
+                                                   UNION SELECT p.id, p.merged_into FROM parties.parties p JOIN up ON p.id = up.merged_into)
+                             SELECT id FROM up WHERE merged_into IS NULL) q""", (party_id,))
     if root is None:
         raise NotFound("Không thấy cá nhân / tổ chức")
     return root
@@ -458,9 +461,9 @@ async def _root(ctx: Ctx, party_id: UUID) -> UUID:
 async def _cluster(ctx: Ctx, party_id: UUID) -> list[UUID]:
     root = await _root(ctx, party_id)
     rows = await ctx.all(
-        """WITH RECURSIVE down AS (SELECT id FROM parties.parties WHERE id = %s
-                                   UNION SELECT p.id FROM parties.parties p JOIN down ON p.merged_into = down.id)
-           SELECT id FROM down""", (root,))
+        """SELECT q.id FROM (WITH RECURSIVE down AS (SELECT id FROM parties.parties WHERE id = %s
+                                                     UNION SELECT p.id FROM parties.parties p JOIN down ON p.merged_into = down.id)
+                             SELECT id FROM down) q""", (root,))
     return [r["id"] for r in rows]
 
 
@@ -932,7 +935,25 @@ async def end_relation(ctx: Ctx, inp: EndRelation) -> dict[str, Any]:
     return {"relation_id": inp.relation_id}
 
 
-@m.command("end_guardians_of_age", resource="parties.contacts", title="Kết thúc giám hộ khi đủ tuổi", internal=True, agent="deny",
+@m.story("Đồng ý và quan hệ trên dòng thời gian của một người", resource="parties.contacts", kinds=("parties.party",))
+async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]]:
+    """Phần của danh mục trên DÒNG THỜI GIAN của một người (ADR 0270 mục B, C): các lần ghi đồng ý / rút đồng ý — bằng quyền người xem (RLS liên hệ). Giấy tờ
+    tuỳ thân và địa chỉ KHÔNG kể ở đây (quyền riêng ``parties.identity``); đổi tên / liên hệ do lõi kể từ lịch sử trường."""
+    ids = await _cluster(ctx, inp.subject_id)
+    rows = await ctx.all("""SELECT c.purpose, c.granted, c.source, c.at, u.name AS who FROM parties.consents c LEFT JOIN core.users u ON u.id = c.recorded_by
+                            WHERE c.party_id = ANY(%s) AND (%s::timestamptz IS NULL OR c.at < %s) ORDER BY c.at DESC LIMIT %s""",
+                         (ids, inp.before, inp.before, inp.limit))
+    return [story.row(r["at"], "note", f"{CONSENT_PURPOSE.get(r['purpose'], r['purpose'])}: {'đồng ý' if r['granted'] else 'không đồng ý'}",
+                      detail=r["source"] or "", actor=r["who"] or "") for r in rows]
+
+
+# VIỆC TỰ CHẠY (ADR 0270 mục F): mặc định TẮT ở mọi công ty — quản trị bật ở Quản trị › Việc tự chạy
+GUARDIANS = m.background("guardians", "Kết thúc giám hộ khi người được giám hộ đủ tuổi",
+                         help="Tới ngày người được giám hộ đủ tuổi theo quy định, quan hệ giám hộ tự kết thúc; hai bên (nếu có đăng nhập) và người quản lý "
+                              "liên hệ nhận một thông báo. Tắt: quan hệ giữ nguyên tới khi có người kết thúc bằng tay.")
+
+
+@m.command("end_guardians_of_age", resource="parties.contacts", title="Kết thúc giám hộ khi đủ tuổi", internal=True, agent="deny", background=GUARDIANS,
            sweep="""SELECT DISTINCT r.tenant_id FROM parties.relations r WHERE r.kind = 'guardian_of' AND r.ended_on IS NULL
                     AND EXISTS (SELECT 1 FROM parties.birth_dates b WHERE b.tenant_id = r.tenant_id)""")
 async def end_guardians_of_age(ctx: Ctx, inp: NoInput) -> dict[str, int]:
@@ -1277,11 +1298,11 @@ async def _identity(ctx: Ctx, ids: list[UUID]) -> dict[str, Any]:
 
 @m.query("identity_facts", resource="parties", title="Giấy tờ tuỳ thân và địa chỉ của một người (gói khác gọi)", internal=True, agent="deny",
          callers=("papers",), family="identity",
-         why="papers và gói khai consumes(\"identity\") soạn GIẤY TỜ cho một hồ sơ (giao dịch, khoản hưởng…): người soạn đã đọc hồ sơ đó bằng quyền của "
+         why="papers và gói khai consumes(\"identity\") soạn GIẤY TỜ cho một hồ sơ của mình: người soạn đã đọc hồ sơ đó bằng quyền của "
              "họ và giấy phải in tên + giấy tờ tuỳ thân + địa chỉ của người trên hồ sơ. Trước ADR 0270 người soạn gõ lại các dữ kiện này trên TỪNG tờ; nay đọc "
              "một nguồn. Trả giấy tờ hiện hành theo loại {number, label, issued_on, issued_by, expires_on}, mã số thuế, địa chỉ theo loại — không liên hệ, "
              "không ngày sinh, không quan hệ, không người khác."
-             " [id: người gọi thấy — party_id của người trên hồ sơ mà module gọi đã đọc bằng RLS của người soạn (khách của giao dịch, người hưởng của khoản)]")
+             " [id: người gọi thấy — party_id của người trên hồ sơ mà module gọi đã đọc bằng RLS của người soạn (vd người mua, người nhận tiền trên hồ sơ đó)]")
 async def identity_facts(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     return await _identity(ctx, await _cluster(ctx, inp.party_id))
 

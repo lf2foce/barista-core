@@ -611,7 +611,11 @@ async def case_view(ctx: Ctx, inp: CaseView) -> dict[str, Any]:
                           " WHERE t.case_id = %s AND t.status NOT IN ('cancelled') ORDER BY t.status = 'done', t.due_on NULLS LAST", (case["id"],))
     if tasks:
         blocks.append(ui.b_list([_task_item(t) for t in tasks], "Việc của hồ sơ"))
-    if talk := await ctx.call_as_optional("talk.block", ctx.p, subject_kind="flow.case", subject_id=case["id"]):   # gói Trao đổi (0046)
+    # MỘT luồng trao đổi cho một hồ sơ (ADR 0270 mục E): hồ sơ theo chặng BÁM một đối tượng (đơn, giao dịch…) trao đổi ở luồng của CHÍNH đối tượng đó —
+    # thẻ của đối tượng, thẻ này, hành trình khách cùng thấy một luồng; hồ sơ tự do (không bám gì) giữ luồng riêng. Người xem không thấy đối tượng / gói
+    # Trao đổi tắt ⇒ không có khối, thẻ vẫn mở (0046).
+    home = {"subject_kind": case["subject_kind"], "subject_id": case["subject_id"]} if case["subject_id"] else {"subject_kind": "flow.case", "subject_id": case["id"]}
+    if talk := await ctx.call_as_optional("talk.block", ctx.p, **home):
         blocks.append(talk)
     done = sum(1 for st in ev["stages"] if st["state"] == "done")
     actions = []

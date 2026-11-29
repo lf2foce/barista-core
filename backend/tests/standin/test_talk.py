@@ -57,13 +57,17 @@ async def test_shared_cards_are_references_rerun_with_the_viewers_rights(who: Wh
 
 
 async def test_case_discussion_sits_on_the_case_card(who: Who) -> None:
+    """MỘT luồng cho một hồ sơ (ADR 0270 mục E): hồ sơ theo chặng bám một đơn trao đổi ở luồng của CHÍNH đơn — thẻ hồ sơ của gói lẫn thẻ quy trình của lõi
+    cùng hiện luồng đó, không có luồng thứ hai trên ``flow.case``."""
     sale3, ketoan = await who("sale3"), await who("ketoan")
     o = await helpers.signed(who, owner="sale3")
     case = str(await helpers.case_id(o["order_id"]))
-    await ok(ketoan, "talk.post", subject_kind="flow.case", subject_id=case, body="Phiếu đặt hàng thiếu chữ ký", mentions=[sale3.email])
+    await ok(ketoan, "talk.post", subject_kind="orderdesk.order", subject_id=str(o["order_id"]), body="Phiếu đặt hàng thiếu chữ ký", mentions=[sale3.email])
     page = await q(sale3, "orderdesk.case_file", code=o["code"])
     assert _thread(page)["messages"][0]["body"] == "Phiếu đặt hàng thiếu chữ ký" and _thread(page)["messages"][0]["mentions_me"]
-    assert (await executor.query(await who("sale1"), "talk.thread", {"subject_kind": "flow.case", "subject_id": case})).status == "not_found"
+    direct = await q(sale3, "flow.case", case_id=case)                              # mở thẳng thẻ quy trình: cùng luồng của đơn
+    assert _thread(direct)["subject_kind"] == "orderdesk.order" and _thread(direct)["messages"][0]["body"] == "Phiếu đặt hàng thiếu chữ ký"
+    assert (await executor.query(await who("sale1"), "talk.thread", {"subject_kind": "orderdesk.order", "subject_id": str(o["order_id"])})).status == "not_found"
 
 
 async def test_without_the_talk_pack_cards_still_open() -> None:

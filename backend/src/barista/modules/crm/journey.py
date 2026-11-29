@@ -9,6 +9,7 @@ from psycopg import errors as pg
 from barista.api import (
     Conflict,
     Ctx,
+    Denied,
     Event,
     Input,
     NotFound,
@@ -159,7 +160,14 @@ async def story_rows(ctx: Ctx, inp: StoryIn) -> list[dict[str, Any]] | None:
     if inp.kind == LEAD:
         leads = [inp.subject_id]
     else:
-        ids = await ctx.call_system("parties.cluster", party_id=inp.subject_id)
+        # mã người do người xem nêu ⇒ tra các định danh đã gộp bằng QUYỀN NGƯỜI XEM ở danh mục (không quyền hệ thống — ADR 0125): không đọc được danh mục
+        # thì phần Khách hàng không góp gì cho hồ sơ người này
+        try:
+            ids = await ctx.call_as_optional("parties.cluster", ctx.p, party_id=inp.subject_id)
+        except (Denied, NotFound):
+            ids = None
+        if not ids:
+            return []
         leads = [r["id"] for r in await ctx.all("SELECT l.id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE c.party_id = ANY(%s) LIMIT 50", (ids,))]
     if not leads:
         return []

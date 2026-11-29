@@ -286,7 +286,8 @@
   "story": [
    "TYPES",
    "block",
-   "row"
+   "row",
+   "seen"
   ],
   "tenancy": [
    "active_members",

@@ -7,8 +7,10 @@
   Người xem thiếu ``resource`` / gói của module tắt ⇒ phần đó không góp, không lỗi. Loại dòng: ``story.TYPES``.
 * LÕI TỰ GÓP (không khai gì): đổi trường (``m.tracks`` + ``ctx.track``), phiếu duyệt và thao tác đã chạy (lệnh khai ``subject=`` — mục A), tệp của hồ sơ.
 * HỒ SƠ LIÊN QUAN: ``m.subject(loại, nhãn, related=("<loại khác>", …))`` + thao tác đối tượng trả thêm ``"related": [{"kind": …, "id": …}]`` ⇒ dòng của các
-  hồ sơ đó (cái người xem thấy) gom vào dòng thời gian của hồ sơ này. Hợp đồng: ``kernel/story.py``."""
+  hồ sơ đó (cái người xem thấy) gom vào dòng thời gian của hồ sơ này. Hợp đồng: ``kernel/story.py``.
+* GẮN THỨ CỦA MÌNH VÀO HỒ SƠ CỦA MODULE KHÁC: ``await story.seen(ctx, loại, id)`` — hồ sơ như người gọi thấy (None = loại chưa khai / không thấy / gói tắt);
+  kiểm bằng hàm này trước khi ghi cặp ``(subject_kind, subject_id)`` lên dòng của mình."""
 
-from barista.kernel.story import TYPES, block, row
+from barista.kernel.story import TYPES, block, row, seen
 
-__all__ = ["TYPES", "block", "row"]
+__all__ = ["TYPES", "block", "row", "seen"]

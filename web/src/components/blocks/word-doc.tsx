@@ -414,6 +414,7 @@ export function WordEditor({ initial, notify, handleRef, lead, onReview, reviewR
               ) : null}
             </button>
           ) : null}
+          {data.record ? <RecordPill data={data} disabled={dirty} onDetached={reload} notify={notify} /> : null}
           <span className="inline-flex h-8 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface">
             {maximize ? (
               <button type="button" className={PILL} onClick={maximize.toggle} aria-pressed={maximize.on} aria-label={maximize.on ? "Thu nhỏ" : "Phóng to"}
@@ -836,3 +837,39 @@ function readSegments(sheet: HTMLElement): Segment[] {
   return out;
 }
 
+
+
+/** Hồ sơ văn bản đang gắn vào (ADR 0270): chạm mở đúng hồ sơ đó (lối mở do máy chủ gửi), nút × gỡ khỏi hồ sơ — văn bản không đổi. */
+function RecordPill({ data, disabled, onDetached, notify }: { data: WordData; disabled: boolean; onDetached: () => void; notify: (text: string, bad?: boolean) => void }) {
+  const desk = useDesk();
+  const [busy, setBusy] = useState(false);
+  const record = data.record;
+  if (!record) return null;
+  const go = record.open;
+  async function detach() {
+    if (!data.ops.attach || busy) return;
+    setBusy(true);
+    try {
+      const r = await api.command(data.ops.attach, { document_id: data.documentId }, newKey());
+      if (r.status !== "ok") notify(r.error || "Không gỡ được khỏi hồ sơ", true);
+      else onDetached();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="inline-flex h-8 max-w-64 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface">
+      <button type="button" className="t14m min-w-0 truncate px-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              disabled={!go} title={record.title ? `Thuộc hồ sơ: ${record.title}` : "Văn bản đang gắn vào một hồ sơ"}
+              onClick={() => { if (go) desk.openPage(go.query, go.input, record.title || "Hồ sơ"); }}>
+        {record.title || "Hồ sơ"}
+      </button>
+      {data.ops.attach ? (
+        <button type="button" className="px-2 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                disabled={disabled || busy} onClick={() => void detach()} title="Gỡ khỏi hồ sơ (văn bản giữ nguyên)" aria-label="Gỡ khỏi hồ sơ">
+          ×
+        </button>
+      ) : null}
+    </span>
+  );
+}

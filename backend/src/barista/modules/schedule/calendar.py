@@ -300,7 +300,13 @@ async def markers(ctx: Ctx, inp: MarkersIn) -> dict[str, Any]:
 
 # ── Vòng quét: kéo dài các chuỗi lặp còn chạy để luôn có lần lặp trong 90 ngày tới ──
 
-@m.command("extend_series", resource="schedule", title="Kéo dài lịch lặp", internal=True, agent="deny",
+# VIỆC TỰ CHẠY (ADR 0270 mục F): mặc định TẮT ở mọi công ty — quản trị bật ở Quản trị › Việc tự chạy. Tắt ⇒ chuỗi lặp dừng ở các lần đã sinh (90 ngày
+# kể từ lúc tạo / lần kéo dài cuối); bật lại thì vòng quét sinh tiếp.
+SERIES = m.background("series", "Kéo dài lịch lặp",
+                      help="Lịch lặp đang chạy tự sinh thêm các lần trong 90 ngày tới; lần trùng người / phòng bị bỏ có lý do và người tạo chuỗi nhận một thông báo.")
+
+
+@m.command("extend_series", resource="schedule", title="Kéo dài lịch lặp", internal=True, agent="deny", background=SERIES,
            sweep="SELECT DISTINCT tenant_id FROM schedule.series WHERE status = 'active' AND horizon_until < now() + interval '83 days'")
 async def extend_series(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Quyền hệ thống: mỗi chuỗi đang chạy sinh thêm lần lặp tới 90 ngày tới. Lần trùng người / phòng thành ngoại lệ đã huỷ có lý do (không thử lại),

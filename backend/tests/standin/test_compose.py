@@ -497,3 +497,46 @@ async def test_free_paragraph_written_by_the_agent_is_on_the_sheet_and_only_writ
     assert "Khách thanh toán 30% khi ký" in text and "tiến độ dự án." not in text
     assert (await executor.run(sale, "papers.write_paragraph", {"paper_id": pid, "key": "thoa_thuan", "text": "sửa sau phát hành"})).status == "invalid"
     assert "compose" not in (await q(admin, "papers.view", paper_id=pid))["sheet"]                  # đã cấp số ⇒ hết "Soạn với agent"
+
+
+async def test_what_is_typed_once_belongs_to_the_record_and_papers_are_found_from_it(who: Who) -> None:
+    """ADR 0270 mục E — giấy tờ đi HAI chiều, dữ kiện nhập MỘT lần: dữ kiện người soạn điền khoá theo HỒ SƠ (tờ sau của cùng đơn có sẵn, đơn khác thì không);
+    từ hồ sơ liệt kê được giấy của nó bằng quyền người xem; phát hành phát sự kiện mang khoá hồ sơ, vào dòng thời gian của đơn, và nhật ký mang khoá tờ giấy."""
+    admin, sale, other = await who("admin"), await who("sale1"), await who("sale3")
+    tid = await slip_template(admin)
+    code = await new_order(admin, sale)
+    order_id = await owner_val("SELECT id FROM orderdesk.orders WHERE code = %s AND tenant_id = %s", (code, admin.tenant_id))
+    first = await ok(sale, "papers.start_draft", template_id=tid, ref=code)
+    assert ADDRESS in first["missing"]
+    await ok(sale, "papers.set_field", paper_id=str(first["paper_id"]), key="customer_address", value="Số 9 phố Mẫu, Hà Nội", reason="khách cung cấp")
+    row = await owner_val("SELECT row_to_json(e) FROM papers.entries e WHERE key = 'customer_address' AND subject_id = %s", (order_id,))
+    assert row["subject_kind"] == pack.ORDER and row["document_id"] == str(first["paper_id"])   # khoá theo hồ sơ; tờ chỉ là "nhập ở đâu"
+
+    second = await ok(sale, "papers.start_draft", template_id=tid, ref=code)                    # tờ SAU của cùng đơn: có sẵn, không hỏi lại
+    assert ADDRESS not in second["missing"]
+    page = await q(sale, "papers.view", paper_id=str(second["paper_id"]))
+    typed = section(page, "Đã nhập cho hồ sơ này")["fields"]                                    # chip sửa được (ADR 0225): sửa một lần, mọi tờ theo
+    assert typed[0]["value"] == "Số 9 phố Mẫu, Hà Nội" and typed[0]["action"]["command"] == "papers.set_field"
+    await ok(sale, "papers.set_field", paper_id=str(second["paper_id"]), key="customer_address", value="Số 10 phố Mẫu, Hà Nội")
+    assert "Số 10 phố Mẫu" in docx_text((await q(sale, "papers.export", paper_id=str(first["paper_id"])))["docx_b64"])   # tờ đầu (chưa phát hành) theo cùng dữ kiện
+    elsewhere = await ok(sale, "papers.start_draft", template_id=tid, ref=await new_order(admin, sale, customer="Khách Khác"))
+    assert ADDRESS in elsewhere["missing"]                                                      # đơn KHÁC không thừa hưởng
+
+    # chiều ngược: từ hồ sơ ra giấy — chỉ người thấy đơn + đọc được giấy
+    mine = await q(sale, "papers.of_subject", subject_kind=pack.ORDER, subject_id=str(order_id))
+    assert len([i for i in mine["items"] if i.get("open")]) == 2 and all(i["open"]["query"] == "papers.view" for i in mine["items"])
+    hidden = await q(other, "papers.of_subject", subject_kind=pack.ORDER, subject_id=str(order_id))
+    assert not any(i.get("open") for i in hidden["items"])                                      # sale khác không thấy đơn ⇒ không thấy giấy của đơn
+    listed = await q(sale, "papers.list", subject_kind=pack.ORDER, subject_id=str(order_id))
+    assert {str(r["id"]) for r in listed["rows"]} == {str(first["paper_id"]), str(second["paper_id"])}
+
+    out = await issued(admin, str(first["paper_id"]))
+    ev = await owner_val("SELECT row_to_json(e) FROM core.events e WHERE type = 'papers.issued' AND payload->>'paper_id' = %s", (str(first["paper_id"]),))
+    assert ev["payload"]["subject_kind"] == pack.ORDER and ev["payload"]["subject_id"] == str(order_id) and ev["payload"]["symbol"] == out["symbol"]
+    assert (ev["subject_kind"], ev["subject_id"]) == ("papers.document", str(first["paper_id"]))   # khoá của LỆNH phát hành (mục A): chính tờ giấy
+    log = await owner_val("SELECT row_to_json(a) FROM core.audit_log a WHERE command = 'papers.issue' AND subject_id = %s", (first["paper_id"],))
+    assert log["subject_kind"] == "papers.document" and log["status"] == "ok"
+    told = [i for b in (await q(admin, "core.story", subject_kind=pack.ORDER, subject_id=str(order_id), types=["paper"]))["blocks"]
+            if b.get("type") == "list" for i in b["items"]]
+    assert any(out["symbol"] in i["title"] for i in told) and sum(1 for i in told if i["title"].startswith("Lập ")) == 2
+    assert (await executor.query(other, "core.story", {"subject_kind": pack.ORDER, "subject_id": str(order_id)})).status == "not_found"

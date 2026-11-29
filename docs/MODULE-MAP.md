@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1090 thao tác (307 nội bộ) · 22 bên nghe sự kiện.
+17 gói · 31 module · 1117 thao tác (321 nội bộ) · 22 bên nghe sự kiện.
 
 ## Gói
 
@@ -32,16 +32,16 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (20 file) | 69 | 87 | 59 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 43 | 58 | 13 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 45 | 60 | 14 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối ngoài | `base` | `connectors` | `modules/connectors.py` | 10 | 6 | 6 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py` | 37 | 45 | 11 |
-| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 50 | 42 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/story.py` | 37 | 46 | 11 |
+| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 24 | 52 | 43 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
-| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 51 | 35 |
+| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 52 | 36 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 15 | 23 | 12 |
@@ -53,14 +53,14 @@
 | `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 15 | 32 | 16 |
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 8 | 7 | 8 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
-| `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (3 file) | 13 | 17 | 3 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 20 | 17 | 20 |
+| `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (3 file) | 13 | 20 | 5 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 27 | 22 | 27 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
-| `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 18 | 7 |
+| `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
-| `word` | Văn bản Word | `word` | `word` | `modules/word/` (3 file) | 8 | 8 | 2 |
+| `word` | Văn bản Word | `word` | `word` | `modules/word/` (3 file) | 9 | 11 | 3 |
 | `work` | Việc theo dõi | `base` | `work` | `modules/work.py` | 6 | 5 | 3 |
 
 ## Từng module
@@ -191,6 +191,8 @@
   - `core.default_role_ai_tier` ← `admin`
   - `core.default_role_tools` ← `admin`
   - `core.install_skill` ← `admin`
+- **Điểm cắm của module này** (điểm ← thao tác cắm vào):
+  - `core.story` ← `crm.plug_story`, `flow.plug_story`, `papers.plug_story`, `parties.plug_story`, `talk.plug_story`
 - **Vòng quét:** `core.purge_idempotency`, `core.purge_import_rows`
 
 ### `crm` — Khách hàng
@@ -235,14 +237,14 @@
   - `crm.lead_story` ← —
   - `crm.offering` ← —
   - `crm.offering_options` ← —
-- **Cắm vào:** `schedule.calendar_items`, `schedule.markers`, `schedule.quick_add`
-- **Sự kiện phát:** `crm.lead_assigned`, `crm.lead_created`, `crm.lead_outcome_recorded`, `crm.lead_stage_changed`, `subject.changed`
-- **Nghe sự kiện:** `parties.party_renamed` → `crm.follow_party_name`, `schedule.booking_changed` → `crm.on_booking_changed`, `compose.piece_opened` → `crm.piece_opened`
+- **Cắm vào:** `core.story`, `schedule.calendar_items`, `schedule.markers`, `schedule.quick_add`
+- **Sự kiện phát:** `crm.customer_renamed`, `crm.lead_assigned`, `crm.lead_created`, `crm.lead_outcome_recorded`, `crm.lead_stage_changed`, `subject.changed`
+- **Nghe sự kiện:** `parties.contact_changed` → `crm.follow_party_contacts`, `parties.party_renamed` → `crm.follow_party_name`, `compose.piece_opened` → `crm.piece_opened`
 - **Cò tự động hoá:** `crm.lead_assigned`, `crm.lead_created`, `crm.lead_stage_changed`
 - **Chỉ số:** `crm.metric_appointments`, `crm.metric_calls`, `crm.metric_connected`, `crm.metric_leads`
 - **Tìm nhanh:** `crm.search_customers`
 - **Đối tượng:** `crm.lead`
-- **Vòng quét:** `crm.heal_appointments`, `crm.remind_appointments`
+- **Vòng quét:** `crm.remind_appointments`
 
 ### `findings` — Báo cáo chạy song song
 
@@ -274,7 +276,7 @@
   - `flow.module_task` → `follow_up`
   - `flow.subject_status` → `follow_up`
 - **Gọi họ thao tác bằng quyền hệ thống:** `check`, `metric`, `subject`
-- **Cắm vào:** `schedule.markers`, `talk.message_actions`
+- **Cắm vào:** `core.story`, `schedule.markers`, `talk.message_actions`
 - **Sự kiện phát:** `flow.plan_closed`, `flow.plan_created`, `flow.plan_reopened`, `flow.task_cancelled`, `flow.task_done`, `flow.task_reopened`
 - **Nghe sự kiện:** `asks.item_answered` → `flow.brief_answered`, `subject.changed` → `flow.on_subject_changed`, `subject.created` → `flow.on_subject_created`, `(mọi cò)` → `flow.run_automations`, `flow.automation_due` → `flow.run_dated_automation`, `flow.automation_scheduled` → `flow.run_scheduled_automation`, `subject.changed` → `flow.wake_checked_tasks`
 - **Cò tự động hoá:** `flow.plan_closed`
@@ -416,14 +418,17 @@
   - `papers.field_values` ← —
   - `papers.studio_doc` ← `word.plug_studio_doc`
   - `papers.subject_options` ← —
-  - `papers.subjects_seen` ← —
+- **Cắm vào:** `core.story`
+- **Sự kiện phát:** `papers.issued`
 - **Tìm nhanh:** `papers.search_papers`
+- **Đối tượng:** `papers.document`
 
 ### `parties` — Cá nhân & tổ chức
 
-- **Tài nguyên quyền:** `parties`, `parties.contacts`
+- **Tài nguyên quyền:** `parties`, `parties.contacts`, `parties.identity`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `parties.attach_contact` ← `crm`
+  - `parties.birthdays_soon` ← `crm`
   - `parties.call_consent` ← `meet`
   - `parties.cluster` ← `crm`
   - `parties.contact_card` ← `crm`
@@ -431,8 +436,12 @@
   - `parties.ensure_member` ← `hr`, `pay`
   - `parties.ensure_person` ← `crm`
   - `parties.ensure_supplier` ← `acct`
+  - `parties.identity_facts` ← `papers`
   - `parties.logins` ← `hr`
+  - `parties.match_contacts` ← `crm`
   - `parties.names` ← `acct`, `hr`, `pay`
+  - `parties.note_birth_date` ← `crm`
+  - `parties.note_identity` ← `papers`
   - `parties.record_contact_consent` ← `crm`
   - `parties.resolve_for_payment` ← `acct`, `hr`, `pay`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
@@ -443,12 +452,17 @@
   - `parties.ensure_counterparty` → `identity`
   - `parties.ensure_member` → `identity`
   - `parties.ensure_person` → `identity`
+  - `parties.identity_facts` → `identity`
   - `parties.names` → `identity`
+  - `parties.note_birth_date` → `identity`
+  - `parties.note_identity` → `identity`
   - `parties.record_contact_consent` → `consent`
   - `parties.referrers_on` → `structure`
   - `parties.resolve_for_payment` → `identity`
-- **Sự kiện phát:** `parties.guardian_ended`, `parties.party_renamed`
+- **Cắm vào:** `core.story`
+- **Sự kiện phát:** `parties.contact_changed`, `parties.guardian_ended`, `parties.party_renamed`
 - **Tìm nhanh:** `parties.search_parties`
+- **Đối tượng:** `parties.party`
 - **Vòng quét:** `parties.end_guardians_of_age`
 
 ### `pay` — Lương & thù lao
@@ -489,6 +503,7 @@
   - `talk.message_actions` ← `flow.plug_message_actions`
   - `talk.thread_actions` ← `meet.plug_thread_actions`
   - `talk.thread_files` ← `kb.plug_thread_files`
+- **Cắm vào:** `core.story`
 - **Nghe sự kiện:** `admin.team_members_changed` → `talk.team_room_on_members`, `admin.team_saved` → `talk.team_room_on_save`
 - **Tìm nhanh:** `talk.search_files`, `talk.search_messages`
 - **Đối tượng:** `talk.direct`, `talk.room`
@@ -510,6 +525,7 @@
 - **Mã:** `word/__init__.py`, `word/docx_model.py`, `word/forms.py`
 - **Tài nguyên quyền:** —
 - **Cắm vào:** `papers.authoring`, `papers.studio_doc`
+- **Đối tượng:** `word.document`
 
 ### `work` — Việc theo dõi
 

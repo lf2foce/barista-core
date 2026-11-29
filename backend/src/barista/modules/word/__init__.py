@@ -41,12 +41,12 @@ from barista.api import (
     convert,
     field,
     files,
+    story,
     today,
     ui,
     web,
     zone,
 )
-from barista.kernel import registry
 from barista.modules.word import docx_model as dm
 from barista.modules.word import forms
 
@@ -100,13 +100,10 @@ DOC = "word.document"
 
 
 async def _subject_title(ctx: Ctx, kind: str, subject_id: UUID | None) -> dict[str, Any] | None:
-    """Hồ sơ như NGƯỜI GỌI thấy (thao tác đối tượng của module sở hữu, bằng quyền người gọi) — None: loại chưa khai / không thấy / gói tắt."""
-    if not kind or subject_id is None or kind == DOC or kind not in registry.SUBJECTS:
+    """Hồ sơ như NGƯỜI GỌI thấy (``story.seen`` — thao tác đối tượng của module sở hữu, bằng quyền người gọi) — None: loại chưa khai / không thấy / gói tắt."""
+    if not kind or subject_id is None or kind == DOC:
         return None
-    try:
-        return await ctx.call_as_optional(registry.SUBJECTS[kind][1], ctx.p, subject_id=subject_id)
-    except NotFound:
-        return None
+    return await story.seen(ctx, kind, subject_id)
 
 
 async def _check_subject(ctx: Ctx, kind: str, subject_id: UUID | None) -> tuple[str, UUID | None]:
@@ -305,7 +302,7 @@ async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 
 
 @m.command("attach", resource=None, title="Gắn văn bản Word vào hồ sơ", agent="deny", subject=(DOC, "document_id"),
-           purpose="Gắn một văn bản Word của mình vào hồ sơ (giao dịch, khách…) để mở lại từ đúng hồ sơ đó; để trống hồ sơ là gỡ.",
+           purpose="Gắn một văn bản Word của mình vào một hồ sơ để mở lại từ đúng hồ sơ đó; để trống hồ sơ là gỡ.",
            reversible="Gỡ khỏi hồ sơ hoặc gắn sang hồ sơ khác bất kỳ lúc nào — văn bản không đổi.")
 async def attach(ctx: Ctx, inp: AttachIn) -> dict[str, Any]:
     """Màn hồ sơ gọi với hồ sơ điền sẵn; người dùng chỉ chọn văn bản (không gõ mã — ADR 0225). Phải THẤY hồ sơ mới gắn được; không đổi ai đọc được văn bản."""

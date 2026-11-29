@@ -10,6 +10,7 @@
   số đổi giữa lúc xem và lúc bấm ⇒ căn cứ của lệnh (0071, ``issue_basis``) báo "xem lại". Còn ô thiếu ⇒ không ban hành.
 """
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -85,6 +86,9 @@ class Subject:
     authority: str = OFFICE   # tài nguyên THẨM QUYỀN mặc định của giấy lập từ loại hồ sơ này (gói khai ``authority`` — ADR 0251)
 
 
+log = logging.getLogger("barista.papers")
+
+
 async def subjects(ctx: Ctx) -> dict[str, Subject]:
     out: dict[str, Subject] = {}
     for got in await ctx.plugs("papers.field_catalog", system=True):
@@ -95,8 +99,11 @@ async def subjects(ctx: Ctx) -> dict[str, Subject]:
             authority = raw.get("authority") or OFFICE
             if authority not in registry.RESOURCES:
                 raise RuntimeError(f"{raw['subject_kind']}: thẩm quyền {authority} chưa khai là tài nguyên của module nào")
-            if raw["subject_kind"] not in registry.SUBJECTS:   # MỘT sổ loại hồ sơ — của lõi (ADR 0270 mục E): quyền xem giấy = core.subject_visible của loại đó
-                raise RuntimeError(f"{raw['subject_kind']}: loại hồ sơ của giấy tờ phải là loại hồ sơ đã khai m.subject (core.subject_kinds)")
+            if raw["subject_kind"] not in registry.SUBJECTS:
+                # MỘT sổ loại hồ sơ — của lõi (ADR 0270 mục E): quyền xem giấy = core.subject_visible của loại đó. Gói CŨ (trước api 1.88) còn khai loại chỉ có
+                # trong sổ riêng của giấy tờ ⇒ loại đó tạm không lập giấy được (ghi log), các loại khác và cả gói vẫn chạy — không làm sập Giấy tờ.
+                log.error("giấy tờ: loại hồ sơ %s chưa khai m.subject (core.subject_kinds) — bỏ qua loại này; gói cần khai loại hồ sơ (api 1.88)", raw["subject_kind"])
+                continue
             out[raw["subject_kind"]] = Subject(raw["subject_kind"], raw["label"], raw.get("ref_label") or "Mã hồ sơ",
                                                {**{f.key: f for f in COMMON}, **own}, list(raw.get("starters") or []), authority)
     return out
