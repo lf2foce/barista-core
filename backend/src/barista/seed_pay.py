@@ -117,16 +117,21 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
     await run(hr, "timekeeping.upsert_pattern", code="HC", name="Giờ hành chính", weekdays="1,2,3,4,5", starts="08:00", ends="17:00", break_minutes=60,
               grace_minutes=5)
     await run(hr, "timekeeping.install_leave_types")
+    # Kỳ đã chốt = tháng gần nhất mà SAU nó còn ít nhất hai ngày làm việc tới hôm qua — đoạn "đang làm dở" (giờ chấm có cờ chờ xét, quên bấm ra ca chưa bổ sung)
+    # cần ngày làm việc để nằm vào. Đầu tháng (ngày 1, hoặc cuối tuần / lễ đầu tháng) tháng này chưa có ngày làm việc nào ⇒ chốt tháng trước nữa, tháng vừa
+    # qua là đoạn đang làm dở. Trước đây luôn lấy tháng trước ⇒ ngày 1 mọi "việc tháng này" rơi vào kỳ chốt, kỳ không chốt đủ người (01/12/2026).
+    yesterday = today() - timedelta(days=1)
     first = add_months(month_of(today()), -1)
+    while len(working_days(add_months(first, 1), yesterday, weekdays=[1, 2, 3, 4, 5], holidays=holidays(add_months(first, 1), today()))) < 2:
+        first = add_months(first, -1)
     for local, *_ in STAFF:
         await run(hr, "timekeeping.enrol", person=f"{local}@{domain}", pattern_code="HC", site_code="VP", mode="punch", valid_from=first.isoformat())
     await run(w["chu"], "timekeeping.enrol", person=f"nhansu@{domain}", pattern_code="HC", site_code="VP", mode="exception", valid_from=first.isoformat())
-    await run(hr, "timekeeping.grant_annual_leave", year=first.year)
-    if first.year != today().year:
-        await run(hr, "timekeeping.grant_annual_leave", year=today().year)
-    # lịch sử giờ chấm (như tệp xuất của máy chấm, có IP): ngày làm việc của tháng trước + tháng này tới hôm qua
-    days = working_days(first, today() - timedelta(days=1), weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
-    prev = [d for d in days if d < month_of(today())]
+    for year in range(first.year, today().year + 1):
+        await run(hr, "timekeeping.grant_annual_leave", year=year)
+    # lịch sử giờ chấm (như tệp xuất của máy chấm, có IP): ngày làm việc của kỳ đã chốt + đoạn đang làm dở tới hôm qua
+    days = working_days(first, yesterday, weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
+    prev = [d for d in days if d < add_months(first, 1)]
     ot_day, leave_day, unpaid_day, forgot_day = prev[-2], prev[-4], prev[-6], prev[-7]
     outside = {("nvbinh", prev[-3]), ("nvbinh", prev[-8]), ("nvbinh", days[-2]), ("nvan", days[-1])}
     for i, d in enumerate(days):

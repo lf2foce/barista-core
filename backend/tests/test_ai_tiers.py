@@ -21,7 +21,7 @@ from barista import ai_policy, seed, workspaces
 from barista.agent import chat, llm, reliability, usage, voice
 from barista.config import settings
 from barista.db import db
-from barista.kernel import alerts, auth, executor
+from barista.kernel import alerts, auth, clock, executor
 from barista.kernel.principal import system_principal
 from tests.conftest import owner_val
 from tests.test_assistant import Scripted, call
@@ -236,7 +236,10 @@ async def test_the_person_token_quota_blocks_only_that_person_tells_them_kindly_
                                                                             "is_default": True, **OP})).status == "ok"
     assert (await seed.who(tid, "sale1", d)).ai_block == auth.PERSON_OUT
     # sang tháng mới ⇒ đếm lại từ 0, mở lại
-    nxt = datetime.now(UTC).date().replace(day=1)
+    # tháng của hạn mức tính theo múi giờ CÔNG TY (kernel/auth.load) — không theo ngày UTC: 00:00–07:00 giờ Việt Nam ngày 1, ngày UTC vẫn là tháng trước
+    # nên "tháng sau" tính từ UTC lại chính là tháng hiện tại (đỏ lúc 00:40 ngày 01/12/2026)
+    with clock.using(await owner_val("SELECT timezone FROM core.tenants WHERE id = %s", (tid,))):
+        nxt = clock.today().replace(day=1)
     nxt = nxt.replace(year=nxt.year + 1, month=1) if nxt.month == 12 else nxt.replace(month=nxt.month + 1)
     monkeypatch.setattr(settings, "demo_today", nxt.isoformat())
     assert (await seed.who(tid, "sale1", d)).ai_block == ""
