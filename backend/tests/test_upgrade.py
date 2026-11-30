@@ -203,16 +203,16 @@ async def test_rows_of_an_uninstalled_pack_are_kept_and_ignored_and_reinstalling
         monkeypatch.setattr(runner, "chains", _without("kpi"))
         assert await pending_plan(URL) == {"pending": [], "maintenance": []}
         assert await migrate(URL) == []
-        reuse = tmp_path / "001_reuse.sql"
+        reuse = tmp_path / "900_reuse.sql"
         reuse.write_text("-- module: talk\nSELECT 1;")
         async with await AsyncConnection.connect(URL, autocommit=True) as c:
-            await c.execute(f"INSERT INTO {LEDGER} (pack, name, checksum) VALUES ('kpi', '001_reuse.sql', 'cũ')")
-        monkeypatch.setattr(runner, "chains", _without("kpi", {"talk": {"001_reuse.sql": reuse}}))
-        assert await pending_plan(URL) == {"pending": ["talk/001_reuse.sql"], "maintenance": []}
-        assert await migrate(URL) == ["talk/001_reuse.sql"]
-        assert {k: v for k, v in (await _ledger(URL)).items() if k[0] == "kpi" and k[1] != "001_reuse.sql"} == kpi
+            await c.execute(f"INSERT INTO {LEDGER} (pack, name, checksum) VALUES ('kpi', '900_reuse.sql', 'cũ')")
+        monkeypatch.setattr(runner, "chains", _without("kpi", {"talk": {"900_reuse.sql": reuse}}))
+        assert await pending_plan(URL) == {"pending": ["talk/900_reuse.sql"], "maintenance": []}
+        assert await migrate(URL) == ["talk/900_reuse.sql"]
+        assert {k: v for k, v in (await _ledger(URL)).items() if k[0] == "kpi" and k[1] != "900_reuse.sql"} == kpi
         async with await AsyncConnection.connect(URL, autocommit=True) as c:
-            await c.execute(f"DELETE FROM {LEDGER} WHERE name = '001_reuse.sql'")
+            await c.execute(f"DELETE FROM {LEDGER} WHERE name = '900_reuse.sql'")
         monkeypatch.undo()
         _restrict_to_core(monkeypatch)   # undo gỡ cả phần giới hạn về gói của lõi
         assert await migrate(URL) == []   # cài lại: bản gốc của gói đã ghi sổ ⇒ không chạy lại

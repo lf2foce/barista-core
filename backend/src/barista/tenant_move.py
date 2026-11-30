@@ -151,40 +151,88 @@ async def ledger(conn: Conn) -> list[list[str]]:
     return [[r["pack"], r["name"], r["checksum"]] for r in await _rows(conn, f"SELECT pack, name, checksum FROM {LEDGER} ORDER BY 1, 2")]
 
 
-def _integrity_checks() -> dict[str, tuple[tuple[str, ...], str]]:
-    """Bộ kiểm TRẠNG THÁI mà các trigger bị bỏ qua lúc nạp vẫn giữ lúc chạy thường: tên → (bảng cần có, câu đếm số dòng VI PHẠM của công ty ``%(t)s``).
-    Dữ liệu chép nguyên văn ⇒ kết quả ở đích phải BẰNG ở nguồn (khác = công cụ chép sai hoặc thiếu bảng); số khác 0 là lỗi có sẵn ở nguồn — in ra, không giấu."""
-    from barista.modules.acct.integrity import (  # cùng định nghĩa "lệch tiền" với vòng quét kiểm bất biến tiền
-        _AR_DRIFT,
-        _LINE_DRIFT,
-    )
+# ── HỢP ĐỒNG PHỤC HỒI (ADR 0272) — khai ở NƠI SỞ HỮU, công cụ đọc từ danh mục hệ thống, lõi không nêu tên module / gói nào ──────────────────────────────
+#
+# 1. Mỗi trigger THƯỜNG bắn lúc INSERT trên một bảng được nạp phải mang chính sách phục hồi trong chú thích của chính nó (migration của gói sở hữu):
+#
+#        COMMENT ON TRIGGER <tên> ON <bảng> IS 'restore: <hành động> <lý do> [check=<phép kiểm>] fp=<dấu> — <giải thích>';
+#
+#    hành động (máy quyết theo đây):  skip = không chạy lúc nạp · keep = vẫn chạy lúc nạp · unsupported = bảng có trigger này chưa chuyển được (dừng).
+#    lý do được bỏ qua:  stored = chỉ điền giá trị đã nằm trong dòng · copied = ghi ra bảng công ty khác, bảng đó được chép · state = kiểm một bất biến
+#    trạng thái · rule = luật lúc ghi (ai, lúc nào, kỳ nào) không phải trạng thái · notify = chỉ báo tin · stamp = dấu của cụm nguồn (xuất thành NULL).
+#    ``state`` và ``copied`` BẮT BUỘC ``check=`` — bất biến mà trigger giữ phải có phép kiểm trạng thái cuối, do một hàm ``restore_check`` trả về.
+#    ``fp`` = dấu của (khai báo trigger + thân hàm + cấu hình hàm) lúc người khai đọc nó. Trigger mới, hoặc đổi khai báo / thân hàm mà chưa đánh giá lại
+#    ⇒ dấu lệch ⇒ công cụ DỪNG (cả xuất lẫn nhập). Dấu bắt thay đổi; nó không chứng minh chính sách đã khai là đúng — đó là việc của người soát.
+#    In dấu hiện tại + câu COMMENT để điền: ``python -m barista.tenant_move triggers``.
+#
+# 2. Mỗi schema có thể có MỘT hàm kiểm trạng thái cuối, chỉ đọc:
+#
+#        <schema>.restore_check(p_tenant uuid) RETURNS TABLE (name text, violations bigint, sample text[])
+#
+#    — một dòng cho MỖI phép kiểm (kể cả khi 0 vi phạm), tên phép kiểm ổn định, ``sample`` = vài mã để tra. Công cụ tự tìm mọi hàm tên đó, chạy trong
+#    giao dịch CHỈ ĐỌC có hạn thời gian. Kết quả ở đích phải bằng ở nguồn ("khớp nguồn"); số khác 0 = dữ liệu "chưa đủ điều kiện vận hành".
 
-    def of_company(drift: str, alias: str) -> str:
-        return f"SELECT count(*) FROM ({drift.format(cols=f'{alias}.tenant_id AS tid')}) d WHERE d.tid = %(t)s"
+ACTIONS, REASONS = ("skip", "keep", "unsupported"), ("stored", "copied", "state", "rule", "notify", "stamp")
+NEEDS_CHECK = ("state", "copied")
+POLICY = re.compile(r"restore: (?P<action>[a-z]+) (?P<reason>[a-z]+) (?:check=(?P<check>[a-z_][a-z0-9_.]*) )?fp=(?P<fp>[0-9a-f]{12}) — (?P<why>.+)", re.DOTALL)
+CHECK_TIMEOUT = "120s"
 
-    return {
-        "ledger.unbalanced_journals": (("ledger.journals",), """SELECT count(*) FROM ledger.journals j WHERE j.tenant_id = %(t)s AND
-            (SELECT count(*) < 2 OR coalesce(sum(p.amount_vnd), 0) <> 0 FROM ledger.postings p WHERE p.journal_id = j.id)"""),
-        "acct.receivables_off_their_receipts": (("acct.receivables",), of_company(_AR_DRIFT, "r")),
-        "acct.bank_lines_off_their_receipts": (("acct.bank_lines",), of_company(_LINE_DRIFT, "l")),
-        "core.team_members_without_open_term": (("core.team_terms",), """SELECT count(*) FROM core.team_members tm WHERE tm.tenant_id = %(t)s AND NOT EXISTS
-            (SELECT 1 FROM core.team_terms x WHERE x.tenant_id = tm.tenant_id AND x.user_id = tm.user_id AND x.team_id = tm.team_id AND x.valid_to IS NULL)"""),
-        "core.open_terms_without_team_member": (("core.team_terms",), """SELECT count(*) FROM core.team_terms x WHERE x.tenant_id = %(t)s AND x.valid_to IS NULL AND NOT EXISTS
-            (SELECT 1 FROM core.team_members tm WHERE tm.tenant_id = x.tenant_id AND tm.user_id = x.user_id AND tm.team_id = x.team_id)"""),
-        "core.teams_without_open_parent_log": (("core.team_parent_log",), """SELECT count(*) FROM core.teams t WHERE t.tenant_id = %(t)s AND NOT EXISTS
-            (SELECT 1 FROM core.team_parent_log l WHERE l.tenant_id = t.tenant_id AND l.team_id = t.id AND l.valid_to IS NULL)"""),
-        "parties.members_without_party": (("parties.parties",), """SELECT count(*) FROM core.memberships m WHERE m.tenant_id = %(t)s AND NOT EXISTS
-            (SELECT 1 FROM parties.parties p WHERE p.tenant_id = m.tenant_id AND p.user_id = m.user_id)"""),
-        "crm.customers_without_party": (("crm.customers", "parties.parties"), "SELECT count(*) FROM crm.customers c WHERE c.tenant_id = %(t)s AND c.party_id IS NULL"),
-    }
+LOAD_TRIGGERS_SQL = """
+SELECT n.nspname || '.' || c.relname AS tbl, t.tgname AS name, obj_description(t.oid, 'pg_trigger') AS comment,
+       left(md5(pg_get_triggerdef(t.oid) || E'\n' || p.prosrc || E'\n' || coalesce(array_to_string(p.proconfig, ','), '') || E'\n' || p.prosecdef::text), 12) AS fp
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+ WHERE NOT t.tgisinternal AND t.tgconstraint = 0 AND t.tgenabled = 'O' AND (t.tgtype & 4) <> 0 AND n.nspname || '.' || c.relname = ANY(%s)
+ ORDER BY 1, 2"""
 
 
-async def integrity(conn: Conn, tenant_id: UUID | str) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for name, (needs, query) in _integrity_checks().items():
-        have = await _rows(conn, "SELECT bool_and(to_regclass(x) IS NOT NULL) AS ok FROM unnest(%s::text[]) AS x", (list(needs),))
-        if have[0]["ok"]:
-            out[name] = (await _rows(conn, query.replace("count(*)", "count(*) AS n", 1), {"t": str(tenant_id)}))[0]["n"]
+async def load_triggers(conn: Conn, loaded: list[str]) -> list[dict[str, Any]]:
+    """Trigger thường, đang bật, bắn lúc INSERT, trên bảng được nạp — đúng tập mà một lượt nạp phải quyết "chạy hay không". Mỗi dòng kèm chính sách đã khai
+    (``action`` / ``reason`` / ``check`` / ``why``) và ``problem`` (chữ; trống = hợp lệ). Trigger RÀNG BUỘC không ở đây: chúng luôn chạy lúc nạp."""
+    out = []
+    for r in await _rows(conn, LOAD_TRIGGERS_SQL, (loaded,)):
+        m = POLICY.fullmatch(r["comment"] or "")
+        row = {"table": r["tbl"], "trigger": r["name"], "fp": r["fp"], "action": "", "reason": "", "check": "", "why": "", "problem": ""}
+        if m is None:
+            row["problem"] = "chưa khai chính sách phục hồi" if not (r["comment"] or "").startswith("restore:") else "chính sách sai khuôn"
+        else:
+            row.update(action=m["action"], reason=m["reason"], check=m["check"] or "", why=m["why"])
+            if m["action"] not in ACTIONS or m["reason"] not in REASONS:
+                row["problem"] = f"hành động / lý do lạ: {m['action']} {m['reason']}"
+            elif m["fp"] != r["fp"]:
+                row["problem"] = f"khai báo trigger hoặc thân hàm đã đổi từ lúc khai (dấu khai {m['fp']}, hiện {r['fp']}) — đánh giá lại rồi khai lại"
+            elif m["action"] == "skip" and m["reason"] in NEEDS_CHECK and not m["check"]:
+                row["problem"] = f"bỏ qua vì “{m['reason']}” phải kèm check=<phép kiểm trạng thái cuối>"
+            elif m["action"] == "unsupported":
+                row["problem"] = f"chưa hỗ trợ chuyển: {m['why']}"
+        out.append(row)
+    return out
+
+
+def _refuse_bad_policies(triggers: list[dict[str, Any]], checks: dict[str, Any]) -> None:
+    bad = [f"{t['table']} · {t['trigger']}: {t['problem']}" for t in triggers if t["problem"]]
+    bad += [f"{t['table']} · {t['trigger']}: phép kiểm “{t['check']}” không hàm restore_check nào trả về"
+            for t in triggers if not t["problem"] and t["check"] and t["check"] not in checks]
+    if bad:
+        raise Refused("Hợp đồng phục hồi chưa đủ (python -m barista.tenant_move triggers để xem + lấy dấu):\n  " + "\n  ".join(bad))
+
+
+async def integrity(conn: Conn, tenant_id: UUID | str) -> dict[str, dict[str, Any]]:
+    """Chạy mọi hàm ``<schema>.restore_check(uuid)`` có trong DB ⇒ {tên phép kiểm: {violations, sample}}. Giao dịch phải đang CHỈ ĐỌC (bên gọi đặt): một hàm
+    kiểm thử sửa dữ liệu "cho đạt" sẽ bị Postgres từ chối. Có hạn thời gian từng câu."""
+    ro = await _rows(conn, "SELECT current_setting('transaction_read_only') AS v")
+    if ro[0]["v"] != "on":
+        raise Refused("Bộ kiểm toàn vẹn chỉ chạy trong giao dịch chỉ đọc")
+    fns = await _rows(conn, """SELECT n.nspname AS schema FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                               WHERE p.proname = 'restore_check' AND p.proargtypes::text = 'uuid'::regtype::oid::text AND p.proretset ORDER BY 1""")
+    await conn.execute(sql.SQL("SET LOCAL statement_timeout = {}").format(sql.Literal(CHECK_TIMEOUT)))
+    out: dict[str, dict[str, Any]] = {}
+    for fn in fns:
+        q = sql.SQL("SELECT name, violations, sample FROM {}.restore_check(%s::uuid) ORDER BY name").format(sql.Identifier(fn["schema"]))
+        for r in await _rows(conn, q, (str(tenant_id),)):
+            if r["name"] in out or not r["name"].startswith(fn["schema"] + "."):
+                raise Refused(f"Phép kiểm “{r['name']}” của {fn['schema']}.restore_check trùng tên / không mang tên schema của nó")
+            out[r["name"]] = {"violations": int(r["violations"]), "sample": sorted(r["sample"] or [])[:5]}
+    await conn.execute("SET LOCAL statement_timeout = 0")
     return out
 
 
@@ -316,6 +364,8 @@ async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str,
             manifest["files"][f["object_key"]] = {"sha256": digest, "size": size}
         manifest["files_released"] = released
         manifest["integrity"] = await integrity(conn, tid)
+        manifest["load_triggers"] = await load_triggers(conn, [*SHARED, *(t.full for t in tables)])
+        _refuse_bad_policies(manifest["load_triggers"], manifest["integrity"])
         (out / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
         return manifest
     except BaseException:
@@ -398,16 +448,13 @@ async def _compare(conn: Conn, manifest: dict[str, Any], tables: dict[str, Table
     return off
 
 
-async def _toggle(conn: Conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Khoá ngoại chưa hoãn được + trigger người dùng đang bật — đúng những thứ sẽ đổi rồi trả lại. KHÔNG gồm trigger RÀNG BUỘC (``CREATE CONSTRAINT
-    TRIGGER`` — bộ kiểm trạng thái chạy sau, vd bút toán cân, đủ hai dòng): chúng ở lại và chạy trên TOÀN BỘ dữ liệu vừa nạp khi kiểm ràng buộc."""
+async def _toggle(conn: Conn, loaded: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Khoá ngoại chưa hoãn được + trigger được khai ``skip`` — đúng những thứ sẽ đổi rồi trả lại. Trigger RÀNG BUỘC và trigger khai ``keep`` ở lại và chạy
+    lúc nạp; trigger chỉ bắn lúc UPDATE / DELETE không bị đụng (một lượt nạp chỉ INSERT)."""
     fks = await _rows(conn, """
         SELECT k.conrelid::regclass::text AS tbl, k.conname AS name FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace
          WHERE k.contype = 'f' AND NOT k.condeferrable AND k.conparentid = 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'dbos') ORDER BY 1, 2""")
-    triggers = await _rows(conn, """
-        SELECT t.tgrelid::regclass::text AS tbl, t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgconstraint = 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'dbos') ORDER BY 1, 2""")
-    return fks, triggers
+    return fks, await load_triggers(conn, loaded)
 
 
 def _tbl(regclass: str) -> sql.Composed:
@@ -427,11 +474,15 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
     """Nạp + kiểm trong giao dịch đang mở của ``conn`` (bên gọi commit). Lệch ⇒ ``Refused``, bên gọi hoàn."""
     tid = manifest["tenant"]["id"]
     tables = await _check_target(conn, manifest, empty=True)
-    fks, triggers = await _toggle(conn)
+    loaded = [*manifest["shared"], *manifest["tables"]]
+    fks, triggers = await _toggle(conn, loaded)
+    if triggers != manifest["load_triggers"]:   # cùng sổ migration ⇒ phải giống hệt; khác = đích bị sửa tay / gói cài lệch
+        raise Refused("Trigger + chính sách phục hồi của đích khác nguồn — đích không phải bản cài sạch cùng phiên bản")
+    skipped = [t for t in triggers if t["action"] == "skip"]
     for fk in fks:
         await conn.execute(sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} DEFERRABLE INITIALLY DEFERRED").format(_tbl(fk["tbl"]), sql.Identifier(fk["name"])))
-    for tg in triggers:
-        await conn.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(_tbl(tg["tbl"]), sql.Identifier(tg["name"])))
+    for tg in skipped:
+        await conn.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(_tbl(tg["table"]), sql.Identifier(tg["trigger"])))
     for full in (*manifest["shared"], *manifest["tables"]):
         t = tables[full]
         async with conn.cursor().copy(sql.SQL("COPY {} ({}) FROM STDIN").format(t.ident, t.cols)) as copy:
@@ -441,9 +492,9 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
     await conn.execute("SET CONSTRAINTS ALL IMMEDIATE")   # mọi khoá ngoại + mọi trigger ràng buộc (bút toán cân…) được kiểm ở đây, trên toàn bộ dữ liệu vừa nạp
     for fk in fks:
         await conn.execute(sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} NOT DEFERRABLE").format(_tbl(fk["tbl"]), sql.Identifier(fk["name"])))
-    for tg in triggers:
-        await conn.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(_tbl(tg["tbl"]), sql.Identifier(tg["name"])))
-    if await _toggle(conn) != (fks, triggers):
+    for tg in skipped:
+        await conn.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(_tbl(tg["table"]), sql.Identifier(tg["trigger"])))
+    if await _toggle(conn, loaded) != (fks, triggers):
         raise Refused("Khoá ngoại / trigger của đích không trở về như trước khi nạp")
     serials = await _rows(conn, """
         SELECT n.nspname AS schema, c.relname AS name, a.attname AS col, pg_get_serial_sequence(quote_ident(n.nspname) || '.' || quote_ident(c.relname), a.attname) AS seq
@@ -459,8 +510,6 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
     strangers = await _rows(conn, "SELECT count(*) AS n FROM core.tenants WHERE id::text <> %s", (tid,))
     if strangers[0]["n"]:
         raise Refused("Đích có công ty khác — đã hoàn")
-    if (here := await integrity(conn, tid)) != manifest["integrity"]:
-        raise Refused(f"Bộ kiểm toàn vẹn ở đích khác nguồn — đã hoàn: nguồn {manifest['integrity']}, đích {here}")
     ledger_rows = {r["object_key"]: (r["sha256"], r["size_bytes"], r["released_at"] is not None)
                    for r in await _rows(conn, "SELECT object_key, sha256, size_bytes, released_at FROM core.files")}
     for key, (digest, size, was_released) in ledger_rows.items():   # sổ file của đích ↔ bảng kê: file còn dùng phải có thân trong gói, đúng mã băm + cỡ
@@ -471,6 +520,10 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
             raise Refused(f"File {key}: bảng kê khác sổ file — đã hoàn")
     if set(manifest["files"]) - set(ledger_rows):
         raise Refused("Gói có file không nằm trong sổ file của công ty — đã hoàn")
+    await conn.execute("SET LOCAL transaction_read_only = on")   # từ đây tới commit không lệnh nào ghi được nữa — bộ kiểm chỉ đọc
+    if (here := await integrity(conn, tid)) != manifest["integrity"]:
+        diff = sorted(k for k in set(here) | set(manifest["integrity"]) if here.get(k) != manifest["integrity"].get(k))
+        raise Refused(f"Bộ kiểm toàn vẹn ở đích KHÁC nguồn (công cụ chép sai hoặc thiếu) — đã hoàn: {diff}")
 
 
 def _stage_files(src: Path, manifest: dict[str, Any], staging: Path) -> None:
@@ -558,13 +611,32 @@ async def verify_company(owner_url: str, src: Path, *, files_dir: str | None = N
     return off
 
 
-def _print_integrity(found: dict[str, int]) -> None:
+def _print_integrity(found: dict[str, dict[str, Any]]) -> None:
     """Hai kết luận KHÁC nhau: "khớp nguồn" (công cụ chép đúng) và "đủ điều kiện vận hành" (dữ liệu sạch). Đích sai giống nguồn không phải dữ liệu sạch."""
-    bad = {k: n for k, n in found.items() if n}
+    bad = {k: v for k, v in found.items() if v["violations"]}
     if not bad:
         print(f"  Bộ kiểm toàn vẹn: {len(found)} phép, không vi phạm.")
     else:
-        print(f"  CHƯA ĐỦ ĐIỀU KIỆN VẬN HÀNH — nguồn đã có vi phạm, đi theo nguyên trạng (khớp nguồn ≠ dữ liệu sạch): {bad}")
+        print("  CHƯA ĐỦ ĐIỀU KIỆN VẬN HÀNH — nguồn đã có vi phạm, đi theo nguyên trạng (khớp nguồn ≠ dữ liệu sạch):")
+        for k, v in bad.items():
+            print(f"    {k}: {v['violations']} (vd {', '.join(v['sample'])})")
+
+
+async def _show_triggers(owner_url: str) -> int:
+    """In từng trigger mà lượt nạp phải quyết + trạng thái khai; trigger chưa khai / lệch dấu kèm câu COMMENT có sẵn dấu để điền vào migration của gói sở hữu."""
+    conn = await _connect(owner_url)
+    try:
+        await conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        triggers = await load_triggers(conn, [*SHARED, *(t.full for t in await company_tables(conn))])
+    finally:
+        await conn.rollback()
+        await conn.close()
+    for t in triggers:
+        state = t["problem"] or f"{t['action']} {t['reason']}" + (f" check={t['check']}" if t["check"] else "")
+        print(f"{t['table']} · {t['trigger']}: {state}")
+        if t["problem"]:
+            print(f"    COMMENT ON TRIGGER {t['trigger']} ON {t['table']} IS 'restore: <skip|keep|unsupported> <{'|'.join(REASONS)}> [check=…] fp={t['fp']} — <giải thích>';")
+    return sum(1 for t in triggers if t["problem"])
 
 
 def main() -> None:
@@ -580,11 +652,15 @@ def main() -> None:
     for p in (ex, im):
         p.add_argument("--by", required=True, help="người vận hành")
         p.add_argument("--why", required=True, help="lý do")
+    sub.add_parser("triggers", help="trigger mà lượt nạp phải quyết + chính sách đã khai (mã thoát 1 nếu còn cái chưa khai / lệch dấu)")
     ve = sub.add_parser("verify")
     ve.add_argument("--from", dest="src", required=True, type=Path)
     a = ap.parse_args()
     try:
-        if a.cmd == "export":
+        if a.cmd == "triggers":
+            if n := asyncio.run(_show_triggers(a.owner_url)):
+                raise SystemExit(f"{n} trigger chưa có chính sách phục hồi hợp lệ")
+        elif a.cmd == "export":
             m = asyncio.run(export_company(a.owner_url, a.tenant, a.out, by=a.by, why=a.why, files_dir=a.files_dir))
             print(f"Đã xuất “{m['tenant']['name']}”: {len(m['tables'])} bảng, {sum(t['rows'] for t in m['tables'].values())} dòng, "
                   f"{len(m['files'])} file ({len(m['files_released'])} file đã thu hồi, kho không còn) → {a.out}")

@@ -16,29 +16,12 @@ from barista.modules.acct.common import LINE_LEFT, _vnd
 # số; dòng sao kê phân bổ = tổng phiếu thu từ dòng, không vượt số tiền. Lệch = lỗi phần mềm (không phải sai dữ liệu người nhập) ⇒ Sức khoẻ
 # dữ liệu hiện ra + vòng quét báo như lỗi hệ thống (nhật ký, quản trị, nhà vận hành). Sổ cái cân do DB chặn (ràng buộc trì hoãn), không cần ở đây. ──
 
-# 0156: phiếu thu đã đảo (acct.corrections loại payment_reversal) trừ khỏi số đã thu / đã phân bổ; giấy báo có cộng đúng bằng credited_vnd, điều chỉnh
-# tăng cộng đúng bằng debited_vnd.
-# THEO TẬP (0185): mỗi bảng con gộp MỘT lần (GROUP BY) rồi nối — không truy vấn con theo từng dòng (bản cũ quét cả bảng đảo phiếu / giấy báo có cho MỖI khoản phải
-# thu: 4,6 giây ở 3.500 khoản, chạy mỗi phút trong câu chọn công ty của vòng quét). Cùng ngữ nghĩa từng điều kiện; trả các cột của ``r`` / ``l`` bên gọi cần.
-_NET_PAID = """SELECT p.{key} AS id, sum(p.amount_vnd) - coalesce(sum(x.reversed_vnd), 0) AS net_vnd
-               FROM acct.payments p LEFT JOIN (SELECT payment_id, sum(amount_vnd) AS reversed_vnd FROM acct.corrections WHERE payment_id IS NOT NULL GROUP BY payment_id) x
-                 ON x.payment_id = p.id
-               WHERE p.{key} IS NOT NULL GROUP BY p.{key}"""
-_AR_DRIFT = ("""SELECT {cols} FROM acct.receivables r
-                LEFT JOIN (""" + _NET_PAID.format(key="receivable_id") + """) pay ON pay.id = r.id
-                LEFT JOIN (SELECT receivable_id AS id, sum(amount_vnd) FILTER (WHERE kind = 'receivable_credit') AS credited_vnd,
-                                  sum(amount_vnd) FILTER (WHERE kind = 'receivable_debit') AS debited_vnd
-                           FROM acct.corrections WHERE kind IN ('receivable_credit', 'receivable_debit') GROUP BY receivable_id) cr ON cr.id = r.id
-                WHERE r.paid_vnd <> coalesce(pay.net_vnd, 0) OR r.credited_vnd <> coalesce(cr.credited_vnd, 0) OR r.debited_vnd <> coalesce(cr.debited_vnd, 0)
-                   OR r.paid_vnd > r.amount_vnd OR (r.status = 'paid' AND r.paid_vnd <> r.amount_vnd)
-                   OR (r.status = 'partial' AND NOT r.paid_vnd BETWEEN 1 AND r.amount_vnd - 1) OR (r.status = 'open' AND r.paid_vnd <> 0)""")
-_LINE_DRIFT = ("""SELECT {cols} FROM acct.bank_lines l
-                  LEFT JOIN (""" + _NET_PAID.format(key="line_id") + """) pay ON pay.id = l.id
-                  LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.recovery_receipts GROUP BY line_id) rec ON rec.id = l.id
-                  LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.placement_receipts GROUP BY line_id) plc ON plc.id = l.id   -- 0182: tiền đặt hoàn về
-                  LEFT JOIN (SELECT line_id AS id, sum(amount_vnd) AS v FROM acct.line_deductions GROUP BY line_id) ded ON ded.id = l.id   -- 0217: khấu trừ của bên trả
-                  WHERE l.direction = 'in' AND (l.allocated_vnd > l.amount_vnd + l.deducted_vnd OR l.deducted_vnd <> coalesce(ded.v, 0)
-                     OR l.allocated_vnd <> coalesce(pay.net_vnd, 0) + coalesce(rec.v, 0) + coalesce(plc.v, 0))""")
+# ĐỊNH NGHĨA "lệch" nằm ở MỘT nơi — hai hàm SQL ``acct.receivables_off_receipts()`` / ``acct.bank_lines_off_receipts()`` (migration finance/001, ADR 0272):
+# vòng quét này, Sức khoẻ dữ liệu và bộ kiểm sau khi chuyển một công ty sang bản cài khác (``acct.restore_check``) cùng đọc chúng. Hàm SQL thường ⇒ chạy bằng
+# quyền + RLS của người gọi và được planner trải vào câu ngoài (như viết thẳng). Ngữ nghĩa từng điều kiện (0156 phiếu thu đã đảo, 0182 tiền đặt hoàn về,
+# 0217 khấu trừ của bên trả; gộp theo tập — 0185) ghi cạnh thân hàm.
+_AR_DRIFT = "SELECT {cols} FROM acct.receivables_off_receipts() r"
+_LINE_DRIFT = "SELECT {cols} FROM acct.bank_lines_off_receipts() l"
 
 
 def _first(sql: LiteralString, key: LiteralString, order: LiteralString) -> LiteralString:
