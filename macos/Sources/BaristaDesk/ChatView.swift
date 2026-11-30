@@ -114,7 +114,17 @@ struct PersonaMenu: View {
 
     var body: some View {
         Menu {
-            if let m = desk.manifest { Text("\(m.user.name) · \(m.user.role_label)") }
+            if let m = desk.manifest { Text("\(m.user.name) · \(m.user.role_label)\n\(m.tenant.name)") }
+            // đổi công ty trong cùng phiên (như web): mỗi công ty khác một dòng, khỏi đăng xuất rồi xin mã lại
+            if desk.api.token != nil, desk.companies.count > 1 {
+                Section {
+                    ForEach(desk.companies.filter { $0.id != desk.manifest?.tenant.id }) { t in
+                        Button { Task { await desk.unregisterPush(); desk.switchCompany(t.id) } } label: {
+                            Label("Đổi sang \(t.name)", systemImage: "square.3.layers.3d")
+                        }
+                    }
+                }
+            }
             Button { Task { await desk.unregisterPush(); desk.switchPersona() } } label: {
                 Label(desk.api.token == nil ? "Đổi vai…" : "Đăng xuất", systemImage: "rectangle.portrait.and.arrow.right")
             }

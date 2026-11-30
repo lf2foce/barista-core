@@ -83,6 +83,9 @@ final class Desk {
     var narrowShowsCanvas = false  // cửa sổ hẹp: đang xem khung làm việc thay vì trợ lý
     var isNarrow = false           // cửa sổ hẹp / iPhone: một ngăn (MainView đặt theo bề ngang)
     var switchPersona: () -> Void = {}
+    /// Công ty người này thuộc về (danh sách core trả lúc đăng nhập) + đổi sang công ty khác trong CÙNG phiên — như menu tài khoản của web.
+    var companies: [TenantChoice] = []
+    var switchCompany: (String) -> Void = { _ in }
     // thông báo (Notices.swift, quyết định 0044)
     var notices: [Notice] = []
     var unread = 0

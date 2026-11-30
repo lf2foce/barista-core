@@ -5,12 +5,19 @@ import SwiftUI
 struct RootView: View {
     @AppStorage("email") private var email = ""
     @AppStorage("tenant") private var tenant = ""
+    /// Các công ty của phiên (core trả lúc đăng nhập) — để đổi công ty mà không đăng nhập lại. Phiên đăng nhập từ bản cũ chưa có ⇒ rỗng, đăng nhập lại là có.
+    @AppStorage("tenants") private var tenantsJSON = ""
     @State private var token: String? = SessionStore.load()
+
+    private var companies: [TenantChoice] {
+        (try? JSONDecoder().decode([TenantChoice].self, from: Data(tenantsJSON.utf8))) ?? []
+    }
 
     var body: some View {
         if let token, !tenant.isEmpty {
             // đăng nhập thật: phiên trong Keychain, quyền do core nạp lại mỗi request
-            MainView(api: API(base: API.defaultBase, email: email, tenant: tenant, token: token)) { signOut() }
+            MainView(api: API(base: API.defaultBase, email: email, tenant: tenant, token: token),
+                     companies: companies, onCompany: { tenant = $0 }) { signOut() }
                 .id(token + tenant)
         } else if token == nil, !email.isEmpty, !tenant.isEmpty {
             MainView(api: API(base: API.defaultBase, email: email, tenant: tenant)) { email = "" }   // dev: đổi vai
@@ -21,6 +28,7 @@ struct RootView: View {
                 email = login.email
             }, onSession: { grant, tenantId in
                 SessionStore.save(grant.token)
+                tenantsJSON = (try? String(data: JSONEncoder().encode(grant.tenants), encoding: .utf8)) ?? ""
                 email = grant.email
                 tenant = tenantId
                 token = grant.token
@@ -36,6 +44,7 @@ struct RootView: View {
         SessionStore.delete()
         token = nil
         tenant = ""
+        tenantsJSON = ""
         email = ""
     }
 }
@@ -370,9 +379,11 @@ private struct RoleRow: View {
 struct MainView: View {
     @State private var desk: Desk
 
-    init(api: API, onSwitch: @escaping () -> Void) {
+    init(api: API, companies: [TenantChoice] = [], onCompany: @escaping (String) -> Void = { _ in }, onSwitch: @escaping () -> Void) {
         let d = Desk(api: api)
         d.switchPersona = onSwitch
+        d.companies = companies
+        d.switchCompany = onCompany
         _desk = State(initialValue: d)
     }
 

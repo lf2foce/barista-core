@@ -15,7 +15,7 @@ struct AuthConfig: Decodable {
     let email: Bool?
 }
 
-struct TenantChoice: Decodable, Identifiable, Hashable {
+struct TenantChoice: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let role_label: String
