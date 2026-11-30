@@ -18,11 +18,16 @@ Số dòng chỉ là phép kiểm phụ.
 
 NHẬP THẾ NÀO. Đích phải TRỐNG (không công ty, không người dùng) và có đúng sổ migration như nguồn (gói, tên, checksum) — khác ⇒ dừng. Một giao dịch:
   1. khoá ngoại chưa hoãn được ⇒ đổi sang hoãn tới cuối giao dịch (không tắt): nạp theo thứ tự nào cũng được, dòng tự trỏ / vòng phụ thuộc không cần xếp;
-  2. trigger người dùng đang bật ⇒ tắt TỪNG cái theo tên rồi bật lại đúng những cái đó. Lý do được tắt: mọi thứ một trigger có thể ghi đều nằm trong một
-     bảng công ty và bảng đó được chép nguyên văn — để trigger chạy sẽ ghi LẦN HAI (dòng trùng) hoặc từ chối dòng lịch sử hợp lệ (bảng chỉ-thêm, bất biến);
+  2. trigger THƯỜNG đang bật ⇒ tắt TỪNG cái theo tên rồi bật lại đúng những cái đó. Lý do được tắt: mọi thứ một trigger có thể ghi đều nằm trong một
+     bảng công ty và bảng đó được chép nguyên văn — để trigger chạy sẽ ghi LẦN HAI (dòng trùng) hoặc từ chối dòng lịch sử hợp lệ (bảng chỉ-thêm, bất biến).
+     Trigger RÀNG BUỘC (bộ kiểm trạng thái chạy sau: bút toán cân, đủ hai dòng…) KHÔNG tắt — chúng chạy trên toàn bộ dữ liệu vừa nạp ở bước 3;
   3. ``COPY`` từng bảng; ``SET CONSTRAINTS ALL IMMEDIATE`` ⇒ MỌI khoá ngoại được kiểm trên toàn bộ dữ liệu; trả khoá ngoại + trigger về như cũ;
-  4. đặt bộ đếm số tự tăng theo giá trị lớn nhất đã nạp; tính lại mã băm và so bảng kê;
+  4. đặt bộ đếm số tự tăng theo giá trị lớn nhất đã nạp; tính lại mã băm và so bảng kê; chạy BỘ KIỂM TOÀN VẸN (``integrity`` — trạng thái mà các
+     trigger bị bỏ qua vẫn giữ lúc chạy thường: sổ cân, phải thu khớp phiếu thu, lịch sử đội, người có định danh) — kết quả ở đích phải bằng ở nguồn;
   5. file: chép vào thư mục tạm cạnh đích, kiểm mã băm, đổi tên vào chỗ, RỒI mới commit DB; hỏng ở đâu thì dọn thư mục tạm và hoàn DB.
+
+KHÔNG NGUYÊN VĂN MỘT THỨ: cột kiểu mã giao dịch (``xid`` / ``xid8``) xuất thành NULL — mã giao dịch chỉ có nghĩa trong cụm Postgres sinh ra nó
+(``Table.export_cols``). Bộ kiểm toàn vẹn chỉ phủ bảng của LÕI; bất biến riêng của gói ngành được giữ nhờ trigger ràng buộc + nội dung chép nguyên văn.
 
 CHƯA LÀM Ở LÁT NÀY (ADR 0272): trạng thái "công ty đóng băng" thi hành ở tầng chung — bảng kê ghi ``frozen: false``; ảnh chụp vẫn nhất quán (một giao dịch
 đọc REPEATABLE READ) nhưng thứ ghi SAU lúc xuất không đi theo. Công ty do công ty dịch vụ tạo (``provisioned_by`` / thành viên ``provided_by``) ⇒ từ chối.
@@ -75,6 +80,7 @@ class Table:
     name: str
     columns: tuple[str, ...]   # cột thật (không tính cột sinh), theo thứ tự khai
     key: tuple[str, ...]       # khoá chính; trống ⇒ xếp theo mọi cột
+    stamps: tuple[str, ...] = ()   # cột kiểu mã giao dịch (xid / xid8) — dấu của CỤM nguồn, xuất thành NULL (xem ``export_cols``)
 
     @property
     def full(self) -> str:
@@ -87,6 +93,12 @@ class Table:
     @property
     def cols(self) -> sql.Composed:
         return sql.SQL(", ").join(sql.Identifier(c) for c in self.columns)
+
+    @property
+    def export_cols(self) -> sql.Composed:
+        """Như ``cols`` nhưng cột dấu giao dịch ra NULL. Mã giao dịch chỉ có nghĩa trong cụm Postgres đã sinh ra nó: sổ cái cho thêm dòng vào bút toán khi
+        ``written_in`` = giao dịch hiện tại — chép nguyên số cũ sang cụm mới thì một giao dịch tương lai ở đích trùng số sẽ được ghi thêm vào bút toán cũ."""
+        return sql.SQL(", ").join(sql.SQL("NULL AS {}").format(sql.Identifier(c)) if c in self.stamps else sql.Identifier(c) for c in self.columns)
 
     @property
     def order(self) -> sql.Composed:
@@ -113,6 +125,10 @@ SELECT n.nspname AS schema, c.relname AS name,
        COALESCE((SELECT array_agg(a.attname ORDER BY k.ord) FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
                  WHERE i.indrelid = c.oid AND i.indisprimary), '{}') AS key,
+       COALESCE((SELECT array_agg(a.attname ORDER BY a.attnum) FROM pg_attribute a
+                  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid IN ('xid'::regtype, 'xid8'::regtype)), '{}') AS stamps,
+       COALESCE((SELECT array_agg(a.attname ORDER BY a.attnum) FROM pg_attribute a
+                  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull AND a.atttypid IN ('xid'::regtype, 'xid8'::regtype)), '{}') AS stamps_required,
        EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped) AS of_company
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'dbos') AND n.nspname NOT LIKE 'pg_temp%%'
@@ -120,8 +136,10 @@ SELECT n.nspname AS schema, c.relname AS name,
 
 
 async def all_tables(conn: Conn) -> dict[str, tuple[Table, bool]]:
-    return {f"{r['schema']}.{r['name']}": (Table(r["schema"], r["name"], tuple(r["columns"]), tuple(r["key"])), r["of_company"])
-            for r in await _rows(conn, TABLES_SQL)}
+    rows = await _rows(conn, TABLES_SQL)
+    if stuck := [f"{r['schema']}.{r['name']}.{c}" for r in rows for c in r["stamps_required"]]:
+        raise Refused(f"Cột mã giao dịch bắt buộc có giá trị, không chuyển sang cụm khác được: {stuck}")
+    return {f"{r['schema']}.{r['name']}": (Table(r["schema"], r["name"], tuple(r["columns"]), tuple(r["key"]), tuple(r["stamps"])), r["of_company"]) for r in rows}
 
 
 async def company_tables(conn: Conn) -> list[Table]:
@@ -131,6 +149,43 @@ async def company_tables(conn: Conn) -> list[Table]:
 
 async def ledger(conn: Conn) -> list[list[str]]:
     return [[r["pack"], r["name"], r["checksum"]] for r in await _rows(conn, f"SELECT pack, name, checksum FROM {LEDGER} ORDER BY 1, 2")]
+
+
+def _integrity_checks() -> dict[str, tuple[tuple[str, ...], str]]:
+    """Bộ kiểm TRẠNG THÁI mà các trigger bị bỏ qua lúc nạp vẫn giữ lúc chạy thường: tên → (bảng cần có, câu đếm số dòng VI PHẠM của công ty ``%(t)s``).
+    Dữ liệu chép nguyên văn ⇒ kết quả ở đích phải BẰNG ở nguồn (khác = công cụ chép sai hoặc thiếu bảng); số khác 0 là lỗi có sẵn ở nguồn — in ra, không giấu."""
+    from barista.modules.acct.integrity import (  # cùng định nghĩa "lệch tiền" với vòng quét kiểm bất biến tiền
+        _AR_DRIFT,
+        _LINE_DRIFT,
+    )
+
+    def of_company(drift: str, alias: str) -> str:
+        return f"SELECT count(*) FROM ({drift.format(cols=f'{alias}.tenant_id AS tid')}) d WHERE d.tid = %(t)s"
+
+    return {
+        "ledger.unbalanced_journals": (("ledger.journals",), """SELECT count(*) FROM ledger.journals j WHERE j.tenant_id = %(t)s AND
+            (SELECT count(*) < 2 OR coalesce(sum(p.amount_vnd), 0) <> 0 FROM ledger.postings p WHERE p.journal_id = j.id)"""),
+        "acct.receivables_off_their_receipts": (("acct.receivables",), of_company(_AR_DRIFT, "r")),
+        "acct.bank_lines_off_their_receipts": (("acct.bank_lines",), of_company(_LINE_DRIFT, "l")),
+        "core.team_members_without_open_term": (("core.team_terms",), """SELECT count(*) FROM core.team_members tm WHERE tm.tenant_id = %(t)s AND NOT EXISTS
+            (SELECT 1 FROM core.team_terms x WHERE x.tenant_id = tm.tenant_id AND x.user_id = tm.user_id AND x.team_id = tm.team_id AND x.valid_to IS NULL)"""),
+        "core.open_terms_without_team_member": (("core.team_terms",), """SELECT count(*) FROM core.team_terms x WHERE x.tenant_id = %(t)s AND x.valid_to IS NULL AND NOT EXISTS
+            (SELECT 1 FROM core.team_members tm WHERE tm.tenant_id = x.tenant_id AND tm.user_id = x.user_id AND tm.team_id = x.team_id)"""),
+        "core.teams_without_open_parent_log": (("core.team_parent_log",), """SELECT count(*) FROM core.teams t WHERE t.tenant_id = %(t)s AND NOT EXISTS
+            (SELECT 1 FROM core.team_parent_log l WHERE l.tenant_id = t.tenant_id AND l.team_id = t.id AND l.valid_to IS NULL)"""),
+        "parties.members_without_party": (("parties.parties",), """SELECT count(*) FROM core.memberships m WHERE m.tenant_id = %(t)s AND NOT EXISTS
+            (SELECT 1 FROM parties.parties p WHERE p.tenant_id = m.tenant_id AND p.user_id = m.user_id)"""),
+        "crm.customers_without_party": (("crm.customers", "parties.parties"), "SELECT count(*) FROM crm.customers c WHERE c.tenant_id = %(t)s AND c.party_id IS NULL"),
+    }
+
+
+async def integrity(conn: Conn, tenant_id: UUID | str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for name, (needs, query) in _integrity_checks().items():
+        have = await _rows(conn, "SELECT bool_and(to_regclass(x) IS NOT NULL) AS ok FROM unnest(%s::text[]) AS x", (list(needs),))
+        if have[0]["ok"]:
+            out[name] = (await _rows(conn, query.replace("count(*)", "count(*) AS n", 1), {"t": str(tenant_id)}))[0]["n"]
+    return out
 
 
 async def _dump(conn: Conn, select: sql.Composed, path: Path | None) -> tuple[int, str]:
@@ -151,8 +206,9 @@ async def _dump(conn: Conn, select: sql.Composed, path: Path | None) -> tuple[in
     return rows, h.hexdigest()
 
 
-def _of_company(t: Table, tenant_id: UUID) -> sql.Composed:
-    return sql.SQL("SELECT {} FROM {} WHERE tenant_id = {} ORDER BY {}").format(t.cols, t.ident, sql.Literal(tenant_id), t.order)
+def _of_company(t: Table, tenant_id: UUID, *, export: bool = False) -> sql.Composed:
+    """``export`` ⇒ cột dấu giao dịch ra NULL (lúc XUẤT). Lúc so ở đích đọc cột thật: đích phải thật sự mang NULL thì mã băm mới khớp."""
+    return sql.SQL("SELECT {} FROM {} WHERE tenant_id = {} ORDER BY {}").format(t.export_cols if export else t.cols, t.ident, sql.Literal(tenant_id), t.order)
 
 
 def _by_ids(t: Table, column: str, ids: list[UUID]) -> sql.Composed:
@@ -230,7 +286,7 @@ async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str,
             "tenant": {"id": str(tid), "name": tenant["name"]}, "ledger": await ledger(conn), "tables": {}, "shared": {}, "not_carried": {}, "files": {}, "files_released": [],
         }
         for t in tables:
-            rows, digest = await _dump(conn, _of_company(t, tid), out / "data" / f"{t.full}.copy")
+            rows, digest = await _dump(conn, _of_company(t, tid, export=True), out / "data" / f"{t.full}.copy")
             manifest["tables"][t.full] = {"rows": rows, "sha256": digest, "columns": list(t.columns)}
         for full, reason in NOT_CARRIED.items():
             if full in everything:
@@ -259,6 +315,7 @@ async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str,
                 raise Refused(f"File {f['object_key']} trong kho khác mã băm / cỡ ghi ở sổ file — file nguồn hỏng, không xuất")
             manifest["files"][f["object_key"]] = {"sha256": digest, "size": size}
         manifest["files_released"] = released
+        manifest["integrity"] = await integrity(conn, tid)
         (out / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
         return manifest
     except BaseException:
@@ -342,13 +399,14 @@ async def _compare(conn: Conn, manifest: dict[str, Any], tables: dict[str, Table
 
 
 async def _toggle(conn: Conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Khoá ngoại chưa hoãn được + trigger người dùng đang bật — đúng những thứ sẽ đổi rồi trả lại."""
+    """Khoá ngoại chưa hoãn được + trigger người dùng đang bật — đúng những thứ sẽ đổi rồi trả lại. KHÔNG gồm trigger RÀNG BUỘC (``CREATE CONSTRAINT
+    TRIGGER`` — bộ kiểm trạng thái chạy sau, vd bút toán cân, đủ hai dòng): chúng ở lại và chạy trên TOÀN BỘ dữ liệu vừa nạp khi kiểm ràng buộc."""
     fks = await _rows(conn, """
         SELECT k.conrelid::regclass::text AS tbl, k.conname AS name FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace
          WHERE k.contype = 'f' AND NOT k.condeferrable AND k.conparentid = 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'dbos') ORDER BY 1, 2""")
     triggers = await _rows(conn, """
         SELECT t.tgrelid::regclass::text AS tbl, t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE NOT t.tgisinternal AND t.tgenabled = 'O' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'dbos') ORDER BY 1, 2""")
+         WHERE NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgconstraint = 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'dbos') ORDER BY 1, 2""")
     return fks, triggers
 
 
@@ -380,7 +438,7 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
             with (src / "data" / f"{full}.copy").open("rb") as f:
                 for block in iter(lambda f=f: f.read(1 << 20), b""):
                     await copy.write(block)
-    await conn.execute("SET CONSTRAINTS ALL IMMEDIATE")   # mọi khoá ngoại được kiểm ở đây, trên toàn bộ dữ liệu vừa nạp
+    await conn.execute("SET CONSTRAINTS ALL IMMEDIATE")   # mọi khoá ngoại + mọi trigger ràng buộc (bút toán cân…) được kiểm ở đây, trên toàn bộ dữ liệu vừa nạp
     for fk in fks:
         await conn.execute(sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} NOT DEFERRABLE").format(_tbl(fk["tbl"]), sql.Identifier(fk["name"])))
     for tg in triggers:
@@ -401,6 +459,8 @@ async def _load(conn: Conn, src: Path, manifest: dict[str, Any]) -> None:
     strangers = await _rows(conn, "SELECT count(*) AS n FROM core.tenants WHERE id::text <> %s", (tid,))
     if strangers[0]["n"]:
         raise Refused("Đích có công ty khác — đã hoàn")
+    if (here := await integrity(conn, tid)) != manifest["integrity"]:
+        raise Refused(f"Bộ kiểm toàn vẹn ở đích khác nguồn — đã hoàn: nguồn {manifest['integrity']}, đích {here}")
     ledger_rows = {r["object_key"]: (r["sha256"], r["size_bytes"], r["released_at"] is not None)
                    for r in await _rows(conn, "SELECT object_key, sha256, size_bytes, released_at FROM core.files")}
     for key, (digest, size, was_released) in ledger_rows.items():   # sổ file của đích ↔ bảng kê: file còn dùng phải có thân trong gói, đúng mã băm + cỡ
@@ -438,7 +498,7 @@ async def import_company(owner_url: str, src: Path, *, by: str, why: str, files_
         if _sha_file(src / "files" / key) != spec["sha256"]:
             raise Refused(f"File {key} trong gói xuất hỏng")
     summary = {"tenant": manifest["tenant"], "tables": len(manifest["tables"]), "rows": sum(t["rows"] for t in manifest["tables"].values()),
-               "files": len(manifest["files"]), "by": by, "why": why, "resumed": False}
+               "files": len(manifest["files"]), "by": by, "why": why, "resumed": False, "integrity": manifest["integrity"]}
     if await _has_company(owner_url, tid):
         if not staging.exists():
             raise Refused("Đích không trống: công ty này đã được nhập — dùng lệnh verify để so lại")
@@ -498,6 +558,11 @@ async def verify_company(owner_url: str, src: Path, *, files_dir: str | None = N
     return off
 
 
+def _print_integrity(found: dict[str, int]) -> None:
+    bad = {k: n for k, n in found.items() if n}
+    print(f"  Bộ kiểm toàn vẹn: {len(found)} phép, " + ("không vi phạm." if not bad else f"VI PHẠM CÓ SẴN Ở NGUỒN (đi theo nguyên trạng): {bad}"))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m barista.tenant_move", description="Xuất một công ty / nhập vào bản cài trống (ADR 0272)")
     ap.add_argument("--owner-url", default=settings.owner_database_url, help="kết nối owner của DB (mặc định: cấu hình bản cài)")
@@ -519,12 +584,14 @@ def main() -> None:
             m = asyncio.run(export_company(a.owner_url, a.tenant, a.out, by=a.by, why=a.why, files_dir=a.files_dir))
             print(f"Đã xuất “{m['tenant']['name']}”: {len(m['tables'])} bảng, {sum(t['rows'] for t in m['tables'].values())} dòng, "
                   f"{len(m['files'])} file ({len(m['files_released'])} file đã thu hồi, kho không còn) → {a.out}")
+            _print_integrity(m["integrity"])
             print("  CHƯA đóng băng công ty (lát sau của ADR 0272): thứ ghi sau lúc xuất không đi theo.")
         elif a.cmd == "import":
             r = asyncio.run(import_company(a.owner_url, a.src, by=a.by, why=a.why, files_dir=a.files_dir))
             if r["resumed"]:
                 print("  (làm nốt lượt nhập dở: DB đã có và khớp bảng kê, vừa đưa file vào chỗ)")
             print(f"Đã nhập “{r['tenant']['name']}”: {r['tables']} bảng, {r['rows']} dòng, {r['files']} file — nội dung khớp bảng kê.")
+            _print_integrity(r["integrity"])
             print("  Việc tự chạy đang TẮT, kết nối ngoài chưa nối, người dùng đăng nhập lại.")
         else:
             off = asyncio.run(verify_company(a.owner_url, a.src, files_dir=a.files_dir))

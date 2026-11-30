@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection, sql
@@ -69,6 +70,15 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     assert await _target_val("SELECT count(*) FROM ledger.postings") == 0
     assert not (Path(files_dir) / "t").exists() or not list((Path(files_dir) / "t").iterdir())
 
+    # 1a. bộ kiểm trạng thái của sổ cái (trigger ràng buộc) KHÔNG bị tắt lúc nạp: gói thiếu một dòng bút toán ⇒ sổ lệch ⇒ nạp hỏng, đích vẫn trống
+    lopsided = tmp_path / "goi-lech"
+    shutil.copytree(out, lopsided)
+    postings = (lopsided / "data" / "ledger.postings.copy").read_bytes().splitlines(keepends=True)
+    (lopsided / "data" / "ledger.postings.copy").write_bytes(b"".join(postings[:-1]))
+    with pytest.raises(psycopg.errors.RaiseException, match="lệch|hai dòng"):
+        await tenant_move.import_company(url, lopsided, by="test", why="test", files_dir=files_dir)
+    assert await _target_val("SELECT count(*) FROM core.tenants") == 0
+
     # 1b. gói từ ngoài vào: liên kết tượng trưng / khoá file của công ty khác ⇒ từ chối trước khi đụng đích
     (broken / "data" / "lien-ket").symlink_to(out / "manifest.json")
     with pytest.raises(tenant_move.Refused, match="liên kết tượng trưng"):
@@ -105,6 +115,10 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
         # 5. bộ đếm số tự tăng đứng sau giá trị lớn nhất đã nạp ⇒ dòng mới không đụng số
         top = (await tenant_move._rows(dst, "SELECT max(id) AS m FROM ledger.postings"))[0]["m"]
         assert (await tenant_move._rows(dst, "SELECT nextval('ledger.postings_id_seq') AS n"))[0]["n"] > top
+        # 5b. dấu giao dịch của cụm nguồn không đi theo (giao dịch tương lai ở đích trùng số không được ghi thêm vào bút toán cũ); bộ kiểm toàn vẹn = nguồn
+        assert (await tenant_move._rows(src, "SELECT count(*) AS n FROM ledger.journals WHERE tenant_id = %s AND written_in IS NOT NULL", (demo["tenant"],)))[0]["n"] > 0
+        assert (await tenant_move._rows(dst, "SELECT count(*) AS n FROM ledger.journals WHERE written_in IS NOT NULL"))[0]["n"] == 0
+        assert await tenant_move.integrity(dst, demo["tenant"]) == manifest["integrity"] and len(manifest["integrity"]) >= 6
         # 6. người đã có trong lịch sử đi theo; đường đăng nhập chỉ của thành viên đang hoạt động
         strangers = await tenant_move._rows(dst, """SELECT count(*) AS n FROM core.identities i
             WHERE NOT EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = i.user_id AND m.active)""")
