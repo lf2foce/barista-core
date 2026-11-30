@@ -559,8 +559,12 @@ async def verify_company(owner_url: str, src: Path, *, files_dir: str | None = N
 
 
 def _print_integrity(found: dict[str, int]) -> None:
+    """Hai kết luận KHÁC nhau: "khớp nguồn" (công cụ chép đúng) và "đủ điều kiện vận hành" (dữ liệu sạch). Đích sai giống nguồn không phải dữ liệu sạch."""
     bad = {k: n for k, n in found.items() if n}
-    print(f"  Bộ kiểm toàn vẹn: {len(found)} phép, " + ("không vi phạm." if not bad else f"VI PHẠM CÓ SẴN Ở NGUỒN (đi theo nguyên trạng): {bad}"))
+    if not bad:
+        print(f"  Bộ kiểm toàn vẹn: {len(found)} phép, không vi phạm.")
+    else:
+        print(f"  CHƯA ĐỦ ĐIỀU KIỆN VẬN HÀNH — nguồn đã có vi phạm, đi theo nguyên trạng (khớp nguồn ≠ dữ liệu sạch): {bad}")
 
 
 def main() -> None:

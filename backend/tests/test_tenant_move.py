@@ -140,6 +140,23 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     with pytest.raises(tenant_move.Refused, match="không trống"):
         await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir)
 
+    # 9. sổ cái ở đích VẬN HÀNH đúng luật, không chỉ "khớp nguồn": bút toán cũ đã đóng (không nhận thêm dòng dù ở giao dịch nào), bút toán mới ghi được và cân
+    dst = await tenant_move._connect(url)
+    try:
+        with pytest.raises(psycopg.errors.RaiseException, match="không nhận thêm dòng"):
+            await dst.execute("""INSERT INTO ledger.postings (id, tenant_id, journal_id, account_id, amount_vnd)
+                                 SELECT nextval('ledger.postings_id_seq'), tenant_id, journal_id, account_id, amount_vnd FROM ledger.postings LIMIT 1""")
+        await dst.rollback()
+        new = (await tenant_move._rows(dst, """INSERT INTO ledger.journals (id, tenant_id, memo, source, idempotency_key, entity_id, posted_on)
+            SELECT gen_random_uuid(), tenant_id, 'bút toán mới sau nhập', source, 'sau-nhap-1', entity_id, CURRENT_DATE FROM ledger.journals LIMIT 1 RETURNING id"""))[0]["id"]
+        for sign in (1, -1):
+            await dst.execute("""INSERT INTO ledger.postings (id, tenant_id, journal_id, account_id, amount_vnd)
+                                 SELECT nextval('ledger.postings_id_seq'), tenant_id, %s, account_id, %s FROM ledger.postings LIMIT 1""", (new, sign * 1000))
+        await dst.commit()   # trigger ràng buộc (cân, đủ hai dòng) chạy ở đây
+        assert (await tenant_move._rows(dst, "SELECT written_in IS NOT NULL AS stamped FROM ledger.journals WHERE id = %s", (new,)))[0]["stamped"]
+    finally:
+        await dst.close()
+
 
 async def test_tables_left_behind_are_never_the_target_of_a_foreign_key_from_a_carried_table(demo: dict[str, Any]) -> None:
     """Bỏ một bảng mà bảng được chép còn trỏ tới ⇒ nhập sẽ vỡ khoá ngoại. Thêm bảng vào ``NOT_CARRIED`` phải qua cửa này."""
