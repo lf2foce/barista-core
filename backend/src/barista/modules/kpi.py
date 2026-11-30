@@ -517,6 +517,3 @@ m.workspace(Workspace("kpi", "KPI & xếp hạng", "target", (
 ), order=25))
 
 
-# Báo cáo quản trị (0166): KPI đội và xếp hạng trong menu của ban giám đốc — cùng truy vấn
-m.screens("mgmt", (Screen("mgmt_kpi", "KPI đội", "target", "kpi.board", group="Nhân sự & KPI", tint="orange", min_scope="all"),
-                   Screen("mgmt_rank", "Xếp hạng KPI", "trophy.fill", "kpi.ranking", group="Nhân sự & KPI", tint="orange", min_scope="all")), rank=40)

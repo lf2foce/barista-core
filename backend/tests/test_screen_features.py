@@ -19,7 +19,7 @@ PEOPLE = [("giamdoc", "Giám đốc thử", "director", "HQ", True), ("admin", "
 OP = {"by": "Người vận hành thử", "why": "công ty không làm nghiệp vụ này (test)"}
 FEATURES = {"acct.use_remittances": {"remittances"}, "acct.use_cost_objects": {"cost_objects"},
             "mkt.use_cost_share": {"cost_shares", "cost_share_statement"},
-            "mkt.use_ads": {"ads", "creatives", "mgmt_creatives", "ad_changes", "ad_conversions"}}
+            "mkt.use_ads": {"ads", "creatives", "ad_changes", "ad_conversions"}}
 
 
 @pytest.fixture

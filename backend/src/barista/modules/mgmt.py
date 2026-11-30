@@ -1,8 +1,10 @@
 """BÁO CÁO QUẢN TRỊ (0166) — MỘT mục menu cho ban giám đốc, mỗi loại báo cáo là một tab con (màn); mỗi màn là một trang số liệu: ô số hàng trên, 2–3
 biểu đồ cạnh nhau, bảng dưới (bố cục chia cột ``w`` + biểu đồ ``combo``).
 
-Module này CHỈ khai phân hệ + quyền. Trang báo cáo do module SỞ HỮU con số góp vào bằng ``m.screens("mgmt", …)`` (giao dịch ⇒ module điều hành của gói ngành, dòng tiền ⇒
-``acct``, quảng cáo ⇒ ``mkt``…) và đọc qua truy vấn / tập dữ liệu của chính module đó — không SQL chéo module. Gói tắt mặc định; công ty bật khi cần.
+Module này CHỈ khai phân hệ + quyền. Trang báo cáo là BẢNG ĐIỀU KHIỂN do gói NGÀNH góp vào bằng ``m.screens("mgmt", …)`` (vd gói bất động sản: Doanh thu,
+Hoa hồng, Dòng tiền), đọc qua truy vấn / tập dữ liệu của module sở hữu con số — không SQL chéo module; cộng dashboard tự tạo đã đưa vào menu (0176). Lõi
+không góp trang nào (30/11/2026: các trang chỉ lặp lại màn của Marketing / KPI / Kế toán bỏ khỏi menu này — màn gốc vẫn ở phân hệ của nó). Gói tắt mặc
+định; công ty bật khi cần.
 Số liệu toàn công ty ⇒ phạm vi cả công ty (``min_scope="all"`` ở từng màn)."""
 
 from datetime import date, timedelta
@@ -32,7 +34,7 @@ from barista.api import (
 from barista.api import __version__ as API_VERSION
 
 Pack("mgmt", "Báo cáo quản trị",
-     "Menu báo cáo cho ban giám đốc: mỗi loại báo cáo một tab (tổng quan tháng, doanh thu, dòng tiền, quảng cáo, tồn kho, nhân sự), các gói góp trang vào",
+     "Menu báo cáo cho ban giám đốc: bảng điều khiển do gói ngành góp (vd Doanh thu, Hoa hồng, Dòng tiền) cộng dashboard tự tạo đưa vào menu",
      kind="capability",
      grants=(("admin", "mgmt", "all", "read manage"), ("director", "mgmt", "all", "read manage")))
 

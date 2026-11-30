@@ -9,7 +9,7 @@ import pytest_asyncio
 
 from barista.kernel import executor
 from barista.kernel.clock import today
-from tests.conftest import Who, ok, q
+from tests.conftest import Who, fresh_phone, ok, q
 
 
 @pytest_asyncio.fixture
@@ -17,29 +17,33 @@ async def mgmt_on(who: Who) -> AsyncIterator[None]:
     admin = await who("admin")
     r = await executor.run(admin, "admin.set_pack", {"pack": "mgmt", "enabled": True})
     assert r.status == "ok", (r.status, r.error)
+    # lõi không góp trang nào vào menu (30/11/2026: trang do gói ngành góp) ⇒ một dashboard đưa vào menu làm trang chính thức của bộ test
+    gd = await who("giamdoc")
+    app = await ok(gd, "apps.create", title="Lead (menu)")
+    await ok(gd, "apps.add_block", app_id=app["app_id"], page="main",
+             block={"kind": "kpi", "title": "Lead", "source": {"dataset": "crm.leads", "measures": ["count"]}})
+    await ok(gd, "mgmt.publish", app_id=app["app_id"])
     try:
         yield
     finally:
+        await executor.run(gd, "mgmt.publish", {"app_id": app["app_id"], "publish": False})
         await executor.run(admin, "admin.set_pack", {"pack": "mgmt", "enabled": False})
 
 
 async def test_close_month_snapshots_the_menu_pages_and_keeps_them_when_data_changes(who: Who, mgmt_on: None) -> None:
-    gd, mkt = await who("giamdoc"), await who("mkt")
+    gd, sale = await who("giamdoc"), await who("sale1")
     month = (today().replace(day=1) - timedelta(days=1)).replace(day=1)
     first = await ok(gd, "mgmt.close_month", period=f"{month:%Y-%m}", note="số họp giao ban")
-    assert first["pages"] >= 3 and first["version"] >= 1                         # dòng tiền, KPI, quảng cáo… của lõi
+    assert first["pages"] >= 1 and first["version"] >= 1                         # dashboard đã đưa vào menu
     rows = [r for r in (await q(gd, "mgmt.closings"))["rows"] if r["month"] == f"{month:%m/%Y}" and r["version"] == first["version"]]
     assert len(rows) == first["pages"] and all(r["latest"] == "yes" and r["closed_by"] for r in rows)
-    ads = next(r for r in rows if r["title"] == "Hiệu quả quảng cáo")
-    before = await q(gd, "mgmt.snapshot", snapshot_id=ads["id"])
+    page = next(r for r in rows if r["title"] == "Lead (menu)")
+    before = await q(gd, "mgmt.snapshot", snapshot_id=page["id"])
     assert before["note"].startswith(f"Bản chốt {month:%m/%Y} · lần {first['version']}") and "(bản chốt" in before.get("title", "(bản chốt")
     assert "drill" not in str(before)                                             # bấm ra dòng gốc sẽ là số sống ⇒ bỏ trong bản chụp
 
-    code = f"T-CHOT-{first['version']}-{today():%H%M%S}"                          # dữ liệu đổi SAU khi chốt
-    await ok(mkt, "mkt.upsert_campaign", code=code, name="Chiến dịch sau chốt", channel="facebook", offering_code="HSR", budget_vnd="5tr",
-             start_on=(today() - timedelta(days=3)).isoformat())
-    await ok(mkt, "mkt.record_spend", campaign_code=code, day=(today() - timedelta(days=1)).isoformat(), amount_vnd="9tr")
-    assert await q(gd, "mgmt.snapshot", snapshot_id=ads["id"]) == before          # bản chốt không đổi
+    await ok(sale, "crm.create_lead", name=f"Khách sau chốt {today():%H%M%S}", phone=fresh_phone())   # dữ liệu đổi SAU khi chốt
+    assert await q(gd, "mgmt.snapshot", snapshot_id=page["id"]) == before         # bản chốt không đổi
 
     again = await ok(gd, "mgmt.close_month", period=f"{month:%Y-%m}", note="chốt lại sau khi nhập bù")
     assert again["version"] == first["version"] + 1

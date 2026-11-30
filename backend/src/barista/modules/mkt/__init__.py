@@ -1268,11 +1268,6 @@ m.dataset(
 )
 
 
-# Báo cáo quản trị (0166): trang quảng cáo trong menu của ban giám đốc — cùng truy vấn, không số riêng
-m.screens("mgmt", (Screen("mgmt_ads", "Hiệu quả quảng cáo", "megaphone.fill", "mkt.overview", group="Marketing", tint="pink", min_scope="all"),
-                   Screen("mgmt_creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", group="Marketing", tint="pink", min_scope="all", feature=USE_ADS),
-                   Screen("mgmt_campaigns", "Chiến dịch", "chart.line.uptrend.xyaxis", "mkt.campaigns", group="Marketing", tint="pink", min_scope="all")), rank=30)
-
 # Phần QUYẾT + LÀM của vòng quảng cáo, không phụ thuộc kênh (0209) — gói kênh chỉ đọc số vào đây + cắm điểm thực thi
 # isort: off
 from barista.modules.mkt import ad_control  # noqa: E402, F401 — submodule (not the ``ads`` query above)
