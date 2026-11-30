@@ -75,7 +75,7 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     shutil.copytree(out, lopsided)
     postings = (lopsided / "data" / "ledger.postings.copy").read_bytes().splitlines(keepends=True)
     (lopsided / "data" / "ledger.postings.copy").write_bytes(b"".join(postings[:-1]))
-    with pytest.raises(psycopg.errors.RaiseException, match="lệch|hai dòng"):
+    with pytest.raises(psycopg.errors.RaiseException, match=r"lệch|hai dòng"):
         await tenant_move.import_company(url, lopsided, by="test", why="test", files_dir=files_dir)
     assert await _target_val("SELECT count(*) FROM core.tenants") == 0
 
