@@ -8,6 +8,7 @@ import SwiftUI
 struct PhoneShell: View {
     @Environment(Desk.self) private var desk
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var canvasDetent: PresentationDetent = .large
 
     static let minWide: CGFloat = 700   // dưới mức này hai ngăn chật (màn trong iPhone Duo cầm dọc: 669)
 
@@ -53,6 +54,7 @@ struct PhoneShell: View {
         .animation(PhoneVoice.spring, value: desk.voiceMode)
         // bật giọng nói khi Khung làm việc đang mở ⇒ thu sheet trước (như barista_bds), thẻ đang xem vẫn còn ở khung
         .onChange(of: desk.voiceMode) { if desk.voiceMode { desk.narrowShowsCanvas = false } }
+        .onChange(of: desk.narrowShowsCanvas) { if desk.narrowShowsCanvas { canvasDetent = .large } }
         .task {
             desk.present = { _ in }
             // dev / chụp trình giả lập: BARISTA_SECTION=desk | messages | notices | all | ws:<khoá phân hệ> ⇒ mở thẳng mục đó (không cần bấm)
@@ -70,10 +72,11 @@ struct PhoneShell: View {
     /// màn vẫn bấm được chat phía sau (khối giọng nói, ô nhập). Rà iPhone 25/11: lớp phủ tự vẽ trước đây nặng và lạc chuẩn iOS.
     private func canvasSheet(_ content: some View) -> some View {
         // đang ở màn giọng nói ⇒ không bật sheet (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
+        // mở là TOÀN MÀN (như app Phê Nâu — rà 01/12: nửa màn chỉ thấy đầu thẻ); kéo xuống nửa màn để vừa xem thẻ vừa chat
         content.sheet(isPresented: Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode }, set: { desk.narrowShowsCanvas = $0 })) {
             PhoneCanvas()
                 .environment(desk)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.medium, .large], selection: $canvasDetent)
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
@@ -177,13 +180,11 @@ struct PhoneWorkspaceTab: View {
                 .navigationTitle(ws.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    // nút thanh đầu để HỆ THỐNG vẽ (iOS 26 tự bọc viên kính) — tự vẽ thêm viên ⇒ hai lớp viền lồng nhau (rà 01/12)
                     ToolbarItem(placement: .topBarTrailing) {
                         if let item = desk.rail.all.first(where: { $0.ws.key == ws.key }) {
-                            HeaderPill {
-                                HeaderIcon(symbol: item.pinned ? "pin.slash" : "pin", help: item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ") {
-                                    Task { await desk.togglePin(item) }
-                                }
-                            }
+                            Button { Task { await desk.togglePin(item) } } label: { Image(systemName: item.pinned ? "pin.slash" : "pin") }
+                                .accessibilityLabel(item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ")
                         }
                     }
                 }
@@ -388,56 +389,53 @@ struct PhoneVoice: View {
 
 // MARK: - Khung làm việc (sheet)
 
-/// Khung làm việc trên iPhone (theo barista_bds `PhoneCanvas` — anh Anh 25/11: "neat như phenau_v3"): đầu khung một hàng (tên · tải lại · thu),
-/// hàng ô nhanh biểu tượng TRÊN chữ (màn ghim theo ngữ cảnh + phiếu chờ duyệt), chip thẻ đã mở khi nhiều hơn một, còn lại dành hết cho thẻ đang
-/// xem. Mọi màn khác ở tab "Tất cả". Giọng nói: khối nổi ở đáy màn chat (SiriPill), không phủ toàn màn.
+/// Khung làm việc trên iPhone: đầu khung một hàng (tên phân hệ đang xem · thẻ đã mở · tải lại · thu), rồi MENU CON của phân hệ đó (chip kéo ngang,
+/// đủ tên, màn đang mở tô viền — như menu con trên web), còn lại dành hết cho thẻ. Thẻ không thuộc phân hệ nào (thẻ trợ lý) ⇒ hàng chip là bộ ghim
+/// chung. Rà 01/12 (anh Anh): hàng 4 ô nhanh cũ cắt chữ ("Khách & l…") và là lối tắt của phân hệ KHÁC nằm trên thẻ của phân hệ này; hàng chip thẻ
+/// đã mở thứ hai gây rối ⇒ gom vào nút "thẻ đã mở" ở đầu khung.
 struct PhoneCanvas: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
 
+    /// Phân hệ chứa màn đang mở (nil: thẻ trợ lý / trình tạo app).
+    private var module: Workspace? {
+        guard case .screen(let s)? = desk.active else { return nil }
+        return desk.manifest?.workspaces.first { ws in ws.screens.contains { $0.key == s.key && $0.query == s.query } }
+    }
+
     var body: some View {
+        let ws = module
+        let chips: [ScreenSpec] = desk.builder != nil ? [] : (ws?.screens ?? desk.contextPins)
         VStack(spacing: 10) {
             HStack(spacing: 4) {
-                Text(desk.builder != nil ? "Xem trước app" : "Khung làm việc").font(.t20).lineLimit(1)
+                Text(desk.builder != nil ? "Xem trước app" : ws?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
                 Spacer(minLength: 8)
+                if desk.canvas.count > 1 { opened }
                 Button { desk.canvasRev += 1 } label: { Image(systemName: "arrow.clockwise").phoneGlyph() }
                     .buttonStyle(.plain).accessibilityLabel("Tải lại")
                 Button { dismiss() } label: { Image(systemName: "chevron.down").phoneGlyph() }
                     .buttonStyle(.plain).accessibilityLabel("Về trò chuyện")
             }
-            .padding(.horizontal, 16).padding(.top, 14)
+            .padding(.leading, 16).padding(.trailing, 6).padding(.top, 10)
 
-            let pins = Array(desk.contextPins.prefix(desk.inboxCount > 0 ? 3 : 4))
-            if desk.builder == nil && (!pins.isEmpty || desk.inboxCount > 0) {
-                HStack(spacing: 8) {
-                    if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
-                        quick("checkmark.seal.fill", "\(desk.inboxCount) chờ duyệt", .white, fill: .ok, on: desk.activeId == CanvasItem.screen(inbox).id) {
-                            desk.open(.screen(inbox), show: true)
-                        }
-                    }
-                    ForEach(pins) { s in
-                        quick(s.icon, s.title, s.tintColor, on: desk.activeId == CanvasItem.screen(s).id) { desk.open(.screen(s), show: true) }
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-
-            if desk.canvas.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(desk.canvas) { c in
-                            Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
-                                Text(c.title).font(.t12m).lineLimit(1).frame(maxWidth: 180)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(Capsule().fill(c.id == desk.activeId ? Color.surface : Color.primary.opacity(0.05)))
-                                    .overlay(Capsule().strokeBorder(Color.primary.opacity(c.id == desk.activeId ? 0.12 : 0)))
-                                    .foregroundStyle(c.id == desk.activeId ? Color.primary : Color.secondary)
+            if desk.builder == nil && (!chips.isEmpty || desk.inboxCount > 0) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
+                                chip("checkmark.seal.fill", "\(desk.inboxCount) chờ duyệt", .white, fill: .ok, on: desk.activeId == CanvasItem.screen(inbox).id) {
+                                    desk.open(.screen(inbox), show: true)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .contextMenu { Button("Đóng thẻ") { withAnimation(.snappy) { desk.close(c.id) } } }
+                            ForEach(chips) { s in
+                                chip(s.icon, s.title, s.tintColor, on: desk.activeId == CanvasItem.screen(s).id) { desk.open(.screen(s), show: true) }
+                                    .id(CanvasItem.screen(s).id)
+                            }
                         }
+                        .padding(.horizontal, 12)
                     }
-                    .padding(.horizontal, 12)
+                    .onAppear { proxy.scrollTo(desk.activeId, anchor: .center) }
+                    .onChange(of: desk.activeId) { withAnimation(.snappy) { proxy.scrollTo(desk.activeId, anchor: .center) } }
                 }
             }
 
@@ -458,21 +456,36 @@ struct PhoneCanvas: View {
         .animation(.snappy, value: desk.activeId)
     }
 
-    /// Ô nhanh (barista_bds `quick`): biểu tượng tô màu trên, chữ dưới, ô bằng nhau — cùng ngôn ngữ ToolChipStyle (nền phẳng, viền mảnh).
-    private func quick(_ icon: String, _ label: String, _ tint: Color, fill: Color? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy) { action() } } label: {
-            VStack(spacing: 4) {
-                Image(systemName: SymbolMap.name(icon)).font(.system(size: 18, weight: .semibold)).foregroundStyle(tint)
-                    .frame(height: 24)   // biểu tượng cao thấp khác nhau ⇒ chữ lệch hàng nếu không cố định
-                Text(label).font(.t12m).lineLimit(1).truncationMode(.tail)   // cùng cỡ ở mọi ô (thu chữ theo ô ⇒ ô dài chữ nhỏ, ô ngắn chữ to)
-                    .foregroundStyle(fill == nil ? Color.primary : Color.white)
+    /// Thẻ đã mở (nhiều hơn một): menu chuyển thẻ / đóng thẻ khác — thay hàng chip thứ hai.
+    private var opened: some View {
+        Menu {
+            ForEach(desk.canvas) { c in
+                Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
+                    Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .padding(.horizontal, 2)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fill ?? Color.surface))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(on ? Color.accent : Color.primary.opacity(fill == nil ? 0.12 : 0), lineWidth: on ? 1.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Divider()
+            Button(role: .destructive) { withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } } } label: {
+                Label("Đóng các thẻ khác", systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "\(min(desk.canvas.count, 50)).square").phoneGlyph()
+        }
+        .accessibilityLabel("\(desk.canvas.count) thẻ đã mở")
+    }
+
+    /// Một mục menu con: biểu tượng tô màu + ĐỦ tên, viên bằng chiều cao; mục đang mở tô nền + viền.
+    private func chip(_ icon: String, _ label: String, _ tint: Color, fill: Color? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: SymbolMap.name(icon)).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+                Text(label).font(.t14m).lineLimit(1)
+                    .foregroundStyle(fill != nil ? Color.white : on ? Color.primary : Color.secondary)
+            }
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(Capsule().fill(fill ?? (on ? Color.surface : Color.primary.opacity(0.05))))
+            .overlay(Capsule().strokeBorder(on ? Color.accent : Color.clear, lineWidth: 1.2))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -519,17 +532,15 @@ struct PhoneMessages: View {
             .navigationTitle("Tin nhắn")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // mỗi nút một viên tròn riêng, cùng cỡ nút "Tải lại" của tab Việc (rà 25/11) — khung cố định nên hai ký hiệu bằng nhau
+                // nút thanh đầu để HỆ THỐNG vẽ: iOS 26 gom các nút cùng nhóm vào MỘT viên kính — viên tự vẽ cho từng nút ⇒ viền lồng viền (rà 01/12)
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     if desk.talk != nil {
-                        HStack(spacing: 8) {
-                            if desk.talk?.can_start_direct == true {
-                                Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil").frame(width: 22, height: 22) }
-                                    .buttonStyle(ToolChipStyle()).accessibilityLabel("Nhắn riêng")
-                            }
-                            Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.bubble").frame(width: 22, height: 22) }
-                                .buttonStyle(ToolChipStyle()).accessibilityLabel("Tạo phòng nhắn tin")
+                        if desk.talk?.can_start_direct == true {
+                            Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil") }
+                                .accessibilityLabel("Nhắn riêng")
                         }
+                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.bubble") }
+                            .accessibilityLabel("Tạo phòng nhắn tin")
                     }
                 }
             }

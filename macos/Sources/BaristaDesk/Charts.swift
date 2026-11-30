@@ -109,18 +109,26 @@ enum ChartFmt {
 enum XLabels {
     static let charWidth: Double = 6.8      // ~ cỡ chữ 12
     static let maxChars = 24
+    /// Nhãn dài nghiêng 45° (rà 01/12: dựng đứng 90° phải nghiêng đầu mới đọc được): cos 45° = sin 45°.
+    static let slant = 0.71
+    static let angledChars = 18
+    /// Bề ngang tối thiểu mỗi cột cho một nhãn nghiêng (chiều cao dòng chữ / sin 45°) — hẹp hơn ⇒ cách cột hiện nhãn.
+    static let angledStep = 18.0
 
-    struct Fit: Equatable { let vertical: Bool; let chars: Int; let extra: Double }
+    /// ``angled``: nhãn nghiêng; ``every``: hiện 1 nhãn mỗi ``every`` cột; ``reach``: nhãn ĐẦU vươn sang trái quá tâm cột bao xa (đệm trái biểu đồ).
+    struct Fit: Equatable { let angled: Bool; let chars: Int; let extra: Double; var every = 1; var reach = 0.0 }
 
     static func fit(_ labels: [String], plotWidth: Double) -> Fit {
         let longest = labels.map(\.count).max() ?? 0
-        guard !labels.isEmpty, plotWidth > 0, plotWidth.isFinite else { return Fit(vertical: false, chars: maxChars, extra: 0) }
+        guard !labels.isEmpty, plotWidth > 0, plotWidth.isFinite else { return Fit(angled: false, chars: maxChars, extra: 0) }
         let per = plotWidth / Double(labels.count)
-        if Double(longest) * charWidth + 6 <= per { return Fit(vertical: false, chars: longest, extra: 0) }
-        // nhãn ngắn mà nhiều (12 tháng "T01/26"): vẫn ngang, Swift Charts tự bỏ bớt nhãn xen kẽ (greedy) — không cần dựng đứng
-        if longest <= 7 { return Fit(vertical: false, chars: longest, extra: 0) }
-        let chars = min(longest, maxChars)
-        return Fit(vertical: true, chars: chars, extra: Double(chars) * charWidth + 8)
+        if Double(longest) * charWidth + 6 <= per { return Fit(angled: false, chars: longest, extra: 0) }
+        // nhãn ngắn mà nhiều (12 tháng "T01/26"): vẫn ngang, Swift Charts tự bỏ bớt nhãn xen kẽ (greedy) — không cần nghiêng
+        if longest <= 7 { return Fit(angled: false, chars: longest, extra: 0) }
+        let chars = min(longest, angledChars)
+        let every = max(1, Int((angledStep / per).rounded(.up)))
+        let first = Double(min(labels[0].count, chars)) * charWidth * slant
+        return Fit(angled: true, chars: chars, extra: Double(chars) * charWidth * slant + 12, every: every, reach: max(0, first - per / 2))
     }
 }
 
@@ -224,14 +232,14 @@ struct ChartCard: View, Equatable {
 
     @ViewBuilder private var chart: some View {
         switch block.kind {
-        case "line", "area": lineChart.frame(height: 200 + xFit.extra)
+        case "line", "area": lineChart.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
         case "hbar": hbar
         case "donut": donut
         case "funnel": funnel
-        case "combo": combo.frame(height: 220 + xFit.extra)
+        case "combo": combo.frame(height: 220 + xFit.extra).padding(.leading, slantPad)
         case "scatter": scatter.frame(height: 240)
         case "treemap": TreemapView(block: block, sel: pickSel, onPick: clickable ? { pickAt($0) } : nil).frame(height: 260)
-        default: bars.frame(height: 200 + xFit.extra)
+        default: bars.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
         }
     }
 
@@ -239,6 +247,12 @@ struct ChartCard: View, Equatable {
 
     /// Trục số chiếm ~64pt ⇒ phần còn lại cho các nhãn.
     private var xFit: XLabels.Fit { XLabels.fit(block.labels, plotWidth: plotWidth - (block.kind == "combo" ? 112 : 64)) }
+
+    /// Đệm trái cho nhãn nghiêng đầu tiên (không lấn ra ngoài thẻ); combo có trục trái ⇒ góc dưới trục trái còn trống ~48pt.
+    private var slantPad: Double {
+        let leftAxis = block.kind == "combo" && block.series.contains(where: \.right) ? 48.0 : 0
+        return max(0, xFit.reach - leftAxis)
+    }
 
     private var yAxis: some AxisContent {
         AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { v in
@@ -250,9 +264,12 @@ struct ChartCard: View, Equatable {
     private var xAxis: some AxisContent {
         let fit = xFit
         return AxisMarks { v in
-            if fit.vertical {
-                AxisValueLabel(anchor: .top, collisionResolution: .greedy(minimumSpacing: 2), orientation: .verticalReversed) {
-                    if let s = v.as(String.self) { Text(ChartFmt.cut(s, fit.chars)) }
+            if fit.angled {
+                // góc phải-trên của nhãn đặt ở vạch cột rồi xoay quanh góc đó ⇒ chữ chạy chéo xuống trái, đuôi chữ chạm đúng cột
+                AxisValueLabel(anchor: .topTrailing, collisionResolution: .disabled) {
+                    if let s = v.as(String.self), (block.labels.firstIndex(of: s) ?? 0) % fit.every == 0 {
+                        Text(ChartFmt.cut(s, fit.chars)).fixedSize().rotationEffect(.degrees(-45), anchor: .topTrailing)
+                    }
                 }
             } else {
                 AxisValueLabel(collisionResolution: .greedy(minimumSpacing: 4)) {

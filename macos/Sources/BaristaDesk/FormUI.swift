@@ -167,6 +167,8 @@ struct SearchPicker: View {
     var placeholder = "Chọn…"
     var disabled = false
     var invalid = false
+    /// Trơn (dòng form iOS): không nền / viền, chữ căn phải — dòng của form đã là khung.
+    var plain = false
     let onPick: (String?) -> Void
 
     @State private var open = false
@@ -197,13 +199,13 @@ struct SearchPicker: View {
                 } else {
                     Text(value.isEmpty ? placeholder : value).font(.t14).foregroundStyle(value.isEmpty ? .secondary : .primary).lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                if !plain { Spacer(minLength: 4) }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8).frame(minHeight: 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(invalid ? Color.red : Color.primary.opacity(0.15), lineWidth: 1))
+            .padding(.horizontal, plain ? 0 : 8).frame(minHeight: 28)
+            .frame(maxWidth: .infinity, alignment: plain ? .trailing : .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(plain ? 0 : 0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(invalid ? Color.red : Color.primary.opacity(plain ? 0 : 0.15), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -294,6 +296,8 @@ struct DayField: View {
     let value: String
     var placeholder = "Chọn ngày"
     var invalid = false
+    /// Trơn (dòng form iOS): không nền / viền, căn phải.
+    var plain = false
     let onChange: (String?) -> Void
     @State private var open = false
 
@@ -302,13 +306,13 @@ struct DayField: View {
         Button { open = true } label: {
             HStack {
                 Text(picked.map(FormUI.long) ?? placeholder).font(.t14).foregroundStyle(picked == nil ? .secondary : .primary).lineLimit(1)
-                Spacer(minLength: 4)
+                if !plain { Spacer(minLength: 4) }
                 Image(systemName: "calendar").font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8).frame(minHeight: 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(invalid ? Color.red : Color.primary.opacity(0.15), lineWidth: 1))
+            .padding(.horizontal, plain ? 0 : 8).frame(minHeight: 28)
+            .frame(maxWidth: .infinity, alignment: plain ? .trailing : .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(plain ? 0 : 0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(invalid ? Color.red : Color.primary.opacity(plain ? 0 : 0.15), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -324,6 +328,9 @@ struct DayField: View {
                 .buttonStyle(.borderless).font(.t12m)
             }
             .padding(10).frame(width: 260)
+            #if os(iOS)
+            .presentationCompactAdaptation(.popover)   // iPhone: lịch nổi cạnh ô (mặc định iOS đổi thành sheet che cả form)
+            #endif
         }
     }
 }

@@ -110,7 +110,24 @@ struct FormSheet: View {
         }
     }
 
-    private var formView: some View {
+    @ViewBuilder private var formView: some View {
+        #if os(iOS)
+        if embedded { wired(stackForm) } else { wired(phoneForm) }
+        #else
+        wired(stackForm)
+        #endif
+    }
+
+    /// Nạp form, báo sửa, đánh dấu ô đã chạm, tự đặt con trỏ — chung cho mọi cách vẽ.
+    private func wired(_ v: some View) -> some View {
+        v.task { await load() }
+            .onChange(of: values) { if spec != nil { onEdit?(values) } }
+            .onChange(of: focusKey) { old, _ in if let old { touched.insert(old) } }
+            .onChange(of: listsPending) { _, pending in focusFirstIfNeeded(pending: pending) }
+            .onChange(of: specLoaded) { _, _ in focusFirstIfNeeded(pending: listsPending) }
+    }
+
+    private var stackForm: some View {
         let blocked = spec != nil && !missing.isEmpty
         let plain = visible.filter { $0.group == nil }
         let groupNames = Array(Set(visible.compactMap(\.group))).sorted()
@@ -171,12 +188,124 @@ struct FormSheet: View {
         .padding(20)
         .sheetFrame(minWidth: embedded ? nil : 520, idealWidth: embedded ? nil : 560, minHeight: embedded ? nil : 300,
                     idealHeight: embedded ? nil : CGFloat(min(720, 200 + visible.count * 56)))
-        .task { await load() }
-        .onChange(of: values) { if spec != nil { onEdit?(values) } }
-        .onChange(of: focusKey) { old, _ in if let old { touched.insert(old) } }
-        .onChange(of: listsPending) { _, pending in focusFirstIfNeeded(pending: pending) }
-        .onChange(of: specLoaded) { _, _ in focusFirstIfNeeded(pending: listsPending) }
     }
+
+    #if os(iOS)
+    /// Form chuẩn iOS (rà 01/12 — bản tự vẽ trông lạc: ô chữ nền đen, nhãn trên ô, "Cần điền: …", hai nút góc dưới): thanh tiêu đề có Huỷ, ô một dòng
+    /// kiểu Cài đặt (nhãn trái, giá trị phải), ô nhiều giá trị (thành viên…) / ô chữ dài mỗi ô một nhóm có tiêu đề, nút xác nhận rộng ở đáy — mờ tới khi đủ ô bắt buộc.
+    private var phoneForm: some View {
+        let blocked = spec != nil && !missing.isEmpty
+        let plain = visible.filter { $0.group == nil }
+        let blockKinds: Set<String> = ["multiselect", "textarea", "rows"]
+        let rows = plain.filter { !blockKinds.contains($0.kind) }
+        let blocks = plain.filter { blockKinds.contains($0.kind) }
+        let groupNames = Array(Set(visible.compactMap(\.group))).sorted()
+        return NavigationStack {
+            Form {
+                if spec == nil && error == nil { Section { ProgressView().frame(maxWidth: .infinity) } }
+                if guessKeys.count >= 2 {
+                    Section {
+                        HStack {
+                            Label("Máy điền sẵn \(guessKeys.count) ô — xem lại", systemImage: "sparkles").font(.t14).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Chấp nhận hết") { for k in guessKeys { chips[k] = .ok } }.font(.t14m)
+                        }
+                    }
+                }
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(rows, id: \.key) { phoneRow($0) }
+                    } footer: {
+                        if let d = spec?.description, !d.isEmpty { Text(d) }
+                    }
+                } else if visible.isEmpty, spec != nil {
+                    Section { Text(spec?.effect ?? "Làm “\(action.title)” ngay bây giờ.").foregroundStyle(.secondary) }
+                }
+                ForEach(blocks, id: \.key) { f in
+                    Section {
+                        phoneBlock(f)
+                    } header: {
+                        Text(f.label)
+                    } footer: {
+                        if showError(f) { Text("Chưa nhập").foregroundStyle(.red) } else if !f.help.isEmpty { Text(f.help) }
+                    }
+                }
+                ForEach(groupNames, id: \.self) { g in
+                    let inGroup = visible.filter { $0.group == g }
+                    let auto = inGroup.contains { f in
+                        (f.required && f.kind != "bool" && FormUI.isBlank(values[f.key])) || (!FormUI.isBlank(values[f.key]) && values[f.key] != f.default)
+                    }
+                    Section {
+                        DisclosureGroup(isExpanded: Binding(get: { openGroups[g] ?? auto }, set: { openGroups[g] = $0 })) {
+                            ForEach(inGroup, id: \.key) { phoneRow($0) }
+                        } label: {
+                            Text("\(g) · \(inGroup.count) ô").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let error {
+                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).textSelection(.enabled) }
+                }
+            }
+            .navigationTitle(action.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Huỷ") { dismiss() } } }
+            .safeAreaInset(edge: .bottom) {
+                Button { Task { await submit() } } label: {
+                    Text(sending ? "Đang gửi…" : action.title).font(.t16).frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .tint(action.style == "destructive" ? .red : .accentColor)
+                .disabled(sending || spec == nil || blocked)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
+    }
+
+    /// Một dòng của form iOS: nhãn trái, ô / giá trị phải (ô bật tắt: dòng bật tắt của hệ thống); gợi ý / lỗi ngay dưới.
+    @ViewBuilder
+    private func phoneRow(_ f: FieldSpec) -> some View {
+        let opts = f.options ?? dynamicOptions[f.key]
+        let ctx = values.merging(fixed) { a, _ in a }
+        let waiting = FormUI.optionsParams(f, ctx, visible: visibleKeys).waiting
+        let fromQuery = f.options_query != nil && f.options == nil && f.kind != "multiselect" && f.kind != "bool"
+        let loading = fromQuery && !waiting && dynamicOptions[f.key] == nil
+        let useList = !(opts ?? []).isEmpty || (fromQuery && (waiting || loading))
+        VStack(alignment: .leading, spacing: 4) {
+            if f.kind == "bool" && (f.required || f.default != nil) {
+                control(f, opts: opts, useList: useList, fromQuery: fromQuery, waiting: waiting, loading: loading, row: true)
+            } else {
+                LabeledContent {
+                    if let c = chips[f.key], c != .edit, chipable(f) {
+                        GuessChip(text: shown(f, opts), guessed: c == .guess) { chips[f.key] = .edit; focusKey = f.key }
+                    } else {
+                        control(f, opts: opts, useList: useList, fromQuery: fromQuery, waiting: waiting, loading: loading, row: true)
+                    }
+                } label: {
+                    Text(f.label).foregroundStyle(showError(f) ? Color.red : Color.primary)
+                }
+            }
+            if !f.help.isEmpty { Text(f.help).font(.t12).foregroundStyle(.secondary) }
+            if showError(f) { Text(["select", "date"].contains(f.kind) || fromQuery ? "Chưa chọn" : "Chưa nhập").font(.t12).foregroundStyle(.red) }
+        }
+    }
+
+    /// Ô nhiều dòng trong nhóm riêng: nhiều lựa chọn ⇒ mỗi lựa chọn một dòng bật tắt; chữ dài ⇒ ô soạn không viền; bảng dòng ⇒ như cũ.
+    @ViewBuilder
+    private func phoneBlock(_ f: FieldSpec) -> some View {
+        switch f.kind {
+        case "multiselect":
+            let opts = f.options ?? dynamicOptions[f.key] ?? []
+            if opts.isEmpty { Text("Chưa có lựa chọn nào").foregroundStyle(.secondary) }
+            ForEach(opts, id: \.value) { o in Toggle(o.label, isOn: multiBinding(f.key, o.value)) }
+        case "textarea":
+            TextEditor(text: stringBinding(f)).font(.t16).frame(minHeight: 96)
+        default:
+            rowsView(f, label: f.label)
+        }
+    }
+    #endif
 
     private var specLoaded: Bool { spec != nil }
 
@@ -246,7 +375,7 @@ struct FormSheet: View {
     }
 
     @ViewBuilder
-    private func control(_ f: FieldSpec, opts: [Option]?, useList: Bool, fromQuery: Bool, waiting: Bool, loading: Bool) -> some View {
+    private func control(_ f: FieldSpec, opts: [Option]?, useList: Bool, fromQuery: Bool, waiting: Bool, loading: Bool, row: Bool = false) -> some View {
         let bad = showError(f)
         let hasList = f.kind != "multiselect" && f.kind != "bool" && useList
         if hasList, fromQuery {
@@ -259,7 +388,7 @@ struct FormSheet: View {
                     return (try? await api.options(q, base.merging(["q": term, "limit": String(optionsLimit)]) { _, n in n })) ?? []
                 },
                 placeholder: waiting ? waitText(f) : loading ? "Đang tải…" : f.required ? "Chọn…" : "—",
-                disabled: waiting || (loading && (opts ?? []).isEmpty), invalid: bad,
+                disabled: waiting || (loading && (opts ?? []).isEmpty), invalid: bad, plain: row,
                 onPick: { v in
                     if let v { values[f.key] = .string(v) } else { values[f.key] = nil }
                     changed(f.key)
@@ -272,7 +401,7 @@ struct FormSheet: View {
                 if f.required && (values[f.key]?.text ?? "").isEmpty { Text("Chọn…").tag("") }
                 ForEach(list, id: \.value) { Text($0.label).tag($0.value) }
             }
-            .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+            .labelsHidden().frame(maxWidth: .infinity, alignment: row ? .trailing : .leading)
         } else {
             switch f.kind {
             case "multiselect":
@@ -297,19 +426,19 @@ struct FormSheet: View {
             case "rows":
                 rowsView(f, label: f.label)
             case "date":
-                DayField(value: values[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày", invalid: bad) { v in
+                DayField(value: values[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày", invalid: bad, plain: row) { v in
                     values[f.key] = v.map(JSON.string)
                     touched.insert(f.key)
                 }
             case "money", "percent", "number":
                 HStack(spacing: 4) {
                     TextField(f.label, text: f.kind == "money" ? moneyBinding(f) : stringBinding(f), prompt: Text(placeholder(f))).labelsHidden()
-                        .textFieldStyle(.roundedBorder).focused($focusKey, equals: f.key).monospacedDigit()
+                        .boxed(!row).focused($focusKey, equals: f.key).monospacedDigit()
                     Text(f.kind == "money" ? "đ" : f.kind == "percent" ? "%" : "").font(.t12).foregroundStyle(.secondary)
                 }
             default:
-                TextField(f.label, text: stringBinding(f), prompt: Text(placeholder(f))).labelsHidden()
-                    .textFieldStyle(.roundedBorder).focused($focusKey, equals: f.key)
+                TextField(f.label, text: stringBinding(f), prompt: Text(placeholder(f) + (row && !f.required && placeholder(f).isEmpty ? "Không bắt buộc" : ""))).labelsHidden()
+                    .boxed(!row).focused($focusKey, equals: f.key)
             }
         }
     }
@@ -577,5 +706,12 @@ struct FormSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+private extension View {
+    /// Ô chữ: có viền (form xếp dọc của Mac / thẻ) hoặc trơn, căn phải (dòng form iOS — dòng đã là khung).
+    @ViewBuilder func boxed(_ on: Bool) -> some View {
+        if on { textFieldStyle(.roundedBorder) } else { textFieldStyle(.plain).multilineTextAlignment(.trailing) }
     }
 }

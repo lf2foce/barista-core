@@ -96,9 +96,12 @@ final class CardGridTests: XCTestCase {
     func testXLabelsNeverOverlap() {
         let branches = ["Không thuộc chi nhánh", "Chi nhánh Đà Nẵng", "Chi Nhánh Nha Trang", "Trụ Sở Hà Nội", "Chi nhánh Hồ Chí Minh"]
         let narrow = XLabels.fit(branches, plotWidth: 300)
-        XCTAssertTrue(narrow.vertical)
+        XCTAssertTrue(narrow.angled)
         XCTAssertGreaterThan(narrow.extra, 0)
-        XCTAssertFalse(XLabels.fit(["T1", "T2", "T3"], plotWidth: 300).vertical)
+        XCTAssertEqual(narrow.every, 1)   // 60pt mỗi cột: đủ chỗ cho mọi nhãn nghiêng
+        XCTAssertGreaterThan(narrow.reach, 0)
+        XCTAssertGreaterThan(XLabels.fit(branches + branches + branches + branches, plotWidth: 300).every, 1)   // 20 cột / 300pt ⇒ cách cột
+        XCTAssertFalse(XLabels.fit(["T1", "T2", "T3"], plotWidth: 300).angled)
         XCTAssertEqual(ChartFmt.cut("Không thuộc chi nhánh nào cả hết", 24).count, 24)
     }
 

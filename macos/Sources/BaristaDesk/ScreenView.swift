@@ -483,6 +483,12 @@ struct ScreenView: View {
                         ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
                     }
                     .labelsHidden()
+                } else if f.kind == "date" {
+                    // ngày: nút mở lịch (cùng ô ngày của form) — không bắt gõ "yyyy-mm-dd" (rà 01/12)
+                    DayField(value: filters[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày") { v in
+                        filters[f.key] = v.map(JSON.string)
+                        Task { await reload() }
+                    }
                 } else {
                     TextField(f.label, text: Binding(
                         get: {
@@ -494,7 +500,7 @@ struct ScreenView: View {
                             if v.isEmpty { filters[f.key] = nil }
                             else if f.kind == "number", let n = Double(v) { filters[f.key] = .number(n) }
                             else { filters[f.key] = .string(v) }
-                        }), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : f.kind == "date" ? "yyyy-mm-dd" : "Tất cả")))
+                        }), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : "Tất cả")))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await reload() } }
@@ -511,7 +517,7 @@ struct ScreenView: View {
                 HStack(spacing: 6) {
                     Text(f.label).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     if opts != nil { control.frame(maxWidth: 220).fixedSize() }
-                    else { control.frame(width: f.kind == "number" ? 60 : 130) }
+                    else { control.frame(width: f.kind == "number" ? 60 : f.kind == "date" ? 150 : 130) }
                 }
                 .help(f.help)
             }
@@ -855,6 +861,8 @@ struct FilterPanel: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
+                } else if f.kind == "date" {
+                    DayField(value: draft[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày") { v in draft[f.key] = v.map(JSON.string) }
                 } else {
                     TextField(f.label, text: Binding(
                         get: { f.kind == "money" ? (draft[f.key]?.double.map(Fmt.number) ?? draft[f.key]?.text ?? "") : (draft[f.key]?.text ?? "") },
@@ -862,7 +870,7 @@ struct FilterPanel: View {
                             if v.isEmpty { draft[f.key] = nil }
                             else if f.kind == "number", let n = Double(v) { draft[f.key] = .number(n) }
                             else { draft[f.key] = .string(v) }
-                        }), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : f.kind == "date" ? "yyyy-mm-dd" : "Tất cả")))
+                        }), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : "Tất cả")))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                 }
