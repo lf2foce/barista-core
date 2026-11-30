@@ -38,6 +38,7 @@ struct PhoneRailShell: View {
     let wide: Bool
     let width: CGFloat        // cả bề ngang, kể cả cột dọc
     let railInset: CGFloat    // bề ngang hệ thống chừa ở mép phải
+    let statusBottom: CGFloat?   // đáy phần hệ thống vẽ ở đầu cột đó (``PhoneRail/statusBottom(_:)``)
 
     private var module: Workspace? {
         guard case .workspace(let key) = desk.section else { return nil }
@@ -54,7 +55,7 @@ struct PhoneRailShell: View {
             } else {
                 column.frame(maxWidth: .infinity)
             }
-            PhoneRail(narrow: !wide).frame(width: max(PhoneRail.minWidth, railInset))
+            PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: max(PhoneRail.minWidth, railInset))
                 .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
         }
     }
@@ -67,7 +68,7 @@ struct PhoneRailShell: View {
             case .desk: DeskColumn()
             case .messages: PhoneMessages()
             case .workspace:
-                if let module { PhoneWorkspaceTab(ws: module, highlightsOpen: wide).id(module.key) } else { PhoneAllItems() }
+                if let module { PhoneModuleColumn(ws: module, highlightsOpen: wide).id(module.key) } else { PhoneAllItems() }
             }
         }
         .environment(\.horizontalSizeClass, .compact)
@@ -76,16 +77,71 @@ struct PhoneRailShell: View {
     }
 }
 
+/// Các màn của một phân hệ, xếp theo nhóm — ngăn trái cạnh Khung làm việc (màn gập: cả màn).
+struct PhoneModuleColumn: View {
+    @Environment(Desk.self) private var desk
+    let ws: Workspace
+    let highlightsOpen: Bool
+
+    /// Nhóm theo thứ tự xuất hiện đầu tiên; màn cùng nhóm đứng liền nhau.
+    private var groups: [String] { ws.screens.reduce(into: []) { if !$0.contains($1.group) { $0.append($1.group) } } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ws.title).font(.t20).lineLimit(1)
+                    Text("\(ws.screens.count) màn · đúng quyền của bạn").font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let item = desk.rail.all.first(where: { $0.ws.key == ws.key }) {
+                    HeaderPill {
+                        HeaderIcon(symbol: item.pinned ? "pin.slash" : "pin", help: item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ") {
+                            Task { await desk.togglePin(item) }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.bottom, 4)
+            List {
+                ForEach(groups, id: \.self) { g in
+                    Section {
+                        ForEach(ws.screens.filter { $0.group == g }) { s in
+                            PhoneScreenRow(screen: s, workspace: ws.key, caption: "", titleLines: 2)
+                                .listRowBackground(highlightsOpen && desk.activeId == CanvasItem.screen(s).id ? Color.accent.opacity(0.13) : Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        if !g.isEmpty { Text(g).font(.t12m).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+}
+
 /// Cột menu mép phải. Bốn mục đầu đứng yên, phân hệ cuộn (như web).
 struct PhoneRail: View {
     @Environment(Desk.self) private var desk
     let narrow: Bool
+    let statusBottom: CGFloat?
     @State private var searching = false
     @State private var browsing = false
 
     static let minWidth: CGFloat = 78
-    /// Chiều cao hệ thống dùng ở đầu cột: gập có thêm camera ở góc.
-    private var statusHeight: CGFloat { narrow ? 156 : 104 }
+    /// Chiều cao hệ thống dùng ở đầu cột. Hệ thống chưa báo ⇒ số đo trên giả lập (gập có thêm camera ở góc).
+    private var statusHeight: CGFloat { statusBottom ?? (narrow ? 174 : 124) }
+
+    /// Đáy của phần hệ thống vẽ (giờ, wifi, camera ngoài) trong cột mép phải, theo toạ độ của ``g`` (vùng an toàn dừng ngay trước cột đó).
+    static func statusBottom(_ g: GeometryProxy) -> CGFloat? {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            return g.reservedRegions(kind: .occlusion).map(\.frame).filter { $0.minX >= g.size.width - 1 }.map(\.maxY).max()
+        }
+        #endif
+        return nil
+    }
 
     private var modules: [Workspace] { desk.rail.onRail.filter { $0.phone != false } }
     private var openModule: String? { if case .workspace(let k) = desk.section { k } else { nil } }
@@ -115,8 +171,13 @@ struct PhoneRail: View {
                         if desk.rail.grouped { item("square.grid.2x2", "Tất cả", on: false) { browsing = true } }
                     }
                 }
-                .onChange(of: openModule) { if let k = openModule { withAnimation { proxy.scrollTo(k) } } }
+                .task(id: "\(openModule ?? "")·\(modules.count)") {   // lúc mở app danh sách chưa tải ⇒ chờ nhịp rồi mới cuộn tới mục đang mở
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if let k = openModule { withAnimation { proxy.scrollTo(k, anchor: .center) } }
+                }
             }
+            // phân hệ cuối mờ dần ⇒ thấy là còn cuộn được, không như bị cắt
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             PersonaMenu().padding(.top, 6)
         }
         .padding(.bottom, 12)

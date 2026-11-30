@@ -22,10 +22,10 @@ struct PhoneShell: View {
                 let _ = updateNarrow(!wide)
                 if rail {
                     if wide {
-                        PhoneRailShell(wide: true, width: full, railInset: inset)
+                        PhoneRailShell(wide: true, width: full, railInset: inset, statusBottom: PhoneRail.statusBottom(g))
                             .frame(width: full).ignoresSafeArea(.container, edges: .trailing)
                     } else {
-                        canvasSheet(PhoneRailShell(wide: false, width: full, railInset: inset)
+                        canvasSheet(PhoneRailShell(wide: false, width: full, railInset: inset, statusBottom: PhoneRail.statusBottom(g))
                             .frame(width: full).ignoresSafeArea(.container, edges: .trailing))
                     }
                 } else if wide {
@@ -170,16 +170,10 @@ private struct PhoneTabs: View {
 struct PhoneWorkspaceTab: View {
     @Environment(Desk.self) private var desk
     let ws: Workspace
-    var highlightsOpen = false   // cạnh Khung làm việc: tô dòng đang mở
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(ws.screens) { s in
-                    PhoneScreenRow(screen: s, workspace: ws.key)
-                        .listRowBackground(highlightsOpen && desk.activeId == CanvasItem.screen(s).id ? Color.accent.opacity(0.13) : nil)
-                }
-            }
+            List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
                 .navigationTitle(ws.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -203,7 +197,8 @@ struct PhoneScreenRow: View {
     @Environment(Desk.self) private var desk
     let screen: ScreenSpec
     var workspace: String? = nil   // nil (vd hộp phiếu duyệt) ⇒ không ghim được
-    var caption: String? = nil
+    var caption: String? = nil   // "" ⇒ không dòng phụ
+    var titleLines = 1
 
     var body: some View {
         let pinned = workspace.map { desk.isPinned(screen, in: $0) } ?? false
@@ -211,8 +206,9 @@ struct PhoneScreenRow: View {
             HStack(spacing: 12) {
                 IconTile(symbol: screen.icon, tint: screen.tintColor, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(screen.title).font(.t16).foregroundStyle(Color.primary).lineLimit(1)
-                    if let c = caption ?? (screen.group.isEmpty ? nil : screen.group) { Text(c).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
+                    Text(screen.title).font(.t16).foregroundStyle(Color.primary).lineLimit(titleLines)
+                    let c = caption ?? screen.group
+                    if !c.isEmpty { Text(c).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
                 if pinned { Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Color.accent) }
