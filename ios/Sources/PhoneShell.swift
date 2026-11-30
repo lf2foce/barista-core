@@ -2,38 +2,42 @@ import SwiftUI
 
 /// Khung iPhone (0041): thanh tab dưới đáy Trợ lý · Việc · Tin nhắn — cùng ba mục đầu của thanh bên trái trên Mac (Rail.swift). Khung làm việc
 /// (thẻ / màn vừa mở) phủ lên trên các tab, có nút quay lại; các tab vẫn sống bên dưới nên cuộc trò chuyện đang mở, chữ đang gõ còn nguyên khi quay về.
-/// Màn RỘNG (cỡ ngang ``regular``: iPhone Duo mở ra, iPad, iPhone Max xoay ngang): tab bên trái, khung làm việc bên phải — như web. Theo cỡ ngang chứ
-/// không theo hướng xoay / loại máy (Apple: màn trong của iPhone Duo không theo hướng xoay); thêm sàn 640 điểm để iPad chia đôi hẹp vẫn một ngăn.
-/// Gập lại (màn ngoài) / iPhone thường ⇒ một ngăn như cũ. Mọi thứ trong tab là mã dùng chung với Mac — file này chỉ xếp chỗ.
+/// iPhone gập — hệ thống đặt thanh điều khiển DỌC ở mép phải (màn ngoài, màn trong cầm ngang): mọi menu vào cột đó (``PhoneRailShell``, PhoneRail.swift).
+/// Còn lại theo bề ngang: RỘNG (iPad, iPhone Max xoay ngang) ⇒ tab bên trái, khung làm việc bên phải; HẸP (iPhone thường, màn trong cầm dọc 669 điểm)
+/// ⇒ một ngăn. Không dựa vào loại máy / hướng xoay. Mọi thứ trong tab là mã dùng chung với Mac — file này chỉ xếp chỗ.
 struct PhoneShell: View {
     @Environment(Desk.self) private var desk
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    static let minWide: CGFloat = 640
+    static let minWide: CGFloat = 700   // dưới mức này hai ngăn chật (màn trong iPhone Duo cầm dọc: 669)
 
     var body: some View {
-        GeometryReader { g in
-            let wide = sizeClass == .regular && g.size.width >= Self.minWide
-            let _ = updateNarrow(!wide)
-            if wide {
-                HStack(spacing: 0) {
-                    PhoneTabs().frame(width: min(460, max(320, g.size.width * 0.4)))
-                    Rectangle().fill(Color.hairline).frame(width: 1)
-                    CanvasView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else {
-                // Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
-                // màn vẫn bấm được chat phía sau (khối giọng nói, ô nhập). Rà iPhone 25/11: lớp phủ tự vẽ trước đây nặng và lạc chuẩn iOS.
-                PhoneTabs()
-                    .overlay(alignment: .bottom) { if !desk.narrowShowsCanvas { PhoneToast() } }
-                    // đang ở màn giọng nói ⇒ không bật sheet (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
-                    .sheet(isPresented: Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode }, set: { desk.narrowShowsCanvas = $0 })) {
-                        PhoneCanvas()
-                            .environment(desk)
-                            .presentationDetents([.medium, .large])
-                            .presentationDragIndicator(.visible)
-                            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        SideBarsReader { trailingBars in
+            GeometryReader { g in
+                let inset = g.safeAreaInsets.trailing
+                let full = g.size.width + (trailingBars ? inset : 0)
+                // màn trong cầm dọc (cao hơn rộng, không phải màn ngoài) giữ thanh ngang của hệ thống
+                let rail = trailingBars && !(g.size.height > g.size.width && full >= 600)
+                let wide = rail ? full >= Self.minWide : sizeClass == .regular && g.size.width >= Self.minWide
+                let _ = updateNarrow(!wide)
+                if rail {
+                    if wide {
+                        PhoneRailShell(wide: true, width: full, railInset: inset)
+                            .frame(width: full).ignoresSafeArea(.container, edges: .trailing)
+                    } else {
+                        canvasSheet(PhoneRailShell(wide: false, width: full, railInset: inset)
+                            .frame(width: full).ignoresSafeArea(.container, edges: .trailing))
                     }
+                } else if wide {
+                    HStack(spacing: 0) {
+                        // cột hẹp bên trái: ép cỡ ngang hẹp để thanh tab nằm dưới đáy đủ mục (iPad đưa nó lên đầu và giấu mất mục)
+                        PhoneTabs().environment(\.horizontalSizeClass, .compact).frame(width: min(460, max(320, g.size.width * 0.4)))
+                        Rectangle().fill(Color.hairline).frame(width: 1)
+                        CanvasView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
+                    canvasSheet(PhoneTabs().overlay(alignment: .bottom) { if !desk.narrowShowsCanvas { PhoneToast() } })
+                }
             }
         }
         // giọng nói = MÀN RIÊNG (rà 25/11, theo tab "Trợ lý AI" của app Phê Nâu): không chung với lịch sử chat; Desk bật ``voiceMode`` qua ``present``.
@@ -51,13 +55,27 @@ struct PhoneShell: View {
         .onChange(of: desk.voiceMode) { if desk.voiceMode { desk.narrowShowsCanvas = false } }
         .task {
             desk.present = { _ in }
-            // dev / chụp trình giả lập: BARISTA_SECTION=desk | messages | notices | all ⇒ mở thẳng tab đó (không cần bấm)
+            // dev / chụp trình giả lập: BARISTA_SECTION=desk | messages | notices | all | ws:<khoá phân hệ> ⇒ mở thẳng mục đó (không cần bấm)
             switch ProcessInfo.processInfo.environment["BARISTA_SECTION"] {
             case "desk": desk.section = .desk
             case "messages": desk.section = .messages
             case "notices": desk.section = .messages; desk.messagesPane = .notices
+            case let s? where s.hasPrefix("ws:"): desk.section = .workspace(String(s.dropFirst(3)))
             default: break
             }
+        }
+    }
+
+    /// Một ngăn: Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
+    /// màn vẫn bấm được chat phía sau (khối giọng nói, ô nhập). Rà iPhone 25/11: lớp phủ tự vẽ trước đây nặng và lạc chuẩn iOS.
+    private func canvasSheet(_ content: some View) -> some View {
+        // đang ở màn giọng nói ⇒ không bật sheet (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
+        content.sheet(isPresented: Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode }, set: { desk.narrowShowsCanvas = $0 })) {
+            PhoneCanvas()
+                .environment(desk)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
     }
 
@@ -67,7 +85,7 @@ struct PhoneShell: View {
 }
 
 /// Dòng báo ngắn (``Desk.show``) khi khung làm việc đang đóng — trên Mac / khung làm việc nó nằm ở đáy khung.
-private struct PhoneToast: View {
+struct PhoneToast: View {
     @Environment(Desk.self) private var desk
 
     var body: some View {
@@ -152,16 +170,26 @@ private struct PhoneTabs: View {
 struct PhoneWorkspaceTab: View {
     @Environment(Desk.self) private var desk
     let ws: Workspace
+    var highlightsOpen = false   // cạnh Khung làm việc: tô dòng đang mở
 
     var body: some View {
         NavigationStack {
-            List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
+            List {
+                ForEach(ws.screens) { s in
+                    PhoneScreenRow(screen: s, workspace: ws.key)
+                        .listRowBackground(highlightsOpen && desk.activeId == CanvasItem.screen(s).id ? Color.accent.opacity(0.13) : nil)
+                }
+            }
                 .navigationTitle(ws.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         if let item = desk.rail.all.first(where: { $0.ws.key == ws.key }) {
-                            HeaderPill { HeaderIcon(symbol: "pin.slash", help: "Bỏ ghim khỏi thanh dưới") { Task { await desk.togglePin(item) } } }
+                            HeaderPill {
+                                HeaderIcon(symbol: item.pinned ? "pin.slash" : "pin", help: item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ") {
+                                    Task { await desk.togglePin(item) }
+                                }
+                            }
                         }
                     }
                 }
