@@ -153,7 +153,7 @@ export function Landing() {
             <a href="#tinh-nang" className="hover:text-foreground">Tính năng</a>
             <a href="#xem-tro-ly" className="hover:text-foreground">Xem trợ lý</a>
             <a href="#cach-lam" className="hover:text-foreground">Bắt đầu</a>
-            <span>Mã nguồn mở · Apache 2.0</span>
+            <span>Mã nguồn mở · AGPLv3</span>
           </nav>
         </div>
       </footer>

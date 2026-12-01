@@ -47,6 +47,7 @@ mặc định (0218) — đều đã chạy. Ứng dụng AI của nhân viên (
 
 ## Giấy phép
 
-Lõi Barista mã nguồn mở theo [Apache 2.0](LICENSE) — Copyright 2026 The Barista Authors ([NOTICE](NOTICE)).
-Gói nghiệp vụ (pack) có repo và giấy phép riêng của bên làm gói. Tên "Barista": [TRADEMARKS.md](TRADEMARKS.md).
-Đóng góp: [CONTRIBUTING.md](CONTRIBUTING.md).
+Lõi Barista mã nguồn mở theo [GNU AGPLv3](LICENSE) kèm [ngoại lệ cho gói mở rộng](PACK-EXCEPTION) — Copyright 2026 The Barista Authors ([NOTICE](NOTICE)).
+Gói nghiệp vụ (pack) độc lập chỉ dùng `barista.api` được giữ giấy phép riêng (kể cả mã nguồn đóng thương mại).
+Cần giấy phép thương mại (không ràng buộc AGPLv3) cho triển khai doanh nghiệp / tổ chức: liên hệ qua mục Issues / Discussions của repo.
+Tên "Barista": [TRADEMARKS.md](TRADEMARKS.md). Đóng góp: [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -6,7 +6,7 @@ Thuật ngữ kiến trúc dùng chung: `docs/GLOSSARY.md` (dẫn từ README). 
 
 Lõi vận hành doanh nghiệp theo GÓI (lõi + năng lực dùng chung + gói ngành; cấu hình từng công ty là dữ liệu — 0056 / 0059). Tài liệu
 riêng của khách KHÔNG nằm trong repo này (`docs/clients/` nếu có ở máy là lối tắt bị `.gitignore`), code và tài liệu ở đây KHÔNG nhắc tên khách.
-**Người / agent trong team: trước khi làm đọc `../barista-docs/BAT-DAU.md` và luật ở đầu `../barista-docs/DIEU-PHOI.md`** (giữ chỗ số ADR / api / migration, ghi việc đang làm, khoá phát hành). Thông tin bản cài và khách cụ thể: `barista-docs/CLAUDE.md` (repo nội bộ). **Repo này CÔNG KHAI, mã nguồn mở Apache 2.0** (`LICENSE`, `NOTICE`):
+**Người / agent trong team: trước khi làm đọc `../barista-docs/BAT-DAU.md` và luật ở đầu `../barista-docs/DIEU-PHOI.md`** (giữ chỗ số ADR / api / migration, ghi việc đang làm, khoá phát hành). Thông tin bản cài và khách cụ thể: `barista-docs/CLAUDE.md` (repo nội bộ). **Repo này CÔNG KHAI, mã nguồn mở GNU AGPLv3 + `PACK-EXCEPTION`** (`LICENSE`, `PACK-EXCEPTION`, `NOTICE`):
 commit đẩy lên — kể cả thông điệp commit — ai cũng đọc được ngay. Không đưa vào đây tên khách, email / số điện thoại thật, khoá API, dữ liệu khách,
 script riêng một khách, ghi chú nội bộ hay tài liệu kinh doanh (chúng ở các repo riêng tư `barista-docs`, `barista-ops`). Người trong team: trước khi
 đẩy main chạy `bash ../barista-ops/share/scan-core.sh HEAD` (quét tên khách / email thật / khoá) — phải ra "sạch". Greenfield: chỉ chuẩn

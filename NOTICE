@@ -1,6 +1,15 @@
 Barista
 Copyright 2026 The Barista Authors
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
-"Barista" and the Barista logo are not licensed under the Apache License;
+This product is licensed under the GNU Affero General Public License,
+Version 3 (see LICENSE), together with the Barista Pack Linking Exception
+under Section 7 (see PACK-EXCEPTION).
+
+Versions published prior to the license transition remain available under
+the Apache License, Version 2.0, as originally distributed.
+
+Commercial licenses without GNU AGPLv3 obligations are available from the
+copyright holders.
+
+"Barista" and the Barista logo are not licensed under the GNU AGPLv3;
 see TRADEMARKS.md.

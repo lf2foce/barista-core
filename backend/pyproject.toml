@@ -1,6 +1,6 @@
 [project]
 name = "barista"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 classifiers = ["Private :: Do Not Upload"]
 version = "0.1.0"
 description = "Lõi vận hành doanh nghiệp theo gói — một cửa lệnh, quyền ở DB, sổ cái ghi kép, trợ lý theo quyền"

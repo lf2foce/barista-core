@@ -1,0 +1,53 @@
+Barista Pack Linking Exception (Additional Permission under GNU AGPLv3 Section 7)
+
+Copyright (C) 2026 The Barista Authors
+
+As a special exception to the terms and conditions of version 3 of the GNU
+Affero General Public License ("AGPLv3"), the copyright holders of Barista
+give you permission to combine, load, link, distribute, and operate an
+independent extension package ("Pack") with an unmodified version of Barista
+Core over a computer network, and to license and distribute such Pack under
+license terms of your choice (including proprietary or commercial licenses),
+provided that ALL of the following conditions are met:
+
+1. Public interface only. The Pack interacts with Barista Core solely through
+   Barista's published extension surface (`barista.api`) and standard entry
+   points (`barista.packs`, `barista.seed_samples`, `barista.seed_profiles`),
+   and does not import or depend on non-public internals of Barista Core
+   (such as `barista.kernel.*`, `barista.agent.*`, `barista.config`, or
+   internal modules).
+
+2. Independent work. The Pack is an independent module that does not copy,
+   incorporate, or derive from copyrightable code of Barista Core other than
+   calls to `barista.api` and its type definitions.
+
+3. Barista Core remains under AGPLv3. This exception applies solely to
+   independent Packs meeting conditions (1) and (2). Barista Core itself —
+   and any modification to Barista Core, including changes to `barista.api`,
+   the kernel, core modules, web frontend, or native clients — remains
+   governed by the GNU AGPLv3 (including Section 13 regarding remote network
+   interaction).
+
+4. External applications. Independent applications communicating with Barista
+   over HTTP APIs, webhooks, or MCP are separate works and are not subject to
+   AGPLv3 merely by interacting over those network interfaces.
+
+If you modify Barista Core, you may extend this exception to your version of
+Barista Core, but you are not obligated to do so. If you do not wish to do so,
+delete this exception statement from your version.
+
+Commercial licensing: If you wish to modify Barista Core or embed it without
+the obligations of the GNU AGPLv3, commercial licenses are available from the
+copyright holders (see README.md / NOTICE).
+
+---
+
+Tóm tắt tiếng Việt (chỉ để tham khảo; bản tiếng Anh ở trên là bản có hiệu lực):
+
+Ngoại lệ này (theo Mục 7 của GNU AGPLv3) cho phép các gói mở rộng độc lập
+("Pack") chỉ import bề mặt công bố `barista.api` và nạp qua các entry point
+chuẩn của Barista được giữ giấy phép riêng (kể cả mã nguồn đóng thương mại)
+khi chạy cùng bản Barista Core chưa sửa đổi. Bản thân Barista Core và mọi sửa
+đổi trực tiếp vào Barista Core vẫn chịu điều khoản GNU AGPLv3 (bao gồm Mục 13
+khi cung cấp qua mạng). Ứng dụng bên ngoài gọi qua HTTP / webhook / MCP là tác
+phẩm độc lập, không chịu ràng buộc AGPLv3.

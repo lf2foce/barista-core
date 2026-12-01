@@ -1,7 +1,7 @@
 # Tên và biểu tượng "Barista"
 
-Giấy phép Apache 2.0 cho phép dùng, sửa và phân phối MÃ NGUỒN. Giấy phép đó không cấp quyền dùng tên "Barista"
-hay biểu tượng của dự án (mục 6 của giấy phép).
+Giấy phép GNU AGPLv3 (và ngoại lệ gói `PACK-EXCEPTION`) cho phép dùng, sửa và phân phối MÃ NGUỒN theo điều khoản của giấy phép. Giấy phép đó không cấp quyền dùng tên "Barista"
+hay biểu tượng của dự án (mục 7(e) của giấy phép).
 
 - Được: nói rằng sản phẩm / dịch vụ của bạn "dựa trên Barista", "chạy Barista", "tương thích Barista"; triển khai Barista
   chưa sửa cho khách và gọi đúng tên.
