@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: vn.barista
   deploymentTarget:
     iOS: "18.0"
+    macOS: "15.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -48,3 +49,38 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nói chuyện với trợ lý Barista bằng giọng nói."
         INFOPLIST_KEY_NSCameraUsageDescription: "Chụp ảnh gửi vào trao đổi (giấy tờ, hiện trạng căn, phiếu cọc…)."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Nối tới máy chủ Barista trong mạng nội bộ (bản dev)."
+
+  # App Mac "Barista Work" phát hành qua App Store / TestFlight cho Mac — cùng mã ../macos/Sources/BaristaDesk (kể cả App.swift),
+  # cùng bundle với iPhone (một hồ sơ App Store Connect, mua một lần dùng cả hai — universal purchase). Chạy dev vẫn là `swift run` trong macos/.
+  BaristaDesk:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../macos/Sources/BaristaDesk
+        group: Shared
+      - path: Resources/Assets.xcassets
+      - path: Resources
+        includes: ["*.wav"]
+        buildPhase: resources
+    info:
+      path: Mac/Info.plist
+      properties:
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.business
+    entitlements:   # App Store bắt buộc sandbox: mạng ra, micro (trợ lý giọng nói), file người dùng tự chọn (đính kèm, nhập Excel, lưu xuất). File do xcodegen viết
+      path: Mac/BaristaDesk.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.device.audio-input: true
+        com.apple.security.files.user-selected.read-write: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.phenau.barista
+        PRODUCT_NAME: Barista
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Barista Work
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nói chuyện với trợ lý Barista bằng giọng nói."
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: YES
+        DEAD_CODE_STRIPPING: YES

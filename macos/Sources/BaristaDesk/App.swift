@@ -69,7 +69,8 @@ struct BaristaDeskApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)  // chạy bằng `swift run` vẫn có biểu tượng Dock + nhận bàn phím
-        if let icon = AppIconArt.image() { NSApp.applicationIconImage = icon }   // không có .app ⇒ đặt icon lúc chạy
+        // chạy bằng `swift run` (không có .app) ⇒ đặt icon lúc chạy; bản .app (App Store / TestFlight) dùng AppIcon trong gói
+        if Bundle.main.bundleURL.pathExtension != "app", let icon = AppIconArt.image() { NSApp.applicationIconImage = icon }
         NSApp.activate()
     }
 
