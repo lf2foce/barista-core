@@ -4,13 +4,11 @@ Cảm ơn bạn muốn góp sức. Lõi Barista phát hành theo giấy phép [G
 
 ## Giấy phép của phần bạn đóng góp
 
-Mã, tài liệu bạn gửi vào repo này được phát hành theo [GNU AGPLv3](LICENSE) kèm [PACK-EXCEPTION](PACK-EXCEPTION). Vì dự án có cấp phép thương mại song song cho khách hàng doanh nghiệp / tổ chức, người đóng góp vào lõi cần ký thoả thuận đóng góp (CLA) với chủ sở hữu bản quyền trước khi PR được gộp.
-
-Mỗi commit vẫn nên ký [Developer Certificate of Origin](https://developercertificate.org/) bằng dòng:
+Mã, tài liệu bạn gửi vào repo này được phát hành theo [GNU AGPLv3](LICENSE) kèm [PACK-EXCEPTION](PACK-EXCEPTION). Mỗi commit ký [Developer Certificate of Origin](https://developercertificate.org/) bằng dòng:
 
     Signed-off-by: Tên Của Bạn <email@cua-ban>
 
-(`git commit -s` tự thêm). Dòng này xác nhận bạn có quyền gửi phần đó cho dự án.
+(`git commit -s` tự thêm). Dòng này xác nhận bạn có quyền gửi phần đó theo giấy phép của dự án.
 
 ## Trước khi gửi
 

@@ -10,16 +10,25 @@ Core over a computer network, and to license and distribute such Pack under
 license terms of your choice (including proprietary or commercial licenses),
 provided that ALL of the following conditions are met:
 
-1. Public interface only. The Pack interacts with Barista Core solely through
-   Barista's published extension surface (`barista.api`) and standard entry
-   points (`barista.packs`, `barista.seed_samples`, `barista.seed_profiles`),
-   and does not import or depend on non-public internals of Barista Core
-   (such as `barista.kernel.*`, `barista.agent.*`, `barista.config`, or
+1. Public interface only for runtime pack code. The Pack's runtime module code
+   (loaded via the `barista.packs` entry point) interacts with Barista Core
+   solely through Barista's published extension surface (`barista.api`), and
+   does not import or depend on non-public internals of Barista Core (such as
+   `barista.kernel.*`, `barista.agent.*`, `barista.config`, `barista.db`, or
    internal modules).
+
+   The following non-runtime components of a Pack are expressly excluded from
+   this import restriction and may import Barista Core internals or test
+   helpers without disqualifying the Pack from this exception:
+   (a) the Pack's automated test suite (e.g. `tests/`); and
+   (b) sample/demo data loaders registered through Barista's standard seed
+       entry points (`barista.seed_samples` and `barista.seed_profiles`).
 
 2. Independent work. The Pack is an independent module that does not copy,
    incorporate, or derive from copyrightable code of Barista Core other than
-   calls to `barista.api` and its type definitions.
+   calls to `barista.api` and its type definitions (and, for test suites and
+   seed loaders covered by clause 1(a)-(b), calls to Barista Core's testing
+   and seeding helpers).
 
 3. Barista Core remains under AGPLv3. This exception applies solely to
    independent Packs meeting conditions (1) and (2). Barista Core itself —
@@ -45,9 +54,11 @@ copyright holders (see README.md / NOTICE).
 Tóm tắt tiếng Việt (chỉ để tham khảo; bản tiếng Anh ở trên là bản có hiệu lực):
 
 Ngoại lệ này (theo Mục 7 của GNU AGPLv3) cho phép các gói mở rộng độc lập
-("Pack") chỉ import bề mặt công bố `barista.api` và nạp qua các entry point
-chuẩn của Barista được giữ giấy phép riêng (kể cả mã nguồn đóng thương mại)
-khi chạy cùng bản Barista Core chưa sửa đổi. Bản thân Barista Core và mọi sửa
-đổi trực tiếp vào Barista Core vẫn chịu điều khoản GNU AGPLv3 (bao gồm Mục 13
-khi cung cấp qua mạng). Ứng dụng bên ngoài gọi qua HTTP / webhook / MCP là tác
-phẩm độc lập, không chịu ràng buộc AGPLv3.
+("Pack") có mã chạy nghiệp vụ (`barista.packs`) chỉ import bề mặt công bố
+`barista.api` được giữ giấy phép riêng (kể cả mã nguồn đóng thương mại) khi
+chạy cùng bản Barista Core chưa sửa đổi. Mã kiểm thử (`tests/`) và mã nạp dữ
+liệu mẫu của gói (qua `barista.seed_samples`, `barista.seed_profiles`) được
+phép dùng các hàm hỗ trợ nội bộ của lõi mà không làm mất ngoại lệ này. Bản
+thân Barista Core và mọi sửa đổi trực tiếp vào Barista Core vẫn chịu điều
+khoản GNU AGPLv3 (bao gồm Mục 13 khi cung cấp qua mạng). Ứng dụng bên ngoài
+gọi qua HTTP / webhook / MCP là tác phẩm độc lập, không chịu ràng buộc AGPLv3.
