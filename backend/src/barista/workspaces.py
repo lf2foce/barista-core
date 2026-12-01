@@ -293,12 +293,13 @@ def picker_label(role: str, team: str | None, lead: bool | None, title: str = ""
 
 
 def picker_hint(role: str, title: str, hint: str) -> str:
-    """Có chức danh khác tên vai ⇒ mô tả nêu rõ VAI QUYỀN người đó giữ ("Vai Trưởng nhóm — Chỉ thấy đội của mình…"): chức danh nói người làm gì, vai nói
-    người thấy gì. Mô tả đã mở bằng tên vai ("Quản trị hệ thống: …") ⇒ không lặp."""
+    """Mô tả dưới tên người ở màn chọn vai: người đó THẤY gì / không thấy gì — không mở bằng tên vai. Chức danh (dòng cạnh tên) nói người làm gì; tên vai
+    quyền đã có riêng ở ``role_label`` của thẻ, không lặp trong câu ("Vai Trưởng nhóm — …" đọc như chữ kỹ thuật, lặp ở mọi dòng — rà 01/12/2026).
+    Mô tả của vai mở bằng chính tên vai ("Quản trị hệ thống: …") ⇒ bỏ phần tên khi người có chức danh riêng."""
     if not title or fold(title) == fold(role):
         return hint
     body = hint[len(role) + 1:].strip() if hint.lower().startswith(role.lower() + ":") else hint
-    return f"Vai {role} — {body[:1].upper()}{body[1:]}" if body else f"Vai {role}"
+    return f"{body[:1].upper()}{body[1:]}"
 
 
 def picker_card(row: dict[str, Any], title: str = "") -> dict[str, Any]:

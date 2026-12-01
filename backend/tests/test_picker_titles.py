@@ -47,9 +47,9 @@ async def test_the_picker_shows_the_pack_title_and_the_role_and_falls_back_when_
     got = await _logins(tid)
     lead = got["gdkhoi"]
     assert lead["role"] == "Giám đốc Khối kinh doanh 1" and lead["title"] == "Giám đốc Khối kinh doanh 1" and lead["role_label"] == "Trưởng nhóm"
-    assert "· Vai Trưởng nhóm — " in lead["hint"] and lead["group"] == before["gdkhoi"]["group"] and lead["ask"]
+    assert "Vai " not in lead["hint"] and lead["hint"] and lead["group"] == before["gdkhoi"]["group"] and lead["ask"]   # tên vai ở role_label, không lặp trong câu
     assert got["sale"]["role"] == "Chuyên viên kinh doanh · Team Kinh doanh A"   # người không phải trưởng: chức danh kèm đội
-    assert "· Vai Quản trị hệ thống — Người dùng" in got["admin"]["hint"]   # mô tả mở bằng tên vai ⇒ không lặp "Quản trị hệ thống: "
+    assert "· Người dùng" in got["admin"]["hint"] and "Quản trị hệ thống:" not in got["admin"]["hint"] and got["admin"]["role_label"] == "Quản trị hệ thống"
     assert {"team", "is_lead", "user_id"}.isdisjoint(lead)
 
     await ok(admin, "admin.set_pack", pack="hr", enabled=False)
@@ -62,5 +62,5 @@ def test_label_rules() -> None:
     assert picker_label("Marketing", "Marketing", False, "Chuyên viên Marketing nội dung") == "Chuyên viên Marketing nội dung"   # chức danh đã nêu đội
     assert picker_label("Kế toán", "Kế toán", True) == "Trưởng Kế toán" and picker_label("Sale", None, False) == "Sale"
     assert picker_hint("Giáo vụ", "Giáo vụ", "Giáo vụ: người học.") == "Giáo vụ: người học."   # chức danh trùng tên vai ⇒ mô tả giữ nguyên
-    assert picker_hint("Giáo viên", "Giáo viên IELTS", "Giáo viên: buổi dạy.") == "Vai Giáo viên — Buổi dạy."
-    assert picker_hint("Khác", "Cố vấn", "") == "Vai Khác"
+    assert picker_hint("Giáo viên", "Giáo viên IELTS", "Giáo viên: buổi dạy.") == "Buổi dạy."
+    assert picker_hint("Khác", "Cố vấn", "") == ""
