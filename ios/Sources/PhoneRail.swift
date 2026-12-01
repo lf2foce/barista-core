@@ -31,14 +31,20 @@ private struct VerticalEdgeReader<Content: View>: View {
 }
 #endif
 
-/// Bố cục khi có cột dọc bên phải. Rộng (mở, cầm ngang): ngăn trái là danh sách của mục đang chọn — phân hệ thì chiếm 1/3 (menu con), còn lại chia
-/// đôi — ngăn phải là Khung làm việc. Hẹp (gập): một ngăn, Khung làm việc là sheet như iPhone (``PhoneShell``).
+/// Bố cục khi có cột dọc bên phải. Rộng (mở, cầm ngang): ngăn trái là danh sách của mục đang chọn, mặc định 1/3 (rà 01/12: chia đôi thì Khung làm
+/// việc chật), kéo vạch ngăn để đổi — nhớ lại lần sau, chạm đúp vạch về 1/3; ngăn phải là Khung làm việc. Hẹp (gập): một ngăn, Khung làm việc là sheet
+/// như iPhone (``PhoneShell``).
 struct PhoneRailShell: View {
     @Environment(Desk.self) private var desk
     let wide: Bool
     let width: CGFloat        // cả bề ngang, kể cả cột dọc
     let railInset: CGFloat    // bề ngang hệ thống chừa ở mép phải
     let statusBottom: CGFloat?   // đáy phần hệ thống vẽ ở đầu cột đó (``PhoneRail/statusBottom(_:)``)
+    @AppStorage("duo.leadFraction") private var fraction = Self.defaultFraction
+    @State private var dragFrom: CGFloat?   // bề ngang ngăn trái lúc bắt đầu kéo
+
+    static let defaultFraction = 1.0 / 3
+    static let minLead: CGFloat = 300, minCanvas: CGFloat = 360
 
     private var module: Workspace? {
         guard case .workspace(let key) = desk.section else { return nil }
@@ -48,16 +54,51 @@ struct PhoneRailShell: View {
     var body: some View {
         HStack(spacing: 0) {
             if wide {
-                let lead = (width / (module == nil ? 2 : 3)).rounded()
+                let content = width - railWidth
+                let lead = clampLead((content * fraction).rounded(), content)
                 column.frame(width: lead)
-                Rectangle().fill(Color.hairline).frame(width: 1).ignoresSafeArea()
-                CanvasView().frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 8).background(Color.canvas.ignoresSafeArea())
+                divider(lead: lead, content: content)
+                // thẻ kéo sát đáy màn (rà 01/12: chừa cả vùng thanh vuốt về nhà thì hở một khoảng trắng to); thẻ cuộn bên trong nên thanh vuốt nằm đè lên được
+                CanvasView(trailingEdge: 2).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 8)
+                    .ignoresSafeArea(.container, edges: .bottom).background(Color.canvas.ignoresSafeArea())
             } else {
                 column.frame(maxWidth: .infinity)
             }
-            PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: max(PhoneRail.minWidth, railInset))
+            PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth)
                 .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
         }
+    }
+
+    private var railWidth: CGFloat { max(PhoneRail.minWidth, railInset) }
+
+    private func clampLead(_ lead: CGFloat, _ content: CGFloat) -> CGFloat {
+        min(max(lead, Self.minLead), max(Self.minLead, content - Self.minCanvas))
+    }
+
+    /// Vạch ngăn kéo được (như chia màn của iPad): nét mảnh + tay nắm nhỏ ở giữa, vùng chạm rộng hơn nét.
+    private func divider(lead: CGFloat, content: CGFloat) -> some View {
+        Rectangle().fill(Color.hairline).frame(width: 1).ignoresSafeArea()
+            .overlay {
+                Capsule().fill(Color.primary.opacity(dragFrom == nil ? 0.22 : 0.45)).frame(width: 5, height: 40)
+                    .frame(width: 24).frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                        .onChanged { v in
+                            let from = dragFrom ?? lead
+                            if dragFrom == nil { dragFrom = lead }
+                            fraction = Double(clampLead(from + v.translation.width, content) / content)
+                        }
+                        .onEnded { _ in dragFrom = nil })
+                    .onTapGesture(count: 2) { withAnimation(.snappy) { fraction = Self.defaultFraction } }
+                    .accessibilityElement()
+                    .accessibilityLabel("Vạch chia hai ngăn")
+                    .accessibilityValue("\(Int((fraction * 100).rounded())) phần trăm")
+                    .accessibilityAdjustableAction { dir in
+                        let step = dir == .increment ? 0.05 : -0.05
+                        fraction = Double(clampLead(CGFloat(fraction + step) * content, content) / content)
+                    }
+            }
+            .zIndex(1)
     }
 
     /// Cột danh sách của mục đang chọn. Cỡ ngang ép về hẹp: nội dung bên trong vẽ như trên iPhone.
@@ -72,7 +113,9 @@ struct PhoneRailShell: View {
             }
         }
         .environment(\.horizontalSizeClass, .compact)
-        .padding(.top, 8)   // trạng thái nằm ở cột phải ⇒ mép trên không có vùng an toàn, đầu cột không được dính mép
+        .environment(\.personaElsewhere, true)   // ảnh người dùng đã ở đáy cột mép phải
+        // trạng thái nằm ở cột phải ⇒ mép trên không có vùng an toàn; góc màn bo tròn cắt mất đầu chữ tiêu đề nếu sát mép (rà 01/12: "Việc" bị cấn)
+        .padding(.top, 18)
         .overlay(alignment: .bottom) { if !wide && !desk.narrowShowsCanvas { PhoneToast() } }
     }
 }
@@ -128,6 +171,7 @@ struct PhoneRail: View {
     let statusBottom: CGFloat?
     @State private var searching = false
     @State private var browsing = false
+    @State private var picking = false
 
     static let minWidth: CGFloat = 78
     /// Chiều cao hệ thống dùng ở đầu cột. Hệ thống chưa báo ⇒ số đo trên giả lập (gập có thêm camera ở góc).
@@ -168,7 +212,6 @@ struct PhoneRail: View {
                         if let k = openModule, !modules.contains(where: { $0.key == k }), let w = desk.manifest?.workspaces.first(where: { $0.key == k }) {
                             item(w.icon, Self.short(w.title), on: true) {}.id(k)
                         }
-                        if desk.rail.grouped { item("square.grid.2x2", "Tất cả", on: false) { browsing = true } }
                     }
                 }
                 .task(id: "\(openModule ?? "")·\(modules.count)") {   // lúc mở app danh sách chưa tải ⇒ chờ nhịp rồi mới cuộn tới mục đang mở
@@ -178,6 +221,9 @@ struct PhoneRail: View {
             }
             // phân hệ cuối mờ dần ⇒ thấy là còn cuộn được, không như bị cắt
             .mask(LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            // "Tất cả" đứng yên dưới vùng cuộn (rà 01/12: nằm cuối danh sách cuộn thì bị mờ / khuất khi nhiều phân hệ). Mở rộng: bảng nhỏ bung cạnh
+            // cột như web (mọi phân hệ, bấm tên mở, nút ghim); gập: bảng toàn màn như cũ (có cả tìm màn theo tên)
+            item("square.grid.2x2", "Tất cả", on: browsing || picking) { if narrow { browsing = true } else { picking = true } }
             PersonaMenu().padding(.top, 6)
         }
         .padding(.bottom, 12)
@@ -185,9 +231,16 @@ struct PhoneRail: View {
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $searching) { PhoneSearch() }
         .sheet(isPresented: $browsing) { PhoneAllItems() }
+        // bảng bung từ cột (gắn vào cả cột: nút nằm trong vùng cuộn có mặt nạ mờ dần, gắn ở đó bảng không hiện)
+        .popover(isPresented: $picking, attachmentAnchor: .point(UnitPoint(x: 0, y: 0.86)), arrowEdge: .trailing) {
+            RailAllModules { picking = false }.presentationCompactAdaptation(.popover)
+        }
         // chọn xong một màn trong "Tất cả" ⇒ đóng bảng để thấy màn
         .onChange(of: desk.activeId) { browsing = false }
-        .task { if ProcessInfo.processInfo.environment["BARISTA_SEARCH"] != nil { searching = true } }   // dev: chụp trình giả lập
+        .task {   // dev: chụp trình giả lập
+            if ProcessInfo.processInfo.environment["BARISTA_SEARCH"] != nil { searching = true }
+            if ProcessInfo.processInfo.environment["BARISTA_ALL"] != nil { try? await Task.sleep(for: .seconds(2)); if narrow { browsing = true } else { picking = true } }
+        }
     }
 
     /// Tên ngắn dưới biểu tượng: phần trước "&" / "—" (cùng luật web).
@@ -217,6 +270,68 @@ struct PhoneRail: View {
         .buttonStyle(.plain)
         .accessibilityLabel(badge > 0 ? "\(title), \(badge)" : title)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// "Tất cả mục" của cột mép phải khi mở rộng (như web, ADR 0255): MỌI phân hệ người này thấy — bấm tên ⇒ mở phân hệ ở ngăn trái, nút ghim ⇒ ghim /
+/// bỏ ghim lên cột. Nhiều phân hệ ⇒ danh sách cuộn, có ô lọc theo tên. Tìm màn / dữ liệu là nút "Tìm" ở đầu cột.
+struct RailAllModules: View {
+    @Environment(Desk.self) private var desk
+    let done: () -> Void
+    @State private var q = ""
+
+    private var items: [RailLayout.Item] {
+        let t = q.trimmingCharacters(in: .whitespaces)
+        return desk.rail.all.filter { t.isEmpty || $0.ws.title.localizedStandardContains(t) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Tất cả phân hệ").font(.t16).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+            if desk.rail.all.count > 8 {
+                TextField("Lọc theo tên", text: $q).textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(items) { i in row(i) }
+                    if items.isEmpty { Text("Không có phân hệ nào khớp").font(.t14).foregroundStyle(.secondary).padding(16) }
+                }
+                .padding(.horizontal, 6).padding(.bottom, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: 320)
+        .frame(maxHeight: 520)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func row(_ i: RailLayout.Item) -> some View {
+        let on: Bool = { if case .workspace(let k) = desk.section { k == i.ws.key } else { false } }()
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { desk.section = .workspace(i.ws.key) }
+                done()
+            } label: {
+                HStack(spacing: 10) {
+                    IconTile(symbol: i.ws.icon, tint: i.ws.screens.first?.tintColor ?? .accent, size: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(i.ws.title).font(.t14m).foregroundStyle(Color.primary).lineLimit(1)
+                        Text("\(i.ws.screens.count) màn").font(.t12).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { Task { await desk.togglePin(i) } } label: {
+                Image(systemName: i.pinned ? "pin.fill" : "pin").font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(i.pinned ? Color.accent : Color.secondary).frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(i.pinned ? "Bỏ ghim \(i.ws.title)" : "Ghim \(i.ws.title) lên cột menu")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(on ? Color.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 

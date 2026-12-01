@@ -45,10 +45,16 @@ struct ChatColumn: View {
 
 private struct ChatHeader: View {
     @Environment(Desk.self) private var desk
+    @Environment(\.personaElsewhere) private var personaElsewhere
+    #if os(iOS)
+    private let orbSize: CGFloat = 30, orbSpacing: CGFloat = 9   // rà 01/12: quả cầu 40 to quá trên điện thoại, lấn chỗ tên trợ lý
+    #else
+    private let orbSize: CGFloat = 40, orbSpacing: CGFloat = 12
+    #endif
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button { desk.startVoiceMode() } label: { Orb(mood: desk.live != nil ? .thinking : .idle, size: 40) }
+        HStack(spacing: orbSpacing) {
+            Button { desk.startVoiceMode() } label: { Orb(mood: desk.live != nil ? .thinking : .idle, size: orbSize) }
                 .buttonStyle(.plain)
                 .help("Nói chuyện với trợ lý (⌥⌘V)")
             VStack(alignment: .leading, spacing: 1) {
@@ -98,7 +104,7 @@ private struct ChatHeader: View {
             }
             #endif
             #if os(iOS)
-            PersonaMenu()   // Mac: ở đáy thanh bên trái
+            if !personaElsewhere { PersonaMenu() }   // Mac + iPhone gập (cột mép phải): ở đáy thanh menu
             #endif
         }
         .padding(.horizontal, 14)
@@ -106,6 +112,11 @@ private struct ChatHeader: View {
         .padding(.bottom, 10)
         // đầu ngăn NỔI trên nền của chính ngăn (cùng PANE_HEADER của web): không dải nền, không đường kẻ dưới — nút viên nổi như ChatGPT
     }
+}
+
+extension EnvironmentValues {
+    /// Khung đã đặt ``PersonaMenu`` ở thanh menu (iPhone gập) ⇒ đầu cột chat không lặp lại, nhường chỗ cho tên trợ lý.
+    @Entry var personaElsewhere = false
 }
 
 /// Nút người đang dùng (cam đỏ như Barista Desk): xem đang ở vai nào, đổi vai.

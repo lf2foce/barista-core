@@ -5,6 +5,8 @@ import SwiftUI
 struct CanvasView: View {
     @Environment(Desk.self) private var desk
     var onBack: (() -> Void)?
+    /// lề phải riêng khi khung đứng sát một cột menu đã có khoảng thở (iPhone gập: cột mép phải) ⇒ thẻ rộng hơn, không hở hai lần
+    var trailingEdge: CGFloat?
 
     #if os(iOS)
     private let edge: CGFloat = 12   // iPhone: lề hẹp để thẻ rộng tối đa
@@ -15,7 +17,7 @@ struct CanvasView: View {
     var body: some View {
         VStack(spacing: 0) {
             CanvasHeader(onBack: onBack)
-                .padding(.horizontal, edge)
+                .padding(.leading, edge).padding(.trailing, trailingEdge ?? edge)
                 .padding(.top, titlebarInset)
                 .padding(.bottom, 8)   // không đường kẻ dưới: đầu khung nổi trên nền khung (cùng web)
             if let hero = desk.active {
@@ -37,7 +39,7 @@ struct CanvasView: View {
                         .frame(height: 32)
                     }
                 }
-                .padding([.horizontal, .bottom], edge)   // trên: đầu khung đã chừa 8 ⇒ thẻ sát đầu khung, không hở hai lần
+                .padding([.leading, .bottom], edge).padding(.trailing, trailingEdge ?? edge)   // trên: đầu khung đã chừa 8 ⇒ thẻ sát đầu khung, không hở hai lần
             } else {
                 EmptyCanvas()
             }
@@ -65,6 +67,14 @@ private struct CanvasHeader: View {
     let onBack: (() -> Void)?
 
     #if os(iOS)
+    /// Phân hệ chứa màn đang xem; không phải màn của phân hệ nào ⇒ phân hệ đang chọn ở menu.
+    private var module: Workspace? {
+        let spaces = desk.manifest?.workspaces ?? []
+        if case .screen(let s)? = desk.active, let w = spaces.first(where: { $0.screens.contains { $0.key == s.key && $0.query == s.query } }) { return w }
+        if case .workspace(let k) = desk.section { return spaces.first { $0.key == k } }
+        return nil
+    }
+
     /// iPhone: hai hàng — (thu xuống + tên) rồi dải nút màn kéo ngang; một hàng cố định bề rộng sẽ làm cả khung tràn màn hình.
     /// Khung trượt LÊN từ dưới (PhoneShell) ⇒ nút thu là mũi tên xuống, không phải "quay lại".
     var body: some View {
@@ -75,10 +85,8 @@ private struct CanvasHeader: View {
                         .buttonStyle(ToolChipStyle())
                         .accessibilityLabel("Thu khung làm việc")
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(desk.builder != nil ? "Xem trước app" : "Khung làm việc").font(.t16).lineLimit(1)
-                    Text("Đúng quyền của \(desk.manifest?.user.name ?? "bạn")").font(.t12).foregroundStyle(.secondary).lineLimit(1)
-                }
+                // tên phân hệ của thẻ đang xem (rà 01/12: "Khung làm việc · Đúng quyền của…" không nói đang ở đâu); thẻ của trợ lý ⇒ tên chung
+                Text(desk.builder != nil ? "Xem trước app" : module?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
                 Spacer(minLength: 8)
                 if !desk.canvas.isEmpty {
                     Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
@@ -87,7 +95,12 @@ private struct CanvasHeader: View {
                     .buttonStyle(.plain)
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) { actions(labels: true) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) { actions(labels: true) }
+                    .onChange(of: desk.activeId, initial: true) {
+                        if case .screen(let a)? = desk.active { withAnimation { proxy.scrollTo(a.id, anchor: .center) } }
+                    }
+            }
         }
     }
     #else
@@ -120,6 +133,29 @@ private struct CanvasHeader: View {
 
     #endif
 
+    /// Dải nút dưới tiêu đề (rà 01/12). iPhone, tiêu đề là tên phân hệ ⇒ menu con GHIM của phân hệ đó: màn ghim theo vai (gói khai, server quyết)
+    /// + màn người dùng tự ghim (``Manifest/pins``); chưa có ghim nào ⇒ vài màn đầu. Màn đang xem chưa ghim ⇒ đứng tạm cuối dải để biết đang ở đâu.
+    /// Mọi màn còn lại + nút ghim / bỏ ghim ở nút "Thêm" cuối dải. Không rõ phân hệ ⇒ màn ghim theo ngữ cảnh như Mac.
+    private var headerScreens: [ScreenSpec] {
+        #if os(iOS)
+        if desk.builder == nil, let module {
+            let keys = Set((desk.manifest?.pins ?? []).filter { $0.workspace == module.key }.map(\.key))
+            var list = keys.isEmpty ? Array(module.screens.filter { $0.group != "Nhập liệu" }.prefix(4)) : module.screens.filter { keys.contains($0.key) }
+            if case .screen(let a)? = desk.active, !list.contains(where: { $0.key == a.key }),
+               let here = module.screens.first(where: { $0.key == a.key && $0.query == a.query }) { list.append(here) }
+            return list
+        }
+        #endif
+        return desk.contextPins
+    }
+
+    private func isActive(_ s: ScreenSpec) -> Bool {
+        #if os(iOS)
+        if case .screen(let a)? = desk.active { return a.key == s.key && a.query == s.query }
+        #endif
+        return false
+    }
+
     private func actions(labels: Bool) -> some View {
         HStack(spacing: 8) {
             if desk.builder == nil, let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
@@ -128,14 +164,35 @@ private struct CanvasHeader: View {
                 }
                 .buttonStyle(ToolChipStyle(fill: .ok))
             }
-            ForEach(desk.contextPins) { s in
+            ForEach(headerScreens) { s in
+                let on = isActive(s)
                 Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
-                    ToolLabel(text: s.title, icon: s.icon, tint: s.tintColor, labels: labels)
+                    ToolLabel(text: s.title, icon: s.icon, tint: on ? .white : s.tintColor, labels: labels)
                 }
-                .buttonStyle(ToolChipStyle())
+                .buttonStyle(ToolChipStyle(fill: on ? .accent : nil))
                 .help(s.title)
+                .id(s.id)
+                #if os(iOS)
+                .contextMenu { if let module { pinButton(s, in: module) } }   // giữ lâu một nút ⇒ ghim / bỏ ghim
+                #endif
             }
             #if os(iOS)
+            if let module, desk.builder == nil {
+                // màn khác của phân hệ: mở hoặc ghim lên dải
+                Menu {
+                    ForEach(module.screens) { s in
+                        Menu {
+                            Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: { Label("Mở", systemImage: "arrow.up.right") }
+                            pinButton(s, in: module)
+                        } label: {
+                            Label(s.title, systemImage: desk.isPinned(s, in: module.key) ? "pin.fill" : SymbolMap.name(s.icon))
+                        }
+                    }
+                } label: {
+                    ToolLabel(text: "Thêm", icon: "ellipsis.circle", tint: .secondary, labels: labels)
+                }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ToolChipStyle()).fixedSize()
+            }
             Menu {
                 if let inbox = desk.manifest?.inbox {
                     Button { desk.open(.screen(inbox), show: true) } label: { Label("Phiếu duyệt", systemImage: "checkmark.seal") }
@@ -175,6 +232,13 @@ private struct CanvasHeader: View {
     }
 
     #if os(iOS)
+    private func pinButton(_ s: ScreenSpec, in module: Workspace) -> some View {
+        let on = desk.isPinned(s, in: module.key)
+        return Button { Task { await desk.togglePin(screen: s, in: module.key) } } label: {
+            Label(on ? "Bỏ ghim khỏi dải" : "Ghim lên dải", systemImage: on ? "pin.slash" : "pin")
+        }
+    }
+
     @ViewBuilder private func screenButtons(_ screens: [ScreenSpec]) -> some View {
         ForEach(screens) { s in
             Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
