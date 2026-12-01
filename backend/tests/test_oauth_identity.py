@@ -11,6 +11,7 @@ import base64
 import hashlib
 import secrets
 import uuid
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -22,8 +23,11 @@ from barista.db import db
 from barista.http_api import app
 from barista.kernel import oauth, sessions
 from tests.conftest import Who, ok, owner_val
-from tests.test_auth import fake_google  # noqa: F401  — "Google" giả (khoá RSA tự sinh) cho đăng nhập ngay trên trang ứng dụng (§5b)
-from tests.test_auth import token as google_token
+from tests.test_auth import (
+    APP_CLIENT,
+    fake_google,  # noqa: F401  — "Google" giả (khoá RSA tự sinh) cho đăng nhập ngay trên trang ứng dụng (§5b)
+)
+from tests.test_auth import token as _own_token
 
 BACK = "http://localhost:3001/api/auth/barista/callback"
 
@@ -44,6 +48,11 @@ async def _first_party(client_id: str) -> None:
     data = {**info.model_dump(mode="json"), oauth.SECRET_KEY: oauth.hash_secret(SECRET)}
     async with db.owner_tx() as c:
         await c.execute("INSERT INTO core.mcp_clients (client_id, info) VALUES (%s, %s)", (client_id, Jsonb(data)))
+
+
+def google_token(email: str, **more: Any) -> str:
+    """id_token Google của nút đặt trên trang ứng dụng: ``aud`` = client riêng của cửa ứng dụng."""
+    return _own_token(email, **{"aud": APP_CLIENT, **more})
 
 
 async def _google(email: str, tenant: uuid.UUID) -> dict[str, str]:
@@ -170,6 +179,7 @@ async def test_first_party_app_exchanges_a_google_id_token_once_for_identity(who
         ai = (await c.post("/register", json={"client_name": "AI", "redirect_uris": ["http://localhost:9999/callback"], "token_endpoint_auth_method": "none",
                                               "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]})).json()
         assert (await swap(google_token(email), client_id=ai["client_id"])).status_code == 401       # ứng dụng AI không dùng cửa này được
+        assert (await swap(_own_token(email, jti="aud-cua-barista"))).status_code == 400              # id_token của đăng nhập Barista không dùng ở cửa ứng dụng
         stranger = await swap(google_token(f"la-{uuid.uuid4().hex[:6]}@mau.test"))
         assert stranger.status_code == 403                                                           # email chưa được mời
 

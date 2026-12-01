@@ -16,6 +16,20 @@ Quyết định: 0040.
    ```
 4. Khởi động lại core; mở app ⇒ nút "Đăng nhập bằng Google".
 
+### Nút Google trên trang ứng dụng first-party (ADR 0205 §5b) — client Google RIÊNG
+
+Ứng dụng first-party đặt nút Google ngay trên trang của nó rồi đổi id_token ở `/v1/oauth/google`. Nút đó PHẢI dùng một client ID Google khác với
+client đăng nhập Barista:
+
+```
+BARISTA_GOOGLE_SIGNIN_CLIENT_IDS='["456-xyz.apps.googleusercontent.com"]'   # chỉ dùng cho nút Google trên trang ứng dụng
+```
+
+Tạo client loại *Web* mới ở Google Cloud Console, khai *Authorized JavaScript origins* = địa chỉ trang ứng dụng (KHÔNG thêm địa chỉ đó vào client của
+Barista). Vì sao: máy chủ ứng dụng cầm id_token + nonce của người dùng; nếu id_token mang `aud` của Barista thì nó gửi sang `/v1/auth/google` là có
+phiên Barista đầy đủ của người đó. Hai tập `aud` rời nhau ⇒ id_token của ứng dụng chỉ đổi được token danh tính. Chưa đặt biến này ⇒ cửa Google của
+ứng dụng đóng (400 `invalid_grant`); client khai trùng với client của Barista bị bỏ qua.
+
 ## Thêm / khoá người
 Quản trị › Người dùng › *Thêm người dùng* (email phải là email Google họ dùng). Khoá: *Sửa người dùng* › bỏ "Đang làm việc" — có hiệu lực ngay
 request sau, không cần chờ phiên hết hạn.

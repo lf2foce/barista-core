@@ -290,7 +290,7 @@ async def auth_config(request: Request) -> dict[str, Any]:
 async def auth_google(request: Request, body: Annotated[dict[str, Any], Body()]) -> JSONResponse:
     """id_token Google (app tự lấy bằng PKCE) ⇒ kiểm ⇒ gắn danh tính theo sub ⇒ cấp phiên. Trả mã phiên + các công ty người đó thuộc về."""
     try:
-        ident = await oidc.verify_google(str(body.get("id_token") or ""), str(body.get("nonce") or ""))
+        ident = await oidc.verify_google(str(body.get("id_token") or ""), str(body.get("nonce") or ""), audiences=oidc.own_audiences())
     except oidc.OIDCError as e:
         log.warning("đăng nhập Google bị từ chối: %s", e)
         return JSONResponse({"detail": "Không xác thực được tài khoản Google — thử đăng nhập lại"}, status_code=401)

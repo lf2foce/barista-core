@@ -180,6 +180,9 @@ class Settings(BaseSettings):
     google_client_ids: list[str] = []
     google_app_client_id: str = ""        # client ID app Mac dùng (loại "iOS" của Google, cũng chạy trên macOS) — trả cho app qua /v1/auth/config
     google_web_client_id: str = ""        # client ID loại "Web" cho web app (Google Identity Services) — tự được nhận làm aud, không cần liệt kê lại
+    # Client ID Google RIÊNG cho nút Google đặt trên trang ỨNG DỤNG first-party (/v1/oauth/google). Phải KHÁC mọi client đăng nhập Barista ở trên: id_token ứng
+    # dụng nhận được mang ``aud`` này nên không đổi được thành phiên Barista ở /v1/auth/google. Trống ⇒ cửa đăng nhập Google của ứng dụng đóng.
+    google_signin_client_ids: list[str] = []
     google_hosted_domains: list[str] = []  # trống = nhận cả Gmail cá nhân (quyền vào vẫn theo danh sách được mời)
     session_ttl_hours: int = 12
     # Gửi email hệ thống (0205 §5c — mã đăng nhập): SMTP chuẩn (kernel/mailer.py). Trống ⇒ không đăng nhập bằng mã email được (máy dev: mã ghi ra log).

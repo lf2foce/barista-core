@@ -336,7 +336,8 @@ async def _secret_ok(client_id: str, secret: str) -> bool:
 
 
 async def google_signin(client_id: str, client_secret: str, id_token: str, nonce: str, tenant_id: str) -> OAuthToken:
-    """SERVER ứng dụng (client_id + client secret) gửi id_token Google (``aud`` = client Google của Barista; ``nonce`` do server ứng dụng sinh và tự kiểm
+    """SERVER ứng dụng (client_id + client secret) gửi id_token Google (``aud`` = client Google RIÊNG của cửa ứng dụng — ``BARISTA_GOOGLE_SIGNIN_CLIENT_IDS``,
+    khác client đăng nhập Barista: id_token này không mở được phiên Barista ở /v1/auth/google; ``nonce`` do server ứng dụng sinh và tự kiểm
     gắn với cookie trình duyệt — Barista chỉ kiểm nonce khớp id_token, không thấy được trình duyệt) ⇒ token ``identity`` của người đó tại
     công ty ``tenant_id``. Chỉ client first-party; người phải là thành viên ĐANG HOẠT ĐỘNG của đúng công ty; email Google phải là email đã được mời
     (cùng luật đăng nhập Barista — ``sessions.bind_google``). Mỗi id_token đổi MỘT lần (ghi mã băm như một yêu cầu đăng nhập ĐÃ TIÊU — thu hồi ngay, không ai đọc lại được) ⇒ id_token lộ ra không
@@ -344,7 +345,7 @@ async def google_signin(client_id: str, client_secret: str, id_token: str, nonce
     await app_client(client_id, client_secret)
     tid = _tenant(tenant_id)
     try:
-        ident = await oidc.verify_google(id_token, nonce)
+        ident = await oidc.verify_google(id_token, nonce, audiences=oidc.app_audiences())
     except oidc.OIDCError as e:
         raise SignInRefused("invalid_grant", "Không xác thực được tài khoản Google — thử đăng nhập lại") from e
     async with db.owner_tx() as c:

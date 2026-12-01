@@ -1,8 +1,13 @@
 """Kiểm id_token của Google (OIDC) tại core — không qua dịch vụ trung gian (quyết định 0040).
 
-Kiểm: chữ ký (khoá công khai của Google, có cache), ``aud`` thuộc danh sách client ID của hệ thống (web / iOS / macOS), ``iss`` là Google,
+Kiểm: chữ ký (khoá công khai của Google, có cache), ``aud`` thuộc danh sách client ID của ĐÚNG CỬA đang gọi, ``iss`` là Google,
 ``exp`` / ``iat`` (lệch đồng hồ tối đa 60 giây), ``email_verified``, ``nonce`` khớp (chống dùng lại token lấy được ở chỗ khác), và nếu
 cấu hình ``google_hosted_domains`` thì ``hd`` phải thuộc danh sách đó (chỉ áp được khi công ty dùng Google Workspace).
+
+HAI CỬA, HAI TẬP ``aud`` RỜI NHAU. Đăng nhập Barista (``own_audiences`` — web / iOS / macOS của chính Barista) cấp PHIÊN đầy đủ; nút Google trên trang ứng
+dụng first-party (``app_audiences`` — client Google riêng) chỉ cấp token danh tính. Máy chủ ứng dụng cầm id_token + nonce của người dùng, nên nếu hai cửa
+nhận chung một ``aud`` thì nó đổi được id_token đó thành phiên Barista của người dùng — vượt cam kết "token chỉ mang danh tính". Client khai ở cả hai nơi
+bị loại khỏi cửa ứng dụng.
 """
 
 import asyncio
@@ -40,10 +45,21 @@ class GoogleIdentity:
     hosted_domain: str
 
 
-async def verify_google(id_token: str, nonce: str) -> GoogleIdentity:
-    audiences = [*settings.google_client_ids, *([settings.google_web_client_id] if settings.google_web_client_id else [])]
+def own_audiences() -> list[str]:
+    """Client Google của CHÍNH Barista (web / iOS / macOS) — id_token mang ``aud`` này mở được phiên Barista."""
+    return [*settings.google_client_ids, *([settings.google_web_client_id] if settings.google_web_client_id else [])]
+
+
+def app_audiences() -> list[str]:
+    """Client Google của nút đặt trên trang ứng dụng first-party — rời hẳn tập của Barista (client khai trùng bị loại, không nhận ở cửa ứng dụng)."""
+    own = set(own_audiences())
+    return [c for c in settings.google_signin_client_ids if c and c not in own]
+
+
+async def verify_google(id_token: str, nonce: str, *, audiences: list[str]) -> GoogleIdentity:
+    """``audiences``: tập client của cửa đang gọi — ``own_audiences()`` hoặc ``app_audiences()``; bắt buộc nêu, không có mặc định nhận chung."""
     if not audiences:
-        raise OIDCError("Chưa cấu hình đăng nhập Google (BARISTA_GOOGLE_CLIENT_IDS)")
+        raise OIDCError("Chưa cấu hình client Google cho cửa đăng nhập này")
     if not nonce:
         raise OIDCError("Thiếu nonce")
     try:

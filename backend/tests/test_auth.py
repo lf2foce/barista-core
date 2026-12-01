@@ -18,17 +18,21 @@ from barista.kernel import oidc
 from tests.conftest import Who, ok, owner_val
 
 CLIENT = "barista-test-client.apps.googleusercontent.com"
+APP_CLIENT = "barista-test-app-signin.apps.googleusercontent.com"   # client Google RIÊNG của nút đặt trên trang ứng dụng first-party
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
 @pytest.fixture(autouse=True)
 def fake_google() -> Iterator[None]:
-    old = (oidc.key_resolver, settings.google_client_ids, settings.google_app_client_id, settings.google_hosted_domains, settings.dev_auth)
+    old = (oidc.key_resolver, settings.google_client_ids, settings.google_app_client_id, settings.google_hosted_domains, settings.dev_auth,
+           settings.google_signin_client_ids)
     oidc.key_resolver = lambda _token: _key.public_key()
     settings.google_client_ids, settings.google_app_client_id, settings.google_hosted_domains = [CLIENT], CLIENT, []
+    settings.google_signin_client_ids = [APP_CLIENT]
     yield
-    oidc.key_resolver, settings.google_client_ids, settings.google_app_client_id, settings.google_hosted_domains, settings.dev_auth = old
+    (oidc.key_resolver, settings.google_client_ids, settings.google_app_client_id, settings.google_hosted_domains, settings.dev_auth,
+     settings.google_signin_client_ids) = old
 
 
 def token(email: str, *, sub: str | None = None, nonce: str = "n-1", aud: str = CLIENT, iss: str = "https://accounts.google.com",
@@ -163,3 +167,19 @@ async def test_last_seen_is_written_at_most_once_a_minute_and_validity_is_still_
         assert await owner_val(f"SELECT last_seen_at FROM core.sessions WHERE user_id = {uid}", (email,)) > stale        # đã cũ ⇒ ghi lại
         assert (await c.post("/v1/auth/logout", headers=h)).status_code == 200
         assert (await c.get("/v1/manifest", headers=h)).status_code == 401                                              # thu hồi: chặn ngay
+
+
+async def test_a_google_token_issued_for_an_app_page_does_not_open_a_barista_session(who: Who) -> None:
+    """Máy chủ ứng dụng first-party cầm id_token + nonce của người dùng (nút Google trên trang của nó). Token đó mang ``aud`` của cửa ứng dụng ⇒ cửa đăng
+    nhập Barista từ chối — không đổi được danh tính thành phiên đầy đủ. Client khai nhầm ở cả hai nơi bị loại khỏi cửa ứng dụng, không nới cửa Barista."""
+    admin = await who("admin")
+    email = await _invite(admin, "haicua")
+    async with client() as c:
+        assert (await login(c, token(email, aud=APP_CLIENT))).status_code == 401
+        assert (await login(c, token(email))).status_code == 200
+    assert oidc.own_audiences() == [CLIENT] and oidc.app_audiences() == [APP_CLIENT]
+    settings.google_signin_client_ids = [CLIENT, APP_CLIENT]            # khai trùng client của Barista
+    assert oidc.app_audiences() == [APP_CLIENT]
+    settings.google_signin_client_ids = []                              # chưa cấu hình ⇒ cửa ứng dụng đóng, không mượn client của Barista
+    with pytest.raises(oidc.OIDCError, match="Chưa cấu hình"):
+        await oidc.verify_google(token(email), "n-1", audiences=oidc.app_audiences())
