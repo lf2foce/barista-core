@@ -168,8 +168,21 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
         r: dict[str, Any] = {**ln, "match": "unmatched", "code": "", "remaining": None, "diff": None, "hint": "", "how": ""}
         t, how = None, ""
         if hit := exact.hits(key):
-            i, j = hit[0]
-            t, how = targets[i], targets[i]["exact"][j][1]
+            # Nhiều mã khoản cùng nằm trong nội dung. Chỉ nhận chắc chắn khi có MỘT mã bao trùm mọi mã còn lại ("…-11" chứa trọn "…-1": đợt 11 và đợt 1
+            # của cùng một giao dịch — mã ngắn chỉ là một phần của mã dài, trước đây khoản đứng trước thắng nên tiền đợt 11 vào nhầm đợt 1) VÀ mã đó thuộc
+            # đúng một khoản. Hai mã độc lập cùng xuất hiện (một lần chuyển cho hai khoản), hoặc hai khoản có mã trùng nhau sau khi bỏ ký tự ("AB-123" và
+            # "AB1-23") ⇒ KHÔNG đoán: để người phân bổ, nêu các khoản ứng viên.
+            by_code: dict[str, list[int]] = defaultdict(list)
+            for i, j in hit:
+                by_code[targets[i]["exact"][j][0]].append(i)
+            top = max(by_code, key=len)
+            if len(by_code[top]) == 1 and all(k in top for k in by_code):
+                t, how = targets[by_code[top][0]], "mã khoản"
+            else:
+                refs = list(dict.fromkeys(targets[i]["ref"] for i, _ in hit))
+                r["hint"] = "Nội dung khớp nhiều khoản phải thu: " + ", ".join(refs[:6]) + (" …" if len(refs) > 6 else "") + " — chọn khoản khi phân bổ"
+                out.append(r)
+                continue
         if t is None:
             hits = {i: j for i, j in unique.hits(key)}
             if len(hits) == 1:

@@ -29,6 +29,7 @@ from barista.api import (
     dong,
     entities,
     field,
+    money,
     today,
     ui,
 )
@@ -429,6 +430,111 @@ async def receivable_detail(ctx: Ctx, inp: Code) -> dict[str, Any]:
     if r is None:
         raise NotFound(f"Không có khoản phải thu mã {inp.code}")
     return r
+
+
+# ── Mã QR chuyển khoản của một khoản phải thu (ADR 0274 lát Q1) ──
+#
+# Mã QR = LỜI MỜI chuyển khoản (tài khoản nhận của đúng pháp nhân, số CÒN phải thu lúc mở, nội dung = mã khoản). Không ghi gì vào sổ: tiền về vẫn là dòng
+# sao kê, khớp ở màn đối soát bằng chính mã khoản trong nội dung. Mã khoản không đổi; số tiền trên mã là số còn phải thu LÚC MỞ — mở lại sau khi khách trả
+# một phần thì ra số mới, mã QR đã gửi đi trước đó mang số cũ (đối soát so lại số còn phải thu, không tin số trên mã).
+
+async def _pay_to(ctx: Ctx, entity_id: Any) -> dict[str, Any] | None:
+    """Tài khoản nhận tiền của pháp nhân — CÙNG luật với tài khoản in trên giấy tờ (``paper_bank_account``): đánh dấu "In trên giấy tờ", hoặc pháp nhân chỉ
+    có một tài khoản đang dùng có số."""
+    rows = await ctx.all("""SELECT b.bank, b.account_no, b.on_papers, e.name AS holder FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id
+                            WHERE b.entity_id = %s AND b.active AND b.account_no <> '' ORDER BY b.on_papers DESC, b.code LIMIT 2""", (entity_id,))
+    return rows[0] if rows and (rows[0]["on_papers"] or len(rows) == 1) else None
+
+
+async def _qr(ctx: Ctx, code: str) -> tuple[dict[str, Any], dict[str, Any] | None, str, str]:
+    """(khoản phải thu, tài khoản nhận, chuỗi VietQR, lý do không dựng được mã) — một nơi quyết cho cả thẻ lẫn ảnh."""
+    from barista.modules.acct import vietqr
+
+    r = await ctx.one("SELECT * FROM acct.receivables WHERE code = %s", (code.strip().upper(),))
+    if r is None:
+        raise NotFound(f"Không có khoản phải thu mã {code}")
+    rest, to = _rest(r), await _pay_to(ctx, r["entity_id"])
+    memo = vietqr.memo_of(r["code"])
+    bin_ = vietqr.bank_bin(to["bank"]) if to else None
+    # mã khoản khác nhau có thể thành MỘT nội dung sau khi bỏ ký tự ("AB-123" và "AB1-23") — khi đó nội dung không còn chỉ đúng một khoản: không dựng mã
+    # (đối soát cũng không nhận chắc chắn — reconcile.match_lines). Đếm trên các khoản người gọi thấy.
+    twins = await ctx.val("SELECT count(*) FROM acct.receivables WHERE id <> %s AND upper(regexp_replace(code, '[^A-Za-z0-9]', '', 'g')) = %s",
+                          (r["id"], memo)) if memo else 0
+    why = ("Khoản này đã thu đủ" if r["status"] == "paid" else "Khoản này đã huỷ" if r["status"] == "void" else "Khoản này không còn số phải thu" if rest <= 0
+           else "Pháp nhân chưa có tài khoản nhận tiền — khai ở Tài khoản ngân hàng và đánh dấu “In trên giấy tờ”" if to is None
+           else f"Chưa nhận ra ngân hàng “{to['bank']}” — sửa tên ngân hàng của tài khoản (vd Vietcombank, BIDV, MB)" if bin_ is None
+           else f"Mã khoản dài quá {vietqr.MEMO_MAX} ký tự — không đưa trọn vào nội dung chuyển khoản được" if not memo
+           else f"Có khoản phải thu khác mang mã viết liền giống hệt ({memo}) — nội dung chuyển khoản sẽ không chỉ đúng một khoản" if twins
+           else "Số tài khoản không hợp lệ cho mã QR" if not re.fullmatch(r"\d{1,19}", to["account_no"])
+           else (f"Số còn phải thu {money(rest)} đ vượt hạn mức chuyển nhanh qua mã QR (dưới 500 triệu đồng mỗi lần) — khách chuyển khoản thường theo các "
+                 "dòng bên cạnh, ghi đúng nội dung; hoặc chia nhiều lần cùng nội dung") if rest > vietqr.FAST_MAX_VND else "")
+    text = "" if why else vietqr.payload(str(bin_), to["account_no"], rest, memo)   # type: ignore[index]
+    return r, to, text, why
+
+
+@m.query("receivable_pay", resource="acct", title="Mã QR chuyển khoản của một khoản phải thu")
+async def receivable_pay(ctx: Ctx, inp: Code) -> dict[str, Any]:
+    """Thẻ gửi khách: mã VietQR (tài khoản nhận, số CÒN phải thu, nội dung = mã khoản) + các dòng để khách gõ tay khi không quét. Khách quét mã KHÔNG có nghĩa
+    tiền đã về — tiền về hiện ở Đối soát sao kê."""
+    from barista.modules.acct import vietqr
+
+    r, to, text, why = await _qr(ctx, inp.code)
+    rest = _rest(r)
+    blocks: list[dict[str, Any]] = []
+    if text:
+        blocks.append(ui.span(ui.b_image(f"/v1/acct/receivables/{r['id']}/qr.png?v={rest}", alt=f"Mã QR chuyển khoản {r['code']}",
+                                         caption="Quét bằng app ngân hàng — số tiền và nội dung đã điền sẵn"), 5))
+    else:
+        blocks.append(ui.b_callout("warn", "Chưa dựng được mã QR", why))
+    if to is not None and rest > 0:
+        blocks.append(ui.span(ui.b_list([
+            {"title": to["bank"], "subtitle": "Ngân hàng"}, {"title": to["account_no"], "subtitle": "Số tài khoản"},
+            {"title": to["holder"], "subtitle": "Chủ tài khoản"}, {"title": f"{money(rest)} đ", "subtitle": "Số tiền (còn phải thu lúc mở thẻ)"},
+            {"title": vietqr.memo_of(r["code"]) or r["code"], "subtitle": "Nội dung chuyển khoản — ghi đúng mã này"},
+        ], "Chuyển khoản"), 7))
+    blocks.append(ui.b_callout("muted", "Mã QR chỉ là lời mời chuyển khoản",
+                               "Tiền về được ghi nhận khi có dòng sao kê ngân hàng khớp ở Đối soát sao kê — không phải khi khách quét mã."))
+    return ui.card(f"Thu {r['code']}", blocks, subtitle=" · ".join(x for x in (r["label"], r["party"]) if x), icon="qrcode",
+                   open=[{"title": "Mở khoản phải thu", "query": "acct.receivables", "input": {"q": r["code"], "status": ""}}])
+
+
+class QrIn(Input):
+    receivable_id: UUID = field("Khoản phải thu", hidden=True)
+
+
+@m.query("receivable_qr", resource="acct", title="Ảnh mã QR của một khoản phải thu", agent="deny")
+async def receivable_qr(ctx: Ctx, inp: QrIn) -> dict[str, Any]:
+    """Ảnh PNG cho route — ai thấy khoản phải thu (RLS) mới có ảnh; dựng lại mỗi lần theo số còn phải thu lúc đó."""
+    import base64
+
+    from barista.modules.acct import vietqr
+
+    code = await ctx.val("SELECT code FROM acct.receivables WHERE id = %s", (inp.receivable_id,))
+    if code is None:
+        raise NotFound("Không thấy khoản phải thu")
+    _, _, text, why = await _qr(ctx, code)
+    if not text:
+        raise Invalid(why)
+    return {"png_b64": base64.b64encode(vietqr.png(text)).decode(), "text": text}
+
+
+def _routes() -> None:
+    from barista.api import web
+
+    @m.route("GET", "/v1/acct/receivables/{receivable_id}/qr.png")
+    async def http_qr(receivable_id: UUID, request: web.Request) -> web.Response:
+        """Ảnh mã QR — quyền = thấy khoản phải thu, kiểm mỗi lần; không cho giữ bản sao (số tiền đổi khi khách trả một phần)."""
+        import base64
+
+        p = await web.caller(request)
+        r = await web.query(p, "acct.receivable_qr", {"receivable_id": str(receivable_id)})
+        if not r.ok:
+            return web.result(r)
+        return web.Response(base64.b64decode(r.output["png_b64"]), media_type="image/png",
+                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+_routes()
 
 
 class ForSource(Input):

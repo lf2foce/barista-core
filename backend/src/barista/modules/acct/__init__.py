@@ -12,7 +12,7 @@ thu, phí thu hộ) · ``reconcile`` (đối soát sao kê) · ``payouts`` (lệ
 """
 
 from barista.api import Action as A
-from barista.api import Desk, Hints, Module, OnboardStep, Pack, Role, Screen, Workspace
+from barista.api import Desk, Hints, Module, OnboardStep, Open, Pack, Role, Screen, Workspace
 from barista.kernel import ledger
 
 # Gói 'finance' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
@@ -127,6 +127,7 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
                           when={"state": ["full", "short", "over", "amount_only", "unmatched"]}, style="primary"),
                         A("acct.ignore_line", "Bỏ qua", bind={"line_id": "id"}))),
     Screen("receivables", "Khoản phải thu", "list.bullet.rectangle.portrait.fill", "acct.receivables", tint="teal", min_scope="all", group=G_AR,
+           open=Open("acct.receivable_pay", {"code": "code"}, "Mã QR chuyển khoản"),
            row_actions=(A("acct.record_payment", "Ghi thu", bind={"code": "code"}, when={"status": ["open", "partial"]}, style="primary"),
                         A("acct.credit_receivable", "Giảm phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
