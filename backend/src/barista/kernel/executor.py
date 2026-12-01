@@ -1118,6 +1118,8 @@ def map_error(e: BaseException, model: type[BaseModel] | None = None) -> Result:
         return Result(e.status, error=e.message)
     if isinstance(e, ValidationError):
         return Result("invalid", error=explain(e, model))
+    if background.refused_frozen(e):   # bộ chặn đóng băng (ADR 0272): câu của DB đã kèm lý do người vận hành ghi
+        return Result("denied", error=getattr(getattr(e, "diag", None), "message_primary", None) or "Công ty đang khoá ghi.")
     if isinstance(e, pg.InsufficientPrivilege):
         return Result("denied", error="Ngoài phạm vi quyền: không được ghi dòng này.")
     if isinstance(e, pg.SerializationFailure):   # lệnh đọc nhất quán (``consistent``) đụng dòng người khác vừa sửa — chạy lại là đủ

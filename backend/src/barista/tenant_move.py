@@ -1,9 +1,12 @@
 """XUẤT MỘT CÔNG TY khỏi một bản cài nhiều công ty → NHẬP vào một bản cài TRỐNG (ADR 0272, lát 1). Công cụ NGOẠI TUYẾN của người vận hành: chạy
 trên máy chủ bằng quyền owner của DB, không có đường HTTP / MCP / trợ lý, không đổi cách bản cài phục vụ nhiều công ty.
 
+  uv run python -m barista.tenant_move freeze --tenant "Công ty Mẫu" --by "Anh" --why "chuyển sang máy chủ riêng"     # NGUỒN: khoá ghi
   uv run python -m barista.tenant_move export --tenant "Công ty Mẫu" --out /path/goi-xuat --by "Anh" --why "tách sang máy riêng"
-  uv run python -m barista.tenant_move import --from /path/goi-xuat --by "Anh" --why "tách sang máy riêng"
-  uv run python -m barista.tenant_move verify --from /path/goi-xuat          # so lại bản cài hiện tại với bảng kê, không ghi gì
+  uv run python -m barista.tenant_move import --from /path/goi-xuat --by "Anh" --why "tách sang máy riêng"               # ĐÍCH: vào ở trạng thái khoá
+  uv run python -m barista.tenant_move verify --from /path/goi-xuat          # ĐÍCH: so lại bản cài hiện tại với bảng kê, không ghi gì
+  uv run python -m barista.tenant_move verify --from /path/goi-xuat --source # NGUỒN: công ty còn đúng như lúc xuất (kiểm cuối trước khi chấp nhận chuyển)
+  uv run python -m barista.tenant_move thaw --tenant "Công ty Mẫu" --by "Anh" --why "chấp nhận chuyển"                   # mở ghi ở ĐÚNG MỘT bên
 
 CHÉP GÌ. Mọi dòng mang ``tenant_id`` của công ty ở MỌI bảng có cột đó — danh sách bảng đọc từ danh mục hệ thống, không khai tay, nên bảng thêm sau này tự
 vào phạm vi. Kèm: dòng ``core.tenants`` của công ty; dòng ``core.users`` của mọi người mà dữ liệu công ty trỏ tới (người đã rời vẫn cần tên cho lịch sử);
@@ -29,8 +32,14 @@ NHẬP THẾ NÀO. Đích phải TRỐNG (không công ty, không người dùng
 KHÔNG NGUYÊN VĂN MỘT THỨ: cột kiểu mã giao dịch (``xid`` / ``xid8``) xuất thành NULL — mã giao dịch chỉ có nghĩa trong cụm Postgres sinh ra nó
 (``Table.export_cols``). Bộ kiểm toàn vẹn chỉ phủ bảng của LÕI; bất biến riêng của gói ngành được giữ nhờ trigger ràng buộc + nội dung chép nguyên văn.
 
-CHƯA LÀM Ở LÁT NÀY (ADR 0272): trạng thái "công ty đóng băng" thi hành ở tầng chung — bảng kê ghi ``frozen: false``; ảnh chụp vẫn nhất quán (một giao dịch
-đọc REPEATABLE READ) nhưng thứ ghi SAU lúc xuất không đi theo. Công ty do công ty dịch vụ tạo (``provisioned_by`` / thành viên ``provided_by``) ⇒ từ chối.
+ĐÓNG BĂNG (``freeze`` / ``thaw`` — ``migrations/base/003_company_freeze.sql``). Xuất THẬT chỉ chạy với công ty đã đóng băng: bộ chặn ở DB từ chối mọi ghi
+lên dòng của công ty (mọi đường, mọi role), lệnh đóng băng chờ mọi giao dịch đang ghi dở kết thúc rồi mới đặt cờ ⇒ ảnh chụp lúc xuất là TOÀN BỘ dữ liệu.
+Trạng thái khoá nằm trong dòng ``core.tenants`` nên đi theo gói: công ty vào đích ĐANG KHOÁ. Trình tự chuyển:
+  nguồn ``freeze`` → ``export`` → đích ``import`` + ``verify`` → nguồn ``verify --source`` (còn đúng như lúc xuất) → QUYẾT: đích ``thaw`` (chấp nhận — nguồn ở
+  lại làm bản lưu, khoá mãi) HOẶC nguồn ``thaw`` (huỷ chuyển — bỏ đích). Không bao giờ mở cả hai. ``verify --source`` là lớp PHÁT HIỆN, không thay cho khoá.
+Diễn tập (``--rehearsal`` ở cả export lẫn import): xuất công ty CHƯA đóng băng, bảng kê ghi ``frozen: false`` — thứ ghi sau lúc xuất không đi theo.
+
+CHƯA LÀM Ở LÁT NÀY (ADR 0272): công ty do công ty dịch vụ tạo (``provisioned_by`` / thành viên ``provided_by``) ⇒ từ chối.
 Kho file ngoài ổ đĩa (R2) ⇒ từ chối. Mã hoá gói xuất và nhật ký "ai xuất lúc nào" trong sổ vận hành: việc của vòng soát an ninh trước khi dùng dữ liệu thật.
 """
 
@@ -164,6 +173,8 @@ async def ledger(conn: Conn) -> list[list[str]]:
 #    ``fp`` = dấu của (khai báo trigger + thân hàm + cấu hình hàm) lúc người khai đọc nó. Trigger mới, hoặc đổi khai báo / thân hàm mà chưa đánh giá lại
 #    ⇒ dấu lệch ⇒ công cụ DỪNG (cả xuất lẫn nhập). Dấu bắt thay đổi; nó không chứng minh chính sách đã khai là đúng — đó là việc của người soát.
 #    In dấu hiện tại + câu COMMENT để điền: ``python -m barista.tenant_move triggers``.
+#    Bộ chặn CHUNG gắn cùng một hàm lên rất nhiều bảng (``core.frozen_guard``) khai MỘT lần bằng ``COMMENT ON FUNCTION`` cùng khuôn: trigger không có chú
+#    thích riêng thừa hưởng chính sách của hàm, dấu tính trên thân + cấu hình hàm (``by_function``).
 #
 # 2. Mỗi schema có thể có MỘT hàm kiểm trạng thái cuối, chỉ đọc:
 #
@@ -178,9 +189,12 @@ POLICY = re.compile(r"restore: (?P<action>[a-z]+) (?P<reason>[a-z]+) (?:check=(?
 CHECK_TIMEOUT = "120s"
 
 LOAD_TRIGGERS_SQL = """
-SELECT n.nspname || '.' || c.relname AS tbl, t.tgname AS name, obj_description(t.oid, 'pg_trigger') AS comment,
-       left(md5(pg_get_triggerdef(t.oid) || E'\n' || p.prosrc || E'\n' || coalesce(array_to_string(p.proconfig, ','), '') || E'\n' || p.prosecdef::text), 12) AS fp
+SELECT n.nspname || '.' || c.relname AS tbl, t.tgname AS name, p.oid::regprocedure::text AS fn, f.by_function,
+       CASE WHEN f.by_function THEN obj_description(p.oid, 'pg_proc') ELSE obj_description(t.oid, 'pg_trigger') END AS comment,
+       left(md5(CASE WHEN f.by_function THEN '' ELSE pg_get_triggerdef(t.oid) || E'\n' END
+                || p.prosrc || E'\n' || coalesce(array_to_string(p.proconfig, ','), '') || E'\n' || p.prosecdef::text), 12) AS fp
   FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+       CROSS JOIN LATERAL (SELECT obj_description(t.oid, 'pg_trigger') IS NULL AND coalesce(obj_description(p.oid, 'pg_proc'), '') LIKE 'restore:%%' AS by_function) f
  WHERE NOT t.tgisinternal AND t.tgconstraint = 0 AND t.tgenabled = 'O' AND (t.tgtype & 4) <> 0 AND n.nspname || '.' || c.relname = ANY(%s)
  ORDER BY 1, 2"""
 
@@ -191,7 +205,8 @@ async def load_triggers(conn: Conn, loaded: list[str]) -> list[dict[str, Any]]:
     out = []
     for r in await _rows(conn, LOAD_TRIGGERS_SQL, (loaded,)):
         m = POLICY.fullmatch(r["comment"] or "")
-        row = {"table": r["tbl"], "trigger": r["name"], "fp": r["fp"], "action": "", "reason": "", "check": "", "why": "", "problem": ""}
+        row = {"table": r["tbl"], "trigger": r["name"], "fp": r["fp"], "action": "", "reason": "", "check": "", "why": "", "problem": "",
+               "by_function": r["fn"] if r["by_function"] else ""}
         if m is None:
             row["problem"] = "chưa khai chính sách phục hồi" if not (r["comment"] or "").startswith("restore:") else "chính sách sai khuôn"
         else:
@@ -282,10 +297,84 @@ async def _user_refs(conn: Conn, tables: list[Table], tenant_id: UUID) -> list[U
 
 
 async def _tenant(conn: Conn, ref: str) -> dict[str, Any]:
-    rows = await _rows(conn, "SELECT id, name, provisioned_by FROM core.tenants WHERE id::text = %s OR name = %s", (ref, ref))
+    rows = await _rows(conn, "SELECT id, name, provisioned_by, frozen_at, frozen_by, frozen_why FROM core.tenants WHERE id::text = %s OR name = %s", (ref, ref))
     if len(rows) != 1:
         raise Refused(f"Cần đúng một công ty khớp “{ref}”, đang có {len(rows)}")
     return rows[0]
+
+
+FREEZE_WAIT_S = 30
+
+BLOCKERS_SQL = """
+SELECT a.pid, a.usename AS role, coalesce(a.application_name, '') AS app, a.xact_start, a.state, left(a.query, 120) AS query
+  FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+ WHERE l.locktype = 'advisory' AND l.granted AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+   AND l.classid::bigint = core.frozen_lock_class() AND l.objid::bigint = (hashtext(%s)::bigint + 4294967296) %% 4294967296 AND a.pid <> pg_backend_pid()
+ ORDER BY a.xact_start"""
+
+
+async def _log(conn: Conn, tid: UUID, what: str, by: str, why: str) -> None:
+    """Dòng nhật ký thao tác của công ty cho việc của người vận hành (không qua cửa lệnh — không có phiên người dùng nào)."""
+    await conn.execute("""INSERT INTO core.audit_log (tenant_id, system, via, command, input, status) VALUES (%s, true, 'human', %s, %s::jsonb, 'ok')""",
+                       (tid, what, json.dumps({"by": by, "why": why}, ensure_ascii=False)))
+
+
+async def freeze_company(owner_url: str, tenant_ref: str, *, by: str, why: str, wait_s: int = FREEZE_WAIT_S) -> dict[str, Any]:
+    """Đóng băng một công ty: từ lúc lệnh này trả về, KHÔNG giao dịch nào còn ghi được lên dòng của công ty và mọi thứ đã ghi trước đó đã commit.
+
+    Lấy khoá ĐỘC QUYỀN của hàng rào (mọi lượt ghi giữ khoá chung cùng khoá đó tới hết giao dịch — ``core.frozen_guard``) ⇒ chờ các giao dịch đang ghi
+    dở; quá ``wait_s`` giây thì thôi, KHÔNG đóng băng, nêu giao dịch đang giữ (trong lúc chờ, lượt ghi mới của công ty xếp hàng sau lệnh này). ``why`` hiện
+    cho người dùng trong câu từ chối ghi."""
+    if not by.strip() or not why.strip():
+        raise Refused("Đóng băng cần người vận hành (--by) và lý do (--why — hiện cho người dùng)")
+    conn = await _connect(owner_url)
+    try:
+        tenant = await _tenant(conn, tenant_ref)
+        tid: UUID = tenant["id"]
+        if bare := [r["t"] for r in await _rows(conn, "SELECT t::text FROM core.frozen_unguarded() AS t")]:
+            raise Refused(f"{len(bare)} bảng công ty chưa có bộ chặn đóng băng (chạy lại migration): {bare[:8]}")
+        await conn.execute(sql.SQL("SET LOCAL lock_timeout = {}").format(sql.Literal(f"{int(wait_s)}s")))
+        try:
+            await conn.execute("SELECT pg_advisory_xact_lock(core.frozen_lock_class(), hashtext(%s))", (str(tid),))
+        except Exception as e:
+            if getattr(e, "sqlstate", None) != "55P03":
+                raise
+            await conn.rollback()
+            held = [f"pid {r['pid']} ({r['role']}, {r['app'] or '—'}, {r['state']}, từ {r['xact_start']:%H:%M:%S}): {r['query']}"
+                    for r in await _rows(conn, BLOCKERS_SQL, (str(tid),))]
+            raise Refused(f"Chưa đóng băng: sau {wait_s} giây vẫn còn giao dịch đang ghi công ty này — thử lại hoặc xử các giao dịch:\n  "
+                          + ("\n  ".join(held) or "(đã kết thúc ngay sau hạn chờ — chạy lại)")) from e
+        now = (await _rows(conn, "SELECT frozen_at, frozen_by FROM core.tenants WHERE id = %s FOR UPDATE", (tid,)))[0]
+        if now["frozen_at"] is not None:
+            raise Refused(f"Công ty đã đóng băng từ {now['frozen_at']:%d/%m/%Y %H:%M} UTC (bởi {now['frozen_by']})")
+        await _log(conn, tid, "operator.freeze", by, why)   # TRƯỚC khi đặt cờ: sau đó chính dòng nhật ký này cũng bị chặn
+        at = (await _rows(conn, "UPDATE core.tenants SET frozen_at = clock_timestamp(), frozen_by = %s, frozen_why = %s WHERE id = %s RETURNING frozen_at",
+                          (by.strip(), why.strip(), tid)))[0]["frozen_at"]
+        await conn.commit()
+        return {"tenant": {"id": str(tid), "name": tenant["name"]}, "frozen_at": at}
+    finally:
+        await conn.rollback()
+        await conn.close()
+
+
+async def thaw_company(owner_url: str, tenant_ref: str, *, by: str, why: str) -> dict[str, Any]:
+    """Mở ghi lại. Chỉ ở ĐÚNG MỘT bên của một lượt chuyển: đích (chấp nhận chuyển) hoặc nguồn (huỷ chuyển) — công cụ không nhìn thấy bên kia, người
+    vận hành chịu trách nhiệm (runbook)."""
+    if not by.strip() or not why.strip():
+        raise Refused("Mở băng cần người vận hành (--by) và lý do (--why)")
+    conn = await _connect(owner_url)
+    try:
+        tenant = await _tenant(conn, tenant_ref)
+        tid: UUID = tenant["id"]
+        if (await _rows(conn, "SELECT frozen_at FROM core.tenants WHERE id = %s FOR UPDATE", (tid,)))[0]["frozen_at"] is None:
+            raise Refused("Công ty không đóng băng")
+        await conn.execute("UPDATE core.tenants SET frozen_at = NULL, frozen_by = NULL, frozen_why = NULL WHERE id = %s", (tid,))
+        await _log(conn, tid, "operator.thaw", by, why)
+        await conn.commit()
+        return {"tenant": {"id": str(tid), "name": tenant["name"]}}
+    finally:
+        await conn.rollback()
+        await conn.close()
 
 
 def _sha_file(path: Path) -> str:
@@ -313,8 +402,10 @@ def _new_bundle(out: Path) -> None:
     (out / "data").mkdir()
 
 
-async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str, why: str, files_dir: str | None = None) -> dict[str, Any]:
-    """Xuất một công ty ra thư mục ``out`` (phải CHƯA có). Chỉ đọc nguồn, trong một ảnh chụp nhất quán."""
+async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str, why: str, files_dir: str | None = None,
+                         rehearsal: bool = False) -> dict[str, Any]:
+    """Xuất một công ty ra thư mục ``out`` (phải CHƯA có). Chỉ đọc nguồn, trong một ảnh chụp nhất quán. Công ty phải ĐANG đóng băng — lệnh đóng băng chỉ
+    trả về khi mọi giao dịch ghi dở đã xong nên ảnh chụp mở sau đó là toàn bộ dữ liệu; ``rehearsal`` ⇒ cho xuất công ty đang chạy (bảng kê ghi rõ)."""
     root = _files_root(files_dir)
     _new_bundle(out)
     conn = await _connect(owner_url)
@@ -322,6 +413,8 @@ async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str,
         await conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         tenant = await _tenant(conn, tenant_ref)
         tid: UUID = tenant["id"]
+        if tenant["frozen_at"] is None and not rehearsal:
+            raise Refused("Công ty CHƯA đóng băng — chạy lệnh freeze trước (thứ ghi sau lúc xuất sẽ không đi theo); diễn tập thì thêm --rehearsal")
         if tenant["provisioned_by"] is not None:
             raise Refused("Công ty do một công ty dịch vụ tạo (provisioned_by) — chưa hỗ trợ tách ở lát này")
         lent = await _rows(conn, "SELECT count(*) AS n FROM core.memberships WHERE tenant_id = %s AND provided_by IS NOT NULL", (tid,))
@@ -330,7 +423,7 @@ async def export_company(owner_url: str, tenant_ref: str, out: Path, *, by: str,
         everything = await all_tables(conn)
         tables = [t for full, (t, mine) in everything.items() if mine and full not in NOT_CARRIED]
         manifest: dict[str, Any] = {
-            "format": FORMAT, "exported_at": datetime.now(UTC).isoformat(timespec="seconds"), "by": by, "why": why, "frozen": False,
+            "format": FORMAT, "exported_at": datetime.now(UTC).isoformat(timespec="seconds"), "by": by, "why": why, "frozen": tenant["frozen_at"] is not None,
             "tenant": {"id": str(tid), "name": tenant["name"]}, "ledger": await ledger(conn), "tables": {}, "shared": {}, "not_carried": {}, "files": {}, "files_released": [],
         }
         for t in tables:
@@ -432,17 +525,20 @@ async def _check_target(conn: Conn, manifest: dict[str, Any], *, empty: bool) ->
     return {**here, **{full: everything[full][0] for full in manifest["shared"]}}
 
 
-async def _compare(conn: Conn, manifest: dict[str, Any], tables: dict[str, Table]) -> list[str]:
-    """Tính lại mã băm nội dung từng bảng ở đích; trả danh sách bảng lệch."""
+async def _compare(conn: Conn, manifest: dict[str, Any], tables: dict[str, Table], *, source: bool = False) -> list[str]:
+    """Tính lại mã băm nội dung từng bảng ở đích; trả danh sách bảng lệch. ``source`` ⇒ đang so ở NGUỒN (bản cài nhiều công ty): bảng công ty đọc như lúc
+    xuất (cột dấu giao dịch ra NULL), phần dùng chung chỉ so dòng ``core.tenants`` của chính công ty — người dùng / định danh là của chung nhiều công ty."""
     tid = UUID(manifest["tenant"]["id"])
     off: list[str] = []
     for full, spec in manifest["tables"].items():
-        rows, digest = await _dump(conn, _of_company(tables[full], tid), None)
+        rows, digest = await _dump(conn, _of_company(tables[full], tid, export=source), None)
         if (rows, digest) != (spec["rows"], spec["sha256"]):
             off.append(f"{full}: nguồn {spec['rows']} dòng, đích {rows} dòng" + ("" if rows != spec["rows"] else " (cùng số dòng, khác nội dung)"))
     for full, spec in manifest["shared"].items():
         t = tables[full]
-        rows, digest = await _dump(conn, sql.SQL("SELECT {} FROM {} ORDER BY {}").format(t.cols, t.ident, t.order), None)
+        if source and full != "core.tenants":
+            continue
+        rows, digest = await _dump(conn, _by_ids(t, "id", [tid]) if source else sql.SQL("SELECT {} FROM {} ORDER BY {}").format(t.cols, t.ident, t.order), None)
         if (rows, digest) != (spec["rows"], spec["sha256"]):
             off.append(f"{full}: nguồn {spec['rows']} dòng, đích {rows} dòng")
     return off
@@ -535,8 +631,9 @@ def _stage_files(src: Path, manifest: dict[str, Any], staging: Path) -> None:
             raise Refused(f"File {key} chép sang đích bị hỏng — đã hoàn")
 
 
-async def import_company(owner_url: str, src: Path, *, by: str, why: str, files_dir: str | None = None) -> dict[str, Any]:
-    """Nhập gói xuất vào bản cài TRỐNG.
+async def import_company(owner_url: str, src: Path, *, by: str, why: str, files_dir: str | None = None, rehearsal: bool = False) -> dict[str, Any]:
+    """Nhập gói xuất vào bản cài TRỐNG. Gói của công ty đã đóng băng ⇒ công ty vào đích ĐANG KHOÁ (trạng thái nằm trong dòng ``core.tenants`` chép nguyên
+    văn) — mở bằng ``thaw`` khi chấp nhận chuyển. Gói diễn tập (``frozen: false``) chỉ nhập khi nói rõ ``rehearsal``.
 
     DB và thư mục file không cùng một giao dịch ⇒ thứ tự cố định + trạng thái đọc lại được từ đĩa:
       (1) file vào thư mục TẠM ``t/.incoming-<mã>`` và kiểm mã băm  →  (2) nạp + kiểm DB, COMMIT  →  (3) đổi tên thư mục tạm vào chỗ.
@@ -545,13 +642,15 @@ async def import_company(owner_url: str, src: Path, *, by: str, why: str, files_
     về một trong hai trạng thái: trống, hoặc đủ cả DB lẫn file."""
     root = _files_root(files_dir)
     manifest = read_manifest(src)
+    if not manifest.get("frozen") and not rehearsal:
+        raise Refused("Gói DIỄN TẬP (xuất khi công ty chưa đóng băng — thứ ghi sau lúc xuất không có trong gói): chỉ nhập với --rehearsal")
     tid = manifest["tenant"]["id"]
     final, staging = root / "t" / tid, root / "t" / f".incoming-{tid}"
     for key, spec in manifest["files"].items():   # kiểm thân file trong gói TRƯỚC khi đụng đích
         if _sha_file(src / "files" / key) != spec["sha256"]:
             raise Refused(f"File {key} trong gói xuất hỏng")
     summary = {"tenant": manifest["tenant"], "tables": len(manifest["tables"]), "rows": sum(t["rows"] for t in manifest["tables"].values()),
-               "files": len(manifest["files"]), "by": by, "why": why, "resumed": False, "integrity": manifest["integrity"]}
+               "files": len(manifest["files"]), "by": by, "why": why, "resumed": False, "integrity": manifest["integrity"], "frozen": bool(manifest.get("frozen"))}
     if await _has_company(owner_url, tid):
         if not staging.exists():
             raise Refused("Đích không trống: công ty này đã được nhập — dùng lệnh verify để so lại")
@@ -592,13 +691,20 @@ async def import_company(owner_url: str, src: Path, *, by: str, why: str, files_
     return summary
 
 
-async def verify_company(owner_url: str, src: Path, *, files_dir: str | None = None) -> list[str]:
-    """So bản cài hiện tại với bảng kê (không ghi gì) — dùng sau khi nhập, hoặc trước khi mở bản cài cho người dùng."""
+async def verify_company(owner_url: str, src: Path, *, files_dir: str | None = None, source: bool = False) -> list[str]:
+    """So bản cài hiện tại với bảng kê (không ghi gì) — dùng sau khi nhập, hoặc trước khi mở bản cài cho người dùng. ``source`` ⇒ chạy ở NGUỒN ngay trước
+    khi chấp nhận chuyển: công ty phải còn ĐANG đóng băng và đúng từng dòng như lúc xuất (lớp phát hiện — có đường ghi nào lọt bộ chặn thì lộ ở đây)."""
     root, manifest = _files_root(files_dir), read_manifest(src)
     conn = await _connect(owner_url)
     try:
         await conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        off = await _compare(conn, manifest, await _check_target(conn, manifest, empty=False))
+        off = await _compare(conn, manifest, await _check_target(conn, manifest, empty=False), source=source)
+        if source:
+            still = await _rows(conn, "SELECT frozen_at FROM core.tenants WHERE id::text = %s", (manifest["tenant"]["id"],))
+            if not manifest.get("frozen"):
+                off.append("gói diễn tập (xuất khi chưa đóng băng) — không dùng để chấp nhận chuyển")
+            if not still or still[0]["frozen_at"] is None:
+                off.append("công ty ở nguồn KHÔNG còn đóng băng — thứ ghi từ lúc mở không có trong gói")
     finally:
         await conn.rollback()
         await conn.close()
@@ -634,7 +740,9 @@ async def _show_triggers(owner_url: str) -> int:
     for t in triggers:
         state = t["problem"] or f"{t['action']} {t['reason']}" + (f" check={t['check']}" if t["check"] else "")
         print(f"{t['table']} · {t['trigger']}: {state}")
-        if t["problem"]:
+        if t["problem"] and t["by_function"]:
+            print(f"    COMMENT ON FUNCTION {t['by_function']} IS 'restore: <skip|keep|unsupported> <{'|'.join(REASONS)}> [check=…] fp={t['fp']} — <giải thích>';")
+        elif t["problem"]:
             print(f"    COMMENT ON TRIGGER {t['trigger']} ON {t['table']} IS 'restore: <skip|keep|unsupported> <{'|'.join(REASONS)}> [check=…] fp={t['fp']} — <giải thích>';")
     return sum(1 for t in triggers if t["problem"])
 
@@ -649,32 +757,48 @@ def main() -> None:
     ex.add_argument("--out", required=True, type=Path)
     im = sub.add_parser("import")
     im.add_argument("--from", dest="src", required=True, type=Path)
+    fz = sub.add_parser("freeze", help="khoá ghi một công ty (chờ giao dịch đang ghi dở kết thúc)")
+    fz.add_argument("--wait", type=int, default=FREEZE_WAIT_S, help="chờ giao dịch đang ghi tối đa bao nhiêu giây")
+    th = sub.add_parser("thaw", help="mở ghi lại — chỉ ở ĐÚNG MỘT bên của một lượt chuyển")
+    for p in (fz, th):
+        p.add_argument("--tenant", required=True, help="tên hoặc mã công ty")
     for p in (ex, im):
+        p.add_argument("--rehearsal", action="store_true", help="diễn tập: công ty chưa đóng băng, thứ ghi sau lúc xuất không đi theo")
+    for p in (ex, im, fz, th):
         p.add_argument("--by", required=True, help="người vận hành")
-        p.add_argument("--why", required=True, help="lý do")
+        p.add_argument("--why", required=True, help="lý do (freeze: hiện cho người dùng trong câu từ chối ghi)")
     sub.add_parser("triggers", help="trigger mà lượt nạp phải quyết + chính sách đã khai (mã thoát 1 nếu còn cái chưa khai / lệch dấu)")
     ve = sub.add_parser("verify")
     ve.add_argument("--from", dest="src", required=True, type=Path)
+    ve.add_argument("--source", action="store_true", help="chạy ở NGUỒN: công ty còn đóng băng và đúng như lúc xuất")
     a = ap.parse_args()
     try:
         if a.cmd == "triggers":
             if n := asyncio.run(_show_triggers(a.owner_url)):
                 raise SystemExit(f"{n} trigger chưa có chính sách phục hồi hợp lệ")
         elif a.cmd == "export":
-            m = asyncio.run(export_company(a.owner_url, a.tenant, a.out, by=a.by, why=a.why, files_dir=a.files_dir))
+            m = asyncio.run(export_company(a.owner_url, a.tenant, a.out, by=a.by, why=a.why, files_dir=a.files_dir, rehearsal=a.rehearsal))
             print(f"Đã xuất “{m['tenant']['name']}”: {len(m['tables'])} bảng, {sum(t['rows'] for t in m['tables'].values())} dòng, "
                   f"{len(m['files'])} file ({len(m['files_released'])} file đã thu hồi, kho không còn) → {a.out}")
             _print_integrity(m["integrity"])
-            print("  CHƯA đóng băng công ty (lát sau của ADR 0272): thứ ghi sau lúc xuất không đi theo.")
+            print("  Công ty đang đóng băng: gói là toàn bộ dữ liệu." if m["frozen"] else "  DIỄN TẬP — công ty chưa đóng băng: thứ ghi sau lúc xuất không đi theo.")
+        elif a.cmd == "freeze":
+            r = asyncio.run(freeze_company(a.owner_url, a.tenant, by=a.by, why=a.why, wait_s=a.wait))
+            print(f"Đã đóng băng “{r['tenant']['name']}” lúc {r['frozen_at']:%d/%m/%Y %H:%M:%S} UTC: không còn giao dịch nào ghi dở, mọi lượt ghi mới bị từ chối; đọc không đổi.")
+        elif a.cmd == "thaw":
+            r = asyncio.run(thaw_company(a.owner_url, a.tenant, by=a.by, why=a.why))
+            print(f"Đã mở ghi “{r['tenant']['name']}”. Bên còn lại của lượt chuyển phải Ở LẠI trạng thái đóng băng.")
         elif a.cmd == "import":
-            r = asyncio.run(import_company(a.owner_url, a.src, by=a.by, why=a.why, files_dir=a.files_dir))
+            r = asyncio.run(import_company(a.owner_url, a.src, by=a.by, why=a.why, files_dir=a.files_dir, rehearsal=a.rehearsal))
             if r["resumed"]:
                 print("  (làm nốt lượt nhập dở: DB đã có và khớp bảng kê, vừa đưa file vào chỗ)")
             print(f"Đã nhập “{r['tenant']['name']}”: {r['tables']} bảng, {r['rows']} dòng, {r['files']} file — nội dung khớp bảng kê.")
             _print_integrity(r["integrity"])
             print("  Việc tự chạy đang TẮT, kết nối ngoài chưa nối, người dùng đăng nhập lại.")
+            print("  Công ty ĐANG ĐÓNG BĂNG ở đích — kiểm xong (verify ở đích, verify --source ở nguồn) thì thaw để chấp nhận chuyển." if r["frozen"]
+                  else "  DIỄN TẬP — gói xuất khi nguồn chưa đóng băng; không dùng bản này để chuyển thật.")
         else:
-            off = asyncio.run(verify_company(a.owner_url, a.src, files_dir=a.files_dir))
+            off = asyncio.run(verify_company(a.owner_url, a.src, files_dir=a.files_dir, source=a.source))
             print("Khớp bảng kê." if not off else "LỆCH:\n  " + "\n  ".join(off))
             if off:
                 raise SystemExit(1)

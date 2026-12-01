@@ -66,6 +66,7 @@ async def standin(demo: dict[str, Any]) -> AsyncIterator[UUID]:
         async with await AsyncConnection.connect(core.OWNER_URL, autocommit=True) as conn:
             if not (await (await conn.execute("SELECT to_regnamespace('orderdesk') IS NOT NULL")).fetchone() or (False,))[0]:
                 await conn.execute((Path(__file__).parent / "schema.sql").read_bytes())
+                await conn.execute("CALL core.guard_frozen_missing()")   # bảng dựng ngoài bộ chạy migration ⇒ tự làm bước cuối của nó (bộ chặn đóng băng — ADR 0272)
         await _owner("INSERT INTO core.subject_kinds (kind, visible_fn, pack) VALUES (%s, 'orderdesk.subject_visible_order', %s) ON CONFLICT DO NOTHING",
                      (pack.ORDER, pack.PACK))
         if _tenant is None:   # công ty riêng: người / đội của công ty mẫu, gói của lõi + gói thế vai — cài mặc định qua đúng admin.install_defaults

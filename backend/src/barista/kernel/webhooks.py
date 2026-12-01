@@ -209,6 +209,8 @@ async def _finish(d: dict[str, Any], status: str, *, code: int | None = None, er
 
 async def _deliver(d: dict[str, Any]) -> bool:
     async with db.owner.connection() as c:   # công ty tắt việc nền giữa lúc thuê và lúc gửi ⇒ giữ chờ (kiểm NGAY TRƯỚC khi gửi ra ngoài)
+        if await background.frozen(c, d["tenant_id"]):
+            return False   # đóng băng sau lúc thuê: giữ chờ, không ghi gì — hết hạn thuê thì câu thuê lô bỏ qua
         if not await background.is_on(c, d["tenant_id"], background.WEBHOOKS):
             await _finish(d, "hold")
             return False

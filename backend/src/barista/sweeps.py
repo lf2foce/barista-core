@@ -27,12 +27,13 @@ async def sweep_once() -> int:
     jobs: list[tuple[str, UUID, str | None]] = []
     async with db.owner.connection() as conn:
         on = await background.enabled(conn)
+        frozen = await background.frozen_tenants(conn)   # công ty đóng băng: vòng quét ``always=`` cũng giữ chờ (việc nền thường đã lọc trong ``enabled``)
         for command, due in registry.SWEEPS.items():
             job = registry.SWEEP_JOB.get(command)   # None = vòng quét luôn chạy (``always=``)
             if job is not None and not on.get(job):
                 continue   # chưa công ty nào bật ⇒ khỏi hỏi
             cur = await conn.execute(due)   # SQL hằng khai trong module, không ghép dữ liệu ngoài
-            jobs += [(command, r["tenant_id"], job) for r in await cur.fetchall() if job is None or r["tenant_id"] in on[job]]
+            jobs += [(command, r["tenant_id"], job) for r in await cur.fetchall() if (r["tenant_id"] in on[job] if job is not None else r["tenant_id"] not in frozen)]
     for command, tid, _ in jobs:
         r = await executor.run(system_principal(tid), command, {}, quiet=True, background=True)   # lượt việc nền (job_for được — 0144)
         if not r.ok and r.status != "not_found":   # not_found = công ty chưa bật gói đó (0045): im lặng

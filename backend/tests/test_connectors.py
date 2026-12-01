@@ -122,7 +122,8 @@ async def co(fake_pack: None) -> dict[str, Any]:
     await _exec("""CREATE SCHEMA IF NOT EXISTS conn_demo_test;
                        CREATE TABLE IF NOT EXISTS conn_demo_test.things (tenant_id uuid NOT NULL, connection_id uuid NOT NULL, ref text NOT NULL,
                            name text NOT NULL, PRIMARY KEY (tenant_id, ref));
-                       GRANT USAGE ON SCHEMA conn_demo_test TO barista_app; GRANT SELECT, INSERT ON conn_demo_test.things TO barista_app""")
+                       GRANT USAGE ON SCHEMA conn_demo_test TO barista_app; GRANT SELECT, INSERT ON conn_demo_test.things TO barista_app;
+                       CALL core.guard_frozen_missing()""")   # bảng dựng ngoài bộ chạy migration ⇒ tự làm bước cuối của nó (bộ chặn đóng băng — ADR 0272)
     d = f"cn{uuid.uuid4().hex[:8]}.demo"
     tid = await seed.create_tenant(f"Công ty kết nối {d}", d, people=PEOPLE, packs=(KEY,), about="công ty thử (test)")
     admin = await seed.who(tid, "admin", d)

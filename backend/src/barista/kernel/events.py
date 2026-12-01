@@ -31,6 +31,8 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
             d = await cur.fetchone()
             if d is None:
                 return False
+            if await background.frozen(conn, tenant_id):
+                return False   # công ty đóng băng sau lúc thuê: GIỮ CHỜ, không ghi gì (trả lượt thuê cũng là ghi) — hết hạn thuê thì câu thuê lô bỏ qua
             # khoá chia sẻ trạng thái gói: không tắt được gói giữa lúc phản ứng của nó đang chạy (sự kiện con phát ra cũng theo gói thật)
             on = await packs.lock_shared(conn, tenant_id)
             sub = registry.SUBSCRIBERS.get(d["subscriber"]) or registry.SUBSCRIBERS.get(registry.REPLACED.get(d["subscriber"], ""))
@@ -62,6 +64,8 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
         await run_after(ctx)
         return True
     except Exception as e:   # giao lỗi ⇒ ghi last_error + đếm lần thử, tới ngưỡng thành 'dead' — sự kiện không mất, lỗi hệ thống đã log
+        if background.refused_frozen(e):   # công ty đóng băng GIỮA lúc bên nghe đang chạy: giao dịch đã hoàn, việc vẫn 'pending' — không phải lỗi, không tính lần thử
+            return False
         err = map_error(e).error if not isinstance(e, AssertionError) else repr(e)
         log.warning("giao sự kiện %s lỗi: %r", delivery_id, e)
         async with db.tenant_tx(sysp) as conn:

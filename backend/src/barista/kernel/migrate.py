@@ -321,5 +321,17 @@ async def migrate(owner_url: str, *, until: str | None = None) -> list[str]:
                         await conn.execute(f"INSERT INTO {LEDGER} (pack, name, checksum) VALUES (%s, %s, %s)", (pack, name, checksum))
                     applied.append(key)
                 if until is not None and key == until:
+                    await _guard_company_tables(conn)
                     return applied
+        await _guard_company_tables(conn)
     return applied
+
+
+async def _guard_company_tables(conn: AsyncConnection[Any]) -> None:
+    """Cuối MỖI lượt: mọi bảng công ty (có ``tenant_id``) mang bộ chặn đóng băng (ADR 0272 — ``base/003_company_freeze``). Bản gốc của gói là DDL thô, gói
+    ngoài và bảng mới không ai phải nhớ gắn: bất biến do bộ chạy giữ ở đúng chỗ này. Chỉ gắn cho bảng CHƯA có (bảng vừa tạo trong lượt này — chưa ai ghi);
+    DB chưa tới migration đó (test nâng cấp dừng giữa chừng) thì chưa có gì để gắn."""
+    cur = await conn.execute("SELECT to_regprocedure('core.guard_frozen_missing()') IS NOT NULL")
+    row = await cur.fetchone()
+    if row and row[0]:
+        await conn.execute("CALL core.guard_frozen_missing()")

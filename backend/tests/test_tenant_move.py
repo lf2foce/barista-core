@@ -44,7 +44,7 @@ def _clean_run(url: str, files_dir: str, *args: str) -> None:
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
 
 
-async def _one(url: str, query: str, params: Any = None) -> Any:
+async def _one(url: str, query: Any, params: Any = None) -> Any:
     async with await AsyncConnection.connect(url) as c:
         row = await (await c.execute(query, params)).fetchone()   # type: ignore[arg-type]
         return row[0] if row else None
@@ -98,8 +98,9 @@ async def target() -> AsyncIterator[tuple[str, str]]:
     shutil.rmtree(files_dir, ignore_errors=True)
 
 
-async def _export(source: dict[str, Any], out: Path, tenant: str = "tenant") -> dict[str, Any]:
-    return await tenant_move.export_company(source["url"], str(source[tenant]), out, by="test", why="test", files_dir=source["files_dir"])
+async def _export(source: dict[str, Any], out: Path, tenant: str = "tenant", *, rehearsal: bool = True) -> dict[str, Any]:
+    """Mặc định DIỄN TẬP (công ty nguồn đang chạy) — các test ở đây kiểm việc chép; lượt chuyển THẬT (đóng băng → xuất → nhập → mở) có test riêng ở cuối."""
+    return await tenant_move.export_company(source["url"], str(source[tenant]), out, by="test", why="test", files_dir=source["files_dir"], rehearsal=rehearsal)
 
 
 async def test_a_company_moves_to_an_empty_install_with_identical_content_and_nothing_of_the_other_company(
@@ -117,7 +118,7 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
 
     async def refused(bundle: Path, match: str, exc: type[BaseException] = tenant_move.Refused) -> None:
         with pytest.raises(exc, match=match):
-            await tenant_move.import_company(url, bundle, by="test", why="test", files_dir=files_dir)
+            await tenant_move.import_company(url, bundle, by="test", why="test", files_dir=files_dir, rehearsal=True)
         assert await _one(url, "SELECT count(*) FROM core.tenants") == 0 and await _one(url, "SELECT count(*) FROM ledger.postings") == 0
         assert not (Path(files_dir) / "t").exists() or not list((Path(files_dir) / "t").iterdir())
 
@@ -148,7 +149,7 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     staging = Path(files_dir) / "t" / f".incoming-{tid}"
     staging.mkdir(parents=True)
     (staging / "rac").write_bytes(b"luot truoc chet giua chung")
-    done = await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir)
+    done = await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir, rehearsal=True)
     assert done["rows"] == sum(t["rows"] for t in manifest["tables"].values()) and not done["resumed"] and not staging.exists()
     assert await tenant_move.verify_company(url, out, files_dir=files_dir) == []
     assert (Path(files_dir) / key).read_bytes() == b"%PDF-1.4 chuyen nha"
@@ -190,14 +191,14 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     final = Path(files_dir) / "t" / str(tid)
     final.rename(staging)
     assert any("lượt nhập dở" in line for line in await tenant_move.verify_company(url, out, files_dir=files_dir))
-    again = await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir)
+    again = await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir, rehearsal=True)
     assert again["resumed"] and not staging.exists()
     assert await tenant_move.verify_company(url, out, files_dir=files_dir) == []
     assert await _one(url, "SELECT count(*) FROM core.tenants") == 1
 
     # 8. đích đã có công ty ⇒ không nhập chồng
     with pytest.raises(tenant_move.Refused, match="không trống"):
-        await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir)
+        await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir, rehearsal=True)
 
     # 9. sổ cái ở đích VẬN HÀNH đúng luật, không chỉ "khớp nguồn": bút toán cũ đã đóng (không nhận thêm dòng dù ở giao dịch nào), bút toán mới ghi được và cân
     dst = await tenant_move._connect(url)
@@ -340,3 +341,46 @@ async def test_a_schema_can_contribute_its_own_checks_and_a_planted_violation_is
     finally:
         await conn.rollback()
         await conn.close()
+
+
+async def test_a_real_move_freezes_the_source_carries_the_lock_and_opens_exactly_one_side(source: dict[str, Any], target: tuple[str, str], tmp_path: Path) -> None:
+    """Lượt chuyển THẬT: xuất chỉ chạy khi nguồn đã đóng băng; gói diễn tập không nhập được như gói thật; công ty vào đích ĐANG KHOÁ; kiểm cuối ở nguồn bắt
+    được thứ ghi sau lúc xuất; chấp nhận = mở băng ở đích, nguồn ở lại khoá."""
+    url, files_dir = target
+    tid, out, drill = source["tenant"], tmp_path / "goi", tmp_path / "dien-tap"
+    note = sql.SQL("INSERT INTO core.audit_log (tenant_id, system, command, status) VALUES ({}, true, 'probe.move', 'ok')").format(sql.Literal(tid))
+    with pytest.raises(tenant_move.Refused, match="CHƯA đóng băng"):
+        await _export(source, out, rehearsal=False)
+    assert not out.exists()
+    assert (await _export(source, drill))["frozen"] is False
+    with pytest.raises(tenant_move.Refused, match="DIỄN TẬP"):
+        await tenant_move.import_company(url, drill, by="test", why="test", files_dir=files_dir)
+    assert "gói diễn tập (xuất khi chưa đóng băng) — không dùng để chấp nhận chuyển" in await tenant_move.verify_company(
+        source["url"], drill, files_dir=source["files_dir"], source=True)
+
+    await tenant_move.freeze_company(source["url"], str(tid), by="test", why="chuyển máy (test)")
+    try:
+        manifest = await _export(source, out, rehearsal=False)
+        assert manifest["frozen"] is True
+        guards = [t for t in manifest["load_triggers"] if t["trigger"] == "frozen_guard"]
+        assert len(guards) == len(manifest["tables"]) and all(t["action"] == "skip" and t["by_function"] == "core.frozen_guard()" for t in guards)
+        done = await tenant_move.import_company(url, out, by="test", why="test", files_dir=files_dir)
+        assert done["frozen"] is True
+        assert await tenant_move.verify_company(url, out, files_dir=files_dir) == []
+        assert await tenant_move.verify_company(source["url"], out, files_dir=source["files_dir"], source=True) == []
+        # đích: công ty ĐANG KHOÁ, bộ chặn đã bật lại sau lượt nạp
+        assert await _one(url, "SELECT frozen_why FROM core.tenants") == "chuyển máy (test)"
+        assert await _one(url, "SELECT count(*) FROM core.frozen_unguarded()") == 0
+        with pytest.raises(psycopg.Error, match="khoá ghi"):
+            await _run(url, note)
+        # nguồn mở băng rồi có người ghi (huỷ chuyển nửa chừng / mở nhầm) ⇒ kiểm cuối ở nguồn bắt được cả hai: không còn khoá + nội dung đã khác gói
+        await tenant_move.thaw_company(source["url"], str(tid), by="test", why="mở nhầm")
+        await _run(source["url"], note)
+        off = await tenant_move.verify_company(source["url"], out, files_dir=source["files_dir"], source=True)
+        assert any("KHÔNG còn đóng băng" in line for line in off) and any(line.startswith("core.audit_log") for line in off)
+        # chấp nhận chuyển: mở băng ở ĐÍCH ⇒ ghi được
+        await tenant_move.thaw_company(url, str(tid), by="test", why="chấp nhận chuyển")
+        await _run(url, note)
+    finally:
+        if await _one(source["url"], sql.SQL("SELECT frozen_at IS NOT NULL FROM core.tenants WHERE id = {}").format(sql.Literal(tid))):
+            await tenant_move.thaw_company(source["url"], str(tid), by="test", why="dọn test")

@@ -22,6 +22,11 @@ Hai lớp, cùng một định nghĩa ở file này:
 Việc ĐANG thực thi lúc tắt (bên nghe đã vào, thư đang gửi) chạy xong: công tắc không ngắt giữa chừng một giao dịch. Vòng quét, vòng buổi sáng, bộ máy việc
 nhiều ngày đọc công tắc ở đầu MỖI lượt / bước nên hàng đợi của chúng (thư chờ gửi, lượt luật tự động xếp hàng, việc đang theo dõi) tự được giữ khi tắt.
 
+CÔNG TY ĐÓNG BĂNG (ADR 0272 — ``core.tenants.frozen_at``, bộ chặn ghi ở DB) ⇒ MỌI việc tự chạy của nó GIỮ CHỜ, kể cả loại 3 (không ghi được gì thì không
+giữ nhất quán được gì): cùng hai lớp trên, cùng định nghĩa ở file này (``live_sql`` nằm trong ``enabled`` / ``is_on`` / ``jobs_on`` / ``on_sql`` /
+``HELD_DELIVERIES_SQL``; vòng quét ``always=`` lọc bằng ``frozen_tenants``). Khác việc nền tắt ở MỘT điểm: lớp kiểm lại trước khi chạy KHÔNG trả lượt thuê
+(chính câu trả lượt thuê cũng là một lượt ghi bị chặn) — hết hạn thuê thì câu thuê lô bỏ qua; mở băng là chạy tiếp, không tính lỗi, không tính lần thử.
+
 Vì sao một sổ RIÊNG mà không dùng ``core.settings`` (cùng dạng công ty × khoá × bật): công tắc cài đặt đi kèm mặc định của gói (``admin.install_defaults``
 ghi sẵn), nằm trong gói cấu hình chép giữa công ty (``admin.export_config``), trợ lý được đề xuất đổi và không qua duyệt — cả bốn đều là đường làm một
 việc nền "tự bật" ở công ty chưa ai quyết. Việc tự chạy cần luật ngược lại: không mặc định, không chép, trợ lý cấm, có duyệt — và thêm "lần chạy gần nhất".
@@ -34,13 +39,37 @@ from uuid import UUID
 from barista.db import Conn, db
 from barista.kernel import registry
 
+FROZEN_SQLSTATE = "55BF1"     # mã lỗi của bộ chặn đóng băng (``core.frozen_guard`` — migrations/base/003_company_freeze.sql)
+
+
+def live_sql(alias: LiteralString) -> LiteralString:
+    """Điều kiện "công ty của dòng ``alias`` KHÔNG đóng băng"."""
+    return f"NOT EXISTS (SELECT 1 FROM core.tenants ft WHERE ft.id = {alias}.tenant_id AND ft.frozen_at IS NOT NULL)"
+
+
+def refused_frozen(e: BaseException) -> bool:
+    """Lỗi này là bộ chặn đóng băng từ chối một lượt ghi (công ty đóng băng giữa lúc việc đang chạy) — không phải lỗi của việc."""
+    return getattr(e, "sqlstate", None) == FROZEN_SQLSTATE
+
+
+async def frozen(conn: Conn, tenant_id: UUID) -> bool:
+    cur = await conn.execute("SELECT 1 FROM core.tenants WHERE id = %s AND frozen_at IS NOT NULL", (tenant_id,))
+    return await cur.fetchone() is not None
+
+
+async def frozen_tenants(conn: Conn) -> set[UUID]:
+    """Các công ty đang đóng băng — kết nối chủ; cho khung chạy xuyên công ty không đi qua sổ việc nền (vòng quét ``always=``)."""
+    cur = await conn.execute("SELECT id FROM core.tenants WHERE frozen_at IS NOT NULL")
+    return {r["id"] for r in await cur.fetchall()}
+
+
 MORNING = "core.morning"      # vòng đề xuất buổi sáng của trợ lý (agent/morning.py)
 WEBHOOKS = "core.webhooks"    # gửi sự kiện ra ứng dụng kết nối (kernel/webhooks.py)
 
 
 async def enabled(conn: Conn) -> dict[str, set[UUID]]:
-    """{việc nền: các công ty ĐANG BẬT} — kết nối chủ (đọc xuyên công ty), cho khung chạy nền. Khoá không còn được khai ⇒ bỏ."""
-    cur = await conn.execute("SELECT tenant_id, job FROM core.background WHERE enabled")
+    """{việc nền: các công ty ĐANG BẬT và không đóng băng} — kết nối chủ (đọc xuyên công ty), cho khung chạy nền. Khoá không còn được khai ⇒ bỏ."""
+    cur = await conn.execute(f"SELECT b.tenant_id, b.job FROM core.background b WHERE b.enabled AND {live_sql('b')}")
     out: dict[str, set[UUID]] = {}
     for r in await cur.fetchall():
         if r["job"] in registry.BACKGROUND:
@@ -56,12 +85,12 @@ async def tenants_on(job: str) -> set[UUID]:
 
 async def is_on(conn: Conn, tenant_id: UUID, job: str) -> bool:
     """Công ty ``tenant_id`` đang bật việc nền ``job`` không (không có dòng ⇒ tắt). Chạy được trên kết nối của công ty (RLS) lẫn kết nối chủ."""
-    cur = await conn.execute("SELECT 1 FROM core.background WHERE tenant_id = %s AND job = %s AND enabled", (tenant_id, job))
+    cur = await conn.execute(f"SELECT 1 FROM core.background b WHERE b.tenant_id = %s AND b.job = %s AND b.enabled AND {live_sql('b')}", (tenant_id, job))
     return await cur.fetchone() is not None
 
 
 async def jobs_on(conn: Conn, tenant_id: UUID) -> frozenset[str]:
-    cur = await conn.execute("SELECT job FROM core.background WHERE tenant_id = %s AND enabled", (tenant_id,))
+    cur = await conn.execute(f"SELECT b.job FROM core.background b WHERE b.tenant_id = %s AND b.enabled AND {live_sql('b')}", (tenant_id,))
     return frozenset(r["job"] for r in await cur.fetchall())
 
 
@@ -83,15 +112,17 @@ def held_subscribers() -> tuple[list[str], list[str]]:
     return names, [pairs[n] for n in names]
 
 
-# Điều kiện "việc giao ``d`` (``core.deliveries``) đang bị GIỮ": bên nghe của nó thuộc một việc nền mà công ty của dòng chưa bật. Hai tham số: ``held_subscribers()``.
-HELD_DELIVERIES_SQL: LiteralString = """EXISTS (SELECT 1 FROM unnest(%s::text[], %s::text[]) AS g(subscriber, job)
+# Điều kiện "việc giao ``d`` (``core.deliveries``) đang bị GIỮ": công ty của dòng đóng băng (mọi bên nghe), hoặc bên nghe của nó thuộc một việc nền mà
+# công ty chưa bật. Hai tham số: ``held_subscribers()``.
+HELD_DELIVERIES_SQL: LiteralString = f"""(NOT {live_sql("d")} OR EXISTS (SELECT 1 FROM unnest(%s::text[], %s::text[]) AS g(subscriber, job)
                                  WHERE g.subscriber = d.subscriber AND NOT EXISTS (SELECT 1 FROM core.background b
-                                     WHERE b.tenant_id = d.tenant_id AND b.job = g.job AND b.enabled))"""
+                                     WHERE b.tenant_id = d.tenant_id AND b.job = g.job AND b.enabled)))"""
 
 
 def on_sql(alias: LiteralString) -> LiteralString:
-    """Điều kiện "công ty của dòng ``alias`` đang bật việc nền ``%s``" (một tham số: khoá việc nền) — cho câu thuê lô của khung chạy xuyên công ty."""
-    return f"EXISTS (SELECT 1 FROM core.background b WHERE b.tenant_id = {alias}.tenant_id AND b.job = %s AND b.enabled)"
+    """Điều kiện "công ty của dòng ``alias`` đang bật việc nền ``%s`` và không đóng băng" (một tham số: khoá việc nền) — cho câu thuê lô của khung chạy
+    xuyên công ty."""
+    return f"(EXISTS (SELECT 1 FROM core.background b WHERE b.tenant_id = {alias}.tenant_id AND b.job = %s AND b.enabled) AND {live_sql(alias)})"
 
 
 def subscriber_on(jobs: frozenset[str] | set[str], sub: Any) -> bool:
