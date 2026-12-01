@@ -609,6 +609,7 @@ async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: 
 async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new: dict[str, Any], fp: str, have: dict[str, Loaded]) -> None:
     """Nguồn đổi sau khi nạp, thực thể khai ``adjust``: bộ chuyển so ``new`` với ``prev`` (đầu vào lần đồng bộ trước) ⇒ các bước điều chỉnh; chạy đủ ⇒ sổ
     nhớ ``new`` làm căn cứ lần sau."""
+    assert e.adjust is not None
     if old[3] is None:
         raise _Stop("changed_after_load", "nguồn / ánh xạ đổi nhưng sổ mã gốc chưa nhớ đầu vào lần nạp trước — chạy một lượt với đúng bản kéo + ánh xạ đã "
                                           "nạp (sổ tự nhớ khi dấu khớp) rồi mới nạp bù")
