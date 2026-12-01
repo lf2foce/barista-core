@@ -184,6 +184,7 @@ async def test_upgrade_installs_owner_chain_rules_once_for_an_existing_company()
             await c.execute("INSERT INTO core.approval_rules (tenant_id, command, chain) VALUES (%s, 'flow.request_vendor', 'outsource')"
                             " ON CONFLICT DO NOTHING", (tid,))
         assert await _rules(tid) == {"flow.request_vendor": "outsource", "acct.credit_receivable": "receivable_correction",
+                                     "acct.debit_receivable": "receivable_correction",   # + tăng phải thu cùng khoản (api 1.90)
                                      "acct.reverse_receipt": "receivable_correction",   # + luật mặc định của gói Tài chính (0156)
                                      "acct.cancel_vat_invoice": "receivable_correction",
                                      "acct.adjust_vat_invoice": "receivable_correction",   # + huỷ / điều chỉnh hoá đơn GTGT (0165)

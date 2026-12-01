@@ -403,3 +403,27 @@ async def test_a_pack_writing_for_a_user_who_cannot_see_the_ledger_commits(co: d
             lines=[{"account": "expense:goodsfake_cogs", "amount_vnd": 42}, {"account": "inventory:goodsfake", "amount_vnd": -42}])
     assert got["created"] is True
     assert int(await owner_val("SELECT count(*) FROM ledger.postings WHERE journal_id = %s", (got["journal_id"],))) == 2
+
+
+async def test_a_debit_note_raises_the_same_receivable_and_a_credit_takes_it_back(co: dict[str, Any]) -> None:
+    """Tăng phải thu CÙNG khoản (api 1.90): Nợ phải thu / Có doanh thu, ``debited_vnd`` cộng thêm, số lúc lập giữ nguyên; gọi lại cùng chứng từ không tăng
+    lần hai, cùng chứng từ khác số ⇒ xung đột; giấy báo có sau đó giảm trên số mới. Bất biến số phải thu = số lúc lập + tăng − giảm; sổ cái theo đúng số."""
+    tid = co["tid"]
+    first = await _sys(tid, "acct.issue_receivable", source=f"{KEY}.order", source_ref=uuid.uuid4().hex[:10], label="Đơn thử tăng", party="Bên thu hộ thử",
+                       nature="revenue", amount_vnd=100, revenue_account="revenue:goodsfake_sales", receivable_account="receivable:goodsfake",
+                       due_on=today().isoformat(), followed=True)
+    rid, gl0 = first["receivable_id"], await _gl(tid, "receivable:goodsfake")
+    got = await approved(co["ketoan"], "acct.debit_receivable", code=first["code"], amount_vnd=30, reason="Phụ lục tăng phí", corrects="PL-01")
+    assert got["created"] is True and got["amount_vnd"] == 130
+    again = await approved(co["ketoan"], "acct.debit_receivable", code=first["code"], amount_vnd=30, reason="Phụ lục tăng phí", corrects="PL-01")
+    assert again["created"] is False
+    assert (await executor.run(co["ketoan"], "acct.debit_receivable", {"code": first["code"], "amount_vnd": 31, "reason": "x", "corrects": "PL-01"})).status in (
+        "conflict", "pending_approval")
+    await approved(co["ketoan"], "acct.credit_receivable", code=first["code"], amount_vnd=50, reason="Giảm theo biên bản", corrects="BB-01")
+    row = await owner_val("""SELECT json_build_object('amount', amount_vnd, 'issued', issued_amount_vnd, 'debited', debited_vnd, 'credited', credited_vnd,
+                                                     'status', status) FROM acct.receivables WHERE id = %s""", (rid,))
+    assert row == {"amount": 80, "issued": 100, "debited": 30, "credited": 50, "status": "open"}
+    assert await _gl(tid, "receivable:goodsfake") - gl0 == -20   # +30 tăng, −50 giảm
+    assert await owner_val("""SELECT r.debited_vnd = (SELECT sum(c.amount_vnd) FROM acct.corrections c WHERE c.receivable_id = r.id AND c.kind = 'receivable_debit')
+                                 AND r.credited_vnd = (SELECT sum(c.amount_vnd) FROM acct.corrections c WHERE c.receivable_id = r.id AND c.kind = 'receivable_credit')
+                                 AND r.amount_vnd = r.issued_amount_vnd + r.debited_vnd - r.credited_vnd FROM acct.receivables r WHERE r.id = %s""", (rid,)) is True

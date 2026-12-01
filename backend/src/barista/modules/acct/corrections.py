@@ -338,6 +338,60 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
             "summary": f"Giảm {_vnd(inp.amount_vnd)} phải thu {t['code']}" + (f" · {_vnd(over)} đã thu thừa về tiền chưa phân bổ" if over > 0 else "")}
 
 
+# ── Điều chỉnh tăng: tăng số phải thu của CÙNG khoản ──
+
+class DebitNote(Input):
+    code: str = field("Khoản phải thu", options_query="acct.receivable_any_options", example="HD-GD-HSR-12A01", aliases=("Mã thanh toán", "Mã khoản phải thu"))
+    amount_vnd: Money = field("Số tiền tăng", ge=1, example="15.000.000", aliases=("Số tiền", "Số tăng"))
+    reason: str = field("Lý do", max_length=500, example="Phụ lục 03: phí đợt 2 tăng theo giá bán mới", aliases=("Lý do tăng",))
+    corrects: str = field("Chứng từ", "", max_length=120, aliases=("Số biên bản", "Mã dòng gốc", "Số chứng từ"),
+                          help="Biên bản / mã dòng gốc — ghi lại cùng chứng từ thì không tăng lần hai", group="Thêm chi tiết")
+    debited_on: Day | None = field("Ngày ghi", None, placeholder="Hôm nay")
+
+
+@m.command("debit_receivable",
+           purpose="Số phải thu thực tế cao hơn số đã lập (phụ lục tăng phí, lập thiếu) — tăng số phải thu của CÙNG khoản để tiền về, đối soát và công nợ vẫn trên một mã.",
+           irreversible=True, effect="Tăng số phải thu và doanh thu bằng bút toán sổ cái; không sửa lại được, muốn giảm lại dùng “Giảm phải thu”.",
+           resource="acct", title="Tăng phải thu (điều chỉnh tăng)", importable=True, agent="propose", risk="money",
+           subject=("parties.party", "party_id"))   # hồ sơ = bên nợ của khoản (ADR 0270 mục A) — đọc ở kết quả
+async def debit_receivable(ctx: Ctx, inp: DebitNote) -> dict[str, Any]:
+    """Điều chỉnh TĂNG số phải thu của một khoản doanh thu — đối xứng giấy báo có: Nợ phải thu / Có doanh thu, một dòng ``acct.corrections`` loại
+    ``receivable_debit`` (số dương + lý do + chứng từ), ``debited_vnd`` cộng thêm (số phải thu = số lúc lập + tăng − giảm; số lúc lập không đổi). Khoản đã
+    thu đủ thành "thu một phần". Khoản đã có hoá đơn GTGT không tăng ở đây (cần hoá đơn điều chỉnh tăng — tách thuế); khoản đã huỷ không tăng (lập khoản
+    mới). Gọi lại cùng chứng từ ⇒ không tăng lần hai; cùng chứng từ khác số ⇒ xung đột."""
+    _need_books(ctx)
+    _need_approval(ctx)
+    t = await _target(ctx, inp.code)
+    ref = inp.corrects.strip()
+    if ref and (done := await ctx.val("SELECT amount_vnd FROM acct.corrections WHERE kind = 'receivable_debit' AND receivable_id = %s AND corrects = %s", (t["id"], ref))):
+        if int(done) != inp.amount_vnd:
+            raise Conflict(f"{t['code']}: chứng từ {ref} đã tăng {_vnd(int(done))} — khác số lần này")
+        return {"code": t["code"], "debited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã tăng trước đó"}
+    if t["nature"] != "revenue" or t["status"] == "void":
+        raise Invalid(f"{t['code']}: chỉ tăng được khoản doanh thu còn hiệu lực — khoản đã huỷ thì lập khoản phải thu mới")
+    from barista.modules.acct.vat import has_active_invoice
+    if await has_active_invoice(ctx, t["id"]):
+        raise Invalid(f"{t['code']} đã ghi hoá đơn GTGT — phần tăng cần hoá đơn điều chỉnh tăng (tách thuế) hoặc lập khoản phải thu mới cho phần tăng")
+    if not inp.reason.strip():
+        raise Invalid("Cần lý do tăng")
+    on = _day(inp.debited_on, t["issued_on"], "ghi")
+    if msg := await locked_message(ctx, t["entity_id"], on):
+        raise Invalid(msg)
+    cid = uuid4()
+    jid = (await ledger.post(ctx, key=f"acct.debit:{cid}", memo=f"Tăng phải thu {t['code']}: {inp.reason.strip()}"[:300], source="acct.debit_note", ref=t["code"],
+                             lines=[(t["receivable_account"], inp.amount_vnd), (t["revenue_account"], -inp.amount_vnd)], entity=t["entity_id"], on=on)).journal_id
+    await ctx.exec("""INSERT INTO acct.corrections (id, kind, receivable_id, amount_vnd, reason, corrects, corrected_on, journal_id, created_by)
+                      VALUES (%s, 'receivable_debit', %s, %s, %s, %s, %s, %s, core.me())""", (cid, t["id"], inp.amount_vnd, inp.reason.strip(), ref, on, jid))
+    new = t["amount_vnd"] + inp.amount_vnd
+    status = "open" if t["paid_vnd"] == 0 else "partial"
+    await ctx.exec("UPDATE acct.receivables SET amount_vnd = %s, fee_vnd = %s, debited_vnd = debited_vnd + %s, status = %s WHERE id = %s",
+                   (new, new, inp.amount_vnd, status, t["id"]))
+    return {"code": t["code"], "debited_vnd": inp.amount_vnd, "amount_vnd": new, "status": status, "created": True, "subject": receivable_subject(t),
+            "party_id": t["party_id"],
+            "changes": [{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(new)}],
+            "summary": f"Tăng {_vnd(inp.amount_vnd)} phải thu {t['code']} — còn phải thu {_vnd(new - t['paid_vnd'])}"}
+
+
 async def reduce_receivable(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, ref: str, on: date, lines: list[tuple[str, int]], source: str,
                             memo: str, key: str = "") -> dict[str, Any]:
     """Giảm số phải thu của khoản ``t`` (đã khoá, đã kiểm) ``amount`` — MỘT đường cho giấy báo có và hoá đơn GTGT điều chỉnh giảm (0165): đã thu nhiều hơn

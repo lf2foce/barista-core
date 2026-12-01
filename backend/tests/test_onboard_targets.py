@@ -34,7 +34,7 @@ async def test_a_keyless_entity_is_recorded_without_a_target_and_never_reruns() 
     conv = ob.Converter("hecu", (people_entity(ROWS), _rename(ROWS, keyless=True), ob.Entity("contact", lambda: list(ROWS), "parties.create", after, "party_id")))
     first = await ob.load(tid, conv, by_email=f"admin@{domain}")
     assert (first.status, first.created, first.exceptions) == ("done", 6, 0)
-    assert first.entities["review"] == {"extracted": 2, "created": 2, "updated": 0, "skipped": 0, "exceptions": 0, "seconds": first.entities["review"]["seconds"]}
+    assert first.entities["review"] == {"extracted": 2, "created": 2, "updated": 0, "skipped": 0, "exceptions": 0, "retired": 0, "seconds": first.entities["review"]["seconds"]}
     assert await owner_val("SELECT count(*) FROM onboard.source_ids WHERE tenant_id = %s AND entity = 'review' AND target_id IS NULL", (tid,)) == 2
     assert [r["status"] for r in first.recon if r["metric"] == "count.review"] == ["khop"]
     again = await ob.load(tid, conv, by_email=f"admin@{domain}")

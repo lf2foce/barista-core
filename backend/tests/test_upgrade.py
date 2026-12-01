@@ -8,6 +8,7 @@ chọn kiểu cột vector của bản gốc. DB riêng ``barista_erp_upgrade`` 
 
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,12 +74,13 @@ def _without(pack: str, extra: dict[str, Any] | None = None) -> Any:
 
 
 async def test_a_fresh_db_is_one_baseline_entry_per_pack_and_running_again_does_nothing() -> None:
-    """ADR 0269 mục C: DB mới dựng CHỈ từ bản gốc — sổ ghi đúng các file ``000_baseline/`` của từng gói có schema (bản gốc là MỘT mục của gói), không
-    file đánh số nào; chạy lại / lập kế hoạch phát hành không còn gì."""
+    """ADR 0269 mục C: DB mới dựng từ bản gốc của từng gói có schema (bản gốc là MỘT mục của gói, các file ``000_baseline/``) rồi tới các file đánh số
+    thêm SAU bản gốc (``NNN_<tên>.sql`` — vd hợp đồng phục hồi 001, ADR 0272); sổ ghi đúng từng file; chạy lại / lập kế hoạch phát hành không còn gì."""
     await _db()
     try:
         every = {(pack, name) for pack, found in chains() for name in found}
-        assert every and all(name.startswith(f"{BASELINE}/") for _, name in every), sorted(n for _, n in every if not n.startswith(BASELINE))[:3]
+        after = sorted(n for _, n in every if not n.startswith(f"{BASELINE}/"))
+        assert every and any(n.startswith(f"{BASELINE}/") for _, n in every) and all(re.fullmatch(r"\d{3}_[a-z0-9_]+\.sql", n) for n in after), after[:3]
         ran = await migrate(URL)
         assert set(ran) == {f"{p}/{n}" for p, n in every}
         assert set(await _ledger(URL)) == every

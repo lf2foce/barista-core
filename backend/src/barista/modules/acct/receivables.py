@@ -270,8 +270,8 @@ async def void_books(ctx: Ctx, r: dict[str, Any], on: date | None = None) -> Non
     """Bút toán huỷ một khoản phải thu CHƯA còn tiền thu (``r`` cần id, code, recognized_key, amount_vnd, receivable_account, revenue_account,
     credited_vnd, entity_id). Huỷ ghi vào hôm nay — kỳ gốc có thể đã khoá; ``on``: ngày huỷ thật bên gọi nêu (nạp lịch sử, api 1.56)."""
     on = on or today()
-    if r["credited_vnd"] and r["recognized_key"]:
-        # 0156: đã có giấy báo có ⇒ đảo nguyên bút toán ghi nhận sẽ giảm doanh thu hai lần; chỉ huỷ phần CÒN LẠI của khoản
+    if (r["credited_vnd"] or r.get("debited_vnd")) and r["recognized_key"]:
+        # 0156: đã có giấy báo có / điều chỉnh tăng ⇒ đảo nguyên bút toán ghi nhận sẽ lệch doanh thu; chỉ huỷ phần CÒN LẠI của khoản
         await ledger.post(ctx, key=f"acct.ar_void:{r['id']}", memo=f"Huỷ khoản phải thu {r['code']}", source="acct.receivable_void", ref=r["code"],
                           on=on, entity=r["entity_id"], lines=[(r["revenue_account"], r["amount_vnd"]), (r["receivable_account"], -r["amount_vnd"])])
     elif r["recognized_key"].startswith("acct.opening_batch:"):
@@ -304,7 +304,7 @@ async def void_receivables(ctx: Ctx, inp: VoidReceivables) -> dict[str, Any]:
     ctx.owned_by(inp.source.split(".")[0], f"Nguồn {inp.source}")   # gói chỉ huỷ khoản của nguồn mình
     if inp.on is not None and inp.on > today():
         raise Invalid("Ngày huỷ sau hôm nay")
-    rows = await ctx.all("""SELECT id, code, nature, paid_vnd, recognized_key, amount_vnd, receivable_account, revenue_account, credited_vnd, entity_id
+    rows = await ctx.all("""SELECT id, code, nature, paid_vnd, recognized_key, amount_vnd, receivable_account, revenue_account, credited_vnd, debited_vnd, entity_id
                             FROM acct.receivables
                             WHERE source = %s AND starts_with(source_ref, %s)
                             AND due_on > %s AND status IN ('open', 'partial') FOR UPDATE""", (inp.source, inp.ref_prefix, inp.due_after))

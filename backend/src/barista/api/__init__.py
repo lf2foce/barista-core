@@ -105,7 +105,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.89.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.90.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -295,6 +295,10 @@ __version__ = "1.89.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              ``(before, before_key)``, đúng ``types``, xếp (``at`` giảm, ``key`` giảm), tối đa ``limit`` (ít hơn = đã hết). Lõi KIỂM từng lô: phần góp
 #                              chưa theo hợp đồng (dòng không khoá…) vẫn NẠP được nhưng bị bỏ khỏi trang và trang báo rõ ⇒ gói có ``@m.story`` sửa phần góp và khai
 #                              ``requires-core >=1.89``. Truy vấn ``core.story`` thêm ô con trỏ ``before_source`` / ``before_key`` (lối “Xem cũ hơn” mang sẵn). Không migration
+#                         1.90 (CHỈ THÊM — ADR 0263 bổ sung 01/12/2026, NẠP BÙ) ``onboard.Entity(version=, adjust=, retire=)`` + ``onboard.Step``: phiên bản ánh xạ
+#                              riêng từng thực thể; nguồn đổi sau khi nạp ⇒ bộ chuyển trả các bước điều chỉnh bằng lệnh có sẵn (căn cứ = đầu vào lần đồng bộ trước —
+#                              sổ mã gốc nhớ, migration base/002); bản ghi nguồn đã xoá ⇒ bước gỡ. ``Report.retired``. Kèm lệnh ``acct.debit_receivable`` (tăng phải
+#                              thu cùng khoản — đối xứng giấy báo có; migration finance/002).
 
 __all__ = [
     "VN",

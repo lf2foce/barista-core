@@ -200,13 +200,28 @@ Bộ chạy làm gì với từng bản ghi:
     đã duyệt.
   Lối quyết phiếu trong tiến trình chỉ có ở lớp nạp (`executor.decide_in_load`): không có ở HTTP, trợ lý không dùng được.
 
-### Chứng từ tiền không có lệnh sửa
+### Chứng từ tiền không có lệnh sửa — nạp bù bằng bước điều chỉnh (api 1.90)
 
-Chứng từ tiền (phiếu thu, đợt phí, lần đã chi…) chỉ THÊM và ĐẢO — đúng thiết kế, không có lệnh `update`. Hệ quả cho lượt chuyển:
-- **Lượt chuyển THẬT kéo lại TOÀN BỘ từ nguồn vào một công ty MỚI** (trống). Các lượt thử chạy trên bản thử / bản sao; lợi ích "chỉ nạp phần đổi" là của dữ liệu
-  có lệnh sửa (người, danh mục, lịch) và của việc chạy lại trong buổi chuyển.
-- Chạy lại trên công ty đã nạp mà nguồn sửa một chứng từ tiền ⇒ ngoại lệ **"Nguồn đổi sau khi đã nạp"** (`changed_after_load`). Đó là việc của NGƯỜI: kế toán
-  xem chứng từ ở Barista và ghi bút toán đảo / điều chỉnh bằng lệnh nghiệp vụ; khung không tự sửa tiền.
+Chứng từ tiền (phiếu thu, đợt phí, lần đã chi…) chỉ THÊM và ĐẢO — không có lệnh `update` sửa đè. Khi hệ cũ còn chạy song song một thời gian (công ty thử
+nhận bản kéo mới hằng ngày / hằng tuần), bộ chuyển khai cho thực thể đó:
+
+- `adjust(new, prev, target) -> [(lệnh, đầu vào), …]` — `prev` là đầu vào lệnh tạo của lần ĐỒNG BỘ trước (sổ mã gốc nhớ ở cột `input`), `new` là của bản kéo
+  này. Bộ chuyển so hai bên và trả các BƯỚC bằng lệnh sửa có sẵn, đúng như kế toán làm tay: số phải thu giảm ⇒ `acct.credit_receivable` phần giảm; tăng ⇒
+  `acct.debit_receivable` (tăng phải thu CÙNG khoản); phiếu thu giảm ⇒ `acct.reverse_receipt` phần giảm, tăng ⇒ `acct.record_payment` phần tăng; giá / % phí của
+  giao dịch ⇒ lệnh điều chỉnh của gói. Trả `[]` = không cần ghi gì (chỉ ngày / nhãn đổi). Thứ không tự điều chỉnh được ⇒ `raise Problem("bad_source", …)` —
+  thành ngoại lệ cho người. Mỗi bước nên mang chứng từ (`corrects` / mã dòng gốc) suy từ `prev` → `new` để lệnh tự chống ghi hai lần.
+- `retire(prev, target) -> [(lệnh, đầu vào), …]` — bản ghi đã nạp KHÔNG còn trong bản kéo (nguồn xoá): bước gỡ (đảo phiếu thu, trả lại khoản giảm…). Không
+  khai ⇒ ngoại lệ "không còn ở nguồn" cho người. Đã gỡ ⇒ lượt sau im lặng; xuất hiện lại ⇒ `adjust` nhận `prev == {}`.
+- Các bước chạy lần lượt bằng quyền người chạy thực thể, `historical`, khoá chống lặp theo (bản ghi, lần thay đổi, số bước): đứt giữa chừng thì sổ CHƯA ghi bản
+  mới, lượt sau tính lại đúng các bước đó và bước đã chạy nhận lại kết quả cũ. Bước phải qua duyệt ⇒ người duyệt của lượt quyết như lệnh tạo.
+- **Phiên bản ánh xạ theo thực thể**: `Entity(version=…)` (trống = `Converter.mapping_version`). Sửa ánh xạ một thực thể ⇒ đổi đúng phiên bản của nó; thực
+  thể khác vẫn "giữ nguyên". Thực thể khai `adjust` mà chỉ đổi cách ánh xạ (số tiền không đổi) ⇒ bộ chuyển trả `[]`, sổ nhận đầu vào mới — không cần nạp lại.
+- **Công ty đã nạp trước api 1.90** (sổ chưa nhớ đầu vào): chạy MỘT lượt với ĐÚNG bản kéo + ánh xạ đã nạp — dấu vân tay khớp ⇒ sổ tự nhớ đầu vào, không ghi
+  gì khác. Từ đó mới nạp bù bản kéo mới. Chưa nhớ mà nguồn đổi ⇒ ngoại lệ "đổi sau khi nạp" (khung không đoán thứ đã gửi).
+- Lịch sử có số thứ tự tự đánh (đợt đã chi…): bộ chuyển gửi MÃ DÒNG GỐC thay cho số thứ tự tính từ nguồn — số tính từ nguồn xô lệch khi nguồn thêm một dòng
+  vào giữa.
+
+Lượt chuyển THẬT (ngày chuyển) vẫn là một lượt kéo trọn vào công ty đích rồi khoá hệ cũ; nạp bù là để công ty thử theo kịp hệ cũ trong lúc chạy song song.
 
 ## 3 (tiếp). Đọc và ký đối chiếu
 

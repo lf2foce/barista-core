@@ -16,6 +16,13 @@ Bộ chuyển khai ``Converter(source, entities, metrics)``:
   sau, kể cả bản ghi kế trong cùng thực thể, cần kết quả của bên nghe); mặc định khung giao sau mỗi THỰC THỂ. ``lookup=async (rec, input, reader) ->
   input`` = bổ sung đầu vào bằng TRUY VẤN phía Barista (quyền người chạy thực thể) ngay trước khi chạy lệnh — không vào dấu vân tay.
   Dữ liệu nguồn sai / thiếu ⇒ ``raise Problem("bad_source", "…")`` (hoặc ``ids.need`` ném ``missing_ref``) — dòng thành NGOẠI LỆ, không tự điền.
+  NẠP BÙ (chạy lại định kỳ trên bản kéo mới của nguồn): ``version`` = phiên bản ánh xạ RIÊNG của thực thể (trống = ``Converter.mapping_version``) — sửa
+  ánh xạ một thực thể chỉ làm bản ghi của thực thể đó thành "đổi". Chứng từ không sửa đè được (tiền, đợt đã ghi…) khai ``adjust(new, prev, target) ->
+  [(lệnh, đầu vào), …]`` thay cho ``update``: ``prev`` = đầu vào lệnh tạo của lần đồng bộ trước (sổ mã gốc nhớ), ``new`` = đầu vào lệnh tạo từ bản kéo
+  này ⇒ bộ chuyển trả các BƯỚC điều chỉnh bằng lệnh sửa có sẵn của Barista (giảm phải thu, đảo phiếu thu rồi ghi lại…), danh sách rỗng = không cần ghi
+  gì. ``retire(prev, target) -> [(lệnh, đầu vào), …]`` = các bước khi bản ghi đã nạp KHÔNG còn trong bản kéo (xoá ở nguồn); không khai ⇒ ngoại lệ
+  "không còn ở nguồn" cho người xử lý. Các bước chạy lần lượt, khoá chống lặp theo (bản ghi, lần thay đổi, số bước) ⇒ đứt giữa chừng chạy lại không ghi
+  hai lần; ``prev == {}`` = bản ghi đã gỡ rồi lại xuất hiện.
 * ``Metric`` — chỉ số ĐỐI CHIẾU (đếm, tổng tiền…): ``source()`` tính ở hệ cũ, ``target(reader)`` tính ở Barista bằng TRUY VẤN qua executor (quyền người
   chạy lượt, hoặc người khai ở ``actor``), cùng đơn vị; ``by="month"`` ⇒ cả hai trả ``{"YYYY-MM": số}``; ``tolerance_pct`` = ngưỡng lệch chấp nhận (phần
   trăm của số nguồn). Mỗi thực thể tự có chỉ số đếm ``count.<thực thể>`` (bản ghi trích ra ↔ bản ghi trong sổ mã gốc, ngưỡng 0). Một chỉ số lỗi khi tính
@@ -28,7 +35,9 @@ Bộ chạy ``load(tenant_id, converter, by_email=…, kind="mock" | "final", ac
   việc theo dõi, lead nằm đỗ — bất biến 12), khoá chống lặp theo (nguồn, thực thể, mã gốc, lần thay đổi) thuộc LƯỢT NẠP của công ty — không theo người
   chạy ⇒ chết giữa chừng chạy lại (kể cả bằng người khác) không tạo trùng;
 * với từng bản ghi: chưa có trong sổ mã gốc ⇒ ``create`` + ghi sổ; có, DẤU VÂN TAY (băm đầu vào lệnh sau ánh xạ) giữ nguyên ⇒ bỏ qua; đổi ⇒ ``update``
-  nếu khai, không thì ngoại lệ "đổi sau khi nạp". Phát hiện thay đổi bằng so dấu trên TOÀN BỘ bản kéo lại — không tin ngày sửa của nguồn;
+  hoặc ``adjust`` nếu khai, không thì ngoại lệ "đổi sau khi nạp". Phát hiện thay đổi bằng so dấu trên TOÀN BỘ bản kéo lại — không tin ngày sửa của nguồn.
+  Sổ mã gốc nhớ ĐẦU VÀO của lần đồng bộ gần nhất (căn cứ ``prev`` của ``adjust`` / ``retire``); bản ghi nạp trước khi sổ có cột này được nhớ ở lượt đầu
+  tiên chạy lại với ĐÚNG bản kéo + ánh xạ đã nạp (dấu khớp ⇒ đầu vào đó chính là thứ đã gửi);
 * LỆNH PHẢI QUA DUYỆT: mã phiếu ghi vào sổ ``onboard.pending``; lượt sau hỏi trạng thái phiếu — đã thực hiện ⇒ ghi sổ mã gốc (không còn là ngoại lệ),
   còn chờ ⇒ ngoại lệ "chờ duyệt", bị từ chối / lỗi khi chạy sau duyệt ⇒ ngoại lệ "lệnh từ chối" (gửi lại khi nguồn / ánh xạ đổi). Khai ``approver_email``
   (một hoặc vài NGƯỜI THỨ HAI có thật trong công ty, có tên trong chuỗi duyệt; không trùng người chạy nào) ⇒ khung quyết ngay các phiếu do lượt sinh ra
@@ -54,16 +63,20 @@ from barista.db import db
 from barista.kernel import auth, events, executor, registry
 from barista.kernel.principal import Principal, system_principal
 
-__all__ = ["Converter", "ConverterError", "Entity", "Ids", "Metric", "Problem", "Reader", "Report", "compare", "fingerprint", "load"]
+__all__ = ["Converter", "ConverterError", "Entity", "Ids", "Metric", "Problem", "Reader", "Report", "Step", "compare", "fingerprint", "load"]
 
 log = logging.getLogger("barista.onboard")
 
 KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 METRIC = re.compile(r"[a-z][a-z0-9_.]{0,79}")
 MONTH = re.compile(r"[0-9]{4}-[0-9]{2}")
+VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,39}")
 BATCH = 200   # số dòng sổ mã gốc / ngoại lệ gửi một lần
+COUNTS = ("created", "updated", "skipped", "exceptions", "retired")
 
-type Loaded = tuple[UUID | None, str, int]   # (mã đích — None = không có mã, dấu vân tay, số lần đã cập nhật)
+type Loaded = tuple[UUID | None, str, int, dict[str, Any] | None]   # (mã đích — None = không có mã, dấu vân tay, số lần đã cập nhật, đầu vào lần đồng bộ trước)
+type Step = tuple[str, dict[str, Any]]   # (tên lệnh, đầu vào) — một bước điều chỉnh / gỡ của ``Entity.adjust`` / ``Entity.retire``
+RETIRED = hashlib.sha256(b"onboard:retired").hexdigest()   # dấu của bản ghi đã gỡ (nguồn xoá, các bước ``retire`` đã chạy)
 
 
 class Problem(Exception):
@@ -165,6 +178,9 @@ class Entity:
     actor: str = ""
     settle: bool = False
     lookup: Callable[[dict[str, Any], dict[str, Any], Reader], Awaitable[dict[str, Any]]] | None = None
+    version: str = ""                                                                            # phiên bản ánh xạ riêng; trống = của bộ chuyển
+    adjust: Callable[[dict[str, Any], dict[str, Any], UUID | None], list[Step]] | None = None    # (new, prev, mã đích) ⇒ bước điều chỉnh
+    retire: Callable[[dict[str, Any], UUID | None], list[Step]] | None = None                    # (prev, mã đích) ⇒ bước gỡ khi nguồn đã xoá
 
 
 @dataclass(frozen=True)
@@ -194,6 +210,7 @@ class Report:
     updated: int = 0
     skipped: int = 0
     exceptions: int = 0
+    retired: int = 0
     recon: list[dict[str, Any]] = field(default_factory=list)
     entities: dict[str, dict[str, float]] = field(default_factory=dict)   # thực thể → {extracted, created, updated, skipped, exceptions, seconds}
     reasons: list[dict[str, Any]] = field(default_factory=list)          # ngoại lệ gộp: [{entity, reason, n}] — nhiều trước
@@ -222,6 +239,10 @@ def _check(conv: Converter, actors: Mapping[str, str]) -> None:
     for e in conv.entities:
         if not e.create or (e.update_input is not None and not e.update):
             raise ValueError(f"thực thể {e.name}: cần create (update_input chỉ đi cùng update)")
+        if e.update and e.adjust is not None:
+            raise ValueError(f"thực thể {e.name}: khai update HOẶC adjust — một đường cho thay đổi của nguồn")
+        if e.version and not VERSION.fullmatch(e.version):
+            raise ValueError(f"thực thể {e.name}: phiên bản ánh xạ {e.version!r} không hợp lệ")
         if sum((bool(e.id_key), e.target is not None, e.keyless)) != 1:
             raise ValueError(f"thực thể {e.name}: khai ĐÚNG MỘT cách lấy mã đích — id_key (khoá trong đầu ra lệnh tạo), target= (hàm), hoặc keyless=True "
                              "(lệnh chỉ ghi nhận, không có mã đích)")
@@ -336,8 +357,9 @@ class _Run:
         if len(self.problems) >= BATCH:
             await self.flush()
 
-    async def put(self, entity: str, source_id: str, target: UUID | None, fp: str, version: int) -> None:
-        self.puts.setdefault(entity, []).append({"source_id": source_id, "target_id": str(target) if target else None, "fingerprint": fp, "version": version})
+    async def put(self, entity: str, source_id: str, target: UUID | None, fp: str, version: int, inp: dict[str, Any] | None) -> None:
+        self.puts.setdefault(entity, []).append({"source_id": source_id, "target_id": str(target) if target else None, "fingerprint": fp, "version": version,
+                                                 "input": inp})
         if len(self.puts[entity]) >= BATCH:
             await self.flush()
 
@@ -461,11 +483,14 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
     old = have.get(sid)
     # dấu vân tay băm ĐẦU VÀO LỆNH sau ánh xạ + phiên bản ánh xạ ⇒ nguồn đổi HOẶC sửa ánh xạ (to_input / mapping_version) đều là "đổi";
     # cả đầu vào lệnh CẬP NHẬT (tính với một mã đích cố định cho ổn định) — trường chỉ cập nhật mới dùng đổi cũng là "đổi"
-    base = _mapped(e.to_input, rec, ids)
+    base = _plain(_mapped(e.to_input, rec, ids))
     upd = _mapped(e.update_input, rec, ids, _FP_TARGET) if e.update_input is not None else None
-    fp = fingerprint({"mapping": run.conv.mapping_version, "input": base, "update": upd})
+    fp = fingerprint({"mapping": e.version or run.conv.mapping_version, "input": base, "update": upd})
     if old is not None and old[1] == fp:
         run.count(e.name, "skipped")
+        if old[3] is None:   # nạp trước khi sổ nhớ đầu vào: dấu khớp ⇒ đầu vào này đúng là thứ đã gửi ⇒ nhớ, làm căn cứ cho lần đổi sau
+            have[sid] = (old[0], fp, old[2], base)
+            await run.put(e.name, sid, old[0], fp, old[2], base)
         return
     attempt = 0
     if (w := waiting.get(sid)) is not None:   # lần trước lệnh của bản ghi này thành PHIẾU DUYỆT — hỏi phiếu, không chạy lại khoá cũ
@@ -481,7 +506,7 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
         if status == "executed":   # phiếu đã duyệt, lệnh đã chạy ⇒ GHI NHẬN (với dấu của lần gửi)
             assert st is not None
             landed: Loaded = (old[0] if old is not None else _target(e, str(st.get("command") or e.create), st.get("result"), st.get("input") or base, ids),
-                              w.fingerprint, w.version)
+                              w.fingerprint, w.version, base if w.fingerprint == fp else None)
             run.count(e.name, "created" if old is None else "updated")
             have[sid] = old = landed
             await run.put(e.name, sid, *landed)
@@ -497,8 +522,11 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
                         + " — sửa nguồn / ánh xạ (hoặc đổi mapping_version) để gửi lại")
         else:   # hết căn cứ / không còn phiếu / lệnh lỗi sau duyệt (lượt có người duyệt) / nguồn đã đổi sau phiếu hỏng ⇒ gửi lại bằng khoá của lần gửi mới
             attempt = w.attempt + 1
+    if old is not None and e.adjust is not None:
+        await _adjust(run, e, p, sid, old, base, fp, have)
+        return
     if old is not None and not e.update:
-        raise _Stop("changed_after_load", "nguồn / ánh xạ đổi sau lần nạp trước; thực thể không khai lệnh cập nhật — sửa tay hoặc khai update")
+        raise _Stop("changed_after_load", "nguồn / ánh xạ đổi sau lần nạp trước; thực thể không khai lệnh cập nhật — sửa tay hoặc khai update / adjust")
     if old is None:
         cmd, inp, version, step = e.create, base, 0, "new"
     else:
@@ -539,11 +567,69 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
         raise _Stop("rejected", f"{cmd}: {r.status} — {r.error or ''}")
     target = _target(e, cmd, output, inp, ids) if old is None else old[0]
     run.count(e.name, "created" if old is None else "updated")
-    have[sid] = (target, fp, version)
-    await run.put(e.name, sid, target, fp, version)
+    have[sid] = (target, fp, version, base)
+    await run.put(e.name, sid, target, fp, version, base)
     waiting.pop(sid, None)
     if e.settle:   # thực thể sau (hoặc bản ghi kế) cần kết quả của bên nghe sự kiện lệnh này phát
         run.delivered += await _deliver()
+
+
+def _plain(inp: dict[str, Any]) -> dict[str, Any]:
+    """Đầu vào lệnh ở dạng JSON thuần (ngày, mã ⇒ chuỗi) — đúng thứ sổ mã gốc nhớ và ``adjust`` / ``retire`` nhận lại ở lần sau."""
+    if not isinstance(inp, dict):
+        return inp
+    out: dict[str, Any] = json.loads(json.dumps(inp, default=str))
+    return out
+
+
+async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: str) -> None:
+    """Chạy LẦN LƯỢT các bước ``adjust`` / ``retire`` qua executor (quyền người chạy thực thể, ``historical``). Khoá chống lặp theo (bản ghi, lần thay
+    đổi, số bước) ⇒ lượt sau tính lại cùng các bước (căn cứ ``prev`` chưa đổi vì sổ chỉ ghi khi đủ bước) thì bước đã chạy nhận lại kết quả cũ, không
+    ghi lần hai. Bước phải qua duyệt ⇒ người duyệt của lượt quyết ngay; còn chờ / bị từ chối ⇒ dừng bản ghi (ngoại lệ), lượt sau hỏi lại đúng phiếu đó."""
+    if not isinstance(steps, list) or not all(isinstance(x, tuple) and len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], dict) for x in steps):
+        raise ConverterError(f"thực thể {e.name}: adjust / retire phải trả list[(tên lệnh, đầu vào)]")
+    for i, (cmd, inp) in enumerate(steps, 1):
+        where = f"bước {i}/{len(steps)} {cmd}"
+        r = await executor.run(p, cmd, inp, key=_key(run.conv.source, e.name, sid, f"{tag}:s{i}"), historical=True, load_key=True)
+        if r.status == "pending_approval":
+            aid = UUID(str(r.approval_id))
+            st = await run.settle(aid)
+            status = st["status"] if st is not None else "gone"
+            if status == "pending":
+                raise _Stop("needs_approval", f"{where}: phiếu {aid} chờ duyệt" + (f" — {st['why']}" if st and st.get("why") else ""))
+            if status != "executed":
+                raise _Stop("rejected", f"{where}: phiếu {aid} " + (f"đã duyệt nhưng lệnh không chạy được: {(st or {}).get('error') or ''}"
+                                                                   if status == "failed" else "bị từ chối" if status == "rejected" else "không chạy"))
+        elif r.status != "ok":
+            raise _Stop("rejected", f"{where}: {r.status} — {r.error or ''}")
+        if e.settle:
+            run.delivered += await _deliver()
+
+
+async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new: dict[str, Any], fp: str, have: dict[str, Loaded]) -> None:
+    """Nguồn đổi sau khi nạp, thực thể khai ``adjust``: bộ chuyển so ``new`` với ``prev`` (đầu vào lần đồng bộ trước) ⇒ các bước điều chỉnh; chạy đủ ⇒ sổ
+    nhớ ``new`` làm căn cứ lần sau."""
+    if old[3] is None:
+        raise _Stop("changed_after_load", "nguồn / ánh xạ đổi nhưng sổ mã gốc chưa nhớ đầu vào lần nạp trước — chạy một lượt với đúng bản kéo + ánh xạ đã "
+                                          "nạp (sổ tự nhớ khi dấu khớp) rồi mới nạp bù")
+    version = old[2] + 1
+    await _steps(run, e, p, sid, _mapped(e.adjust, new, old[3], old[0]), f"v{version}:{fp[:20]}")
+    run.count(e.name, "updated")
+    have[sid] = (old[0], fp, version, new)
+    await run.put(e.name, sid, old[0], fp, version, new)
+
+
+async def _retire(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, have: dict[str, Loaded]) -> None:
+    """Bản ghi đã nạp không còn trong bản kéo: khai ``retire`` ⇒ chạy các bước gỡ, sổ đánh dấu đã gỡ (lượt sau im lặng); không khai ⇒ ngoại lệ cho người."""
+    if e.retire is None:
+        raise _Stop("missing_at_source", "bản ghi đã nạp không còn trong bản trích của nguồn — xoá ở hệ cũ? Xử lý tay ở Barista nếu cần")
+    if old[3] is None:
+        raise _Stop("missing_at_source", "bản ghi đã nạp không còn ở nguồn, sổ mã gốc chưa nhớ đầu vào lần nạp trước — không tính được bước gỡ")
+    version = old[2] + 1
+    await _steps(run, e, p, sid, _mapped(e.retire, old[3], old[0]), f"v{version}:gone")
+    run.count(e.name, "retired")
+    have[sid] = (old[0], RETIRED, version, {})
+    await run.put(e.name, sid, old[0], RETIRED, version, {})
 
 
 async def _entity(run: _Run, e: Entity, ids: Ids, maps: dict[str, dict[str, Loaded]], waits: dict[str, dict[str, _Waiting]],
@@ -567,17 +653,22 @@ async def _entity(run: _Run, e: Entity, ids: Ids, maps: dict[str, dict[str, Load
             await _record(run, e, p, ids, reader, rec, sid, have, waiting, states)
         except _Stop as x:
             await run.problem(e.name, sid, x.reason, x.detail)
-    for sid in sorted(set(have) - seen):   # đã nạp ở lượt trước nhưng bản trích TOÀN BỘ lần này không còn ⇒ chênh lệch cần người xử lý, không tự xoá ở Barista
-        await run.problem(e.name, sid, "missing_at_source", "bản ghi đã nạp không còn trong bản trích của nguồn — xoá ở hệ cũ? Xử lý tay ở Barista nếu cần")
+    for sid in sorted(set(have) - seen):   # đã nạp ở lượt trước nhưng bản trích TOÀN BỘ lần này không còn ⇒ bước gỡ của bộ chuyển, hoặc ngoại lệ cho người
+        if have[sid][1] == RETIRED:
+            continue
+        try:
+            await _retire(run, e, p, sid, have[sid], have)
+        except _Stop as x:
+            await run.problem(e.name, sid, x.reason, x.detail)
     await run.flush()
     # sự kiện các lệnh của thực thể này phát (bên nghe lập bản ghi mà thực thể SAU cần) — đúng hàm giao của lõi, cùng chế độ nạp lịch sử theo dấu của sự kiện
     run.delivered += await _deliver()
 
 
 def _report(run: _Run, report: Report, extracted: dict[str, set[str]], seconds: dict[str, float]) -> None:
-    report.created, report.updated, report.skipped, report.exceptions = (run.counts.get(k, 0) for k in ("created", "updated", "skipped", "exceptions"))
+    report.created, report.updated, report.skipped, report.exceptions, report.retired = (run.counts.get(k, 0) for k in COUNTS)
     report.entities = {e.name: {"extracted": len(extracted.get(e.name, ())), **{k: run.counts.get(f"{e.name}:{k}", 0)
-                                                                                  for k in ("created", "updated", "skipped", "exceptions")},
+                                                                                  for k in COUNTS},
                                 "seconds": round(seconds.get(e.name, 0.0), 1)} for e in run.conv.entities}
     report.reasons = [{"entity": k[0], "reason": k[1], "n": n} for k, n in sorted(run.reasons.items(), key=lambda kv: (-kv[1], kv[0]))]
     report.approvals_decided, report.events_delivered = run.decided, run.delivered
@@ -611,7 +702,8 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
         maps: dict[str, dict[str, Loaded]] = {}
         for e in converter.entities:
             got = await _sys(tenant_id, "onboard.source_map", {"source": converter.source, "entity": e.name})
-            maps[e.name] = {r["source_id"]: (UUID(str(r["target_id"])) if r["target_id"] else None, r["fingerprint"], int(r["version"])) for r in got["rows"]}
+            maps[e.name] = {r["source_id"]: (UUID(str(r["target_id"])) if r["target_id"] else None, r["fingerprint"], int(r["version"]), r.get("input"))
+                            for r in got["rows"]}
         waits: dict[str, dict[str, _Waiting]] = {}
         for r in (await _sys(tenant_id, "onboard.pending_map", {"source": converter.source}))["rows"]:
             waits.setdefault(r["entity"], {})[r["source_id"]] = _Waiting(UUID(str(r["approval_id"])), r["fingerprint"], int(r["version"]), int(r["attempt"]))
@@ -635,7 +727,7 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
                 log.exception("onboard: chỉ số %s của nguồn %s không tính được", x.name, converter.source)
                 recon.append({"metric": x.name, "label": x.label, "period": "", "source_value": 0.0, "target_value": 0.0, "tolerance_pct": x.tolerance_pct,
                               "status": "loi", "note": f"{type(err).__name__}: {err}"[:500]})
-        counts = {k: run.counts.get(k, 0) for k in ("created", "updated", "skipped", "exceptions")} | run.counts
+        counts = {k: run.counts.get(k, 0) for k in COUNTS} | run.counts
         await _sys(tenant_id, "onboard.finish_run", {"run_id": str(run.run_id), "status": "done", "counts": counts, "recon": recon})
     except Exception as x:
         log.exception("onboard: lượt %s của nguồn %s lỗi", run.run_id, converter.source)

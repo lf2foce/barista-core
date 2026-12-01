@@ -50,7 +50,8 @@ Pack("finance", "Tài chính",
              ("period_reopen", "Mở lại kỳ kế toán đã khoá", ({"kind": "role", "role": "director"},)),
              # 0156: sửa khoản phải thu / đảo phiếu thu là tiền đi ngược — người khác duyệt (người xin không tự duyệt)
              ("receivable_correction", "Sửa khoản phải thu / đảo phiếu thu", ({"kind": "role", "role": "director"},)),),
-     approval_rules=(("acct.credit_receivable", "receivable_correction"), ("acct.reverse_receipt", "receivable_correction"),
+     approval_rules=(("acct.credit_receivable", "receivable_correction"), ("acct.debit_receivable", "receivable_correction"),
+                    ("acct.reverse_receipt", "receivable_correction"),
                      # 0165: huỷ / điều chỉnh giảm hoá đơn GTGT cũng là tiền đi ngược — cùng chuỗi
                      ("acct.cancel_vat_invoice", "receivable_correction"), ("acct.adjust_vat_invoice", "receivable_correction"),
                      # 0170: huỷ phiếu chi phí (đảo bút toán chi / phải trả bên bán) — cùng chuỗi sửa tiền
@@ -128,6 +129,7 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
     Screen("receivables", "Khoản phải thu", "list.bullet.rectangle.portrait.fill", "acct.receivables", tint="teal", min_scope="all", group=G_AR,
            row_actions=(A("acct.record_payment", "Ghi thu", bind={"code": "code"}, when={"status": ["open", "partial"]}, style="primary"),
                         A("acct.credit_receivable", "Giảm phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
+                        A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.reverse_receipt", "Đảo phiếu thu", bind={"code": "code"}, when={"status": ["partial", "paid"]}),
                         A("acct.issue_vat_invoice", "Ghi hoá đơn GTGT", bind={"code": "code"}, when={"vat": ["ready"]}))),
 ), order=70, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh

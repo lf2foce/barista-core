@@ -71,6 +71,7 @@ async def test_a_receipt_delivered_twice_is_recorded_once(who: Who) -> None:
 _OLD_AR = """(r.paid_vnd <> (SELECT coalesce(sum(p.amount_vnd), 0) FROM acct.payments p WHERE p.receivable_id = r.id)
                  - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.kind = 'payment_reversal' AND x.receivable_id = r.id)
               OR r.credited_vnd <> (SELECT coalesce(sum(c.amount_vnd), 0) FROM acct.corrections c WHERE c.kind = 'receivable_credit' AND c.receivable_id = r.id)
+              OR r.debited_vnd <> (SELECT coalesce(sum(c.amount_vnd), 0) FROM acct.corrections c WHERE c.kind = 'receivable_debit' AND c.receivable_id = r.id)
               OR r.paid_vnd > r.amount_vnd OR (r.status = 'paid' AND r.paid_vnd <> r.amount_vnd)
               OR (r.status = 'partial' AND NOT r.paid_vnd BETWEEN 1 AND r.amount_vnd - 1) OR (r.status = 'open' AND r.paid_vnd <> 0))"""
 _OLD_LINE = """(l.allocated_vnd > l.amount_vnd + l.deducted_vnd

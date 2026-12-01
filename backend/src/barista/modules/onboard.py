@@ -102,7 +102,7 @@ class MapIn(Input):
 
 @m.query("source_map", resource="onboard", title="Sổ mã gốc của một thực thể", internal=True, agent="deny")
 async def source_map(ctx: Ctx, inp: MapIn) -> dict[str, Any]:
-    rows = await ctx.all("SELECT source_id, target_id, fingerprint, version FROM onboard.source_ids WHERE source = %s AND entity = %s",
+    rows = await ctx.all("SELECT source_id, target_id, fingerprint, version, input FROM onboard.source_ids WHERE source = %s AND entity = %s",
                          (inp.source, inp.entity))
     return {"rows": rows}
 
@@ -112,6 +112,7 @@ class IdRow(BaseModel):
     target_id: UUID | None = None   # trống = thực thể không có mã đích (lệnh chỉ ghi nhận — ``Entity(keyless=True)``)
     fingerprint: str
     version: int = 0
+    input: dict[str, Any] | None = None   # đầu vào lệnh của lần đồng bộ này (căn cứ ``prev`` lần sau); None = giữ thứ sổ đang nhớ
 
 
 class PutIds(Input):
@@ -123,16 +124,17 @@ class PutIds(Input):
 
 @m.command("put_ids", resource="onboard", action="manage", title="Ghi sổ mã gốc", internal=True, agent="deny")
 async def put_ids(ctx: Ctx, inp: PutIds) -> dict[str, Any]:
-    """Thêm mã gốc mới; mã đã có ⇒ cập nhật dấu vân tay + số lần cập nhật + lượt (sau lệnh cập nhật). Không đổi mã đích của mã gốc đã có (một mã gốc
-    một bản ghi); số lần cập nhật chỉ tăng. Dòng vừa ghi sổ ⇒ phiếu duyệt đang theo của nó (nếu có) đóng: lệnh đã vào."""
+    """Thêm mã gốc mới; mã đã có ⇒ cập nhật dấu vân tay + số lần cập nhật + lượt (sau lệnh cập nhật) + đầu vào của lần đồng bộ (trống ⇒ giữ thứ đang nhớ).
+    Không đổi mã đích của mã gốc đã có (một mã gốc một bản ghi); số lần cập nhật chỉ tăng. Dòng vừa ghi sổ ⇒ phiếu duyệt đang theo của nó (nếu có) đóng:
+    lệnh đã vào."""
     n = 0
     for r in inp.rows:
-        n += await ctx.exec("""INSERT INTO onboard.source_ids (source, entity, source_id, target_id, fingerprint, version, run_id)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s)
+        n += await ctx.exec("""INSERT INTO onboard.source_ids (source, entity, source_id, target_id, fingerprint, version, run_id, input)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                                ON CONFLICT (tenant_id, source, entity, source_id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, version = EXCLUDED.version,
-                                   run_id = EXCLUDED.run_id, updated_at = now()
+                                   run_id = EXCLUDED.run_id, updated_at = now(), input = coalesce(EXCLUDED.input, onboard.source_ids.input)
                                WHERE onboard.source_ids.target_id IS NOT DISTINCT FROM EXCLUDED.target_id AND EXCLUDED.version >= onboard.source_ids.version""",
-                            (inp.source, inp.entity, r.source_id, r.target_id, r.fingerprint, r.version, inp.run_id))
+                            (inp.source, inp.entity, r.source_id, r.target_id, r.fingerprint, r.version, inp.run_id, Jsonb(r.input) if r.input is not None else None))
     await ctx.exec("UPDATE onboard.pending SET state = 'done' WHERE source = %s AND entity = %s AND source_id = ANY(%s) AND state = 'waiting'",
                    (inp.source, inp.entity, [r.source_id for r in inp.rows]))
     return {"written": n}
