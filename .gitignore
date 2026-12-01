@@ -9,11 +9,13 @@ macos/.build/
 
 # dữ liệu thật kéo về để thử — KHÔNG commit
 backend/.data/
+data/
+# bản sao lưu DB (pg_dump) và gói xuất một công ty (tenant_move) chứa dữ liệu thật — không bao giờ đưa lên repo công khai
+*.dump
+*.dump.gz
 
 # trạng thái máy của Claude Code (worktree của agent, cài đặt cục bộ) — không thuộc mã nguồn
 .claude/
-
-# BI local (dữ liệu khách, không commit)
 
 # sed -i -E trên macOS tạo file sao lưu đuôi -E (từng lọt vào commit 8f99666)
 *-E
