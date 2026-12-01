@@ -1,0 +1,40 @@
+name: cla
+# Yêu cầu người đóng góp ngoài (không nằm trong allowlist) xác nhận CLA.md đúng 1 lần trước khi gộp PR vào lõi.
+# Chữ ký lưu ở nhánh riêng `cla-signatures` (không khoá) để `main` bật được Branch Protection và không lẫn commit bot vào lịch sử `main`.
+# Không checkout mã từ PR nên an toàn với `pull_request_target`; action ghim theo commit SHA (v2.6.1).
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: "CLA Assistant"
+        if: >-
+          github.event_name == 'pull_request_target' ||
+          github.event.comment.body == 'recheck' ||
+          github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-signatures: 'signatures/v1/cla.json'
+          path-to-document: 'https://github.com/lf2foce/barista-core/blob/main/CLA.md'
+          branch: 'cla-signatures'
+          allowlist: lf2foce,dependabot[bot],github-actions[bot]
+          lock-pullrequest-aftermerge: true
+          custom-notsigned-prcomment: |
+            Cảm ơn bạn đã đóng góp cho Barista! Trước khi PR được gộp vào lõi, vui lòng đọc [CLA.md](https://github.com/lf2foce/barista-core/blob/main/CLA.md) và bình luận đúng dòng sau để xác nhận một lần duy nhất:
+
+            `I have read the CLA Document and I hereby sign the CLA`
+          custom-allsigned-prcomment: >-
+            Cảm ơn bạn — tất cả người đóng góp trong PR này đã xác nhận CLA.
