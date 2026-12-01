@@ -75,8 +75,12 @@ BATCH = 200   # số dòng sổ mã gốc / ngoại lệ gửi một lần
 COUNTS = ("created", "updated", "skipped", "exceptions", "retired")
 
 type Loaded = tuple[UUID | None, str, int, dict[str, Any] | None]   # (mã đích — None = không có mã, dấu vân tay, số lần đã cập nhật, đầu vào lần đồng bộ trước)
-type Step = tuple[str, dict[str, Any]]   # (tên lệnh, đầu vào) — một bước điều chỉnh / gỡ của ``Entity.adjust`` / ``Entity.retire``
+# Một bước điều chỉnh / gỡ của ``Entity.adjust`` / ``Entity.retire``: (tên lệnh, đầu vào) hoặc (tên lệnh, đầu vào, SAU BƯỚC). ``sau bước`` = đầu vào mô tả bản
+# ghi ở Barista ngay khi bước này chạy xong (``{}`` = bản ghi không còn) — BẮT BUỘC cho mọi bước không phải bước cuối: sổ mã gốc ghi nó ngay sau bước, nên
+# đứt ở bước sau thì ``prev`` của lượt kế vẫn nói đúng thứ Barista đang có (api 1.91).
+type Step = tuple[str, dict[str, Any]] | tuple[str, dict[str, Any], dict[str, Any]]
 RETIRED = hashlib.sha256(b"onboard:retired").hexdigest()   # dấu của bản ghi đã gỡ (nguồn xoá, các bước ``retire`` đã chạy)
+PARTIAL = hashlib.sha256(b"onboard:partial").hexdigest()   # dấu của bản ghi đang ở GIỮA một lần điều chỉnh nhiều bước — không khớp dấu nguồn nào ⇒ lượt sau điều chỉnh tiếp
 
 
 class Problem(Exception):
@@ -582,13 +586,20 @@ def _plain(inp: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: str) -> None:
+async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: str, old: Loaded, have: dict[str, Loaded]) -> None:
     """Chạy LẦN LƯỢT các bước ``adjust`` / ``retire`` qua executor (quyền người chạy thực thể, ``historical``). Khoá chống lặp theo (bản ghi, lần thay
-    đổi, số bước) ⇒ lượt sau tính lại cùng các bước (căn cứ ``prev`` chưa đổi vì sổ chỉ ghi khi đủ bước) thì bước đã chạy nhận lại kết quả cũ, không
-    ghi lần hai. Bước phải qua duyệt ⇒ người duyệt của lượt quyết ngay; còn chờ / bị từ chối ⇒ dừng bản ghi (ngoại lệ), lượt sau hỏi lại đúng phiếu đó."""
-    if not isinstance(steps, list) or not all(isinstance(x, tuple) and len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], dict) for x in steps):
-        raise ConverterError(f"thực thể {e.name}: adjust / retire phải trả list[(tên lệnh, đầu vào)]")
-    for i, (cmd, inp) in enumerate(steps, 1):
+    đổi, số bước). SAU MỖI BƯỚC không phải bước cuối, sổ mã gốc ghi ngay trạng thái bước đó khai (dấu ``PARTIAL`` / ``RETIRED``, số lần cập nhật tăng): bước
+    sau lỗi / chờ duyệt / tiến trình đứt thì lượt kế tính bước từ ĐÚNG thứ Barista đang có — kể cả khi nguồn đã đổi tiếp hoặc quay về như cũ (không bao giờ
+    "khớp dấu, bỏ qua" trên một bản ghi mới sửa nửa chừng). Bước phải qua duyệt ⇒ người duyệt của lượt quyết ngay; còn chờ / bị từ chối ⇒ dừng bản ghi."""
+    ok = isinstance(steps, list) and all(isinstance(x, tuple) and len(x) in (2, 3) and isinstance(x[0], str) and all(isinstance(y, dict) for y in x[1:])
+                                         for x in steps)
+    if not ok:
+        raise ConverterError(f"thực thể {e.name}: adjust / retire phải trả list[(tên lệnh, đầu vào)] hoặc list[(tên lệnh, đầu vào, sau bước)]")
+    if any(len(x) == 2 for x in steps[:-1]):
+        raise ConverterError(f"thực thể {e.name}: bước không phải bước cuối phải khai trạng thái sau bước — (tên lệnh, đầu vào, sau bước)")
+    version = old[2] + 1
+    for i, step in enumerate(steps, 1):
+        cmd, inp = step[0], step[1]
         where = f"bước {i}/{len(steps)} {cmd}"
         r = await executor.run(p, cmd, inp, key=_key(run.conv.source, e.name, sid, f"{tag}:s{i}"), historical=True, load_key=True)
         if r.status == "pending_approval":
@@ -604,6 +615,11 @@ async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: 
             raise _Stop("rejected", f"{where}: {r.status} — {r.error or ''}")
         if e.settle:
             run.delivered += await _deliver()
+        if i < len(steps):   # giữa chừng: sổ nói đúng thứ vừa thành ở Barista
+            after = step[2]
+            have[sid] = (old[0], PARTIAL if after else RETIRED, version, after)
+            await run.put(e.name, sid, old[0], have[sid][1], version, after)
+            await run.flush()   # ghi NGAY (không chờ đủ lô): tiến trình đứt sau bước này thì sổ đã đúng
 
 
 async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new: dict[str, Any], fp: str, have: dict[str, Loaded]) -> None:
@@ -614,7 +630,7 @@ async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new
         raise _Stop("changed_after_load", "nguồn / ánh xạ đổi nhưng sổ mã gốc chưa nhớ đầu vào lần nạp trước — chạy một lượt với đúng bản kéo + ánh xạ đã "
                                           "nạp (sổ tự nhớ khi dấu khớp) rồi mới nạp bù")
     version = old[2] + 1
-    await _steps(run, e, p, sid, _mapped(e.adjust, new, old[3], old[0]), f"v{version}:{fp[:20]}")
+    await _steps(run, e, p, sid, _mapped(e.adjust, new, old[3], old[0]), f"v{version}:{fp[:20]}", old, have)
     run.count(e.name, "updated")
     have[sid] = (old[0], fp, version, new)
     await run.put(e.name, sid, old[0], fp, version, new)
@@ -627,7 +643,7 @@ async def _retire(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, hav
     if old[3] is None:
         raise _Stop("missing_at_source", "bản ghi đã nạp không còn ở nguồn, sổ mã gốc chưa nhớ đầu vào lần nạp trước — không tính được bước gỡ")
     version = old[2] + 1
-    await _steps(run, e, p, sid, _mapped(e.retire, old[3], old[0]), f"v{version}:gone")
+    await _steps(run, e, p, sid, _mapped(e.retire, old[3], old[0]), f"v{version}:gone", old, have)
     run.count(e.name, "retired")
     have[sid] = (old[0], RETIRED, version, {})
     await run.put(e.name, sid, old[0], RETIRED, version, {})

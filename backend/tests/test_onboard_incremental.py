@@ -120,3 +120,44 @@ def test_update_and_adjust_are_one_path() -> None:
     e = ob.Entity("person", list, "parties.create", _to_input, "party_id", update="parties.update", adjust=lambda n, p, t: [])
     with pytest.raises(ValueError, match="update HOẶC adjust"):
         kernel_onboard._check(ob.Converter("hecu", (e,)), {})
+
+
+def moving(rows: list[dict[str, Any]], log: list[tuple[Any, ...]], *, declare: bool = True) -> ob.Entity:
+    """Người giả đổi tên qua HAI bước: bước 1 đặt tên tạm, bước 2 đặt tên mới (tên trống ⇒ bước 2 bị lệnh từ chối). ``declare`` = bước 1 khai trạng thái sau bước."""
+    def adjust(new: dict[str, Any], prev: dict[str, Any], target: UUID | None) -> list[ob.Step]:
+        log.append((prev.get("display_name"), new["display_name"]))
+        if prev.get("display_name") == new["display_name"]:
+            return []
+        mid = {"party_id": str(target), "display_name": f"{prev['display_name']} (đang đổi)"}
+        return [("parties.update", mid, {"display_name": mid["display_name"], "kind": "person"}) if declare else ("parties.update", mid),
+                ("parties.update", {"party_id": str(target), "display_name": new["display_name"]})]
+
+    return ob.Entity("person", lambda: list(rows), "parties.create", _to_input, "party_id", label="person", adjust=adjust)
+
+
+async def test_a_change_that_stops_halfway_leaves_the_registry_telling_what_is_really_there() -> None:
+    tid, domain = await company()
+    rows = [{"source_id": "1", "name": "Người Giả Một"}]
+    log: list[tuple[Any, ...]] = []
+    await ob.load(tid, ob.Converter("hecu", (moving(rows, log),)), by_email=f"admin@{domain}")
+    rows[0] = {"source_id": "1", "name": "  "}   # bước 1 chạy, bước 2 bị từ chối
+    bad = await ob.load(tid, ob.Converter("hecu", (moving(rows, log),)), by_email=f"admin@{domain}")
+    assert (bad.updated, bad.exceptions) == (0, 1) and await _names(tid) == ["Người Giả Một (đang đổi)"]
+    assert await owner_val("SELECT input->>'display_name' FROM onboard.source_ids WHERE tenant_id = %s", (tid,)) == "Người Giả Một (đang đổi)"
+    rows[0] = {"source_id": "1", "name": "Người Giả Một"}   # nguồn QUAY VỀ như lần nạp đầu: không được "khớp dấu, bỏ qua" — Barista đang mang tên tạm
+    back = await ob.load(tid, ob.Converter("hecu", (moving(rows, log),)), by_email=f"admin@{domain}")
+    assert (back.updated, back.skipped, back.exceptions) == (1, 0, 0)
+    assert log[-1] == ("Người Giả Một (đang đổi)", "Người Giả Một")   # bước tính từ thứ Barista ĐANG có, không từ lần nạp đầu
+    assert await _names(tid) == ["Người Giả Một"]
+    quiet = await ob.load(tid, ob.Converter("hecu", (moving(rows, log),)), by_email=f"admin@{domain}")
+    assert (quiet.updated, quiet.skipped) == (0, 1)
+
+
+async def test_every_step_but_the_last_must_say_what_it_leaves_behind() -> None:
+    tid, domain = await company()
+    rows = [{"source_id": "1", "name": "Người Giả Một"}]
+    await ob.load(tid, ob.Converter("hecu", (moving(rows, [], declare=False),)), by_email=f"admin@{domain}")
+    rows[0] = {"source_id": "1", "name": "Người Giả Một B"}
+    with pytest.raises(ob.ConverterError, match="sau bước"):
+        await ob.load(tid, ob.Converter("hecu", (moving(rows, [], declare=False),)), by_email=f"admin@{domain}")
+    assert await _names(tid) == ["Người Giả Một"]   # chưa bước nào chạy

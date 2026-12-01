@@ -212,8 +212,12 @@ nhận bản kéo mới hằng ngày / hằng tuần), bộ chuyển khai cho th
   thành ngoại lệ cho người. Mỗi bước nên mang chứng từ (`corrects` / mã dòng gốc) suy từ `prev` → `new` để lệnh tự chống ghi hai lần.
 - `retire(prev, target) -> [(lệnh, đầu vào), …]` — bản ghi đã nạp KHÔNG còn trong bản kéo (nguồn xoá): bước gỡ (đảo phiếu thu, trả lại khoản giảm…). Không
   khai ⇒ ngoại lệ "không còn ở nguồn" cho người. Đã gỡ ⇒ lượt sau im lặng; xuất hiện lại ⇒ `adjust` nhận `prev == {}`.
-- Các bước chạy lần lượt bằng quyền người chạy thực thể, `historical`, khoá chống lặp theo (bản ghi, lần thay đổi, số bước): đứt giữa chừng thì sổ CHƯA ghi bản
-  mới, lượt sau tính lại đúng các bước đó và bước đã chạy nhận lại kết quả cũ. Bước phải qua duyệt ⇒ người duyệt của lượt quyết như lệnh tạo.
+- Các bước chạy lần lượt bằng quyền người chạy thực thể, `historical`, khoá chống lặp theo (bản ghi, lần thay đổi, số bước). Bước phải qua duyệt ⇒ người
+  duyệt của lượt quyết như lệnh tạo.
+- **Nhiều bước (api 1.91):** bước không phải bước cuối viết ba phần `(lệnh, đầu vào, sau bước)` — `sau bước` là đầu vào mô tả bản ghi ở Barista ngay khi bước
+  đó xong (`{}` = bản ghi không còn; ví dụ dời phiếu thu sang khoản khác: bước 1 đảo ở khoản cũ ⇒ `{}`, bước 2 ghi ở khoản mới). Khung ghi sổ mã gốc ngay sau
+  từng bước, nên bước sau lỗi / chờ duyệt / tiến trình đứt thì `prev` của lượt kế là đúng thứ Barista đang có — kể cả khi nguồn đã đổi tiếp hoặc quay về như
+  cũ. Thiếu `sau bước` ở bước giữa ⇒ khung từ chối bộ chuyển trước khi chạy bước nào.
 - **Phiên bản ánh xạ theo thực thể**: `Entity(version=…)` (trống = `Converter.mapping_version`). Sửa ánh xạ một thực thể ⇒ đổi đúng phiên bản của nó; thực
   thể khác vẫn "giữ nguyên". Thực thể khai `adjust` mà chỉ đổi cách ánh xạ (số tiền không đổi) ⇒ bộ chuyển trả `[]`, sổ nhận đầu vào mới — không cần nạp lại.
 - **Công ty đã nạp trước api 1.90** (sổ chưa nhớ đầu vào): chạy MỘT lượt với ĐÚNG bản kéo + ánh xạ đã nạp — dấu vân tay khớp ⇒ sổ tự nhớ đầu vào, không ghi

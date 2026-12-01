@@ -105,7 +105,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.90.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.91.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -299,6 +299,9 @@ __version__ = "1.90.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              riêng từng thực thể; nguồn đổi sau khi nạp ⇒ bộ chuyển trả các bước điều chỉnh bằng lệnh có sẵn (căn cứ = đầu vào lần đồng bộ trước —
 #                              sổ mã gốc nhớ, migration base/002); bản ghi nguồn đã xoá ⇒ bước gỡ. ``Report.retired``. Kèm lệnh ``acct.debit_receivable`` (tăng phải
 #                              thu cùng khoản — đối xứng giấy báo có; migration finance/002).
+#                         1.91 (ADR 0263 bổ sung 01/12/2026) ``onboard.Step`` nhận dạng ba phần (tên lệnh, đầu vào, SAU BƯỚC): bước không phải bước cuối của
+#                              ``adjust`` / ``retire`` PHẢI khai đầu vào mô tả bản ghi ngay sau bước đó (``{}`` = không còn) — khung ghi sổ mã gốc sau từng bước,
+#                              nên điều chỉnh đứt giữa chừng không để sổ lệch với thứ đang có. Bộ chuyển chỉ trả danh sách một bước: không đổi gì.
 
 __all__ = [
     "VN",
