@@ -94,5 +94,33 @@ COMMENT ON PROCEDURE core.guard_frozen_missing() IS 'Gắn bộ chặn (chế đ
 CALL core.guard_frozen('core.usage_reads', 'drop');   -- số đếm lượt ĐỌC: xem một công ty đóng băng không được lỗi, cũng không ghi gì
 CALL core.guard_frozen_missing();
 
+-- DÒNG CÔNG TY (``core.tenants``) không có ``tenant_id`` nên không mang ``frozen_guard`` — nhưng nó là dữ liệu của công ty và đi theo gói xuất (múi giờ, quốc
+-- gia, hạn lưu: role app sửa được). Bộ chặn riêng: đang đóng băng ⇒ chỉ nhận ĐÚNG MỘT thay đổi là mở băng (ba cột khoá về NULL, không cột nào khác đổi); xoá
+-- bị từ chối; lúc đóng băng cũng không được đổi kèm cột nào khác. Role app không có quyền trên ba cột khoá (GRANT theo cột) ⇒ chỉ kết nối owner mở được.
+CREATE FUNCTION core.tenant_frozen_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+    lock_cols text[] := ARRAY['frozen_at', 'frozen_by', 'frozen_why'];
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.frozen_at IS NOT NULL THEN
+            RAISE EXCEPTION USING ERRCODE = '55BF1', MESSAGE = 'Công ty đang khoá ghi: ' || OLD.frozen_why, HINT = 'xoá công ty đang đóng băng: mở băng và xoá trong cùng một giao dịch';
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF (OLD.frozen_at IS NOT NULL OR NEW.frozen_at IS NOT NULL) AND (to_jsonb(NEW) - lock_cols) IS DISTINCT FROM (to_jsonb(OLD) - lock_cols) THEN
+        RAISE EXCEPTION USING ERRCODE = '55BF1', MESSAGE = 'Công ty đang khoá ghi: ' || coalesce(OLD.frozen_why, NEW.frozen_why),
+                              HINT = 'core.tenants: lúc đóng băng / đang đóng băng không đổi được cấu hình công ty';
+    END IF;
+    IF OLD.frozen_at IS NOT NULL AND NEW.frozen_at IS NOT NULL
+       AND (NEW.frozen_at, NEW.frozen_by, NEW.frozen_why) IS DISTINCT FROM (OLD.frozen_at, OLD.frozen_by, OLD.frozen_why) THEN
+        RAISE EXCEPTION USING ERRCODE = '55BF1', MESSAGE = 'Công ty đang khoá ghi: ' || OLD.frozen_why, HINT = 'đổi mốc / lý do đóng băng: mở băng rồi đóng lại';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER tenant_frozen_guard BEFORE DELETE OR UPDATE ON core.tenants FOR EACH ROW EXECUTE FUNCTION core.tenant_frozen_guard();
+
 -- HỢP ĐỒNG PHỤC HỒI: khai MỘT lần trên hàm cho mọi trigger frozen_guard (``tenant_move.load_triggers`` — dấu tính trên thân + cấu hình hàm).
 COMMENT ON FUNCTION core.frozen_guard() IS 'restore: skip rule fp=639853bd3f11 — luật lúc ghi của công ty đang đóng băng; gói xuất mang nguyên trạng thái khoá trong dòng core.tenants, lượt nạp ghi vào chính công ty đang khoá đó';

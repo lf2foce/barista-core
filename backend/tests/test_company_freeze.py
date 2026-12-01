@@ -106,7 +106,25 @@ async def test_frozen_company_refuses_every_write_path_reads_stay_and_other_comp
             with pytest.raises(psycopg.Error) as e:
                 await owner_val(stmt, (tid, "probe"))
             assert e.value.sqlstate == background.FROZEN_SQLSTATE and WHY in str(e.value)
-        # lệnh trong app không mở được băng: không có lệnh nào đụng cờ, và role app không sửa được dòng công ty
+        # DÒNG CÔNG TY cũng khoá (nó đi theo gói xuất): cấu hình role app vốn sửa được (múi giờ, quốc gia, hạn lưu) bị chặn ở cả hai kết nối; xoá bị chặn;
+        # đổi lý do / mốc khoá bị chặn — thay đổi DUY NHẤT được nhận là mở băng
+        before = await owner_val("SELECT to_jsonb(t) FROM core.tenants t WHERE id = %s", (tid,))
+        for stmt in ("UPDATE core.tenants SET timezone = 'Asia/Tokyo' WHERE id = %s RETURNING 1", "UPDATE core.tenants SET country = 'JP' WHERE id = %s RETURNING 1",
+                     "UPDATE core.tenants SET import_rows_keep_days = 7 WHERE id = %s RETURNING 1"):
+            with pytest.raises(psycopg.Error) as e:
+                async with db.tenant_tx(admin) as conn:
+                    await conn.execute(stmt, (tid,))   # type: ignore[arg-type]
+            assert e.value.sqlstate == background.FROZEN_SQLSTATE, stmt
+            with pytest.raises(psycopg.Error) as e:
+                await owner_val(stmt, (tid,))
+            assert e.value.sqlstate == background.FROZEN_SQLSTATE, stmt
+        for stmt in ("UPDATE core.tenants SET frozen_why = 'lý do khác' WHERE id = %s RETURNING 1", "DELETE FROM core.tenants WHERE id = %s RETURNING 1",
+                     "UPDATE core.tenants SET frozen_at = NULL, frozen_by = NULL, frozen_why = NULL, name = 'tên khác' WHERE id = %s RETURNING 1"):
+            with pytest.raises(psycopg.Error) as e:
+                await owner_val(stmt, (tid,))
+            assert e.value.sqlstate == background.FROZEN_SQLSTATE, stmt
+        assert await owner_val("SELECT to_jsonb(t) FROM core.tenants t WHERE id = %s", (tid,)) == before
+        # lệnh trong app không mở được băng: không có lệnh nào đụng cờ, và role app không có quyền trên ba cột khoá
         try:
             async with db.tenant_tx(admin) as conn:
                 await conn.execute("UPDATE core.tenants SET frozen_at = NULL, frozen_by = NULL, frozen_why = NULL WHERE id = %s", (tid,))
@@ -121,6 +139,11 @@ async def test_frozen_company_refuses_every_write_path_reads_stay_and_other_comp
     finally:
         await _thaw(tid)
     await ok(sale1, "crm.create_lead", name="Khách sau khi mở băng", phone=fresh_phone())
+    async with db.tenant_tx(admin) as conn:   # mở băng ⇒ cấu hình công ty sửa lại được như thường
+        await conn.execute("UPDATE core.tenants SET import_rows_keep_days = 30 WHERE id = %s", (tid,))
+    with pytest.raises(psycopg.Error) as e:   # đóng băng không được đổi kèm cột khác
+        await owner_val("UPDATE core.tenants SET frozen_at = now(), frozen_by = 'x', frozen_why = 'y', name = 'tên khác' WHERE id = %s RETURNING 1", (tid,))
+    assert e.value.sqlstate == background.FROZEN_SQLSTATE
     assert await owner_val("SELECT array_agg(command ORDER BY id) FROM core.audit_log WHERE tenant_id = %s AND command LIKE 'operator.%%'",
                            (tid,)) == ["operator.freeze", "operator.thaw"]
 
