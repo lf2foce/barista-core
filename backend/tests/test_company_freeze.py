@@ -1,4 +1,4 @@
-"""CÔNG TY ĐÓNG BĂNG (ADR 0272 — ``migrations/base/003_company_freeze.sql``): một trạng thái trên ``core.tenants`` + một bộ chặn ghi trên MỌI bảng công ty.
+"""CÔNG TY ĐÓNG BĂNG (ADR 0272 — ``migrations/base/004_company_freeze.sql``): một trạng thái trên ``core.tenants`` + một bộ chặn ghi trên MỌI bảng công ty.
 
 Giữ ở đây: bảng nào cũng có bộ chặn; đóng băng ⇒ mọi đường ghi (cửa lệnh, kết nối chủ) bị từ chối với lý do người vận hành ghi, đọc không đổi, công ty
 khác không bị đụng; lượt ghi ĐANG CHẠY lúc đóng băng hoặc xong trước mốc (lệnh đóng băng chờ) hoặc bị từ chối — không có "báo thành công mà không được xuất";

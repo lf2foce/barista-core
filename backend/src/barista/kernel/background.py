@@ -39,7 +39,7 @@ from uuid import UUID
 from barista.db import Conn, db
 from barista.kernel import registry
 
-FROZEN_SQLSTATE = "55BF1"     # mã lỗi của bộ chặn đóng băng (``core.frozen_guard`` — migrations/base/003_company_freeze.sql)
+FROZEN_SQLSTATE = "55BF1"     # mã lỗi của bộ chặn đóng băng (``core.frozen_guard`` — migrations/base/004_company_freeze.sql)
 
 
 def live_sql(alias: LiteralString) -> LiteralString:

@@ -16,7 +16,7 @@ from barista.modules.acct.common import LINE_LEFT, _vnd
 # số; dòng sao kê phân bổ = tổng phiếu thu từ dòng, không vượt số tiền. Lệch = lỗi phần mềm (không phải sai dữ liệu người nhập) ⇒ Sức khoẻ
 # dữ liệu hiện ra + vòng quét báo như lỗi hệ thống (nhật ký, quản trị, nhà vận hành). Sổ cái cân do DB chặn (ràng buộc trì hoãn), không cần ở đây. ──
 
-# ĐỊNH NGHĨA "lệch" nằm ở MỘT nơi — hai hàm SQL ``acct.receivables_off_receipts()`` / ``acct.bank_lines_off_receipts()`` (migration finance/001, ADR 0272):
+# ĐỊNH NGHĨA "lệch" nằm ở MỘT nơi — hai hàm SQL ``acct.receivables_off_receipts()`` / ``acct.bank_lines_off_receipts()`` (migration finance/003_restore_policy, ADR 0272):
 # vòng quét này, Sức khoẻ dữ liệu và bộ kiểm sau khi chuyển một công ty sang bản cài khác (``acct.restore_check``) cùng đọc chúng. Hàm SQL thường ⇒ chạy bằng
 # quyền + RLS của người gọi và được planner trải vào câu ngoài (như viết thẳng). Ngữ nghĩa từng điều kiện (0156 phiếu thu đã đảo, 0182 tiền đặt hoàn về,
 # 0217 khấu trừ của bên trả; gộp theo tập — 0185) ghi cạnh thân hàm.

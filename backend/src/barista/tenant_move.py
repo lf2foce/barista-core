@@ -32,7 +32,7 @@ NHẬP THẾ NÀO. Đích phải TRỐNG (không công ty, không người dùng
 KHÔNG NGUYÊN VĂN MỘT THỨ: cột kiểu mã giao dịch (``xid`` / ``xid8``) xuất thành NULL — mã giao dịch chỉ có nghĩa trong cụm Postgres sinh ra nó
 (``Table.export_cols``). Bộ kiểm toàn vẹn chỉ phủ bảng của LÕI; bất biến riêng của gói ngành được giữ nhờ trigger ràng buộc + nội dung chép nguyên văn.
 
-ĐÓNG BĂNG (``freeze`` / ``thaw`` — ``migrations/base/003_company_freeze.sql``). Xuất THẬT chỉ chạy với công ty đã đóng băng: bộ chặn ở DB từ chối mọi ghi
+ĐÓNG BĂNG (``freeze`` / ``thaw`` — ``migrations/base/004_company_freeze.sql``). Xuất THẬT chỉ chạy với công ty đã đóng băng: bộ chặn ở DB từ chối mọi ghi
 lên dòng của công ty (mọi đường, mọi role), lệnh đóng băng chờ mọi giao dịch đang ghi dở kết thúc rồi mới đặt cờ ⇒ ảnh chụp lúc xuất là TOÀN BỘ dữ liệu.
 Trạng thái khoá nằm trong dòng ``core.tenants`` nên đi theo gói: công ty vào đích ĐANG KHOÁ. Trình tự chuyển:
   nguồn ``freeze`` → ``export`` → đích ``import`` + ``verify`` → nguồn ``verify --source`` (còn đúng như lúc xuất) → QUYẾT: đích ``thaw`` (chấp nhận — nguồn ở
