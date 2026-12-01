@@ -105,7 +105,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.91.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.92.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -302,6 +302,9 @@ __version__ = "1.91.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                         1.91 (ADR 0263 bổ sung 01/12/2026) ``onboard.Step`` nhận dạng ba phần (tên lệnh, đầu vào, SAU BƯỚC): bước không phải bước cuối của
 #                              ``adjust`` / ``retire`` PHẢI khai đầu vào mô tả bản ghi ngay sau bước đó (``{}`` = không còn) — khung ghi sổ mã gốc sau từng bước,
 #                              nên điều chỉnh đứt giữa chừng không để sổ lệch với thứ đang có. Bộ chuyển chỉ trả danh sách một bước: không đổi gì.
+#                         1.92 (CHỈ THÊM): ``Module.record_files(loại, labels=, managed_by=(tài nguyên, hành động))`` — hồ sơ DÙNG CHUNG nhiều người chỉ xem (mặt hàng, danh mục):
+#                              chỉ người có quyền đó gắn / gỡ tệp, ai thấy hồ sơ vẫn xem; không khai ⇒ luật gốc của 1.72. ``record_files.listing(ctx, loại, id)`` — tệp của hồ sơ
+#                              dạng dữ liệu (tên, vai, ảnh hay không, đường tải) để thẻ của gói tự bố cục: ảnh thành ``ui.b_image``. Không migration
 
 __all__ = [
     "VN",

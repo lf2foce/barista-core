@@ -1,5 +1,5 @@
 {
- "version": "1.91.0",
+ "version": "1.92.0",
  "names": [
   "Action",
   "Ask",
@@ -266,7 +266,8 @@
    "allow"
   ],
   "record_files": [
-   "block"
+   "block",
+   "listing"
   ],
   "regulations": [
    "HOLIDAY_RULES",

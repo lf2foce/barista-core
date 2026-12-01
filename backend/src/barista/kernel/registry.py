@@ -477,6 +477,9 @@ class RecordFiles:
     kind: str
     module: str
     labels: tuple[str, ...] = ()    # gợi ý vai của tệp trên hồ sơ ("Hợp đồng", "CCCD"…) — người chọn, không bắt gõ
+    # NGƯỜI GIỮ NỘI DUNG (api 1.92): (tài nguyên, hành động) — khai ⇒ chỉ người có quyền đó gắn / gỡ tệp; ai thấy hồ sơ vẫn xem. Dành cho hồ sơ dùng chung
+    # mà nhiều người chỉ XEM (mặt hàng, danh mục). Không khai ⇒ luật gốc: ai thấy hồ sơ thì gắn, người gắn / người phụ trách thì gỡ.
+    managed_by: tuple[str, str] | None = None
 
 
 RECORD_FILES: dict[str, RecordFiles] = {}
@@ -1234,10 +1237,12 @@ class Module:
                                          (needs,) if isinstance(needs, str) else tuple(needs or ()), empty)
         return field
 
-    def record_files(self, kind: str, *, labels: tuple[str, ...] | list[str] = ()) -> str:
+    def record_files(self, kind: str, *, labels: tuple[str, ...] | list[str] = (), managed_by: tuple[str, str] | None = None) -> str:
         """Khai đối tượng ``kind`` (của chính module, đã khai ``m.subject``) NHẬN TỆP CỦA HỒ SƠ (ADR 0249, api 1.72): hợp đồng của giao dịch, CCCD của khách,
         chứng từ của một bộ hồ sơ. Lõi giữ tệp (``core.record_files``, quyền = ai thấy đối tượng), lệnh ``core.attach_file`` / ``core.remove_file`` và khối
-        "Tệp" — thẻ của module đặt ``await record_files.block(ctx, kind, id)`` cạnh khối trao đổi / lịch sử. ``labels``: gợi ý vai của tệp (chọn, không gõ)."""
+        "Tệp" — thẻ của module đặt ``await record_files.block(ctx, kind, id)`` cạnh khối trao đổi / lịch sử. ``labels``: gợi ý vai của tệp (chọn, không gõ).
+        ``managed_by=(tài nguyên, hành động)`` (api 1.92): hồ sơ DÙNG CHUNG nhiều người chỉ xem (mặt hàng, danh mục) — chỉ người có quyền đó gắn / gỡ tệp;
+        ai thấy hồ sơ vẫn xem được."""
         if kind.split(".")[0] != self.key:
             raise ValueError(f"module {self.key}: chỉ khai tệp của hồ sơ cho đối tượng của chính mình ({self.key}.<loại>), không cho {kind}")
         if kind in RECORD_FILES:
@@ -1245,7 +1250,9 @@ class Module:
         clean = tuple(x.strip() for x in labels if x.strip())
         if any(len(x) > 80 for x in clean):
             raise ValueError(f"tệp của hồ sơ {kind}: nhãn vai tệp tối đa 80 ký tự")
-        RECORD_FILES[kind] = RecordFiles(kind, self.key, clean)
+        if managed_by is not None and (len(managed_by) != 2 or not all(KEY.fullmatch(x) for x in managed_by)):
+            raise ValueError(f"tệp của hồ sơ {kind}: managed_by= là (tài nguyên, hành động)")
+        RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
     def checker(self, name: str, label: str, subject: str, args: str = ""):

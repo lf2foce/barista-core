@@ -6,6 +6,11 @@ import { useEffect, useRef, useState } from "react";
 /** Khối ảnh (ui.b_image): ảnh nguồn trong thẻ — bấm ⇒ xem to trong lớp phủ (nút Đóng, Esc, bấm nền để đóng; con trỏ bàn phím vào nút Đóng rồi trả về ảnh).
  *  `src` là link ký NGẮN HẠN (≤ 60 giây) ⇒ tải NGAY khi thẻ hiện, không tải lười (link có thể hết hạn trước khi cuộn tới — rà Codex 21/11); tải hỏng ⇒ báo + gợi ý tải lại thẻ.
  *  Chưa có ảnh ⇒ hiện `note`. */
+/** Đường của core (`/v1/…`, vd tệp của hồ sơ) phải đi qua BFF có phiên (`/api/core`) — trình duyệt gọi thẳng `/v1/…` là gọi vào web, không tới core. Link ký ngoài miền giữ nguyên. */
+export function imageUrl(src: string): string {
+  return src.startsWith("/v1/") ? `/api/core${src}` : src;
+}
+
 export function ImageBlock({ src, caption, alt, note }: { src: string; caption: string; alt: string; note: string }) {
   const [big, setBig] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -34,12 +39,13 @@ export function ImageBlock({ src, caption, alt, note }: { src: string; caption: 
     );
   }
   const label = alt || caption || "Ảnh";
+  const url = imageUrl(src);
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">
       <button ref={opener} type="button" onClick={() => setBig(true)}
               className="group block overflow-hidden rounded-xl border border-hairline bg-surface2 outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Xem to: ${label}`}>
         {/* eslint-disable-next-line @next/next/no-img-element -- link ký ngoài miền, không qua trình tối ưu ảnh của Next */}
-        <img src={src} alt={alt} onError={() => setFailed(true)} className="block h-auto w-full object-contain transition group-hover:opacity-90" />
+        <img src={url} alt={alt} onError={() => setFailed(true)} className="block h-auto w-full object-contain transition group-hover:opacity-90" />
       </button>
       {caption ? <figcaption className="t12 text-muted-foreground">{caption}</figcaption> : null}
       {big ? (
@@ -49,7 +55,7 @@ export function ImageBlock({ src, caption, alt, note }: { src: string; caption: 
             <X className="size-5" />
           </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={src} alt={alt} className="max-h-full max-w-full rounded-lg object-contain" onClick={(e) => e.stopPropagation()} />
+          <img src={url} alt={alt} className="max-h-full max-w-full rounded-lg object-contain" onClick={(e) => e.stopPropagation()} />
         </div>
       ) : null}
     </figure>

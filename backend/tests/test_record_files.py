@@ -5,6 +5,7 @@ và thẻ việc; đường tải lên / tải về."""
 import base64
 import hashlib
 import uuid
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -221,3 +222,40 @@ async def test_upload_and_download_over_http(who: Who) -> None:
         assert (await c.get(f"/v1/record_files/{rid}", headers=h(sale3))).status_code == 404
         bad = await c.post("/v1/record_files", data=subj, files={"file": ("x.html", b"<html><script>", "text/html")}, headers=h(sale1))
         assert bad.json()["status"] == "invalid"
+
+
+async def test_a_shared_record_takes_files_only_from_its_content_keepers(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``managed_by`` (api 1.92): hồ sơ nhiều người chỉ xem — người có quyền khai mới gắn / gỡ; người xem vẫn mở tệp, không thấy chỗ thả tệp hay nút gỡ."""
+    sale1, giamdoc = await who("sale1"), await who("giamdoc")
+    res = next(r for r, g in sorted(giamdoc.grants.items()) if "write" in g.actions and not sale1.can(r, "write"))
+    monkeypatch.setitem(registry.RECORD_FILES, "crm.lead", replace(registry.RECORD_FILES["crm.lead"], managed_by=(res, "write")))
+    subj = await _lead(sale1)
+    assert _files_block(await q(sale1, "crm.journey", lead_id=subj["subject_id"])) is None        # chưa có tệp, không được gắn ⇒ không có khối rỗng
+    assert "attach" in _files_block(await q(giamdoc, "crm.journey", lead_id=subj["subject_id"]))  # type: ignore[operator]
+    r = await _attach(sale1, subj)                                                            # phụ trách hồ sơ cũng không gắn được
+    assert r.status == "denied" and "không có quyền gắn" in str(r.error), r
+    rid = await _attached(giamdoc, subj)
+    block = _files_block(await q(sale1, "crm.journey", lead_id=subj["subject_id"]))
+    assert block is not None and [i["title"] for i in block["items"]] == ["Hợp đồng.pdf"] and "attach" not in block
+    assert (await _data(sale1, rid)).status == "ok"                                           # xem thì vẫn được
+    async with as_module(sale1, "crm", rollback=True) as ctx:                                 # dạng dữ liệu cho thẻ của module tự bố cục
+        from barista.kernel import record_files
+
+        (one,) = await record_files.listing(ctx, "crm.lead", subj["subject_id"])
+        assert (one["filename"], one["image"], one["path"]) == ("Hợp đồng.pdf", False, f"/v1/record_files/{rid}")
+        assert await record_files.listing(ctx, "crm.lead", str(uuid.uuid4())) == []
+    assert (await q(sale1, "core.file_card", record_file_id=rid))["actions"] == []
+    assert (await executor.run(sale1, "core.remove_file", {"record_file_id": rid})).status == "denied"
+    monkeypatch.setitem(registry.RECORD_FILES, "crm.lead", replace(registry.RECORD_FILES["crm.lead"], managed_by=None))
+    other = await _attached(sale1, subj, PNG, name="anh.png")                                 # luật gốc trở lại
+    monkeypatch.setitem(registry.RECORD_FILES, "crm.lead", replace(registry.RECORD_FILES["crm.lead"], managed_by=(res, "write")))
+    assert (await executor.run(sale1, "core.remove_file", {"record_file_id": other})).status == "denied"   # người đã gắn mà không còn quyền giữ nội dung
+    assert (await executor.run(giamdoc, "core.remove_file", {"record_file_id": other})).status == "ok"
+
+
+def test_managed_by_is_a_resource_and_an_action() -> None:
+    from barista.modules.crm import m as crm
+
+    with pytest.raises(ValueError, match="managed_by"):
+        crm.record_files("crm.none_such", managed_by=("crm",))  # type: ignore[arg-type]
+    assert "crm.none_such" not in registry.RECORD_FILES

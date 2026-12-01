@@ -38,6 +38,12 @@ async def _subject(ctx: Ctx, kind: str, sid: Any) -> dict[str, Any] | None:
         return None
 
 
+def _manages(ctx: Ctx, kind: str) -> bool | None:
+    """Loại hồ sơ có khai NGƯỜI GIỮ NỘI DUNG (``managed_by`` — api 1.92): người gọi có quyền đó không. None = không khai (luật gốc)."""
+    by = registry.RECORD_FILES[kind].managed_by
+    return None if by is None else ctx.p.can(*by)
+
+
 def _when(at: Any) -> str:
     t = shown(at).astimezone(zone())
     return f"{t.day} tháng {t.month}, {t.year} {t:%H:%M}"
@@ -69,12 +75,31 @@ async def block(ctx: Ctx, kind: str, subject_id: Any, *, limit: int = BLOCK_ROWS
     if len(rows) > limit:
         items.append({"title": "Xem tất cả tệp của hồ sơ", "tone": "accent",
                       "open": {"query": "core.files_of", "input": {"subject_kind": kind, "subject_id": str(subject_id)}}})
+    may = _manages(ctx, kind)
     if not items:
+        if may is False:   # người chỉ xem, chưa có gì để xem ⇒ không dựng khối rỗng mời thả tệp
+            return None
         items = [{"title": "Chưa có tệp nào trên hồ sơ này", "subtitle": "Hợp đồng, giấy tờ, chứng từ của hồ sơ — ai thấy hồ sơ thì thấy tệp", "tone": "muted"}]
     out = ui.b_list(items, TITLE)
+    if may is False:
+        return out
     out["attach"] = {"subject_kind": kind, "subject_id": str(subject_id), "subject_title": str(subj.get("title") or ""), "path": PATH,
                      "file_max": FILE_MAX, "file_kinds": files.ACCEPTED, "labels": list(registry.RECORD_FILES[kind].labels)}
     return out
+
+
+SHOWN_IMAGES = frozenset(files.INLINE_OK) - {"application/pdf"}   # ảnh trình duyệt / app vẽ được tại chỗ (HEIC thì không — vẫn tải về được)
+
+
+async def listing(ctx: Ctx, kind: str, subject_id: Any, *, limit: int = 200) -> list[dict[str, Any]]:
+    """Tệp của hồ sơ dạng DỮ LIỆU (api 1.92) — cho thẻ của module tự bố cục (ảnh thành ``ui.b_image``, tài liệu theo nhóm…), bằng quyền người xem; loại không
+    nhận tệp / không thấy hồ sơ ⇒ []. Cũ trước (thứ tự người giữ nội dung đã gắn). Mỗi dòng: ``record_file_id``, ``filename``, ``label`` (vai của tệp), ``content_type``,
+    ``image`` (vẽ tại chỗ được), ``path`` (đường tải / ``src`` của khối ảnh — quyền kiểm mỗi lần), ``open`` (thẻ của tệp)."""
+    if await _subject(ctx, kind, subject_id) is None:
+        return []
+    rows = await _rows(ctx, kind, subject_id, limit)
+    return [{"record_file_id": r["id"], "filename": r["filename"], "label": r["label"], "content_type": r["content_type"],
+             "image": r["content_type"] in SHOWN_IMAGES, "path": f"{PATH}/{r['id']}", "open": _open(r["id"])} for r in reversed(rows)]
 
 
 # ── Gắn / gỡ ──
@@ -111,6 +136,8 @@ async def attach_file(ctx: Ctx, inp: AttachIn) -> dict[str, Any]:
         if inp.subject_kind in registry.SUBJECTS and inp.subject_kind not in registry.RECORD_FILES:
             raise Invalid(f"{registry.SUBJECTS[inp.subject_kind][0]} chưa nhận tệp gắn vào")
         raise NotFound("Không thấy hồ sơ này (hoặc bạn không có quyền xem)")
+    if _manages(ctx, inp.subject_kind) is False:
+        raise Denied(f"Bạn xem được tệp của {registry.SUBJECTS[inp.subject_kind][0].lower()} nhưng không có quyền gắn tệp vào")
     label = inp.label.strip()
     if inp.grant is not None or inp.file_id is not None:
         if inp.grant is None or inp.file_id is None:
@@ -158,8 +185,9 @@ async def _one(ctx: Ctx, rid: UUID) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def _may_remove(ctx: Ctx, r: dict[str, Any], subj: dict[str, Any]) -> bool:
-    """Người đã gắn tệp, hoặc người đang phụ trách hồ sơ."""
-    return ctx.p.user_id in (r["added_by"], subj.get("owner_id"))
+    """Người đã gắn tệp, hoặc người đang phụ trách hồ sơ. Loại hồ sơ khai người giữ nội dung (``managed_by``) ⇒ đúng những người có quyền đó."""
+    may = _manages(ctx, r["subject_kind"])
+    return ctx.p.user_id in (r["added_by"], subj.get("owner_id")) if may is None else may
 
 
 @m.command("remove_file", resource=None, title="Gỡ tệp khỏi hồ sơ", agent="deny", category="core",
@@ -168,7 +196,8 @@ async def remove_file(ctx: Ctx, inp: RecordFileRef) -> dict[str, Any]:
     """Gỡ = đánh dấu (không xoá): tệp biến khỏi hồ sơ với mọi người; nhật ký thao tác giữ ai gỡ, lúc nào. Chỉ người đã gắn tệp hoặc người phụ trách hồ sơ."""
     r, subj = await _one(ctx, inp.record_file_id)
     if not _may_remove(ctx, r, subj):
-        raise Denied("Chỉ người đã gắn tệp hoặc người phụ trách hồ sơ gỡ được tệp")
+        raise Denied("Bạn không có quyền gỡ tệp của hồ sơ này" if _manages(ctx, r["subject_kind"]) is False
+                     else "Chỉ người đã gắn tệp hoặc người phụ trách hồ sơ gỡ được tệp")
     await ctx.exec("INSERT INTO core.record_file_removals (record_file_id, removed_by) VALUES (%s, %s) ON CONFLICT DO NOTHING", (r["id"], ctx.p.user_id))
     return {"record_file_id": r["id"], "summary": f"Đã gỡ {r['filename']} khỏi “{subj['title']}”"}
 

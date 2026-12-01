@@ -4,6 +4,6 @@ không thấy hồ sơ). Gắn: lệnh ``core.attach_file`` (tải lên qua ``PO
 ``ctx.call("core.attach_file", subject_kind=…, subject_id=…, file_id=…, grant=…)``); gỡ ``core.remove_file``; trợ lý hỏi ``core.files_of``.
 Hợp đồng: ``kernel/record_files.py``."""
 
-from barista.kernel.record_files import block
+from barista.kernel.record_files import block, listing
 
-__all__ = ["block"]
+__all__ = ["block", "listing"]
