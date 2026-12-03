@@ -146,7 +146,20 @@ final class RoasterModel: ObservableObject {
                 }
             }
             lastMCP = mcp
-            try await a.open(cwd: folder, mcp: mcp)
+            do {
+                try await a.open(cwd: folder, mcp: mcp)
+            } catch let e as ACPError where e.needsLogin {
+                // agent chưa đăng nhập: để agent tự mở trình duyệt đăng nhập (tài khoản của chính người dùng), rồi mở phiên lại
+                note("\(kind.name) cần đăng nhập — đang mở trang đăng nhập…")
+                if try await a.login() {
+                    try await a.newSession()
+                } else if let args = a.terminalLoginArgs {
+                    loginInTerminal(args)
+                    throw ACPError(message: "đăng nhập trong cửa sổ Terminal vừa mở, xong thì gửi lại câu hỏi")
+                } else {
+                    throw e
+                }
+            }
             syncModes()
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
             sessions = await a.sessions()
@@ -205,6 +218,15 @@ final class RoasterModel: ObservableObject {
             note("Không chạy được \(name): \(error.localizedDescription). Máy cần đã đăng nhập \(name).")
             return nil
         }
+    }
+
+    /// Agent chỉ đăng nhập được trong cửa sổ dòng lệnh: mở Terminal chạy đúng lệnh agent kèm tham số đăng nhập của nó.
+    private func loginInTerminal(_ args: [String]) {
+        let cmd = ([kind.command.replacingOccurrences(of: "exec ", with: "")] + args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }).joined(separator: " ")
+        let script = FileManager.default.temporaryDirectory.appending(path: "roaster-dang-nhap.command")
+        try? "#!/bin/zsh -l\n\(cmd)\n".write(to: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        NSWorkspace.shared.open(script)
     }
 
     func choose(_ k: AgentKind) {
@@ -413,6 +435,7 @@ struct AgentModeSwitch: View {
 struct RoasterColumn: View {
     @ObservedObject private var model = RoasterGate.shared.model
     @Environment(Desk.self) private var desk
+    @State private var editing: AgentKind?
     @FocusState private var focused: Bool
     private var draft: String { desk.draft }
 
@@ -448,6 +471,7 @@ struct RoasterColumn: View {
             composer
         }
         .background(WA.wall)
+        .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
         .onAppear { focused = true }
         .onChange(of: desk.focusChat) { focused = true }
     }
@@ -471,6 +495,22 @@ struct RoasterColumn: View {
                             Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
                         }
                     }
+                    if !AgentStore.custom.isEmpty {
+                        Section("Agent bạn tự thêm") {
+                            ForEach(AgentStore.custom) { k in
+                                Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                            }
+                        }
+                    }
+                    Menu("Thêm agent / model riêng…") {
+                        ForEach(AgentStore.presets, id: \.0) { preset in
+                            Button(preset.0) { var k = preset.1; k.id = UUID().uuidString; editing = k }
+                        }
+                        if !AgentStore.custom.isEmpty {
+                            Divider()
+                            ForEach(AgentStore.custom) { k in Button("Sửa “\(k.name)”…") { editing = k } }
+                        }
+                    }
                     Section("Thư mục làm việc") {
                         Button("\(model.folder.path) — đổi…") { pickFolder() }.disabled(model.busy)
                     }
@@ -489,14 +529,15 @@ struct RoasterColumn: View {
             }
             Spacer(minLength: 8)
             Button { Task { await model.link() } } label: {
-                Label(model.linked ? "Đã nối Barista" : model.linking ? "Chờ đồng ý…" : "Nối Barista", systemImage: model.linked ? "checkmark.circle.fill" : "link")
+                Label(model.linked ? "Xem được Barista" : model.linking ? "Chờ đồng ý…" : "Cho xem Barista", systemImage: model.linked ? "checkmark.circle.fill" : "link")
                     .font(.t12m).padding(.horizontal, 10).frame(height: HeaderMetrics.height)
                     .foregroundStyle(model.linked ? Color.ok : .primary)
                     .background(Capsule().fill(Color.surface))
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
             }
             .buttonStyle(.plain).disabled(model.linked || model.linking)
-            .help("Cho agent đọc dữ liệu Barista theo quyền của bạn và soạn đề xuất. Mở trình duyệt để bạn đồng ý.")
+            .help(model.linked ? "Agent đang xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
+                  : "Chưa bật: agent chỉ thấy máy này, không biết gì về dữ liệu Barista. Bấm để cấp cho agent quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (bạn đồng ý trên trình duyệt). Ghi thật vẫn cần bạn bấm Xác nhận.")
             HeaderPill {
                 HeaderIcon(symbol: "square.and.pencil", help: "Phiên mới") { Task { await model.newSession() } }
                 Menu {
@@ -812,6 +853,61 @@ private struct PermissionCard: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.warn.opacity(0.5)))
         .padding(.horizontal, 12).padding(.top, 6)
+    }
+}
+/// Thêm / sửa một agent tự cấu hình. Khoá API chỉ vào Keychain — không ghi tệp, không hiện lại.
+private struct AgentEditor: View {
+    @State var agent: AgentKind
+    let changed: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var envText = ""
+    @State private var secret = ""
+    private var exists: Bool { AgentStore.custom.contains { $0.id == agent.id } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(exists ? "Sửa agent" : "Thêm agent").font(.t16)
+            Form {
+                TextField("Tên hiện trong menu", text: $agent.name)
+                TextField("Lệnh chạy (agent nói chuẩn ACP)", text: $agent.command).font(.system(size: 12, design: .monospaced))
+                LabeledContent("Biến môi trường") {
+                    TextEditor(text: $envText).font(.system(size: 12, design: .monospaced)).frame(height: 70)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.hairline))
+                }
+                TextField("Tên biến mang khoá (để trống nếu không cần)", text: $agent.secretEnv).font(.system(size: 12, design: .monospaced))
+                if !agent.secretEnv.isEmpty {
+                    SecureField(AgentStore.secret(agent.id).isEmpty ? "Khoá API" : "Khoá API (đã lưu — để trống là giữ nguyên)", text: $secret)
+                }
+            }
+            Text("Mỗi dòng một biến dạng TÊN=giá trị. Khoá lưu trong Keychain của máy này; danh sách agent ở \(AgentStore.file.path). Cấu hình này là của riêng bạn trên máy này, không gửi lên Barista.")
+                .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if exists {
+                    Button("Xoá", role: .destructive) {
+                        AgentStore.setSecret(agent.id, "")
+                        AgentStore.save(AgentStore.custom.filter { $0.id != agent.id })
+                        changed(); dismiss()
+                    }
+                }
+                Spacer()
+                Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Lưu") { save() }.keyboardShortcut(.defaultAction)
+                    .disabled(agent.name.trimmingCharacters(in: .whitespaces).isEmpty || agent.command.trimmingCharacters(in: .whitespaces).count < 6)
+            }
+        }
+        .padding(20).frame(width: 520)
+        .onAppear { envText = agent.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
+    }
+
+    private func save() {
+        agent.env = [:]
+        for line in envText.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2, !parts[0].isEmpty { agent.env[parts[0]] = parts[1] }
+        }
+        if !secret.isEmpty { AgentStore.setSecret(agent.id, secret) }
+        AgentStore.save(AgentStore.custom.filter { $0.id != agent.id } + [agent])
+        changed(); dismiss()
     }
 }
 #endif

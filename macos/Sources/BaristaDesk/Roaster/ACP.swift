@@ -1,25 +1,82 @@
 #if ROASTER && os(macOS)
 import Foundation
+import Security
 
 /// ROASTER (ADR 0275) — phía KHÁCH của Agent Client Protocol: chạy một agent có sẵn trên máy (Claude Code, Codex…) như tiến trình con, nói JSON-RPC 2.0
 /// qua stdin / stdout, mỗi thông điệp MỘT dòng. Roaster không tự làm agent: chỉ chuyển câu hỏi, vẽ lại cập nhật, và hỏi người dùng khi agent xin phép.
 /// Chỉ có ở bản tải thẳng (cờ dựng ``ROASTER``) — bản App Store chạy trong sandbox, không được chạy tiến trình khác.
-struct AgentKind: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let command: String   // chạy qua vỏ đăng nhập để có PATH của người dùng (node, npx)
+struct AgentKind: Identifiable, Hashable, Codable {
+    var id: String
+    var name: String
+    var command: String   // chạy qua vỏ đăng nhập để có PATH của người dùng (node, npx)
     /// Chế độ HAI AGENT (nâng cao): agent này LẬP KẾ HOẠCH trước (không được đụng máy), người dùng duyệt, rồi ``command`` thực hiện.
     var planner: String? = nil
     var plannerName = ""
+    /// Biến môi trường thêm cho tiến trình agent (địa chỉ máy chủ model, tên model…) — KHÔNG chứa khoá.
+    var env: [String: String] = [:]
+    /// Tên biến môi trường mang KHOÁ (vd ANTHROPIC_AUTH_TOKEN): giá trị ở Keychain, chỉ đọc ra lúc chạy agent.
+    var secretEnv = ""
 
-    private static let claude = "exec npx -y @agentclientprotocol/claude-agent-acp"
-    private static let codex = "exec npx -y @agentclientprotocol/codex-acp"
-    static let all = [
+    static let claude = "exec npx -y @agentclientprotocol/claude-agent-acp"
+    static let codex = "exec npx -y @agentclientprotocol/codex-acp"
+    static let builtin = [
         AgentKind(id: "claude", name: "Claude Code", command: claude),
         AgentKind(id: "codex", name: "Codex", command: codex),
         AgentKind(id: "codex-claude", name: "Codex → Claude Code", command: claude, planner: codex, plannerName: "Codex"),
     ]
+    static var all: [AgentKind] { builtin + AgentStore.custom }
     var executorName: String { planner == nil ? name : "Claude Code" }
+    var isBuiltin: Bool { Self.builtin.contains { $0.id == id } }
+}
+
+/// Agent NGƯỜI DÙNG tự thêm (model riêng: khoá API của mình, AI chạy tại máy…). Cấu hình là của MÁY + NGƯỜI này, không lên máy chủ Barista:
+/// danh sách ở ``~/Library/Application Support/Barista/roaster-agents.json`` (sửa tay được), khoá ở Keychain.
+enum AgentStore {
+    private static let service = "com.phenau.barista.roaster.agent"
+    static var file: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Barista")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appending(path: "roaster-agents.json")
+    }
+
+    static var custom: [AgentKind] = (try? JSONDecoder().decode([AgentKind].self, from: Data(contentsOf: file))) ?? []
+
+    static func save(_ list: [AgentKind]) {
+        custom = list
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        if let d = try? enc.encode(list) { try? d.write(to: file, options: .atomic) }
+    }
+
+    private static func query(_ id: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id]
+    }
+
+    static func secret(_ id: String) -> String {
+        var out: AnyObject?
+        let q = query(id).merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return "" }
+        return String(data: d, encoding: .utf8) ?? ""
+    }
+
+    static func setSecret(_ id: String, _ value: String) {
+        SecItemDelete(query(id) as CFDictionary)
+        guard !value.isEmpty else { return }
+        SecItemAdd(query(id).merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil)
+    }
+
+    /// Mẫu điền sẵn — người dùng sửa được mọi ô trước khi lưu.
+    static let presets: [(String, AgentKind)] = [
+        ("DeepSeek (khoá API của bạn) — qua Claude Code",
+         AgentKind(id: "", name: "DeepSeek", command: AgentKind.claude,
+                   env: ["ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_MODEL": "deepseek-chat"], secretEnv: "ANTHROPIC_AUTH_TOKEN")),
+        ("AI chạy tại máy (Ollama) — qua Claude Code",
+         AgentKind(id: "", name: "AI tại máy", command: AgentKind.claude,
+                   env: ["ANTHROPIC_BASE_URL": "http://localhost:11434", "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_MODEL": "qwen3-coder"])),
+        ("OpenCode", AgentKind(id: "", name: "OpenCode", command: "exec opencode acp")),
+        ("Gemini CLI", AgentKind(id: "", name: "Gemini CLI", command: "exec gemini --acp")),
+        ("Agent khác (nói chuẩn ACP)", AgentKind(id: "", name: "", command: "exec ")),
+    ]
 }
 
 /// Rút chữ hiển thị từ dữ liệu thô của agent (tham số / kết quả công cụ) — có trần độ dài, không bao giờ in cả tệp lớn.
@@ -59,6 +116,8 @@ enum ACPText {
 
 struct ACPError: LocalizedError {
     let message: String
+    var code = 0
+    var needsLogin: Bool { code == -32000 }   // auth_required
     var errorDescription: String? { message }
 }
 
@@ -83,13 +142,18 @@ final class ACPAgent {
     var onPermission: ((String, String, [(String, String, String)], @escaping (String?) -> Void) -> Void)?
     var onExit: ((String) -> Void)?
 
-    convenience init(kind: AgentKind, cwd: URL) throws { try self.init(command: kind.command, cwd: cwd) }
+    convenience init(kind: AgentKind, cwd: URL) throws {
+        var env = kind.env
+        if !kind.secretEnv.isEmpty, case let key = AgentStore.secret(kind.id), !key.isEmpty { env[kind.secretEnv] = key }
+        try self.init(command: kind.command, cwd: cwd, env: env)
+    }
 
-    init(command: String, cwd: URL) throws {
+    init(command: String, cwd: URL, env: [String: String] = [:]) throws {
         let out = Pipe(), err = Pipe()
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
         proc.arguments = ["-lc", command]
         proc.currentDirectoryURL = cwd
+        if !env.isEmpty { proc.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
         proc.standardInput = input
         proc.standardOutput = out
         proc.standardError = err
@@ -152,7 +216,7 @@ final class ACPAgent {
         }
         guard let id = msg["id"] as? Int, let done = pending.removeValue(forKey: id) else { return }
         if let e = msg["error"] as? [String: Any] {
-            done(.failure(ACPError(message: e["message"] as? String ?? "agent báo lỗi")))
+            done(.failure(ACPError(message: e["message"] as? String ?? "agent báo lỗi", code: e["code"] as? Int ?? 0)))
         } else {
             done(.success(msg["result"] as? [String: Any] ?? [:]))
         }
@@ -175,6 +239,21 @@ final class ACPAgent {
     }
 
     private var cwd = ""
+    /// Cách đăng nhập agent khai lúc bắt tay — dùng khi mở phiên báo "cần đăng nhập".
+    private(set) var authMethods: [[String: Any]] = []
+
+    /// Đăng nhập kiểu agent tự lo (mở trình duyệt). Trả false khi agent chỉ có kiểu đăng nhập trong cửa sổ dòng lệnh.
+    @MainActor
+    func login() async throws -> Bool {
+        guard let m = authMethods.first(where: { ($0["type"] as? String ?? "agent") == "agent" }), let id = m["id"] as? String else { return false }
+        _ = try await call("authenticate", ["methodId": id])
+        return true
+    }
+
+    /// Tham số thêm để chạy agent ở chế độ đăng nhập trong cửa sổ dòng lệnh (nếu agent khai kiểu đó).
+    var terminalLoginArgs: [String]? {
+        authMethods.first { $0["type"] as? String == "terminal" }.map { $0["args"] as? [String] ?? [] }
+    }
     private var mcp: [[String: Any]] = []
 
     /// Bắt tay + mở phiên. ``mcp``: máy chủ MCP kiểu http đưa cho agent (Barista) — chỉ gửi khi agent khai nhận http.
@@ -186,6 +265,7 @@ final class ACPAgent {
             "clientCapabilities": [:] as [String: Any],
             "clientInfo": ["name": "barista-roaster", "title": "Barista Roaster", "version": "0.1"],
         ])
+        authMethods = hello["authMethods"] as? [[String: Any]] ?? []
         let caps = hello["agentCapabilities"] as? [String: Any] ?? [:]
         mcpHTTP = ((caps["mcpCapabilities"] as? [String: Any])?["http"] as? Bool) ?? false
         canLoad = caps["loadSession"] as? Bool ?? false
