@@ -27,7 +27,17 @@ enum BaristaLink {
     private static func account(_ base: URL) -> String { base.absoluteString }
     private static let service = "com.phenau.barista.roaster"
 
+    /// Đọc Keychain MỘT lần mỗi lần mở app rồi giữ trong bộ nhớ — mỗi lần đọc là một lần macOS có thể hỏi người dùng.
+    private static var memo: [String: Grant?] = [:]
+
     static func saved(base: URL) -> Grant? {
+        if let hit = memo[account(base)] { return hit }
+        let g = read(base: base)
+        memo[account(base)] = g
+        return g
+    }
+
+    private static func read(base: URL) -> Grant? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(base),
                                 kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
@@ -36,6 +46,7 @@ enum BaristaLink {
     }
 
     static func save(_ g: Grant?, base: URL) {
+        memo[account(base)] = g
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(base)]
         SecItemDelete(q as CFDictionary)
         guard let g, let d = try? JSONEncoder().encode(g) else { return }
