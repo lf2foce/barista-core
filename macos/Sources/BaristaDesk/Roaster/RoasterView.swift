@@ -13,6 +13,8 @@ struct RoasterItem: Identifiable {
     var input = ""
     var output = ""
     var plan: [(String, String)] = []   // (việc, trạng thái)
+    var tool = ""             // tên công cụ agent gọi (để nhận ra công cụ Barista)
+    var chip = ""             // việc Roaster đã làm thêm với kết quả (vd "Đã mở bên phải")
     var started = Date()
     var ended: Date?
 
@@ -51,9 +53,28 @@ final class RoasterModel: ObservableObject {
     @Published var ask: RoasterAsk?
     @Published var sessions: [(String, String, String)] = []
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
+    @Published var modes: [(String, String, String)] = []
+    @Published var modeId = ""
     private var agent: ACPAgent?
-    private var token = ""
+    private var planner: ACPAgent?          // chế độ hai agent: agent lập kế hoạch (chạy lần đầu cần tới)
+    private var lastMCP: [[String: Any]] = []
     private var starting: Task<Void, Never>?
+    private var rawInputs: [String: [String: Any]] = [:]   // tham số thô của lệnh gọi công cụ Barista (theo toolCallId)
+    private weak var desk: Desk?
+
+    init() { linked = BaristaLink.saved(base: API.defaultBase) != nil }   // đã nối từ lần mở trước (token ở Keychain)
+
+    var modeName: String { modes.first { $0.0 == modeId }?.1 ?? "" }
+
+    private func syncModes() {
+        modes = agent?.modes ?? []
+        modeId = agent?.modeId ?? ""
+    }
+
+    func setMode(_ id: String) async {
+        guard let a = agent, id != modeId else { return }
+        do { try await a.setMode(id); syncModes() } catch { note("Không đổi được chế độ: \(error.localizedDescription)") }
+    }
 
     var running: Bool { agent != nil }
     var canHistory: Bool { agent?.canLoad == true && !sessions.isEmpty }
@@ -81,7 +102,7 @@ final class RoasterModel: ObservableObject {
         linking = true
         defer { linking = false }
         do {
-            token = try await BaristaLink.token(base: API.defaultBase)
+            _ = try await BaristaLink.connect(base: API.defaultBase)
             linked = true
             note("Đã nối Barista. Agent đọc dữ liệu theo quyền của bạn và soạn đề xuất — bạn xác nhận trong Barista thì lệnh mới chạy.")
             if running, !busy { await start() }
@@ -115,7 +136,18 @@ final class RoasterModel: ObservableObject {
                 self.busy = false
                 self.note(why)
             }
-            try await a.open(cwd: folder, mcp: linked ? [BaristaLink.server(base: API.defaultBase, token: token)] : [])
+            var mcp: [[String: Any]] = []
+            if linked {
+                if let grant = await BaristaLink.fresh(base: API.defaultBase) {
+                    mcp = [BaristaLink.server(base: API.defaultBase, token: grant.access)]
+                } else {
+                    linked = false
+                    note("Phiên nối Barista đã hết hạn — bấm Nối Barista để nối lại.")
+                }
+            }
+            lastMCP = mcp
+            try await a.open(cwd: folder, mcp: mcp)
+            syncModes()
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
             sessions = await a.sessions()
         } catch {
@@ -130,7 +162,49 @@ final class RoasterModel: ObservableObject {
         ask = nil
         agent?.stop()
         agent = nil
+        planner?.stop()
+        planner = nil
         busy = false
+        modes = []
+    }
+
+    /// Bước 1 của chế độ hai agent: agent lập kế hoạch đọc và nghĩ, KHÔNG được làm gì đụng tới máy (mọi lời xin phép bị từ chối). Trả kế hoạch
+    /// (chữ nó viết) hoặc nil khi hỏng / người dùng không duyệt.
+    private func plan(_ q: String, command: String, name: String) async -> String? {
+        do {
+            if planner == nil {
+                let p = try ACPAgent(command: command, cwd: folder)
+                planner = p
+                p.onUpdate = { [weak self] u in self?.apply(u) }
+                p.onPermission = { _, _, options, answer in answer(options.first { $0.2.hasPrefix("reject") }?.0) }
+                p.onExit = { [weak self] why in
+                    guard let self, self.planner === p else { return }
+                    self.planner = nil
+                }
+                try await p.open(cwd: folder, mcp: lastMCP)
+            }
+            guard let p = planner else { return nil }
+            note("\(name) đang lập kế hoạch (chỉ đọc, không đụng tới máy)…")
+            let from = items.count
+            let why = try await p.prompt("Hãy LẬP KẾ HOẠCH cho yêu cầu dưới đây. Chỉ đọc và tìm hiểu; KHÔNG sửa tệp, KHÔNG chạy lệnh làm thay đổi gì. "
+                                         + "Trả về kế hoạch ngắn gọn theo từng bước đánh số, mỗi bước nói rõ làm gì và ở đâu, để một agent khác thực hiện.\n\nYêu cầu: " + q,
+                                         context: linked ? context() : "")
+            closeWork()
+            guard why == "end_turn" else { note("\(name) dừng: \(why)"); return nil }
+            let text = items[from...].filter { $0.kind == .agent }.map(\.text).joined(separator: "\n\n")
+            guard !text.isEmpty else { note("\(name) không trả kế hoạch nào."); return nil }
+            let go = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                ask = RoasterAsk(title: "Giao kế hoạch trên cho \(kind.executorName) thực hiện?", detail: "",
+                                 options: [("go", "Giao cho \(kind.executorName) làm", "allow_once"), ("stop", "Dừng ở kế hoạch", "reject_once")]) { cont.resume(returning: $0 == "go") }
+                tick += 1
+            }
+            return go ? text : nil
+        } catch {
+            planner?.stop()
+            planner = nil
+            note("Không chạy được \(name): \(error.localizedDescription). Máy cần đã đăng nhập \(name).")
+            return nil
+        }
     }
 
     func choose(_ k: AgentKind) {
@@ -141,7 +215,8 @@ final class RoasterModel: ObservableObject {
         sessions = []
     }
 
-    func send(_ text: String) async {
+    func send(_ text: String, desk: Desk? = nil) async {
+        if let desk { self.desk = desk }
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !busy else { return }
         items.append(RoasterItem(kind: .user, text: q))
@@ -150,8 +225,15 @@ final class RoasterModel: ObservableObject {
         defer { busy = false; closeWork() }
         if agent == nil { await start() } else { await starting?.value }
         guard let a = agent, !a.sessionId.isEmpty else { return }
+        var task = q
+        if let command = kind.planner {
+            guard let steps = await plan(q, command: command, name: kind.plannerName) else { return }
+            note("\(kind.executorName) thực hiện kế hoạch…")
+            task = "Thực hiện yêu cầu sau theo kế hoạch đã được người dùng duyệt. Kế hoạch sai ở đâu thì nói rõ rồi làm theo cách đúng.\n\n"
+                + "Yêu cầu: \(q)\n\nKế hoạch:\n\(steps)"
+        }
         do {
-            let why = try await a.prompt(q)
+            let why = try await a.prompt(task, context: linked ? context() : "")
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
         } catch {
@@ -162,6 +244,7 @@ final class RoasterModel: ObservableObject {
     func cancel() {
         ask?.answer(nil)   // giao thức: huỷ lượt ⇒ mọi lời xin phép đang chờ trả "cancelled"
         ask = nil
+        planner?.cancel()
         agent?.cancel()
     }
 
@@ -174,7 +257,41 @@ final class RoasterModel: ObservableObject {
         guard !busy else { return }
         items = []
         guard let a = agent else { return }
-        do { try await a.newSession() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
+        do { try await a.newSession(); syncModes() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
+    }
+
+    /// Người dùng đang xem gì trong Barista — gửi kèm câu hỏi để "khách này", "bảng này" có nghĩa. Chỉ tên màn + tham số, không gửi dữ liệu.
+    private func context() -> String {
+        guard let desk, let active = desk.active else { return "" }
+        switch active {
+        case .screen(let s): return "[Ngữ cảnh Barista: người dùng đang mở màn “\(s.title)” — báo cáo `\(s.query)`. Cần số liệu thì gọi run_report.]"
+        case .card(let c):
+            let input = (c.input.flatMap { try? JSONEncoder().encode($0) }).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return "[Ngữ cảnh Barista: người dùng đang mở thẻ “\(c.title)”" + (c.query.map { " — báo cáo `\($0)`, tham số \(input)" } ?? "") + ".]"
+        }
+    }
+
+    /// Công cụ Barista chạy xong ⇒ vẽ bằng thẻ thật của Barista ở khung bên phải (số liệu lấy thẳng từ máy chủ, không qua chữ agent viết):
+    /// ``run_report`` mở đúng báo cáo đó; ``propose_action`` mở thẻ đề xuất có nút Xác nhận.
+    private func mirror(_ i: Int) {
+        guard let desk, items[i].tool.contains("barista"), let raw = rawInputs[items[i].toolId] else { return }
+        let id = items[i].id
+        func chip(_ s: String) { if let j = items.firstIndex(where: { $0.id == id }) { items[j].chip = s } }
+        if items[i].tool.contains("run_report"), let name = raw["name"] as? String {
+            let title = desk.screen(for: name)?.title ?? name
+            let card: [String: Any] = ["id": "roaster-\(items[i].toolId)", "kind": "page", "title": title, "query": name, "input": raw["input"] as? [String: Any] ?? [:]]
+            guard let d = try? JSONSerialization.data(withJSONObject: card), let c = try? JSONDecoder().decode(ChatCard.self, from: d) else { return }
+            desk.open(.card(c))
+            chip("Đã mở bên phải")
+        } else if items[i].tool.contains("propose_action") {
+            let proposalId = (items[i].output.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["id"] as? String
+            Task {
+                await desk.reloadMorning()
+                guard let card = desk.morning.first(where: { $0.id == proposalId }) ?? desk.morning.first else { return }
+                desk.open(.card(card), show: true)
+                chip("Đề xuất chờ bạn xác nhận — bên phải")
+            }
+        }
     }
 
     func openSession(_ id: String) async {
@@ -205,18 +322,28 @@ final class RoasterModel: ObservableObject {
                                    status: u["status"] as? String ?? "pending")
             item.input = ACPText.input(u["rawInput"])
             item.output = ACPText.output(content: u["content"], raw: u["rawOutput"])
+            item.tool = ACPText.toolName(u)
+            if let raw = u["rawInput"] as? [String: Any] { rawInputs[item.toolId] = raw }
             items.append(item)
         case "tool_call_update":
             guard let i = items.lastIndex(where: { $0.kind == .tool && $0.toolId == u["toolCallId"] as? String }) else { return }
             if let t = u["title"] as? String { items[i].text = t }
+            if items[i].tool.isEmpty || u["name"] != nil || u["_meta"] != nil { items[i].tool += " " + ACPText.toolName(u) }
+            if let raw = u["rawInput"] as? [String: Any] { rawInputs[items[i].toolId] = raw }
+            var finished = false
             if let s = u["status"] as? String {
+                finished = s == "completed" && items[i].status != "completed"
                 items[i].status = s
                 if s == "completed" || s == "failed" { items[i].ended = Date() }
             }
+            defer { if finished { mirror(i) } }
             if u["rawInput"] != nil, case let s = ACPText.input(u["rawInput"]), !s.isEmpty { items[i].input = s }
             if u["content"] != nil || u["rawOutput"] != nil, case let s = ACPText.output(content: u["content"], raw: u["rawOutput"]), !s.isEmpty {
                 items[i].output = s
             }
+        case "current_mode_update":
+            if let id = u["currentModeId"] as? String { agent?.noteMode(id); syncModes() }
+            return
         case "plan":
             let entries = (u["entries"] as? [[String: Any]] ?? []).map { ($0["content"] as? String ?? "", $0["status"] as? String ?? "pending") }
             if let i = items.lastIndex(where: { $0.kind == .plan }), items[i...].allSatisfy(\.isWork) {
@@ -285,8 +412,9 @@ struct AgentModeSwitch: View {
 
 struct RoasterColumn: View {
     @ObservedObject private var model = RoasterGate.shared.model
-    @State private var draft = ""
+    @Environment(Desk.self) private var desk
     @FocusState private var focused: Bool
+    private var draft: String { desk.draft }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -321,6 +449,7 @@ struct RoasterColumn: View {
         }
         .background(WA.wall)
         .onAppear { focused = true }
+        .onChange(of: desk.focusChat) { focused = true }
     }
 
     private var header: some View {
@@ -333,7 +462,12 @@ struct RoasterColumn: View {
             VStack(alignment: .leading, spacing: 1) {
                 Menu {
                     Section("Agent trên máy này") {
-                        ForEach(AgentKind.all) { k in
+                        ForEach(AgentKind.all.filter { $0.planner == nil }) { k in
+                            Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                        }
+                    }
+                    Section("Nâng cao — một agent lập kế hoạch, bạn duyệt, agent kia làm") {
+                        ForEach(AgentKind.all.filter { $0.planner != nil }) { k in
                             Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
                         }
                     }
@@ -394,7 +528,7 @@ struct RoasterColumn: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(["Tóm tắt các tệp Excel trong thư mục này", "Mở trình duyệt, tra giá vàng hôm nay",
                          "Công nợ quá hạn của công ty là bao nhiêu? (cần Nối Barista)"], id: \.self) { s in
-                    Button { draft = s; focused = true } label: {
+                    Button { desk.draft = s; focused = true } label: {
                         Text(s).font(.t14).foregroundStyle(.primary).padding(.horizontal, 12).padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface))
@@ -408,11 +542,29 @@ struct RoasterColumn: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Nhờ \(model.kind.name) làm gì đó…", text: $draft, axis: .vertical)
+        @Bindable var desk = desk
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("Nhờ \(model.kind.name) làm gì đó…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.vertical, 6)
+            if !model.modes.isEmpty {
+                Menu {
+                    Section("Agent được tự làm tới đâu") {
+                        ForEach(model.modes, id: \.0) { m in
+                            Button { Task { await model.setMode(m.0) } } label: {
+                                if m.0 == model.modeId { Label(m.1, systemImage: "checkmark") } else { Text(m.1) }
+                                if !m.2.isEmpty { Text(m.2) }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(model.modeName, systemImage: "hand.raised").font(.t12m).foregroundStyle(.secondary).lineLimit(1)
+                        .padding(.horizontal, 8).frame(height: 28)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .help("Chế độ quyền của agent: hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…")
+            }
             if model.busy {
                 Button(action: { model.cancel() }) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
@@ -436,8 +588,8 @@ struct RoasterColumn: View {
 
     private func send() {
         let q = draft
-        draft = ""
-        Task { await model.send(q) }
+        desk.draft = ""
+        Task { await model.send(q, desk: desk) }
     }
 
     private func pickFolder() {
@@ -546,6 +698,10 @@ private struct StepRow: View {
                     Circle().fill(dot).frame(width: 6, height: 6).frame(width: 10).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     label
                     Spacer(minLength: 6)
+                    if !step.chip.isEmpty {
+                        Text(step.chip).font(.t12m).foregroundStyle(Color.accent).padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill(Color.accent.opacity(0.12)))
+                    }
                     if step.kind == .tool, !tag.isEmpty { Text(tag).font(.t12).foregroundStyle(step.status == "failed" ? Color.bad : WA.meta) }
                     if expandable {
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)

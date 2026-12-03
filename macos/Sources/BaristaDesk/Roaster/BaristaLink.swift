@@ -3,6 +3,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import Network
+import Security
 
 /// Lấy token MCP của Barista cho agent chạy tại máy (ADR 0275): đúng đường OAuth mà ứng dụng AI bên ngoài đi (ADR 0093) — đăng ký client, mở trình
 /// duyệt để NGƯỜI DÙNG đồng ý trên web Barista, nhận mã ở cổng 127.0.0.1, đổi lấy token. Token gắn người + công ty, phạm vi đọc + soạn đề xuất:
@@ -14,8 +15,58 @@ enum BaristaLink {
          "headers": [["name": "Authorization", "value": "Bearer \(token)"]]]
     }
 
+    /// Thứ cần giữ để dùng lại + gia hạn: lưu ở Keychain của người dùng (không ghi tệp, không ghi log).
+    struct Grant: Codable {
+        var access: String
+        var refresh: String
+        var clientId: String
+        var tokenURL: URL
+        var expires: Date
+    }
+
+    private static func account(_ base: URL) -> String { base.absoluteString }
+    private static let service = "com.phenau.barista.roaster"
+
+    static func saved(base: URL) -> Grant? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(base),
+                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return try? JSONDecoder().decode(Grant.self, from: d)
+    }
+
+    static func save(_ g: Grant?, base: URL) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(base)]
+        SecItemDelete(q as CFDictionary)
+        guard let g, let d = try? JSONEncoder().encode(g) else { return }
+        SecItemAdd(q.merging([kSecValueData as String: d]) { $1 } as CFDictionary, nil)
+    }
+
+    /// Token còn hạn (gia hạn bằng refresh token khi còn dưới 10 phút). Không gia hạn được ⇒ nil: người dùng nối lại.
     @MainActor
-    static func token(base: URL) async throws -> String {
+    static func fresh(base: URL) async -> Grant? {
+        guard var g = saved(base: base) else { return nil }
+        if g.expires.timeIntervalSinceNow > 600 { return g }
+        var req = URLRequest(url: g.tokenURL)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var form = URLComponents()
+        form.queryItems = [.init(name: "grant_type", value: "refresh_token"), .init(name: "refresh_token", value: g.refresh), .init(name: "client_id", value: g.clientId)]
+        req.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
+        guard let r = try? await json(req), let access = r["access_token"] as? String else {
+            save(nil, base: base)
+            return nil
+        }
+        g.access = access
+        g.refresh = r["refresh_token"] as? String ?? g.refresh
+        g.expires = Date().addingTimeInterval(r["expires_in"] as? Double ?? 3600)
+        save(g, base: base)
+        return g
+    }
+
+    /// Nối lần đầu: người dùng đồng ý trên trình duyệt.
+    @MainActor
+    static func connect(base: URL) async throws -> Grant {
         let meta = try await json(URLRequest(url: base.appending(path: ".well-known/oauth-authorization-server")))
         guard let register = (meta["registration_endpoint"] as? String).flatMap(URL.init(string:)),
               let authorize = (meta["authorization_endpoint"] as? String).flatMap(URL.init(string:)),
@@ -55,8 +106,12 @@ enum BaristaLink {
             .init(name: "client_id", value: clientId), .init(name: "code_verifier", value: verifier),
         ]
         ex.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
-        guard let token = try await json(ex)["access_token"] as? String else { throw ACPError(message: "Không đổi được mã lấy token Barista") }
-        return token
+        let r = try await json(ex)
+        guard let token = r["access_token"] as? String else { throw ACPError(message: "Không đổi được mã lấy token Barista") }
+        let g = Grant(access: token, refresh: r["refresh_token"] as? String ?? "", clientId: clientId, tokenURL: tokenURL,
+                      expires: Date().addingTimeInterval(r["expires_in"] as? Double ?? 3600))
+        save(g, base: base)
+        return g
     }
 
     private static func json(_ req: URLRequest) async throws -> [String: Any] {

@@ -245,6 +245,15 @@ final class Desk {
     }
 
     func send(_ override: String? = nil) {
+        #if ROASTER && os(macOS)
+        if RoasterGate.shared.local {   // bản tải thẳng, đang chọn "Tại máy": mọi lối hỏi trợ lý đi tới agent trên máy
+            let text = override ?? draft
+            if override == nil { draft = "" }
+            section = .assistant
+            Task { await RoasterGate.shared.model.send(text, desk: self) }
+            return
+        }
+        #endif
         guard aiConsented(then: { [weak self] in self?.send(override) }) else { return }   // câu hỏi vẫn nằm trong ô nhập
         var text = (override ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let images = override == nil ? draftImages : []
@@ -569,6 +578,11 @@ final class Desk {
         } catch {
             return CommandResult(status: "error", output: nil, error: error.localizedDescription, approval_id: nil, replayed: false)
         }
+    }
+
+    /// Tải lại đề xuất đang chờ (vd agent ngoài vừa soạn qua MCP) — lỗi mạng ⇒ giữ danh sách cũ.
+    func reloadMorning() async {
+        if let fresh = try? await api.morning() { morning = fresh }
     }
 
     func proposalDone(_ card: ChatCard, _ message: String) {

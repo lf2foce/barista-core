@@ -8,11 +8,18 @@ struct AgentKind: Identifiable, Hashable {
     let id: String
     let name: String
     let command: String   // chạy qua vỏ đăng nhập để có PATH của người dùng (node, npx)
+    /// Chế độ HAI AGENT (nâng cao): agent này LẬP KẾ HOẠCH trước (không được đụng máy), người dùng duyệt, rồi ``command`` thực hiện.
+    var planner: String? = nil
+    var plannerName = ""
 
+    private static let claude = "exec npx -y @agentclientprotocol/claude-agent-acp"
+    private static let codex = "exec npx -y @agentclientprotocol/codex-acp"
     static let all = [
-        AgentKind(id: "claude", name: "Claude Code", command: "exec npx -y @agentclientprotocol/claude-agent-acp"),
-        AgentKind(id: "codex", name: "Codex", command: "exec npx -y @agentclientprotocol/codex-acp"),
+        AgentKind(id: "claude", name: "Claude Code", command: claude),
+        AgentKind(id: "codex", name: "Codex", command: codex),
+        AgentKind(id: "codex-claude", name: "Codex → Claude Code", command: claude, planner: codex, plannerName: "Codex"),
     ]
+    var executorName: String { planner == nil ? name : "Claude Code" }
 }
 
 /// Rút chữ hiển thị từ dữ liệu thô của agent (tham số / kết quả công cụ) — có trần độ dài, không bao giờ in cả tệp lớn.
@@ -24,6 +31,15 @@ enum ACPText {
         guard JSONSerialization.isValidJSONObject(raw),
               let data = try? JSONSerialization.data(withJSONObject: raw, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return "" }
         return String((String(data: data, encoding: .utf8) ?? "").prefix(2000))
+    }
+
+    /// Tên công cụ agent gọi, gom từ mọi chỗ agent có thể ghi (``name``, ``title``, ``_meta``) — để nhận ra công cụ của Barista.
+    static func toolName(_ u: [String: Any]) -> String {
+        var s = (u["name"] as? String ?? "") + " " + (u["title"] as? String ?? "")
+        if let meta = u["_meta"], JSONSerialization.isValidJSONObject(meta), let d = try? JSONSerialization.data(withJSONObject: meta) {
+            s += " " + (String(data: d, encoding: .utf8) ?? "")
+        }
+        return s
     }
 
     static func output(content: Any?, raw: Any?) -> String {
@@ -58,16 +74,21 @@ final class ACPAgent {
     private(set) var canList = false
     private(set) var canLoad = false
     private(set) var sessionId = ""
+    /// Chế độ làm việc agent khai (hỏi từng việc / tự sửa / lập kế hoạch…): (mã, tên, mô tả) + mã đang chọn. Agent không khai ⇒ rỗng.
+    private(set) var modes: [(String, String, String)] = []
+    private(set) var modeId = ""
 
     var onUpdate: (([String: Any]) -> Void)?
     /// (tiêu đề việc, chi tiết — lệnh / tham số, các lựa chọn [(id, tên, loại)], trả lời bằng id hoặc nil = huỷ)
     var onPermission: ((String, String, [(String, String, String)], @escaping (String?) -> Void) -> Void)?
     var onExit: ((String) -> Void)?
 
-    init(kind: AgentKind, cwd: URL) throws {
+    convenience init(kind: AgentKind, cwd: URL) throws { try self.init(command: kind.command, cwd: cwd) }
+
+    init(command: String, cwd: URL) throws {
         let out = Pipe(), err = Pipe()
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        proc.arguments = ["-lc", kind.command]
+        proc.arguments = ["-lc", command]
         proc.currentDirectoryURL = cwd
         proc.standardInput = input
         proc.standardOutput = out
@@ -177,7 +198,25 @@ final class ACPAgent {
     func newSession() async throws {
         let s = try await call("session/new", ["cwd": cwd, "mcpServers": mcp])
         sessionId = s["sessionId"] as? String ?? ""
+        readModes(s)
     }
+
+    private func readModes(_ r: [String: Any]) {
+        guard let m = r["modes"] as? [String: Any] else { return }
+        modes = (m["availableModes"] as? [[String: Any]] ?? []).compactMap {
+            guard let id = $0["id"] as? String else { return nil }
+            return (id, $0["name"] as? String ?? id, $0["description"] as? String ?? "")
+        }
+        modeId = m["currentModeId"] as? String ?? modeId
+    }
+
+    @MainActor
+    func setMode(_ id: String) async throws {
+        _ = try await call("session/set_mode", ["sessionId": sessionId, "modeId": id])
+        modeId = id
+    }
+
+    func noteMode(_ id: String) { modeId = id }
 
     /// Các phiên cũ agent còn giữ cho thư mục này: (mã, tiêu đề, lần cuối). Agent không hỗ trợ ⇒ [].
     @MainActor
@@ -192,13 +231,16 @@ final class ACPAgent {
     /// Mở lại một phiên: agent PHÁT LẠI lịch sử qua ``session/update`` rồi mới trả lời.
     @MainActor
     func load(_ id: String) async throws {
-        _ = try await call("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": mcp])
+        let r = try await call("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": mcp])
         sessionId = id
+        readModes(r)
     }
 
     @MainActor
-    func prompt(_ text: String) async throws -> String {
-        let r = try await call("session/prompt", ["sessionId": sessionId, "prompt": [["type": "text", "text": text]]])
+    func prompt(_ text: String, context: String = "") async throws -> String {
+        var blocks: [[String: Any]] = [["type": "text", "text": text]]
+        if !context.isEmpty { blocks.append(["type": "text", "text": context]) }
+        let r = try await call("session/prompt", ["sessionId": sessionId, "prompt": blocks])
         return r["stopReason"] as? String ?? ""
     }
 
