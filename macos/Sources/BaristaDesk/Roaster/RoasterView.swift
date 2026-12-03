@@ -461,7 +461,11 @@ final class RoasterModel: ObservableObject {
     func apply(_ u: [String: Any]) {
         let text = (u["content"] as? [String: Any])?["text"] as? String ?? ""
         switch u["sessionUpdate"] as? String {
-        case "user_message_chunk": append(.user, text)       // phát lại lịch sử khi mở phiên cũ
+        case "user_message_chunk":   // phát lại lịch sử khi mở phiên cũ
+            // agent phát lại NGUYÊN VĂN mọi khối đã nhận: bỏ khối lời dặn ẩn của Roaster, đổi dấu nội bộ của agent thành ghi chú
+            if text.hasPrefix("[Bạn đang chạy trong ứng dụng Barista") || text.hasPrefix("[Ngữ cảnh Barista:") { return }
+            if text.hasPrefix("[Request interrupted") { note("Bạn đã dừng lượt này."); return }
+            append(.user, text)
         case "agent_message_chunk": append(.agent, text)
         case "agent_thought_chunk": append(.thought, text)
         case "tool_call":
@@ -901,7 +905,9 @@ private struct RoasterRow: View {
         case .user:
             HStack {
                 Spacer(minLength: 48)
-                Text(item.text).font(.t14).foregroundStyle(.white).textSelection(.enabled)
+                // dựng định dạng trong dòng (đậm, nghiêng, mã) cho câu hỏi dán từ nơi khác; giữ nguyên xuống dòng
+                Text((try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.text))
+                    .font(.t14).foregroundStyle(.white).tint(.white).textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WA.outgoing))
             }
