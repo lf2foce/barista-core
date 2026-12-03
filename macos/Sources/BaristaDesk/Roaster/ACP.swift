@@ -159,6 +159,7 @@ final class ACPAgent {
     private(set) var mcpHTTP = false
     private(set) var canList = false
     private(set) var canLoad = false
+    private(set) var takesImages = false
     private(set) var sessionId = ""
     /// Chế độ làm việc agent khai (hỏi từng việc / tự sửa / lập kế hoạch…): (mã, tên, mô tả) + mã đang chọn. Agent không khai ⇒ rỗng.
     private(set) var modes: [(String, String, String)] = []
@@ -298,6 +299,7 @@ final class ACPAgent {
         let caps = hello["agentCapabilities"] as? [String: Any] ?? [:]
         mcpHTTP = ((caps["mcpCapabilities"] as? [String: Any])?["http"] as? Bool) ?? false
         canLoad = caps["loadSession"] as? Bool ?? false
+        takesImages = (caps["promptCapabilities"] as? [String: Any])?["image"] as? Bool ?? false
         canList = (caps["sessionCapabilities"] as? [String: Any])?["list"] != nil
         self.mcp = mcpHTTP ? mcp : []
         try await newSession()
@@ -358,8 +360,8 @@ final class ACPAgent {
     }
 
     @MainActor
-    func prompt(_ text: String, context: String = "") async throws -> String {
-        var blocks: [[String: Any]] = [["type": "text", "text": text]]
+    func prompt(_ text: String, context: String = "", attachments: [[String: Any]] = []) async throws -> String {
+        var blocks: [[String: Any]] = [["type": "text", "text": text]] + attachments
         if !context.isEmpty { blocks.append(["type": "text", "text": context]) }
         let r = try await call("session/prompt", ["sessionId": sessionId, "prompt": blocks])
         return r["stopReason"] as? String ?? ""

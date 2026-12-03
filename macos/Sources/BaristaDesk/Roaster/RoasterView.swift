@@ -21,6 +21,21 @@ struct RoasterItem: Identifiable {
     var isWork: Bool { kind == .thought || kind == .tool || kind == .plan }
 }
 
+/// Tệp / ảnh đính kèm câu hỏi kế tiếp. Tệp: gửi ĐƯỜNG DẪN (agent tự đọc trên máy, xin phép nếu cần); ảnh dán / kéo vào: gửi nội dung ảnh.
+struct RoasterAttachment: Identifiable {
+    let id = UUID()
+    var name: String
+    var url: URL?
+    var image: Data?
+    var mime = "image/png"
+
+    func block(images: Bool) -> [String: Any]? {
+        if let url { return ["type": "resource_link", "uri": url.absoluteString, "name": name] }
+        guard images, let image else { return nil }
+        return ["type": "image", "data": image.base64EncodedString(), "mimeType": mime]
+    }
+}
+
 struct RoasterAsk: Identifiable {
     let id = UUID()
     let title: String
@@ -58,6 +73,48 @@ final class RoasterModel: ObservableObject {
     @Published var ask: RoasterAsk?
     @Published var sessions: [(String, String, String, String)] = []   // (mã, tiêu đề, lần cuối, thư mục)
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
+    @Published var attachments: [RoasterAttachment] = []
+    /// Mức dùng ngữ cảnh của phiên do agent báo: (đã dùng, sức chứa, chi phí kèm đơn vị hoặc "").
+    @Published var usage: (Int, Int, String)?
+
+    func attach(_ url: URL) {
+        guard attachments.count < 10, !attachments.contains(where: { $0.url == url }) else { return }
+        attachments.append(RoasterAttachment(name: url.lastPathComponent, url: url))
+    }
+
+    func attach(image: NSImage) {
+        guard attachments.count < 10, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        attachments.append(RoasterAttachment(name: "Ảnh \(attachments.filter { $0.image != nil }.count + 1)", image: png))
+    }
+
+    /// Kéo thả vào khung: tệp ⇒ đường dẫn; ảnh không có tệp (kéo từ trình duyệt, ảnh chụp) ⇒ nội dung ảnh.
+    func drop(_ providers: [NSItemProvider]) {
+        for p in providers {
+            if p.canLoadObject(ofClass: URL.self) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    Task { @MainActor in self.attach(url) }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                _ = p.loadObject(ofClass: NSImage.self) { img, _ in
+                    guard let img = img as? NSImage else { return }
+                    Task { @MainActor in self.attach(image: img) }
+                }
+            }
+        }
+    }
+
+    /// Dán: ảnh trong bộ nhớ tạm (ảnh chụp màn hình) hoặc tệp chép từ Finder. Trả false khi bộ nhớ tạm chỉ có chữ (để ô nhập tự dán).
+    func paste() -> Bool {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            urls.forEach(attach)
+            return true
+        }
+        if pb.string(forType: .string) == nil, let img = NSImage(pasteboard: pb) { attach(image: img); return true }
+        return false
+    }
     @Published var modes: [(String, String, String)] = []
     @Published var modeId = ""
     @Published var configs: [ACPConfig] = []   // model, mức suy nghĩ — agent khai, mặc định theo cấu hình của chính agent trên máy
@@ -257,9 +314,12 @@ final class RoasterModel: ObservableObject {
 
     func send(_ text: String, desk: Desk? = nil) async {
         if let desk { self.desk = desk }
-        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = attachments
+        if q.isEmpty, !files.isEmpty { q = "Xem giúp \(files.count == 1 ? "tệp" : "các tệp") đính kèm" }
         guard !q.isEmpty, !busy else { return }
-        items.append(RoasterItem(kind: .user, text: q))
+        attachments = []
+        items.append(RoasterItem(kind: .user, text: files.isEmpty ? q : q + "\n📎 " + files.map(\.name).joined(separator: ", ")))
         tick += 1
         busy = true
         defer { busy = false; closeWork() }
@@ -273,7 +333,8 @@ final class RoasterModel: ObservableObject {
                 + "Yêu cầu: \(q)\n\nKế hoạch:\n\(steps)"
         }
         do {
-            let why = try await a.prompt(task, context: frame())
+            if files.contains(where: { $0.image != nil }), !a.takesImages { note("\(kind.name) không nhận ảnh — chỉ gửi được tệp.") }
+            let why = try await a.prompt(task, context: frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
         } catch {
@@ -297,6 +358,7 @@ final class RoasterModel: ObservableObject {
         guard !busy else { return }
         items = []
         guard let a = agent else { return }
+        usage = nil
         do { try await a.newSession(); syncModes() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
     }
 
@@ -358,9 +420,12 @@ final class RoasterModel: ObservableObject {
         }
     }
 
+    var sessionId: String { agent?.sessionId ?? "" }
+
     func openSession(_ id: String, folder dir: String) async {
         guard !busy, let a = agent else { return }
         items = []
+        usage = nil
         busy = true
         defer { busy = false; closeWork() }
         do {
@@ -420,6 +485,10 @@ final class RoasterModel: ObservableObject {
             if u["content"] != nil || u["rawOutput"] != nil, case let s = ACPText.output(content: u["content"], raw: u["rawOutput"]), !s.isEmpty {
                 items[i].output = s
             }
+        case "usage_update":
+            let cost = (u["cost"] as? [String: Any]).flatMap { c in (c["amount"] as? Double).map { String(format: "%.2f ", $0) + (c["currency"] as? String ?? "") } } ?? ""
+            if let used = u["used"] as? Int, let size = u["size"] as? Int, size > 0 { usage = (used, size, cost) }
+            return
         case "config_option_update":
             agent?.noteConfigs(u["configOptions"]); syncModes()
             return
@@ -499,6 +568,8 @@ struct RoasterColumn: View {
     @ObservedObject private var model = RoasterGate.shared.model
     @Environment(Desk.self) private var desk
     @State private var editing: AgentKind?
+    @State private var showSessions = false
+    @State private var dropping = false
     @FocusState private var focused: Bool
     private var draft: String { desk.draft }
 
@@ -543,6 +614,14 @@ struct RoasterColumn: View {
             composer
         }
         .background(WA.wall)
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(Color.accent.opacity(0.06)).padding(8).allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in model.drop(providers); return true }
+        .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
         .onAppear { focused = true }
         .onChange(of: desk.focusChat) { focused = true }
@@ -613,18 +692,10 @@ struct RoasterColumn: View {
                   : "Chưa bật: agent chỉ thấy máy này, không biết gì về dữ liệu Barista. Bấm để cấp cho agent quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (bạn đồng ý trên trình duyệt). Ghi thật vẫn cần bạn bấm Xác nhận.")
             HeaderPill {
                 HeaderIcon(symbol: "square.and.pencil", help: "Phiên mới") { Task { await model.newSession() } }
-                Menu {
-                    if model.sessions.isEmpty { Text(model.running ? "Chưa có phiên cũ nào" : "Gửi một câu để agent chạy, rồi xem phiên cũ") }
-                    ForEach(model.sessionGroups, id: \.0) { group in
-                        Section(group.0) {
-                            ForEach(group.1, id: \.0) { s in
-                                Button(s.1.isEmpty ? "(không tên)" : s.1) { Task { await model.openSession(s.0, folder: s.3) } }
-                            }
-                        }
+                HeaderIcon(symbol: "clock.arrow.circlepath", help: "Phiên trước") { showSessions.toggle() }
+                    .popover(isPresented: $showSessions, arrowEdge: .bottom) {
+                        SessionList(model: model) { showSessions = false }
                     }
-                } label: { HeaderGlyph(symbol: "clock.arrow.circlepath") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Phiên trước")
             }
         }
         .padding(.horizontal, 14)
@@ -663,11 +734,30 @@ struct RoasterColumn: View {
         @Bindable var desk = desk
         // hai hàng như Claude Code: ô nhập chiếm trọn chiều ngang; hàng dưới là model · mức suy nghĩ · chế độ quyền · gửi
         return VStack(alignment: .leading, spacing: 2) {
+            if !model.attachments.isEmpty {
+                FlowRow(spacing: 6) {
+                    ForEach(model.attachments) { a in
+                        HStack(spacing: 4) {
+                            Image(systemName: a.image != nil ? "photo" : "doc").font(.system(size: 10))
+                            Text(a.name).font(.t12).lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
+                            Button { model.attachments.removeAll { $0.id == a.id } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.surface2))
+                    }
+                }
+                .padding(.top, 8)
+            }
             TextField("Nhờ \(model.kind.name) làm gì đó…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.top, 8).padding(.trailing, 8)
           HStack(alignment: .center, spacing: 2) {
+            Button { pickFiles() } label: {
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain).help("Đính kèm tệp hoặc ảnh — cũng kéo thả vào khung, hoặc dán (⌘V)")
             ForEach(model.configs) { cfg in
                 Menu {
                     Section(cfg.name) {
@@ -702,6 +792,17 @@ struct RoasterColumn: View {
                 .help("Chế độ quyền của agent: hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…")
             }
             Spacer(minLength: 4)
+            if let u = model.usage {
+                let part = min(1, Double(u.0) / Double(u.1))
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
+                    Circle().trim(from: 0, to: part).stroke(part > 0.85 ? Color.warn : Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 16, height: 16).padding(.trailing, 6)
+                .help("Phiên đã dùng \(Int(part * 100))% ngữ cảnh (\(u.0 / 1000) nghìn / \(u.1 / 1000) nghìn token)" + (u.2.isEmpty ? "" : " · chi phí \(u.2)")
+                      + ". Gần đầy thì mở phiên mới.")
+            }
             if model.busy {
                 Button(action: { model.cancel() }) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
@@ -709,7 +810,7 @@ struct RoasterColumn: View {
                 }
                 .buttonStyle(.plain).help("Dừng lượt này")
             } else {
-                let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.attachments.isEmpty
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 28, height: 28).background(Circle().fill(empty ? Color.secondary.opacity(0.4) : Color.accent))
@@ -729,6 +830,15 @@ struct RoasterColumn: View {
         let q = draft
         desk.draft = ""
         Task { await model.send(q, desk: desk) }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Đính kèm"
+        if panel.runModal() == .OK { panel.urls.forEach(model.attach) }
     }
 
     private func pickFolder() {
@@ -953,6 +1063,71 @@ private struct PermissionCard: View {
         .padding(.horizontal, 12).padding(.top, 6)
     }
 }
+/// Danh sách phiên cũ: tìm theo tên, chia theo thư mục, "3 phút trước", đánh dấu phiên đang mở.
+private struct SessionList: View {
+    @ObservedObject var model: RoasterModel
+    let close: () -> Void
+    @State private var search = ""
+
+    private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    private static let isoPlain = ISO8601DateFormatter()
+    private static let relative: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: "vi_VN"); f.unitsStyle = .short; return f
+    }()
+
+    private func when(_ s: String) -> String {
+        guard let d = Self.iso.date(from: s) ?? Self.isoPlain.date(from: s) else { return "" }
+        return Self.relative.localizedString(for: d, relativeTo: Date())
+    }
+
+    private var groups: [(String, [(String, String, String, String)])] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.sessionGroups.compactMap { g in
+            let rows = q.isEmpty ? g.1 : g.1.filter { $0.1.lowercased().contains(q) }
+            return rows.isEmpty ? nil : (g.0, rows)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
+                TextField("Tìm phiên…", text: $search).textFieldStyle(.plain).font(.t14)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.surface2))
+            if model.sessions.isEmpty {
+                Text(model.running ? "Chưa có phiên cũ nào." : "Gửi một câu để agent chạy, rồi mở lại đây.").font(.t12).foregroundStyle(.secondary).padding(8)
+            } else if groups.isEmpty {
+                Text("Không có phiên nào khớp.").font(.t12).foregroundStyle(.secondary).padding(8)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(groups, id: \.0) { group in
+                        Text(group.0).font(.t12m).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+                        ForEach(group.1, id: \.0) { s in
+                            let current = s.0 == model.sessionId
+                            Button { close(); Task { await model.openSession(s.0, folder: s.3) } } label: {
+                                HStack(spacing: 8) {
+                                    Text(s.1.isEmpty ? "(không tên)" : s.1).font(current ? .t14m : .t14).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(when(s.2)).font(.t12).foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(current ? Color.accent.opacity(0.14) : .clear))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).disabled(current || model.busy)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 380)
+        }
+        .padding(10).frame(width: 360)
+    }
+}
+
 /// Thêm / sửa một agent tự cấu hình. Khoá API chỉ vào Keychain — không ghi tệp, không hiện lại.
 private struct AgentEditor: View {
     @State var agent: AgentKind
