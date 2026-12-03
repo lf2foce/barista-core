@@ -40,6 +40,18 @@ enum Entry {
             }
             app.run()
         }
+        #if ROASTER
+        if let i = args.firstIndex(of: "--roaster-probe") {
+            let rest = Array(args.dropFirst(i + 1))
+            let kind = AgentKind.all.first { $0.id == rest.first } ?? AgentKind.all[0]
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in
+                exit(await RoasterProbe.run(kind: kind, question: rest.last ?? "Trả lời đúng một chữ: xong") ? 0 : 1)
+            }
+            app.run()
+        }
+        #endif
         guard let i = args.firstIndex(of: "--check-contract") else {
             BaristaDeskApp.main()
             return

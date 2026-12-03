@@ -7,8 +7,19 @@ struct ChatColumn: View {
     @State private var droppedDocuments: [URL] = []   // chứng từ thả vào ⇒ hộp chọn kệ rồi mới tải lên (DocumentDrop.swift)
 
     var body: some View {
+        #if ROASTER && os(macOS)
+        RoasterHost { server }   // bản tải thẳng (ADR 0275): công tắc "Tại máy" đổi cột này thành khung agent chạy trên máy
+        #else
+        server
+        #endif
+    }
+
+    private var server: some View {
         VStack(spacing: 0) {
             ChatHeader()
+            #if ROASTER && os(macOS)
+            AgentModeSwitch()
+            #endif
             Conversation()
                 #if os(macOS)
                 .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in

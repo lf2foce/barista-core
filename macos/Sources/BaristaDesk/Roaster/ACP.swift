@@ -1,0 +1,209 @@
+#if ROASTER && os(macOS)
+import Foundation
+
+/// ROASTER (ADR 0275) — phía KHÁCH của Agent Client Protocol: chạy một agent có sẵn trên máy (Claude Code, Codex…) như tiến trình con, nói JSON-RPC 2.0
+/// qua stdin / stdout, mỗi thông điệp MỘT dòng. Roaster không tự làm agent: chỉ chuyển câu hỏi, vẽ lại cập nhật, và hỏi người dùng khi agent xin phép.
+/// Chỉ có ở bản tải thẳng (cờ dựng ``ROASTER``) — bản App Store chạy trong sandbox, không được chạy tiến trình khác.
+struct AgentKind: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let command: String   // chạy qua vỏ đăng nhập để có PATH của người dùng (node, npx)
+
+    static let all = [
+        AgentKind(id: "claude", name: "Claude Code", command: "exec npx -y @agentclientprotocol/claude-agent-acp"),
+        AgentKind(id: "codex", name: "Codex", command: "exec npx -y @agentclientprotocol/codex-acp"),
+    ]
+}
+
+/// Rút chữ hiển thị từ dữ liệu thô của agent (tham số / kết quả công cụ) — có trần độ dài, không bao giờ in cả tệp lớn.
+enum ACPText {
+    static func input(_ raw: Any?) -> String {
+        guard let raw, !(raw is NSNull) else { return "" }
+        if let d = raw as? [String: Any], let c = d["command"] as? String { return c }
+        if let s = raw as? String { return String(s.prefix(2000)) }
+        guard JSONSerialization.isValidJSONObject(raw),
+              let data = try? JSONSerialization.data(withJSONObject: raw, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return "" }
+        return String((String(data: data, encoding: .utf8) ?? "").prefix(2000))
+    }
+
+    static func output(content: Any?, raw: Any?) -> String {
+        var parts: [String] = []
+        for c in content as? [[String: Any]] ?? [] {
+            switch c["type"] as? String {
+            case "content": if let t = (c["content"] as? [String: Any])?["text"] as? String { parts.append(t) }
+            case "diff": parts.append("Sửa \(c["path"] as? String ?? "tệp")")
+            default: break
+            }
+        }
+        if parts.isEmpty, let raw, !(raw is NSNull) { parts.append(raw as? String ?? input(raw)) }
+        let s = parts.joined(separator: "\n")
+        return s.count > 4000 ? String(s.prefix(4000)) + "\n… (đã cắt)" : s
+    }
+}
+
+struct ACPError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Mọi trạng thái chạm trên hàng đợi chính (trình đọc stdout đẩy từng dòng về đó).
+final class ACPAgent {
+    private let proc = Process()
+    private let input = Pipe()
+    private var buffer = Data()
+    private var nextId = 1
+    private var pending: [Int: (Result<[String: Any], Error>) -> Void] = [:]
+    private(set) var lastStderr = ""
+    private(set) var mcpHTTP = false
+    private(set) var canList = false
+    private(set) var canLoad = false
+    private(set) var sessionId = ""
+
+    var onUpdate: (([String: Any]) -> Void)?
+    /// (tiêu đề việc, chi tiết — lệnh / tham số, các lựa chọn [(id, tên, loại)], trả lời bằng id hoặc nil = huỷ)
+    var onPermission: ((String, String, [(String, String, String)], @escaping (String?) -> Void) -> Void)?
+    var onExit: ((String) -> Void)?
+
+    init(kind: AgentKind, cwd: URL) throws {
+        let out = Pipe(), err = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        proc.arguments = ["-lc", kind.command]
+        proc.currentDirectoryURL = cwd
+        proc.standardInput = input
+        proc.standardOutput = out
+        proc.standardError = err
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard !d.isEmpty else { return }
+            DispatchQueue.main.async { self?.feed(d) }
+        }
+        err.fileHandleForReading.readabilityHandler = { [weak self] h in
+            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            DispatchQueue.main.async { self?.lastStderr = String((self?.lastStderr ?? "").suffix(2000) + s) }
+        }
+        proc.terminationHandler = { [weak self] p in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let why = "agent đã dừng (mã \(p.terminationStatus))" + (self.lastStderr.isEmpty ? "" : ": " + self.lastStderr.suffix(300))
+                for (_, done) in self.pending { done(.failure(ACPError(message: why))) }
+                self.pending = [:]
+                self.onExit?(why)
+            }
+        }
+        try proc.run()
+    }
+
+    func stop() {
+        if proc.isRunning { proc.terminate() }
+    }
+
+    private func feed(_ data: Data) {
+        buffer.append(data)
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let line = buffer.subdata(in: buffer.startIndex..<nl)
+            buffer.removeSubrange(buffer.startIndex...nl)
+            guard !line.isEmpty, let msg = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            handle(msg)
+        }
+    }
+
+    private func handle(_ msg: [String: Any]) {
+        if let method = msg["method"] as? String {
+            let params = msg["params"] as? [String: Any] ?? [:]
+            guard let id = msg["id"] else {   // thông báo
+                if method == "session/update", let u = params["update"] as? [String: Any] { onUpdate?(u) }
+                return
+            }
+            if method == "session/request_permission" {
+                let call = params["toolCall"] as? [String: Any] ?? [:]
+                let options = (params["options"] as? [[String: Any]] ?? []).map {
+                    ($0["optionId"] as? String ?? "", $0["name"] as? String ?? "", $0["kind"] as? String ?? "")
+                }
+                let ask = onPermission ?? { _, _, _, answer in answer(nil) }
+                ask(call["title"] as? String ?? "Agent xin phép làm một việc", ACPText.input(call["rawInput"]), options) { [weak self] chosen in
+                    let outcome: [String: Any] = chosen.map { ["outcome": "selected", "optionId": $0] } ?? ["outcome": "cancelled"]
+                    self?.write(["jsonrpc": "2.0", "id": id, "result": ["outcome": outcome]])
+                }
+            } else {   // chưa khai năng lực fs / terminal nào ⇒ agent không được gọi; gọi thì từ chối rõ
+                write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Roaster chưa hỗ trợ \(method)"]])
+            }
+            return
+        }
+        guard let id = msg["id"] as? Int, let done = pending.removeValue(forKey: id) else { return }
+        if let e = msg["error"] as? [String: Any] {
+            done(.failure(ACPError(message: e["message"] as? String ?? "agent báo lỗi")))
+        } else {
+            done(.success(msg["result"] as? [String: Any] ?? [:]))
+        }
+    }
+
+    private func write(_ obj: [String: Any]) {
+        guard var d = try? JSONSerialization.data(withJSONObject: obj) else { return }   // JSONSerialization không xuống dòng ⇒ đúng khung một dòng
+        d.append(0x0A)
+        try? input.fileHandleForWriting.write(contentsOf: d)
+    }
+
+    @MainActor
+    func call(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+        let id = nextId
+        nextId += 1
+        return try await withCheckedThrowingContinuation { cont in
+            pending[id] = { cont.resume(with: $0) }
+            write(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+        }
+    }
+
+    private var cwd = ""
+    private var mcp: [[String: Any]] = []
+
+    /// Bắt tay + mở phiên. ``mcp``: máy chủ MCP kiểu http đưa cho agent (Barista) — chỉ gửi khi agent khai nhận http.
+    @MainActor
+    func open(cwd: URL, mcp: [[String: Any]]) async throws {
+        self.cwd = cwd.path
+        let hello = try await call("initialize", [
+            "protocolVersion": 1,
+            "clientCapabilities": [:] as [String: Any],
+            "clientInfo": ["name": "barista-roaster", "title": "Barista Roaster", "version": "0.1"],
+        ])
+        let caps = hello["agentCapabilities"] as? [String: Any] ?? [:]
+        mcpHTTP = ((caps["mcpCapabilities"] as? [String: Any])?["http"] as? Bool) ?? false
+        canLoad = caps["loadSession"] as? Bool ?? false
+        canList = (caps["sessionCapabilities"] as? [String: Any])?["list"] != nil
+        self.mcp = mcpHTTP ? mcp : []
+        try await newSession()
+    }
+
+    @MainActor
+    func newSession() async throws {
+        let s = try await call("session/new", ["cwd": cwd, "mcpServers": mcp])
+        sessionId = s["sessionId"] as? String ?? ""
+    }
+
+    /// Các phiên cũ agent còn giữ cho thư mục này: (mã, tiêu đề, lần cuối). Agent không hỗ trợ ⇒ [].
+    @MainActor
+    func sessions() async -> [(String, String, String)] {
+        guard canList, let r = try? await call("session/list", ["cwd": cwd]) else { return [] }
+        return (r["sessions"] as? [[String: Any]] ?? []).compactMap {
+            guard let id = $0["sessionId"] as? String else { return nil }
+            return (id, $0["title"] as? String ?? "", $0["updatedAt"] as? String ?? "")
+        }
+    }
+
+    /// Mở lại một phiên: agent PHÁT LẠI lịch sử qua ``session/update`` rồi mới trả lời.
+    @MainActor
+    func load(_ id: String) async throws {
+        _ = try await call("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": mcp])
+        sessionId = id
+    }
+
+    @MainActor
+    func prompt(_ text: String) async throws -> String {
+        let r = try await call("session/prompt", ["sessionId": sessionId, "prompt": [["type": "text", "text": text]]])
+        return r["stopReason"] as? String ?? ""
+    }
+
+    func cancel() {
+        write(["jsonrpc": "2.0", "method": "session/cancel", "params": ["sessionId": sessionId]])
+    }
+}
+#endif
