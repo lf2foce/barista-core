@@ -53,6 +53,16 @@ enum FlowStore {
 
     static var file: URL { AgentStore.file.deletingLastPathComponent().appending(path: "roaster-flows.json") }
 
+    /// Model "vừa phải" chọn sẵn cho từng agent (tìm theo chữ trong tên model agent khai) — đủ cho việc văn phòng, đỡ tốn hạn mức.
+    static let moderate = ["claude": "sonnet", "codex": "sol", "gemini": "flash"]
+
+    /// Giá trị chọn sẵn cho một bước chưa chọn: model vừa phải của agent đó / mức suy nghĩ vừa; không khớp tên nào ⇒ giá trị agent đang dùng.
+    static func preferred(_ agent: String, _ cfg: ACPConfig) -> String {
+        let want = cfg.category == "model" ? moderate[agent] : "medium"
+        if let want, let hit = cfg.choices.first(where: { $0.0.lowercased().contains(want) || $0.1.lowercased().contains(want) }) { return hit.0 }
+        return cfg.current
+    }
+
     /// Mẫu có sẵn — chép vào tệp ở lần đầu, từ đó là của người dùng (sửa / xoá tuỳ ý).
     static let presets = [
         Flow(id: "plan-do", name: "Codex lập kế hoạch → Claude làm", steps: [
@@ -196,8 +206,10 @@ extension RoasterModel {
             tick += 1
             guard let a = await member(kind, readOnly: step.readOnly) else { return }
             // model / mức suy nghĩ khai cho RIÊNG bước này (cùng một agent có thể dùng model khác nhau ở hai bước)
-            for (category, value) in [("model", step.model), ("thought_level", step.effort)] {
-                if let value, let cfg = a.configs.first(where: { $0.category == category }), cfg.current != value { try? await a.setConfig(cfg.id, value) }
+            for (category, chosen) in [("model", step.model), ("thought_level", step.effort)] {
+                guard let cfg = a.configs.first(where: { $0.category == category }) else { continue }
+                let value = chosen ?? FlowStore.preferred(step.agent, cfg)   // bước chưa chọn ⇒ model vừa phải, không phải mặc định của máy
+                if cfg.current != value { try? await a.setConfig(cfg.id, value) }
             }
             if let m = a.configs.first(where: { $0.category == "model" }), let i = items.indices.last, items[i].kind == .step { items[i].text += " · \(m.currentName)" }
             let from = items.count
@@ -301,7 +313,7 @@ struct FlowStudio: View {
                                 HStack(spacing: 5) {
                                     // xám: chưa cài · vàng: đã cài, đang / chưa hỏi thử · xanh: chạy thử được · đỏ: chạy thử hỏng (vd chưa đăng nhập)
                                     Circle().fill(!ok ? Color.secondary.opacity(0.4) : probed[k.id].map { $0.ok ? Color.ok : Color.bad } ?? Color.warn).frame(width: 6, height: 6)
-                                    Text(!ok ? "\(k.name) · chưa cài" : probed[k.id].map { $0.ok ? k.name : "\(k.name) · \($0.error.prefix(40))" } ?? "\(k.name) · đang kiểm…").font(.t12m)
+                                    Text(!ok ? "\(k.name) · chưa cài" : probed[k.id].map { $0.ok ? k.name : "\(k.name) · \($0.error.prefix(40))" } ?? "\(k.name) · đang kiểm tra…").font(.t12m)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Capsule().fill(Color.surface))
@@ -376,11 +388,11 @@ private struct StepCard: View {
     @ViewBuilder
     private func choice(_ category: String, _ title: String, _ value: Binding<String?>) -> some View {
         if let cfg = info?.options(category) {
-            Picker("", selection: Binding(get: { value.wrappedValue ?? "" }, set: { value.wrappedValue = $0.isEmpty ? nil : $0 })) {
-                Text("\(title): mặc định").tag("")
+            // luôn hiện một model CỤ THỂ: bước chưa chọn ⇒ model vừa phải của agent đó
+            Picker("", selection: Binding(get: { value.wrappedValue ?? FlowStore.preferred(step.agent, cfg) }, set: { value.wrappedValue = $0 })) {
                 ForEach(cfg.choices, id: \.0) { Text($0.1).tag($0.0) }
             }
-            .labelsHidden().fixedSize()
+            .labelsHidden().fixedSize().help(title)
         }
     }
 
