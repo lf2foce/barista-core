@@ -971,7 +971,8 @@ private struct ImageStrip: View {
                 ForEach(list, id: \.path) { url in
                     if let img = image(url) {
                         Button { NSWorkspace.shared.open(url) } label: {
-                            Image(nsImage: img).resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 150)
+                            // ô vuông nhỏ, ảnh lấp đầy ô và cắt phần thừa — nhiều ảnh xếp cạnh nhau trên một hàng
+                            Image(nsImage: img).resizable().scaledToFill().frame(width: 96, height: 96)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.hairline))
                         }
