@@ -661,11 +661,13 @@ struct RoasterColumn: View {
 
     private var composer: some View {
         @Bindable var desk = desk
-        return HStack(alignment: .bottom, spacing: 8) {
+        // hai hàng như Claude Code: ô nhập chiếm trọn chiều ngang; hàng dưới là model · mức suy nghĩ · chế độ quyền · gửi
+        return VStack(alignment: .leading, spacing: 2) {
             TextField("Nhờ \(model.kind.name) làm gì đó…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
-                .padding(.vertical, 6)
+                .padding(.top, 8).padding(.trailing, 8)
+          HStack(alignment: .center, spacing: 2) {
             ForEach(model.configs) { cfg in
                 Menu {
                     Section(cfg.name) {
@@ -699,6 +701,7 @@ struct RoasterColumn: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("Chế độ quyền của agent: hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…")
             }
+            Spacer(minLength: 4)
             if model.busy {
                 Button(action: { model.cancel() }) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
@@ -713,6 +716,8 @@ struct RoasterColumn: View {
                 }
                 .buttonStyle(.plain).disabled(empty).help("Gửi (⏎)")
             }
+          }
+          .padding(.leading, -6)
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(WA.field))
