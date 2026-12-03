@@ -13,6 +13,9 @@ struct FlowStep: Codable, Identifiable, Hashable {
     var gate = false             // true ⇒ xong bước này dừng chờ người duyệt mới sang bước sau
     var model: String?           // model cho bước này (giá trị agent khai); nil = mặc định của agent trên máy
     var effort: String?          // mức suy nghĩ cho bước này; nil = mặc định
+    /// Bước này nhận gì ngoài yêu cầu gốc: nil / "prev" = kết quả bước ngay trước · "none" = không gì (bước ĐỘC LẬP, chỉ làm theo yêu cầu gốc) ·
+    /// "all" = kết quả của mọi bước trước.
+    var input: String?
 }
 
 struct Flow: Codable, Identifiable, Hashable {
@@ -77,7 +80,7 @@ enum FlowStore {
         Flow(id: "plan-do-image", name: "Kế hoạch → Làm → Gemini tạo ảnh", steps: [
             FlowStep(agent: "codex", role: "plan", readOnly: true, gate: true),
             FlowStep(agent: "claude", role: "do", gate: true),
-            FlowStep(agent: "gemini", role: "image"),
+            FlowStep(agent: "gemini", role: "image", input: "none"),
         ]),
     ]
 
@@ -198,7 +201,7 @@ extension RoasterModel {
 
     /// Chạy luồng tuần tự cho một yêu cầu. Dừng ngay khi một bước hỏng, bị huỷ, hoặc người dùng không duyệt ở cửa.
     func run(_ flow: Flow, _ q: String, files: [RoasterAttachment]) async {
-        var previous = ""
+        var outputs: [(String, String)] = []   // (bước nào, chữ nó viết) — theo thứ tự chạy
         let n = flow.steps.count
         for (i, step) in flow.steps.enumerated() {
             guard let kind = AgentKind.all.first(where: { $0.id == step.agent }) else { note("Bước \(i + 1): agent “\(step.agent)” không còn — sửa lại luồng."); return }
@@ -214,7 +217,11 @@ extension RoasterModel {
             if let m = a.configs.first(where: { $0.category == "model" }), let i = items.indices.last, items[i].kind == .step { items[i].text += " · \(m.currentName)" }
             let from = items.count
             var text = FlowRole.prompt(step) + "\n\nYêu cầu của người dùng: " + q
-            if !previous.isEmpty { text += "\n\nKết quả bước trước:\n" + previous }
+            switch step.input ?? "prev" {
+            case "none": break   // bước độc lập: chỉ yêu cầu gốc
+            case "all": if !outputs.isEmpty { text += "\n\nKết quả các bước trước:\n" + outputs.map { "— \($0.0):\n\($0.1)" }.joined(separator: "\n\n") }
+            default: if let last = outputs.last { text += "\n\nKết quả bước trước (\(last.0)):\n" + last.1 }
+            }
             do {
                 let why = try await a.prompt(text, context: frame(), attachments: i == 0 ? files.compactMap { $0.block(images: a.takesImages) } : [])
                 closeWork()
@@ -224,7 +231,7 @@ extension RoasterModel {
                 return
             }
             let out = items[from...].filter { $0.kind == .agent }.map(\.text).joined(separator: "\n\n")
-            if !out.isEmpty { previous = out }
+            if !out.isEmpty { outputs.append(("bước \(i + 1), \(kind.name)", out)) }
             if step.gate, i < n - 1 {
                 let next = flow.steps[i + 1]
                 let nextName = AgentKind.all.first { $0.id == next.agent }?.name ?? next.agent
@@ -265,7 +272,7 @@ struct FlowStudio: View {
     private func add(_ agentId: String) {
         guard draft.steps.count < 10, let k = team.first(where: { $0.id == agentId }), AgentCheck.available(k) else { return }
         // đoán vai theo vị trí: bước đầu lập kế hoạch (chỉ đọc, chờ duyệt) nếu sau đó còn bước; còn lại là làm — sửa được ngay trên dòng
-        withAnimation(.snappy(duration: 0.15)) { draft.steps.append(FlowStep(agent: agentId, role: agentId == "gemini" ? "image" : "do")) }
+        withAnimation(.snappy(duration: 0.15)) { draft.steps.append(FlowStep(agent: agentId, role: agentId == "gemini" ? "image" : "do", input: agentId == "gemini" && !draft.steps.isEmpty ? "none" : nil)) }
     }
 
     private func commit() {
@@ -432,6 +439,15 @@ private struct StepCard: View {
                 }
             }
             .controlSize(.small).padding(.leading, 56)
+            if index > 1 {
+                Picker("", selection: Binding(get: { step.input ?? "prev" }, set: { step.input = $0 == "prev" ? nil : $0 })) {
+                    Text("Nhận: kết quả bước trước").tag("prev")
+                    Text("Nhận: chỉ yêu cầu gốc (bước độc lập)").tag("none")
+                    Text("Nhận: kết quả mọi bước trước").tag("all")
+                }
+                .labelsHidden().fixedSize().controlSize(.small).padding(.leading, 56)
+                .help("Bước độc lập không phụ thuộc bước nào trước nó — chỉ làm theo yêu cầu gốc của bạn")
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .onChange(of: step.agent) { step.model = nil; step.effort = nil }   // model của agent cũ không có nghĩa với agent mới
