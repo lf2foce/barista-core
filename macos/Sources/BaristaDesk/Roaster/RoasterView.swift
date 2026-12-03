@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Một mục trong cuộc trò chuyện Roaster. ``thought`` / ``tool`` / ``plan`` liền nhau gộp thành MỘT khối "quá trình làm" khi vẽ.
 struct RoasterItem: Identifiable {
-    enum Kind { case user, agent, thought, tool, plan, note }
+    enum Kind { case user, agent, thought, tool, plan, note, step }
     let id = UUID()
     var kind: Kind
     var text: String
@@ -119,8 +119,9 @@ final class RoasterModel: ObservableObject {
     @Published var modeId = ""
     @Published var configs: [ACPConfig] = []   // model, mức suy nghĩ — agent khai, mặc định theo cấu hình của chính agent trên máy
     private var agent: ACPAgent?
-    private var planner: ACPAgent?          // chế độ hai agent: agent lập kế hoạch (chạy lần đầu cần tới)
-    private var lastMCP: [[String: Any]] = []
+    /// Luồng nhiều bước đang chọn (Flows.swift) — nil = một agent như thường. ``crew``: agent của từng bước, chạy lần đầu cần tới.
+    @Published var flow: Flow?
+    var crew: [String: ACPAgent] = [:]
     private var starting: Task<Void, Never>?
     private var rawInputs: [String: [String: Any]] = [:]   // tham số thô của lệnh gọi công cụ Barista (theo toolCallId)
     private weak var desk: Desk?
@@ -225,16 +226,7 @@ final class RoasterModel: ObservableObject {
                 self.busy = false
                 self.note(why)
             }
-            var mcp: [[String: Any]] = []
-            if linked {
-                if let grant = await BaristaLink.fresh(base: API.defaultBase) {
-                    mcp = [BaristaLink.server(base: API.defaultBase, token: grant.access)]
-                } else {
-                    linked = false
-                    note("Phiên nối Barista đã hết hạn — bấm Nối Barista để nối lại.")
-                }
-            }
-            lastMCP = mcp
+            let mcp = await baristaMCP()
             defer {
                 // luôn khởi động ở chế độ HỎI TỪNG VIỆC, kể cả khi cấu hình agent trên máy để tự duyệt — tự duyệt là lựa chọn của từng phiên
                 if let ask = a.modes.first(where: { $0.0 == "default" })?.0, a.modeId != ask, !a.sessionId.isEmpty {
@@ -271,49 +263,11 @@ final class RoasterModel: ObservableObject {
         ask = nil
         agent?.stop()
         agent = nil
-        planner?.stop()
-        planner = nil
+        crew.values.forEach { $0.stop() }
+        crew = [:]
         busy = false
         modes = []
-    }
-
-    /// Bước 1 của chế độ hai agent: agent lập kế hoạch đọc và nghĩ, KHÔNG được làm gì đụng tới máy (mọi lời xin phép bị từ chối). Trả kế hoạch
-    /// (chữ nó viết) hoặc nil khi hỏng / người dùng không duyệt.
-    private func plan(_ q: String, command: String, name: String) async -> String? {
-        do {
-            if planner == nil {
-                let p = try ACPAgent(command: command, cwd: folder)
-                planner = p
-                p.onUpdate = { [weak self] u in self?.apply(u) }
-                p.onPermission = { _, _, options, answer in answer(options.first { $0.2.hasPrefix("reject") }?.0) }
-                p.onExit = { [weak self] why in
-                    guard let self, self.planner === p else { return }
-                    self.planner = nil
-                }
-                try await p.open(cwd: folder, mcp: lastMCP)
-            }
-            guard let p = planner else { return nil }
-            note("\(name) đang lập kế hoạch (chỉ đọc, không đụng tới máy)…")
-            let from = items.count
-            let why = try await p.prompt("Hãy LẬP KẾ HOẠCH cho yêu cầu dưới đây. Chỉ đọc và tìm hiểu; KHÔNG sửa tệp, KHÔNG chạy lệnh làm thay đổi gì. "
-                                         + "Trả về kế hoạch ngắn gọn theo từng bước đánh số, mỗi bước nói rõ làm gì và ở đâu, để một agent khác thực hiện.\n\nYêu cầu: " + q,
-                                         context: frame())
-            closeWork()
-            guard why == "end_turn" else { note("\(name) dừng: \(why)"); return nil }
-            let text = items[from...].filter { $0.kind == .agent }.map(\.text).joined(separator: "\n\n")
-            guard !text.isEmpty else { note("\(name) không trả kế hoạch nào."); return nil }
-            let go = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-                ask = RoasterAsk(title: "Giao kế hoạch trên cho \(kind.executorName) thực hiện?", detail: "",
-                                 options: [("go", "Giao cho \(kind.executorName) làm", "allow_once"), ("stop", "Dừng ở kế hoạch", "reject_once")]) { cont.resume(returning: $0 == "go") }
-                tick += 1
-            }
-            return go ? text : nil
-        } catch {
-            planner?.stop()
-            planner = nil
-            note("Không chạy được \(name): \(error.localizedDescription). Máy cần đã đăng nhập \(name).")
-            return nil
-        }
+        configs = []
     }
 
     /// Agent chỉ đăng nhập được trong cửa sổ dòng lệnh: mở Terminal chạy đúng lệnh agent kèm tham số đăng nhập của nó.
@@ -325,12 +279,31 @@ final class RoasterModel: ObservableObject {
         NSWorkspace.shared.open(script)
     }
 
+    /// Máy chủ MCP của Barista cho agent sắp chạy (token còn hạn, gia hạn nếu cần). Chưa nối / hết hạn ⇒ [].
+    func baristaMCP() async -> [[String: Any]] {
+        guard linked else { return [] }
+        if let grant = await BaristaLink.fresh(base: API.defaultBase) { return [BaristaLink.server(base: API.defaultBase, token: grant.access)] }
+        linked = false
+        note("Phiên nối Barista đã hết hạn — bấm “Cho xem Barista” để nối lại.")
+        return []
+    }
+
     func choose(_ k: AgentKind) {
-        guard k != kind else { return }
+        guard k != kind || flow != nil else { return }
         stop()
+        flow = nil
         kind = k
         items = []
         sessions = []
+        Task { await start() }
+    }
+
+    func choose(flow f: Flow) {
+        stop()
+        flow = f
+        items = []
+        sessions = []
+        usage = nil
     }
 
     func send(_ text: String, desk: Desk? = nil) async {
@@ -344,18 +317,12 @@ final class RoasterModel: ObservableObject {
         tick += 1
         busy = true
         defer { busy = false; closeWork() }
+        if let flow { await run(flow, q, files: files); return }
         if agent == nil { await start() } else { await starting?.value }
         guard let a = agent, !a.sessionId.isEmpty else { return }
-        var task = q
-        if let command = kind.planner {
-            guard let steps = await plan(q, command: command, name: kind.plannerName) else { return }
-            note("\(kind.executorName) thực hiện kế hoạch…")
-            task = "Thực hiện yêu cầu sau theo kế hoạch đã được người dùng duyệt. Kế hoạch sai ở đâu thì nói rõ rồi làm theo cách đúng.\n\n"
-                + "Yêu cầu: \(q)\n\nKế hoạch:\n\(steps)"
-        }
         do {
             if files.contains(where: { $0.image != nil }), !a.takesImages { note("\(kind.name) không nhận ảnh — chỉ gửi được tệp.") }
-            let why = try await a.prompt(task, context: frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
+            let why = try await a.prompt(q, context: frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
         } catch {
@@ -366,7 +333,7 @@ final class RoasterModel: ObservableObject {
     func cancel() {
         ask?.answer(nil)   // giao thức: huỷ lượt ⇒ mọi lời xin phép đang chờ trả "cancelled"
         ask = nil
-        planner?.cancel()
+        crew.values.forEach { $0.cancel() }
         agent?.cancel()
     }
 
@@ -385,7 +352,7 @@ final class RoasterModel: ObservableObject {
 
     /// Lời dặn gửi kèm MỖI câu hỏi: agent đang ở trong Barista, dữ liệu công ty chỉ lấy qua công cụ Barista. Thiếu câu này agent tự tìm đường
     /// khác bằng thứ có trên máy (đã gặp 03/12: hỏi "khách nào đến hạn gọi" khi chưa nối ⇒ agent ssh vào máy chủ theo ghi chú lập trình của người dùng).
-    private func frame() -> String {
+    func frame() -> String {
         let rule = "[Bạn đang chạy trong ứng dụng Barista (phần mềm vận hành doanh nghiệp) trên máy người dùng. Câu hỏi về dữ liệu công ty — khách, lead, "
             + "giao dịch, công nợ, việc, lịch, báo cáo — CHỈ trả lời bằng công cụ của máy chủ MCP tên “barista” (list_reports → run_report; muốn ghi: "
             + "list_actions → propose_action, người dùng bấm Xác nhận trong Barista). KHÔNG tự tìm dữ liệu đó bằng đường khác: không ssh, không truy vấn "
@@ -467,7 +434,7 @@ final class RoasterModel: ObservableObject {
         return out
     }
 
-    private func closeWork() {
+    func closeWork() {
         let now = Date()
         for i in items.indices where items[i].isWork && items[i].ended == nil {
             items[i].ended = now
@@ -475,7 +442,7 @@ final class RoasterModel: ObservableObject {
         }
     }
 
-    private func apply(_ u: [String: Any]) {
+    func apply(_ u: [String: Any]) {
         let text = (u["content"] as? [String: Any])?["text"] as? String ?? ""
         switch u["sessionUpdate"] as? String {
         case "user_message_chunk": append(.user, text)       // phát lại lịch sử khi mở phiên cũ
@@ -553,6 +520,7 @@ final class RoasterGate: ObservableObject {
         didSet { UserDefaults.standard.set(local, forKey: "roasterLocal") }
     }
     let model = RoasterModel()
+    init() { AgentCheck.warm() }
 }
 
 /// Bọc cột Trợ lý: bật "Tại máy" ⇒ cột thành khung Roaster, tắt ⇒ trợ lý của Barista như cũ.
@@ -589,6 +557,7 @@ struct RoasterColumn: View {
     @ObservedObject private var model = RoasterGate.shared.model
     @Environment(Desk.self) private var desk
     @State private var editing: AgentKind?
+    @State private var editingFlow: Flow?
     @State private var showSessions = false
     @State private var dropping = false
     @FocusState private var focused: Bool
@@ -644,10 +613,11 @@ struct RoasterColumn: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in model.drop(providers); return true }
         .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
+        .sheet(item: $editingFlow) { f in FlowEditor(flow: f) { saved in if let saved { model.choose(flow: saved) } else { model.objectWillChange.send() } } }
         .onAppear {
             focused = true
             // khởi động agent ngay khi mở khung (không chờ câu hỏi đầu): bộ chọn model / mức suy nghĩ / chế độ quyền hiện sẵn, câu đầu không phải chờ
-            if !model.running, !model.booting { Task { await model.start() } }
+            if model.flow == nil, !model.running, !model.booting { Task { await model.start() } }
         }
         .onChange(of: desk.focusChat) { focused = true }
     }
@@ -662,19 +632,29 @@ struct RoasterColumn: View {
             VStack(alignment: .leading, spacing: 1) {
                 Menu {
                     Section("Agent trên máy này") {
-                        ForEach(AgentKind.all.filter { $0.planner == nil }) { k in
-                            Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                        ForEach(AgentKind.builtin) { k in
+                            if AgentCheck.available(k) {
+                                Button { model.choose(k) } label: { if model.flow == nil, k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                            } else {
+                                Button("\(k.name) — chưa cài trên máy") {}.disabled(true)
+                            }
                         }
                     }
-                    Section("Nâng cao — một agent lập kế hoạch, bạn duyệt, agent kia làm") {
-                        ForEach(AgentKind.all.filter { $0.planner != nil }) { k in
-                            Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                    Section("Luồng nhiều bước — mỗi bước một agent") {
+                        ForEach(FlowStore.all) { f in
+                            Button { model.choose(flow: f) } label: { if f.id == model.flow?.id { Label(f.name, systemImage: "checkmark") } else { Text(f.name) } }
+                        }
+                        Menu("Tạo / sửa luồng…") {
+                            Button("Luồng mới…") { editingFlow = Flow(id: UUID().uuidString, name: "", steps: [FlowStep(agent: "claude", role: "do")]) }
+                            Divider()
+                            ForEach(FlowStore.all) { f in Button("Sửa “\(f.name)”…") { editingFlow = f } }
+                            Button("Mở tệp luồng (JSON) trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([FlowStore.file]) }
                         }
                     }
                     if !AgentStore.custom.isEmpty {
                         Section("Agent bạn tự thêm") {
                             ForEach(AgentStore.custom) { k in
-                                Button { model.choose(k) } label: { if k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
+                                Button { model.choose(k) } label: { if model.flow == nil, k == model.kind { Label(k.name, systemImage: "checkmark") } else { Text(k.name) } }
                             }
                         }
                     }
@@ -694,13 +674,13 @@ struct RoasterColumn: View {
                     if model.running { Button("Tắt agent") { model.stop() } }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(model.kind.name).font(.t16).foregroundStyle(.primary)
+                        Text(model.flow?.name ?? model.kind.name).font(.t16).foregroundStyle(.primary).lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     }
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 HStack(spacing: 5) {
-                    Circle().fill(model.running ? Color.ok : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
+                    Circle().fill(model.running || model.flow != nil ? Color.ok : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                     Text(status).font(.t12).foregroundStyle(WA.meta).lineLimit(1).truncationMode(.middle)
                 }
             }
@@ -731,6 +711,7 @@ struct RoasterColumn: View {
     private var status: String {
         if model.booting { return "đang khởi động…" }
         if model.busy { return "đang làm…" }
+        if let f = model.flow { return "luồng \(f.steps.count) bước · " + model.folder.lastPathComponent }
         return (model.running ? "sẵn sàng · " : "chưa chạy · ") + model.folder.lastPathComponent
     }
 
@@ -774,7 +755,7 @@ struct RoasterColumn: View {
                 }
                 .padding(.top, 8)
             }
-            TextField("Nhờ \(model.kind.name) làm gì đó…", text: $desk.draft, axis: .vertical)
+            TextField(model.flow == nil ? "Nhờ \(model.kind.name) làm gì đó…" : "Giao việc cho luồng “\(model.flow?.name ?? "")”…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.top, 8).padding(.trailing, 8)
@@ -895,6 +876,13 @@ private struct RoasterRow: View {
             }
         case .agent:
             MarkdownText(text: item.text).frame(maxWidth: .infinity, alignment: .leading)
+        case .step:
+            HStack(spacing: 8) {
+                Rectangle().fill(Color.hairline).frame(height: 1)
+                Text(item.text).font(.t12m).foregroundStyle(.secondary).fixedSize()
+                Rectangle().fill(Color.hairline).frame(height: 1)
+            }
+            .padding(.top, 6)
         case .note:
             Label(item.text, systemImage: "info.circle").font(.t12).foregroundStyle(WA.meta).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

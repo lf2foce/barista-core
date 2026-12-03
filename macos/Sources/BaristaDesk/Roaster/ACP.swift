@@ -9,9 +9,6 @@ struct AgentKind: Identifiable, Hashable, Codable {
     var id: String
     var name: String
     var command: String   // chạy qua vỏ đăng nhập để có PATH của người dùng (node, npx)
-    /// Chế độ HAI AGENT (nâng cao): agent này LẬP KẾ HOẠCH trước (không được đụng máy), người dùng duyệt, rồi ``command`` thực hiện.
-    var planner: String? = nil
-    var plannerName = ""
     /// Biến môi trường thêm cho tiến trình agent (địa chỉ máy chủ model, tên model…) — KHÔNG chứa khoá.
     var env: [String: String] = [:]
     /// Tên biến môi trường mang KHOÁ (vd ANTHROPIC_AUTH_TOKEN): giá trị ở Keychain, chỉ đọc ra lúc chạy agent.
@@ -22,10 +19,11 @@ struct AgentKind: Identifiable, Hashable, Codable {
     static let builtin = [
         AgentKind(id: "claude", name: "Claude Code", command: claude),
         AgentKind(id: "codex", name: "Codex", command: codex),
-        AgentKind(id: "codex-claude", name: "Codex → Claude Code", command: claude, planner: codex, plannerName: "Codex"),
+        AgentKind(id: "gemini", name: "Gemini CLI", command: "exec gemini --acp"),
     ]
     static var all: [AgentKind] { builtin + AgentStore.custom }
-    var executorName: String { planner == nil ? name : "Claude Code" }
+    /// Chương trình phải có trên máy thì agent mới chạy được (từ đầu của lệnh chạy).
+    var binary: String { command.replacingOccurrences(of: "exec ", with: "").split(separator: " ").first.map(String.init) ?? "" }
     var isBuiltin: Bool { Self.builtin.contains { $0.id == id } }
 }
 
@@ -74,7 +72,6 @@ enum AgentStore {
          AgentKind(id: "", name: "AI tại máy", command: AgentKind.claude,
                    env: ["ANTHROPIC_BASE_URL": "http://localhost:11434", "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_MODEL": "qwen3-coder"])),
         ("OpenCode", AgentKind(id: "", name: "OpenCode", command: "exec opencode acp")),
-        ("Gemini CLI", AgentKind(id: "", name: "Gemini CLI", command: "exec gemini --acp")),
         ("Agent khác (nói chuẩn ACP)", AgentKind(id: "", name: "", command: "exec ")),
     ]
 }
