@@ -338,7 +338,8 @@ final class RoasterModel: ObservableObject {
         guard let a = agent, !a.sessionId.isEmpty else { return }
         do {
             if files.contains(where: { $0.image != nil }), !a.takesImages { note("\(kind.name) không nhận ảnh — chỉ gửi được tệp.") }
-            let why = try await a.prompt(q, context: frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
+            let slash = q.hasPrefix("/") && files.isEmpty   // lệnh của agent (/remote-control, /compact…): không kèm lời dặn, không kèm tệp
+            let why = try await a.prompt(q, context: slash ? "" : frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
         } catch {
@@ -710,6 +711,12 @@ struct RoasterColumn: View {
             .help(model.linked ? "Agent đang xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
                   : "Chưa bật: agent chỉ thấy máy này, không biết gì về dữ liệu Barista. Bấm để cấp cho agent quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (bạn đồng ý trên trình duyệt). Ghi thật vẫn cần bạn bấm Xác nhận.")
             HeaderPill {
+                if model.flow == nil, model.kind.id == "claude" {
+                    HeaderIcon(symbol: "antenna.radiowaves.left.and.right",
+                               help: "Điều khiển từ xa: lấy đường link để tiếp tục PHIÊN NÀY trên web / điện thoại (claude.ai) khi máy này còn mở") {
+                        Task { await model.send("/remote-control", desk: desk) }
+                    }
+                }
                 HeaderIcon(symbol: "square.and.pencil", help: "Phiên mới") { Task { await model.newSession() } }
                 HeaderIcon(symbol: "clock.arrow.circlepath", help: "Phiên trước") { showSessions.toggle() }
                     .popover(isPresented: $showSessions, arrowEdge: .bottom) {
@@ -912,7 +919,10 @@ private struct RoasterRow: View {
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WA.outgoing))
             }
         case .agent:
-            MarkdownText(text: item.text).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                MarkdownText(text: item.text).frame(maxWidth: .infinity, alignment: .leading)
+                ImageStrip(text: item.text)
+            }
         case .step:
             HStack(spacing: 8) {
                 Rectangle().fill(Color.hairline).frame(height: 1)
@@ -925,6 +935,50 @@ private struct RoasterRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         default:
             EmptyView()
+        }
+    }
+}
+
+/// Ảnh trên máy mà agent nhắc tới trong câu trả lời (đường dẫn tệp ảnh) hiện thành ảnh nhỏ; bấm để mở bằng ứng dụng xem ảnh.
+private struct ImageStrip: View {
+    let text: String
+    private static let pattern = try! NSRegularExpression(pattern: #"(?:file://)?((?:~|/)[^\s)\]"'`<>]+\.(?:png|jpe?g|gif|webp|heic))"#, options: .caseInsensitive)
+    private static let cache = NSCache<NSString, NSImage>()
+
+    private var files: [URL] {
+        let ns = text as NSString
+        var seen = Set<String>(), out: [URL] = []
+        for m in Self.pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let raw = (ns.substring(with: m.range(at: 1)) as NSString).expandingTildeInPath.removingPercentEncoding ?? ""
+            guard !raw.isEmpty, seen.insert(raw).inserted, FileManager.default.fileExists(atPath: raw) else { continue }
+            out.append(URL(fileURLWithPath: raw))
+            if out.count == 8 { break }
+        }
+        return out
+    }
+
+    private func image(_ url: URL) -> NSImage? {
+        if let hit = Self.cache.object(forKey: url.path as NSString) { return hit }
+        guard let img = NSImage(contentsOf: url) else { return nil }
+        Self.cache.setObject(img, forKey: url.path as NSString)
+        return img
+    }
+
+    var body: some View {
+        let list = files
+        if !list.isEmpty {
+            FlowRow(spacing: 8) {
+                ForEach(list, id: \.path) { url in
+                    if let img = image(url) {
+                        Button { NSWorkspace.shared.open(url) } label: {
+                            Image(nsImage: img).resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 150)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.hairline))
+                        }
+                        .buttonStyle(.plain).help("\(url.lastPathComponent) — bấm để mở")
+                    }
+                }
+            }
         }
     }
 }
