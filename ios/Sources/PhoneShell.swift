@@ -570,6 +570,9 @@ enum PhoneRoute: Hashable {
 /// mở đúng cuộc như trên Mac.
 struct PhoneMessages: View {
     @Environment(Desk.self) private var desk
+    /// Cầm ngang / màn mở (03/12, như app Tin nhắn): cột này CHỈ là danh sách, cuộc đang mở hiện ở ngăn phải (``PhoneRailShell``).
+    /// Không nil ⇒ chế độ chia đôi; nhận cuộc mở từ kết quả tìm kèm số tin cần cuộn tới.
+    var splitOpen: ((TalkInbox.Item, Int?) -> Void)? = nil
     @State private var path: [PhoneRoute] = []
     @State private var creating: ActionSpec?
     @State private var q = ""
@@ -595,11 +598,12 @@ struct PhoneMessages: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if desk.talk != nil {
                         if desk.talk?.can_start_direct == true {
-                            Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil") }
+                            Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .regular)) }
                                 .accessibilityLabel("Nhắn riêng")
                         }
-                        // "plus.bubble" vẽ to hơn hẳn bút cạnh nó (rà 03/12) ⇒ thu một nấc cho hai nút cân nhau
-                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.bubble").font(.system(size: 15, weight: .regular)) }
+                        // hai nút cùng NÉT thường, cùng cỡ; lập phòng = hai ô vuông + dấu cộng — cùng dáng ô vuông bo góc, cao bằng nút bút
+                        // (rà 03/12: bong bóng có dấu cộng / hai người + dấu cộng lệch cỡ với bút)
+                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.square.on.square").font(.system(size: 17, weight: .regular)) }
                             .accessibilityLabel("Tạo phòng nhắn tin")
                     }
                 }
@@ -614,7 +618,7 @@ struct PhoneMessages: View {
         }
         .onAppear { sync() }
         .onChange(of: desk.messagesPane) { sync() }
-        .onChange(of: path) { if path.isEmpty && desk.messagesPane != .list { desk.closeTalk() } }
+        .onChange(of: path) { if splitOpen == nil && path.isEmpty && desk.messagesPane != .list { desk.closeTalk() } }
         .sheet(item: $creating) { a in
             // tạo phòng / mở tin riêng xong ⇒ mở luôn cuộc đó (server trả loại + mã đối tượng)
             FormSheet(api: desk.api, action: a, row: nil, onOutput: { out in desk.openTalk(from: out) }) { msg in desk.show(msg) }
@@ -636,6 +640,7 @@ struct PhoneMessages: View {
 
     /// ``Desk.messagesPane`` (ai cũng đặt được: bấm thông báo, đẩy, form "Nhắn riêng") ⇒ đường đi của tab.
     private func sync() {
+        if splitOpen != nil { if !path.isEmpty { path = [] }; return }   // chia đôi: không đẩy màn, ngăn phải vẽ cuộc đang mở
         switch desk.messagesPane {
         case .list:
             if !path.isEmpty { path = [] }
@@ -704,7 +709,7 @@ struct PhoneMessages: View {
 
     private func thread<Icon: View>(_ item: TalkInbox.Item, tag: (String, Color)? = nil, @ViewBuilder icon: () -> Icon) -> some View {
         row(title: item.title, tag: tag, preview: item.preview, stamp: Fmt.stamp(item.at), unread: item.unread, muted: item.muted == true,
-            mentioned: item.mentioned > 0, icon: icon) { desk.openTalk(item) }
+            mentioned: item.mentioned > 0, selected: splitOpen != nil && isOpen(item), icon: icon) { desk.openTalk(item) }
             .swipeActions(edge: .trailing) {
                 if !item.thread_id.isEmpty, item.inactive != true {
                     Button { Task { await mute(item) } } label: {
@@ -715,11 +720,15 @@ struct PhoneMessages: View {
             }
     }
 
+    private func isOpen(_ item: TalkInbox.Item) -> Bool {
+        if case .thread(let cur) = desk.messagesPane { cur.subject_id == item.subject_id } else { false }
+    }
+
     private func row<Icon: View>(title: String, tag: (String, Color)? = nil, preview: String, stamp: String, unread: Int = 0, muted: Bool = false,
-                                 mentioned: Bool = false, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
+                                 mentioned: Bool = false, selected: Bool = false, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
         InboxRow(title: title, tag: tag, preview: preview, stamp: stamp, unread: unread, muted: muted, mentioned: mentioned, icon: icon, action: action)
             .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
-            .listRowBackground(WA.wall)
+            .listRowBackground(selected ? Color.accent.opacity(0.12) : WA.wall)
             .listRowSeparator(.hidden)
     }
 
@@ -828,14 +837,14 @@ struct PhoneMessages: View {
     private func openFound(_ item: TalkInbox.Item, around: Int?) {
         searchOn = false
         q = ""
-        path = [.thread(item, around: around)]
+        if let splitOpen { splitOpen(item, around) } else { path = [.thread(item, around: around)] }
         desk.messagesPane = .thread(item)
     }
 }
 
 /// Một cuộc trò chuyện chiếm cả màn: khối trao đổi dùng chung (ThreadView, ``fill``), ô nhắn ghim đáy. Phòng / hồ sơ ⇒ nút góc trên mở thẻ của nó
 /// (thành viên, thẻ đã chia sẻ / hồ sơ khách) trên khung làm việc — như ngăn bên của Mac.
-private struct PhoneThread: View {
+struct PhoneThread: View {
     @Environment(Desk.self) private var desk
     let item: TalkInbox.Item
     let around: Int?
@@ -899,7 +908,7 @@ private struct PhoneThread: View {
 }
 
 /// Thông báo hệ thống (việc mới, lead mới, phiếu duyệt…) — cùng danh sách với Mac, mở trong tab Tin nhắn.
-private struct PhoneNotices: View {
+struct PhoneNotices: View {
     @Environment(Desk.self) private var desk
 
     var body: some View {

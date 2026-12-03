@@ -47,6 +47,7 @@ struct PhoneRailShell: View {
     @AppStorage("duo.leadFraction") private var fraction = Self.defaultFraction
     @AppStorage(phoneRailHiddenKey) private var railHidden = false   // ☰ ẩn cột menu (như web / Mac)
     @State private var dragFrom: CGFloat?   // bề ngang ngăn trái lúc bắt đầu kéo
+    @State private var foundAt: (id: String, around: Int)?   // cuộc mở từ kết quả tìm: cuộn tới tin đó
 
     static let defaultFraction = 1.0 / 3
     static let minLead: CGFloat = 300, minCanvas: CGFloat = 360
@@ -64,8 +65,12 @@ struct PhoneRailShell: View {
                 column.frame(width: lead)
                 divider(lead: lead, content: content)
                 // thẻ kéo sát đáy màn (rà 01/12: chừa cả vùng thanh vuốt về nhà thì hở một khoảng trắng to); thẻ cuộn bên trong nên thanh vuốt nằm đè lên được
-                CanvasView(trailingEdge: 2).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 8)
-                    .ignoresSafeArea(.container, edges: .bottom).background(Color.canvas.ignoresSafeArea())
+                if desk.section == .messages, desk.messagesPane != .list {
+                    messageDetail.frame(maxWidth: .infinity, maxHeight: .infinity).background(WA.wall.ignoresSafeArea())
+                } else {
+                    CanvasView(trailingEdge: 2).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 8)
+                        .ignoresSafeArea(.container, edges: .bottom).background(Color.canvas.ignoresSafeArea())
+                }
             } else {
                 column.frame(maxWidth: .infinity)
             }
@@ -76,6 +81,27 @@ struct PhoneRailShell: View {
                 PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth)
                     .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
             }
+        }
+    }
+
+    /// Ngăn phải khi đang ở "Tin nhắn" và đã chọn một cuộc / thông báo. Chưa chọn ⇒ Khung làm việc như các mục khác (phiếu chờ duyệt mở ở đó).
+    @ViewBuilder private var messageDetail: some View {
+        switch desk.messagesPane {
+        case .thread(let item):
+            let around = foundAt?.id == item.subject_id ? foundAt?.around : nil
+            NavigationStack { PhoneThread(item: item, around: around).toolbar { closeDetail } }.id("\(item.subject_id)·\(around ?? -1)")
+        case .notices:
+            NavigationStack { PhoneNotices().toolbar { closeDetail } }
+        case .list:
+            EmptyView()
+        }
+    }
+
+    /// Ngăn phải không có nút quay lại của hệ thống (gốc ngăn xếp) ⇒ nút đóng: về Khung làm việc, danh sách bên trái giữ nguyên.
+    @ToolbarContentBuilder private var closeDetail: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { withAnimation(.snappy) { desk.closeTalk() } } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Đóng cuộc trò chuyện")
         }
     }
 
@@ -118,7 +144,9 @@ struct PhoneRailShell: View {
             switch desk.section {
             case .assistant: ChatColumn()
             case .desk: DeskColumn()
-            case .messages: PhoneMessages()
+            case .messages:
+                // rộng (cầm ngang / màn mở): danh sách bên trái, cuộc đang mở bên phải như app Tin nhắn (03/12)
+                if wide { PhoneMessages(splitOpen: { item, around in foundAt = around.map { (item.subject_id, $0) } }) } else { PhoneMessages() }
             case .workspace:
                 if let module { PhoneModuleColumn(ws: module, highlightsOpen: wide).id(module.key) } else { PhoneAllItems() }
             }
