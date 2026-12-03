@@ -42,6 +42,17 @@ enum FlowRole {
 }
 
 enum FlowStore {
+    /// TỰ ĐIỀU PHỐI: không khai bước trước — mỗi yêu cầu, agent đứng đầu tự quyết cần mấy bước và giao cho agent nào đang có trên máy.
+    static let auto = Flow(id: "auto", name: "Tự điều phối", steps: [])
+    static let lead = "claude"   // agent đứng đầu chia việc
+
+    /// Agent nào hợp việc gì — đưa cho agent đứng đầu để chia việc. Agent tự thêm: chỉ có tên.
+    static let strengths = [
+        "claude": "làm việc với tệp và lệnh trên máy, soạn tài liệu / Excel, đọc và soạn đề xuất trong Barista; làm được hầu hết việc",
+        "codex": "lập kế hoạch kỹ, rà soát lại kết quả của agent khác, viết và sửa mã",
+        "gemini": "tạo ảnh, đọc ảnh / video, tra cứu web",
+    ]
+
     static var file: URL { AgentStore.file.deletingLastPathComponent().appending(path: "roaster-flows.json") }
 
     /// Mẫu có sẵn — chép vào tệp ở lần đầu, từ đó là của người dùng (sửa / xoá tuỳ ý).
@@ -140,13 +151,66 @@ extension RoasterModel {
         }
     }
 
+    /// Tự điều phối: agent đứng đầu (chỉ đọc) trả về danh sách bước dạng JSON, chọn trong các agent ĐANG CÓ trên máy. Một bước do chính nó làm ⇒
+    /// chạy luôn; nhiều bước / giao agent khác ⇒ hiện cho người dùng duyệt trước.
+    private func route(_ q: String) async -> Flow? {
+        let team = AgentKind.all.filter { AgentCheck.available($0) }
+        guard let lead = team.first(where: { $0.id == FlowStore.lead }) ?? team.first else { note("Không có agent nào trên máy."); return nil }
+        items.append(RoasterItem(kind: .step, text: "\(lead.name) chia việc"))
+        tick += 1
+        guard let a = await member(lead, readOnly: true) else { return nil }
+        let roster = team.map { "- \($0.id): \($0.name) — \(FlowStore.strengths[$0.id] ?? "agent người dùng tự thêm")" }.joined(separator: "\n")
+        let ask = "Bạn là người CHIA VIỆC. Đừng làm việc này bây giờ; chỉ quyết định ai làm gì. Các agent đang có trên máy:\n\(roster)\n\n"
+            + "Quy tắc: việc đơn giản ⇒ MỘT bước, giao cho agent hợp nhất (thường là \(lead.id)). Chỉ thêm bước khi thật sự cần (vd cần ảnh thì thêm bước cho "
+            + "agent tạo ảnh; việc lớn, rủi ro thì thêm bước lập kế hoạch trước hoặc rà lại sau). Tối đa 5 bước, chạy lần lượt, bước sau nhận kết quả bước trước. "
+            + "Chỉ dùng id agent trong danh sách.\n\nTrả về DUY NHẤT một khối JSON, không chữ nào khác:\n"
+            + "{\"steps\":[{\"agent\":\"<id>\",\"task\":\"<việc của bước này, nói rõ kết quả cần trả>\",\"read_only\":<true nếu bước chỉ đọc / nghĩ>}]}\n\n"
+            + "Yêu cầu của người dùng: " + q
+        let from = items.count
+        do {
+            let why = try await a.prompt(ask, context: frame())
+            closeWork()
+            guard why == "end_turn" else { note("Đã dừng."); return nil }
+        } catch { note("Lỗi khi chia việc: \(error.localizedDescription)"); return nil }
+        let text = items[from...].filter { $0.kind == .agent }.map(\.text).joined()
+        items.removeSubrange(from...)   // khối JSON không phải thứ để người đọc — thay bằng bảng bước bên dưới
+        guard let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"), open < close,
+              let obj = try? JSONSerialization.jsonObject(with: Data(text[open...close].utf8)) as? [String: Any],
+              let raw = obj["steps"] as? [[String: Any]] else {
+            note("\(lead.name) không trả danh sách bước đọc được — giao cả việc cho \(lead.name).")
+            return Flow(id: "auto-run", name: "", steps: [FlowStep(agent: lead.id, role: "do")])
+        }
+        let steps: [FlowStep] = raw.prefix(5).compactMap { s in
+            guard let id = s["agent"] as? String, team.contains(where: { $0.id == id }), let task = s["task"] as? String, !task.isEmpty else { return nil }
+            return FlowStep(agent: id, role: "custom", prompt: task, readOnly: s["read_only"] as? Bool ?? false)
+        }
+        guard !steps.isEmpty else { return Flow(id: "auto-run", name: "", steps: [FlowStep(agent: lead.id, role: "do")]) }
+        if steps.count > 1 || steps[0].agent != lead.id {
+            let list = steps.enumerated().map { i, s in
+                "\(i + 1). \(team.first { $0.id == s.agent }?.name ?? s.agent)\(s.readOnly ? " (chỉ đọc)" : ""): \(s.prompt)"
+            }.joined(separator: "\n")
+            let go = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                self.ask = RoasterAsk(title: "\(lead.name) đề nghị chia việc thành \(steps.count) bước:", detail: list,
+                                      options: [("go", "Chạy", "allow_once"), ("stop", "Thôi", "reject_once")]) { cont.resume(returning: $0 == "go") }
+                tick += 1
+            }
+            guard go else { note("Đã dừng trước khi chạy."); return nil }
+        }
+        return Flow(id: "auto-run", name: "", steps: steps)
+    }
+
     /// Chạy luồng tuần tự cho một yêu cầu. Dừng ngay khi một bước hỏng, bị huỷ, hoặc người dùng không duyệt ở cửa.
-    func run(_ flow: Flow, _ q: String, files: [RoasterAttachment]) async {
+    func run(_ chosen: Flow, _ q: String, files: [RoasterAttachment]) async {
+        var flow = chosen
+        if chosen.id == FlowStore.auto.id {
+            guard let routed = await route(q) else { return }
+            flow = routed
+        }
         var previous = ""
         let n = flow.steps.count
         for (i, step) in flow.steps.enumerated() {
             guard let kind = AgentKind.all.first(where: { $0.id == step.agent }) else { note("Bước \(i + 1): agent “\(step.agent)” không còn — sửa lại luồng."); return }
-            items.append(RoasterItem(kind: .step, text: "Bước \(i + 1)/\(n) · \(kind.name) · \(FlowRole.label(step))"))
+            items.append(RoasterItem(kind: .step, text: n == 1 ? kind.name : "Bước \(i + 1)/\(n) · \(kind.name)" + (step.role == "custom" ? "" : " · \(FlowRole.label(step))")))
             tick += 1
             guard let a = await member(kind, readOnly: step.readOnly) else { return }
             let from = items.count

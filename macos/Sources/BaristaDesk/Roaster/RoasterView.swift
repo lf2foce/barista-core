@@ -640,7 +640,13 @@ struct RoasterColumn: View {
                             }
                         }
                     }
-                    Section("Luồng nhiều bước — mỗi bước một agent") {
+                    Section("Nhiều agent") {
+                        Button { model.choose(flow: FlowStore.auto) } label: {
+                            if model.flow?.id == FlowStore.auto.id { Label("Tự điều phối — agent tự chia việc", systemImage: "checkmark") }
+                            else { Text("Tự điều phối — agent tự chia việc") }
+                        }
+                    }
+                    Section("Luồng cố định — bạn khai sẵn các bước") {
                         ForEach(FlowStore.all) { f in
                             Button { model.choose(flow: f) } label: { if f.id == model.flow?.id { Label(f.name, systemImage: "checkmark") } else { Text(f.name) } }
                         }
@@ -711,7 +717,7 @@ struct RoasterColumn: View {
     private var status: String {
         if model.booting { return "đang khởi động…" }
         if model.busy { return "đang làm…" }
-        if let f = model.flow { return "luồng \(f.steps.count) bước · " + model.folder.lastPathComponent }
+        if let f = model.flow { return (f.steps.isEmpty ? "tự chia việc · " : "luồng \(f.steps.count) bước · ") + model.folder.lastPathComponent }
         return (model.running ? "sẵn sàng · " : "chưa chạy · ") + model.folder.lastPathComponent
     }
 
@@ -755,7 +761,7 @@ struct RoasterColumn: View {
                 }
                 .padding(.top, 8)
             }
-            TextField(model.flow == nil ? "Nhờ \(model.kind.name) làm gì đó…" : "Giao việc cho luồng “\(model.flow?.name ?? "")”…", text: $desk.draft, axis: .vertical)
+            TextField(model.flow == nil ? "Nhờ \(model.kind.name) làm gì đó…" : model.flow?.steps.isEmpty == true ? "Giao việc — các agent tự chia nhau…" : "Giao việc cho luồng “\(model.flow?.name ?? "")”…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.top, 8).padding(.trailing, 8)
