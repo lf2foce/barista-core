@@ -11,6 +11,8 @@ struct FlowStep: Codable, Identifiable, Hashable {
     var prompt = ""              // lời dặn riêng khi role = custom
     var readOnly = false         // true ⇒ mọi lời xin phép đụng máy bị từ chối (bước chỉ đọc và nghĩ)
     var gate = false             // true ⇒ xong bước này dừng chờ người duyệt mới sang bước sau
+    var model: String?           // model cho bước này (giá trị agent khai); nil = mặc định của agent trên máy
+    var effort: String?          // mức suy nghĩ cho bước này; nil = mặc định
 }
 
 struct Flow: Codable, Identifiable, Hashable {
@@ -42,11 +44,7 @@ enum FlowRole {
 }
 
 enum FlowStore {
-    /// TỰ ĐIỀU PHỐI: không khai bước trước — mỗi yêu cầu, agent đứng đầu tự quyết cần mấy bước và giao cho agent nào đang có trên máy.
-    static let auto = Flow(id: "auto", name: "Tự điều phối", steps: [])
-    static let lead = "claude"   // agent đứng đầu chia việc
-
-    /// Agent nào hợp việc gì — đưa cho agent đứng đầu để chia việc. Agent tự thêm: chỉ có tên.
+    /// Agent nào hợp việc gì — gợi ý hiện khi rê chuột vào agent trong xưởng luồng.
     static let strengths = [
         "claude": "làm việc với tệp và lệnh trên máy, soạn tài liệu / Excel, đọc và soạn đề xuất trong Barista; làm được hầu hết việc",
         "codex": "lập kế hoạch kỹ, rà soát lại kết quả của agent khác, viết và sửa mã",
@@ -113,6 +111,36 @@ enum AgentCheck {
     }
 }
 
+/// HỎI THỬ một agent: chạy nó, mở một phiên trống, đọc model / mức suy nghĩ nó cho chọn, rồi tắt. Vừa là phép kiểm "agent này chạy được và đã đăng
+/// nhập" (chấm xanh trong xưởng luồng), vừa lấy danh sách model để chọn cho từng bước. Kết quả nhớ trong phiên app.
+enum AgentProbe {
+    struct Info {
+        var ok: Bool
+        var error = ""
+        var configs: [ACPConfig] = []
+        func options(_ category: String) -> ACPConfig? { configs.first { $0.category == category } }
+    }
+
+    @MainActor static var cache: [String: Info] = [:]
+
+    @MainActor
+    static func info(_ kind: AgentKind, again: Bool = false) async -> Info {
+        if !again, let hit = cache[kind.id] { return hit }
+        let dir = FileManager.default.temporaryDirectory
+        var out = Info(ok: false)
+        do {
+            let a = try ACPAgent(kind: kind, cwd: dir)
+            defer { a.stop() }
+            try await a.open(cwd: dir, mcp: [])
+            out = Info(ok: true, configs: a.configs)
+        } catch {
+            out.error = (error as? ACPError)?.needsLogin == true ? "chưa đăng nhập" : error.localizedDescription
+        }
+        cache[kind.id] = out
+        return out
+    }
+}
+
 extension RoasterModel {
     /// Agent của một bước — chạy lần đầu cần tới, giữ cho các lượt sau trong cùng luồng. Bước chỉ đọc: tự từ chối mọi lời xin phép.
     private func member(_ kind: AgentKind, readOnly: Bool) async -> ACPAgent? {
@@ -158,61 +186,8 @@ extension RoasterModel {
         }
     }
 
-    /// Tự điều phối: agent đứng đầu (chỉ đọc) trả về danh sách bước dạng JSON, chọn trong các agent ĐANG CÓ trên máy. Một bước do chính nó làm ⇒
-    /// chạy luôn; nhiều bước / giao agent khác ⇒ hiện cho người dùng duyệt trước.
-    private func route(_ q: String) async -> Flow? {
-        let team = AgentKind.all.filter { AgentCheck.available($0) }
-        guard let lead = team.first(where: { $0.id == FlowStore.lead }) ?? team.first else { note("Không có agent nào trên máy."); return nil }
-        items.append(RoasterItem(kind: .step, text: "\(lead.name) chia việc"))
-        tick += 1
-        guard let a = await member(lead, readOnly: true) else { return nil }
-        let roster = team.map { "- \($0.id): \($0.name) — \(FlowStore.strengths[$0.id] ?? "agent người dùng tự thêm")" }.joined(separator: "\n")
-        let ask = "Bạn là người CHIA VIỆC. Đừng làm việc này bây giờ; chỉ quyết định ai làm gì. Các agent đang có trên máy:\n\(roster)\n\n"
-            + "Quy tắc: việc đơn giản ⇒ MỘT bước, giao cho agent hợp nhất (thường là \(lead.id)). Chỉ thêm bước khi thật sự cần (vd cần ảnh thì thêm bước cho "
-            + "agent tạo ảnh; việc lớn, rủi ro thì thêm bước lập kế hoạch trước hoặc rà lại sau). Tối đa 10 bước, chạy lần lượt, bước sau nhận kết quả bước trước. "
-            + "Chỉ dùng id agent trong danh sách.\n\nTrả về DUY NHẤT một khối JSON, không chữ nào khác:\n"
-            + "{\"steps\":[{\"agent\":\"<id>\",\"task\":\"<việc của bước này, nói rõ kết quả cần trả>\",\"read_only\":<true nếu bước chỉ đọc / nghĩ>}]}\n\n"
-            + "Yêu cầu của người dùng: " + q
-        let from = items.count
-        do {
-            let why = try await a.prompt(ask, context: frame())
-            closeWork()
-            guard why == "end_turn" else { note("Đã dừng."); return nil }
-        } catch { note("Lỗi khi chia việc: \(error.localizedDescription)"); return nil }
-        let text = items[from...].filter { $0.kind == .agent }.map(\.text).joined()
-        items.removeSubrange(from...)   // khối JSON không phải thứ để người đọc — thay bằng bảng bước bên dưới
-        guard let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"), open < close,
-              let obj = try? JSONSerialization.jsonObject(with: Data(text[open...close].utf8)) as? [String: Any],
-              let raw = obj["steps"] as? [[String: Any]] else {
-            note("\(lead.name) không trả danh sách bước đọc được — giao cả việc cho \(lead.name).")
-            return Flow(id: "auto-run", name: "", steps: [FlowStep(agent: lead.id, role: "do")])
-        }
-        let steps: [FlowStep] = raw.prefix(10).compactMap { s in
-            guard let id = s["agent"] as? String, team.contains(where: { $0.id == id }), let task = s["task"] as? String, !task.isEmpty else { return nil }
-            return FlowStep(agent: id, role: "custom", prompt: task, readOnly: s["read_only"] as? Bool ?? false)
-        }
-        guard !steps.isEmpty else { return Flow(id: "auto-run", name: "", steps: [FlowStep(agent: lead.id, role: "do")]) }
-        if steps.count > 1 || steps[0].agent != lead.id {
-            let list = steps.enumerated().map { i, s in
-                "\(i + 1). \(team.first { $0.id == s.agent }?.name ?? s.agent)\(s.readOnly ? " (chỉ đọc)" : ""): \(s.prompt)"
-            }.joined(separator: "\n")
-            let go = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-                self.ask = RoasterAsk(title: "\(lead.name) đề nghị chia việc thành \(steps.count) bước:", detail: list,
-                                      options: [("go", "Chạy", "allow_once"), ("stop", "Thôi", "reject_once")]) { cont.resume(returning: $0 == "go") }
-                tick += 1
-            }
-            guard go else { note("Đã dừng trước khi chạy."); return nil }
-        }
-        return Flow(id: "auto-run", name: "", steps: steps)
-    }
-
     /// Chạy luồng tuần tự cho một yêu cầu. Dừng ngay khi một bước hỏng, bị huỷ, hoặc người dùng không duyệt ở cửa.
-    func run(_ chosen: Flow, _ q: String, files: [RoasterAttachment]) async {
-        var flow = chosen
-        if chosen.id == FlowStore.auto.id {
-            guard let routed = await route(q) else { return }
-            flow = routed
-        }
+    func run(_ flow: Flow, _ q: String, files: [RoasterAttachment]) async {
         var previous = ""
         let n = flow.steps.count
         for (i, step) in flow.steps.enumerated() {
@@ -220,6 +195,11 @@ extension RoasterModel {
             items.append(RoasterItem(kind: .step, text: n == 1 ? kind.name : "Bước \(i + 1)/\(n) · \(kind.name)" + (step.role == "custom" ? "" : " · \(FlowRole.label(step))")))
             tick += 1
             guard let a = await member(kind, readOnly: step.readOnly) else { return }
+            // model / mức suy nghĩ khai cho RIÊNG bước này (cùng một agent có thể dùng model khác nhau ở hai bước)
+            for (category, value) in [("model", step.model), ("thought_level", step.effort)] {
+                if let value, let cfg = a.configs.first(where: { $0.category == category }), cfg.current != value { try? await a.setConfig(cfg.id, value) }
+            }
+            if let m = a.configs.first(where: { $0.category == "model" }), let i = items.indices.last, items[i].kind == .step { items[i].text += " · \(m.currentName)" }
             let from = items.count
             var text = FlowRole.prompt(step) + "\n\nYêu cầu của người dùng: " + q
             if !previous.isEmpty { text += "\n\nKết quả bước trước:\n" + previous }
@@ -256,6 +236,7 @@ struct FlowStudio: View {
     @State private var flows = FlowStore.all
     @State private var draft: Flow
     @State private var targeted = false
+    @State private var probed: [String: AgentProbe.Info] = [:]
 
     init(current: Flow?, use: @escaping (Flow) -> Void) {
         self.use = use
@@ -318,8 +299,9 @@ struct FlowStudio: View {
                             let ok = AgentCheck.available(k)
                             Button { add(k.id) } label: {
                                 HStack(spacing: 5) {
-                                    Circle().fill(ok ? Color.ok : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
-                                    Text(ok ? k.name : "\(k.name) · chưa cài").font(.t12m)
+                                    // xám: chưa cài · vàng: đã cài, đang / chưa hỏi thử · xanh: chạy thử được · đỏ: chạy thử hỏng (vd chưa đăng nhập)
+                                    Circle().fill(!ok ? Color.secondary.opacity(0.4) : probed[k.id].map { $0.ok ? Color.ok : Color.bad } ?? Color.warn).frame(width: 6, height: 6)
+                                    Text(!ok ? "\(k.name) · chưa cài" : probed[k.id].map { $0.ok ? k.name : "\(k.name) · \($0.error.prefix(40))" } ?? "\(k.name) · đang kiểm…").font(.t12m)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Capsule().fill(Color.surface))
@@ -342,7 +324,7 @@ struct FlowStudio: View {
                     } else {
                         List {
                             ForEach($draft.steps) { $step in
-                                StepCard(step: $step, index: (draft.steps.firstIndex { $0.id == step.id } ?? 0) + 1, team: team) {
+                                StepCard(step: $step, index: (draft.steps.firstIndex { $0.id == step.id } ?? 0) + 1, team: team, info: probed[step.agent]) {
                                     withAnimation(.snappy(duration: 0.15)) { draft.steps.removeAll { $0.id == step.id } }
                                 }
                                 .listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
@@ -375,7 +357,11 @@ struct FlowStudio: View {
             }
             .padding(16)
         }
-        .frame(width: 860, height: 520)
+        .frame(width: 860, height: 560)
+        .task {
+            // hỏi thử lần lượt từng agent đã cài (mỗi agent vài giây): biết chạy được chưa + lấy danh sách model cho ô chọn ở từng bước
+            for k in team where AgentCheck.available(k) { probed[k.id] = await AgentProbe.info(k) }
+        }
     }
 }
 
@@ -384,7 +370,19 @@ private struct StepCard: View {
     @Binding var step: FlowStep
     let index: Int
     let team: [AgentKind]
+    let info: AgentProbe.Info?
     let remove: () -> Void
+
+    @ViewBuilder
+    private func choice(_ category: String, _ title: String, _ value: Binding<String?>) -> some View {
+        if let cfg = info?.options(category) {
+            Picker("", selection: Binding(get: { value.wrappedValue ?? "" }, set: { value.wrappedValue = $0.isEmpty ? nil : $0 })) {
+                Text("\(title): mặc định").tag("")
+                ForEach(cfg.choices, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            .labelsHidden().fixedSize()
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -409,8 +407,22 @@ private struct StepCard: View {
             if step.role == "custom" {
                 TextField("Lời dặn cho bước này", text: $step.prompt, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder).padding(.leading, 56)
             }
+            HStack(spacing: 8) {
+                if info == nil {
+                    Text("Đang hỏi agent có những model nào…").font(.t12).foregroundStyle(.secondary)
+                } else if info?.ok == false {
+                    Text("Agent này chưa chạy được: \(info?.error ?? "") — bước sẽ dừng ở đây").font(.t12).foregroundStyle(Color.bad).lineLimit(1)
+                } else if info?.options("model") == nil {
+                    Text("Agent này không cho chọn model — dùng mặc định của nó").font(.t12).foregroundStyle(.secondary)
+                } else {
+                    choice("model", "Model", $step.model)
+                    choice("thought_level", "Mức suy nghĩ", $step.effort)
+                }
+            }
+            .controlSize(.small).padding(.leading, 56)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
+        .onChange(of: step.agent) { step.model = nil; step.effort = nil }   // model của agent cũ không có nghĩa với agent mới
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hairline))
         .onChange(of: step.role) { _, role in

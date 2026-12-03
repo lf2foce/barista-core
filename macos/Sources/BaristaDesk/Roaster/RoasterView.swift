@@ -657,11 +657,7 @@ struct RoasterColumn: View {
                         }
                     }
                     Section("Nhiều agent") {
-                        Button { model.choose(flow: FlowStore.auto) } label: {
-                            if model.flow?.id == FlowStore.auto.id { Label("Tự điều phối — agent tự chia việc", systemImage: "checkmark") }
-                            else { Text("Tự điều phối — agent tự chia việc") }
-                        }
-                        if let f = model.flow, f.id != FlowStore.auto.id { Label("Luồng: \(f.name)", systemImage: "checkmark") }
+                        if let f = model.flow { Label("Luồng: \(f.name)", systemImage: "checkmark") }
                         Button("Luồng tuỳ chỉnh…") { studio = true }
                     }
                     if !AgentStore.custom.isEmpty {
@@ -687,11 +683,11 @@ struct RoasterColumn: View {
                     if model.running { Button("Tắt agent") { model.stop() } }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(model.flow?.name ?? model.kind.name).font(.t16).foregroundStyle(.primary).lineLimit(1)
+                        Text(model.flow?.name ?? model.kind.name).font(.t16).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     }
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)   // tên dài (tên luồng) ⇒ cắt bằng "…", không đẩy vỡ các nút bên phải
                 HStack(spacing: 5) {
                     Circle().fill(model.running || model.flow != nil ? Color.ok : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                     Text(status).font(.t12).foregroundStyle(WA.meta).lineLimit(1).truncationMode(.middle)
@@ -704,6 +700,7 @@ struct RoasterColumn: View {
                     .foregroundStyle(model.linked ? Color.ok : .primary)
                     .background(Capsule().fill(Color.surface))
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+                    .lineLimit(1).fixedSize()
             }
             .buttonStyle(.plain).disabled(model.linked || model.linking)
             .help(model.linked ? "Agent đang xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
@@ -724,7 +721,7 @@ struct RoasterColumn: View {
     private var status: String {
         if model.booting { return "đang khởi động…" }
         if model.busy { return "đang làm…" }
-        if let f = model.flow { return (f.steps.isEmpty ? "tự chia việc · " : "luồng \(f.steps.count) bước · ") + model.folder.lastPathComponent }
+        if let f = model.flow { return "luồng \(f.steps.count) bước · " + model.folder.lastPathComponent }
         return (model.running ? "sẵn sàng · " : "chưa chạy · ") + model.folder.lastPathComponent
     }
 
@@ -768,7 +765,7 @@ struct RoasterColumn: View {
                 }
                 .padding(.top, 8)
             }
-            TextField(model.flow == nil ? "Nhờ \(model.kind.name) làm gì đó…" : model.flow?.steps.isEmpty == true ? "Giao việc — các agent tự chia nhau…" : "Giao việc cho luồng “\(model.flow?.name ?? "")”…", text: $desk.draft, axis: .vertical)
+            TextField(model.flow == nil ? "Nhờ \(model.kind.name) làm gì đó…" : "Giao việc cho luồng “\(model.flow?.name ?? "")”…", text: $desk.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.top, 8).padding(.trailing, 8)

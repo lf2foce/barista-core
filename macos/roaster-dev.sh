@@ -7,5 +7,7 @@ BARISTA_ROASTER=1 swift build
 BIN=.build/debug/BaristaDesk
 ID=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')
 if [ -n "$ID" ]; then codesign --force --sign "$ID" --identifier com.phenau.barista.desk.roaster-dev "$BIN"; else echo "không có chứng thư Apple Development — chạy bản chưa ký"; fi
+# --build-only: chỉ dựng + ký, KHÔNG đụng app đang chạy (tắt app giữa chừng là cắt luôn việc agent đang làm)
+[ "${1:-}" = "--build-only" ] && exit 0
 pkill -f "$BIN" 2>/dev/null || true
-[ "${1:-}" = "--build-only" ] || exec "$BIN"
+exec "$BIN"
