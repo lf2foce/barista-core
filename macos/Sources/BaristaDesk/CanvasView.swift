@@ -383,6 +383,11 @@ struct CardFrame: View {
                     Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                // thẻ kết quả dạng bảng chưa có màn riêng ⇒ ghim thành màn của mình (thứ hay hỏi không phải hỏi lại)
+                if case .card(let c) = item, !c.isProposal, c.query != nil, case .table? = c.page {
+                    Button { Task { await desk.pinCard(c) } } label: { Image(systemName: "pin") }
+                        .buttonStyle(.borderless).help("Ghim thành màn của tôi trên thanh bên")
+                }
                 Button { if let onClose { onClose() } else { withAnimation(.snappy) { desk.close(item.id) } } } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless).help("Đóng thẻ")
             }

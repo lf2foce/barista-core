@@ -40,3 +40,4 @@ backend/dev-fixtures/
 
 # ADR nội bộ ở ../barista-docs/decisions (16/11/2026) — được đặt lối tắt cục bộ docs/decisions trỏ sang đó, không đưa lên repo
 docs/decisions
+macos/.build-store/

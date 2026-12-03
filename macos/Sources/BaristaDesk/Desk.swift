@@ -176,6 +176,32 @@ final class Desk {
         }
     }
 
+    /// Ghim một THẺ KẾT QUẢ trợ lý vừa mở (báo cáo không có màn riêng) thành màn của riêng mình trên thanh bên — dùng app tự ghép (ADR 0098):
+    /// tạo app một khối bảng đọc đúng truy vấn + tham số của thẻ. Mỗi lần mở chạy lại bằng quyền người xem, nên số luôn mới. Khối không dựng được
+    /// ⇒ xoá app vừa tạo, không để lại màn trống.
+    func pinCard(_ card: ChatCard) async {
+        guard let query = card.query else { return }
+        let title = String(card.title.prefix(80))
+        do {
+            let made = try await api.command("apps.create", ["title": .string(title), "pin": .bool(true)], key: UUID().uuidString)
+            guard made.status == "ok", case .object(let out)? = made.output, let appId = out["app_id"]?.text, !appId.isEmpty else {
+                show(made.error.isEmpty ? "Không ghim được" : made.error, isError: true); return
+            }
+            let block: JSON = .object(["kind": .string("table"), "title": .string(title),
+                                       "source": .object(["query": .string(query), "input": .object(card.input ?? [:])])])
+            let added = try await api.command("apps.add_block", ["app_id": .string(appId), "block": block], key: UUID().uuidString)
+            guard added.status == "ok" else {
+                _ = try? await api.command("apps.delete", ["app_id": .string(appId)], key: UUID().uuidString)
+                show(added.error.isEmpty ? "Thẻ này chưa ghim được thành màn" : added.error, isError: true); return
+            }
+            try await reloadManifest()
+            show("Đã ghim “\(title)” lên thanh bên")
+            if let spec = manifest?.workspaces.flatMap(\.screens).first(where: { $0.key == "app-\(appId)" }) { open(.screen(spec)) }
+        } catch {
+            show(error.localizedDescription, isError: true)
+        }
+    }
+
     private func reloadManifest() async throws {
         #if os(iOS)
         manifest = try await api.manifest().forPhone()

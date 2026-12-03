@@ -336,20 +336,23 @@ final class ACPAgent {
 
     func noteMode(_ id: String) { modeId = id }
 
-    /// Các phiên cũ agent còn giữ cho thư mục này: (mã, tiêu đề, lần cuối). Agent không hỗ trợ ⇒ [].
+    /// Các phiên cũ agent còn giữ trên máy, MỌI thư mục: (mã, tiêu đề, lần cuối, thư mục) — agent lưu phiên theo thư mục làm việc. Không hỗ trợ ⇒ [].
     @MainActor
-    func sessions() async -> [(String, String, String)] {
-        guard canList, let r = try? await call("session/list", ["cwd": cwd]) else { return [] }
+    func sessions() async -> [(String, String, String, String)] {
+        guard canList, let r = try? await call("session/list", [:]) else { return [] }
         return (r["sessions"] as? [[String: Any]] ?? []).compactMap {
             guard let id = $0["sessionId"] as? String else { return nil }
-            return (id, $0["title"] as? String ?? "", $0["updatedAt"] as? String ?? "")
+            return (id, $0["title"] as? String ?? "", $0["updatedAt"] as? String ?? "", $0["cwd"] as? String ?? cwd)
         }
     }
 
-    /// Mở lại một phiên: agent PHÁT LẠI lịch sử qua ``session/update`` rồi mới trả lời.
+    var folder: String { cwd }
+
+    /// Mở lại một phiên (ở đúng thư mục của phiên đó): agent PHÁT LẠI lịch sử qua ``session/update`` rồi mới trả lời.
     @MainActor
-    func load(_ id: String) async throws {
-        let r = try await call("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": mcp])
+    func load(_ id: String, cwd dir: String) async throws {
+        let r = try await call("session/load", ["sessionId": id, "cwd": dir, "mcpServers": mcp])
+        cwd = dir
         sessionId = id
         readModes(r)
     }

@@ -56,7 +56,7 @@ final class RoasterModel: ObservableObject {
     @Published var linked = false
     @Published var linking = false
     @Published var ask: RoasterAsk?
-    @Published var sessions: [(String, String, String)] = []
+    @Published var sessions: [(String, String, String, String)] = []   // (mã, tiêu đề, lần cuối, thư mục)
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
     @Published var modes: [(String, String, String)] = []
     @Published var modeId = ""
@@ -158,6 +158,12 @@ final class RoasterModel: ObservableObject {
                 }
             }
             lastMCP = mcp
+            defer {
+                // luôn khởi động ở chế độ HỎI TỪNG VIỆC, kể cả khi cấu hình agent trên máy để tự duyệt — tự duyệt là lựa chọn của từng phiên
+                if let ask = a.modes.first(where: { $0.0 == "default" })?.0, a.modeId != ask, !a.sessionId.isEmpty {
+                    Task { await self.setMode(ask) }
+                }
+            }
             do {
                 try await a.open(cwd: folder, mcp: mcp)
             } catch let e as ACPError where e.needsLogin {
@@ -352,12 +358,27 @@ final class RoasterModel: ObservableObject {
         }
     }
 
-    func openSession(_ id: String) async {
+    func openSession(_ id: String, folder dir: String) async {
         guard !busy, let a = agent else { return }
         items = []
         busy = true
         defer { busy = false; closeWork() }
-        do { try await a.load(id) } catch { note("Không mở lại được phiên: \(error.localizedDescription)") }
+        do {
+            try await a.load(id, cwd: dir)
+            folder = URL(fileURLWithPath: dir)
+            syncModes()
+        } catch { note("Không mở lại được phiên: \(error.localizedDescription)") }
+    }
+
+    /// Phiên của thư mục đang chọn trước, rồi tới các thư mục khác; mới nhất lên đầu.
+    var sessionGroups: [(String, [(String, String, String, String)])] {
+        let sorted = sessions.sorted { $0.2 > $1.2 }
+        let here = sorted.filter { $0.3 == folder.path }
+        var out: [(String, [(String, String, String, String)])] = here.isEmpty ? [] : [("Thư mục này · \(folder.lastPathComponent)", Array(here.prefix(15)))]
+        for dir in Set(sorted.map(\.3)).subtracting([folder.path]).sorted() {
+            out.append((URL(fileURLWithPath: dir).lastPathComponent, Array(sorted.filter { $0.3 == dir }.prefix(8))))
+        }
+        return out
     }
 
     private func closeWork() {
@@ -465,6 +486,9 @@ struct AgentModeSwitch: View {
         }
         .pickerStyle(.segmented).labelsHidden().controlSize(.small)
         .frame(width: 180)
+        .onChange(of: gate.local) { _, on in
+            if on, !gate.model.linked, !gate.model.linking { Task { await gate.model.link() } }   // agent tại máy mà không thấy Barista thì trả lời sai chỗ
+        }
         .help("Barista: trợ lý chạy trên máy chủ, dùng được ở mọi thiết bị. Tại máy: agent cài trên máy này (Claude Code, Codex) — đụng được tệp, lệnh, trình duyệt.")
         .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
@@ -507,6 +531,15 @@ struct RoasterColumn: View {
                 .onChange(of: model.busy) { proxy.scrollTo("end", anchor: .bottom) }
             }
             if let ask = model.ask { PermissionCard(ask: ask) { model.decide($0) } }
+            if !model.linked {
+                Button { Task { await model.link() } } label: {
+                    Label(model.linking ? "Đang chờ bạn đồng ý trên trình duyệt…" : "Agent chưa xem được dữ liệu Barista — bấm để cho xem",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.t12m).foregroundStyle(Color.warn).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                }
+                .buttonStyle(.plain).disabled(model.linking)
+            }
             composer
         }
         .background(WA.wall)
@@ -548,6 +581,7 @@ struct RoasterColumn: View {
                         if !AgentStore.custom.isEmpty {
                             Divider()
                             ForEach(AgentStore.custom) { k in Button("Sửa “\(k.name)”…") { editing = k } }
+                            Button("Mở tệp cấu hình (JSON) trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([AgentStore.file]) }
                         }
                     }
                     Section("Thư mục làm việc") {
@@ -580,9 +614,13 @@ struct RoasterColumn: View {
             HeaderPill {
                 HeaderIcon(symbol: "square.and.pencil", help: "Phiên mới") { Task { await model.newSession() } }
                 Menu {
-                    if model.sessions.isEmpty { Text(model.running ? "Chưa có phiên cũ cho thư mục này" : "Gửi một câu để agent chạy, rồi xem phiên cũ") }
-                    ForEach(model.sessions.prefix(20), id: \.0) { s in
-                        Button(s.1.isEmpty ? "(không tên)" : s.1) { Task { await model.openSession(s.0) } }
+                    if model.sessions.isEmpty { Text(model.running ? "Chưa có phiên cũ nào" : "Gửi một câu để agent chạy, rồi xem phiên cũ") }
+                    ForEach(model.sessionGroups, id: \.0) { group in
+                        Section(group.0) {
+                            ForEach(group.1, id: \.0) { s in
+                                Button(s.1.isEmpty ? "(không tên)" : s.1) { Task { await model.openSession(s.0, folder: s.3) } }
+                            }
+                        }
                     }
                 } label: { HeaderGlyph(symbol: "clock.arrow.circlepath") }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
