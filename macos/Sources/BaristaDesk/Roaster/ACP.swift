@@ -196,7 +196,9 @@ final class ACPAgent {
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {
                 guard let self else { return }
-                let why = "agent đã dừng (mã \(p.terminationStatus))" + (self.lastStderr.isEmpty ? "" : ": " + self.lastStderr.suffix(300))
+                // chỉ kèm dòng lỗi cuối khi agent THOÁT LỖI; nhật ký thường của agent không phải thứ cho người dùng đọc
+                let last = self.lastStderr.split(separator: "\n").last.map { String($0.prefix(200)) } ?? ""
+                let why = p.terminationStatus == 0 || last.isEmpty ? "agent đã dừng" : "agent đã dừng (mã \(p.terminationStatus)): \(last)"
                 for (_, done) in self.pending { done(.failure(ACPError(message: why))) }
                 self.pending = [:]
                 self.onExit?(why)

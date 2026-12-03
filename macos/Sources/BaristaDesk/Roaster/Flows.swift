@@ -240,82 +240,175 @@ extension RoasterModel {
     }
 }
 
-/// Bảng sửa luồng: kéo để đổi thứ tự bước; mỗi bước chọn agent (agent chưa cài hiện mờ), vai, chỉ đọc, chờ duyệt.
-struct FlowEditor: View {
-    @State var flow: Flow
-    /// Lưu ⇒ luồng vừa lưu (chọn dùng luôn); xoá ⇒ nil.
-    let done: (Flow?) -> Void
+/// XƯỞNG LUỒNG: một bảng duy nhất để chọn / ghép luồng. Trái: các luồng (mẫu có sẵn + của mình). Phải: kéo agent ĐANG CÓ trên máy thả vào
+/// danh sách bước (hoặc bấm để thêm), kéo bước để đổi thứ tự, mỗi bước chọn vai / chỉ đọc / chờ duyệt.
+struct FlowStudio: View {
+    /// Luồng người dùng bấm "Dùng luồng này".
+    let use: (Flow) -> Void
     @Environment(\.dismiss) private var dismiss
-    private var exists: Bool { FlowStore.all.contains { $0.id == flow.id } }
+    @State private var flows = FlowStore.all
+    @State private var draft: Flow
+    @State private var targeted = false
+
+    init(current: Flow?, use: @escaping (Flow) -> Void) {
+        self.use = use
+        let start = FlowStore.all.first { $0.id == current?.id } ?? FlowStore.all.first ?? Flow(id: UUID().uuidString, name: "Luồng mới", steps: [])
+        _draft = State(initialValue: start)
+    }
+
+    private var team: [AgentKind] { AgentKind.all }
     private var valid: Bool {
-        !flow.name.trimmingCharacters(in: .whitespaces).isEmpty && !flow.steps.isEmpty
-            && flow.steps.allSatisfy { $0.role != "custom" || !$0.prompt.trimmingCharacters(in: .whitespaces).isEmpty }
+        !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && !draft.steps.isEmpty
+            && draft.steps.allSatisfy { $0.role != "custom" || !$0.prompt.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    private func add(_ agentId: String) {
+        guard draft.steps.count < 10, let k = team.first(where: { $0.id == agentId }), AgentCheck.available(k) else { return }
+        // đoán vai theo vị trí: bước đầu lập kế hoạch (chỉ đọc, chờ duyệt) nếu sau đó còn bước; còn lại là làm — sửa được ngay trên dòng
+        withAnimation(.snappy(duration: 0.15)) { draft.steps.append(FlowStep(agent: agentId, role: agentId == "gemini" ? "image" : "do")) }
+    }
+
+    private func commit() {
+        if let i = flows.firstIndex(where: { $0.id == draft.id }) { flows[i] = draft } else { flows.append(draft) }
+        FlowStore.save(flows)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(exists ? "Sửa luồng" : "Luồng mới").font(.t16)
-            TextField("Tên luồng (vd Kế hoạch → Làm → Rà lại)", text: $flow.name).textFieldStyle(.roundedBorder)
-            List {
-                ForEach($flow.steps) { $step in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                            Text("\((flow.steps.firstIndex { $0.id == step.id } ?? 0) + 1)").font(.t12m).foregroundStyle(.secondary).frame(width: 14)
-                            Picker("", selection: $step.agent) {
-                                ForEach(AgentKind.all) { k in
-                                    if AgentCheck.available(k) { Text(k.name).tag(k.id) } else { Text("\(k.name) — chưa cài").tag(k.id).disabled(true) }
+        HStack(spacing: 0) {
+            // ── trái: các luồng ──
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Luồng").font(.t12m).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.bottom, 2)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(flows) { f in
+                            Button { draft = f } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(f.name.isEmpty ? "(chưa đặt tên)" : f.name).font(.t14).lineLimit(1)
+                                    Text("\(f.steps.count) bước").font(.t12).foregroundStyle(.secondary)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(f.id == draft.id ? Color.accent.opacity(0.14) : .clear))
+                                .contentShape(Rectangle())
                             }
-                            .labelsHidden().frame(width: 170)
-                            Picker("", selection: $step.role) {
-                                ForEach(FlowRole.all, id: \.0) { Text($0.1).tag($0.0) }
-                            }
-                            .labelsHidden().frame(width: 130)
-                            Toggle("Chỉ đọc", isOn: $step.readOnly).toggleStyle(.checkbox)
-                                .help("Bước này chỉ đọc và nghĩ: mọi lời xin phép đụng tới máy bị từ chối")
-                            Toggle("Chờ duyệt", isOn: $step.gate).toggleStyle(.checkbox)
-                                .help("Xong bước này thì dừng, bạn bấm Làm tiếp mới sang bước sau")
-                            Spacer(minLength: 0)
-                            Button { flow.steps.removeAll { $0.id == step.id } } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.borderless).disabled(flow.steps.count <= 1)
-                        }
-                        if step.role == "custom" {
-                            TextField("Lời dặn cho bước này", text: $step.prompt, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
-                                .padding(.leading, 38)
+                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.vertical, 3)
                 }
-                .onMove { flow.steps.move(fromOffsets: $0, toOffset: $1) }
+                Button("Luồng mới", systemImage: "plus") { draft = Flow(id: UUID().uuidString, name: "", steps: []) }
+                    .buttonStyle(.borderless).padding(.horizontal, 8)
             }
-            .frame(height: 230)
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairline))
-            HStack {
-                Button("Thêm bước", systemImage: "plus") { flow.steps.append(FlowStep(agent: flow.steps.last?.agent ?? "claude", role: "do")) }
-                    .disabled(flow.steps.count >= 10)
-                Text("Các bước chạy lần lượt từ trên xuống; kết quả bước trước đưa cho bước sau. Kéo để đổi thứ tự.")
+            .padding(12).frame(width: 220).background(Color.surface2.opacity(0.5))
+            Rectangle().fill(Color.hairline).frame(width: 1)
+
+            // ── phải: ghép luồng ──
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Tên luồng", text: $draft.name).textFieldStyle(.plain).font(.t16)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Agent đang có trên máy — kéo thả xuống dưới, hoặc bấm để thêm").font(.t12).foregroundStyle(.secondary)
+                    FlowRow(spacing: 6) {
+                        ForEach(team) { k in
+                            let ok = AgentCheck.available(k)
+                            Button { add(k.id) } label: {
+                                HStack(spacing: 5) {
+                                    Circle().fill(ok ? Color.ok : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
+                                    Text(ok ? k.name : "\(k.name) · chưa cài").font(.t12m)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Capsule().fill(Color.surface))
+                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14)))
+                                .opacity(ok ? 1 : 0.5)
+                            }
+                            .buttonStyle(.plain).disabled(!ok)
+                            .draggable(k.id)
+                            .help(ok ? (FlowStore.strengths[k.id] ?? "Agent bạn tự thêm") : "Chưa cài trên máy này — cài và đăng nhập rồi mở lại bảng")
+                        }
+                    }
+                }
+                Group {
+                    if draft.steps.isEmpty {
+                        VStack(spacing: 6) {
+                            Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.tertiary)
+                            Text("Kéo agent vào đây để thêm bước đầu tiên").font(.t14).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach($draft.steps) { $step in
+                                StepCard(step: $step, index: (draft.steps.firstIndex { $0.id == step.id } ?? 0) + 1, team: team) {
+                                    withAnimation(.snappy(duration: 0.15)) { draft.steps.removeAll { $0.id == step.id } }
+                                }
+                                .listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
+                            }
+                            .onMove { draft.steps.move(fromOffsets: $0, toOffset: $1) }
+                        }
+                        .listStyle(.plain).scrollContentBackground(.hidden)
+                    }
+                }
+                .frame(height: 280)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(targeted ? Color.accent.opacity(0.08) : Color.surface2.opacity(0.4)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(targeted ? Color.accent : Color.hairline, style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: targeted ? [6] : [])))
+                .dropDestination(for: String.self) { ids, _ in ids.forEach(add); return !ids.isEmpty } isTargeted: { targeted = $0 }
+                Text("Các bước chạy lần lượt từ trên xuống; kết quả bước trước đưa cho bước sau. Kéo một bước để đổi thứ tự. Tối đa 10 bước.")
                     .font(.t12).foregroundStyle(.secondary)
+                HStack {
+                    if flows.contains(where: { $0.id == draft.id }) {
+                        Button("Xoá luồng", role: .destructive) {
+                            flows.removeAll { $0.id == draft.id }
+                            FlowStore.save(flows)
+                            draft = flows.first ?? Flow(id: UUID().uuidString, name: "", steps: [])
+                        }
+                    }
+                    Spacer()
+                    Button("Đóng") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Lưu") { commit() }.disabled(!valid)
+                    Button("Dùng luồng này") { commit(); use(draft); dismiss() }.keyboardShortcut(.defaultAction).disabled(!valid)
+                }
             }
-            HStack {
-                if exists {
-                    Button("Xoá luồng", role: .destructive) {
-                        FlowStore.save(FlowStore.all.filter { $0.id != flow.id })
-                        done(nil); dismiss()
+            .padding(16)
+        }
+        .frame(width: 860, height: 520)
+    }
+}
+
+/// Một bước trong xưởng: số thứ tự, agent, vai, hai công tắc; vai "Tự dặn" mở ô lời dặn.
+private struct StepCard: View {
+    @Binding var step: FlowStep
+    let index: Int
+    let team: [AgentKind]
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).help("Kéo để đổi thứ tự")
+                Text("\(index)").font(.t12m).foregroundStyle(.white).frame(width: 20, height: 20).background(Circle().fill(Color.accent))
+                Picker("", selection: $step.agent) {
+                    ForEach(team) { k in
+                        if AgentCheck.available(k) { Text(k.name).tag(k.id) } else { Text("\(k.name) — chưa cài").tag(k.id).disabled(true) }
                     }
                 }
-                Spacer()
-                Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Lưu và dùng") {
-                    var list = FlowStore.all
-                    if let i = list.firstIndex(where: { $0.id == flow.id }) { list[i] = flow } else { list.append(flow) }
-                    FlowStore.save(list)
-                    done(flow); dismiss()
-                }
-                .keyboardShortcut(.defaultAction).disabled(!valid)
+                .labelsHidden().frame(width: 150)
+                Picker("", selection: $step.role) { ForEach(FlowRole.all, id: \.0) { Text($0.1).tag($0.0) } }
+                    .labelsHidden().frame(width: 125)
+                Toggle("Chỉ đọc", isOn: $step.readOnly).toggleStyle(.checkbox)
+                    .help("Bước này chỉ đọc và nghĩ: mọi lời xin phép đụng tới máy bị từ chối")
+                Toggle("Chờ duyệt", isOn: $step.gate).toggleStyle(.checkbox)
+                    .help("Xong bước này thì dừng, bạn bấm Làm tiếp mới sang bước sau")
+                Spacer(minLength: 0)
+                Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain).help("Bỏ bước này")
+            }
+            if step.role == "custom" {
+                TextField("Lời dặn cho bước này", text: $step.prompt, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder).padding(.leading, 56)
             }
         }
-        .padding(20).frame(width: 720)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hairline))
+        .onChange(of: step.role) { _, role in
+            if role == "plan" || role == "review" { step.readOnly = true }   // hai vai này vốn chỉ đọc — bật sẵn, người dùng tắt được
+        }
     }
 }
 #endif

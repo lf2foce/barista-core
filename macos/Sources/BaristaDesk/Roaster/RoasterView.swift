@@ -202,6 +202,13 @@ final class RoasterModel: ObservableObject {
     }
 
     /// Gửi câu hỏi lúc agent còn đang khởi động ⇒ chờ lượt khởi động này xong (phiên chưa mở mà gửi thì agent báo lỗi).
+    /// Mở khung ⇒ chạy agent nếu CHƯA chạy. Cờ ``booting`` đặt ngay tại đây (đồng bộ): khung hiện hai lần liền nhau cũng chỉ khởi động một lần.
+    func ensureStarted() {
+        guard flow == nil, agent == nil, !booting else { return }
+        booting = true
+        Task { await start() }
+    }
+
     /// Các lần khởi động XẾP HÀNG (lần sau chờ lần trước xong): hai lần chạy chồng nhau thì lần này tắt tiến trình của lần kia (đã gặp 03/12 —
     /// "agent đã dừng (mã 15)" hai lần, không agent nào sống).
     func start() async {
@@ -231,18 +238,14 @@ final class RoasterModel: ObservableObject {
                 self?.tick += 1
             }
             a.onExit = { [weak self] why in
-                guard let self, self.agent === a else { return }
+                guard let self, self.agent === a else { return }   // agent đã bị thay / tắt có chủ ý ⇒ im lặng
                 self.agent = nil
                 self.busy = false
+                self.modes = []
+                self.configs = []
                 self.note(why)
             }
             let mcp = await baristaMCP()
-            defer {
-                // luôn khởi động ở chế độ HỎI TỪNG VIỆC, kể cả khi cấu hình agent trên máy để tự duyệt — tự duyệt là lựa chọn của từng phiên
-                if let ask = a.modes.first(where: { $0.0 == "default" })?.0, a.modeId != ask, !a.sessionId.isEmpty {
-                    Task { await self.setMode(ask) }
-                }
-            }
             do {
                 try await a.open(cwd: folder, mcp: mcp)
             } catch let e as ACPError where e.needsLogin {
@@ -257,6 +260,8 @@ final class RoasterModel: ObservableObject {
                     throw e
                 }
             }
+            // luôn khởi động ở chế độ HỎI TỪNG VIỆC, kể cả khi cấu hình agent trên máy để tự duyệt — tự duyệt là lựa chọn của từng phiên
+            if a.modes.contains(where: { $0.0 == "default" }), a.modeId != "default" { try? await a.setMode("default") }
             syncModes()
             await applyPreferred()
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
@@ -565,7 +570,7 @@ struct RoasterColumn: View {
     @ObservedObject private var model = RoasterGate.shared.model
     @Environment(Desk.self) private var desk
     @State private var editing: AgentKind?
-    @State private var editingFlow: Flow?
+    @State private var studio = false
     @State private var showSessions = false
     @State private var dropping = false
     @FocusState private var focused: Bool
@@ -621,11 +626,11 @@ struct RoasterColumn: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in model.drop(providers); return true }
         .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
-        .sheet(item: $editingFlow) { f in FlowEditor(flow: f) { saved in if let saved { model.choose(flow: saved) } else { model.objectWillChange.send() } } }
+        .sheet(isPresented: $studio) { FlowStudio(current: model.flow) { model.choose(flow: $0) } }
         .onAppear {
             focused = true
             // khởi động agent ngay khi mở khung (không chờ câu hỏi đầu): bộ chọn model / mức suy nghĩ / chế độ quyền hiện sẵn, câu đầu không phải chờ
-            if model.flow == nil, !model.running, !model.booting { Task { await model.start() } }
+            model.ensureStarted()
         }
         .onChange(of: desk.focusChat) { focused = true }
     }
@@ -653,17 +658,8 @@ struct RoasterColumn: View {
                             if model.flow?.id == FlowStore.auto.id { Label("Tự điều phối — agent tự chia việc", systemImage: "checkmark") }
                             else { Text("Tự điều phối — agent tự chia việc") }
                         }
-                    }
-                    Section("Luồng cố định — bạn khai sẵn các bước") {
-                        ForEach(FlowStore.all) { f in
-                            Button { model.choose(flow: f) } label: { if f.id == model.flow?.id { Label(f.name, systemImage: "checkmark") } else { Text(f.name) } }
-                        }
-                        Menu("Tạo / sửa luồng…") {
-                            Button("Luồng mới…") { editingFlow = Flow(id: UUID().uuidString, name: "", steps: [FlowStep(agent: "claude", role: "do")]) }
-                            Divider()
-                            ForEach(FlowStore.all) { f in Button("Sửa “\(f.name)”…") { editingFlow = f } }
-                            Button("Mở tệp luồng (JSON) trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([FlowStore.file]) }
-                        }
+                        if let f = model.flow, f.id != FlowStore.auto.id { Label("Luồng: \(f.name)", systemImage: "checkmark") }
+                        Button("Luồng tuỳ chỉnh…") { studio = true }
                     }
                     if !AgentStore.custom.isEmpty {
                         Section("Agent bạn tự thêm") {
