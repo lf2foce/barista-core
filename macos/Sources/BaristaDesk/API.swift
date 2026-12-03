@@ -346,3 +346,16 @@ struct API: Sendable {
         }
     }
 }
+
+#if ROASTER && os(macOS)
+extension API {
+    /// Kết quả THÔ (JSON) của một truy vấn — Roaster dựng thẻ từ kết quả công cụ Barista của agent ngoài (ADR 0275). Lỗi / không có quyền ⇒ ném.
+    func queryJSON(_ name: String, _ input: [String: Any]) async throws -> [String: Any] {
+        let (d, c) = try await request("/v1/queries/\(name)", method: "POST", body: try JSONSerialization.data(withJSONObject: input),
+                                       headers: ["Content-Type": "application/json"])
+        guard (200..<300).contains(c), let env = try JSONSerialization.jsonObject(with: d) as? [String: Any], env["status"] as? String == "ok",
+              let out = env["output"] as? [String: Any] else { throw APIError(message: "không chạy được \(name)", status: c) }
+        return out
+    }
+}
+#endif

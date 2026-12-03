@@ -45,7 +45,12 @@ enum RoasterBlock: Identifiable {
 final class RoasterModel: ObservableObject {
     @Published var items: [RoasterItem] = []
     @Published var kind = AgentKind.all[0]
-    @Published var folder = FileManager.default.homeDirectoryForCurrentUser
+    @Published var folder: URL = {
+        // thư mục riêng cho Roaster, không phải thư mục nhà: agent không kéo theo ghi chú dự án lập trình của người dùng, phiên cũng gom một chỗ
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appending(path: "Barista")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
     @Published var busy = false
     @Published var booting = false
     @Published var linked = false
@@ -55,6 +60,7 @@ final class RoasterModel: ObservableObject {
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
     @Published var modes: [(String, String, String)] = []
     @Published var modeId = ""
+    @Published var configs: [ACPConfig] = []   // model, mức suy nghĩ — agent khai, mặc định theo cấu hình của chính agent trên máy
     private var agent: ACPAgent?
     private var planner: ACPAgent?          // chế độ hai agent: agent lập kế hoạch (chạy lần đầu cần tới)
     private var lastMCP: [[String: Any]] = []
@@ -69,6 +75,12 @@ final class RoasterModel: ObservableObject {
     private func syncModes() {
         modes = agent?.modes ?? []
         modeId = agent?.modeId ?? ""
+        configs = (agent?.configs ?? []).filter { $0.category == "model" || $0.category == "thought_level" }
+    }
+
+    func setConfig(_ id: String, _ value: String) async {
+        guard let a = agent else { return }
+        do { try await a.setConfig(id, value); syncModes() } catch { note("Không đổi được: \(error.localizedDescription)") }
     }
 
     func setMode(_ id: String) async {
@@ -201,7 +213,7 @@ final class RoasterModel: ObservableObject {
             let from = items.count
             let why = try await p.prompt("Hãy LẬP KẾ HOẠCH cho yêu cầu dưới đây. Chỉ đọc và tìm hiểu; KHÔNG sửa tệp, KHÔNG chạy lệnh làm thay đổi gì. "
                                          + "Trả về kế hoạch ngắn gọn theo từng bước đánh số, mỗi bước nói rõ làm gì và ở đâu, để một agent khác thực hiện.\n\nYêu cầu: " + q,
-                                         context: linked ? context() : "")
+                                         context: frame())
             closeWork()
             guard why == "end_turn" else { note("\(name) dừng: \(why)"); return nil }
             let text = items[from...].filter { $0.kind == .agent }.map(\.text).joined(separator: "\n\n")
@@ -255,7 +267,7 @@ final class RoasterModel: ObservableObject {
                 + "Yêu cầu: \(q)\n\nKế hoạch:\n\(steps)"
         }
         do {
-            let why = try await a.prompt(task, context: linked ? context() : "")
+            let why = try await a.prompt(task, context: frame())
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
         } catch {
@@ -282,7 +294,20 @@ final class RoasterModel: ObservableObject {
         do { try await a.newSession(); syncModes() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
     }
 
-    /// Người dùng đang xem gì trong Barista — gửi kèm câu hỏi để "khách này", "bảng này" có nghĩa. Chỉ tên màn + tham số, không gửi dữ liệu.
+    /// Lời dặn gửi kèm MỖI câu hỏi: agent đang ở trong Barista, dữ liệu công ty chỉ lấy qua công cụ Barista. Thiếu câu này agent tự tìm đường
+    /// khác bằng thứ có trên máy (đã gặp 03/12: hỏi "khách nào đến hạn gọi" khi chưa nối ⇒ agent ssh vào máy chủ theo ghi chú lập trình của người dùng).
+    private func frame() -> String {
+        let rule = "[Bạn đang chạy trong ứng dụng Barista (phần mềm vận hành doanh nghiệp) trên máy người dùng. Câu hỏi về dữ liệu công ty — khách, lead, "
+            + "giao dịch, công nợ, việc, lịch, báo cáo — CHỈ trả lời bằng công cụ của máy chủ MCP tên “barista” (list_reports → run_report; muốn ghi: "
+            + "list_actions → propose_action, người dùng bấm Xác nhận trong Barista). KHÔNG tự tìm dữ liệu đó bằng đường khác: không ssh, không truy vấn "
+            + "cơ sở dữ liệu, không đọc mã nguồn hay ghi chú trên máy để đoán. "
+        if !linked {
+            return rule + "Hiện CHƯA có công cụ barista: nếu câu hỏi cần dữ liệu công ty, đừng làm gì khác — nói người dùng bấm nút “Cho xem Barista” ở đầu khung rồi hỏi lại.]"
+        }
+        return rule + "Số liệu lấy nguyên từ kết quả công cụ, không tự tính lại.]" + context()
+    }
+
+    /// Người dùng đang xem gì trong Barista — để "khách này", "bảng này" có nghĩa. Chỉ tên màn + tham số, không gửi dữ liệu.
     private func context() -> String {
         guard let desk, let active = desk.active else { return "" }
         switch active {
@@ -300,11 +325,22 @@ final class RoasterModel: ObservableObject {
         let id = items[i].id
         func chip(_ s: String) { if let j = items.firstIndex(where: { $0.id == id }) { items[j].chip = s } }
         if items[i].tool.contains("run_report"), let name = raw["name"] as? String {
-            let title = desk.screen(for: name)?.title ?? name
-            let card: [String: Any] = ["id": "roaster-\(items[i].toolId)", "kind": "page", "title": title, "query": name, "input": raw["input"] as? [String: Any] ?? [:]]
-            guard let d = try? JSONSerialization.data(withJSONObject: card), let c = try? JSONDecoder().decode(ChatCard.self, from: d) else { return }
-            desk.open(.card(c))
-            chip("Đã mở bên phải")
+            let input = raw["input"] as? [String: Any] ?? [:]
+            let cardId = "roaster-\(items[i].toolId)"
+            Task {
+                var card: [String: Any] = ["id": cardId, "kind": "page", "query": name, "input": input]
+                if let spec = desk.screen(for: name) {
+                    card["title"] = spec.title   // trùng một màn ⇒ khung bên phải tự chạy lại với bộ lọc, thao tác, xuất Excel của màn đó
+                } else {
+                    // báo cáo không có màn riêng ⇒ chạy lại một lần BẰNG QUYỀN NGƯỜI DÙNG trong app, gắn kết quả vào thẻ
+                    guard let page = try? await desk.api.queryJSON(name, input) else { return }
+                    card["page"] = page
+                    card["title"] = page["title"] as? String ?? name
+                }
+                guard let d = try? JSONSerialization.data(withJSONObject: card), let c = try? JSONDecoder().decode(ChatCard.self, from: d) else { return }
+                desk.open(.card(c))
+                chip("Đã mở bên phải")
+            }
         } else if items[i].tool.contains("propose_action") {
             let proposalId = (items[i].output.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["id"] as? String
             Task {
@@ -363,6 +399,9 @@ final class RoasterModel: ObservableObject {
             if u["content"] != nil || u["rawOutput"] != nil, case let s = ACPText.output(content: u["content"], raw: u["rawOutput"]), !s.isEmpty {
                 items[i].output = s
             }
+        case "config_option_update":
+            agent?.noteConfigs(u["configOptions"]); syncModes()
+            return
         case "current_mode_update":
             if let id = u["currentModeId"] as? String { agent?.noteMode(id); syncModes() }
             return
@@ -589,6 +628,22 @@ struct RoasterColumn: View {
                 .textFieldStyle(.plain).font(.t14).lineLimit(1...8).focused($focused)
                 .onSubmit(send)
                 .padding(.vertical, 6)
+            ForEach(model.configs) { cfg in
+                Menu {
+                    Section(cfg.name) {
+                        ForEach(cfg.choices, id: \.0) { c in
+                            Button { Task { await model.setConfig(cfg.id, c.0) } } label: {
+                                if c.0 == cfg.current { Label(c.1, systemImage: "checkmark") } else { Text(c.1) }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(cfg.currentName).font(.t12m).foregroundStyle(.secondary).lineLimit(1)
+                        .padding(.horizontal, 6).frame(height: 28)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .help(cfg.name)
+            }
             if !model.modes.isEmpty {
                 Menu {
                     Section("Agent được tự làm tới đâu") {

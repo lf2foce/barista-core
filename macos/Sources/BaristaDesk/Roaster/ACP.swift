@@ -114,6 +114,33 @@ enum ACPText {
     }
 }
 
+/// Một lựa chọn cấu hình agent khai cho phiên (model, mức suy nghĩ…) — chỉ kiểu "select".
+struct ACPConfig: Identifiable {
+    let id: String
+    let name: String
+    let category: String   // model | thought_level | mode | …
+    var current: String
+    let choices: [(String, String)]   // (giá trị, tên)
+
+    var currentName: String { choices.first { $0.0 == current }?.1 ?? current }
+
+    static func parse(_ raw: Any?) -> [ACPConfig] {
+        (raw as? [[String: Any]] ?? []).compactMap { o in
+            guard o["type"] as? String == "select", let id = o["id"] as? String else { return nil }
+            var choices: [(String, String)] = []
+            for c in o["options"] as? [[String: Any]] ?? [] {
+                if let group = c["options"] as? [[String: Any]] {   // nhóm lựa chọn ⇒ trải phẳng
+                    choices += group.compactMap { g in (g["value"] as? String).map { ($0, g["name"] as? String ?? $0) } }
+                } else if let v = c["value"] as? String {
+                    choices.append((v, c["name"] as? String ?? v))
+                }
+            }
+            return ACPConfig(id: id, name: o["name"] as? String ?? id, category: o["category"] as? String ?? "",
+                             current: o["currentValue"] as? String ?? "", choices: choices)
+        }
+    }
+}
+
 struct ACPError: LocalizedError {
     let message: String
     var code = 0
@@ -136,6 +163,8 @@ final class ACPAgent {
     /// Chế độ làm việc agent khai (hỏi từng việc / tự sửa / lập kế hoạch…): (mã, tên, mô tả) + mã đang chọn. Agent không khai ⇒ rỗng.
     private(set) var modes: [(String, String, String)] = []
     private(set) var modeId = ""
+    /// Model, mức suy nghĩ… agent cho chọn trong phiên (ACP ``configOptions``).
+    private(set) var configs: [ACPConfig] = []
 
     var onUpdate: (([String: Any]) -> Void)?
     /// (tiêu đề việc, chi tiết — lệnh / tham số, các lựa chọn [(id, tên, loại)], trả lời bằng id hoặc nil = huỷ)
@@ -281,7 +310,16 @@ final class ACPAgent {
         readModes(s)
     }
 
+    @MainActor
+    func setConfig(_ id: String, _ value: String) async throws {
+        let r = try await call("session/set_config_option", ["sessionId": sessionId, "configId": id, "value": value])
+        if r["configOptions"] != nil { configs = ACPConfig.parse(r["configOptions"]) }
+    }
+
+    func noteConfigs(_ raw: Any?) { configs = ACPConfig.parse(raw) }
+
     private func readModes(_ r: [String: Any]) {
+        if r["configOptions"] != nil { configs = ACPConfig.parse(r["configOptions"]) }
         guard let m = r["modes"] as? [String: Any] else { return }
         modes = (m["availableModes"] as? [[String: Any]] ?? []).compactMap {
             guard let id = $0["id"] as? String else { return nil }
