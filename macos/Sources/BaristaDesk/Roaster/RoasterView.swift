@@ -644,7 +644,11 @@ struct RoasterColumn: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in model.drop(providers); return true }
         .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // khởi động agent ngay khi mở khung (không chờ câu hỏi đầu): bộ chọn model / mức suy nghĩ / chế độ quyền hiện sẵn, câu đầu không phải chờ
+            if !model.running, !model.booting { Task { await model.start() } }
+        }
         .onChange(of: desk.focusChat) { focused = true }
     }
 
