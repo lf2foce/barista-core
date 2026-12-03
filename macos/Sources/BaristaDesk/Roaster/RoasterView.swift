@@ -121,6 +121,9 @@ final class RoasterModel: ObservableObject {
     private var agent: ACPAgent?
     /// Luồng nhiều bước đang chọn (Flows.swift) — nil = một agent như thường. ``crew``: agent của từng bước, chạy lần đầu cần tới.
     @Published var flow: Flow?
+    /// Mức tự duyệt khi chạy nhiều agent: ask (hỏi từng việc) · edits (tự đọc + sửa tệp, vẫn hỏi lệnh / mạng / xoá) · all (tự làm hết).
+    /// Không nhớ qua lần mở app: luôn bắt đầu ở "ask". Bước "Chỉ đọc" vẫn bị từ chối mọi việc dù mức nào.
+    @Published var flowTrust = "ask"
     var crew: [String: ACPAgent] = [:]
     private var starting: Task<Void, Never>?
     private var rawInputs: [String: [String: Any]] = [:]   // tham số thô của lệnh gọi công cụ Barista (theo toolCallId)
@@ -789,6 +792,27 @@ struct RoasterColumn: View {
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help(cfg.name)
+            }
+            if model.flow != nil {
+                let levels = [("ask", "Hỏi từng việc", "Mỗi việc đụng tới máy đều hỏi bạn"),
+                              ("edits", "Tự đọc và sửa tệp", "Vẫn hỏi khi chạy lệnh, truy cập mạng, xoá"),
+                              ("all", "Tự làm hết", "Không hỏi gì — chỉ dùng cho việc bạn đã tin")]
+                Menu {
+                    Section("Các agent trong luồng được tự làm tới đâu") {
+                        ForEach(levels, id: \.0) { l in
+                            Button { model.flowTrust = l.0 } label: {
+                                if l.0 == model.flowTrust { Label(l.1, systemImage: "checkmark") } else { Text(l.1) }
+                                Text(l.2)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(levels.first { $0.0 == model.flowTrust }?.1 ?? "", systemImage: model.flowTrust == "all" ? "bolt.fill" : "hand.raised")
+                        .font(.t12m).foregroundStyle(model.flowTrust == "all" ? Color.warn : .secondary).lineLimit(1)
+                        .padding(.horizontal, 8).frame(height: 28)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .help("Bước đánh dấu “Chỉ đọc” vẫn không được sửa gì, dù chọn mức nào.")
             }
             if !model.modes.isEmpty {
                 Menu {

@@ -167,6 +167,8 @@ final class ACPAgent {
     var onUpdate: (([String: Any]) -> Void)?
     /// (tiêu đề việc, chi tiết — lệnh / tham số, các lựa chọn [(id, tên, loại)], trả lời bằng id hoặc nil = huỷ)
     var onPermission: ((String, String, [(String, String, String)], @escaping (String?) -> Void) -> Void)?
+    /// Loại việc của lời xin phép gần nhất (ACP ToolKind: read | edit | delete | move | search | execute | fetch | …) — để vỏ tự duyệt theo mức.
+    private(set) var askingKind = ""
     var onExit: ((String) -> Void)?
 
     convenience init(kind: AgentKind, cwd: URL) throws {
@@ -233,6 +235,7 @@ final class ACPAgent {
                 let options = (params["options"] as? [[String: Any]] ?? []).map {
                     ($0["optionId"] as? String ?? "", $0["name"] as? String ?? "", $0["kind"] as? String ?? "")
                 }
+                askingKind = call["kind"] as? String ?? ""
                 let ask = onPermission ?? { _, _, _, answer in answer(nil) }
                 ask(call["title"] as? String ?? "Agent xin phép làm một việc", ACPText.input(call["rawInput"]), options) { [weak self] chosen in
                     let outcome: [String: Any] = chosen.map { ["outcome": "selected", "optionId": $0] } ?? ["outcome": "cancelled"]

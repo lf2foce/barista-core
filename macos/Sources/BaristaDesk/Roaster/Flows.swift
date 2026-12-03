@@ -125,9 +125,16 @@ extension RoasterModel {
             if readOnly {
                 a.onPermission = { _, _, options, answer in answer(options.first { $0.2.hasPrefix("reject") }?.0) }
             } else {
-                a.onPermission = { [weak self] title, detail, options, answer in
-                    self?.ask = RoasterAsk(title: "\(kind.name): \(title)", detail: detail, options: options, answer: answer)
-                    self?.tick += 1
+                a.onPermission = { [weak self, weak a] title, detail, options, answer in
+                    guard let self else { return answer(nil) }
+                    // mức quyền của CẢ LUỒNG (bộ chọn cạnh ô nhập): Roaster trả lời thay người dùng — dùng được với mọi agent, không phụ thuộc chế độ riêng của từng agent
+                    let what = a?.askingKind ?? ""
+                    let auto = self.flowTrust == "all" || (self.flowTrust == "edits" && ["read", "search", "edit", "move", "think"].contains(what))
+                    if auto, let yes = options.first(where: { $0.2 == "allow_once" }) ?? options.first(where: { $0.2.hasPrefix("allow") }) {
+                        return answer(yes.0)
+                    }
+                    self.ask = RoasterAsk(title: "\(kind.name): \(title)", detail: detail, options: options, answer: answer)
+                    self.tick += 1
                 }
             }
             a.onExit = { [weak self] _ in if self?.crew[key] === a { self?.crew[key] = nil } }
