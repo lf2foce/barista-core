@@ -137,7 +137,27 @@ final class RoasterModel: ObservableObject {
 
     func setConfig(_ id: String, _ value: String) async {
         guard let a = agent else { return }
-        do { try await a.setConfig(id, value); syncModes() } catch { note("Không đổi được: \(error.localizedDescription)") }
+        do {
+            try await a.setConfig(id, value)
+            if let cat = a.configs.first(where: { $0.id == id })?.category { UserDefaults.standard.set(value, forKey: prefKey(cat)) }   // nhớ cho lần sau
+            syncModes()
+        } catch { note("Không đổi được: \(error.localizedDescription)") }
+    }
+
+    private func prefKey(_ category: String) -> String { "roaster.\(kind.id).\(category)" }
+
+    /// Model + mức suy nghĩ của Roaster TÁCH khỏi cấu hình chung của agent trên máy (đổi model trong VS Code không kéo Roaster theo): dùng lựa chọn
+    /// người dùng đã chọn lần trước ở đây; chưa chọn ⇒ mặc định vừa phải (Sonnet, mức vừa) — đủ cho việc văn phòng, đỡ tốn hạn mức.
+    private func applyPreferred() async {
+        guard let a = agent else { return }
+        for (category, fallback) in [("model", "sonnet"), ("thought_level", "medium")] {
+            guard let cfg = a.configs.first(where: { $0.category == category }) else { continue }
+            let saved = UserDefaults.standard.string(forKey: prefKey(category))
+            let want = cfg.choices.first { $0.0 == saved }
+                ?? (saved == nil ? cfg.choices.first { $0.0.lowercased().contains(fallback) || $0.1.lowercased().contains(fallback) } : nil)
+            if let want, want.0 != cfg.current { try? await a.setConfig(cfg.id, want.0) }
+        }
+        syncModes()
     }
 
     func setMode(_ id: String) async {
@@ -236,6 +256,7 @@ final class RoasterModel: ObservableObject {
                 }
             }
             syncModes()
+            await applyPreferred()
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
             sessions = await a.sessions()
         } catch {
@@ -359,7 +380,7 @@ final class RoasterModel: ObservableObject {
         items = []
         guard let a = agent else { return }
         usage = nil
-        do { try await a.newSession(); syncModes() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
+        do { try await a.newSession(); await applyPreferred() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
     }
 
     /// Lời dặn gửi kèm MỖI câu hỏi: agent đang ở trong Barista, dữ liệu công ty chỉ lấy qua công cụ Barista. Thiếu câu này agent tự tìm đường
