@@ -455,10 +455,16 @@ private struct ShelfCard: View {
 
 private struct EmptyCanvas: View {
     @Environment(Desk.self) private var desk
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var low: Bool { verticalSizeClass == .compact }   // iPhone nằm ngang: hình nhỏ lại, chữ không bị cắt (rà 03/12)
+    #else
+    private let low = false
+    #endif
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
+        VStack(spacing: low ? 10 : 18) {
+            Spacer(minLength: 0)
             ZStack {
                 ForEach(0..<3) { i in
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -469,13 +475,17 @@ private struct EmptyCanvas: View {
                 }
                 Orb(mood: desk.live != nil ? .thinking : .idle, size: 64)
             }
-            .frame(height: 220)
+            .scaleEffect(low ? 0.55 : 1)
+            .frame(height: low ? 120 : 220)
             Text("Chưa có gì mở").font(.t16)
             Text("Hỏi trợ lý ở bên trái — bảng hàng, khách, giao dịch, ví hoa hồng, dòng tiền, chiến dịch… sẽ bung ra ở đây.")
                 .font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Text("Hoặc mở nhanh bằng các nút phía trên").font(.t12).foregroundStyle(.secondary)
-            Spacer()
+                .fixedSize(horizontal: false, vertical: true)
+            // nằm ngang: không có hàng nút màn — chọn màn ở menu thả xuống cạnh tiêu đề
+            Text(low ? "Hoặc chọn màn ở menu ▾ cạnh tiêu đề" : "Hoặc mở nhanh bằng các nút phía trên").font(.t12).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity)
     }
 }

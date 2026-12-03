@@ -37,6 +37,12 @@ private struct VerticalEdgeReader<Content: View>: View {
 /// Khoá nhớ menu đang ẩn (nút ☰ ở đầu khung chat, như web): cột menu khi iPhone cầm ngang, thanh tab khi cầm dọc.
 let phoneRailHiddenKey = "phone.railHidden"
 
+extension EnvironmentValues {
+    /// Vùng đệm trên của cột trái trong ``PhoneRailShell``. NavigationStack (dựng trên UIKit) không nhận ``safeAreaPadding`` của SwiftUI ⇒
+    /// đầu tự vẽ trong nó (``PhoneMessages``) tự chừa số này để thẳng hàng với Trợ lý / Việc (rà 03/12: nút ☰ nhảy 8 điểm khi đổi tab).
+    @Entry var columnTopPadding: CGFloat = 0
+}
+
 struct PhoneRailShell: View {
     @Environment(Desk.self) private var desk
     let wide: Bool
@@ -58,11 +64,12 @@ struct PhoneRailShell: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             if wide {
                 let content = width - railWidth
                 let lead = clampLead((content * fraction).rounded(), content)
-                column.frame(width: lead)
+                // neo TRÊN: máy cao (iPhone lớn nằm ngang) không đẩy cột xuống giữa — đầu cột thẳng hàng đầu Khung làm việc (rà 03/12)
+                column.frame(width: lead).frame(maxHeight: .infinity, alignment: .top)
                 divider(lead: lead, content: content)
                 // thẻ kéo sát đáy màn (rà 01/12: chừa cả vùng thanh vuốt về nhà thì hở một khoảng trắng to); thẻ cuộn bên trong nên thanh vuốt nằm đè lên được
                 if desk.section == .messages, desk.messagesPane != .list {
@@ -105,6 +112,8 @@ struct PhoneRailShell: View {
                 .accessibilityLabel("Đóng cuộc trò chuyện")
         }
     }
+
+    private var columnTop: CGFloat { canHideRail ? 8 : 18 }
 
     private var hidesRail: Bool { canHideRail && railHidden }
     private var railWidth: CGFloat { hidesRail ? railInset : max(PhoneRail.minWidth, railInset) }
@@ -159,7 +168,8 @@ struct PhoneRailShell: View {
         // vùng đệm (không phải padding) ⇒ nền của chính cột (phủ vùng an toàn) phủ luôn dải này — rà 03/12: padding để lộ dải trắng trên nền chat xám
         // iPhone thường nằm ngang (rà 03/12): đầu cột thẳng hàng đầu Khung làm việc (8, không cần né góc bo như iPhone gập — Island / góc đã có
         // vùng an toàn bên trái), ô nhập sát đáy (vạch vuốt về nằm giữa màn, không đè lên cột trái)
-        .safeAreaPadding(.top, canHideRail ? 8 : 18)
+        .safeAreaPadding(.top, columnTop)
+        .environment(\.columnTopPadding, columnTop)   // ngăn điều hướng (Tin nhắn) bỏ qua vùng đệm trên ⇒ tự chừa đúng số này
         .ignoresSafeArea(.container, edges: canHideRail ? .bottom : [])
         .overlay(alignment: .bottom) { if !wide && !desk.narrowShowsCanvas { PhoneToast() } }
     }
@@ -280,7 +290,8 @@ struct PhoneRail: View {
             PersonaMenu().padding(.top, 2)
         }
         .padding(.bottom, 12)
-        .frame(maxHeight: .infinity)
+        // neo TRÊN: máy cao hơn cột (iPhone lớn nằm ngang) thì cột không trôi xuống giữa — nút tìm thẳng hàng đầu các ngăn (rà 03/12)
+        .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $searching) { PhoneSearch() }
         .sheet(isPresented: $browsing) { PhoneAllItems() }
