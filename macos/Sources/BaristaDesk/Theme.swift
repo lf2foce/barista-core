@@ -49,6 +49,12 @@ enum WA {
     static let meta = Color.secondary
     static let field = Color(light: 0xFFFFFF, dark: 0x2C2C2E)
     static let chip = Color(light: 0xF2F2F7, dark: 0x1C1C1E)
+    /// Ô bấm được trong chat (gợi ý hỏi, việc cần xem). iPhone (03/12): nền chat xám nhạt ⇒ ô là thẻ trắng nổi lên (như app iOS); Mac nền trắng ⇒ ô xám.
+    #if os(iOS)
+    static let tile = Color.surface
+    #else
+    static let tile = incoming
+    #endif
 }
 
 

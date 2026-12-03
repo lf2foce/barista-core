@@ -10,6 +10,18 @@ struct PhoneShell: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var canvasDetent: PresentationDetent = .large
+    @State private var islandTrailing = Self.islandOnTrailing()   // cầm ngang: Dynamic Island đang ở mép phải
+
+    /// Hướng máy: xoay ngang sang trái (đầu máy — camera — ở bên phải) ⇒ Island mép phải. Úp / ngửa / chưa rõ ⇒ theo hướng giao diện của cửa sổ.
+    static func islandOnTrailing() -> Bool {
+        switch UIDevice.current.orientation {
+        case .landscapeLeft: return false
+        case .landscapeRight: return true
+        default:
+            let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            return scene?.effectiveGeometry.interfaceOrientation == .landscapeLeft
+        }
+    }
 
     static let minWide: CGFloat = 700   // dưới mức này hai ngăn chật (màn trong iPhone Duo cầm dọc: 669)
 
@@ -33,8 +45,12 @@ struct PhoneShell: View {
                             .frame(width: full).ignoresSafeArea(.container, edges: .trailing))
                     }
                 } else if phoneLandscape {
-                    // cột nằm TRONG vùng an toàn (cầm ngang: Dynamic Island ở mép trái hoặc phải); không có thanh trạng thái ở đầu cột
-                    PhoneRailShell(wide: true, width: g.size.width, railInset: 0, statusBottom: 8, canHideRail: true)
+                    // cầm ngang không có thanh trạng thái ở đầu cột. Rà 03/12: cột nằm trong vùng an toàn thì mép phải hở một khoảng (iOS chừa đều hai
+                    // bên). Dynamic Island ở mép TRÁI ⇒ cột ra sát mép phải; Island ở mép phải ⇒ giữ trong vùng an toàn để khỏi đè lên camera.
+                    let edge = islandTrailing ? 0 : g.safeAreaInsets.trailing
+                    PhoneRailShell(wide: true, width: g.size.width + edge, railInset: 0, statusBottom: edge > 0 ? 16 : 8, canHideRail: true)
+                        .frame(width: g.size.width + edge).ignoresSafeArea(.container, edges: edge > 0 ? .trailing : [])
+                        .background(Color.canvas.ignoresSafeArea())   // khe giữa các cột / vùng an toàn: cùng nền, không lộ trắng
                 } else if wide {
                     HStack(spacing: 0) {
                         // cột hẹp bên trái: ép cỡ ngang hẹp để thanh tab nằm dưới đáy đủ mục (iPad đưa nó lên đầu và giấu mất mục)
@@ -58,10 +74,17 @@ struct PhoneShell: View {
             }
         }
         .animation(PhoneVoice.spring, value: desk.voiceMode)
+        // xoay 180° giữa hai hướng ngang không đổi kích thước ⇒ phải nghe hướng máy
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            let now = Self.islandOnTrailing()
+            if now != islandTrailing { islandTrailing = now }
+        }
         // bật giọng nói khi Khung làm việc đang mở ⇒ thu sheet trước (như barista_bds), thẻ đang xem vẫn còn ở khung
         .onChange(of: desk.voiceMode) { if desk.voiceMode { desk.narrowShowsCanvas = false } }
         .onChange(of: desk.narrowShowsCanvas) { if desk.narrowShowsCanvas { canvasDetent = .large } }
         .task {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            islandTrailing = Self.islandOnTrailing()
             desk.present = { _ in }
             // dev / chụp trình giả lập: BARISTA_SECTION=desk | messages | notices | all | ws:<khoá phân hệ> ⇒ mở thẳng mục đó (không cần bấm)
             switch ProcessInfo.processInfo.environment["BARISTA_SECTION"] {
@@ -156,23 +179,28 @@ private struct PhoneTabs: View {
         })
     }
 
+    /// Nhãn tab: biểu tượng NÉT (rà 03/12: iOS tự đổi sang bản đặc trong thanh tab — nét trông nhẹ, cùng kiểu cột menu của iPhone gập / web).
+    static func label(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol).environment(\.symbolVariants, .none)
+    }
+
     var body: some View {
         TabView(selection: selection) {
-            Tab("Trợ lý", systemImage: "sparkles", value: PhoneTab.rail(.assistant)) {
+            Tab(value: PhoneTab.rail(.assistant)) {
                 ChatColumn()
                     .environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
                     .toolbarVisibility(menuHidden ? .hidden : .visible, for: .tabBar)
-            }
-            Tab("Việc", systemImage: "checklist", value: PhoneTab.rail(.desk)) { DeskColumn() }
+            } label: { Self.label("Trợ lý", "sparkles") }
+            Tab(value: PhoneTab.rail(.desk)) { DeskColumn() } label: { Self.label("Việc", "checklist") }
                 .badge(desk.deskPage?.count ?? 0)
             if showsMessages {
-                Tab("Tin nhắn", systemImage: "bubble.left.and.bubble.right", value: PhoneTab.rail(.messages)) { PhoneMessages() }
+                Tab(value: PhoneTab.rail(.messages)) { PhoneMessages() } label: { Self.label("Tin nhắn", "bubble.left.and.bubble.right") }
                     .badge(desk.unread + (desk.talk?.unread ?? 0))
             }
             ForEach(pinnedSpaces, id: \.key) { w in
-                Tab(w.title, systemImage: SymbolMap.name(w.icon), value: PhoneTab.pinned(w.key)) { PhoneWorkspaceTab(ws: w) }
+                Tab(value: PhoneTab.pinned(w.key)) { PhoneWorkspaceTab(ws: w) } label: { Self.label(w.title, SymbolMap.name(w.icon)) }
             }
-            Tab("Tất cả", systemImage: "square.grid.2x2", value: PhoneTab.all) { PhoneAllItems() }
+            Tab(value: PhoneTab.all) { PhoneAllItems() } label: { Self.label("Tất cả", "square.grid.2x2") }
                 .badge(showsMessages ? 0 : desk.unread + (desk.talk?.unread ?? 0))   // Tin nhắn đã bỏ ghim ⇒ số chưa đọc dồn về "Tất cả"
         }
         .modifier(TabBarMinimizes())
@@ -433,13 +461,22 @@ struct PhoneCanvas: View {
             HStack(spacing: 4) {
                 Text(desk.builder != nil ? "Xem trước app" : ws?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
                 Spacer(minLength: 8)
-                if desk.canvas.count > 1 { opened }
-                Button { desk.canvasRev += 1 } label: { Image(systemName: "arrow.clockwise").phoneGlyph() }
-                    .buttonStyle(.plain).accessibilityLabel("Tải lại")
-                Button { dismiss() } label: { Image(systemName: "chevron.down").phoneGlyph() }
-                    .buttonStyle(.plain).accessibilityLabel("Về trò chuyện")
+                // 03/12: cùng dáng đầu khung chat — "thẻ đã mở" + "tải lại" chung một viên kính, "thu xuống" là viên tròn riêng
+                HStack(spacing: 0) {
+                    if desk.canvas.count > 1 { opened }
+                    Button { desk.canvasRev += 1 } label: { PhoneHeaderGlyph(symbol: "arrow.clockwise") }
+                        .buttonStyle(.plain).accessibilityLabel("Tải lại")
+                }
+                .padding(.horizontal, 2)
+                .modifier(PhoneGlass(shape: Capsule()))
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+                        .frame(width: 40, height: 40).contentShape(Circle())
+                }
+                .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Về trò chuyện")
+                    .padding(.leading, 6)
             }
-            .padding(.leading, 16).padding(.trailing, 6).padding(.top, 10)
+            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 10)
 
             if desk.builder == nil && (!chips.isEmpty || desk.inboxCount > 0) {
                 ScrollViewReader { proxy in
@@ -492,8 +529,14 @@ struct PhoneCanvas: View {
                 Label("Đóng các thẻ khác", systemImage: "xmark")
             }
         } label: {
-            Image(systemName: "\(min(desk.canvas.count, 50)).square").phoneGlyph()
+            // biểu tượng chồng thẻ + số đứng cạnh (như nút "Khung làm việc" ở khung chat) — thay ô vuông có số
+            HStack(spacing: 5) {
+                Image(systemName: "rectangle.stack").font(.system(size: 16, weight: .medium))
+                Text("\(desk.canvas.count)").font(.t16).monospacedDigit()
+            }
+            .foregroundStyle(Color.primary).padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
         }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .accessibilityLabel("\(desk.canvas.count) thẻ đã mở")
     }
 
@@ -511,13 +554,6 @@ struct PhoneCanvas: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-}
-
-private extension Image {
-    /// Nút biểu tượng đầu sheet: cỡ 17 điểm, vùng chạm 44 (chuẩn iOS).
-    func phoneGlyph() -> some View {
-        font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.8)).frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
@@ -562,7 +598,8 @@ struct PhoneMessages: View {
                             Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil") }
                                 .accessibilityLabel("Nhắn riêng")
                         }
-                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.bubble") }
+                        // "plus.bubble" vẽ to hơn hẳn bút cạnh nó (rà 03/12) ⇒ thu một nấc cho hai nút cân nhau
+                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.bubble").font(.system(size: 15, weight: .regular)) }
                             .accessibilityLabel("Tạo phòng nhắn tin")
                     }
                 }

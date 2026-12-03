@@ -343,3 +343,20 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 #endif
+
+// MARK: - Picker phân đoạn vừa màn
+extension View {
+    /// Picker phân đoạn: Mac vừa chữ (``fixedSize``). iPhone: vừa chữ nếu đủ chỗ, không thì co theo bề ngang (chữ dài bị rút gọn) — rà 03/12:
+    /// ``fixedSize`` trên iPhone đẩy CẢ màn rộng hơn máy, tiêu đề / thẻ bị cắt hai bên.
+    func segmentedFit() -> some View { modifier(SegmentedFit()) }
+}
+
+private struct SegmentedFit: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        ViewThatFits(in: .horizontal) { content.fixedSize(); content }
+        #else
+        content.fixedSize()
+        #endif
+    }
+}

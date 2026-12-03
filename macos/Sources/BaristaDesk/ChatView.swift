@@ -51,7 +51,12 @@ struct ChatColumn: View {
                 #endif
             ComposerBar(focused: $focused)
         }
+        #if os(iOS)
+        // iPhone (03/12): nền xám nhạt như web (``Color.canvas`` = --background) ⇒ thẻ / viên kính trắng nổi lên; chế độ tối vẫn đen
+        .background { ZStack { Color.canvas.ignoresSafeArea(); Doodles() } }   // phủ cả vùng giờ / pin ở đầu màn (rà 03/12: dải trắng trên nền xám)
+        #else
         .background { ZStack { WA.wall; Doodles() } }   // nền ngăn phủ cả đầu ngăn ⇒ đầu ngăn nổi trên nền, không thành dải riêng (cùng web)
+        #endif
     }
 }
 
@@ -85,7 +90,7 @@ private struct ChatHeader: View {
                 Text(desk.builder.map { b in
                     let name = b.appId.flatMap { id in desk.manifest?.workspaces.flatMap(\.screens).first { $0.key == "app-\(id)" }?.title }
                     return "Trình tạo app" + (name.map { " · \($0)" } ?? "")
-                } ?? "Trợ lý của \(desk.firstName)").font(.t16).lineLimit(1)
+                } ?? "Trợ lý").font(.t16).lineLimit(1)   // 03/12: chỉ "Trợ lý" — app của chính người dùng, không cần "của <tên>"
                 HStack(spacing: 5) {
                     Circle().fill(desk.loadError == nil ? (desk.builder != nil ? Color.accent : Color.ok) : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                     Text(desk.live != nil ? "đang làm…" : desk.builder.map { $0.appId == nil ? "App mới — em hỏi vài câu rồi dựng" : "Đang sửa app — xem bên cạnh" }
@@ -161,6 +166,11 @@ struct MenuGlyph: View {
 /// Nút người đang dùng (cam đỏ như Barista Desk): xem đang ở vai nào, đổi vai.
 struct PersonaMenu: View {
     @Environment(Desk.self) private var desk
+    #if os(iOS)
+    static let size: CGFloat = 40   // 03/12: cùng cỡ nút ☰ và viên nút đầu khung chat
+    #else
+    static let size: CGFloat = 34
+    #endif
 
     var body: some View {
         Menu {
@@ -179,7 +189,7 @@ struct PersonaMenu: View {
                 Label(desk.api.token == nil ? "Đổi vai…" : "Đăng xuất", systemImage: "rectangle.portrait.and.arrow.right")
             }
         } label: {
-            Initials(name: desk.manifest?.user.name ?? "?", size: 34,
+            Initials(name: desk.manifest?.user.name ?? "?", size: Self.size,
                      colors: [Color(red: 1.0, green: 0.62, blue: 0.18), Color(red: 1.0, green: 0.27, blue: 0.22)])
         }
         .menuStyle(.button)
@@ -238,10 +248,11 @@ struct HeaderGlyph: View {
 struct PhoneHeaderGlyph: View {
     let symbol: String
     var body: some View {
+        // 03/12: cao 40 bằng nút ☰ / ảnh người dùng — một hàng nút cùng cỡ
         Image(systemName: symbol)
+            .font(.system(size: 17, weight: .medium))
             .foregroundStyle(Color.primary)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 40, minHeight: 34)
+            .frame(width: 44, height: 40)
             .contentShape(Rectangle())
     }
 }
@@ -473,7 +484,7 @@ private struct Welcome: View {
                             Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)).foregroundStyle(WA.meta)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(WA.incoming))
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(WA.tile))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -504,8 +515,14 @@ private struct DictateMic: View {
             } else if desk.transcribing {
                 ProgressView().controlSize(.small).frame(width: 28, height: 28)
             } else {
+                #if os(iOS)
+                // iPhone (03/12): mic "béo" kiểu ChatGPT / Claude — thân tròn rộng, nét dày, màu xám (SF Symbol "mic" thân mảnh, trông gầy)
+                MicGlyph().foregroundStyle(Color.secondary)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                #else
                 Image(systemName: "mic").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
+                #endif
             }
         }
         .buttonStyle(.plain)
@@ -513,6 +530,25 @@ private struct DictateMic: View {
         .help(rec.isRecording ? "Bấm để dừng — chữ sẽ hiện vào ô" : "Đọc chính tả — nói, chữ hiện vào ô để bạn sửa rồi gửi")
     }
 }
+
+#if os(iOS)
+/// Mic vẽ tay 20×22 điểm: thân viên con nhộng rộng 10, vòng chữ U, chân ngắn — nét 2 điểm đầu tròn (như mic của app ChatGPT / Claude).
+struct MicGlyph: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(lineWidth: 2).frame(width: 10, height: 13).padding(.top, 1)
+            Path { p in
+                p.move(to: CGPoint(x: 3, y: 10))
+                p.addCurve(to: CGPoint(x: 17, y: 10), control1: CGPoint(x: 3, y: 19.3), control2: CGPoint(x: 17, y: 19.3))
+                p.move(to: CGPoint(x: 10, y: 17))
+                p.addLine(to: CGPoint(x: 10, y: 21))
+            }
+            .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
+        .frame(width: 20, height: 22)
+    }
+}
+#endif
 
 /// Một đề xuất soạn sẵn (0074 A): việc nên làm + vì sao (code tính); bấm ⇒ mở thẻ đề xuất ở khung làm việc (sửa được, Xác nhận / Bỏ).
 struct MorningRow: View {
@@ -533,7 +569,7 @@ struct MorningRow: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hover ? Color.accent.opacity(0.12) : Color.accent.opacity(0.07)))
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.snappy) { desk.open(.card(card)) } }
+        .onTapGesture { withAnimation(.snappy) { desk.open(.card(card), show: true) } }
         .onHover { hover = $0 }
     }
 }
@@ -559,7 +595,7 @@ private struct AttentionRow: View {
             Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hover ? Color.primary.opacity(0.07) : WA.incoming))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hover ? Color.primary.opacity(0.07) : WA.tile))
         .contentShape(Rectangle())
         .onTapGesture { desk.openAttention(item) }
         .onHover { hover = $0 }
@@ -716,7 +752,7 @@ private struct AsideRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "brain.head.profile").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.pink)
-            Button { withAnimation(.snappy) { desk.open(.card(card)) } } label: {
+            Button { withAnimation(.snappy) { desk.open(.card(card), show: true) } } label: {
                 Text(card.title).font(.t12).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain).help("Mở để sửa trước khi \(verb.lowercased())")
@@ -756,7 +792,7 @@ private struct PreviewRow: View {
 
     var body: some View {
         let style = CanvasItem.card(card).style
-        Button { withAnimation(.snappy) { desk.open(.card(card)) } } label: {
+        Button { withAnimation(.snappy) { desk.open(.card(card), show: true) } } label: {
             HStack(spacing: 12) {
                 IconTile(symbol: style.symbol, tint: style.tint, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
@@ -794,7 +830,7 @@ private struct LiveBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Color.accent)
+                Orb(mood: .thinking, size: 20)   // 03/12: quả cầu của trợ lý (cùng đầu khung chat) thay sao lấp lánh — biết ngay "trợ lý đang nghĩ"
                 ShimmerText(text: turn.status)
             }
             if !turn.steps.isEmpty {
@@ -903,8 +939,8 @@ private struct ComposerBar: View {
                 if desk.live != nil, desk.turnKey != nil {   // đang trả lời ⇒ "Dừng": server huỷ lượt (phần đã làm vẫn lưu)
                     Button { desk.stopTurn() } label: {
                         ZStack {
-                            Circle().fill(Color.primary)
-                            RoundedRectangle(cornerRadius: 2).fill(Color.surface).frame(width: 11, height: 11)
+                            Circle().fill(Color.accent)   // 03/12: xanh như nút gửi (xám trông như bị khoá)
+                            RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 11, height: 11)
                         }
                         .frame(width: ComposerMetrics.control, height: ComposerMetrics.control)
                     }

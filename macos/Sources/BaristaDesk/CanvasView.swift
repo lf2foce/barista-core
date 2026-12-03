@@ -431,23 +431,40 @@ private struct ProposalBody: View {
             VStack(alignment: .leading, spacing: 12) {
                 // lượt đang dừng (0049): Xác nhận chạy lệnh bằng quyền người qua ``decide`` rồi trợ lý làm tiếp; thẻ cũ: gọi lệnh trực tiếp
                 FormSheet(api: desk.api, action: action, row: nil, initial: desk.proposalEdits[card.id] ?? card.input ?? [:],
-                          prefetched: card.fields, embedded: true, onEdit: { desk.proposalEdits[card.id] = $0 },
+                          prefetched: card.fields, embedded: true, submitLabel: "Xác nhận", onEdit: { desk.proposalEdits[card.id] = $0 },
                           submitter: morning ? { input, key in await desk.decideMorning(card, confirm: true, input: input, key: key) }
                                      : resumable ? { input, key in await desk.decide(card, confirm: true, input: input, key: key) } : nil) {
                     desk.proposalDone(card, $0)
                 }
                 .id(card.id)
                 if resumable || morning {
+                    #if os(iOS)
+                    // iPhone (03/12): cặp nút xếp dọc kiểu iOS — "Bỏ đề xuất" là nút phụ cùng bề rộng ngay dưới "Xác nhận", lời nhắc nhỏ căn giữa
+                    VStack(spacing: 8) {
+                        Button(role: .destructive) { Task { await dismissProposal() } } label: {
+                            Text("Bỏ đề xuất").font(.t16).frame(maxWidth: .infinity, minHeight: 34)
+                        }
+                        .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
+                        .disabled(dismissing)
+                        Text(proposalNote).font(.t12).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 4)
+                    #else
                     HStack(spacing: 10) {
                         Button(role: .destructive) { Task { await dismissProposal() } } label: { Label("Bỏ đề xuất", systemImage: "xmark.circle") }
                             .disabled(dismissing)
-                        Text(morning ? "Em soạn sẵn sáng nay — anh/chị bấm mới chạy, bỏ thì hôm nay em không nhắc lại."
-                                     : card.isAside ? "Gợi ý — ghi hay bỏ đều được, trợ lý không chờ."
-                                     : "Anh/chị quyết xong, trợ lý làm tiếp phần còn lại.").font(.t12).foregroundStyle(.secondary)
+                        Text(proposalNote).font(.t12).foregroundStyle(.secondary)
                     }
+                    #endif
                 }
             }
         }
+    }
+
+    private var proposalNote: String {
+        morning ? "Em soạn sẵn sáng nay — anh/chị bấm mới chạy, bỏ thì hôm nay em không nhắc lại."
+            : card.isAside ? "Gợi ý — ghi hay bỏ đều được, trợ lý không chờ."
+            : "Anh/chị quyết xong, trợ lý làm tiếp phần còn lại."
     }
 
     private var resumable: Bool { card.resumable == true }

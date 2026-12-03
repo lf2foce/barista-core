@@ -536,7 +536,7 @@ struct ScreenView: View {
                 Picker("Trang", selection: Binding(get: { tabs.current }, set: { k in filters[tabs.param] = .string(k); Task { await reload() } })) {
                     ForEach(tabs.items) { Text($0.title).tag($0.key) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
             CardView(page: c, onChanged: { Task { await reload(); onChanged() } }, inHead: head != nil, rev: rev)
         case .table(let t):
@@ -570,7 +570,7 @@ struct ScreenView: View {
                     if v.calendar != nil { Label("Lịch", systemImage: "calendar").tag("calendar") }
                     if v.timeline != nil { Label("Dòng thời gian", systemImage: "chart.bar.xaxis").tag("timeline") }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
             if t.rows.isEmpty {
                 ContentUnavailableView {
@@ -1122,7 +1122,7 @@ struct DetailView: View {
                             Text(original.title).tag(true)
                         }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).labelsHidden().segmentedFit()
                 }
                 if let original = page.original, originalShown {
                     OriginalPane(original: original)

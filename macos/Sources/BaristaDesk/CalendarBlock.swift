@@ -143,7 +143,7 @@ struct CalendarBlockView: View {
                     Picker("Lịch của", selection: Binding(get: { who.current }, set: { pick?.set(who.param, $0) })) {
                         ForEach(who.options, id: \.key) { Text($0.title).tag($0.key) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).labelsHidden().segmentedFit()
                     if who.current != "me", let unit = nav.unit {
                         Picker("Đơn vị", selection: Binding(get: { unit.current }, set: { pick?.set(unit.param, $0.isEmpty ? nil : $0) })) {
                             ForEach(unit.options, id: \.key) { Text($0.title).tag($0.key) }
@@ -154,7 +154,7 @@ struct CalendarBlockView: View {
                 Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
                     ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
             if !creators.isEmpty {
                 Button { adding = true } label: { Label("Thêm lịch", systemImage: "plus") }.buttonStyle(.borderedProminent)

@@ -13,10 +13,14 @@ struct FormSheet: View {
     /// Kết quả lệnh (vd mã phòng / tin riêng vừa tạo ⇒ mở luôn) — chỉ gọi khi lệnh chạy xong.
     let onOutput: ((JSON?) -> Void)?
     let onDone: (String) -> Void
+    /// Chữ trên nút gửi khi khác tên lệnh (thẻ đề xuất: tên đã ở đầu thẻ ⇒ nút chỉ ghi "Xác nhận"); tên lệnh vẫn dùng cho dòng báo xong.
+    let submitLabel: String?
 
     init(api: API, action: ActionSpec, row: Row?, initial: Input = [:], prefetched: [FieldSpec]? = nil, embedded: Bool = false,
+         submitLabel: String? = nil,
          onEdit: ((Input) -> Void)? = nil, submitter: ((Input, String) async throws -> CommandResult)? = nil,
          onOutput: ((JSON?) -> Void)? = nil, onDone: @escaping (String) -> Void) {
+        self.submitLabel = submitLabel
         self.onEdit = onEdit
         self.onOutput = onOutput
         self.submitter = submitter
@@ -127,6 +131,18 @@ struct FormSheet: View {
             .onChange(of: specLoaded) { _, _ in focusFirstIfNeeded(pending: listsPending) }
     }
 
+    private var submitRow: some View {
+        HStack {
+            Spacer()
+            if !embedded { Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction) }
+            Button(sending ? "Đang gửi…" : submitLabel ?? action.title) { Task { await submit() } }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .tint(action.style == "destructive" ? .red : .accentColor)
+                .disabled(sending || spec == nil || (spec != nil && !missing.isEmpty))
+        }
+    }
+
     private var stackForm: some View {
         let blocked = spec != nil && !missing.isEmpty
         let plain = visible.filter { $0.group == nil }
@@ -174,18 +190,26 @@ struct FormSheet: View {
             }
             VStack(alignment: .trailing, spacing: 6) {
                 if blocked { Text("Cần điền: " + missing.map(\.label).joined(separator: ", ")).font(.t12).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                HStack {
-                    Spacer()
-                    if !embedded { Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction) }
-                    Button(sending ? "Đang gửi…" : action.title) { Task { await submit() } }
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                        .tint(action.style == "destructive" ? .red : .accentColor)
-                        .disabled(sending || spec == nil || blocked)
-                }
+                #if os(iOS)
+                if embedded {
+                    // iPhone (03/12): nút chính kiểu iOS — viên rộng hết khung, một dòng chữ ngắn (trước: viên ba dòng ghi cả tên đề xuất)
+                    Button { Task { await submit() } } label: {
+                        Text(sending ? "Đang gửi…" : submitLabel ?? action.title).font(.t16).lineLimit(1).frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                    .tint(action.style == "destructive" ? .red : .accentColor)
+                    .disabled(sending || spec == nil || blocked)
+                } else { submitRow }
+                #else
+                submitRow
+                #endif
             }
         }
+        #if os(iOS)
+        .padding(embedded ? 4 : 20)   // nằm trong thẻ (đã có lề) ⇒ không thụt thêm 20 điểm
+        #else
         .padding(20)
+        #endif
         .sheetFrame(minWidth: embedded ? nil : 520, idealWidth: embedded ? nil : 560, minHeight: embedded ? nil : 300,
                     idealHeight: embedded ? nil : CGFloat(min(720, 200 + visible.count * 56)))
     }

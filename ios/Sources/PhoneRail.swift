@@ -127,7 +127,8 @@ struct PhoneRailShell: View {
         .environment(\.personaElsewhere, !hidesRail)   // ảnh người dùng đã ở đáy cột mép phải (cột ẩn ⇒ hiện lại ở đầu khung chat)
         .environment(\.phoneMenuToggle, canHideRail ? { withAnimation(.snappy(duration: 0.25)) { railHidden.toggle() } } : nil)
         // trạng thái nằm ở cột phải ⇒ mép trên không có vùng an toàn; góc màn bo tròn cắt mất đầu chữ tiêu đề nếu sát mép (rà 01/12: "Việc" bị cấn)
-        .padding(.top, 18)
+        // vùng đệm (không phải padding) ⇒ nền của chính cột (phủ vùng an toàn) phủ luôn dải này — rà 03/12: padding để lộ dải trắng trên nền chat xám
+        .safeAreaPadding(.top, 18)
         .overlay(alignment: .bottom) { if !wide && !desk.narrowShowsCanvas { PhoneToast() } }
     }
 }
