@@ -127,7 +127,8 @@ final class Desk {
     }
     var subtitle: String {
         guard let m = manifest else { return "" }
-        return [m.user.role_label, m.user.team ?? "", m.tenant.name].filter { !$0.isEmpty }.joined(separator: " · ")
+        let team = m.user.team == m.tenant.name ? "" : m.user.team ?? ""   // tên đội trùng tên công ty ⇒ không lặp (cùng web chat-column)
+        return [m.user.role_label, team, m.tenant.name].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     init(api: API) { self.api = api }

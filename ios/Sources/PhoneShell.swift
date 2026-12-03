@@ -8,6 +8,7 @@ import SwiftUI
 struct PhoneShell: View {
     @Environment(Desk.self) private var desk
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var canvasDetent: PresentationDetent = .large
 
     static let minWide: CGFloat = 700   // dưới mức này hai ngăn chật (màn trong iPhone Duo cầm dọc: 669)
@@ -19,7 +20,9 @@ struct PhoneShell: View {
                 let full = g.size.width + (trailingBars ? inset : 0)
                 // màn trong cầm dọc (cao hơn rộng, không phải màn ngoài) giữ thanh ngang của hệ thống
                 let rail = trailingBars && !(g.size.height > g.size.width && full >= 600)
-                let wide = rail ? full >= Self.minWide : sizeClass == .regular && g.size.width >= Self.minWide
+                // iPhone thường cầm ngang (03/12): cột menu dọc bên phải như iPhone gập, thay thanh tab nằm dưới cột chat
+                let phoneLandscape = !rail && verticalSizeClass == .compact && g.size.width >= Self.minWide
+                let wide = rail ? full >= Self.minWide : phoneLandscape || (sizeClass == .regular && g.size.width >= Self.minWide)
                 let _ = updateNarrow(!wide)
                 if rail {
                     if wide {
@@ -29,6 +32,9 @@ struct PhoneShell: View {
                         canvasSheet(PhoneRailShell(wide: false, width: full, railInset: inset, statusBottom: PhoneRail.statusBottom(g))
                             .frame(width: full).ignoresSafeArea(.container, edges: .trailing))
                     }
+                } else if phoneLandscape {
+                    // cột nằm TRONG vùng an toàn (cầm ngang: Dynamic Island ở mép trái hoặc phải); không có thanh trạng thái ở đầu cột
+                    PhoneRailShell(wide: true, width: g.size.width, railInset: 0, statusBottom: 8, canHideRail: true)
                 } else if wide {
                     HStack(spacing: 0) {
                         // cột hẹp bên trái: ép cỡ ngang hẹp để thanh tab nằm dưới đáy đủ mục (iPad đưa nó lên đầu và giấu mất mục)
@@ -122,6 +128,7 @@ private struct PhoneTabs: View {
     @Environment(Desk.self) private var desk
     @AppStorage(phoneMessagesPinnedKey) private var messagesPinned = true
     @State private var local: PhoneTab?   // tab không phải ``RailSection`` (Mac không có): phân hệ ghim / "Tất cả"
+    @AppStorage(phoneRailHiddenKey) private var menuHidden = false   // ☰ ở đầu khung chat ẩn thanh tab (như web ẩn thanh bên)
 
     /// Tin nhắn hiện ở thanh dưới khi được ghim, hoặc khi đang mở nó (từ "Tất cả" / thông báo đẩy) — lúc đó nó tạm lấy một chỗ ghim.
     private var showsMessages: Bool { messagesPinned || desk.section == .messages }
@@ -151,7 +158,11 @@ private struct PhoneTabs: View {
 
     var body: some View {
         TabView(selection: selection) {
-            Tab("Trợ lý", systemImage: "sparkles", value: PhoneTab.rail(.assistant)) { ChatColumn() }
+            Tab("Trợ lý", systemImage: "sparkles", value: PhoneTab.rail(.assistant)) {
+                ChatColumn()
+                    .environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
+                    .toolbarVisibility(menuHidden ? .hidden : .visible, for: .tabBar)
+            }
             Tab("Việc", systemImage: "checklist", value: PhoneTab.rail(.desk)) { DeskColumn() }
                 .badge(desk.deskPage?.count ?? 0)
             if showsMessages {
@@ -164,8 +175,20 @@ private struct PhoneTabs: View {
             Tab("Tất cả", systemImage: "square.grid.2x2", value: PhoneTab.all) { PhoneAllItems() }
                 .badge(showsMessages ? 0 : desk.unread + (desk.talk?.unread ?? 0))   // Tin nhắn đã bỏ ghim ⇒ số chưa đọc dồn về "Tất cả"
         }
+        .modifier(TabBarMinimizes())
         .onChange(of: desk.section) { local = nil }
         .task { if ProcessInfo.processInfo.environment["BARISTA_SECTION"] == "all" { local = .all } }   // dev: chụp trình giả lập
+    }
+}
+
+/// iOS 26+: cuộn nội dung xuống ⇒ thanh tab thu nhỏ, cuộn lên ⇒ hiện đủ (cách iOS ẩn thanh tab — không có tay nắm sọc như bảng kéo).
+private struct TabBarMinimizes: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { content.tabBarMinimizeBehavior(.onScrollDown) } else { content }
+        #else
+        content
+        #endif
     }
 }
 

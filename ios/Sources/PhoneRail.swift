@@ -34,13 +34,18 @@ private struct VerticalEdgeReader<Content: View>: View {
 /// Bố cục khi có cột dọc bên phải. Rộng (mở, cầm ngang): ngăn trái là danh sách của mục đang chọn, mặc định 1/3 (rà 01/12: chia đôi thì Khung làm
 /// việc chật), kéo vạch ngăn để đổi — nhớ lại lần sau, chạm đúp vạch về 1/3; ngăn phải là Khung làm việc. Hẹp (gập): một ngăn, Khung làm việc là sheet
 /// như iPhone (``PhoneShell``).
+/// Khoá nhớ menu đang ẩn (nút ☰ ở đầu khung chat, như web): cột menu khi iPhone cầm ngang, thanh tab khi cầm dọc.
+let phoneRailHiddenKey = "phone.railHidden"
+
 struct PhoneRailShell: View {
     @Environment(Desk.self) private var desk
     let wide: Bool
     let width: CGFloat        // cả bề ngang, kể cả cột dọc
     let railInset: CGFloat    // bề ngang hệ thống chừa ở mép phải
     let statusBottom: CGFloat?   // đáy phần hệ thống vẽ ở đầu cột đó (``PhoneRail/statusBottom(_:)``)
+    var canHideRail = false      // iPhone thường cầm ngang: nút ☰ ở đầu khung chat ẩn / hiện cột menu (iPhone gập không cần — cột nằm trong vùng hệ thống)
     @AppStorage("duo.leadFraction") private var fraction = Self.defaultFraction
+    @AppStorage(phoneRailHiddenKey) private var railHidden = false   // ☰ ẩn cột menu (như web / Mac)
     @State private var dragFrom: CGFloat?   // bề ngang ngăn trái lúc bắt đầu kéo
 
     static let defaultFraction = 1.0 / 3
@@ -64,12 +69,18 @@ struct PhoneRailShell: View {
             } else {
                 column.frame(maxWidth: .infinity)
             }
-            PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth)
-                .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
+            if hidesRail {
+                // cột ẩn (☰ ở đầu khung chat): chỉ chừa phần hệ thống vẽ ở mép phải nếu có
+                Color.canvas.frame(width: railWidth).ignoresSafeArea()
+            } else {
+                PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth)
+                    .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
+            }
         }
     }
 
-    private var railWidth: CGFloat { max(PhoneRail.minWidth, railInset) }
+    private var hidesRail: Bool { canHideRail && railHidden }
+    private var railWidth: CGFloat { hidesRail ? railInset : max(PhoneRail.minWidth, railInset) }
 
     private func clampLead(_ lead: CGFloat, _ content: CGFloat) -> CGFloat {
         min(max(lead, Self.minLead), max(Self.minLead, content - Self.minCanvas))
@@ -113,7 +124,8 @@ struct PhoneRailShell: View {
             }
         }
         .environment(\.horizontalSizeClass, .compact)
-        .environment(\.personaElsewhere, true)   // ảnh người dùng đã ở đáy cột mép phải
+        .environment(\.personaElsewhere, !hidesRail)   // ảnh người dùng đã ở đáy cột mép phải (cột ẩn ⇒ hiện lại ở đầu khung chat)
+        .environment(\.phoneMenuToggle, canHideRail ? { withAnimation(.snappy(duration: 0.25)) { railHidden.toggle() } } : nil)
         // trạng thái nằm ở cột phải ⇒ mép trên không có vùng an toàn; góc màn bo tròn cắt mất đầu chữ tiêu đề nếu sát mép (rà 01/12: "Việc" bị cấn)
         .padding(.top, 18)
         .overlay(alignment: .bottom) { if !wide && !desk.narrowShowsCanvas { PhoneToast() } }
@@ -191,17 +203,22 @@ struct PhoneRail: View {
     private var openModule: String? { if case .workspace(let k) = desk.section { k } else { nil } }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 8) {
             Color.clear.frame(height: statusHeight)
-            item("magnifyingglass", "Tìm", on: false) { searching = true }
-            line
+            // 03/12: kiểu thanh tab kính của iOS 26 dựng đứng — "Tìm" là viên tròn riêng (như nút tìm tách khỏi thanh tab), các mục còn lại chung
+            // một viên kính, mục đang chọn là viên nhạt bên trong; không vạch ngăn (nhóm bằng viên kính thay đường kẻ)
+            Button { searching = true } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.primary.opacity(0.85))
+                    .frame(width: 50, height: 50).contentShape(Circle())
+            }
+            .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Tìm")
+            VStack(spacing: 2) {
             item("sparkles", "Trợ lý", on: desk.section == .assistant) { desk.section = .assistant }
             item("checklist", "Việc", on: desk.section == .desk, badge: desk.deskPage?.count ?? 0) { desk.section = .desk }
             item("bubble.left.and.bubble.right", "Tin nhắn", on: desk.section == .messages, badge: desk.unread + (desk.talk?.unread ?? 0)) {
                 if desk.section == .messages { desk.messagesPane = .list }
                 desk.section = .messages
             }
-            line
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 3) {
@@ -224,7 +241,10 @@ struct PhoneRail: View {
             // "Tất cả" đứng yên dưới vùng cuộn (rà 01/12: nằm cuối danh sách cuộn thì bị mờ / khuất khi nhiều phân hệ). Mở rộng: bảng nhỏ bung cạnh
             // cột như web (mọi phân hệ, bấm tên mở, nút ghim); gập: bảng toàn màn như cũ (có cả tìm màn theo tên)
             item("square.grid.2x2", "Tất cả", on: browsing || picking) { if narrow { browsing = true } else { picking = true } }
-            PersonaMenu().padding(.top, 6)
+            }
+            .padding(4)
+            .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: 30, style: .continuous)))
+            PersonaMenu().padding(.top, 2)
         }
         .padding(.bottom, 12)
         .frame(maxHeight: .infinity)
@@ -248,7 +268,6 @@ struct PhoneRail: View {
         title.components(separatedBy: " & ").first.map { $0.components(separatedBy: " — ").first ?? $0 } ?? title
     }
 
-    private var line: some View { Rectangle().fill(Color.primary.opacity(0.10)).frame(width: 34, height: 1).padding(.vertical, 3) }
 
     private func item(_ symbol: String, _ title: String, on: Bool, badge: Int = 0, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.snappy(duration: 0.2)) { action() } } label: {
@@ -256,9 +275,9 @@ struct PhoneRail: View {
                 Image(systemName: SymbolMap.name(symbol)).font(.system(size: 18, weight: on ? .semibold : .regular)).frame(height: 22)
                 Text(title).font(.system(size: 11, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.75)
             }
-            .frame(width: 66, height: 47)
+            .frame(width: 62, height: 50)
             .foregroundStyle(on ? Color.accent : Color.primary.opacity(0.8))
-            .background(on ? Color.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .background(on ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 26, style: .continuous))   // viên chọn như thanh tab iOS 26
             .overlay(alignment: .topTrailing) {
                 if badge > 0 {
                     Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(.white)
