@@ -162,7 +162,7 @@ extension RoasterModel {
         let roster = team.map { "- \($0.id): \($0.name) — \(FlowStore.strengths[$0.id] ?? "agent người dùng tự thêm")" }.joined(separator: "\n")
         let ask = "Bạn là người CHIA VIỆC. Đừng làm việc này bây giờ; chỉ quyết định ai làm gì. Các agent đang có trên máy:\n\(roster)\n\n"
             + "Quy tắc: việc đơn giản ⇒ MỘT bước, giao cho agent hợp nhất (thường là \(lead.id)). Chỉ thêm bước khi thật sự cần (vd cần ảnh thì thêm bước cho "
-            + "agent tạo ảnh; việc lớn, rủi ro thì thêm bước lập kế hoạch trước hoặc rà lại sau). Tối đa 5 bước, chạy lần lượt, bước sau nhận kết quả bước trước. "
+            + "agent tạo ảnh; việc lớn, rủi ro thì thêm bước lập kế hoạch trước hoặc rà lại sau). Tối đa 10 bước, chạy lần lượt, bước sau nhận kết quả bước trước. "
             + "Chỉ dùng id agent trong danh sách.\n\nTrả về DUY NHẤT một khối JSON, không chữ nào khác:\n"
             + "{\"steps\":[{\"agent\":\"<id>\",\"task\":\"<việc của bước này, nói rõ kết quả cần trả>\",\"read_only\":<true nếu bước chỉ đọc / nghĩ>}]}\n\n"
             + "Yêu cầu của người dùng: " + q
@@ -180,7 +180,7 @@ extension RoasterModel {
             note("\(lead.name) không trả danh sách bước đọc được — giao cả việc cho \(lead.name).")
             return Flow(id: "auto-run", name: "", steps: [FlowStep(agent: lead.id, role: "do")])
         }
-        let steps: [FlowStep] = raw.prefix(5).compactMap { s in
+        let steps: [FlowStep] = raw.prefix(10).compactMap { s in
             guard let id = s["agent"] as? String, team.contains(where: { $0.id == id }), let task = s["task"] as? String, !task.isEmpty else { return nil }
             return FlowStep(agent: id, role: "custom", prompt: task, readOnly: s["read_only"] as? Bool ?? false)
         }
@@ -293,7 +293,7 @@ struct FlowEditor: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairline))
             HStack {
                 Button("Thêm bước", systemImage: "plus") { flow.steps.append(FlowStep(agent: flow.steps.last?.agent ?? "claude", role: "do")) }
-                    .disabled(flow.steps.count >= 6)
+                    .disabled(flow.steps.count >= 10)
                 Text("Các bước chạy lần lượt từ trên xuống; kết quả bước trước đưa cho bước sau. Kéo để đổi thứ tự.")
                     .font(.t12).foregroundStyle(.secondary)
             }

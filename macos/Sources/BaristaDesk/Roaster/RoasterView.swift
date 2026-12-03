@@ -202,8 +202,15 @@ final class RoasterModel: ObservableObject {
     }
 
     /// Gửi câu hỏi lúc agent còn đang khởi động ⇒ chờ lượt khởi động này xong (phiên chưa mở mà gửi thì agent báo lỗi).
+    /// Các lần khởi động XẾP HÀNG (lần sau chờ lần trước xong): hai lần chạy chồng nhau thì lần này tắt tiến trình của lần kia (đã gặp 03/12 —
+    /// "agent đã dừng (mã 15)" hai lần, không agent nào sống).
     func start() async {
-        let t = Task { await self.boot() }
+        booting = true
+        let previous = starting
+        let t = Task {
+            await previous?.value
+            await self.boot()
+        }
         starting = t
         await t.value
     }
@@ -212,8 +219,11 @@ final class RoasterModel: ObservableObject {
         stop()
         booting = true
         defer { booting = false }
+        var mine: ACPAgent?
+        defer { if let mine, mine.sessionId.isEmpty { mine.stop(); if agent === mine { agent = nil } } }   // lượt này không mở được phiên ⇒ dọn agent của CHÍNH nó
         do {
             let a = try ACPAgent(kind: kind, cwd: folder)
+            mine = a
             agent = a
             a.onUpdate = { [weak self] u in self?.apply(u) }
             a.onPermission = { [weak self] title, detail, options, answer in
@@ -252,8 +262,6 @@ final class RoasterModel: ObservableObject {
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
             sessions = await a.sessions()
         } catch {
-            agent?.stop()
-            agent = nil
             note("Không chạy được \(kind.name): \(error.localizedDescription). Máy cần có Node (npx) và đã đăng nhập \(kind.name).")
         }
     }
