@@ -384,22 +384,42 @@ struct FlowStudio: View {
     }
 }
 
-/// Một bước trong xưởng: số thứ tự, agent, vai, hai công tắc; vai "Tự dặn" mở ô lời dặn.
+/// Một bước trong xưởng. Mặc định chỉ hiện AGENT + VAI; phần còn lại (không được sửa gì, dừng hỏi, model, mức suy nghĩ, nhận gì) tự đặt theo vai
+/// và nằm sau nút "Tuỳ chọn" — dòng tóm tắt bên dưới cho biết bước đang đặt thế nào mà không phải mở ra.
 private struct StepCard: View {
     @Binding var step: FlowStep
     let index: Int
     let team: [AgentKind]
     let info: AgentProbe.Info?
     let remove: () -> Void
+    @State private var more = false
+
+    private func current(_ category: String, _ chosen: String?) -> String? {
+        guard let cfg = info?.options(category) else { return nil }
+        let value = chosen ?? FlowStore.preferred(step.agent, cfg)
+        return cfg.choices.first { $0.0 == value }?.1 ?? value
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if info == nil { parts.append("đang kiểm tra agent…") }
+        if info?.ok == false { parts.append("agent chưa chạy được: \(info?.error ?? "")") }
+        if let m = current("model", step.model) { parts.append(m) }
+        if step.readOnly { parts.append("không được sửa gì") }
+        if step.gate { parts.append("xong thì dừng hỏi bạn") }
+        if index > 1 { parts.append(step.input == "none" ? "độc lập với bước trước" : step.input == "all" ? "nhận kết quả mọi bước trước" : "nhận kết quả bước trước") }
+        return parts.joined(separator: " · ")
+    }
 
     @ViewBuilder
     private func choice(_ category: String, _ title: String, _ value: Binding<String?>) -> some View {
         if let cfg = info?.options(category) {
-            // luôn hiện một model CỤ THỂ: bước chưa chọn ⇒ model vừa phải của agent đó
-            Picker("", selection: Binding(get: { value.wrappedValue ?? FlowStore.preferred(step.agent, cfg) }, set: { value.wrappedValue = $0 })) {
-                ForEach(cfg.choices, id: \.0) { Text($0.1).tag($0.0) }
+            LabeledContent(title) {
+                Picker("", selection: Binding(get: { value.wrappedValue ?? FlowStore.preferred(step.agent, cfg) }, set: { value.wrappedValue = $0 })) {
+                    ForEach(cfg.choices, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .labelsHidden().fixedSize()
             }
-            .labelsHidden().fixedSize().help(title)
         }
     }
 
@@ -413,48 +433,47 @@ private struct StepCard: View {
                         if AgentCheck.available(k) { Text(k.name).tag(k.id) } else { Text("\(k.name) — chưa cài").tag(k.id).disabled(true) }
                     }
                 }
-                .labelsHidden().frame(width: 150)
+                .labelsHidden().frame(width: 160)
                 Picker("", selection: $step.role) { ForEach(FlowRole.all, id: \.0) { Text($0.1).tag($0.0) } }
-                    .labelsHidden().frame(width: 125)
-                Toggle("Chỉ đọc", isOn: $step.readOnly).toggleStyle(.checkbox)
-                    .help("Bước này chỉ đọc và nghĩ: mọi lời xin phép đụng tới máy bị từ chối")
-                Toggle("Chờ duyệt", isOn: $step.gate).toggleStyle(.checkbox)
-                    .help("Xong bước này thì dừng, bạn bấm Làm tiếp mới sang bước sau")
+                    .labelsHidden().frame(width: 140)
                 Spacer(minLength: 0)
+                Button { withAnimation(.snappy(duration: 0.15)) { more.toggle() } } label: {
+                    Label("Tuỳ chọn", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.t12)
+                }
+                .buttonStyle(.borderless)
                 Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain).help("Bỏ bước này")
             }
             if step.role == "custom" {
                 TextField("Lời dặn cho bước này", text: $step.prompt, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder).padding(.leading, 56)
             }
-            HStack(spacing: 8) {
-                if info == nil {
-                    Text("Đang hỏi agent có những model nào…").font(.t12).foregroundStyle(.secondary)
-                } else if info?.ok == false {
-                    Text("Agent này chưa chạy được: \(info?.error ?? "") — bước sẽ dừng ở đây").font(.t12).foregroundStyle(Color.bad).lineLimit(1)
-                } else if info?.options("model") == nil {
-                    Text("Agent này không cho chọn model — dùng mặc định của nó").font(.t12).foregroundStyle(.secondary)
-                } else {
+            Text(summary).font(.t12).foregroundStyle(info?.ok == false ? Color.bad : .secondary).lineLimit(1).padding(.leading, 56)
+            if more {
+                Form {
+                    Toggle("Không được sửa gì (chỉ đọc và nghĩ)", isOn: $step.readOnly)
+                    Toggle("Xong bước này thì dừng hỏi tôi trước khi làm tiếp", isOn: $step.gate)
+                    if index > 1 {
+                        Picker("Bước này nhận", selection: Binding(get: { step.input ?? "prev" }, set: { step.input = $0 == "prev" ? nil : $0 })) {
+                            Text("kết quả bước trước").tag("prev")
+                            Text("chỉ yêu cầu gốc (độc lập)").tag("none")
+                            Text("kết quả mọi bước trước").tag("all")
+                        }
+                        .fixedSize()
+                    }
                     choice("model", "Model", $step.model)
                     choice("thought_level", "Mức suy nghĩ", $step.effort)
                 }
-            }
-            .controlSize(.small).padding(.leading, 56)
-            if index > 1 {
-                Picker("", selection: Binding(get: { step.input ?? "prev" }, set: { step.input = $0 == "prev" ? nil : $0 })) {
-                    Text("Nhận: kết quả bước trước").tag("prev")
-                    Text("Nhận: chỉ yêu cầu gốc (bước độc lập)").tag("none")
-                    Text("Nhận: kết quả mọi bước trước").tag("all")
-                }
-                .labelsHidden().fixedSize().controlSize(.small).padding(.leading, 56)
-                .help("Bước độc lập không phụ thuộc bước nào trước nó — chỉ làm theo yêu cầu gốc của bạn")
+                .controlSize(.small).padding(.leading, 56).padding(.top, 2)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .onChange(of: step.agent) { step.model = nil; step.effort = nil }   // model của agent cũ không có nghĩa với agent mới
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hairline))
+        .onChange(of: step.agent) { step.model = nil; step.effort = nil }   // model của agent cũ không có nghĩa với agent mới
         .onChange(of: step.role) { _, role in
-            if role == "plan" || role == "review" { step.readOnly = true }   // hai vai này vốn chỉ đọc — bật sẵn, người dùng tắt được
+            // đổi vai ⇒ đặt lại theo vai (người dùng sửa được trong Tuỳ chọn): kế hoạch / rà lại không sửa gì; kế hoạch dừng hỏi; tạo ảnh độc lập
+            step.readOnly = role == "plan" || role == "review"
+            step.gate = role == "plan"
+            step.input = role == "image" ? "none" : nil
         }
     }
 }
