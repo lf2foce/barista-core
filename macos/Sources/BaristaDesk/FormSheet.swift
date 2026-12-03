@@ -15,12 +15,18 @@ struct FormSheet: View {
     let onDone: (String) -> Void
     /// Chữ trên nút gửi khi khác tên lệnh (thẻ đề xuất: tên đã ở đầu thẻ ⇒ nút chỉ ghi "Xác nhận"); tên lệnh vẫn dùng cho dòng báo xong.
     let submitLabel: String?
+    /// Nút phụ đứng cùng nút gửi (thẻ đề xuất: "Bỏ đề xuất"). iPhone: dưới nút gửi; nằm ngang (thấp): cạnh nút gửi trên một hàng. Mac: bên gọi tự vẽ.
+    let secondary: (title: String, busy: Bool, action: () -> Void)?
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     init(api: API, action: ActionSpec, row: Row?, initial: Input = [:], prefetched: [FieldSpec]? = nil, embedded: Bool = false,
-         submitLabel: String? = nil,
+         submitLabel: String? = nil, secondary: (title: String, busy: Bool, action: () -> Void)? = nil,
          onEdit: ((Input) -> Void)? = nil, submitter: ((Input, String) async throws -> CommandResult)? = nil,
          onOutput: ((JSON?) -> Void)? = nil, onDone: @escaping (String) -> Void) {
         self.submitLabel = submitLabel
+        self.secondary = secondary
         self.onEdit = onEdit
         self.onOutput = onOutput
         self.submitter = submitter
@@ -192,13 +198,27 @@ struct FormSheet: View {
                 if blocked { Text("Cần điền: " + missing.map(\.label).joined(separator: ", ")).font(.t12).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                 #if os(iOS)
                 if embedded {
-                    // iPhone (03/12): nút chính kiểu iOS — viên rộng hết khung, một dòng chữ ngắn (trước: viên ba dòng ghi cả tên đề xuất)
-                    Button { Task { await submit() } } label: {
-                        Text(sending ? "Đang gửi…" : submitLabel ?? action.title).font(.t16).lineLimit(1).frame(maxWidth: .infinity, minHeight: 34)
+                    // iPhone (03/12): nút chính kiểu iOS — viên rộng hết khung, một dòng chữ ngắn (trước: viên ba dòng ghi cả tên đề xuất).
+                    // Nằm ngang (chiều cao chật): hai nút cỡ thường trên MỘT hàng, phụ trái – chính phải (rà 03/12: hai viên to che hết form)
+                    let low = verticalSizeClass == .compact
+                    let primary = Button { Task { await submit() } } label: {
+                        Text(sending ? "Đang gửi…" : submitLabel ?? action.title).font(.t16).lineLimit(1).frame(maxWidth: .infinity, minHeight: low ? 0 : 34)
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                    .buttonStyle(.borderedProminent).controlSize(low ? .regular : .large).buttonBorderShape(.capsule)
                     .tint(action.style == "destructive" ? .red : .accentColor)
                     .disabled(sending || spec == nil || blocked)
+                    let second = secondary.map { sec in
+                        Button(role: .destructive, action: sec.action) {
+                            Text(sec.title).font(.t16).lineLimit(1).frame(maxWidth: .infinity, minHeight: low ? 0 : 34)
+                        }
+                        .buttonStyle(.bordered).controlSize(low ? .regular : .large).buttonBorderShape(.capsule)
+                        .disabled(sec.busy || sending)
+                    }
+                    if low {
+                        HStack(spacing: 10) { second; primary }
+                    } else {
+                        VStack(spacing: 8) { primary; second }
+                    }
                 } else { submitRow }
                 #else
                 submitRow

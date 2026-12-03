@@ -241,7 +241,7 @@ struct PhoneHeaderGlyph: View {
     var body: some View {
         // 03/12: cao 40 bằng nút ☰ / ảnh người dùng — một hàng nút cùng cỡ
         Image(systemName: symbol)
-            .font(.system(size: 17, weight: .medium))
+            .font(.system(size: 17, weight: .regular)).imageScale(.large)   // cùng cỡ nút thanh công cụ hệ thống (tab Tin nhắn) — rà 03/12
             .foregroundStyle(Color.primary)
             .frame(width: 44, height: 40)
             .contentShape(Rectangle())
@@ -252,10 +252,12 @@ struct PhoneHeaderGlyph: View {
 /// Máy cũ hơn: nền mặt + viền mảnh như trước.
 struct PhoneGlass<S: Shape>: ViewModifier {
     let shape: S
+    /// Nhuộm kính (vd ô nhập: trắng / xám đậm khi tối — nổi trên nền chat xám mà vẫn là kính iOS 26: viền khúc xạ, nảy khi chạm)
+    var tint: Color? = nil
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
+            content.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? .regular.interactive(), in: shape)
         } else {
             fallback(content)
         }
@@ -927,7 +929,10 @@ private struct ComposerBar: View {
                 .buttonStyle(.plain)
                 .help("Gửi ảnh (đoạn chat với khách, phiếu cọc…) — hoặc dán ⌘V / kéo thả vào khung chat")
                 #endif
-                TextField(desk.draftImages.isEmpty ? "Hỏi trợ lý…" : "Nhờ trợ lý làm gì với ảnh này…", text: $desk.draft, axis: .vertical)
+                // chữ gợi ý màu phụ (cùng màu mic — rà 03/12: màu mặc định nhạt quá, lẫn vào nền)
+                TextField("", text: $desk.draft,
+                          prompt: Text(desk.draftImages.isEmpty ? "Hỏi trợ lý…" : "Nhờ trợ lý làm gì với ảnh này…").foregroundStyle(Color.secondary),
+                          axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.t14)
                     .lineLimit(1...6)
@@ -980,9 +985,10 @@ private struct ComposerBar: View {
                 #endif
             }
             #if os(iOS)
-            // iPhone (03/12): một viên kính nổi trên nền chat chứa cả ô gõ, mic và nút gửi / giọng nói — kiểu ô nhập của app iOS (ChatGPT)
+            // iPhone (03/12): một viên kính nổi chứa cả ô gõ, mic và nút gửi / giọng nói — kiểu ô nhập ChatGPT. Kính NHUỘM trắng (xám đậm khi tối):
+            // kính trong chìm trên nền chat xám, nền đặc thì mất chất kính Apple (rà 03/12)
             .padding(4)
-            .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: (ComposerMetrics.control + 8) / 2, style: .continuous)))
+            .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: (ComposerMetrics.control + 8) / 2, style: .continuous), tint: Color.surface.opacity(0.85)))
             #endif
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

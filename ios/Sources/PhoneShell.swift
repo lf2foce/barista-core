@@ -94,6 +94,8 @@ struct PhoneShell: View {
             case let s? where s.hasPrefix("ws:"): desk.section = .workspace(String(s.dropFirst(3)))
             default: break
             }
+            // dev: BARISTA_FOCUS=1 ⇒ đặt con trỏ vào ô chat (bàn phím lên) — chụp bố cục khi có bàn phím
+            if ProcessInfo.processInfo.environment["BARISTA_FOCUS"] != nil { try? await Task.sleep(for: .seconds(7)); desk.focusChat += 1 }
         }
     }
 
@@ -179,6 +181,13 @@ private struct PhoneTabs: View {
         })
     }
 
+    /// Trợ lý · Việc · Tin nhắn: nút ☰ ở đầu ẩn / hiện thanh tab (một trạng thái chung cho cả ba — rà 03/12).
+    private func menuHideable(_ content: some View) -> some View {
+        content
+            .environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
+            .toolbarVisibility(menuHidden ? .hidden : .visible, for: .tabBar)
+    }
+
     /// Nhãn tab: biểu tượng NÉT (rà 03/12: iOS tự đổi sang bản đặc trong thanh tab — nét trông nhẹ, cùng kiểu cột menu của iPhone gập / web).
     static func label(_ title: String, _ symbol: String) -> some View {
         Label(title, systemImage: symbol).environment(\.symbolVariants, .none)
@@ -186,15 +195,11 @@ private struct PhoneTabs: View {
 
     var body: some View {
         TabView(selection: selection) {
-            Tab(value: PhoneTab.rail(.assistant)) {
-                ChatColumn()
-                    .environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
-                    .toolbarVisibility(menuHidden ? .hidden : .visible, for: .tabBar)
-            } label: { Self.label("Trợ lý", "sparkles") }
-            Tab(value: PhoneTab.rail(.desk)) { DeskColumn() } label: { Self.label("Việc", "checklist") }
+            Tab(value: PhoneTab.rail(.assistant)) { menuHideable(ChatColumn()) } label: { Self.label("Trợ lý", "sparkles") }
+            Tab(value: PhoneTab.rail(.desk)) { menuHideable(DeskColumn()) } label: { Self.label("Việc", "checklist") }
                 .badge(desk.deskPage?.count ?? 0)
             if showsMessages {
-                Tab(value: PhoneTab.rail(.messages)) { PhoneMessages() } label: { Self.label("Tin nhắn", "bubble.left.and.bubble.right") }
+                Tab(value: PhoneTab.rail(.messages)) { menuHideable(PhoneMessages()) } label: { Self.label("Tin nhắn", "bubble.left.and.bubble.right") }
                     .badge(desk.unread + (desk.talk?.unread ?? 0))
             }
             ForEach(pinnedSpaces, id: \.key) { w in
@@ -573,10 +578,12 @@ struct PhoneMessages: View {
     /// Cầm ngang / màn mở (03/12, như app Tin nhắn): cột này CHỈ là danh sách, cuộc đang mở hiện ở ngăn phải (``PhoneRailShell``).
     /// Không nil ⇒ chế độ chia đôi; nhận cuộc mở từ kết quả tìm kèm số tin cần cuộn tới.
     var splitOpen: ((TalkInbox.Item, Int?) -> Void)? = nil
+    @Environment(\.phoneMenuToggle) private var menuToggle
     @State private var path: [PhoneRoute] = []
-    @State private var creating: ActionSpec?
+    @State private var newDirect = false
+    @State private var newRoom = false
     @State private var q = ""
-    @State private var searchOn = false
+    @FocusState private var searchOn: Bool
     @State private var found: [Hit] = []
     @State private var searching = false
 
@@ -588,27 +595,17 @@ struct PhoneMessages: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if q.trimmingCharacters(in: .whitespaces).isEmpty { inbox } else { results }
-            }
-            .navigationTitle("Tin nhắn")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // nút thanh đầu để HỆ THỐNG vẽ: iOS 26 gom các nút cùng nhóm vào MỘT viên kính — viên tự vẽ cho từng nút ⇒ viền lồng viền (rà 01/12)
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if desk.talk != nil {
-                        if desk.talk?.can_start_direct == true {
-                            Button { creating = Self.command("talk.start_direct", "Nhắn riêng") } label: { Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .regular)) }
-                                .accessibilityLabel("Nhắn riêng")
-                        }
-                        // hai nút cùng NÉT thường, cùng cỡ; lập phòng = hai ô vuông + dấu cộng — cùng dáng ô vuông bo góc, cao bằng nút bút
-                        // (rà 03/12: bong bóng có dấu cộng / hai người + dấu cộng lệch cỡ với bút)
-                        Button { creating = Self.command("talk.create_room", "Tạo phòng nhắn tin") } label: { Image(systemName: "plus.square.on.square").font(.system(size: 17, weight: .regular)) }
-                            .accessibilityLabel("Tạo phòng nhắn tin")
-                    }
+            // đầu cột TỰ VẼ, cùng dáng Trợ lý / Việc (☰ · tên căn trái + dòng phụ · viên kính hai nút), cùng cao 40 ⇒ thẳng hàng đầu Khung
+            // làm việc khi nằm ngang (rà 03/12: thanh điều hướng của hệ thống cao / lề khác, tiêu đề giữa ⇒ lệch). Vào một cuộc ⇒ thanh hệ thống có nút quay lại.
+            VStack(spacing: 0) {
+                header
+                searchField
+                Group {
+                    if q.trimmingCharacters(in: .whitespaces).isEmpty { inbox } else { results }
                 }
             }
-            .searchable(text: $q, isPresented: $searchOn, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm tin nhắn, tệp, khách…")
+            .background(WA.wall.ignoresSafeArea())
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: PhoneRoute.self) { r in
                 switch r {
                 case .thread(let item, let around): PhoneThread(item: item, around: around)
@@ -619,11 +616,8 @@ struct PhoneMessages: View {
         .onAppear { sync() }
         .onChange(of: desk.messagesPane) { sync() }
         .onChange(of: path) { if splitOpen == nil && path.isEmpty && desk.messagesPane != .list { desk.closeTalk() } }
-        .sheet(item: $creating) { a in
-            // tạo phòng / mở tin riêng xong ⇒ mở luôn cuộc đó (server trả loại + mã đối tượng)
-            FormSheet(api: desk.api, action: a, row: nil, onOutput: { out in desk.openTalk(from: out) }) { msg in desk.show(msg) }
-                .presentationDetents([.medium, .large])
-        }
+        .sheet(isPresented: $newDirect) { PhoneNewDirect().environment(desk) }
+        .sheet(isPresented: $newRoom) { PhoneNewRoom().environment(desk) }
         .task {
             // tin mới tới qua kênh hộp tin (Desk.startTalk); đọc lại thưa định kỳ chỉ để đỡ khi kênh rớt
             while !Task.isCancelled {
@@ -632,13 +626,60 @@ struct PhoneMessages: View {
             }
         }
         .task(id: q) { await search() }
-    }
-
-    private static func command(_ command: String, _ title: String) -> ActionSpec {
-        ActionSpec(command: command, title: title, style: "primary", bind: [:], preset: [:], when: [:], importable: false)
+        .task {   // dev: chụp trình giả lập
+            if ProcessInfo.processInfo.environment["BARISTA_NEW_DIRECT"] != nil { newDirect = true }
+            if ProcessInfo.processInfo.environment["BARISTA_NEW_ROOM"] != nil { newRoom = true }
+        }
     }
 
     /// ``Desk.messagesPane`` (ai cũng đặt được: bấm thông báo, đẩy, form "Nhắn riêng") ⇒ đường đi của tab.
+    private var header: some View {
+        HStack(spacing: 10) {
+            if let menuToggle {   // ☰ ẩn / hiện menu chính (như Trợ lý, Việc)
+                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
+                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Ẩn / hiện menu")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Tin nhắn").font(.t16).lineLimit(1)
+                let unread = desk.unread + (desk.talk?.unread ?? 0)
+                Text(unread > 0 ? "\(unread) chưa đọc" : "Tin riêng · phòng · trao đổi trên hồ sơ").font(.t12).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if desk.talk != nil {
+                // hai nút cùng nét, cùng cỡ: bút = nhắn riêng, hai ô vuông + dấu cộng = lập phòng
+                HStack(spacing: 0) {
+                    if desk.talk?.can_start_direct == true {
+                        Button { newDirect = true } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
+                            .buttonStyle(.plain).accessibilityLabel("Nhắn riêng")
+                    }
+                    Button { newRoom = true } label: { PhoneHeaderGlyph(symbol: "plus.square.on.square") }
+                        .buttonStyle(.plain).accessibilityLabel("Tạo phòng nhắn tin")
+                }
+                .padding(.horizontal, 2)
+                .modifier(PhoneGlass(shape: Capsule()))
+            }
+        }
+        .frame(height: 40)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("", text: $q, prompt: Text("Tìm tin nhắn, tệp, khách…").foregroundStyle(Color.secondary))
+                .focused($searchOn).submitLabel(.search).autocorrectionDisabled()
+            if !q.isEmpty {
+                Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain).accessibilityLabel("Xoá chữ tìm")
+            }
+        }
+        .font(.t14)
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .padding(.horizontal, 14).padding(.bottom, 6)
+    }
+
     private func sync() {
         if splitOpen != nil { if !path.isEmpty { path = [] }; return }   // chia đôi: không đẩy màn, ngăn phải vẽ cuộc đang mở
         switch desk.messagesPane {
@@ -842,8 +883,273 @@ struct PhoneMessages: View {
     }
 }
 
+/// "Tin nhắn mới" (03/12, như app Tin nhắn của iOS): tiêu đề + Huỷ, ô tìm, danh sách người kèm ảnh chữ cái — chạm một người là mở cuộc trò chuyện
+/// ngay (không thêm bước "Gửi"). Thay form chung chỉ có ô chọn người trôi giữa màn trắng. Danh sách = ``talk.people`` (đúng quyền), lệnh =
+/// ``talk.start_direct`` (cuộc cũ thì mở lại).
+struct PhoneNewDirect: View {
+    @Environment(Desk.self) private var desk
+    @Environment(\.dismiss) private var dismiss
+    @State private var people: [Option]?
+    @State private var q = ""
+    @State private var opening: String?
+    @State private var error: String?
+
+    private var shown: [Option] { peopleMatching(people ?? [], q) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let people {
+                    List {
+                        if let error { Text(error).font(.t14).foregroundStyle(Color.bad) }
+                        Section {
+                            ForEach(shown, id: \.value) { p in
+                                Button { Task { await start(p) } } label: {
+                                    HStack(spacing: 12) {
+                                        Initials(name: p.label, size: 40, colors: Self.tint(p.value))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(p.label).font(.t16).foregroundStyle(Color.primary).lineLimit(1)
+                                            Text(p.value).font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if opening == p.value { ProgressView() }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(opening != nil)
+                            }
+                        } header: {
+                            Text(people.isEmpty ? "Chưa có ai nhắn riêng được" : "\(shown.count) người").font(.t12m)
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .overlay { if !people.isEmpty && shown.isEmpty { ContentUnavailableView.search(text: q) } }
+                } else if let error {
+                    ContentUnavailableView("Chưa tải được danh sách", systemImage: "person.2.slash", description: Text(error))
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("Tin nhắn mới")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm theo tên hoặc email")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Huỷ") { dismiss() } }
+            }
+        }
+        .task {
+            do { people = try await desk.api.options("talk.people") } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Màu ảnh chữ cái theo người (cố định theo email): danh sách dài không thành một cột xanh giống nhau.
+    static func tint(_ key: String) -> [Color] {
+        let palette: [[Color]] = [
+            [Color(red: 0.2, green: 0.55, blue: 1.0), Color(red: 0.36, green: 0.3, blue: 0.95)],
+            [Color(red: 1.0, green: 0.62, blue: 0.18), Color(red: 1.0, green: 0.27, blue: 0.22)],
+            [Color(red: 0.2, green: 0.78, blue: 0.5), Color(red: 0.05, green: 0.6, blue: 0.55)],
+            [Color(red: 0.75, green: 0.4, blue: 1.0), Color(red: 0.55, green: 0.25, blue: 0.9)],
+            [Color(red: 1.0, green: 0.45, blue: 0.6), Color(red: 0.9, green: 0.25, blue: 0.45)],
+            [Color(red: 0.25, green: 0.75, blue: 0.9), Color(red: 0.1, green: 0.5, blue: 0.8)],
+        ]
+        return palette[key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % palette.count]
+    }
+
+    private func start(_ p: Option) async {
+        opening = p.value
+        error = nil
+        defer { opening = nil }
+        do {
+            let r = try await desk.api.command("talk.start_direct", ["person": .string(p.value)], key: UUID().uuidString)
+            if r.status == "ok" {
+                desk.openTalk(from: r.output)
+                dismiss()
+            } else {
+                error = r.error.isEmpty ? "Không mở được cuộc trò chuyện với \(p.label)" : r.error
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 /// Một cuộc trò chuyện chiếm cả màn: khối trao đổi dùng chung (ThreadView, ``fill``), ô nhắn ghim đáy. Phòng / hồ sơ ⇒ nút góc trên mở thẻ của nó
 /// (thành viên, thẻ đã chia sẻ / hồ sơ khách) trên khung làm việc — như ngăn bên của Mac.
+/// Tìm người không dấu / không phân biệt hoa thường theo tên hoặc email (dùng chung cho "Tin nhắn mới" và "Tạo phòng").
+func peopleMatching(_ people: [Option], _ q: String) -> [Option] {
+    let fold = { (t: String) in t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current) }
+    let key = fold(q.trimmingCharacters(in: .whitespaces))
+    guard !key.isEmpty else { return people }
+    return people.filter { fold($0.label).contains(key) || $0.value.lowercased().contains(key) }
+}
+
+/// "Tạo phòng" (03/12, như Lark / Telegram): CHỌN NGƯỜI trước — tích nhiều người, người đã chọn thành hàng ảnh ở đầu (chạm để bỏ) —
+/// rồi "Tiếp" sang ĐẶT TÊN: tên điền sẵn từ tên thành viên (máy đoán, người sửa — 0225), mục đích không bắt buộc; "Tạo" ⇒ vào phòng ngay.
+/// Danh sách = ``talk.people`` (người dùng được Trao đổi), lệnh = ``talk.create_room`` (người tạo tự là thành viên).
+struct PhoneNewRoom: View {
+    @Environment(Desk.self) private var desk
+    @Environment(\.dismiss) private var dismiss
+    @State private var people: [Option]?
+    @State private var picked: [Option] = []
+    @State private var q = ""
+    @State private var naming = false
+    @State private var name = ""
+    @State private var nameEdited = false
+    @State private var purpose = ""
+    @State private var creating = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            pickStep
+                .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm theo tên hoặc email")
+                .navigationTitle("Tạo phòng")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Huỷ") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(picked.isEmpty ? "Tiếp" : "Tiếp (\(picked.count))") { naming = true }.disabled(picked.isEmpty)
+                    }
+                }
+                .navigationDestination(isPresented: $naming) { nameStep }
+        }
+        .task {
+            do { people = try await desk.api.options("talk.people") } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    // MARK: bước 1 — chọn người
+
+    private var pickStep: some View {
+        Group {
+            if let people {
+                List {
+                    if !picked.isEmpty {
+                        Section {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 14) {
+                                    ForEach(picked, id: \.value) { p in
+                                        Button { withAnimation(.snappy) { toggle(p) } } label: { chip(p) }.buttonStyle(.plain)
+                                            .accessibilityLabel("Bỏ \(p.label)")
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        }
+                    }
+                    Section {
+                        ForEach(peopleMatching(people, q), id: \.value) { p in
+                            let on = picked.contains { $0.value == p.value }
+                            Button { withAnimation(.snappy) { toggle(p) } } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 22)).foregroundStyle(on ? Color.accent : Color.secondary.opacity(0.5))
+                                    Initials(name: p.label, size: 40, colors: PhoneNewDirect.tint(p.value))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(p.label).font(.t16).foregroundStyle(Color.primary).lineLimit(1)
+                                        Text(p.value).font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text(people.isEmpty ? "Chưa có ai để thêm" : "Chọn thành viên · bạn tự là thành viên").font(.t12m)
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .overlay { if !people.isEmpty && peopleMatching(people, q).isEmpty { ContentUnavailableView.search(text: q) } }
+            } else if let error {
+                ContentUnavailableView("Chưa tải được danh sách", systemImage: "person.2.slash", description: Text(error))
+            } else {
+                ProgressView()
+            }
+        }
+    }
+
+    private func chip(_ p: Option) -> some View {
+        VStack(spacing: 4) {
+            Initials(name: p.label, size: 48, colors: PhoneNewDirect.tint(p.value))
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 17)).symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, Color.secondary).offset(x: 4, y: -4)
+                }
+            Text(Self.short(p.label)).font(.t12).lineLimit(1).frame(width: 56)
+        }
+    }
+
+    private func toggle(_ p: Option) {
+        if let i = picked.firstIndex(where: { $0.value == p.value }) { picked.remove(at: i) } else { picked.append(p) }
+        if !nameEdited { name = Self.suggestName(picked) }
+    }
+
+    // MARK: bước 2 — đặt tên
+
+    private var nameStep: some View {
+        Form {
+            Section {
+                TextField("Tên phòng", text: Binding(get: { name }, set: { name = $0; nameEdited = true }))
+                    .font(.t16)
+            } header: { Text("Tên phòng") } footer: { Text("Điền sẵn theo tên thành viên — sửa thành tên đội / dự án cho dễ tìm.") }
+            Section("Mục đích (không bắt buộc)") {
+                TextField("Chia việc, báo nhanh khách, chốt lịch…", text: $purpose, axis: .vertical).lineLimit(2...4)
+            }
+            Section("Thành viên · \(picked.count + 1) người") {
+                ForEach(picked, id: \.value) { p in
+                    HStack(spacing: 12) {
+                        Initials(name: p.label, size: 32, colors: PhoneNewDirect.tint(p.value))
+                        Text(p.label).font(.t14)
+                    }
+                }
+                Text("và bạn (chủ phòng)").font(.t14).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).font(.t14).foregroundStyle(Color.bad) }
+        }
+        .navigationTitle("Đặt tên phòng")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if creating { ProgressView() } else {
+                    Button("Tạo") { Task { await create() } }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func create() async {
+        creating = true
+        error = nil
+        defer { creating = false }
+        let input: Input = ["name": .string(name.trimmingCharacters(in: .whitespaces)), "purpose": .string(purpose),
+                            "members": .array(picked.map { .string($0.value) })]
+        do {
+            let r = try await desk.api.command("talk.create_room", input, key: UUID().uuidString)
+            if r.status == "ok" {
+                desk.openTalk(from: r.output)
+                dismiss()
+            } else {
+                error = r.error.isEmpty ? "Chưa tạo được phòng" : r.error
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Tên gọi (chữ cuối của họ tên Việt): "Cao Thị Hà" ⇒ "Hà".
+    static func short(_ full: String) -> String { String(full.split(separator: " ").last ?? Substring(full)) }
+
+    /// Tên phòng gợi ý: tối đa ba tên gọi, còn lại "+N" — "Hà, Tâm, Bảo +2".
+    static func suggestName(_ people: [Option]) -> String {
+        let names = people.prefix(3).map { short($0.label) }.joined(separator: ", ")
+        return people.count > 3 ? "\(names) +\(people.count - 3)" : names
+    }
+}
+
 struct PhoneThread: View {
     @Environment(Desk.self) private var desk
     let item: TalkInbox.Item

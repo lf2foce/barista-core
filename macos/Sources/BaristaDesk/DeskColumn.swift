@@ -21,8 +21,14 @@ struct DeskColumn: View {
         VStack(spacing: 0) {
             DeskHeader(subtitle: [waiting > 0 ? "\(waiting) mục cần để ý" : (unknown > 0 ? "" : "Mọi việc của bạn ở một chỗ"),
                                   unknown > 0 ? "\(unknown) mục chưa kiểm được" : "", "đúng quyền của bạn"].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                #if os(iOS)
+                // cùng dáng nút đầu khung chat (viên kính 40 điểm) — rà 03/12
+                Button { Task { loading = true; await desk.refreshDesk(); loading = false } } label: { PhoneHeaderGlyph(symbol: "arrow.clockwise").frame(width: 40) }
+                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).disabled(loading).accessibilityLabel("Tải lại")
+                #else
                 Button { Task { loading = true; await desk.refreshDesk(); loading = false } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(ToolChipStyle()).disabled(loading).help("Tải lại")
+                #endif
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -143,9 +149,18 @@ private struct DeskRow: View {
 private struct DeskHeader<Trailing: View>: View {
     let subtitle: String
     @ViewBuilder var trailing: Trailing
+    #if os(iOS)
+    @Environment(\.phoneMenuToggle) private var menuToggle
+    #endif
 
     var body: some View {
         HStack(spacing: 10) {
+            #if os(iOS)
+            if let menuToggle {   // ☰ ẩn / hiện menu chính — cùng chỗ, cùng dáng đầu khung chat (rà 03/12)
+                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
+                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Ẩn / hiện menu")
+            }
+            #endif
             VStack(alignment: .leading, spacing: 2) {
                 Text("Việc").font(.t16).lineLimit(1)
                 Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)

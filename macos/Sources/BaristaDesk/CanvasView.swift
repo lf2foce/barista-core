@@ -7,6 +7,18 @@ struct CanvasView: View {
     var onBack: (() -> Void)?
     /// lề phải riêng khi khung đứng sát một cột menu đã có khoảng thở (iPhone gập: cột mép phải) ⇒ thẻ rộng hơn, không hở hai lần
     var trailingEdge: CGFloat?
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+
+    /// Kệ "Đã mở" ở đáy chỉ khi đủ cao. iPhone nằm ngang (rà 03/12) ⇒ ẩn; thẻ đã mở nằm trong menu thả xuống ở tiêu đề.
+    private var showsShelf: Bool {
+        #if os(iOS)
+        return verticalSizeClass != .compact
+        #else
+        return true
+        #endif
+    }
 
     #if os(iOS)
     private let edge: CGFloat = 12   // iPhone: lề hẹp để thẻ rộng tối đa
@@ -28,7 +40,7 @@ struct CanvasView: View {
                             insertion: .scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity).combined(with: .offset(x: -40)),
                             removal: .opacity))
                     let shelf = desk.builder != nil ? [] : desk.canvas.filter { $0.id != hero.id }   // trình tạo: chỉ app đang dựng
-                    if !shelf.isEmpty {
+                    if showsShelf && !shelf.isEmpty {
                         // kệ gọn MỘT hàng chip (không chiếm ~100px như thẻ to)
                         HStack(spacing: 8) {
                             Text("Đã mở:").font(.t12m).foregroundStyle(.secondary)
@@ -75,9 +87,81 @@ private struct CanvasHeader: View {
         return nil
     }
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     /// iPhone: hai hàng — (thu xuống + tên) rồi dải nút màn kéo ngang; một hàng cố định bề rộng sẽ làm cả khung tràn màn hình.
     /// Khung trượt LÊN từ dưới (PhoneShell) ⇒ nút thu là mũi tên xuống, không phải "quay lại".
+    /// iPhone nằm ngang (chiều cao chật — rà 03/12): MỘT hàng, tên phân hệ là menu thả xuống chứa các màn (``compactBody``).
     var body: some View {
+        if verticalSizeClass == .compact && onBack == nil { compactBody } else { regularBody }
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 10) {
+            Menu {
+                screenMenuItems
+            } label: {
+                HStack(spacing: 6) {
+                    Text(desk.builder != nil ? "Xem trước app" : module?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(Color.primary)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityHint("Chọn màn khác")
+            Spacer(minLength: 8)
+            if desk.builder == nil, let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
+                Button { withAnimation(.snappy) { desk.open(.screen(inbox), show: true) } } label: {
+                    ToolLabel(text: "\(desk.inboxCount) chờ duyệt", icon: "checkmark.seal.fill", tint: .white, labels: true)
+                }
+                .buttonStyle(ToolChipStyle(fill: .ok))
+            }
+            if !desk.canvas.isEmpty {
+                Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dọn khung")
+            }
+        }
+        .frame(height: 40)   // cao bằng đầu các cột bên trái (Trợ lý / Việc / Tin nhắn) ⇒ thẳng hàng khi nằm ngang
+    }
+
+    /// Nội dung menu thả xuống (nằm ngang): màn ghim của phân hệ (đang xem có dấu ✓), màn khác của phân hệ, rồi "Tất cả màn".
+    @ViewBuilder private var screenMenuItems: some View {
+        let pinned = headerScreens
+        Section(module?.title ?? "Đang ghim") {
+            ForEach(pinned) { s in
+                Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
+                    Label(s.title, systemImage: isActive(s) ? "checkmark" : SymbolMap.name(s.icon))
+                }
+            }
+        }
+        if let module, desk.builder == nil {
+            let rest = module.screens.filter { s in !pinned.contains { $0.key == s.key && $0.query == s.query } }
+            if !rest.isEmpty {
+                Section("Màn khác") {
+                    ForEach(rest) { s in
+                        Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
+                            Label(s.title, systemImage: isActive(s) ? "checkmark" : SymbolMap.name(s.icon))
+                        }
+                    }
+                }
+            }
+        }
+        let shelf = desk.builder != nil ? [] : desk.canvas.filter { $0.id != desk.activeId }
+        if !shelf.isEmpty {
+            Section("Đã mở") {
+                ForEach(shelf) { c in
+                    Button { withAnimation(.snappy) { desk.activeId = c.id } } label: { Label(c.title, systemImage: SymbolMap.name(c.style.symbol)) }
+                }
+            }
+        }
+        Menu { allScreensItems } label: { Label("Tất cả màn", systemImage: "square.grid.2x2") }
+    }
+
+    private var regularBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 if let onBack {
@@ -194,30 +278,7 @@ private struct CanvasHeader: View {
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ToolChipStyle()).fixedSize()
             }
             Menu {
-                if let inbox = desk.manifest?.inbox {
-                    Button { desk.open(.screen(inbox), show: true) } label: { Label("Phiếu duyệt", systemImage: "checkmark.seal") }
-                }
-                // ADR 0255 (iPhone không có thanh bên): phân hệ "Theo vai" + "Đã ghim" mở sẵn từng màn; mọi phân hệ khác gấp trong "Tất cả mục",
-                // mỗi phân hệ một menu con có nút ghim / bỏ ghim. Vai không có mặc định ⇒ liệt kê hết như trước.
-                let layout = desk.rail
-                ForEach(layout.onRail) { w in
-                    Section(w.title) { screenButtons(w.screens) }
-                }
-                if layout.grouped {
-                    Section("Tất cả mục") {
-                        ForEach(layout.all) { i in
-                            Menu {
-                                screenButtons(i.ws.screens)
-                                Divider()
-                                Button { Task { await desk.togglePin(i) } } label: {
-                                    Label(i.pinned ? "Bỏ ghim phân hệ" : "Ghim lên đầu menu", systemImage: i.pinned ? "pin.slash" : "pin")
-                                }
-                            } label: {
-                                Label(i.ws.title, systemImage: i.pinned ? "pin.fill" : SymbolMap.name(i.ws.icon))
-                            }
-                        }
-                    }
-                }
+                allScreensItems
             } label: {
                 ToolLabel(text: "Tất cả màn", icon: "square.grid.2x2.fill", tint: .indigo, labels: labels)
             }
@@ -232,6 +293,34 @@ private struct CanvasHeader: View {
     }
 
     #if os(iOS)
+    /// Mọi màn theo phân hệ (nút "Tất cả màn" của dải, và mục cuối menu thả xuống khi nằm ngang).
+    @ViewBuilder private var allScreensItems: some View {
+        if let inbox = desk.manifest?.inbox {
+            Button { desk.open(.screen(inbox), show: true) } label: { Label("Phiếu duyệt", systemImage: "checkmark.seal") }
+        }
+        // ADR 0255 (iPhone không có thanh bên): phân hệ "Theo vai" + "Đã ghim" mở sẵn từng màn; mọi phân hệ khác gấp trong "Tất cả mục",
+        // mỗi phân hệ một menu con có nút ghim / bỏ ghim. Vai không có mặc định ⇒ liệt kê hết như trước.
+        let layout = desk.rail
+        ForEach(layout.onRail) { w in
+            Section(w.title) { screenButtons(w.screens) }
+        }
+        if layout.grouped {
+            Section("Tất cả mục") {
+                ForEach(layout.all) { i in
+                    Menu {
+                        screenButtons(i.ws.screens)
+                        Divider()
+                        Button { Task { await desk.togglePin(i) } } label: {
+                            Label(i.pinned ? "Bỏ ghim phân hệ" : "Ghim lên đầu menu", systemImage: i.pinned ? "pin.slash" : "pin")
+                        }
+                    } label: {
+                        Label(i.ws.title, systemImage: i.pinned ? "pin.fill" : SymbolMap.name(i.ws.icon))
+                    }
+                }
+            }
+        }
+    }
+
     private func pinButton(_ s: ScreenSpec, in module: Workspace) -> some View {
         let on = desk.isPinned(s, in: module.key)
         return Button { Task { await desk.togglePin(screen: s, in: module.key) } } label: {
@@ -416,6 +505,9 @@ private struct ProposalBody: View {
     @Environment(Desk.self) private var desk
     let card: ChatCard
     @State private var dismissing = false
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     var body: some View {
         if let done = desk.confirmed[card.id] {
@@ -431,7 +523,7 @@ private struct ProposalBody: View {
             VStack(alignment: .leading, spacing: 12) {
                 // lượt đang dừng (0049): Xác nhận chạy lệnh bằng quyền người qua ``decide`` rồi trợ lý làm tiếp; thẻ cũ: gọi lệnh trực tiếp
                 FormSheet(api: desk.api, action: action, row: nil, initial: desk.proposalEdits[card.id] ?? card.input ?? [:],
-                          prefetched: card.fields, embedded: true, submitLabel: "Xác nhận", onEdit: { desk.proposalEdits[card.id] = $0 },
+                          prefetched: card.fields, embedded: true, submitLabel: "Xác nhận", secondary: phoneDismiss, onEdit: { desk.proposalEdits[card.id] = $0 },
                           submitter: morning ? { input, key in await desk.decideMorning(card, confirm: true, input: input, key: key) }
                                      : resumable ? { input, key in await desk.decide(card, confirm: true, input: input, key: key) } : nil) {
                     desk.proposalDone(card, $0)
@@ -439,16 +531,11 @@ private struct ProposalBody: View {
                 .id(card.id)
                 if resumable || morning {
                     #if os(iOS)
-                    // iPhone (03/12): cặp nút xếp dọc kiểu iOS — "Bỏ đề xuất" là nút phụ cùng bề rộng ngay dưới "Xác nhận", lời nhắc nhỏ căn giữa
-                    VStack(spacing: 8) {
-                        Button(role: .destructive) { Task { await dismissProposal() } } label: {
-                            Text("Bỏ đề xuất").font(.t16).frame(maxWidth: .infinity, minHeight: 34)
-                        }
-                        .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
-                        .disabled(dismissing)
+                    // iPhone (03/12): "Bỏ đề xuất" là nút phụ trong form (cạnh / dưới "Xác nhận"); lời nhắc nhỏ căn giữa — nằm ngang thì bỏ cho đỡ chật
+                    if verticalSizeClass != .compact {
                         Text(proposalNote).font(.t12).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity).padding(.horizontal, 4)
                     }
-                    .padding(.horizontal, 4)
                     #else
                     HStack(spacing: 10) {
                         Button(role: .destructive) { Task { await dismissProposal() } } label: { Label("Bỏ đề xuất", systemImage: "xmark.circle") }
@@ -465,6 +552,16 @@ private struct ProposalBody: View {
         morning ? "Em soạn sẵn sáng nay — anh/chị bấm mới chạy, bỏ thì hôm nay em không nhắc lại."
             : card.isAside ? "Gợi ý — ghi hay bỏ đều được, trợ lý không chờ."
             : "Anh/chị quyết xong, trợ lý làm tiếp phần còn lại."
+    }
+
+    /// iPhone: nút "Bỏ đề xuất" giao cho form vẽ cạnh nút gửi; Mac: vẽ ở dòng dưới form như cũ.
+    private var phoneDismiss: (title: String, busy: Bool, action: () -> Void)? {
+        #if os(iOS)
+        guard resumable || morning else { return nil }
+        return ("Bỏ đề xuất", dismissing, { Task { await dismissProposal() } })
+        #else
+        return nil
+        #endif
     }
 
     private var resumable: Bool { card.resumable == true }

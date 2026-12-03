@@ -68,8 +68,9 @@ struct PhoneRailShell: View {
                 if desk.section == .messages, desk.messagesPane != .list {
                     messageDetail.frame(maxWidth: .infinity, maxHeight: .infinity).background(WA.wall.ignoresSafeArea())
                 } else {
+                    // bàn phím (của ô chat cột trái) phủ lên khung, không ép khung co lại — rà 03/12: nằm ngang bàn phím chiếm nửa màn, cả khung bị đẩy xô
                     CanvasView(trailingEdge: 2).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 8)
-                        .ignoresSafeArea(.container, edges: .bottom).background(Color.canvas.ignoresSafeArea())
+                        .ignoresSafeArea(.container, edges: .bottom).ignoresSafeArea(.keyboard).background(Color.canvas.ignoresSafeArea())
                 }
             } else {
                 column.frame(maxWidth: .infinity)
@@ -78,7 +79,7 @@ struct PhoneRailShell: View {
                 // cột ẩn (☰ ở đầu khung chat): chỉ chừa phần hệ thống vẽ ở mép phải nếu có
                 Color.canvas.frame(width: railWidth).ignoresSafeArea()
             } else {
-                PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth)
+                PhoneRail(narrow: !wide, statusBottom: statusBottom).frame(width: railWidth).ignoresSafeArea(.keyboard)
                     .background((wide ? Color.canvas : Color.clear).ignoresSafeArea())
             }
         }
@@ -156,7 +157,10 @@ struct PhoneRailShell: View {
         .environment(\.phoneMenuToggle, canHideRail ? { withAnimation(.snappy(duration: 0.25)) { railHidden.toggle() } } : nil)
         // trạng thái nằm ở cột phải ⇒ mép trên không có vùng an toàn; góc màn bo tròn cắt mất đầu chữ tiêu đề nếu sát mép (rà 01/12: "Việc" bị cấn)
         // vùng đệm (không phải padding) ⇒ nền của chính cột (phủ vùng an toàn) phủ luôn dải này — rà 03/12: padding để lộ dải trắng trên nền chat xám
-        .safeAreaPadding(.top, 18)
+        // iPhone thường nằm ngang (rà 03/12): đầu cột thẳng hàng đầu Khung làm việc (8, không cần né góc bo như iPhone gập — Island / góc đã có
+        // vùng an toàn bên trái), ô nhập sát đáy (vạch vuốt về nằm giữa màn, không đè lên cột trái)
+        .safeAreaPadding(.top, canHideRail ? 8 : 18)
+        .ignoresSafeArea(.container, edges: canHideRail ? .bottom : [])
         .overlay(alignment: .bottom) { if !wide && !desk.narrowShowsCanvas { PhoneToast() } }
     }
 }
