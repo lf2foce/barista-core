@@ -263,12 +263,10 @@ struct PhoneHeaderGlyph: View {
 /// Máy cũ hơn: nền mặt + viền mảnh như trước.
 struct PhoneGlass<S: Shape>: ViewModifier {
     let shape: S
-    /// Nhuộm kính (vd ô nhập: trắng / xám đậm khi tối — nổi trên nền chat xám mà vẫn là kính iOS 26: viền khúc xạ, nảy khi chạm)
-    var tint: Color? = nil
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            content.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? .regular.interactive(), in: shape)
+            content.glassEffect(.regular.interactive(), in: shape)
         } else {
             fallback(content)
         }
@@ -996,10 +994,10 @@ private struct ComposerBar: View {
                 #endif
             }
             #if os(iOS)
-            // iPhone (03/12): một viên kính nổi chứa cả ô gõ, mic và nút gửi / giọng nói — kiểu ô nhập ChatGPT. Kính NHUỘM trắng (xám đậm khi tối):
-            // kính trong chìm trên nền chat xám, nền đặc thì mất chất kính Apple (rà 03/12)
+            // iPhone (03/12): một viên kính trong nổi trên nền chat chứa cả ô gõ, mic và nút gửi / giọng nói — kiểu ô nhập của app iOS (ChatGPT).
+            // Đã thử nhuộm trắng / nền đặc: mất hiệu ứng kính ⇒ giữ kính trong (rà 03/12)
             .padding(4)
-            .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: (ComposerMetrics.control + 8) / 2, style: .continuous), tint: Color.surface.opacity(0.85)))
+            .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: (ComposerMetrics.control + 8) / 2, style: .continuous)))
             #endif
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

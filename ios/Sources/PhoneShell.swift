@@ -579,6 +579,7 @@ struct PhoneMessages: View {
     /// Không nil ⇒ chế độ chia đôi; nhận cuộc mở từ kết quả tìm kèm số tin cần cuộn tới.
     var splitOpen: ((TalkInbox.Item, Int?) -> Void)? = nil
     @Environment(\.phoneMenuToggle) private var menuToggle
+    @Environment(\.columnTopPadding) private var columnTop
     @State private var path: [PhoneRoute] = []
     @State private var newDirect = false
     @State private var newRoom = false
@@ -661,6 +662,7 @@ struct PhoneMessages: View {
         }
         .frame(height: 40)
         .padding(.horizontal, 14)
+        .padding(.top, columnTop)
         .padding(.bottom, 10)
     }
 
