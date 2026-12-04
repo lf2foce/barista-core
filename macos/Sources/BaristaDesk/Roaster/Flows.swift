@@ -211,8 +211,7 @@ extension RoasterModel {
                     if auto, let yes = options.first(where: { $0.2 == "allow_once" }) ?? options.first(where: { $0.2.hasPrefix("allow") }) {
                         return answer(yes.0)
                     }
-                    self.ask = RoasterAsk(title: "\(kind.name): \(title)", detail: detail, options: options, answer: answer)
-                    self.tick += 1
+                    self.request(RoasterAsk(title: "\(kind.name): \(title)", detail: detail, options: options, answer: answer))
                 }
             }
             a.onExit = { [weak self] _ in if self?.crew[key] === a { self?.crew[key] = nil } }
@@ -275,8 +274,8 @@ extension RoasterModel {
                 let next = flow.steps[i + 1]
                 let nextName = AgentKind.all.first { $0.id == next.agent }?.name ?? next.agent
                 let go = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-                    ask = RoasterAsk(title: "Xong bước \(i + 1). Sang bước \(i + 2): \(nextName) · \(FlowRole.label(next))?", detail: "",
-                                     options: [("go", "Làm tiếp", "allow_once"), ("stop", "Dừng ở đây", "reject_once")]) { cont.resume(returning: $0 == "go") }
+                    request(RoasterAsk(title: "Xong bước \(i + 1). Sang bước \(i + 2): \(nextName) · \(FlowRole.label(next))?", detail: "",
+                                     options: [("go", "Làm tiếp", "allow_once"), ("stop", "Dừng ở đây", "reject_once")]) { cont.resume(returning: $0 == "go") })
                     tick += 1
                 }
                 guard go else { note("Dừng sau bước \(i + 1)."); return }

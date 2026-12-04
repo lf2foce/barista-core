@@ -70,7 +70,22 @@ final class RoasterModel: ObservableObject {
     @Published var booting = false
     @Published var linked = false
     @Published var linking = false
-    @Published var ask: RoasterAsk?
+    /// Lời xin phép đang chờ người dùng — HÀNG ĐỢI: agent có thể xin nhiều việc cùng lúc (vd hai lệnh sửa tệp song song); hiện lần lượt từng cái,
+    /// cái nào cũng được trả lời. (04/12: chỉ giữ một ⇒ lời xin thứ hai đè lời xin thứ nhất, agent chờ mãi câu trả lời cho cái bị đè.)
+    @Published var asks: [RoasterAsk] = []
+    var ask: RoasterAsk? { asks.first }
+
+    func request(_ a: RoasterAsk) {
+        asks.append(a)
+        tick += 1
+    }
+
+    /// Trả lời "huỷ" cho MỌI lời xin đang chờ (dừng lượt, tắt agent).
+    func cancelAsks() {
+        let pending = asks
+        asks = []
+        pending.forEach { $0.answer(nil) }
+    }
     @Published var sessions: [(String, String, String, String)] = []   // (mã, tiêu đề, lần cuối, thư mục)
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
     @Published var attachments: [RoasterAttachment] = []
@@ -260,7 +275,7 @@ final class RoasterModel: ObservableObject {
             agent = a
             a.onUpdate = { [weak self] u in self?.apply(u) }
             a.onPermission = { [weak self] title, detail, options, answer in
-                self?.ask = RoasterAsk(title: title, detail: detail, options: options, answer: answer)
+                self?.request(RoasterAsk(title: title, detail: detail, options: options, answer: answer))
                 self?.tick += 1
             }
             a.onExit = { [weak self] why in
@@ -300,8 +315,7 @@ final class RoasterModel: ObservableObject {
     }
 
     func stop() {
-        ask?.answer(nil)
-        ask = nil
+        cancelAsks()
         queued = []
         agent?.stop()
         agent = nil
@@ -397,15 +411,14 @@ final class RoasterModel: ObservableObject {
     }
 
     func cancel() {
-        ask?.answer(nil)   // giao thức: huỷ lượt ⇒ mọi lời xin phép đang chờ trả "cancelled"
-        ask = nil
+        cancelAsks()   // giao thức: huỷ lượt ⇒ mọi lời xin phép đang chờ trả "cancelled"
         crew.values.forEach { $0.cancel() }
         agent?.cancel()
     }
 
     func decide(_ optionId: String?) {
-        ask?.answer(optionId)
-        ask = nil
+        guard !asks.isEmpty else { return }
+        asks.removeFirst().answer(optionId)
     }
 
     func newSession() async {
