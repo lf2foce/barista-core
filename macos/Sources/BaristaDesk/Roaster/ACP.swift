@@ -292,7 +292,9 @@ final class ACPAgent {
         }
         guard let id = msg["id"] as? Int, let done = pending.removeValue(forKey: id) else { return }
         if let e = msg["error"] as? [String: Any] {
-            done(.failure(ACPError(message: e["message"] as? String ?? "agent báo lỗi", code: e["code"] as? Int ?? 0)))
+            // kèm "data" (lý do chi tiết agent gửi, vd "session already has active run") — chỉ "message" thường chỉ là "Invalid params"
+            let detail = (e["data"] as? String).map { ": " + $0 } ?? ""
+            done(.failure(ACPError(message: (e["message"] as? String ?? "agent báo lỗi") + detail, code: e["code"] as? Int ?? 0)))
         } else {
             done(.success(msg["result"] as? [String: Any] ?? [:]))
         }

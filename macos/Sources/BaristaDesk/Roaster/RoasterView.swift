@@ -73,6 +73,27 @@ final class RoasterModel: ObservableObject {
     /// Lời xin phép đang chờ người dùng — HÀNG ĐỢI: agent có thể xin nhiều việc cùng lúc (vd hai lệnh sửa tệp song song); hiện lần lượt từng cái,
     /// cái nào cũng được trả lời. (04/12: chỉ giữ một ⇒ lời xin thứ hai đè lời xin thứ nhất, agent chờ mãi câu trả lời cho cái bị đè.)
     @Published var asks: [RoasterAsk] = []
+    /// Agent đang tự làm NGOÀI lượt mình gửi (vd Goose chạy tiếp phần dở khi mở lại phiên): có cập nhật mới trong vài giây gần đây.
+    @Published var selfRunning = false
+    private var lastActivity = Date.distantPast
+    /// Đang làm việc theo bất kỳ cách nào ⇒ hiện nút dừng, chỉ báo "đang làm", câu mới xếp hàng.
+    var working: Bool { busy || selfRunning }
+
+    /// Có cập nhật từ agent ngoài lượt của mình ⇒ coi là đang làm; im lặng 10 giây thì coi là xong.
+    private func noteActivity() {
+        lastActivity = Date()
+        guard !busy else { return }
+        selfRunning = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(10))
+            if Date().timeIntervalSince(self.lastActivity) >= 9.5 {
+                self.selfRunning = false
+                self.closeWork()
+                await self.refreshSpend()
+                await self.drainQueue()
+            }
+        }
+    }
     var ask: RoasterAsk? { asks.first }
 
     func request(_ a: RoasterAsk) {
@@ -372,7 +393,7 @@ final class RoasterModel: ObservableObject {
         guard !q.isEmpty else { return }
         attachments = []
         let shown = files.isEmpty ? q : q + "\n📎 " + files.map(\.name).joined(separator: ", ")
-        if busy {   // agent đang làm ⇒ xếp hàng, hiện ngay
+        if working {   // agent đang làm (lượt của mình hoặc tự chạy) ⇒ xếp hàng, hiện ngay
             var item = RoasterItem(kind: .user, text: shown)
             item.status = "queued"
             items.append(item)
@@ -382,21 +403,37 @@ final class RoasterModel: ObservableObject {
         }
         items.append(RoasterItem(kind: .user, text: shown))
         tick += 1
-        await run(q, files: files)
-        // lượt xong ⇒ gửi lần lượt các câu đã xếp hàng (người dùng bấm Dừng thì hàng chờ vẫn giữ, chạy tiếp ở đây)
-        while !queued.isEmpty, !busy {
+        if !(await run(q, files: files)) { requeue(q, files: files) }
+        await drainQueue()
+    }
+
+    /// Gửi lần lượt các câu đã xếp hàng khi agent rảnh. Agent từ chối vì đang tự chạy ⇒ để lại hàng chờ, chạy tiếp khi nó im.
+    func drainQueue() async {
+        while !queued.isEmpty, !working {
             let (id, next, nextFiles) = queued.removeFirst()
             if let i = items.firstIndex(where: { $0.id == id }) { items[i].status = "" }
-            await run(next, files: nextFiles)
+            if !(await run(next, files: nextFiles)) {
+                queued.insert((id, next, nextFiles), at: 0)
+                if let i = items.firstIndex(where: { $0.id == id }) { items[i].status = "queued" }
+                return
+            }
         }
     }
 
-    private func run(_ q: String, files: [RoasterAttachment]) async {
+    private func requeue(_ q: String, files: [RoasterAttachment]) {
+        guard let last = items.lastIndex(where: { $0.kind == .user && $0.text.hasPrefix(q) }) else { return }
+        items[last].status = "queued"
+        queued.insert((items[last].id, q, files), at: 0)
+    }
+
+    /// Chạy một lượt. Trả false khi agent TỪ CHỐI vì đang có lượt khác chạy (câu hỏi cần xếp hàng lại), true trong mọi trường hợp khác.
+    @discardableResult
+    private func run(_ q: String, files: [RoasterAttachment]) async -> Bool {
         busy = true
         defer { busy = false; closeWork() }
-        if let flow { await run(flow, q, files: files); return }
+        if let flow { await run(flow, q, files: files); return true }
         if agent == nil { await start() } else { await starting?.value }
-        guard let a = agent, !a.sessionId.isEmpty else { return }
+        guard let a = agent, !a.sessionId.isEmpty else { return true }
         do {
             if files.contains(where: { $0.image != nil }), !a.takesImages { note("\(kind.name) không nhận ảnh — chỉ gửi được tệp.") }
             let slash = q.hasPrefix("/") && files.isEmpty   // lệnh của agent (/remote-control, /compact…): không kèm lời dặn, không kèm tệp
@@ -405,15 +442,23 @@ final class RoasterModel: ObservableObject {
             sessions = await a.sessions()
             await refreshSpend()
             await priceSessions()
+        } catch let e as ACPError where e.message.contains("active run") {
+            // agent đang chạy dở một lượt khác (vd tự chạy tiếp khi mở lại phiên) ⇒ không phải lỗi: chờ nó xong rồi gửi
+            note("Agent đang làm tiếp phần dở của phiên này — câu của bạn sẽ gửi khi nó xong (hoặc bấm dừng).")
+            selfRunning = true
+            noteActivity()
+            return false
         } catch {
             note("Lỗi: \(error.localizedDescription)")
         }
+        return true
     }
 
     func cancel() {
         cancelAsks()   // giao thức: huỷ lượt ⇒ mọi lời xin phép đang chờ trả "cancelled"
         crew.values.forEach { $0.cancel() }
         agent?.cancel()
+        selfRunning = false
     }
 
     func decide(_ optionId: String?) {
@@ -530,6 +575,7 @@ final class RoasterModel: ObservableObject {
     }
 
     func apply(_ u: [String: Any]) {
+        noteActivity()
         let text = (u["content"] as? [String: Any])?["text"] as? String ?? ""
         switch u["sessionUpdate"] as? String {
         case "user_message_chunk":   // phát lại lịch sử khi mở phiên cũ
@@ -670,10 +716,10 @@ struct RoasterColumn: View {
                         ForEach(model.blocks) { block in
                             switch block {
                             case .single(let item): RoasterRow(item: item)
-                            case .work(let steps): WorkGroup(steps: steps, live: model.busy && steps.last?.id == model.items.last?.id)
+                            case .work(let steps): WorkGroup(steps: steps, live: model.working && steps.last?.id == model.items.last?.id)
                             }
                         }
-                        if model.busy, model.items.last?.kind != .agent, model.ask == nil {
+                        if model.working, model.items.last?.kind != .agent, model.ask == nil {
                             HStack(spacing: 8) {
                                 TypingDots()
                                 Text(model.booting ? "Đang khởi động \(model.kind.name)…" : "Đang làm…").font(.t12).foregroundStyle(WA.meta)
@@ -789,7 +835,7 @@ struct RoasterColumn: View {
 
     private var status: String {
         if model.booting { return "đang khởi động…" }
-        if model.busy { return "đang làm…" }
+        if model.working { return "đang làm…" }
         if let f = model.flow { return "luồng \(f.steps.count) bước · " + model.folder.lastPathComponent }
         return (model.running ? "sẵn sàng · " : "chưa chạy · ") + model.folder.lastPathComponent
     }
@@ -926,7 +972,7 @@ struct RoasterColumn: View {
                 .help("Phiên đã dùng \(Int(part * 100))% ngữ cảnh (\(u.0 / 1000) nghìn / \(u.1 / 1000) nghìn token)" + (u.2.isEmpty ? "" : " · chi phí \(u.2)")
                       + ". Gần đầy thì mở phiên mới.")
             }
-            if model.busy {
+            if model.working {
                 Button(action: { model.cancel() }) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 28, height: 28).background(Circle().fill(Color.primary.opacity(0.75)))
