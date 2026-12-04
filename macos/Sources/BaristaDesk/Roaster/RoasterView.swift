@@ -970,15 +970,9 @@ struct RoasterColumn: View {
                   : "Chưa bật: agent chỉ thấy máy này, không biết dữ liệu Barista. Bấm để cấp quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (đồng ý trên trình duyệt).")
             Spacer(minLength: 4)
             // MỘT viên "phiên này": tiền + mức đầy ngữ cảnh; bấm mở chi tiết + việc làm được (nén, phiên mới). Cách nút gửi / dừng một khoảng.
-            if !model.spend.isEmpty || model.usage != nil {
+            if !model.spend.isEmpty {
                 Button { showUsage.toggle() } label: {
                     HStack(spacing: 5) {
-                        if let u = model.usage {
-                            let part = min(1, Double(u.0) / Double(u.1))
-                            Image(systemName: part > 0.85 ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.33percent")
-                                .font(.system(size: 11)).foregroundStyle(part > 0.85 ? Color.warn : .secondary)
-                            Text("\(Int(part * 100))%").monospacedDigit()
-                        }
                         if !model.spend.isEmpty { Text(model.spend).monospacedDigit() }
                     }
                     .font(.t12).foregroundStyle(WA.meta).lineLimit(1).fixedSize()
@@ -986,7 +980,7 @@ struct RoasterColumn: View {
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                 }
                 .buttonStyle(.plain).padding(.trailing, 8)
-                .help("Phiên này: đã dùng bao nhiêu ngữ cảnh, tốn bao nhiêu — bấm để xem")
+                .help("Phiên này tốn bao nhiêu — bấm để xem chi tiết")
                 .popover(isPresented: $showUsage, arrowEdge: .top) { UsagePanel(model: model) { showUsage = false } }
             }
             if model.working {
@@ -1141,7 +1135,7 @@ enum Spend {
     }
 }
 
-/// Chi tiết "phiên này": ngữ cảnh đã dùng (agent nhớ được bao nhiêu trong sức chứa của model), tiền, và hai việc khi phiên đầy.
+/// Chi tiết "phiên này": tiền và cách tính; ngữ cảnh chỉ là một dòng thông tin (agent tự nén khi gần đầy).
 private struct UsagePanel: View {
     @ObservedObject var model: RoasterModel
     let close: () -> Void
@@ -1149,21 +1143,6 @@ private struct UsagePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Phiên này").font(.t16)
-            if let u = model.usage {
-                let part = min(1, Double(u.0) / Double(u.1))
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Ngữ cảnh đã dùng").font(.t14m)
-                        Spacer()
-                        Text("\(Int(part * 100))% · \(Spend.tokens(u.0)) / \(Spend.tokens(u.1)) token").font(.t12).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    ProgressView(value: part).tint(part > 0.85 ? Color.warn : Color.accent)
-                    Text(part > 0.85
-                         ? "Gần đầy: agent sắp quên phần đầu cuộc trò chuyện, trả lời chậm và tốn hơn. Nên nén lại hoặc mở phiên mới."
-                         : "Là lượng agent đang phải nhớ (câu hỏi, câu trả lời, tệp đã đọc). Càng đầy càng chậm và tốn mỗi lượt.")
-                        .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
             if !model.spend.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -1176,13 +1155,10 @@ private struct UsagePanel: View {
                     }
                 }
             }
-            HStack {
-                Button("Nén ngữ cảnh") { close(); Task { await model.send("/compact") } }
-                    .disabled(model.working)
-                    .help("Agent tóm tắt cuộc trò chuyện thành bản ngắn rồi làm tiếp trên bản đó — nhẹ đi, vẫn nhớ ý chính (agent nào hỗ trợ lệnh này)")
-                Button("Phiên mới") { close(); Task { await model.newSession() } }
-                    .disabled(model.working)
-                Spacer()
+            if let u = model.usage {
+                // ngữ cảnh: agent TỰ nén khi gần đầy (Claude Code, Goose đều có) — chỉ để biết, không cần làm gì
+                Text("Ngữ cảnh đang dùng \(Int(min(1, Double(u.0) / Double(u.1)) * 100))% (\(Spend.tokens(u.0)) / \(Spend.tokens(u.1)) token). Gần đầy thì agent tự tóm tắt phần cũ để làm tiếp — bạn không cần làm gì.")
+                    .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16).frame(width: 340)
