@@ -483,7 +483,10 @@ final class RoasterModel: ObservableObject {
         let web = "Muốn cho người dùng XEM một trang web: mở nó trong trình duyệt họ đang dùng bằng lệnh `open \"<địa chỉ>\"` nếu bạn chạy được lệnh; "
             + "không chạy được lệnh thì đưa đường link để họ tự bấm. Chỉ dùng công cụ điều khiển trình duyệt (chrome / playwright) khi cần ĐỌC nội dung "
             + "hoặc BẤM, GÕ trên trang. "
-        let rule = "[Bạn đang chạy trong ứng dụng Barista (phần mềm vận hành doanh nghiệp) trên máy người dùng. " + web + "Câu hỏi về dữ liệu công ty — khách, lead, "
+        // 04/12: agent DeepSeek tự `brew install` pandoc rồi LibreOffice (~700 MB) để soát bản in — cài phần mềm lên máy người dùng phải hỏi trước
+        let install = "KHÔNG tự cài, gỡ hay nâng cấp phần mềm trên máy (brew, npm -g, pip, tải ứng dụng…): nếu thiếu công cụ, dừng lại nói người dùng "
+            + "cần cài gì, vì sao, nặng bao nhiêu, rồi chờ họ đồng ý; trong lúc chờ làm được phần nào bằng thứ đã có thì làm. "
+        let rule = "[Bạn đang chạy trong ứng dụng Barista (phần mềm vận hành doanh nghiệp) trên máy người dùng. " + web + install + "Câu hỏi về dữ liệu công ty — khách, lead, "
             + "giao dịch, công nợ, việc, lịch, báo cáo — CHỈ trả lời bằng công cụ của máy chủ MCP tên “barista” (list_reports → run_report; muốn ghi: "
             + "list_actions → propose_action, người dùng bấm Xác nhận trong Barista). KHÔNG tự tìm dữ liệu đó bằng đường khác: không ssh, không truy vấn "
             + "cơ sở dữ liệu, không đọc mã nguồn hay ghi chú trên máy để đoán. "
