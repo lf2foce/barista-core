@@ -579,6 +579,7 @@ struct RoasterColumn: View {
     @Environment(Desk.self) private var desk
     @State private var editing: AgentKind?
     @State private var studio = false
+    @State private var addingAPI: String?
     @State private var showSessions = false
     @State private var dropping = false
     @FocusState private var focused: Bool
@@ -625,6 +626,9 @@ struct RoasterColumn: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in model.drop(providers); return true }
         .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
+        .sheet(isPresented: Binding(get: { addingAPI != nil }, set: { if !$0 { addingAPI = nil } })) {
+            APIModelEditor(provider: addingAPI ?? "deepseek") { k in AgentCheck.warm(); model.choose(k) }
+        }
         .sheet(isPresented: $studio) { FlowStudio(current: model.flow) { model.choose(flow: $0) } }
         .onAppear {
             focused = true
@@ -663,10 +667,10 @@ struct RoasterColumn: View {
                             }
                         }
                     }
-                    Menu("Thêm agent / model riêng…") {
-                        ForEach(AgentStore.presets, id: \.0) { preset in
-                            Button(preset.0) { var k = preset.1; k.id = UUID().uuidString; editing = k }
-                        }
+                    Menu("Thêm model / agent…") {
+                        Button("Model bằng khoá API (DeepSeek, Gemini, OpenAI)…") { addingAPI = "deepseek" }
+                        Button("AI chạy tại máy (Ollama)…") { addingAPI = "ollama" }
+                        Button("Agent khác (nói chuẩn ACP)…") { editing = AgentKind(id: UUID().uuidString, name: "", command: "exec ") }
                         if !AgentStore.custom.isEmpty {
                             Divider()
                             ForEach(AgentStore.custom) { k in Button("Sửa “\(k.name)”…") { editing = k } }
@@ -1222,6 +1226,71 @@ private struct SessionList: View {
             .frame(maxHeight: 380)
         }
         .padding(10).frame(width: 360)
+    }
+}
+
+/// Thêm một model bằng khoá API: chọn nhà cung cấp, dán khoá, chọn model — Roaster tự lo phần chạy (OpenCode). Khoá vào Keychain.
+private struct APIModelEditor: View {
+    @State var provider: String
+    let done: (AgentKind) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var model = ""
+    @State private var models: [String] = []
+    @State private var loading = false
+    @State private var ollamaURL = "http://localhost:11434/v1"
+    private var hasEngine: Bool { AgentCheck.available(AgentKind(id: "", name: "", command: "exec opencode acp")) }
+    private var needsKey: Bool { !(AgentStore.apiProviders.first { $0.0 == provider }?.2.isEmpty ?? true) }
+    private var providerName: String { AgentStore.apiProviders.first { $0.0 == provider }?.1 ?? provider }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(provider == "ollama" ? "AI chạy tại máy" : "Model bằng khoá API").font(.t16)
+            if !hasEngine {
+                Label("Máy chưa có OpenCode — bộ máy Roaster dùng để chạy model API. Cài bằng Terminal: brew install opencode, rồi mở lại bảng này.",
+                      systemImage: "exclamationmark.triangle.fill").font(.t12).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+            }
+            Form {
+                Picker("Nhà cung cấp", selection: $provider) {
+                    ForEach(AgentStore.apiProviders, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                if needsKey {
+                    SecureField("Khoá API", text: $key)
+                } else {
+                    TextField("Địa chỉ Ollama", text: $ollamaURL).font(.system(size: 12, design: .monospaced))
+                }
+                if models.isEmpty {
+                    TextField(loading ? "Đang lấy danh sách model…" : "Tên model", text: $model).font(.system(size: 12, design: .monospaced))
+                } else {
+                    Picker("Model", selection: $model) { ForEach(models, id: \.self) { Text($0).tag($0) } }
+                }
+            }
+            Text("Khoá API chỉ cho phép gọi model. Để model đọc tệp, chạy lệnh và dùng dữ liệu Barista, Roaster chạy nó qua OpenCode (mã nguồn mở) — bạn không cần làm gì thêm. Khoá lưu trong Keychain của máy này, không gửi lên Barista; tiền model tính vào tài khoản của khoá.")
+                .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Thêm") {
+                    let id = UUID().uuidString
+                    let k = AgentStore.apiAgent(id: id, provider: provider, model: model.trimmingCharacters(in: .whitespaces),
+                                                name: "\(providerName.replacingOccurrences(of: " (Google)", with: "")) · \(model)", ollamaURL: ollamaURL)
+                    if needsKey { AgentStore.setSecret(id, key.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    AgentStore.save(AgentStore.custom + [k])
+                    done(k); dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!hasEngine || model.trimmingCharacters(in: .whitespaces).isEmpty || (needsKey && key.trimmingCharacters(in: .whitespaces).isEmpty))
+            }
+        }
+        .padding(20).frame(width: 500)
+        .task(id: provider) {
+            models = []; model = ""; loading = true
+            let list = await AgentStore.models(for: provider)
+            loading = false
+            models = list
+            // chọn sẵn model vừa phải: bản "flash" / "mini" nếu có
+            model = list.first { $0.contains("flash") && !$0.contains("image") && !$0.contains("live") } ?? list.first { $0.contains("mini") } ?? list.first ?? ""
+        }
     }
 }
 

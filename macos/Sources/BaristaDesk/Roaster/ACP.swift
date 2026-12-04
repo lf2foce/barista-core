@@ -62,17 +62,44 @@ enum AgentStore {
         SecItemAdd(query(id).merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil)
     }
 
-    /// Mẫu điền sẵn — người dùng sửa được mọi ô trước khi lưu.
-    static let presets: [(String, AgentKind)] = [
-        ("DeepSeek (khoá API của bạn) — qua Claude Code",
-         AgentKind(id: "", name: "DeepSeek", command: AgentKind.claude,
-                   env: ["ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_MODEL": "deepseek-chat"], secretEnv: "ANTHROPIC_AUTH_TOKEN")),
-        ("AI chạy tại máy (Ollama) — qua Claude Code",
-         AgentKind(id: "", name: "AI tại máy", command: AgentKind.claude,
-                   env: ["ANTHROPIC_BASE_URL": "http://localhost:11434", "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_MODEL": "qwen3-coder"])),
-        ("OpenCode", AgentKind(id: "", name: "OpenCode", command: "exec opencode acp")),
-        ("Agent khác (nói chuẩn ACP)", AgentKind(id: "", name: "", command: "exec ")),
+    /// MODEL BẰNG KHOÁ API: khoá API chỉ là quyền gọi một MODEL — muốn model đó đọc tệp, chạy lệnh, dùng công cụ Barista thì cần một "bộ máy agent"
+    /// chạy nó. Roaster dùng OpenCode (mã nguồn mở, nói chuẩn ACP, nhận nhiều nhà cung cấp) làm bộ máy chung và GIẤU nó đi: người dùng chỉ chọn
+    /// nhà cung cấp + dán khoá + chọn model. (provider của OpenCode, tên hiện, biến môi trường mang khoá — "" = không cần khoá)
+    static let apiProviders: [(String, String, String)] = [
+        ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY"),
+        ("google", "Gemini (Google)", "GOOGLE_GENERATIVE_AI_API_KEY"),
+        ("openai", "OpenAI", "OPENAI_API_KEY"),
+        ("ollama", "AI chạy tại máy (Ollama)", ""),
     ]
+
+    /// Agent cho một model API: chạy OpenCode, chọn sẵn model bằng cấu hình truyền qua biến môi trường (không đụng tệp cấu hình OpenCode của máy).
+    static func apiAgent(id: String, provider: String, model: String, name: String, ollamaURL: String = "http://localhost:11434/v1") -> AgentKind {
+        var config: [String: Any] = ["model": "\(provider)/\(model)"]
+        if provider == "ollama" {
+            config["provider"] = ["ollama": ["npm": "@ai-sdk/openai-compatible", "name": "Ollama", "options": ["baseURL": ollamaURL], "models": [model: ["name": model]]]]
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return AgentKind(id: id, name: name, command: "exec opencode acp", env: ["OPENCODE_CONFIG_CONTENT": json],
+                         secretEnv: apiProviders.first { $0.0 == provider }?.2 ?? "")
+    }
+
+    /// Danh sách model OpenCode biết cho một nhà cung cấp (`opencode models <nhà>`); rỗng nếu chưa cài OpenCode / không liệt kê được.
+    static func models(for provider: String) async -> [String] {
+        await Task.detached {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-lc", "opencode models \"$1\" 2>/dev/null", "zsh", provider]
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return [] }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (String(data: data, encoding: .utf8) ?? "").split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "/", maxSplits: 1)
+                return parts.count == 2 && parts[0] == provider ? String(parts[1]) : nil
+            }
+        }.value
+    }
 }
 
 /// Rút chữ hiển thị từ dữ liệu thô của agent (tham số / kết quả công cụ) — có trần độ dài, không bao giờ in cả tệp lớn.
