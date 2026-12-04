@@ -38,7 +38,12 @@ enum AgentStore {
         return dir.appending(path: "roaster-agents.json")
     }
 
-    static var custom: [AgentKind] = (try? JSONDecoder().decode([AgentKind].self, from: Data(contentsOf: file))) ?? []
+    static var custom: [AgentKind] = {
+        var list = (try? JSONDecoder().decode([AgentKind].self, from: Data(contentsOf: file))) ?? []
+        // 04/12: Goose gọi DeepSeek là "custom_deepseek" — sửa agent đã lưu bằng tên cũ
+        for i in list.indices where list[i].env["GOOSE_PROVIDER"] == "deepseek" { list[i].env["GOOSE_PROVIDER"] = "custom_deepseek" }
+        return list
+    }()
 
     static func save(_ list: [AgentKind]) {
         custom = list
@@ -68,7 +73,7 @@ enum AgentStore {
     /// "bộ máy agent" chạy nó. Roaster dùng GOOSE (agent đa năng mã nguồn mở, Apache-2.0, nói chuẩn ACP) và giấu nó đi: người dùng chọn nhà cung cấp +
     /// dán khoá + chọn model + bật / tắt từng quyền. (provider của Goose, tên hiện, biến mang khoá — "" = không cần khoá, model gợi ý)
     static let apiProviders: [(String, String, String, [String])] = [
-        ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ["deepseek-flash", "deepseek-v4-pro"]),
+        ("custom_deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ["deepseek-flash", "deepseek-v4-pro"]),   // tên nhà cung cấp trong Goose (định nghĩa có sẵn)
         ("google", "Gemini (Google)", "GOOGLE_API_KEY", ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-2.5-flash"]),
         ("openai", "OpenAI", "OPENAI_API_KEY", []),
         ("ollama", "AI chạy tại máy (Ollama)", "", ["qwen3", "gpt-oss"]),

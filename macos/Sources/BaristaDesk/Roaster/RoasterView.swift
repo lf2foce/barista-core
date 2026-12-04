@@ -628,7 +628,7 @@ struct RoasterColumn: View {
         .onPasteCommand(of: [.fileURL, .image, .png, .tiff]) { _ in _ = model.paste() }
         .sheet(item: $editing) { AgentEditor(agent: $0) { model.objectWillChange.send() } }
         .sheet(isPresented: Binding(get: { addingAPI != nil }, set: { if !$0 { addingAPI = nil } })) {
-            APIModelEditor(provider: addingAPI ?? "deepseek") { k in AgentCheck.warm(); model.choose(k) }
+            APIModelEditor(provider: addingAPI ?? "custom_deepseek") { k in AgentCheck.warm(); model.choose(k) }
         }
         .sheet(isPresented: $studio) { FlowStudio(current: model.flow) { model.choose(flow: $0) } }
         .onAppear {
@@ -669,7 +669,7 @@ struct RoasterColumn: View {
                         }
                     }
                     Menu("Thêm model / agent…") {
-                        Button("Model bằng khoá API (DeepSeek, Gemini, OpenAI)…") { addingAPI = "deepseek" }
+                        Button("Model bằng khoá API (DeepSeek, Gemini, OpenAI)…") { addingAPI = "custom_deepseek" }
                         Button("AI chạy tại máy (Ollama)…") { addingAPI = "ollama" }
                         Button("Agent khác (nói chuẩn ACP)…") { editing = AgentKind(id: UUID().uuidString, name: "", command: "exec ") }
                         if !AgentStore.custom.isEmpty {
