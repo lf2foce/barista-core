@@ -146,6 +146,15 @@ final class RoasterModel: ObservableObject {
         configs = (agent?.configs ?? []).filter { $0.category == "model" || $0.category == "thought_level" }
     }
 
+    /// Tiền của PHIÊN ĐANG MỞ — gọi mỗi khi đổi phiên / đổi agent / xong một lượt. Agent chạy bằng Goose: tự tính từ token trong sổ phiên của
+    /// Goose theo giá của agent (bỏ qua số tiền Goose gửi qua ACP — nó không biết giá model); agent khác: chờ agent tự báo.
+    func refreshSpend() async {
+        spend = ""; spendDetail = ""
+        guard let a = agent, kind.command.contains("goose"), !a.sessionId.isEmpty,
+              let s = await Spend.goose(session: a.sessionId, price: kind.price) else { return }
+        spend = s.0; spendDetail = s.1
+    }
+
     func priceSessions() async {
         guard kind.command.contains("goose") else { sessionSpend = [:]; return }
         let rows = await Spend.gooseRows(sessions.map(\.0))
@@ -240,6 +249,7 @@ final class RoasterModel: ObservableObject {
 
     private func boot() async {
         stop()
+        spend = ""; spendDetail = ""; usage = nil; sessionSpend = [:]
         booting = true
         defer { booting = false }
         var mine: ACPAgent?
@@ -327,6 +337,7 @@ final class RoasterModel: ObservableObject {
         kind = k
         items = []
         sessions = []
+        spend = ""; usage = nil; sessionSpend = [:]
         Task { await start() }
     }
 
@@ -336,6 +347,7 @@ final class RoasterModel: ObservableObject {
         items = []
         sessions = []
         usage = nil
+        spend = ""; sessionSpend = [:]
     }
 
     func send(_ text: String, desk: Desk? = nil) async {
@@ -377,7 +389,7 @@ final class RoasterModel: ObservableObject {
             let why = try await a.prompt(q, context: slash ? "" : frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
-            if kind.command.contains("goose"), let s = await Spend.goose(session: a.sessionId, price: kind.price) { spend = s.0; spendDetail = s.1 }
+            await refreshSpend()
             await priceSessions()
         } catch {
             note("Lỗi: \(error.localizedDescription)")
@@ -402,7 +414,7 @@ final class RoasterModel: ObservableObject {
         guard let a = agent else { return }
         usage = nil
         spend = ""
-        do { try await a.newSession(); await applyPreferred() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
+        do { try await a.newSession(); await applyPreferred(); await refreshSpend() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
     }
 
     /// Lời dặn gửi kèm MỖI câu hỏi: agent đang ở trong Barista, dữ liệu công ty chỉ lấy qua công cụ Barista. Thiếu câu này agent tự tìm đường
@@ -481,6 +493,7 @@ final class RoasterModel: ObservableObject {
             try await a.load(id, cwd: dir)
             folder = URL(fileURLWithPath: dir)
             syncModes()
+            await refreshSpend()
         } catch { note("Không mở lại được phiên: \(error.localizedDescription)") }
     }
 
@@ -541,7 +554,7 @@ final class RoasterModel: ObservableObject {
         case "usage_update":
             let cost = (u["cost"] as? [String: Any]).flatMap { c in (c["amount"] as? Double).map { String(format: "%.2f ", $0) + (c["currency"] as? String ?? "") } } ?? ""
             if let used = u["used"] as? Int, let size = u["size"] as? Int, size > 0 { usage = (used, size, cost) }
-            if let c = u["cost"] as? [String: Any], let amount = c["amount"] as? Double {
+            if !kind.command.contains("goose"), let c = u["cost"] as? [String: Any], let amount = c["amount"] as? Double {
                 spend = Spend.money(amount, c["currency"] as? String ?? "USD")
                 spendDetail = "Chi phí phiên này do agent báo (tính theo giá API của model). Dùng gói thuê bao (Claude Pro / Max…) thì đây là chi phí quy đổi, không phải tiền bị trừ thêm."
             }
