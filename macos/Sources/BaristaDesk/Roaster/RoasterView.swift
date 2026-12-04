@@ -78,6 +78,9 @@ final class RoasterModel: ObservableObject {
     @Published var queued: [(UUID, String, [RoasterAttachment])] = []
     /// Mức dùng ngữ cảnh của phiên do agent báo: (đã dùng, sức chứa, chi phí kèm đơn vị hoặc "").
     @Published var usage: (Int, Int, String)?
+    /// Đã tốn bao nhiêu trong phiên này — chữ ngắn cạnh ô nhập ("$0,04" hoặc "46 nghìn token"); rỗng = agent không báo.
+    @Published var spend = ""
+    @Published var spendDetail = ""
 
     func attach(_ url: URL) {
         guard attachments.count < 10, !attachments.contains(where: { $0.url == url }) else { return }
@@ -365,6 +368,7 @@ final class RoasterModel: ObservableObject {
             let why = try await a.prompt(q, context: slash ? "" : frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
+            if kind.command.contains("goose"), let s = await Spend.goose(session: a.sessionId) { spend = s.0; spendDetail = s.1 }
         } catch {
             note("Lỗi: \(error.localizedDescription)")
         }
@@ -387,6 +391,7 @@ final class RoasterModel: ObservableObject {
         items = []
         guard let a = agent else { return }
         usage = nil
+        spend = ""
         do { try await a.newSession(); await applyPreferred() } catch { note("Không mở được phiên mới: \(error.localizedDescription)") }
     }
 
@@ -459,6 +464,7 @@ final class RoasterModel: ObservableObject {
         guard !busy, let a = agent else { return }
         items = []
         usage = nil
+        spend = ""
         busy = true
         defer { busy = false; closeWork() }
         do {
@@ -525,6 +531,10 @@ final class RoasterModel: ObservableObject {
         case "usage_update":
             let cost = (u["cost"] as? [String: Any]).flatMap { c in (c["amount"] as? Double).map { String(format: "%.2f ", $0) + (c["currency"] as? String ?? "") } } ?? ""
             if let used = u["used"] as? Int, let size = u["size"] as? Int, size > 0 { usage = (used, size, cost) }
+            if let c = u["cost"] as? [String: Any], let amount = c["amount"] as? Double {
+                spend = Spend.money(amount, c["currency"] as? String ?? "USD")
+                spendDetail = "Chi phí phiên này do agent báo (tính theo giá API của model). Dùng gói thuê bao (Claude Pro / Max…) thì đây là chi phí quy đổi, không phải tiền bị trừ thêm."
+            }
             return
         case "config_option_update":
             agent?.noteConfigs(u["configOptions"]); syncModes()
@@ -865,6 +875,10 @@ struct RoasterColumn: View {
             .help(model.linked ? "Agent xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
                   : "Chưa bật: agent chỉ thấy máy này, không biết dữ liệu Barista. Bấm để cấp quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (đồng ý trên trình duyệt).")
             Spacer(minLength: 4)
+            if !model.spend.isEmpty {
+                Text(model.spend).font(.t12).foregroundStyle(WA.meta).monospacedDigit().lineLimit(1).fixedSize()
+                    .help(model.spendDetail)
+            }
             if let u = model.usage {
                 let part = min(1, Double(u.0) / Double(u.1))
                 ZStack {
@@ -964,6 +978,46 @@ private struct RoasterRow: View {
         default:
             EmptyView()
         }
+    }
+}
+
+/// Chi phí của phiên. Claude Code báo tiền qua ACP; Goose không báo qua ACP nhưng tự ghi token + tiền của từng phiên vào sổ phiên của nó
+/// (~/.local/share/goose/sessions/sessions.db) — đọc CHỈ ĐỌC sau mỗi lượt. Goose không biết giá model (vd DeepSeek) thì chỉ có số token.
+enum Spend {
+    static func money(_ amount: Double, _ currency: String) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = currency
+        f.locale = Locale(identifier: "vi_VN")
+        f.maximumFractionDigits = amount < 1 ? 3 : 2
+        return f.string(from: NSNumber(value: amount)) ?? String(format: "%.3f %@", amount, currency)
+    }
+
+    static func tokens(_ n: Int) -> String {
+        n >= 1_000_000 ? String(format: "%.1f tr", Double(n) / 1_000_000).replacingOccurrences(of: ".", with: ",")
+            : n >= 1_000 ? "\(n / 1_000) nghìn" : "\(n)"
+    }
+
+    static func goose(session: String) async -> (String, String)? {
+        let db = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/goose/sessions/sessions.db").path
+        guard !session.isEmpty, session.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }), FileManager.default.fileExists(atPath: db) else { return nil }
+        let row: String = await Task.detached {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+            p.arguments = ["-readonly", "-separator", "|", db,
+                           "SELECT coalesce(accumulated_input_tokens,0), coalesce(accumulated_output_tokens,0), coalesce(accumulated_cache_read_tokens,0), coalesce(accumulated_cost,-1) FROM sessions WHERE id = '\(session)'"]
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return "" }
+            let d = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }.value
+        let f = row.split(separator: "|").map(String.init)
+        guard f.count == 4, let inp = Int(f[0]), let out = Int(f[1]), let cached = Int(f[2]), let cost = Double(f[3]) else { return nil }
+        let detail = "Phiên này: \(tokens(inp)) token vào (trong đó \(tokens(cached)) lấy từ bộ nhớ đệm, rẻ hơn), \(tokens(out)) token ra."
+        if cost >= 0 { return (money(cost, "USD"), detail + " Chi phí do Goose tính theo giá nó biết.") }
+        return ("\(tokens(inp + out)) token", detail + " Goose không biết giá của model này — nhân với bảng giá trên trang nhà cung cấp để ra tiền.")
     }
 }
 
