@@ -701,6 +701,7 @@ struct RoasterColumn: View {
     @State private var studio = false
     @State private var addingAPI: String?
     @State private var showSessions = false
+    @State private var atBottom = true
     @State private var dropping = false
     @FocusState private var focused: Bool
     private var draft: String { desk.draft }
@@ -730,8 +731,15 @@ struct RoasterColumn: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: model.tick) { proxy.scrollTo("end", anchor: .bottom) }
-                .onChange(of: model.busy) { proxy.scrollTo("end", anchor: .bottom) }
+                // chỉ bám theo đáy khi người dùng ĐANG ở đáy: kéo lên đọc thì để yên, kéo xuống lại đáy thì bám tiếp
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 60
+                } action: { _, bottom in atBottom = bottom }
+                .onChange(of: model.tick) { if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: model.items.count) { old, new in
+                    // câu hỏi MỚI của chính người dùng ⇒ luôn về đáy để thấy câu trả lời
+                    if new > old, model.items.last?.kind == .user { atBottom = true; proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
             if let ask = model.ask { PermissionCard(ask: ask) { model.decide($0) } }
             composer
