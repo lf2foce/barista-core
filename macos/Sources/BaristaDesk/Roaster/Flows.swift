@@ -51,13 +51,12 @@ enum FlowStore {
     static let strengths = [
         "claude": "làm việc với tệp và lệnh trên máy, soạn tài liệu / Excel, đọc và soạn đề xuất trong Barista; làm được hầu hết việc",
         "codex": "lập kế hoạch kỹ, rà soát lại kết quả của agent khác, viết và sửa mã",
-        "gemini": "tạo ảnh, đọc ảnh / video, tra cứu web",
     ]
 
     static var file: URL { AgentStore.file.deletingLastPathComponent().appending(path: "roaster-flows.json") }
 
     /// Model "vừa phải" chọn sẵn cho từng agent (tìm theo chữ trong tên model agent khai) — đủ cho việc văn phòng, đỡ tốn hạn mức.
-    static let moderate = ["claude": "sonnet", "codex": "sol", "gemini": "flash"]
+    static let moderate = ["claude": "sonnet", "codex": "sol"]
 
     /// Giá trị chọn sẵn cho một bước chưa chọn: model vừa phải của agent đó / mức suy nghĩ vừa; không khớp tên nào ⇒ giá trị agent đang dùng.
     static func preferred(_ agent: String, _ cfg: ACPConfig) -> String {
@@ -77,16 +76,28 @@ enum FlowStore {
             FlowStep(agent: "claude", role: "do"),
             FlowStep(agent: "codex", role: "review", readOnly: true),
         ]),
-        Flow(id: "plan-do-image", name: "Kế hoạch → Làm → Gemini tạo ảnh", steps: [
-            FlowStep(agent: "codex", role: "plan", readOnly: true, gate: true),
-            FlowStep(agent: "claude", role: "do", gate: true),
-            FlowStep(agent: "gemini", role: "image", input: "none"),
-        ]),
     ]
 
     static var all: [Flow] = {
-        if let saved = try? JSONDecoder().decode([Flow].self, from: Data(contentsOf: file)) { return saved }
-        return presets
+        guard let saved = try? JSONDecoder().decode([Flow].self, from: Data(contentsOf: file)) else { return presets }
+        // 04/12: bỏ Gemini CLI khỏi agent có sẵn — luồng mẫu cũ dùng nó bị gỡ; bước Gemini ở luồng tự tạo đổi sang Claude Code (cùng vai)
+        let builtin = Set(AgentKind.all.map(\.id))
+        let cleaned = saved.filter { $0.id != "plan-do-image" }.map { f in
+            var f = f
+            f.steps = f.steps.map { s in
+                guard !builtin.contains(s.agent) else { return s }
+                var s = s
+                s.agent = "claude"; s.model = nil; s.effort = nil
+                return s
+            }
+            return f
+        }
+        if cleaned != saved {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            if let d = try? enc.encode(cleaned) { try? d.write(to: file, options: .atomic) }
+        }
+        return cleaned
     }()
 
     static func save(_ list: [Flow]) {
@@ -300,7 +311,7 @@ struct FlowStudio: View {
     private func add(_ agentId: String) {
         guard draft.steps.count < 10, let k = team.first(where: { $0.id == agentId }), AgentCheck.available(k) else { return }
         // đoán vai theo vị trí: bước đầu lập kế hoạch (chỉ đọc, chờ duyệt) nếu sau đó còn bước; còn lại là làm — sửa được ngay trên dòng
-        withAnimation(.snappy(duration: 0.15)) { draft.steps.append(FlowStep(agent: agentId, role: agentId == "gemini" ? "image" : "do", input: agentId == "gemini" && !draft.steps.isEmpty ? "none" : nil)) }
+        withAnimation(.snappy(duration: 0.15)) { draft.steps.append(FlowStep(agent: agentId, role: "do")) }
     }
 
     private func commit() {

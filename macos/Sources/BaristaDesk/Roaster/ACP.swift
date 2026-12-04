@@ -19,7 +19,6 @@ struct AgentKind: Identifiable, Hashable, Codable {
     static let builtin = [
         AgentKind(id: "claude", name: "Claude Code", command: claude),
         AgentKind(id: "codex", name: "Codex", command: codex),
-        AgentKind(id: "gemini", name: "Gemini CLI", command: "exec gemini --acp"),
     ]
     static var all: [AgentKind] { builtin + AgentStore.custom }
     /// Chương trình phải có trên máy thì agent mới chạy được (từ đầu của lệnh chạy).
