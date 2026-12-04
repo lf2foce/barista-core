@@ -248,7 +248,8 @@ final class RoasterModel: ObservableObject {
                 self.configs = []
                 self.note(why)
             }
-            let mcp = await baristaMCP()
+            var mcp = await baristaMCP()
+            if kind.browser == true, let chrome = AgentStore.playwright { mcp.append(chrome) }
             do {
                 try await a.open(cwd: folder, mcp: mcp)
             } catch let e as ACPError where e.needsLogin {
@@ -1229,51 +1230,54 @@ private struct SessionList: View {
     }
 }
 
-/// Thêm một model bằng khoá API: chọn nhà cung cấp, dán khoá, chọn model — Roaster tự lo phần chạy (OpenCode). Khoá vào Keychain.
+/// Thêm một model bằng khoá API: chọn nhà cung cấp, dán khoá, chọn model, bật / tắt quyền — Roaster tự lo phần chạy (Goose). Khoá vào Keychain.
 private struct APIModelEditor: View {
     @State var provider: String
     let done: (AgentKind) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var model = ""
-    @State private var models: [String] = []
-    @State private var loading = false
-    @State private var ollamaURL = "http://localhost:11434/v1"
-    private var hasEngine: Bool { AgentCheck.available(AgentKind(id: "", name: "", command: "exec opencode acp")) }
-    private var needsKey: Bool { !(AgentStore.apiProviders.first { $0.0 == provider }?.2.isEmpty ?? true) }
-    private var providerName: String { AgentStore.apiProviders.first { $0.0 == provider }?.1 ?? provider }
+    @State private var browser = true
+    @State private var shell = false
+    @State private var ollamaHost = "http://localhost:11434"
+    private var hasEngine: Bool { AgentCheck.available(AgentKind(id: "", name: "", command: "exec goose acp")) }
+    private var info: (String, String, String, [String])? { AgentStore.apiProviders.first { $0.0 == provider } }
+    private var needsKey: Bool { !(info?.2.isEmpty ?? true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(provider == "ollama" ? "AI chạy tại máy" : "Model bằng khoá API").font(.t16)
             if !hasEngine {
-                Label("Máy chưa có OpenCode — bộ máy Roaster dùng để chạy model API. Cài bằng Terminal: brew install opencode, rồi mở lại bảng này.",
+                Label("Máy chưa có Goose — bộ máy Roaster dùng để chạy model API. Cài bằng Terminal: brew install block-goose-cli, rồi mở lại bảng này.",
                       systemImage: "exclamationmark.triangle.fill").font(.t12).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             }
             Form {
-                Picker("Nhà cung cấp", selection: $provider) {
-                    ForEach(AgentStore.apiProviders, id: \.0) { Text($0.1).tag($0.0) }
-                }
+                Picker("Nhà cung cấp", selection: $provider) { ForEach(AgentStore.apiProviders, id: \.0) { Text($0.1).tag($0.0) } }
                 if needsKey {
                     SecureField("Khoá API", text: $key)
                 } else {
-                    TextField("Địa chỉ Ollama", text: $ollamaURL).font(.system(size: 12, design: .monospaced))
+                    TextField("Địa chỉ Ollama", text: $ollamaHost).font(.system(size: 12, design: .monospaced))
                 }
-                if models.isEmpty {
-                    TextField(loading ? "Đang lấy danh sách model…" : "Tên model", text: $model).font(.system(size: 12, design: .monospaced))
-                } else {
-                    Picker("Model", selection: $model) { ForEach(models, id: \.self) { Text($0).tag($0) } }
+                HStack {
+                    TextField("Model", text: $model).font(.system(size: 12, design: .monospaced))
+                    if let list = info?.3, !list.isEmpty {
+                        Menu("Gợi ý") { ForEach(list, id: \.self) { m in Button(m) { model = m } } }.fixedSize()
+                    }
                 }
+                Toggle("Cho điều khiển Chrome (mở trang, bấm, đọc nội dung)", isOn: $browser)
+                Toggle("Cho chạy lệnh trên máy (shell) — mạnh nhưng làm được mọi thứ trên máy", isOn: $shell)
             }
-            Text("Khoá API chỉ cho phép gọi model. Để model đọc tệp, chạy lệnh và dùng dữ liệu Barista, Roaster chạy nó qua OpenCode (mã nguồn mở) — bạn không cần làm gì thêm. Khoá lưu trong Keychain của máy này, không gửi lên Barista; tiền model tính vào tài khoản của khoá.")
+            Text("Khoá API chỉ cho phép gọi model. Để model tìm web, mở Chrome, đọc tệp và dùng dữ liệu Barista, Roaster chạy nó qua Goose (mã nguồn mở) — bạn không cần làm gì thêm. Việc rủi ro vẫn hỏi bạn trước. Khoá lưu trong Keychain của máy này, không gửi lên Barista; tiền model tính vào tài khoản của khoá.")
                 .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Thêm") {
                     let id = UUID().uuidString
-                    let k = AgentStore.apiAgent(id: id, provider: provider, model: model.trimmingCharacters(in: .whitespaces),
-                                                name: "\(providerName.replacingOccurrences(of: " (Google)", with: "")) · \(model)", ollamaURL: ollamaURL)
+                    let m = model.trimmingCharacters(in: .whitespaces)
+                    let label = (info?.1 ?? provider).replacingOccurrences(of: " (Google)", with: "")
+                    let k = AgentStore.apiAgent(id: id, provider: provider, model: m, name: "\(label) · \(m)", shell: shell, browser: browser,
+                                                ollamaHost: ollamaHost)
                     if needsKey { AgentStore.setSecret(id, key.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     AgentStore.save(AgentStore.custom + [k])
                     done(k); dismiss()
@@ -1282,15 +1286,8 @@ private struct APIModelEditor: View {
                 .disabled(!hasEngine || model.trimmingCharacters(in: .whitespaces).isEmpty || (needsKey && key.trimmingCharacters(in: .whitespaces).isEmpty))
             }
         }
-        .padding(20).frame(width: 500)
-        .task(id: provider) {
-            models = []; model = ""; loading = true
-            let list = await AgentStore.models(for: provider)
-            loading = false
-            models = list
-            // chọn sẵn model vừa phải: bản "flash" / "mini" nếu có
-            model = list.first { $0.contains("flash") && !$0.contains("image") && !$0.contains("live") } ?? list.first { $0.contains("mini") } ?? list.first ?? ""
-        }
+        .padding(20).frame(width: 520)
+        .onChange(of: provider, initial: true) { model = info?.3.first ?? "" }
     }
 }
 

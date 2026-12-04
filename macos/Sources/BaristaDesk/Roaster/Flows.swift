@@ -218,7 +218,9 @@ extension RoasterModel {
             a.onExit = { [weak self] _ in if self?.crew[key] === a { self?.crew[key] = nil } }
             crew[key] = a
             do {
-                try await a.open(cwd: folder, mcp: await baristaMCP())
+                var mcp = await baristaMCP()
+                if kind.browser == true, let chrome = AgentStore.playwright { mcp.append(chrome) }
+                try await a.open(cwd: folder, mcp: mcp)
             } catch let e as ACPError where e.needsLogin {
                 note("\(kind.name) cần đăng nhập — đang mở trang đăng nhập…")
                 guard try await a.login() else { throw ACPError(message: "\(kind.name) chưa đăng nhập trên máy này") }

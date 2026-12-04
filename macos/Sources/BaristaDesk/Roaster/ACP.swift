@@ -13,6 +13,8 @@ struct AgentKind: Identifiable, Hashable, Codable {
     var env: [String: String] = [:]
     /// Tên biến môi trường mang KHOÁ (vd ANTHROPIC_AUTH_TOKEN): giá trị ở Keychain, chỉ đọc ra lúc chạy agent.
     var secretEnv = ""
+    /// Cho agent điều khiển Chrome: Roaster đưa thêm máy chủ MCP Playwright (chạy tại máy) lúc mở phiên.
+    var browser: Bool? = nil   // tuỳ chọn để tệp cấu hình cũ (không có khoá này) vẫn đọc được
 
     static let claude = "exec npx -y @agentclientprotocol/claude-agent-acp"
     static let codex = "exec npx -y @agentclientprotocol/codex-acp"
@@ -62,44 +64,42 @@ enum AgentStore {
         SecItemAdd(query(id).merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil)
     }
 
-    /// MODEL BẰNG KHOÁ API: khoá API chỉ là quyền gọi một MODEL — muốn model đó đọc tệp, chạy lệnh, dùng công cụ Barista thì cần một "bộ máy agent"
-    /// chạy nó. Roaster dùng OpenCode (mã nguồn mở, nói chuẩn ACP, nhận nhiều nhà cung cấp) làm bộ máy chung và GIẤU nó đi: người dùng chỉ chọn
-    /// nhà cung cấp + dán khoá + chọn model. (provider của OpenCode, tên hiện, biến môi trường mang khoá — "" = không cần khoá)
-    static let apiProviders: [(String, String, String)] = [
-        ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY"),
-        ("google", "Gemini (Google)", "GOOGLE_GENERATIVE_AI_API_KEY"),
-        ("openai", "OpenAI", "OPENAI_API_KEY"),
-        ("ollama", "AI chạy tại máy (Ollama)", ""),
+    /// MODEL BẰNG KHOÁ API: khoá API chỉ là quyền gọi một MODEL — muốn model đó tìm web, điều khiển Chrome, đọc tệp, dùng công cụ Barista thì cần một
+    /// "bộ máy agent" chạy nó. Roaster dùng GOOSE (agent đa năng mã nguồn mở, Apache-2.0, nói chuẩn ACP) và giấu nó đi: người dùng chọn nhà cung cấp +
+    /// dán khoá + chọn model + bật / tắt từng quyền. (provider của Goose, tên hiện, biến mang khoá — "" = không cần khoá, model gợi ý)
+    static let apiProviders: [(String, String, String, [String])] = [
+        ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ["deepseek-flash", "deepseek-v4-pro"]),
+        ("google", "Gemini (Google)", "GOOGLE_API_KEY", ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-2.5-flash"]),
+        ("openai", "OpenAI", "OPENAI_API_KEY", []),
+        ("ollama", "AI chạy tại máy (Ollama)", "", ["qwen3", "gpt-oss"]),
     ]
 
-    /// Agent cho một model API: chạy OpenCode, chọn sẵn model bằng cấu hình truyền qua biến môi trường (không đụng tệp cấu hình OpenCode của máy).
-    static func apiAgent(id: String, provider: String, model: String, name: String, ollamaURL: String = "http://localhost:11434/v1") -> AgentKind {
-        var config: [String: Any] = ["model": "\(provider)/\(model)"]
-        if provider == "ollama" {
-            config["provider"] = ["ollama": ["npm": "@ai-sdk/openai-compatible", "name": "Ollama", "options": ["baseURL": ollamaURL], "models": [model: ["name": model]]]]
-        }
-        let json = (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        return AgentKind(id: id, name: name, command: "exec opencode acp", env: ["OPENCODE_CONFIG_CONTENT": json],
-                         secretEnv: apiProviders.first { $0.0 == provider }?.2 ?? "")
+    /// Agent cho một model API, chạy bằng Goose. ``shell``: bật phần mở rộng "developer" của Goose (chạy lệnh, sửa tệp bất kỳ) — mặc định TẮT;
+    /// ``browser``: Roaster đưa thêm Playwright MCP để điều khiển Chrome. Cấu hình qua biến môi trường, không ghi tệp cấu hình của Goose.
+    static func apiAgent(id: String, provider: String, model: String, name: String, shell: Bool, browser: Bool,
+                         ollamaHost: String = "http://localhost:11434") -> AgentKind {
+        var env = ["GOOSE_PROVIDER": provider, "GOOSE_MODEL": model,
+                   "GOOSE_DISABLE_KEYRING": "1",          // khoá chỉ đi qua biến môi trường Roaster đưa (lấy từ Keychain của Roaster)
+                   "GOOSE_MODE": "smart_approve"]         // việc rủi ro hỏi qua thẻ xin phép của Roaster
+        if provider == "ollama" { env["OLLAMA_HOST"] = ollamaHost }
+        return AgentKind(id: id, name: name, command: "exec goose acp" + (shell ? " --with-builtin developer" : ""), env: env,
+                         secretEnv: apiProviders.first { $0.0 == provider }?.2 ?? "", browser: browser)
     }
 
-    /// Danh sách model OpenCode biết cho một nhà cung cấp (`opencode models <nhà>`); rỗng nếu chưa cài OpenCode / không liệt kê được.
-    static func models(for provider: String) async -> [String] {
-        await Task.detached {
-            let p = Process(), out = Pipe()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "opencode models \"$1\" 2>/dev/null", "zsh", provider]
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { return [] }
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return (String(data: data, encoding: .utf8) ?? "").split(separator: "\n").compactMap { line in
-                let parts = line.split(separator: "/", maxSplits: 1)
-                return parts.count == 2 && parts[0] == provider ? String(parts[1]) : nil
-            }
-        }.value
+    /// Máy chủ MCP Playwright (Microsoft) cho phiên — ghim phiên bản, chạy qua npx của máy. Không có npx ⇒ nil.
+    static var playwright: [String: Any]? {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lc", "command -v npx"]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        p.waitUntilExit()
+        let npx = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard npx.hasPrefix("/") else { return nil }
+        return ["name": "chrome", "command": npx, "args": ["-y", "@playwright/mcp@0.0.86"], "env": [] as [Any]]
     }
+
 }
 
 /// Rút chữ hiển thị từ dữ liệu thô của agent (tham số / kết quả công cụ) — có trần độ dài, không bao giờ in cả tệp lớn.
@@ -329,7 +329,7 @@ final class ACPAgent {
         canLoad = caps["loadSession"] as? Bool ?? false
         takesImages = (caps["promptCapabilities"] as? [String: Any])?["image"] as? Bool ?? false
         canList = (caps["sessionCapabilities"] as? [String: Any])?["list"] != nil
-        self.mcp = mcpHTTP ? mcp : []
+        self.mcp = mcp.filter { $0["type"] as? String != "http" || mcpHTTP }
         try await newSession()
     }
 
