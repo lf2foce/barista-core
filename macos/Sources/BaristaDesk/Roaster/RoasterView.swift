@@ -780,11 +780,12 @@ struct RoasterColumn: View {
                         }
                     }
                 } label: {
-                    Text(cfg.currentName).font(.t12m).foregroundStyle(.secondary).lineLimit(1)
-                        .padding(.horizontal, 6).frame(height: 28)
+                    Text(cfg.currentName).font(.t12m).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        .padding(.horizontal, 6).frame(maxWidth: cfg.category == "model" ? 130 : 70).frame(height: 28)
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help(cfg.name)
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .layoutPriority(-1)   // hàng chật thì các nút này co lại trước, ô nhập và nút gửi giữ nguyên
+                .help("\(cfg.name): \(cfg.currentName)")
             }
             if model.flow != nil {
                 let levels = [("ask", "Hỏi từng việc", "Mỗi việc đụng tới máy đều hỏi bạn"),
@@ -818,16 +819,16 @@ struct RoasterColumn: View {
                         }
                     }
                 } label: {
-                    Label(model.modeName, systemImage: "hand.raised").font(.t12m).foregroundStyle(.secondary).lineLimit(1)
-                        .padding(.horizontal, 8).frame(height: 28)
+                    Image(systemName: "hand.raised").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 28, height: 28)
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Chế độ quyền của agent: hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…")
+                .help("Chế độ quyền: \(model.modeName.replacingOccurrences(of: "_", with: " ")) — bấm để đổi (hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…)")
             }
             // nối Barista nằm cạnh ô nhập: đã nối ⇒ viên nhỏ màu xanh; chưa nối ⇒ viên cam mời bấm (agent chưa thấy dữ liệu công ty)
             Button { Task { await model.link() } } label: {
                 Label(model.linked ? "Barista" : model.linking ? "Chờ đồng ý…" : "Cho xem Barista",
                       systemImage: model.linked ? "checkmark.circle.fill" : "link")
+                    .labelStyle(LinkChipStyle(iconOnly: model.linked))
                     .font(.t12m).lineLimit(1).fixedSize()
                     .foregroundStyle(model.linked ? Color.ok : Color.warn)
                     .padding(.horizontal, 8).frame(height: 24)
@@ -932,6 +933,17 @@ private struct RoasterRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         default:
             EmptyView()
+        }
+    }
+}
+
+/// Viên nối Barista: đã nối thì chỉ còn biểu tượng (đỡ chật hàng dưới ô nhập), chưa nối thì có chữ để mời bấm.
+private struct LinkChipStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            if !iconOnly { configuration.title }
         }
     }
 }
