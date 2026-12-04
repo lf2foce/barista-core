@@ -74,6 +74,8 @@ final class RoasterModel: ObservableObject {
     @Published var sessions: [(String, String, String, String)] = []   // (mã, tiêu đề, lần cuối, thư mục)
     @Published var tick = 0   // đổi mỗi lần có nội dung mới ⇒ khung cuộn theo
     @Published var attachments: [RoasterAttachment] = []
+    /// Câu hỏi gửi khi agent còn đang làm: hiện ngay trong khung (kèm nhãn chờ), tự gửi khi lượt trước xong — không bao giờ nuốt mất câu hỏi.
+    @Published var queued: [(UUID, String, [RoasterAttachment])] = []
     /// Mức dùng ngữ cảnh của phiên do agent báo: (đã dùng, sức chứa, chi phí kèm đơn vị hoặc "").
     @Published var usage: (Int, Int, String)?
 
@@ -278,6 +280,7 @@ final class RoasterModel: ObservableObject {
     func stop() {
         ask?.answer(nil)
         ask = nil
+        queued = []
         agent?.stop()
         agent = nil
         crew.values.forEach { $0.stop() }
@@ -328,10 +331,29 @@ final class RoasterModel: ObservableObject {
         var q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attachments
         if q.isEmpty, !files.isEmpty { q = "Xem giúp \(files.count == 1 ? "tệp" : "các tệp") đính kèm" }
-        guard !q.isEmpty, !busy else { return }
+        guard !q.isEmpty else { return }
         attachments = []
-        items.append(RoasterItem(kind: .user, text: files.isEmpty ? q : q + "\n📎 " + files.map(\.name).joined(separator: ", ")))
+        let shown = files.isEmpty ? q : q + "\n📎 " + files.map(\.name).joined(separator: ", ")
+        if busy {   // agent đang làm ⇒ xếp hàng, hiện ngay
+            var item = RoasterItem(kind: .user, text: shown)
+            item.status = "queued"
+            items.append(item)
+            queued.append((item.id, q, files))
+            tick += 1
+            return
+        }
+        items.append(RoasterItem(kind: .user, text: shown))
         tick += 1
+        await run(q, files: files)
+        // lượt xong ⇒ gửi lần lượt các câu đã xếp hàng (người dùng bấm Dừng thì hàng chờ vẫn giữ, chạy tiếp ở đây)
+        while !queued.isEmpty, !busy {
+            let (id, next, nextFiles) = queued.removeFirst()
+            if let i = items.firstIndex(where: { $0.id == id }) { items[i].status = "" }
+            await run(next, files: nextFiles)
+        }
+    }
+
+    private func run(_ q: String, files: [RoasterAttachment]) async {
         busy = true
         defer { busy = false; closeWork() }
         if let flow { await run(flow, q, files: files); return }
@@ -913,8 +935,11 @@ private struct RoasterRow: View {
     var body: some View {
         switch item.kind {
         case .user:
-            HStack {
+            HStack(alignment: .bottom, spacing: 6) {
                 Spacer(minLength: 48)
+                if item.status == "queued" {
+                    Label("chờ lượt trước xong", systemImage: "clock").font(.t12).foregroundStyle(WA.meta).labelStyle(.titleAndIcon)
+                }
                 // dựng định dạng trong dòng (đậm, nghiêng, mã) cho câu hỏi dán từ nơi khác; giữ nguyên xuống dòng
                 Text((try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.text))
                     .font(.t14).foregroundStyle(.white).tint(.white).textSelection(.enabled)
