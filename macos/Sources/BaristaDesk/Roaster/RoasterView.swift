@@ -705,6 +705,7 @@ struct RoasterColumn: View {
     @State private var addingAPI: String?
     @State private var showSessions = false
     @State private var atBottom = true
+    @State private var showUsage = false
     @State private var dropping = false
     @FocusState private var focused: Bool
     private var draft: String { desk.draft }
@@ -968,20 +969,25 @@ struct RoasterColumn: View {
             .help(model.linked ? "Agent xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
                   : "Chưa bật: agent chỉ thấy máy này, không biết dữ liệu Barista. Bấm để cấp quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (đồng ý trên trình duyệt).")
             Spacer(minLength: 4)
-            if !model.spend.isEmpty {
-                Text(model.spend).font(.t12).foregroundStyle(WA.meta).monospacedDigit().lineLimit(1).fixedSize()
-                    .help(model.spendDetail)
-            }
-            if let u = model.usage {
-                let part = min(1, Double(u.0) / Double(u.1))
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: part).stroke(part > 0.85 ? Color.warn : Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+            // MỘT viên "phiên này": tiền + mức đầy ngữ cảnh; bấm mở chi tiết + việc làm được (nén, phiên mới). Cách nút gửi / dừng một khoảng.
+            if !model.spend.isEmpty || model.usage != nil {
+                Button { showUsage.toggle() } label: {
+                    HStack(spacing: 5) {
+                        if let u = model.usage {
+                            let part = min(1, Double(u.0) / Double(u.1))
+                            Image(systemName: part > 0.85 ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.33percent")
+                                .font(.system(size: 11)).foregroundStyle(part > 0.85 ? Color.warn : .secondary)
+                            Text("\(Int(part * 100))%").monospacedDigit()
+                        }
+                        if !model.spend.isEmpty { Text(model.spend).monospacedDigit() }
+                    }
+                    .font(.t12).foregroundStyle(WA.meta).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
                 }
-                .frame(width: 16, height: 16).padding(.trailing, 6)
-                .help("Phiên đã dùng \(Int(part * 100))% ngữ cảnh (\(u.0 / 1000) nghìn / \(u.1 / 1000) nghìn token)" + (u.2.isEmpty ? "" : " · chi phí \(u.2)")
-                      + ". Gần đầy thì mở phiên mới.")
+                .buttonStyle(.plain).padding(.trailing, 8)
+                .help("Phiên này: đã dùng bao nhiêu ngữ cảnh, tốn bao nhiêu — bấm để xem")
+                .popover(isPresented: $showUsage, arrowEdge: .top) { UsagePanel(model: model) { showUsage = false } }
             }
             if model.working {
                 Button(action: { model.cancel() }) {
@@ -1132,6 +1138,54 @@ enum Spend {
     static func goose(session: String, price: [Double]?) async -> (String, String)? {
         guard let r = await gooseRows([session])[session] else { return nil }
         return label(r, price: price)
+    }
+}
+
+/// Chi tiết "phiên này": ngữ cảnh đã dùng (agent nhớ được bao nhiêu trong sức chứa của model), tiền, và hai việc khi phiên đầy.
+private struct UsagePanel: View {
+    @ObservedObject var model: RoasterModel
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Phiên này").font(.t16)
+            if let u = model.usage {
+                let part = min(1, Double(u.0) / Double(u.1))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Ngữ cảnh đã dùng").font(.t14m)
+                        Spacer()
+                        Text("\(Int(part * 100))% · \(Spend.tokens(u.0)) / \(Spend.tokens(u.1)) token").font(.t12).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    ProgressView(value: part).tint(part > 0.85 ? Color.warn : Color.accent)
+                    Text(part > 0.85
+                         ? "Gần đầy: agent sắp quên phần đầu cuộc trò chuyện, trả lời chậm và tốn hơn. Nên nén lại hoặc mở phiên mới."
+                         : "Là lượng agent đang phải nhớ (câu hỏi, câu trả lời, tệp đã đọc). Càng đầy càng chậm và tốn mỗi lượt.")
+                        .font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !model.spend.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Chi phí").font(.t14m)
+                        Spacer()
+                        Text(model.spend).font(.t14m).monospacedDigit()
+                    }
+                    if !model.spendDetail.isEmpty {
+                        Text(model.spendDetail).font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack {
+                Button("Nén ngữ cảnh") { close(); Task { await model.send("/compact") } }
+                    .disabled(model.working)
+                    .help("Agent tóm tắt cuộc trò chuyện thành bản ngắn rồi làm tiếp trên bản đó — nhẹ đi, vẫn nhớ ý chính (agent nào hỗ trợ lệnh này)")
+                Button("Phiên mới") { close(); Task { await model.newSession() } }
+                    .disabled(model.working)
+                Spacer()
+            }
+        }
+        .padding(16).frame(width: 340)
     }
 }
 
