@@ -613,15 +613,6 @@ struct RoasterColumn: View {
                 .onChange(of: model.busy) { proxy.scrollTo("end", anchor: .bottom) }
             }
             if let ask = model.ask { PermissionCard(ask: ask) { model.decide($0) } }
-            if !model.linked {
-                Button { Task { await model.link() } } label: {
-                    Label(model.linking ? "Đang chờ bạn đồng ý trên trình duyệt…" : "Agent chưa xem được dữ liệu Barista — bấm để cho xem",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.t12m).foregroundStyle(Color.warn).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                }
-                .buttonStyle(.plain).disabled(model.linking)
-            }
             composer
         }
         .background(WA.wall)
@@ -699,17 +690,6 @@ struct RoasterColumn: View {
                 }
             }
             Spacer(minLength: 8)
-            Button { Task { await model.link() } } label: {
-                Label(model.linked ? "Xem được Barista" : model.linking ? "Chờ đồng ý…" : "Cho xem Barista", systemImage: model.linked ? "checkmark.circle.fill" : "link")
-                    .font(.t12m).padding(.horizontal, 10).frame(height: HeaderMetrics.height)
-                    .foregroundStyle(model.linked ? Color.ok : .primary)
-                    .background(Capsule().fill(Color.surface))
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
-                    .lineLimit(1).fixedSize()
-            }
-            .buttonStyle(.plain).disabled(model.linked || model.linking)
-            .help(model.linked ? "Agent đang xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
-                  : "Chưa bật: agent chỉ thấy máy này, không biết gì về dữ liệu Barista. Bấm để cấp cho agent quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (bạn đồng ý trên trình duyệt). Ghi thật vẫn cần bạn bấm Xác nhận.")
             HeaderPill {
                 if model.flow == nil, model.kind.id == "claude" {
                     HeaderIcon(symbol: "antenna.radiowaves.left.and.right",
@@ -839,6 +819,18 @@ struct RoasterColumn: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("Chế độ quyền của agent: hỏi từng việc, tự sửa tệp, chỉ lập kế hoạch…")
             }
+            // nối Barista nằm cạnh ô nhập: đã nối ⇒ viên nhỏ màu xanh; chưa nối ⇒ viên cam mời bấm (agent chưa thấy dữ liệu công ty)
+            Button { Task { await model.link() } } label: {
+                Label(model.linked ? "Barista" : model.linking ? "Chờ đồng ý…" : "Cho xem Barista",
+                      systemImage: model.linked ? "checkmark.circle.fill" : "link")
+                    .font(.t12m).lineLimit(1).fixedSize()
+                    .foregroundStyle(model.linked ? Color.ok : Color.warn)
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Capsule().fill((model.linked ? Color.ok : Color.warn).opacity(0.12)))
+            }
+            .buttonStyle(.plain).disabled(model.linked || model.linking)
+            .help(model.linked ? "Agent xem được dữ liệu Barista đúng quyền của bạn và soạn được đề xuất. Ghi thật vẫn cần bạn bấm Xác nhận."
+                  : "Chưa bật: agent chỉ thấy máy này, không biết dữ liệu Barista. Bấm để cấp quyền XEM dữ liệu đúng quyền của bạn và SOẠN đề xuất (đồng ý trên trình duyệt).")
             Spacer(minLength: 4)
             if let u = model.usage {
                 let part = min(1, Double(u.0) / Double(u.1))
