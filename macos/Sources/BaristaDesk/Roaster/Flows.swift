@@ -154,6 +154,32 @@ enum AgentProbe {
     }
 }
 
+extension AgentProbe {
+    /// THỬ THẬT: gửi một câu rất ngắn và chờ agent trả lời — chứng minh khoá / đăng nhập còn dùng được và model gọi được (hỏi thử ở trên chỉ mở
+    /// phiên, không gọi model). Tốn vài token nên chỉ chạy khi người dùng bấm. Quá 90 giây ⇒ coi là hỏng. Trả (được không, lời giải thích ngắn).
+    @MainActor
+    static func live(_ kind: AgentKind) async -> (Bool, String) {
+        let dir = FileManager.default.temporaryDirectory
+        do {
+            let a = try ACPAgent(kind: kind, cwd: dir)
+            defer { a.stop() }
+            var reply = ""
+            a.onUpdate = { u in
+                if u["sessionUpdate"] as? String == "agent_message_chunk" { reply += (u["content"] as? [String: Any])?["text"] as? String ?? "" }
+            }
+            a.onPermission = { _, _, options, answer in answer(options.first { $0.2.hasPrefix("reject") }?.0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak a] in a?.stop() }   // hết giờ ⇒ tắt agent, lượt gọi đang chờ sẽ báo lỗi
+            try await a.open(cwd: dir, mcp: [])
+            let started = Date()
+            let why = try await a.prompt("Trả lời đúng một chữ: ok")
+            guard why == "end_turn", !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (false, "không trả lời (\(why))") }
+            return (true, String(format: "trả lời sau %.0f giây", Date().timeIntervalSince(started)))
+        } catch {
+            return (false, (error as? ACPError)?.needsLogin == true ? "chưa đăng nhập" : String(error.localizedDescription.prefix(80)))
+        }
+    }
+}
+
 extension RoasterModel {
     /// Agent của một bước — chạy lần đầu cần tới, giữ cho các lượt sau trong cùng luồng. Bước chỉ đọc: tự từ chối mọi lời xin phép.
     private func member(_ kind: AgentKind, readOnly: Bool) async -> ACPAgent? {
@@ -256,6 +282,8 @@ struct FlowStudio: View {
     @State private var draft: Flow
     @State private var targeted = false
     @State private var probed: [String: AgentProbe.Info] = [:]
+    @State private var tested: [String: (Bool, String)] = [:]   // kết quả "thử thật" theo agent
+    @State private var testing: Set<String> = []
 
     init(current: Flow?, use: @escaping (Flow) -> Void) {
         self.use = use
@@ -312,24 +340,48 @@ struct FlowStudio: View {
             VStack(alignment: .leading, spacing: 12) {
                 TextField("Tên luồng", text: $draft.name).textFieldStyle(.plain).font(.t16)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Agent đang có trên máy — kéo thả xuống dưới, hoặc bấm để thêm").font(.t12).foregroundStyle(.secondary)
+                    Text("Agent đang có trên máy — kéo thả xuống dưới, hoặc bấm để thêm. Tia chớp: thử thật agent đó.").font(.t12).foregroundStyle(.secondary)
                     FlowRow(spacing: 6) {
                         ForEach(team) { k in
                             let ok = AgentCheck.available(k)
-                            Button { add(k.id) } label: {
-                                HStack(spacing: 5) {
-                                    // xám: chưa cài · vàng: đã cài, đang / chưa hỏi thử · xanh: chạy thử được · đỏ: chạy thử hỏng (vd chưa đăng nhập)
-                                    Circle().fill(!ok ? Color.secondary.opacity(0.4) : probed[k.id].map { $0.ok ? Color.ok : Color.bad } ?? Color.warn).frame(width: 6, height: 6)
-                                    Text(!ok ? "\(k.name) · chưa cài" : probed[k.id].map { $0.ok ? k.name : "\(k.name) · \($0.error.prefix(40))" } ?? "\(k.name) · đang kiểm tra…").font(.t12m)
+                            let live = tested[k.id]
+                            HStack(spacing: 0) {
+                                Button { add(k.id) } label: {
+                                    HStack(spacing: 5) {
+                                        // xám: chưa cài · vàng: đang kiểm tra · xanh: mở được phiên · đỏ: hỏng · dấu tích: đã THỬ THẬT và có trả lời
+                                        if live?.0 == true {
+                                            Image(systemName: "checkmark.circle.fill").font(.system(size: 10)).foregroundStyle(Color.ok)
+                                        } else {
+                                            Circle().fill(!ok ? Color.secondary.opacity(0.4) : live?.0 == false ? Color.bad
+                                                          : probed[k.id].map { $0.ok ? Color.ok : Color.bad } ?? Color.warn).frame(width: 6, height: 6)
+                                        }
+                                        Text(!ok ? "\(k.name) · chưa cài" : live?.0 == false ? "\(k.name) · \(live?.1 ?? "")"
+                                             : probed[k.id].map { $0.ok ? k.name : "\(k.name) · \($0.error.prefix(40))" } ?? "\(k.name) · đang kiểm tra…").font(.t12m)
+                                    }
+                                    .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6).contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Capsule().fill(Color.surface))
-                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14)))
-                                .opacity(ok ? 1 : 0.5)
+                                .buttonStyle(.plain).disabled(!ok)
+                                .draggable(k.id)
+                                .help(ok ? (FlowStore.strengths[k.id] ?? "Agent bạn tự thêm") : "Chưa cài trên máy này — cài và đăng nhập rồi mở lại bảng")
+                                if ok {
+                                    Button {
+                                        testing.insert(k.id)
+                                        Task { tested[k.id] = await AgentProbe.live(k); testing.remove(k.id) }
+                                    } label: {
+                                        Group {
+                                            if testing.contains(k.id) { ProgressView().controlSize(.small).scaleEffect(0.6) }
+                                            else { Image(systemName: "bolt").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary) }
+                                        }
+                                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain).disabled(testing.contains(k.id)).padding(.trailing, 4)
+                                    .help(live.map { ($0.0 ? "Thử thật: được — " : "Thử thật: hỏng — ") + $0.1 + ". Bấm để thử lại." }
+                                          ?? "Thử thật: gửi một câu rất ngắn và chờ trả lời (tốn vài token) — chắc chắn khoá / đăng nhập còn dùng được")
+                                }
                             }
-                            .buttonStyle(.plain).disabled(!ok)
-                            .draggable(k.id)
-                            .help(ok ? (FlowStore.strengths[k.id] ?? "Agent bạn tự thêm") : "Chưa cài trên máy này — cài và đăng nhập rồi mở lại bảng")
+                            .background(Capsule().fill(Color.surface))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14)))
+                            .opacity(ok ? 1 : 0.5)
                         }
                     }
                 }
