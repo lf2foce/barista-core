@@ -578,7 +578,11 @@ final class RoasterModel: ObservableObject {
     }
 
     func apply(_ u: [String: Any]) {
-        noteActivity()
+        // chỉ VIỆC THẬT (viết, nghĩ, gọi công cụ, kế hoạch) mới tính là agent đang làm — thông báo lúc mở phiên (danh sách lệnh, model, mức dùng
+        // ngữ cảnh) không tính (04/12: vừa mở app đã hiện "đang làm…" + nút dừng dù chưa ai hỏi gì)
+        if ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"].contains(u["sessionUpdate"] as? String ?? "") {
+            noteActivity()
+        }
         let text = (u["content"] as? [String: Any])?["text"] as? String ?? ""
         switch u["sessionUpdate"] as? String {
         case "user_message_chunk":   // phát lại lịch sử khi mở phiên cũ
