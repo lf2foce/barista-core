@@ -15,6 +15,8 @@ struct AgentKind: Identifiable, Hashable, Codable {
     var secretEnv = ""
     /// Cho agent điều khiển Chrome: Roaster đưa thêm máy chủ MCP Playwright (chạy tại máy) lúc mở phiên.
     var browser: Bool? = nil   // tuỳ chọn để tệp cấu hình cũ (không có khoá này) vẫn đọc được
+    /// Giá model, USD cho 1 triệu token: [vào (không đệm), vào lấy từ bộ nhớ đệm, ra] — để Roaster tự tính tiền mỗi phiên. nil = chỉ hiện token.
+    var price: [Double]? = nil
 
     static let claude = "exec npx -y @agentclientprotocol/claude-agent-acp"
     static let codex = "exec npx -y @agentclientprotocol/codex-acp"
@@ -42,6 +44,7 @@ enum AgentStore {
         var list = (try? JSONDecoder().decode([AgentKind].self, from: Data(contentsOf: file))) ?? []
         // 04/12: Goose gọi DeepSeek là "custom_deepseek" — sửa agent đã lưu bằng tên cũ
         for i in list.indices where list[i].env["GOOSE_PROVIDER"] == "deepseek" { list[i].env["GOOSE_PROVIDER"] = "custom_deepseek" }
+        for i in list.indices where list[i].price == nil { list[i].price = suggestedPrice(list[i].env["GOOSE_MODEL"] ?? "") }   // agent thêm trước khi có giá
         return list
     }()
 
@@ -72,6 +75,16 @@ enum AgentStore {
     /// MODEL BẰNG KHOÁ API: khoá API chỉ là quyền gọi một MODEL — muốn model đó tìm web, điều khiển Chrome, đọc tệp, dùng công cụ Barista thì cần một
     /// "bộ máy agent" chạy nó. Roaster dùng GOOSE (agent đa năng mã nguồn mở, Apache-2.0, nói chuẩn ACP) và giấu nó đi: người dùng chọn nhà cung cấp +
     /// dán khoá + chọn model + bật / tắt từng quyền. (provider của Goose, tên hiện, biến mang khoá — "" = không cần khoá, model gợi ý)
+    /// Giá gợi ý (USD / 1 triệu token: vào không đệm, vào có đệm, ra) — theo trang giá DeepSeek đọc ngày 04/12/2026, lấy mức GIỜ CAO ĐIỂM (cao hơn
+    /// giờ thấp điểm) để ước tính không bị thấp. Giá đổi theo thời gian: người dùng sửa được trong bảng thêm model; model khác ⇒ nil (tự nhập).
+    static func suggestedPrice(_ model: String) -> [Double]? {
+        switch model {
+        case "deepseek-flash": [0.3, 0.006, 1.2]
+        case "deepseek-v4-pro": [1.32, 0.044, 3.96]
+        default: nil
+        }
+    }
+
     static let apiProviders: [(String, String, String, [String])] = [
         ("custom_deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ["deepseek-flash", "deepseek-v4-pro"]),   // tên nhà cung cấp trong Goose (định nghĩa có sẵn)
         ("google", "Gemini (Google)", "GOOGLE_API_KEY", ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-2.5-flash"]),

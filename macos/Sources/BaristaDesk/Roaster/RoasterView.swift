@@ -80,6 +80,8 @@ final class RoasterModel: ObservableObject {
     @Published var usage: (Int, Int, String)?
     /// Đã tốn bao nhiêu trong phiên này — chữ ngắn cạnh ô nhập ("$0,04" hoặc "46 nghìn token"); rỗng = agent không báo.
     @Published var spend = ""
+    /// Chi phí từng phiên trong lịch sử (mã phiên → chữ ngắn) — hiện có số với agent chạy bằng Goose.
+    @Published var sessionSpend: [String: String] = [:]
     @Published var spendDetail = ""
 
     func attach(_ url: URL) {
@@ -142,6 +144,12 @@ final class RoasterModel: ObservableObject {
         modes = agent?.modes ?? []
         modeId = agent?.modeId ?? ""
         configs = (agent?.configs ?? []).filter { $0.category == "model" || $0.category == "thought_level" }
+    }
+
+    func priceSessions() async {
+        guard kind.command.contains("goose") else { sessionSpend = [:]; return }
+        let rows = await Spend.gooseRows(sessions.map(\.0))
+        sessionSpend = rows.mapValues { Spend.label($0, price: kind.price).0 }
     }
 
     func setConfig(_ id: String, _ value: String) async {
@@ -275,6 +283,7 @@ final class RoasterModel: ObservableObject {
             await applyPreferred()
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
             sessions = await a.sessions()
+            await priceSessions()
         } catch {
             note("Không chạy được \(kind.name): \(error.localizedDescription). Máy cần có Node (npx) và đã đăng nhập \(kind.name).")
         }
@@ -368,7 +377,8 @@ final class RoasterModel: ObservableObject {
             let why = try await a.prompt(q, context: slash ? "" : frame(), attachments: files.compactMap { $0.block(images: a.takesImages) })
             if why == "cancelled" { note("Đã dừng lượt này.") } else if why != "end_turn" { note("Agent dừng: \(why)") }
             sessions = await a.sessions()
-            if kind.command.contains("goose"), let s = await Spend.goose(session: a.sessionId) { spend = s.0; spendDetail = s.1 }
+            if kind.command.contains("goose"), let s = await Spend.goose(session: a.sessionId, price: kind.price) { spend = s.0; spendDetail = s.1 }
+            await priceSessions()
         } catch {
             note("Lỗi: \(error.localizedDescription)")
         }
@@ -998,26 +1008,47 @@ enum Spend {
             : n >= 1_000 ? "\(n / 1_000) nghìn" : "\(n)"
     }
 
-    static func goose(session: String) async -> (String, String)? {
+    /// Token của các phiên Goose: mã phiên → (vào, ra, vào có đệm, tiền Goose tự tính hoặc -1). Đọc CHỈ ĐỌC sổ phiên của Goose.
+    static func gooseRows(_ ids: [String]) async -> [String: (Int, Int, Int, Double)] {
         let db = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/goose/sessions/sessions.db").path
-        guard !session.isEmpty, session.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }), FileManager.default.fileExists(atPath: db) else { return nil }
-        let row: String = await Task.detached {
+        let safe = ids.filter { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" } }
+        guard !safe.isEmpty, FileManager.default.fileExists(atPath: db) else { return [:] }
+        let list = safe.map { "'\($0)'" }.joined(separator: ",")
+        let text: String = await Task.detached {
             let p = Process(), out = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
             p.arguments = ["-readonly", "-separator", "|", db,
-                           "SELECT coalesce(accumulated_input_tokens,0), coalesce(accumulated_output_tokens,0), coalesce(accumulated_cache_read_tokens,0), coalesce(accumulated_cost,-1) FROM sessions WHERE id = '\(session)'"]
+                           "SELECT id, coalesce(accumulated_input_tokens,0), coalesce(accumulated_output_tokens,0), coalesce(accumulated_cache_read_tokens,0), coalesce(accumulated_cost,-1) FROM sessions WHERE id IN (\(list))"]
             p.standardOutput = out
             p.standardError = FileHandle.nullDevice
             guard (try? p.run()) != nil else { return "" }
             let d = out.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            return String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return String(data: d, encoding: .utf8) ?? ""
         }.value
-        let f = row.split(separator: "|").map(String.init)
-        guard f.count == 4, let inp = Int(f[0]), let out = Int(f[1]), let cached = Int(f[2]), let cost = Double(f[3]) else { return nil }
+        var rows: [String: (Int, Int, Int, Double)] = [:]
+        for line in text.split(separator: "\n") {
+            let f = line.split(separator: "|").map(String.init)
+            if f.count == 5, let i = Int(f[1]), let o = Int(f[2]), let c = Int(f[3]), let cost = Double(f[4]) { rows[f[0]] = (i, o, c, cost) }
+        }
+        return rows
+    }
+
+    /// (chữ ngắn, giải thích) cho một phiên: tiền theo giá của agent nếu có, không thì tiền Goose tự tính, không thì số token.
+    static func label(_ r: (Int, Int, Int, Double), price: [Double]?) -> (String, String) {
+        let (inp, out, cached, gooseCost) = r
         let detail = "Phiên này: \(tokens(inp)) token vào (trong đó \(tokens(cached)) lấy từ bộ nhớ đệm, rẻ hơn), \(tokens(out)) token ra."
-        if cost >= 0 { return (money(cost, "USD"), detail + " Chi phí do Goose tính theo giá nó biết.") }
-        return ("\(tokens(inp + out)) token", detail + " Goose không biết giá của model này — nhân với bảng giá trên trang nhà cung cấp để ra tiền.")
+        if let p = price, p.count == 3 {
+            let usd = (Double(max(inp - cached, 0)) * p[0] + Double(cached) * p[1] + Double(out) * p[2]) / 1_000_000
+            return (money(usd, "USD"), detail + String(format: " Ước tính theo giá bạn đặt: %.3f / %.3f / %.3f USD mỗi triệu token (vào / vào có đệm / ra). Giờ thấp điểm có thể rẻ hơn.", p[0], p[1], p[2]))
+        }
+        if gooseCost >= 0 { return (money(gooseCost, "USD"), detail + " Chi phí do Goose tính.") }
+        return ("\(tokens(inp + out)) token", detail + " Chưa có giá model — đặt giá trong “Sửa agent” để ra tiền.")
+    }
+
+    static func goose(session: String, price: [Double]?) async -> (String, String)? {
+        guard let r = await gooseRows([session])[session] else { return nil }
+        return label(r, price: price)
     }
 }
 
@@ -1309,6 +1340,9 @@ private struct SessionList: View {
                                 HStack(spacing: 8) {
                                     Text(s.1.isEmpty ? "(không tên)" : s.1).font(current ? .t14m : .t14).lineLimit(1)
                                     Spacer(minLength: 8)
+                                    if let cost = model.sessionSpend[s.0] {
+                                        Text(cost).font(.t12m).foregroundStyle(.secondary).monospacedDigit()
+                                    }
                                     Text(when(s.2)).font(.t12).foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 6)
@@ -1336,6 +1370,13 @@ private struct APIModelEditor: View {
     @State private var browser = true
     @State private var shell = false
     @State private var ollamaHost = "http://localhost:11434"
+    @State private var pIn = ""
+    @State private var pCache = ""
+    @State private var pOut = ""
+    private var price: [Double]? {
+        let v = [pIn, pCache, pOut].map { Double($0.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+        return v.allSatisfy { $0 != nil } ? v.compactMap { $0 } : nil
+    }
     private var hasEngine: Bool { AgentCheck.available(AgentKind(id: "", name: "", command: "exec goose acp")) }
     private var info: (String, String, String, [String])? { AgentStore.apiProviders.first { $0.0 == provider } }
     private var needsKey: Bool { !(info?.2.isEmpty ?? true) }
@@ -1360,6 +1401,15 @@ private struct APIModelEditor: View {
                         Menu("Gợi ý") { ForEach(list, id: \.self) { m in Button(m) { model = m } } }.fixedSize()
                     }
                 }
+                LabeledContent("Giá (USD / 1 triệu token)") {
+                    HStack(spacing: 6) {
+                        TextField("vào", text: $pIn).frame(width: 60)
+                        TextField("vào có đệm", text: $pCache).frame(width: 80)
+                        TextField("ra", text: $pOut).frame(width: 60)
+                    }
+                    .font(.system(size: 12, design: .monospaced))
+                }
+                .help("Để Roaster tự tính tiền mỗi phiên từ số token. Gợi ý sẵn cho DeepSeek theo trang giá ngày 04/12/2026 (giờ cao điểm) — kiểm lại trên trang nhà cung cấp. Để trống thì chỉ hiện số token.")
                 Toggle("Cho điều khiển Chrome (mở trang, bấm, đọc nội dung)", isOn: $browser)
                 Toggle("Cho chạy lệnh trên máy (shell) — mạnh nhưng làm được mọi thứ trên máy", isOn: $shell)
             }
@@ -1374,9 +1424,11 @@ private struct APIModelEditor: View {
                     let label = (info?.1 ?? provider).replacingOccurrences(of: " (Google)", with: "")
                     let k = AgentStore.apiAgent(id: id, provider: provider, model: m, name: "\(label) · \(m)", shell: shell, browser: browser,
                                                 ollamaHost: ollamaHost)
+                    var k2 = k
+                    k2.price = price
                     if needsKey { AgentStore.setSecret(id, key.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                    AgentStore.save(AgentStore.custom + [k])
-                    done(k); dismiss()
+                    AgentStore.save(AgentStore.custom + [k2])
+                    done(k2); dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!hasEngine || model.trimmingCharacters(in: .whitespaces).isEmpty || (needsKey && key.trimmingCharacters(in: .whitespaces).isEmpty))
@@ -1384,6 +1436,10 @@ private struct APIModelEditor: View {
         }
         .padding(20).frame(width: 520)
         .onChange(of: provider, initial: true) { model = info?.3.first ?? "" }
+        .onChange(of: model, initial: true) {
+            let p = AgentStore.suggestedPrice(model.trimmingCharacters(in: .whitespaces))
+            pIn = p.map { String($0[0]) } ?? ""; pCache = p.map { String($0[1]) } ?? ""; pOut = p.map { String($0[2]) } ?? ""
+        }
     }
 }
 
@@ -1394,6 +1450,7 @@ private struct AgentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var envText = ""
     @State private var secret = ""
+    @State private var priceText = ""
     private var exists: Bool { AgentStore.custom.contains { $0.id == agent.id } }
 
     var body: some View {
@@ -1407,6 +1464,7 @@ private struct AgentEditor: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.hairline))
                 }
                 TextField("Tên biến mang khoá (để trống nếu không cần)", text: $agent.secretEnv).font(.system(size: 12, design: .monospaced))
+                TextField("Giá USD / 1 triệu token: vào, vào có đệm, ra (vd 0.3, 0.006, 1.2)", text: $priceText).font(.system(size: 12, design: .monospaced))
                 if !agent.secretEnv.isEmpty {
                     SecureField(AgentStore.secret(agent.id).isEmpty ? "Khoá API" : "Khoá API (đã lưu — để trống là giữ nguyên)", text: $secret)
                 }
@@ -1428,7 +1486,10 @@ private struct AgentEditor: View {
             }
         }
         .padding(20).frame(width: 520)
-        .onAppear { envText = agent.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
+        .onAppear {
+            envText = agent.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
+            priceText = agent.price.map { $0.map { String($0) }.joined(separator: ", ") } ?? ""
+        }
     }
 
     private func save() {
@@ -1437,6 +1498,8 @@ private struct AgentEditor: View {
             let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             if parts.count == 2, !parts[0].isEmpty { agent.env[parts[0]] = parts[1] }
         }
+        let prices = priceText.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        agent.price = prices.count == 3 ? prices : nil
         if !secret.isEmpty { AgentStore.setSecret(agent.id, secret) }
         AgentStore.save(AgentStore.custom.filter { $0.id != agent.id } + [agent])
         changed(); dismiss()
