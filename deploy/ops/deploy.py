@@ -590,9 +590,10 @@ PULL_WAIT = 20 * 60   # giây — dựng ảnh ở CI ~5–10 phút sau khi đ�
 PULL_EVERY = 30
 
 
-def _pull(service: str, sha: str) -> str:
-    """Kéo ảnh CI ``<REGISTRY>/barista-<service>:<sha>``; chưa có ⇒ thử lại mỗi ``PULL_EVERY`` giây tới ``PULL_WAIT``. Trả tên ảnh ở registry."""
-    remote = f"{REGISTRY}/{IMAGE_PREFIX}-{service}:{sha}"
+def _pull(service: str, sha: str, digest: str = "") -> str:
+    """Kéo ảnh CI ``<REGISTRY>/barista-<service>:<sha>``; chưa có ⇒ thử lại mỗi ``PULL_EVERY`` giây tới ``PULL_WAIT``. Trả tên ảnh ở registry.
+    ``digest`` (``sha256:…`` — bản cài tự kéo, ADR 0277): kéo ĐÚNG ảnh mang mã băm đã ký trong mô tả bản, không theo thẻ (thẻ có thể bị trỏ lại)."""
+    remote = f"{REGISTRY}/{IMAGE_PREFIX}-{service}@{digest}" if digest else f"{REGISTRY}/{IMAGE_PREFIX}-{service}:{sha}"
     deadline = time.monotonic() + PULL_WAIT
     while True:
         r = subprocess.run(["docker", "pull", "--quiet", remote], capture_output=True, text=True)
@@ -605,19 +606,19 @@ def _pull(service: str, sha: str) -> str:
         time.sleep(PULL_EVERY)
 
 
-def _fetch(service: str, sha: str, target: str, work: str) -> None:
+def _fetch(service: str, sha: str, target: str, work: str, digest: str = "") -> None:
     """Ảnh ``target`` từ ảnh CI của commit: kéo ảnh lõi, đặt tên tại máy ``barista-<service>:<sha>`` (bỏ tên registry — dọn ảnh chỉ thấy tên
     tại máy); ``target`` khác ảnh lõi (api có gói) ⇒ dựng lớp mỏng ghép gói lên ảnh lõi."""
     core = image(service, sha)
-    if _revision(core) != sha:
-        remote = _pull(service, sha)
+    if _revision(core) != sha or digest:   # có mã băm đã ký ⇒ LUÔN kéo lại theo mã băm: ảnh cùng tên có sẵn trên máy chưa chắc là ảnh đã ký
+        remote = _pull(service, sha, digest) if digest else _pull(service, sha)
         command("docker", "tag", remote, core)
         command("docker", "image", "rm", remote)   # chỉ gỡ tên registry; ảnh còn tên tại máy
     if target != core:
         command("docker", "build", "--quiet", "--build-arg", f"BASE={core}", "-f", "deploy/api-packs.Dockerfile", "-t", target, ".", cwd=work)
 
 
-def build(sha: str, source: Path, instance: dict) -> tuple[str, dict[str, str]]:
+def build(sha: str, source: Path, instance: dict, digests: dict[str, str] | None = None) -> tuple[str, dict[str, str]]:
     """Ảnh của commit (tar.gz của `git archive <sha>`, kèm gói ngoài lõi của bản cài ở ``deploy/packs/`` — ``shipped_packs``) giải nén ra thư mục
     tạm: kéo ảnh CI (``_fetch``), hoặc dựng trên VPS khi ``BARISTA_BUILD_ON_VPS=1``; nhãn revision = sha. Ảnh đã có (bản cài khác vừa phát hành cùng
     commit + cùng bộ gói) ⇒ dùng lại. Trả (deploy/stack.json của commit đã điền theo bản cài, ảnh từng dịch vụ)."""
@@ -628,7 +629,9 @@ def build(sha: str, source: Path, instance: dict) -> tuple[str, dict[str, str]]:
         on_vps = os.environ.get("BARISTA_BUILD_ON_VPS") == "1"
         how = None
         for s in SERVICES:
-            if _revision(images[s]) != sha and not on_vps:
+            if digests:   # bản cài tự kéo: ảnh lõi theo mã băm đã ký, kể cả khi máy đã có ảnh cùng tên
+                _fetch(s, sha, images[s], work, digests[s])
+            elif _revision(images[s]) != sha and not on_vps:
                 _fetch(s, sha, images[s], work)
             elif _revision(images[s]) != sha:
                 how = _builder() if how is None else how
@@ -656,14 +659,19 @@ def _read_source(into: Path) -> Path:
     return path
 
 
-def _ship(sha: str, generation: int | None, instance: dict, *, maintenance: bool = False, rebuild: bool = False) -> None:
+def _ship(sha: str, generation: int | None, instance: dict, *, maintenance: bool = False, rebuild: bool = False,
+          bundle: Path | None = None, digests: dict[str, str] | None = None, still=None) -> None:
+    """``bundle`` + ``digests``: bản cài tự kéo (ADR 0277) — tệp gói đã kiểm mã băm thay cho stdin, ảnh lõi kéo theo mã băm đã ký.
+    ``still``: hàm gọi NGAY SAU khi lấy được hai khoá, trước khi đụng gì — lượt tự kéo dùng để kiểm bản đang chạy vẫn là bản lúc nó quyết định."""
     root = Path(instance["root"])
     # một phát hành một lúc TRÊN MÁY (mọi bản cài: ảnh dùng chung + 8 GB RAM), rồi của bản cài: nhận mã + dựng + migration + deploy
     with (root.parent / ".barista-release.lock").open("w") as machine, (root / "deploy.lock").open("w") as lock:
         fcntl.flock(machine, fcntl.LOCK_EX)
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if still is not None:
+            still()
         with tempfile.TemporaryDirectory(prefix="incoming-", dir=root) as incoming:
-            stack, images = build(sha, _read_source(Path(incoming)), instance)
+            stack, images = build(sha, bundle or _read_source(Path(incoming)), instance, digests)
         if generation is None:   # chạy tay: dùng lại số lượt của bản đang chạy
             st = root / "release.json"
             generation = json.loads(st.read_text())["generation"] if st.exists() else 0
@@ -680,7 +688,7 @@ def receive(instance: dict) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> | manual-maintenance <sha> | pull --dry-run [--from <kho gói>] | manual-rebuild <sha> (XOÁ DB, dựng lại từ bản gốc)"
+    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> | manual-maintenance <sha> | pull --dry-run | pull --apply [--from <kho gói>] [--now] [--resume] | manual-rebuild <sha> (XOÁ DB, dựng lại từ bản gốc)"
     name = default_instance()   # khoá SSH ép `deploy.py receive` không nêu bản cài ⇒ bản cài chứa file này
     if args[:1] == ["--instance"] and len(args) >= 2:
         name, args = args[1], args[2:]
@@ -697,19 +705,34 @@ if __name__ == "__main__":
         updates = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(updates)
         rest = args[1:]
-        if "--dry-run" not in rest:
-            raise SystemExit("Lát này chỉ có `pull --dry-run` (chỉ xem) — tự cập nhật thật chưa bật (ADR 0277)")
+        # `pull --dry-run`: chỉ xem. `pull --apply`: làm thật MỘT lượt (người vận hành gọi tay, hoặc bộ hẹn giờ của máy chủ) — vẫn theo cấu hình
+        # "update" của file bản cài (khung giờ / manual); thêm `--now` = người vận hành cho phép ngay lượt này.
+        if ("--dry-run" in rest) == ("--apply" in rest):
+            raise SystemExit("Dùng: pull --dry-run | pull --apply  [--from <thư mục | https://…>] [--now] [--resume]")
         source = rest[rest.index("--from") + 1] if "--from" in rest and rest.index("--from") + 1 < len(rest) else updates.update_config(target).get("source", "")
         root = Path(target["root"])
         try:
             if updates.update_config(target)["channel"] != "off" and not source:
                 raise updates.Refused("chưa biết kho gói ở đâu — nêu --from <thư mục | https://…> hoặc update.source trong file bản cài")
-            read = lambda f: json.loads(f.read_text()) if f.is_file() else None   # noqa: E731
-            result = updates.plan(target, updates.Store(source or "."), root / "ops" / "allowed_signers", current=read(root / "release.json"),
-                                  state=read(root / "update-state.json"), allow_now="--now" in rest)
+            store = updates.Store(source or ".")
+            if "--dry-run" in rest:
+                read = lambda f: json.loads(f.read_text()) if f.is_file() else None   # noqa: E731
+                result = updates.plan(target, store, root / "ops" / "allowed_signers", current=read(root / "release.json"),
+                                      state=read(root / "update-state.json"), allow_now="--now" in rest)
+            else:
+                def ship(sha: str, bundle: Path, mode: str, digests: dict[str, str], before: str | None) -> None:
+                    def still() -> None:   # dưới khoá phát hành: một release.sh chen vào giữa lúc quyết định và lúc này ⇒ bỏ lượt
+                        st = root / "release.json"
+                        running = json.loads(st.read_text()).get("sha") if st.is_file() else None
+                        if running != before:
+                            raise updates.Stale(f"bản đang chạy đã đổi {str(before)[:8]} → {str(running)[:8]} trong lúc chờ khoá phát hành")
+                    _ship(sha, None, target, maintenance=mode == "maintenance", bundle=bundle, digests=digests, still=still)
+                result = updates.apply(target, store, root, ship, allow_now="--now" in rest, resume="--resume" in rest)
         except updates.Refused as e:
             raise SystemExit(f"TỪ CHỐI: {e}") from None
         print(updates.describe(result))
+        if result.get("failed"):
+            raise SystemExit(1)
     elif args == ["receive"]:
         receive(target)
     elif len(args) == 2 and args[0] == "manual-rebuild" and SHA_RE.fullmatch(args[1]):

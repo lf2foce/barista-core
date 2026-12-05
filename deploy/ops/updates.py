@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -293,9 +294,116 @@ def plan(instance: dict, store: Store, signers: Path, *, current: dict | None, s
     return {"action": "update", "why": f"cập nhật {str(running)[:8] if running else 'bản đầu'} → {sha[:8]} ({manifest['mode']})", **found}
 
 
+MAX_BUNDLE = 200 * 1024 * 1024   # cùng trần với mã nguồn nhận qua SSH
+STATE = "update-state.json"
+HISTORY = 20                     # số bản đã chạy bản cài nhớ (để không tự hạ về bản cũ)
+
+
+def _state(root: Path) -> dict:
+    f = root / STATE
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def _save(root: Path, state: dict) -> None:
+    """Ghi trạng thái tự cập nhật (chỉ chủ đọc), thay tệp một lần — mất điện giữa chừng không để lại tệp dở."""
+    tmp = root / (STATE + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(dump(state))
+    os.replace(tmp, root / STATE)
+
+
+class Stale(Exception):
+    """Bản đang chạy đã đổi giữa lúc quyết định và lúc lấy được khoá phát hành (một lượt phát hành khác chen vào) — bỏ lượt này, lượt sau tính lại."""
+
+
+ATTEMPTS = 3   # số lượt thử một bản trước khi bỏ qua nó (lỗi mạng / kho ảnh chập chờn không đáng bỏ ngay)
+
+
+def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = False, resume: bool = False, now: datetime | None = None) -> dict:
+    """MỘT lượt tự cập nhật thật (ADR 0277 lát 2). Quyết định bằng ``plan``; chỉ khi ``update`` mới tải gói, kiểm mã băm, rồi gọi
+    ``ship(sha, tệp gói, kiểu, mã băm ảnh, bản đang chạy lúc quyết định)`` — chính đường phát hành sẵn có (migration, đổi ảnh, chờ khoẻ, quay lui).
+
+    Một lượt một lúc cho mỗi bản cài (``update.lock``; lượt thứ hai thôi ngay). ``ship`` PHẢI kiểm dưới khoá phát hành rằng bản đang chạy vẫn là bản lúc
+    quyết định, khác thì ném ``Stale`` (một ``release.sh`` chen vào) — lượt này bỏ, không tính là hỏng.
+
+    Trạng thái ở ``<thư mục bản cài>/update-state.json``: số thứ tự + mã băm con trỏ đã thấy, ``history`` (các bản đã chạy — không tự hạ về),
+    ``attempts`` (số lượt hỏng của từng bản), ``skipped`` (hỏng đủ ``ATTEMPTS`` lượt — không thử nữa tới khi kênh trỏ bản khác), ``blocked`` (một bản
+    CẦN DỪNG DỊCH VỤ hỏng giữa chừng: dịch vụ có thể đang dừng ⇒ mọi lượt sau đứng yên tới khi người vận hành xử lý xong và chạy ``--resume``),
+    ``last`` (kết quả lượt gần nhất). ``ship`` ném lỗi ⇒ trả ``failed``, không ném tiếp."""
+    import fcntl
+    now = now or datetime.now(UTC)
+    if update_config(instance)["channel"] == "off":   # bản cài không bật tự cập nhật: không đụng gì, kể cả tệp khoá
+        return plan(instance, store, root / "ops" / "allowed_signers", current=None, now=now)
+    with (root / "update.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"action": "none", "why": "một lượt cập nhật khác của bản cài này đang chạy — lượt này thôi"}
+        return _apply(instance, store, root, ship, allow_now=allow_now, resume=resume, now=now)
+
+
+def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime) -> dict:
+    state = _state(root)
+    if resume and state.pop("blocked", None):
+        _save(root, state)
+    if state.get("blocked"):
+        return {"action": "none", "attention": True,
+                "why": f"ĐỨNG YÊN: lượt cập nhật cần dừng dịch vụ lên {state['blocked']['release'][:8]} đã hỏng giữa chừng ({state['blocked']['at']}). "
+                       "Kiểm dịch vụ + DB theo runbook phát hành, xong chạy lại với --resume"}
+    current_file = root / "release.json"
+    current = json.loads(current_file.read_text()) if current_file.is_file() else None
+    result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=allow_now)
+    channel = update_config(instance)["channel"]
+    if "sequence" in result:   # con trỏ hợp lệ ⇒ nhớ số + mã băm: lần sau không nhận con trỏ cũ hơn, không nhận con trỏ khác cùng số
+        state.setdefault("sequence", {})[channel] = result["sequence"]
+        state.setdefault("pointer", {})[channel] = result["pointer_sha256"]
+    if result["action"] != "update":
+        if "sequence" in result:
+            _save(root, state)
+        return result
+    sha, bundle = result["release"], result["bundle"]
+    pack = instance_pack_set(instance)
+    data = store.get(f"{pack}/{bundle['name']}", limit=MAX_BUNDLE)
+    if hashlib.sha256(data).hexdigest() != bundle["sha256"]:
+        raise Refused("tệp gói tải về KHÔNG khớp mã băm đã ký — không cài")
+    before = (current or {}).get("sha")
+    with tempfile.TemporaryDirectory(prefix="pull-", dir=root) as tmp:
+        path = Path(tmp) / bundle["name"]
+        path.write_bytes(data)
+        try:
+            ship(sha, path, result["mode"], result["images"], before)
+        except Stale as e:
+            _save(root, state)
+            return {**result, "action": "none", "why": f"bỏ lượt này: {e} — lượt sau tính lại"}
+        except Exception as e:   # đường phát hành đã lo quay lui (bản không dừng dịch vụ); ở đây ghi nhận và quyết định có thử lại không
+            error = f"{type(e).__name__}: {e}"
+            tries = state.setdefault("attempts", {})
+            tries[sha] = int(tries.get(sha, 0)) + 1
+            state["last"] = {"at": now.isoformat(timespec="seconds"), "release": sha, "ok": False, "error": error[:500]}
+            if result["mode"] == "maintenance":
+                state["blocked"] = {"release": sha, "at": now.isoformat(timespec="seconds"), "error": error[:500]}
+                why = f"cập nhật CẦN DỪNG DỊCH VỤ lên {sha[:8]} hỏng giữa chừng — dịch vụ có thể đang dừng. Mọi lượt sau đứng yên tới khi chạy --resume"
+            elif tries[sha] >= ATTEMPTS:
+                state["skipped"] = sorted({*state.get("skipped", []), sha})
+                why = f"cập nhật lên {sha[:8]} hỏng {tries[sha]} lượt — đường phát hành đã trả về bản cũ; bản này bị bỏ qua"
+            else:
+                why = f"cập nhật lên {sha[:8]} hỏng (lượt {tries[sha]}/{ATTEMPTS}) — đường phát hành đã trả về bản cũ; lượt sau thử lại"
+            _save(root, state)
+            return {**result, "action": "none", "failed": True, "attention": True, "why": f"{why}. Lý do: {error}"[:500]}
+    if before and before != sha:
+        state["history"] = ([h for h in state.get("history", []) if h != before] + [before])[-HISTORY:]
+    state["skipped"] = [s for s in state.get("skipped", []) if s != sha]
+    state.get("attempts", {}).pop(sha, None)
+    state["last"] = {"at": now.isoformat(timespec="seconds"), "release": sha, "ok": True, "from": before}
+    _save(root, state)
+    return {**result, "done": True, "why": f"ĐÃ cập nhật {str(before)[:8] if before else 'bản đầu'} → {sha[:8]} ({result['mode']})"}
+
+
 def describe(result: dict) -> str:
     """Vài dòng cho người vận hành đọc."""
-    head = "CẦN NGƯỜI XEM" if result.get("attention") else {"none": "KHÔNG LÀM GÌ", "wait": "CHỜ", "update": "SẼ CẬP NHẬT"}[result["action"]]
+    head = ("CẦN NGƯỜI XEM" if result.get("attention") else "XONG" if result.get("done")
+            else {"none": "KHÔNG LÀM GÌ", "wait": "CHỜ", "update": "SẼ CẬP NHẬT"}[result["action"]])
     lines = [f"{head}: {result['why']}"]
     if "release" in result:
         lines += [f"  bản của kênh : {result['release']} ({result['mode']}), con trỏ số {result['sequence']}, công bố {result['published_at']}",

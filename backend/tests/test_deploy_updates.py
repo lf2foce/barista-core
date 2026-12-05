@@ -196,3 +196,120 @@ def test_bundle_hash_and_bad_config(repo):
     for bad in ({"channel": "nightly"}, {"channel": "early", "when": "window"}, {"channel": "early", "hold": "abc"}, {"kenh": "early"}):
         with pytest.raises(ValueError):
             updates.update_config({"name": "thu", "update": bad})
+
+
+# ── lát 2: chạy thật một lượt (``apply``) — đường phát hành thay bằng hàm giả ──
+
+def _root(repo, running: str | None = OLD) -> Path:
+    root = repo["tmp"] / "ban-cai"
+    (root / "ops").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(repo["signers"], root / "ops" / "allowed_signers")
+    if running:
+        (root / "release.json").write_text(json.dumps({"sha": running, "generation": 3}))
+    return root
+
+
+def test_apply_ships_verified_bundle_and_records_state(repo):
+    root, calls = _root(repo), []
+
+    def ship(sha, bundle, mode, digests, before):
+        calls.append((sha, bundle.read_bytes(), mode, digests))
+        assert before == OLD
+        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))   # đường phát hành thật ghi tệp này khi xong
+
+    inst = _instance(PACKS, channel="early")
+    assert updates.apply(inst, updates.Store(str(repo["out"])), root, ship, now=NOW)["action"] == "wait" and calls == []   # manual: chưa được phép
+    r = updates.apply(inst, updates.Store(str(repo["out"])), root, ship, allow_now=True, now=NOW)
+    assert r["done"] and "XONG" in updates.describe(r)
+    sha, body, mode, digests = calls[0]
+    assert (sha, mode, digests) == (SHA, "rolling", IMAGES)
+    assert hashlib.sha256(body).hexdigest() == json.loads((repo["out"] / repo["set"] / f"{SHA}.json").read_text())["bundle"]["sha256"]
+    state = json.loads((root / "update-state.json").read_text())
+    assert state["history"] == [OLD] and state["last"]["ok"] and state["sequence"]["early"] == 10 and state["pointer"]["early"]
+    assert oct((root / "update-state.json").stat().st_mode & 0o777) == "0o600" and not list(root.glob("pull-*"))
+    again = updates.apply(inst, updates.Store(str(repo["out"])), root, ship, allow_now=True, now=NOW)
+    assert again["action"] == "none" and len(calls) == 1                                                              # đã đúng bản: không chạy lại
+
+
+def test_apply_failure_retries_then_skips(repo):
+    """Lỗi tạm thời (mạng, kho ảnh) được thử lại; hỏng đủ số lượt mới bỏ qua bản đó."""
+    root, tries = _root(repo), []
+
+    def ship(sha, bundle, mode, digests, before):
+        tries.append(sha)
+        raise RuntimeError("kho ảnh chưa trả lời")
+
+    inst, store = _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
+    for n in range(1, updates.ATTEMPTS + 1):
+        r = updates.apply(inst, store, root, ship, allow_now=True, now=NOW)
+        assert r["failed"] and r["attention"]
+        state = json.loads((root / "update-state.json").read_text())
+        assert state["attempts"][SHA] == n and state["last"]["ok"] is False and "history" not in state
+        assert (state.get("skipped") == [SHA]) == (n == updates.ATTEMPTS)
+    assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["action"] == "none" and len(tries) == updates.ATTEMPTS
+
+
+def test_failed_maintenance_update_blocks_until_resume(repo):
+    """Bản cần dừng dịch vụ hỏng giữa chừng ⇒ không lượt nào chạy tiếp cho tới khi người vận hành --resume."""
+    folder, m = repo["out"] / repo["set"], "d" * 40
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=m, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
+    root, tries = _root(repo), []
+
+    def ship(sha, bundle, mode, digests, before):
+        tries.append(mode)
+        raise RuntimeError("migration lỗi khi dịch vụ đã dừng")
+
+    inst, store = _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
+    assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["failed"]
+    blocked = updates.apply(inst, store, root, ship, allow_now=True, now=NOW)
+    assert blocked["attention"] and "--resume" in blocked["why"] and tries == ["maintenance"]
+    updates.apply(inst, store, root, ship, allow_now=True, resume=True, now=NOW)
+    assert tries == ["maintenance", "maintenance"] and folder.is_dir()
+
+
+def test_release_that_slipped_in_is_not_a_failure(repo):
+    root = _root(repo)
+
+    def ship(sha, bundle, mode, digests, before):
+        raise updates.Stale("bản đang chạy đã đổi")
+
+    r = updates.apply(_instance(PACKS, channel="early"), updates.Store(str(repo["out"])), root, ship, allow_now=True, now=NOW)
+    state = json.loads((root / "update-state.json").read_text())
+    assert r["action"] == "none" and not r.get("failed") and "attempts" not in state and "skipped" not in state
+
+
+def test_second_run_backs_off_while_one_holds_the_lock(repo):
+    import fcntl
+    root = _root(repo)
+    with (root / "update.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r = updates.apply(_instance(PACKS, channel="early"), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), allow_now=True, now=NOW)
+    assert r["action"] == "none" and "đang chạy" in r["why"]
+
+
+def test_apply_refuses_bundle_that_does_not_match_signed_hash(repo):
+    root = _root(repo)
+    (repo["out"] / repo["set"] / f"{SHA}.tar.gz").write_bytes(b"khong phai goi da ky")
+    with pytest.raises(updates.Refused, match="KHÔNG khớp mã băm"):
+        updates.apply(_instance(PACKS, channel="early"), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), allow_now=True, now=NOW)
+    assert not (root / "update-state.json").exists() or "last" not in json.loads((root / "update-state.json").read_text())
+
+
+def test_apply_remembers_pointer_even_when_waiting(repo):
+    """Lượt chỉ CHỜ vẫn ghi số thứ tự + mã băm con trỏ ⇒ lần sau con trỏ cũ hơn / con trỏ khác cùng số bị từ chối."""
+    root, inst, store = _root(repo), _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
+    assert updates.apply(inst, store, root, lambda *a: pytest.fail("không được chạy"), now=NOW)["action"] == "wait"
+    folder, b = repo["out"] / repo["set"], "e" * 40
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
+    forged = updates.pointer_of(channel="early", manifest_bytes=(folder / f"{b}.json").read_bytes(), manifest=json.loads((folder / f"{b}.json").read_text()), sequence=10)
+    (folder / "early.json").write_bytes(updates.dump(forged))
+    updates.sign(folder / "early.json", repo["key"])
+    with pytest.raises(updates.Refused, match="nội dung KHÁC"):
+        updates.apply(inst, store, root, lambda *a: pytest.fail("không được chạy"), allow_now=True, now=NOW)
+
+
+def test_off_instance_apply_touches_nothing(tmp_path: Path):
+    root = tmp_path / "ban-cai"
+    root.mkdir()
+    r = updates.apply(_instance(PACKS), updates.Store(str(tmp_path / "khong-co")), root, lambda *a: pytest.fail("không được chạy"))
+    assert r["action"] == "none" and list(root.iterdir()) == []
