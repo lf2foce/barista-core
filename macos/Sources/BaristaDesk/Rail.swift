@@ -187,6 +187,11 @@ struct Rail: View {
                 Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 36, height: 1).padding(.vertical, 2)
                 AllItemsButton(layout: layout)   // ngoài vùng cuộn: luôn thấy, ngay trên người dùng
             }
+            #if os(macOS)
+            RailButton(title: "Cài đặt", selected: desk.showSettings, help: "Cài đặt của tôi, của công ty và từng phân hệ (⌘,)") {
+                RailSymbol(name: "gearshape", selected: desk.showSettings)
+            } action: { withAnimation(.snappy(duration: 0.2)) { desk.showSettings.toggle() } }
+            #endif
             PersonaMenu()
         }
         .padding(.top, titlebarInset + 6)
