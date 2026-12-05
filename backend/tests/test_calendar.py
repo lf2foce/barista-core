@@ -191,6 +191,34 @@ async def test_recurring_series_edits_this_following_and_all(co: dict[str, Any])
     assert "Lặp mỗi tuần" in str(card)
 
 
+async def test_moving_a_whole_series_carries_its_cancelled_and_edited_exceptions_along(co: dict[str, Any]) -> None:
+    """Dời cả chuỗi sang chỗ của một lần đã huỷ riêng / đã sửa riêng: không vấp chỉ mục lượt; ngoại lệ đi theo đúng lượt của nó, bộ sinh không đẻ lại."""
+    w = co["who"]
+    first = MON + timedelta(days=35)
+    made = await ok(w["dpa"], "schedule.create", **_ev(co, first, "07:00", "07:30", "ra", title="Chuỗi có lần huỷ", repeat="weekly", repeat_count=4))
+    sid = made["series_id"]
+    occ = await _occ(sid)
+    await ok(w["dpa"], "schedule.cancel", event_id=occ[2]["id"], scope="this")
+    await ok(w["dpa"], "schedule.move", event_id=occ[0]["id"], day=(first + timedelta(days=7)).isoformat(), start="07:00", end="07:30", scope="all")
+    booked = await owner_val("""SELECT array_agg(to_char(starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') ORDER BY starts_at)
+                                FROM schedule.events WHERE series_id = %s AND status = 'booked'""", (sid,))
+    assert booked == [str(first + timedelta(days=7 * i)) for i in (1, 2, 4)]                             # lượt 1, 2, 4 dời một tuần; lượt 3 vẫn huỷ
+    assert await owner_val("SELECT to_char(occurrence_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') FROM schedule.events WHERE id = %s",
+                           (occ[2]["id"],)) == str(first + timedelta(days=21))
+    await owner_val("UPDATE schedule.series SET horizon_until = dtstart - interval '1 second', status = 'active' WHERE id = %s RETURNING 1", (sid,))
+    sweep = await executor.run(system_principal(co["tid"]), "schedule.extend_series", {})
+    assert sweep.ok and await owner_val("SELECT count(*) FROM schedule.events WHERE series_id = %s", (sid,)) == 4   # không sinh lại lượt đã huỷ
+
+    daily = await ok(w["dpa"], "schedule.create", **_ev(co, first + timedelta(days=1), "06:00", "06:30", "rb", title="Chuỗi có lần sửa", repeat="daily",
+                                                        repeat_count=4))
+    occ = await _occ(daily["series_id"])
+    await ok(w["dpa"], "schedule.move", event_id=occ[2]["id"], day=(first + timedelta(days=3)).isoformat(), start="20:00", end="20:30", scope="this")
+    await ok(w["dpa"], "schedule.move", event_id=occ[0]["id"], day=(first + timedelta(days=2)).isoformat(), start="06:00", end="06:30", scope="all")
+    after = await _occ(daily["series_id"])
+    assert [(o["at"], o["detached"]) for o in after] == [(f"{first + timedelta(days=2)} 06:00", False), (f"{first + timedelta(days=3)} 06:00", False),
+                                                         (f"{first + timedelta(days=3)} 20:00", True), (f"{first + timedelta(days=5)} 06:00", False)]
+
+
 async def test_an_endless_daily_series_is_materialised_ninety_days_ahead_and_extended_without_duplicates(co: dict[str, Any]) -> None:
     w = co["who"]
     start = today() + timedelta(days=3)

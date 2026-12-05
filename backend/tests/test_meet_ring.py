@@ -65,6 +65,14 @@ async def test_a_direct_message_calls_the_other_person_in_one_tap_voice_or_video
     joined = await ok(p["sale2"], theirs[0]["command"], **theirs[0]["preset"])
     assert joined["seat"] == "b" and joined["call_page"] == f"/goi/{cid}?auto=1"
     await ok(p["sale1"], "meet.end", call_id=cid)
+    # người nhận còn tin chưa đọc + bị gọi lại sau cuộc trước: mỗi cuộc gọi vẫn một thông báo (không bị gộp vào đợt "tin nhắn riêng")
+    await ok(p["sale1"], "talk.post", **subj, body="Anh ơi nghe máy")
+    before = await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND kind = 'mention'", (p["sale2"].user_id,))
+    again = await ok(p["sale1"], acts[0]["command"], **acts[0]["preset"])
+    await ok(p["sale1"], "meet.end", call_id=again["call_id"])
+    once_more = await ok(p["sale1"], acts[0]["command"], **acts[0]["preset"])
+    await ok(p["sale1"], "meet.end", call_id=once_more["call_id"])
+    assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND kind = 'mention'", (p["sale2"].user_id,)) == before + 2
     video = await ok(p["sale1"], acts[1]["command"], **acts[1]["preset"])
     assert video["call_page"].endswith("?auto=1&video=1")
 
@@ -78,6 +86,10 @@ async def test_a_record_thread_calls_its_owner_and_rings_them_by_name(co: tuple[
     out = await ok(p["truong"], acts[0]["command"], **acts[0]["preset"])
     assert await owner_val("SELECT user_id FROM meet.seats WHERE call_id = %s AND seat = 'b'", (out["call_id"],)) == p["sale1"].user_id
     assert await owner_val("SELECT %s = ANY(mentions) FROM talk.messages WHERE card->'input'->>'call_id' = %s", (p["sale1"].user_id, str(out["call_id"])))
+    # người thứ ba xem được hồ sơ (quản trị) không cúp được cuộc gọi trực tiếp của hai người khác, thẻ cũng không có nút
+    assert (await executor.run(p["admin"], "meet.end", {"call_id": str(out["call_id"])})).status == "denied"
+    seen = await q(p["admin"], "meet.call", call_id=str(out["call_id"]))
+    assert "meet.end" not in str(seen)
     await ok(p["truong"], "meet.end", call_id=out["call_id"])
     mine = _actions(await q(p["sale1"], "talk.thread", **subj))                               # chủ hồ sơ tự xem: không có "người kia" ⇒ chọn gọi ai
     assert [(a["title"], a["style"]) for a in mine] == [("Gọi", "primary")] and _visible(mine[0]) == ["callee", "video", "join_url"]

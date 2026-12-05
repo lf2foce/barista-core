@@ -666,18 +666,24 @@ async def _cut(ctx: Ctx, sr: dict[str, Any], at_: datetime, reason: str) -> None
 
 async def _move_series(ctx: Ctx, ev: dict[str, Any], s: datetime, e: datetime, *, allow_outside: bool, title: str) -> int:
     """"Cả chuỗi": mọi lần SẮP TỚI chưa sửa riêng dời cùng một kiểu (lệch ngày + giờ mới + độ dài mới); lần đã qua giữ nguyên; quy tắc đổi theo để lần
-    sinh sau khớp. Lần nào trùng ⇒ không dời lần nào."""
+    sinh sau khớp. Lần nào trùng ⇒ không dời lần nào. Lần sắp tới đã huỷ riêng / sửa riêng KHÔNG dời giờ, nhưng mốc lượt (``occurrence_at``) của chúng đổi
+    theo cùng phép dời: chúng vẫn là ngoại lệ của ĐÚNG lượt đó trong chuỗi mới (bộ sinh không đẻ lại lần đã huỷ; không đụng chỉ mục lượt của lần khác)."""
     sr = await _series(ctx, ev["series_id"])
     old = ev["starts_at"].astimezone(zone())
     delta = (s.astimezone(zone()).date() - old.date()).days
     clock, dur = s.astimezone(zone()).timetz(), e - s
-    occ = await ctx.all("""SELECT * FROM schedule.events WHERE series_id = %s AND status = 'booked' AND NOT detached AND ends_at > now()
-                           ORDER BY starts_at FOR UPDATE""", (sr["id"],))
+    rows = await ctx.all("""SELECT * FROM schedule.events WHERE series_id = %s
+                              AND ((status = 'booked' AND NOT detached AND ends_at > now()) OR ((status <> 'booked' OR detached) AND occurrence_at > now()))
+                            ORDER BY occurrence_at FOR UPDATE""", (sr["id"],))
+    occ = [o for o in rows if o["status"] == "booked" and not o["detached"]]
     later = delta > 0 or (delta == 0 and (clock.replace(tzinfo=None) > old.time() or dur > ev["ends_at"] - ev["starts_at"]))
-    for o in sorted(occ, key=lambda x: x["starts_at"], reverse=later):   # dời về sau: lần cuối đi trước, lần nào cũng rơi vào chỗ lần sau vừa nhả
-        ns = datetime.combine(o["starts_at"].astimezone(zone()).date() + timedelta(days=delta), clock)
-        await _move(ctx, o, ns, ns + dur, allow_outside=allow_outside)
-        await ctx.exec("UPDATE schedule.events SET occurrence_at = %s, title = %s WHERE id = %s", (ns, title or o["title"], o["id"]))
+    for o in sorted(rows, key=lambda x: x["occurrence_at"], reverse=later):   # dời về sau: lần cuối đi trước, lần nào cũng rơi vào chỗ lần sau vừa nhả
+        ns = datetime.combine(o["occurrence_at"].astimezone(zone()).date() + timedelta(days=delta), clock)
+        if o["status"] == "booked" and not o["detached"]:
+            await _move(ctx, o, ns, ns + dur, allow_outside=allow_outside)
+            await ctx.exec("UPDATE schedule.events SET occurrence_at = %s, title = %s WHERE id = %s", (ns, title or o["title"], o["id"]))
+        else:
+            await ctx.exec("UPDATE schedule.events SET occurrence_at = %s WHERE id = %s", (ns, o["id"]))
     rule = rrule.parse(sr["rrule"])
     if rule.byday and delta % 7:
         rule = replace(rule, byday=_shift_days(rule.byday, delta))

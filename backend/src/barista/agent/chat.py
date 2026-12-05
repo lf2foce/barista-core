@@ -921,6 +921,7 @@ def with_facts(prompt: str | list[Any], facts: str) -> list[Any]:
 PENDING_TEXT = ("Em đã soạn {n} ngay bên dưới — anh/chị xem lại rồi bấm **Xác nhận** hoặc **Bỏ** (bấm vào thẻ để sửa). "
                 "Anh/chị quyết xong em làm tiếp phần còn lại.")
 SLOW_MODEL = reliability.MESSAGES["timeout"]
+INTERNAL_ERROR = "Lỗi hệ thống khi trả lời — đã ghi lại để kiểm tra. Các bước em đã làm ở trên vẫn giữ nguyên."
 
 
 def revoked_in(e: BaseException) -> Revoked | None:
@@ -1009,13 +1010,15 @@ async def _run_agent(p: Principal, run: ToolRun, *, prompt: str | list[Any] | No
                                   ok=False, steps=run.steps, started=started, skills=run.skills_used)
             await run.emit({"type": "error", "message": str(gone), "revoked": True})
             return None
-        # lỗi nhà cung cấp (đã thử lại / chuyển dự phòng ở mức từng lần gọi model — reliability) ⇒ câu theo LOẠI lỗi; lỗi khác vẫn nổi lên như cũ.
-        # Các bước công cụ đã chạy giữ nguyên (lệnh đã ghi không chạy lại)
+        # lỗi nhà cung cấp (đã thử lại / chuyển dự phòng ở mức từng lần gọi model — reliability) ⇒ câu theo LOẠI lỗi; lỗi lạ (mã của mình, công cụ)
+        # ⇒ câu chung + log đủ vết. Cả hai đều LƯU lượt như thường: câu hỏi + các bước công cụ đã chạy (lệnh đã ghi không chạy lại) còn trong cuộc
+        # trò chuyện, người dùng thấy việc nào đã làm thay vì hỏi lại và làm hai lần
         cls = reliability.classify(e)
         if cls is None:
-            raise
-        log.warning("model lỗi giữa lượt (%s)", cls, exc_info=True)
-        ok, reply, failure = False, reliability.message(cls), e
+            log.exception("lượt trợ lý lỗi chưa phân loại")
+        else:
+            log.warning("model lỗi giữa lượt (%s)", cls, exc_info=True)
+        ok, reply, failure = False, reliability.message(cls) if cls else INTERNAL_ERROR, e
     category, modules = metering.category_of(run.steps)
     await metering.record(p, surface=surface, category=category, modules=modules, usage=used, model=getattr(m, "model_name", ""),
                           messages=new, ok=ok, steps=run.steps, started=started, error=failure, skills=run.skills_used)

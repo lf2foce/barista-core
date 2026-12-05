@@ -375,8 +375,9 @@ async def _start(ctx: Ctx, kind: str, sid: UUID, *, provider: str = "", join_url
         await ctx.exec("INSERT INTO meet.seats (call_id, seat, user_id) VALUES (%s, 'a', core.me())", (cid,))
         if callee:
             await _seat_member(ctx, cid, kind, sid, callee)
-            if kind != "talk.direct":   # tin riêng đã báo người kia; hồ sơ / phòng: nhắc tên để người được gọi nhận thông báo
-                mention = [await ctx.val("SELECT email FROM core.users WHERE id = %s", (callee,))]
+            # nhắc tên người được gọi ở MỌI loại luồng: thông báo nhắc tên không gộp — mỗi cuộc gọi báo một lần. (Tin riêng không thể dựa vào báo
+            # "có tin nhắn riêng": báo đó gộp theo đợt chưa đọc nên người còn tin chưa đọc / bị gọi lại sau cuộc nhỡ sẽ không được báo.)
+            mention = [await ctx.val("SELECT email FROM core.users WHERE id = %s", (callee,))]
     await _click(ctx, cid, "join")
     now = datetime.now(zone())
     await _on_calendar(ctx, cid, title, now, now + timedelta(hours=1), [x for x in (ctx.p.user_id, callee) if x])
@@ -577,6 +578,10 @@ async def _finish(ctx: Ctx, c: dict[str, Any], reason: str) -> None:
 async def end(ctx: Ctx, inp: CallRef) -> dict[str, Any]:
     """Chỉ đóng phía Barista: phòng Google Meet / Zoom vẫn là của công ty, tắt ở đó."""
     c = await _call(ctx, inp.call_id, lock=True)
+    # gọi trực tiếp: tắt là cắt tiếng / hình của HAI người ⇒ chỉ người trong cuộc (người gọi / người có ghế); thẻ cũng chỉ hiện nút cho họ.
+    # Link Meet / Zoom: chỉ đóng phía Barista (phòng ngoài vẫn chạy) ⇒ ai xem được cuộc gọi cũng dọn được, người bắt đầu được báo
+    if c["provider"] == DIRECT and c["started_by"] != ctx.p.user_id and not await ctx.val("SELECT meet.my_seat(%s)", (c["id"],)):
+        raise Denied("Chỉ hai người trong cuộc gọi trực tiếp mới kết thúc được cuộc gọi này")
     await _finish(ctx, c, "person")
     return {"call_id": c["id"], "summary": f"Đã kết thúc “{c['title']}”"}
 
@@ -1144,7 +1149,8 @@ async def call(ctx: Ctx, inp: CallRef) -> dict[str, Any]:
                 actions.append(ui.act("meet.leave", "Rời", ref, "instant"))
             in_now = len({r["user_id"] for r in log if r["event"] == "join"} - {r["user_id"] for r in log if r["event"] == "leave"})
             status = f"Đang diễn ra · {in_now} người đã bấm tham gia · {_when(c)} · {_host(c['join_url'])}"
-        actions.append(ui.act("meet.end", "Kết thúc", ref, "destructive"))
+        if not direct or mine or c["started_by"] == ctx.p.user_id:   # cùng luật với lệnh ``end``
+            actions.append(ui.act("meet.end", "Kết thúc", ref, "destructive"))
     if c["status"] != "active" and c["confirmed_at"] is None and state not in ("declined", "missed"):
         # chỉ gắn mã cuộc gọi: trường điền sẵn trên nút là trường CỐ ĐỊNH (app ẩn đi) — danh sách người do người xác nhận tự chọn
         actions.append(ui.act("meet.confirm_attendance", "Xác nhận người tham dự", ref, "primary"))

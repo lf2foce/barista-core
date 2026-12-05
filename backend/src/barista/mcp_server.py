@@ -20,6 +20,7 @@ from typing import Any
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import AnyHttpUrl
@@ -114,16 +115,20 @@ async def _person(scope: str = "") -> tuple[Principal, str]:
     """NGƯỜI của token (chưa đổi sang trợ lý) — ``scope``: token phải mang phạm vi đó (soạn đề xuất cần ``propose`` — 0228)."""
     tok = get_access_token()
     if tok is None or not tok.subject:
-        raise PermissionError("Chưa đăng nhập")
+        raise ToolError("Chưa đăng nhập")
     if not ratelimit.allow(f"{tok.subject}:{tok.client_id}", "mcp"):
-        raise PermissionError("Gọi quá nhiều — chờ vài phút rồi thử lại, hoặc gộp câu hỏi")
+        raise ToolError("Gọi quá nhiều — chờ vài phút rồi thử lại, hoặc gộp câu hỏi")
     uid, tid = oauth.parse_subject(tok.subject)
     async with db.owner.connection() as conn:
         p = await auth.load(conn, tid, user_id=uid)
     if p is None:
-        raise PermissionError("Không còn là thành viên đang hoạt động của công ty này")
+        raise ToolError("Không còn là thành viên đang hoạt động của công ty này")
+    if not p.ai:   # ứng dụng AI bên ngoài cũng là nhà cung cấp model: công ty tắt AI ⇒ không dữ liệu nào ra khỏi đây (cùng công tắc với trợ lý trong app)
+        from barista.agent.llm import AI_OFF
+
+        raise ToolError(AI_OFF)
     if scope and scope not in (tok.scopes or []):
-        raise PermissionError("Kết nối này chỉ được đọc — kết nối lại và đồng ý cho ứng dụng soạn đề xuất nếu muốn")
+        raise ToolError("Kết nối này chỉ được đọc — kết nối lại và đồng ý cho ứng dụng soạn đề xuất nếu muốn")
     return p, tok.client_id
 
 
@@ -144,7 +149,7 @@ class _Slot:
 
     async def __aenter__(self) -> None:
         if _inflight.get(self.key, 0) >= MAX_INFLIGHT:
-            raise PermissionError(f"Đang chạy {MAX_INFLIGHT} yêu cầu cùng lúc — chờ xong rồi gọi tiếp")
+            raise ToolError(f"Đang chạy {MAX_INFLIGHT} yêu cầu cùng lúc — chờ xong rồi gọi tiếp")
         _inflight[self.key] = _inflight.get(self.key, 0) + 1
 
     async def __aexit__(self, *exc: object) -> None:

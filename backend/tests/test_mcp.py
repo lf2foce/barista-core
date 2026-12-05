@@ -86,6 +86,16 @@ async def test_ai_app_connects_with_oauth_and_reads_only_within_the_users_rights
         assert "Không có báo cáo" in await _call(c, tok["access_token"], "run_report", {"name": "crm.create_lead",
                                                                                          "input": {"name": "x", "phone": "0100000000"}})
 
+        # công ty tắt AI ⇒ token còn hạn cũng không lấy được dữ liệu (ứng dụng ngoài là nhà cung cấp model); bật lại ⇒ chạy tiếp
+        await owner_val("UPDATE core.tenant_profile SET ai_enabled = false WHERE tenant_id = %s RETURNING 1", (sale1.tenant_id,))
+        try:
+            for tool, args in (("find", {"q": "Khách MCP của"}), ("list_reports", {}), ("run_report", {"name": "crm.leads", "input": {}})):
+                text = await _call(c, tok["access_token"], tool, args)
+                assert "đã tắt trợ lý AI" in text and mine not in text, (tool, text)
+        finally:
+            await owner_val("UPDATE core.tenant_profile SET ai_enabled = true WHERE tenant_id = %s RETURNING 1", (sale1.tenant_id,))
+        assert mine in await _call(c, tok["access_token"], "find", {"q": "Khách MCP của"})
+
         new = (await c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"],
                                             "client_id": reg["client_id"]})).json()
         assert new["access_token"] != tok["access_token"]

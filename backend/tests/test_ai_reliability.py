@@ -341,6 +341,21 @@ async def test_chat_says_what_went_wrong_and_meters_the_class(who: Who, sleeps: 
     assert row["error_class"] == "quota" and not row["ok"] and row["tools"] == ["crm.leads"]
 
 
+async def test_unclassified_error_still_saves_the_turn_with_the_steps_that_ran(who: Who, sleeps: list[float]) -> None:
+    """Lỗi lạ (không phải nhà cung cấp) giữa lượt: không mất câu hỏi + bước đã chạy — lượt lưu như lỗi nhà cung cấp, câu chung cho người."""
+    sale1 = await who("sale1")
+    events: list[dict[str, Any]] = []
+
+    async def emit(ev: dict[str, Any]) -> None:
+        events.append(ev)
+
+    out = await chat.chat_turn(sale1, "Khách của tôi", emit=emit, model=Slow([[call("crm.leads")], RuntimeError("lỗi lạ trong mã")]))
+    assert out["text"] == chat.INTERNAL_ERROR and [s["tool"] for s in out["steps"]] == ["crm.leads"]
+    assert not any(e["type"] == "error" for e in events)
+    row = await owner_val("SELECT row_to_json(u) FROM core.ai_usage u WHERE user_id = %s ORDER BY id DESC LIMIT 1", (sale1.user_id,))
+    assert not row["ok"] and row["tools"] == ["crm.leads"]
+
+
 async def test_chat_retry_keeps_the_tool_step_single(who: Who, sleeps: list[float]) -> None:
     sale1 = await who("sale1")
     events: list[dict[str, Any]] = []
