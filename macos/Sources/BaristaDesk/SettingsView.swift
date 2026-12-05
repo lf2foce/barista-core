@@ -73,6 +73,15 @@ struct SettingsView: View {
         return panes.flatMap { p in p.screens.filter { SettingsLayout.fold($0.title).contains(q) }.map { (p, $0) } }
     }
 
+    /// Từ khoá của các ngăn do app vẽ (không có màn máy chủ để tìm theo tên).
+    private static let nativeWords = ["me": "tai khoan ket noi may chu cong ty vai dang xuat doi vai doi cong ty doi",
+                                      "assistant": "tro ly cua toi mac dinh tai may barista agent khoa api luong model"]
+    private var nativeHits: [SettingsPane] {
+        let q = SettingsLayout.fold(search.trimmingCharacters(in: .whitespaces))
+        guard !q.isEmpty else { return [] }
+        return panes.filter { p in p.section == .mine && (SettingsLayout.fold(p.title).contains(q) || (Self.nativeWords[p.id] ?? "").contains(q)) }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 250)
@@ -144,7 +153,32 @@ struct SettingsView: View {
             .padding(18)
             .id(spec.key + spec.query)
         } else if !search.trimmingCharacters(in: .whitespaces).isEmpty {
-            list(title: "Kết quả cho “\(search)”", rows: hits.map { ($0.1, $0.0.title) }, empty: "Không có cài đặt nào khớp.")
+            // tìm cả các ngăn do app vẽ ("Của tôi") lẫn màn máy chủ khai — gõ "tài khoản", "trợ lý", "máy chủ", "đăng xuất" cũng ra
+            VStack(alignment: .leading, spacing: 0) {
+                let mine = nativeHits
+                if !mine.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(mine) { p in
+                            Button { selected = p.id; search = "" } label: {
+                                HStack(spacing: 10) {
+                                    IconTile(symbol: p.symbol, tint: .cold, size: 26)
+                                    Text(p.title).font(.t14)
+                                    Text("Của tôi").font(.t12).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 22).padding(.top, 22)
+                }
+                list(title: mine.isEmpty ? "Kết quả cho “\(search)”" : "Màn cài đặt", rows: hits.map { ($0.1, $0.0.title) },
+                     empty: mine.isEmpty ? "Không có cài đặt nào khớp." : "")
+            }
         } else if selected == "me" {
             AccountPane(close: close)
         } else if selected == "assistant" {
