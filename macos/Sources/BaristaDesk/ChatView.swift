@@ -187,6 +187,9 @@ struct PersonaMenu: View {
                     }
                 }
             }
+            #if os(macOS)
+            Button { withAnimation(.snappy(duration: 0.2)) { desk.showSettings = true } } label: { Label("Cài đặt…", systemImage: "gearshape") }
+            #endif
             Button { Task { await desk.unregisterPush(); desk.switchPersona() } } label: {
                 Label(desk.api.token == nil ? "Đổi vai…" : "Đăng xuất", systemImage: "rectangle.portrait.and.arrow.right")
             }

@@ -88,6 +88,11 @@ struct DeskShell: View {
             .help(railHidden ? "Hiện thanh bên trái (⌃⌘S)" : "Ẩn thanh bên trái (⌃⌘S)")
             .padding(.leading, 80).padding(.top, 5)
             // ⌘K mở ô tìm, ⌘1…⌘9 chuyển mục — chạy cả khi thanh bên trái đang ẩn
+            #if os(macOS)
+            Button("") { withAnimation(.snappy(duration: 0.2)) { desk.showSettings.toggle() } }
+                .keyboardShortcut(",", modifiers: .command)
+                .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
+            #endif
             Button("") { withAnimation(.snappy(duration: 0.2)) { desk.showSearch = true } }
                 .keyboardShortcut("k", modifiers: .command)
                 .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
@@ -97,6 +102,17 @@ struct DeskShell: View {
                     .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
             }
         }
+        #if os(macOS)
+        .overlay {
+            if desk.showSettings {
+                ZStack {
+                    Color.black.opacity(0.28).ignoresSafeArea().onTapGesture { withAnimation(.snappy(duration: 0.2)) { desk.showSettings = false } }
+                    SettingsView().padding(.horizontal, 60).padding(.vertical, 44).frame(maxWidth: 1180, maxHeight: 820)
+                }
+                .transition(.opacity)
+            }
+        }
+        #endif
         .overlay {
             if desk.showSearch {
                 ZStack(alignment: .top) {
@@ -826,6 +842,7 @@ enum ShellSnapshot {
         case "notices": desk.section = .messages; desk.messagesPane = .notices
         case "thread": if let t = desk.talk?.items.first { desk.openTalk(t) }
         case "search": desk.showSearch = true
+        case "settings": desk.section = .assistant; desk.showSettings = true
         case let s where s.hasPrefix("ws:"): desk.section = .workspace(String(s.dropFirst(3)))
         default: desk.section = .messages
         }

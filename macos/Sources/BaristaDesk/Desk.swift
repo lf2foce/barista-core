@@ -102,6 +102,7 @@ final class Desk {
     var messagesPane: MessagesPane = .list
     var talk: TalkInbox?
     var showSearch = false
+    var showSettings = false   // Cài đặt (Mac, ⌘,) — SettingsView.swift
     var chatInspector = false   // ngăn phụ cạnh cuộc chat (thẻ phòng / hồ sơ / thẻ mở từ tin)
     @ObservationIgnored var present: ((Bool) -> Void)?
     @ObservationIgnored var noticeLoop: Task<Void, Never>?
