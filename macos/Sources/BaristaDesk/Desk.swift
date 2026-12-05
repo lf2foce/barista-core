@@ -144,7 +144,13 @@ final class Desk {
     }
 
     /// Thanh bên theo vai (ADR 0255) ráp từ manifest — Mac vẽ thanh bên trái, iPhone xếp menu "Tất cả màn" theo nó.
-    var rail: RailLayout { RailLayout(manifest) }
+    var rail: RailLayout {
+        #if os(macOS)
+        RailLayout(manifest, excluding: ["settings"])   // Mac đã có nút mở cửa sổ Cài đặt
+        #else
+        RailLayout(manifest)
+        #endif
+    }
 
     /// Ghim / bỏ ghim CẢ phân hệ lên thanh bên của chính mình (``core.pin`` / ``core.unpin`` với khoá phân hệ), rồi đọc lại manifest để thanh bên đổi theo.
     func togglePin(_ item: RailLayout.Item) async {

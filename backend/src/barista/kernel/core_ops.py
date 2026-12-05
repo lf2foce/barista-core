@@ -603,8 +603,11 @@ async def unpin(ctx: Ctx, inp: PinIn) -> dict[str, Any]:
     """Bỏ một màn (hoặc cả phân hệ, khoá trống) khỏi phần ghim của chính người dùng (màn / phân hệ mặc định theo vai vẫn hiện). Ghim còn lưu KHOÁ CŨ của màn
     đã gộp vào màn này (``Screen.aliases``, 1.59 — màn gộp từ nhiều màn) bỏ cùng lúc — người bấm bỏ ghim trên màn họ đang thấy."""
     ws, key = _pin_ref(inp)
-    old = [a for w in screens.assemble() if w.key == ws for sc in w.screens if sc.key == key for a in sc.aliases]
-    n = await ctx.exec("DELETE FROM core.user_pins WHERE key = %s AND workspace = %s OR key = ANY(%s)", (key, ws, old))
+    matches = [(w.key, sc) for w in screens.assemble() for sc in w.screens if sc.key == key]
+    old = [a for place, sc in matches if place == ws for a in sc.aliases]
+    moved = len(matches) == 1 and matches[0][0] == ws  # manifest cũng tìm màn đã chuyển theo khoá
+    n = await ctx.exec("DELETE FROM core.user_pins WHERE (key = %s AND (workspace = %s OR %s)) OR key = ANY(%s)",
+                       (key, ws, moved, old))
     return {"pinned": False, "removed": n, "summary": "Đã bỏ ghim"}
 
 

@@ -2,11 +2,9 @@
 import SwiftUI
 
 /// CÀI ĐẶT — một chỗ cho mọi thứ cấu hình, kiểu Cài đặt hệ thống của macOS: cột trái là các ngăn (có ô tìm), bên phải là nội dung ngăn.
-/// Bản đầu (bố cục để thử, chưa phải thiết kế cuối): MÀN và QUYỀN vẫn do máy chủ trả trong manifest — ở đây chỉ XẾP lại các màn đang có vào ngăn.
-/// Bảng xếp (``SettingsLayout``) tạm nằm ở app; khi bố cục chốt, cách phân ngăn chuyển về máy chủ (màn tự khai mình là cấu hình + thuộc ngăn nào)
-/// để web / iPhone vẽ cùng một thứ. Không có màn nào bị gỡ khỏi menu cũ ở bản này.
+/// Máy chủ khai màn, nhóm và quyền (phân hệ ``settings``); app chỉ xếp và vẽ.
 struct SettingsPane: Identifiable, Hashable {
-    enum Section: String { case mine = "Của tôi", company = "Công ty", byArea = "Theo phân hệ" }
+    enum Section: String { case mine = "Của tôi", company = "Công ty" }
     let id: String
     let section: Section
     let title: String
@@ -17,44 +15,18 @@ struct SettingsPane: Identifiable, Hashable {
 }
 
 enum SettingsLayout {
-    /// Ngăn của phần CÔNG TY: (mã, tên, biểu tượng, nhóm của màn Quản trị vào thẳng ngăn này, chữ trong TÊN màn kéo màn về ngăn này — ưu tiên hơn nhóm).
-    static let company: [(String, String, String, [String], [String])] = [
-        ("company", "Hồ sơ công ty", "building.2", ["Công ty"], ["múi giờ", "quốc gia", "trên giấy tờ"]),
-        ("people", "Người & quyền", "person.2", ["Người & quyền", "Nhân sự"], []),
-        ("packs", "Gói & kết nối", "shippingbox", ["Gói & ứng dụng"], ["kết nối", "ứng dụng"]),
-        ("ai", "Trợ lý AI", "sparkles", ["Trợ lý AI"], ["trợ lý", "kỹ năng"]),
-        ("auto", "Tự động hoá", "bolt.badge.clock", [], ["việc tự chạy", "luật tự động"]),
-        ("data", "Dữ liệu", "tablecells", ["Nhập liệu"], ["trường riêng", "từ vựng", "nhập", "ghi trùng", "sức khoẻ dữ liệu"]),
-        ("ops", "Nhật ký & vận hành", "list.bullet.rectangle", ["Hệ thống", "Đưa vào dùng"], []),
-        ("update", "Cập nhật phần mềm", "arrow.triangle.2.circlepath", [], ["bản cài"]),   // màn "Bản cài" (ADR 0278): bản đang chạy, bản mới, nút Cập nhật
-    ]
-    /// Phân hệ quản trị của manifest (màn của chúng thuộc phần Công ty); phân hệ khác chỉ góp các màn CẤU HÌNH vào "Theo phân hệ".
-    static let adminAreas: Set<String> = ["admin", "plugins"]
-    /// Màn nghiệp vụ nào là CẤU HÌNH (chứ không phải nơi làm việc hằng ngày): nhận theo đầu tên — luật, mẫu, danh mục. Hàng chờ, bảng dữ liệu đang
-    /// chạy, màn xử lý lỗi KHÔNG vào đây (người dùng vào đó để làm việc).
-    static let configPrefixes = ["loại ", "mẫu ", "chính sách", "chặng ", "lý do ", "vai ", "ngày làm việc", "chia lead", "kệ &", "người & phòng"]
-
     static func fold(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "đ", with: "d").folding(options: .diacriticInsensitive, locale: nil) }
 
+    /// "Của tôi" do app vẽ; phần "Công ty" là phân hệ ``settings`` của manifest — mỗi NHÓM màn máy chủ khai là một ngăn, theo đúng thứ tự máy chủ trả,
+    /// biểu tượng lấy từ màn đầu của nhóm. App không đoán màn nào là cấu hình, không khớp theo chữ: thêm / dời màn chỉ sửa ở máy chủ.
     static func panes(_ manifest: Manifest?) -> [SettingsPane] {
         var out = [SettingsPane(id: "me", section: .mine, title: "Tài khoản & kết nối", symbol: "person.crop.circle"),
                    SettingsPane(id: "assistant", section: .mine, title: "Trợ lý của tôi", symbol: "bubble.left.and.text.bubble.right")]
-        guard let manifest else { return out }
-        var buckets: [String: [ScreenSpec]] = [:]
-        for ws in manifest.workspaces where adminAreas.contains(ws.key) {
-            for s in ws.screens {
-                let name = s.title.lowercased()
-                let byName = company.first { $0.4.contains { name.contains($0) } }?.0
-                let byGroup = company.first { $0.3.contains(s.group) }?.0
-                buckets[byName ?? byGroup ?? "ops", default: []].append(s)   // không khớp gì ⇒ "Nhật ký & vận hành": không màn nào bị rơi mất
-            }
-        }
-        for (id, title, symbol, _, _) in company {
-            if let screens = buckets[id], !screens.isEmpty { out.append(SettingsPane(id: id, section: .company, title: title, symbol: symbol, screens: screens)) }
-        }
-        for ws in manifest.workspaces where !adminAreas.contains(ws.key) {
-            let config = ws.screens.filter { s in configPrefixes.contains { s.title.lowercased().hasPrefix($0) } }
-            if !config.isEmpty { out.append(SettingsPane(id: "ws:" + ws.key, section: .byArea, title: ws.title, symbol: ws.icon, screens: config)) }
+        guard let settings = manifest?.workspaces.first(where: { $0.key == "settings" }) else { return out }
+        var seen = Set<String>()
+        for screen in settings.screens where seen.insert(screen.group).inserted {
+            out.append(SettingsPane(id: "settings:" + screen.group, section: .company, title: screen.group, symbol: screen.icon,
+                                    screens: settings.screens.filter { $0.group == screen.group }))
         }
         return out
     }
@@ -109,7 +81,7 @@ struct SettingsView: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.surface2))
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach([SettingsPane.Section.mine, .company, .byArea], id: \.self) { section in
+                    ForEach([SettingsPane.Section.mine, .company], id: \.self) { section in
                         let list = panes.filter { $0.section == section }
                         if !list.isEmpty {
                             Text(section.rawValue).font(.t12m).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
@@ -137,11 +109,7 @@ struct SettingsView: View {
     }
 
     private func tint(_ p: SettingsPane) -> Color {
-        switch p.section {
-        case .mine: .cold
-        case .company: p.id == "auto" ? .warn : p.id == "ai" ? .purple : .secondary
-        case .byArea: .ok
-        }
+        p.section == .mine ? .cold : .secondary
     }
 
     @ViewBuilder private var detail: some View {

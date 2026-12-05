@@ -3645,27 +3645,25 @@ _ADMIN_SCREENS = (
     Screen("ai_tokens", "Token trợ lý AI theo người", "tablecells", "core.ai_token_report", group="Nhà vận hành"),
 )
 
-# MỘT phân hệ "Quản trị" (rà menu 20/11/2026: hai phân hệ cài đặt chồng nhau, 32 màn phẳng): màn xếp theo NHÓM — việc hay dùng ở trên, kỹ thuật vào "Nâng cao"
-# (web gấp lại). Khoá màn giữ nguyên ⇒ ghim cũ vẫn trỏ đúng (``manifest`` tìm màn theo khoá khi phân hệ đổi). Màn góp từ module khác (``m.screens("admin", …)``) giữ nhóm
-# "Hệ thống" của chúng và đứng cuối.
-_GROUP_OF = {
-    **dict.fromkeys(("profile", "brand", "settings", "background", "legal_entities"), "Công ty"),
-    **dict.fromkeys(("users", "teams", "permissions", "chains", "info_access"), "Người & quyền"),
-    **dict.fromkeys(("packs",), "Gói & ứng dụng"),
-    **dict.fromkeys(("agent", "agent_actions", "ai_usage"), "Trợ lý AI"),
-    **dict.fromkeys(("vocabulary", "timezone", "country", "field_defs", "import_retention", "import_mappings", "idempotency_retention", "agent_groups",
-                     "role_hints", "role_tools", "role_rail", "config_questions"), "Nâng cao"),
-    **dict.fromkeys(("audit", "defaults_drift"), "Hệ thống"),
+# Cài đặt và Vận hành có cùng nguồn khai báo màn. Giữ khoá màn để manifest dời ghim cũ sang phân hệ mới.
+_SETTINGS_GROUPS = {
+    "Hồ sơ công ty": ("profile", "brand", "settings", "legal_entities", "timezone", "country"),
+    "Người & quyền": ("users", "teams", "permissions", "chains", "info_access", "role_rail"),
+    "Gói & kết nối": ("packs",),
+    "Trợ lý AI": ("agent", "agent_groups", "role_hints", "role_tools", "ai_tiers", "ai_role_tiers"),
+    "Tự động hoá": ("background",),
+    "Dữ liệu": ("vocabulary", "field_defs", "import_retention", "import_mappings", "idempotency_retention"),
+    "Cập nhật phần mềm": ("instance_update",),
 }
-_GROUP_ORDER = ("Công ty", "Người & quyền", "Gói & ứng dụng", "Trợ lý AI", "Nâng cao", "Nhà vận hành", "Hệ thống")
+_ADMIN_BY_KEY = {screen.key: screen for screen in (*_STORE_SCREENS, *_ADMIN_SCREENS)}
+_SETTINGS_KEYS = {key for keys in _SETTINGS_GROUPS.values() for key in keys}
 
-
-def _settings_screens() -> tuple[Screen, ...]:
-    placed = [replace(x, group=_GROUP_OF.get(x.key, x.group)) for x in (*_STORE_SCREENS, *_ADMIN_SCREENS)]
-    return tuple(sorted(placed, key=lambda x: _GROUP_ORDER.index(x.group) if x.group in _GROUP_ORDER else len(_GROUP_ORDER)))
-
-
-m.workspace(Workspace("admin", "Quản trị", "gearshape.2.fill", _settings_screens(), order=100))
+m.workspace(Workspace("settings", "Cài đặt", "gearshape", tuple(
+    replace(_ADMIN_BY_KEY[key], group=group, pinnable=False)
+    for group, keys in _SETTINGS_GROUPS.items() for key in keys
+), order=99, fixed=True))
+m.workspace(Workspace("admin", "Vận hành", "gearshape.2.fill",
+                      tuple(s for s in _ADMIN_BY_KEY.values() if s.key not in _SETTINGS_KEYS), order=100))
 m.screens("admin", (
     Screen("deliveries", "Sự kiện lỗi", "exclamationmark.triangle.fill", "admin.deliveries", tint="red", group="Hệ thống",
            row_actions=(A("admin.retry_delivery", bind={"delivery_id": "id"}, style="primary"),

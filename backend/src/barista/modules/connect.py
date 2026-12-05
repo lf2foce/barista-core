@@ -417,8 +417,8 @@ async def deliveries(ctx: Ctx, inp: DeliveriesIn) -> dict[str, Any]:
     ], title="Webhook đã gửi", limit=200, empty="Chưa có sự kiện nào")
 
 
-m.screens("admin", (
-    Screen("connected_apps", "Ứng dụng đã kết nối", "app.connected.to.app.below.fill", "connect.apps", group="Hệ thống",
+m.screens("settings", (
+    Screen("connected_apps", "Ứng dụng đã kết nối", "app.connected.to.app.below.fill", "connect.apps", group="Gói & kết nối", pinnable=False,
            actions=(A("connect.install", style="primary"),),
            row_actions=(A("connect.claim_secret", "Nhận khoá", bind={"app_id": "id"}, when={"claim": ["me"]}, style="primary"),
                         A("connect.set_access", "Đổi quyền", bind={"app_id": "id"}, prefill={"grants": "grants", "events": "events",

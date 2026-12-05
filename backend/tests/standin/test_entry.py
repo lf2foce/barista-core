@@ -25,8 +25,10 @@ async def test_manifest_is_filtered_by_role(who: Who) -> None:
     assert set(spaces["mkt"]) == {"marketing", "docs", "work", "apps", "schedule", "plugins"}   # không quyền với tài nguyên của gói ⇒ không có màn của gói; Lịch của mình (0240)
     assert "accounting" in spaces["ketoan"] and spaces["ketoan"]["sales"] == ["orders"]   # kế toán đọc đơn cả công ty, không đọc khách
     assert spaces["ketoan"].get("admin") == ["hr_staff", "hr_org"]                        # không thấy màn hệ thống
-    assert {"users", "permissions", "chains", "leads_entry"} <= set(spaces["admin"]["admin"]) and "orders" in spaces["admin"]["sales"]
-    assert "accounting" in spaces["giamdoc"] and "users" not in spaces["giamdoc"].get("admin", [])
+    # cấu hình người & quyền ở phân hệ Cài đặt (gom một chỗ); Vận hành giữ màn làm việc của quản trị
+    assert {"users", "permissions", "chains"} <= set(spaces["admin"]["settings"]) and "leads_entry" in spaces["admin"]["admin"]
+    assert "orders" in spaces["admin"]["sales"]
+    assert "accounting" in spaces["giamdoc"] and "users" not in spaces["giamdoc"].get("settings", [])
     # nút trên màn theo QUYỀN LỆNH: người ghi được thấy Mở / Ký / Huỷ, người chỉ đọc thấy màn + mở hồ sơ, không nút nào
     for local in ("sale1", "admin"):
         assert [a["command"] for a in orders[local]["actions"]] == ["orderdesk.create"], local

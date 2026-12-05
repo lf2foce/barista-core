@@ -22,8 +22,8 @@ struct RailLayout {
     /// Mọi phân hệ người xem thấy, theo thứ tự menu — nội dung "Tất cả mục".
     let all: [Item]
 
-    init(_ m: Manifest?) {
-        let spaces = m?.workspaces ?? []
+    init(_ m: Manifest?, excluding excluded: Set<String> = []) {
+        let spaces = (m?.workspaces ?? []).filter { !excluded.contains($0.key) }
         let flat = spaces.map { Item(ws: $0, place: .none, pinned: $0.pinned == true) }
         guard let rail = m?.rail else {
             grouped = false; role = []; pinned = []; all = flat

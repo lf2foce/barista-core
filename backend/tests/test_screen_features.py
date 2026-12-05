@@ -115,14 +115,27 @@ async def test_a_switched_off_feature_is_off_for_the_assistant_too(co: dict[str,
     assert before - after <= gone and {"mkt.campaigns", "acct.payouts"} <= after
 
 
-async def test_personal_screens_live_in_the_account_menu_and_rules_live_in_admin(co: dict[str, Any]) -> None:
-    """19/11/2026: Trí nhớ của trợ lý là màn CÁ NHÂN — manifest gửi ở ``account`` (menu tài khoản), không ở menu phân hệ; "Luật tự động" (khoá
-    ``automations``) nằm ở Quản trị, không ở Quy trình & kế hoạch."""
+async def test_account_settings_and_operations_have_separate_entry_points(co: dict[str, Any]) -> None:
+    """Trí nhớ ở tài khoản; luật ở Cài đặt; xử lý lỗi ở Vận hành. Ghim màn cũ tiếp tục mở đúng."""
     for who in ("giamdoc", "ketoan", "admin"):
         man = workspaces.manifest(await seed.who(co["tid"], who, co["d"]), "Công ty thử")
         assert [s["key"] for s in man["account"]] == ["memory"] and man["account"][0]["title"] == "Trí nhớ của trợ lý"
         assert "account" not in {w["key"] for w in man["workspaces"]}
         assert "memory" not in {s["key"] for w in man["workspaces"] for s in w["screens"]}
-    man = workspaces.manifest(await seed.who(co["tid"], "admin", co["d"]), "Công ty thử")
-    place = {s["key"]: (w["key"], s["title"]) for w in man["workspaces"] for s in w["screens"]}
-    assert place["automations"] == ("admin", "Luật tự động")
+    principal = await seed.who(co["tid"], "admin", co["d"])
+    man = workspaces.manifest(principal, "Công ty thử", mine=workspaces.Personal(pins=[("admin", "automations")]))
+    settings = next(w for w in man["workspaces"] if w["key"] == "settings")
+    operations = next(w for w in man["workspaces"] if w["key"] == "admin")
+    assert settings["fixed"] is True and settings["title"] == "Cài đặt"
+    assert operations["title"] == "Vận hành"
+    assert any(s["key"] == "automations" and s["group"] == "Tự động hoá" for s in settings["screens"])
+    assert not any(s["key"] == "automations" for s in operations["screens"])
+    viewer = await seed.who(co["tid"], "mkt", co["d"])
+    viewer_screens = {s["key"] for w in workspaces.manifest(viewer, "x")["workspaces"] for s in w["screens"]}
+    assert "instance_update" not in viewer_screens and "permissions" not in viewer_screens
+    assert {"audit", "deliveries", "health"} <= {s["key"] for s in operations["screens"]}
+    assert {"workspace": "settings", "key": "automations", "mine": True} in man["pins"]
+    pinned = await executor.run(principal, "core.pin", {"workspace": "admin", "key": "automations"})
+    assert pinned.status == "ok"
+    unpinned = await executor.run(principal, "core.unpin", {"workspace": "settings", "key": "automations"})
+    assert unpinned.status == "ok" and unpinned.output["removed"] == 1

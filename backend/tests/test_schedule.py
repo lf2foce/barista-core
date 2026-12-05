@@ -345,8 +345,9 @@ async def test_menu_follows_the_role_and_nothing_is_pinned_by_default(co: dict[s
     assert set(_screens(who["dpa"])) == {"schedule_week", "schedule_free", "schedule_time"}              # đặt được lịch (phạm vi đội) nhưng không quản lý
     for k in ("admin", "hc"):
         sc = _screens(who[k])
-        assert set(sc) == {"schedule_week", "schedule_free", "schedule_time", "schedule_resources", "schedule_kinds"}, k
-        assert sc["schedule_resources"]["group"] == "Thiết lập" and sc["schedule_kinds"]["group"] == "Thiết lập"
+        assert set(sc) == {"schedule_week", "schedule_free", "schedule_time"}, k
+        setup = next(w["screens"] for w in manifest(who[k], "x")["workspaces"] if w["key"] == "settings")
+        assert {s["key"] for s in setup if s["group"] == "Lịch làm việc"} == {"schedule_resources", "schedule_kinds"}
         assert sc["schedule_week"]["group"] == "" and sc["schedule_free"]["group"] == "" and sc["schedule_time"]["group"] == ""
         pinned = {x["key"] for x in manifest(who[k], "x")["pins"]}
         assert not pinned & {"schedule_free", "schedule_time", "schedule_resources", "schedule_kinds"}, pinned   # tìm và thiết lập không tự ghim

@@ -629,10 +629,12 @@ m.workspace(Workspace("hr", "Nhân sự", "person.text.rectangle.fill", (
            about="Chứng chỉ hành nghề và giấy phép của người trong phạm vi bạn quản lý: ai đã hết hạn, sắp hết hạn, còn thiếu.",
            actions=(A("hr.record_credential", style="primary"), A("hr.verify_credentials")), row_actions=_ROW_ACTIONS,
            desk=Desk("watch", say=_say_company, menu=True, rank=70)),
-    Screen("hr_credential_kinds", "Loại chứng chỉ", "list.bullet.rectangle", "hr.credential_kinds", min_scope="all", pinnable=False,
+), order=46))
+m.screens("settings", (
+    Screen("hr_credential_kinds", "Loại chứng chỉ", "list.bullet.rectangle", "hr.credential_kinds", min_scope="all", pinnable=False, group="Nhân sự",
            actions=(A("hr.save_credential_kind", style="primary"),),
            row_actions=(A("hr.save_credential_kind", "Sửa", prefill={"key": "key", "name": "name", "issuer_hint": "issuer_hint", "expires": "expires",
                                                                      "validity_months": "validity_months", "remind_days": "remind_days",
                                                                      "required_roles": "required_roles", "required_teams": "required_teams",
                                                                      "active": "active"}),)),
-), order=46))
+), rank=46)

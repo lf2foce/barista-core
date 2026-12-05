@@ -627,8 +627,8 @@ async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any] | None:
                         "why": "{n} mục Barista không nhận được ⇒ xem Nhật ký đồng bộ của kết nối"}]}
 
 
-m.screens("admin", (
-    Screen("connectors", "Kết nối ngoài", "link", "connectors.list", group="Hệ thống", tint="teal",
+m.screens("settings", (
+    Screen("connectors", "Kết nối ngoài", "link", "connectors.list", group="Gói & kết nối", pinnable=False, tint="teal",
            open=Open("connectors.runs", {"connection_id": "id"}, "Nhật ký đồng bộ"),
            row_actions=(A("connectors.check", "Thử kết nối", bind={"connection_id": "id"}, style="primary"),
                         A("connectors.sync_now", bind={"connection_id": "id"}, when={"status": ["active"]}),

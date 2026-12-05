@@ -1449,18 +1449,21 @@ m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
            actions=(A("schedule.create"),),
            row_actions=(A("schedule.create", "Đặt giờ này", prefill={"day": "day", "start": "start", "end": "end", "attendee_emails": "attendee_emails",
                                                                       "resource_ids": "resource_ids"}),)),
-    Screen("schedule_resources", "Người & phòng", "person.2", "schedule.resources", tint="blue", group="Thiết lập", needs_action=True, feature=USE_RESOURCES, pinnable=False,
+    Screen("schedule_agenda", "Lịch của tôi", "calendar.badge.clock", "schedule.my_agenda", tint="orange",
+           row_click="open", open=Open("schedule.event", {"event_id": "id"}, "Xem lịch"), desk=Desk("do", say=_say_today, rank=30)),
+), order=45))
+m.screens("settings", (
+    Screen("schedule_resources", "Người & phòng", "person.2", "schedule.resources", tint="blue", group="Lịch làm việc", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.add_resource", style="primary"),),
            row_actions=(A("schedule.update_resource", "Sửa", bind={"resource_id": "id"},
                           prefill={"name": "name", "nature": "nature", "kind": "kind", "tags": "tags", "capacity": "capacity", "slots": "slots", "team_code": "team_code",
                                    "user_email": "user_email", "party_id": "party_id", "note": "note", "active": "active"}),
                         A("schedule.set_availability", "Giờ rảnh", bind={"resource_id": "id"})),
            open=Open("schedule.resource", {"resource_id": "id"}, "Xem")),
-    Screen("schedule_kinds", "Loại lịch", "tag", "schedule.kinds", tint="blue", group="Thiết lập", needs_action=True, feature=USE_RESOURCES, pinnable=False,
+    Screen("schedule_kinds", "Loại lịch", "tag", "schedule.kinds", tint="blue", group="Lịch làm việc", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.save_kind", style="primary"),),
            row_actions=(A("schedule.save_kind", "Sửa", prefill={"key": "key", "label": "label", "active": "active", "sort": "sort", "tone": "tone"}),)),
-    Screen("schedule_agenda", "Lịch của tôi", "calendar.badge.clock", "schedule.my_agenda", tint="orange",
-           row_click="open", open=Open("schedule.event", {"event_id": "id"}, "Xem lịch"), desk=Desk("do", say=_say_today, rank=30)),
-), order=45))
+), rank=45)
+
 
 from barista.modules.schedule import calendar, imported, view  # noqa: E402,F401 — đăng ký thao tác của phần lịch (loại lịch, trả lời mời, tìm giờ, mốc hạn) + nạp lịch từ hệ khác (0179)

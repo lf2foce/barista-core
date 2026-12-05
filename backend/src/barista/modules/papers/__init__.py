@@ -837,8 +837,8 @@ m.screens("work", (
     Screen("papers_pending", "Giấy chờ ban hành / phát hành", "checkmark.seal", "papers.pending", desk=Desk("decide", say=_attn_pending, rank=120),
            row_actions=ISSUE_ROW, row_click="open", open=Open("papers.view", {"paper_id": "id"}, "Xem giấy")),
 ), rank=55)
-m.screens("admin", (
-    Screen("paper_settings", "Thông tin công ty trên giấy tờ", "building.columns", "papers.settings_view", group="Hệ thống",
+m.screens("settings", (
+    Screen("paper_settings", "Thông tin công ty trên giấy tờ", "building.columns", "papers.settings_view", group="Hồ sơ công ty", pinnable=False,
            needs_action=True, actions=(A("papers.set_settings", style="primary"),)),
 ), rank=10)
 

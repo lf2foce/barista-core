@@ -313,7 +313,16 @@ struct PhoneAllItems: View {
                         PhoneMessagesRow()
                         ForEach(layout.all) { i in
                             DisclosureGroup {
-                                ForEach(i.ws.screens) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
+                                if i.ws.key == "settings" {
+                                    let groups = i.ws.screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+                                    ForEach(groups, id: \.self) { group in
+                                        DisclosureGroup(group) {
+                                            ForEach(i.ws.screens.filter { $0.group == group }) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
+                                        }
+                                    }
+                                } else {
+                                    ForEach(i.ws.screens) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
+                                }
                             } label: {
                                 HStack(spacing: 12) {
                                     IconTile(symbol: i.ws.icon, tint: i.ws.screens.first?.tintColor ?? .accent, size: 30)

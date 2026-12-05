@@ -29,18 +29,18 @@ m.workspace(Workspace("work", "Quy trình & kế hoạch", "rectangle.split.3x1"
            row_actions=(A("flow.accept_request", "Nhận & giao người", bind={"request_id": "id"}, when={"mine": ["yes"]}, style="primary"),
                         A("flow.decline_request", "Từ chối", bind={"request_id": "id"}, when={"mine": ["yes"]}, style="destructive"),
                         A("flow.send_brief", "Gửi đề bài (link)", bind={"request_id": "id"}, when={"brief": ["yes"]}, style="primary"))),
-    Screen("work_calendars", "Ngày làm việc & nghỉ lễ", "calendar", "flow.work_calendars", tint="gray", needs_action=True, group="Thiết lập",   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
+), order=80))
+m.screens("settings", (
+    Screen("work_calendars", "Ngày làm việc & nghỉ lễ", "calendar", "flow.work_calendars", tint="gray", pinnable=False, needs_action=True, group="Quy trình & kế hoạch",   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
            actions=(A("flow.set_work_calendar", "Đặt lịch", style="primary"),),
            row_actions=(A("flow.set_work_calendar", "Đổi lịch", bind={"team_code": "code"}),)),
-), order=80))
-m.screens("work", (
-    Screen("flow_templates", "Mẫu quy trình", "list.bullet.rectangle", "flow.templates", needs_action=True, group="Thiết lập",   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
+    Screen("flow_templates", "Mẫu quy trình", "list.bullet.rectangle", "flow.templates", needs_action=True, group="Quy trình & kế hoạch",   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
            actions=(A("flow.set_template", "Thêm quy trình", style="primary"),), open=Open("flow.template", {"key": "key"}, "Xem quy trình")),
 ), rank=20)
 # LUẬT TỰ ĐỘNG (0090: "Nếu… thì…" do quản trị đặt) — ở Quản trị › Hệ thống (anh Anh chốt 19/11/2026): luật chạy xuyên phân hệ, người đặt là quản trị; tên cũ
 # "Tự động hoá" không nói được bên trong là gì. Khoá màn giữ nguyên.
-m.screens("admin", (
-    Screen("automations", "Luật tự động", "bolt.fill", "flow.automations", group="Hệ thống",
+m.screens("settings", (
+    Screen("automations", "Luật tự động", "bolt.fill", "flow.automations", group="Tự động hoá", pinnable=False,
            actions=(A("flow.save_automation", "Đặt luật", style="primary"),), open=Open("flow.automation", {"automation_id": "id"}, "Luật")),
 ), rank=12)
 

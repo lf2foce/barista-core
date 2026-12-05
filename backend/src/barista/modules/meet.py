@@ -1249,7 +1249,7 @@ async def settings_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 m.screens("work", (Screen("meet_calls", "Cuộc gọi", "video", "meet.calls", tint="teal", row_click="open", open=Open("meet.call", {"call_id": "id"}, "Cuộc gọi")),), rank=15)
-m.screens("admin", (Screen("meet_settings", "Gọi video", "video", "meet.settings", tint="gray", group="Hệ thống"),), rank=60)
+m.screens("settings", (Screen("meet_settings", "Gọi video", "video", "meet.settings", tint="gray", group="Gói & kết nối", pinnable=False),), rank=60)
 
 
 
