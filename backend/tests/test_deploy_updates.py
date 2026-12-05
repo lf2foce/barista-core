@@ -405,3 +405,30 @@ def test_channel_moving_between_the_two_reads_does_not_install_the_other_release
     _ask(root)
     r = updates.apply(_instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
     assert reads == [False, True] and r["action"] == "wait" and r["release"] == SHA
+
+
+async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Cả vòng với MÃ THẬT hai phía (chỉ bước cài thay bằng hàm giả): máy chủ ghi status.json → màn "Bản cài" của app đọc ra "Có bản mới" → người bấm →
+    app ghi request.json → lượt hẹn giờ kế nhận và cài → status.json mới → app thấy "đang dùng bản mới nhất". Hai phía trước giờ chỉ được test riêng."""
+    from barista.config import settings
+    from barista.kernel import instance_update
+    from barista.modules import admin
+
+    root, calls = _root(repo), []
+    monkeypatch.setattr(settings, "updates_dir", str(root / "updates"))
+    monkeypatch.setattr(settings, "release", OLD[:8])
+    inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
+
+    def ship(sha, bundle, mode, digests, before):
+        calls.append(sha)
+        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))
+
+    assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                    # lượt hẹn giờ 1: có bản mới, chưa ai cho phép
+    row = admin._instance_row()
+    assert row["state"] == "available" and row["release"] == SHA and calls == []
+    instance_update.request("Quản trị", "Công ty Mẫu", NOW, row["release"])                       # người bấm Cập nhật
+    assert admin._instance_row()["state"] == "requested"
+    assert updates.apply(inst, store, root, ship, now=NOW + timedelta(minutes=5))["done"]         # lượt hẹn giờ 2: nhận yêu cầu, cài
+    assert calls == [SHA] and not (root / "updates" / "request.json").exists()
+    row = admin._instance_row()
+    assert row["state"] == "current" and row["release"] == "" and "Yêu cầu" not in row["note"]
