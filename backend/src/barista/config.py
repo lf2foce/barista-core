@@ -136,6 +136,7 @@ class Settings(BaseSettings):
     # MỘT thư mục cho MỘT database); "r2" = Cloudflare R2 (tương thích S3) qua r2_* bên dưới.
     files_store: str = "local"
     files_dir: str = ""            # BẮT BUỘC với "local" (không có mặc định — xem files.store); dev: scripts/dev-db.sh ghi backend/.env
+    updates_dir: str = ""          # thư mục trao đổi với máy chủ về cập nhật bản cài (ADR 0278): máy chủ ghi status.json, lệnh admin.request_update ghi request.json; rỗng = bản cài không có nút
     files_max_mb: int = 30         # trần chung mỗi tệp; module đặt trần nhỏ hơn của mình
     files_sign_secret: str = ""    # khoá ký link /v1/files/signed của kho thư mục — BẮT BUỘC khi API chạy với "local" (bản cài: bootstrap sinh vào runtime.env)
     files_sweep_s: float = 3600.0  # vòng dọn: dòng sổ mồ côi ⇒ release, quá hạn lưu ⇒ xoá, đối tượng không sổ quá files_orphan_grace_days ⇒ xoá; 0 = tắt

@@ -1,0 +1,11 @@
+# Gọi barista-pull@%i.service vài phút một lần: phần lớn lượt chỉ đọc con trỏ kênh rồi thôi; có yêu cầu từ nút Cập nhật trong app thì lượt kế thực hiện.
+[Unit]
+Description=Barista: hẹn giờ kiểm bản mới cho bản cài %i
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

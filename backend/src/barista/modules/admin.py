@@ -6,13 +6,14 @@ khách của cả đội, bắt huỷ giao dịch phải qua giám đốc… B�
 "access_change" → chủ tài khoản (luật mặc định của gói nền; ``sensitive`` của từng lệnh nói lần gọi nào thuộc luật + mô tả cho người duyệt).
 """
 
+import asyncio
 import base64
 import hashlib
 import json
 import re
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote
 from uuid import UUID
@@ -41,6 +42,7 @@ from barista.api import (
     web,
     zone,
 )
+from barista.config import settings
 from barista.db import db
 from barista.kernel import (
     alerts,
@@ -50,6 +52,7 @@ from barista.kernel import (
     config_bundle,
     executor,
     extra_fields,
+    instance_update,
     operator_door,
     pack_catalog,
     packs,
@@ -2332,6 +2335,73 @@ async def timezone_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return [{"value": n, "label": n} for n in clock.choices()]
 
 
+# ── Bản cài: đang chạy bản nào, có bản mới không, xin cập nhật (ADR 0278) ──
+
+def _instance_row() -> dict[str, Any]:
+    """Một dòng mô tả bản cài, từ ``status.json`` máy chủ ghi. ``state``: ``available`` (bấm Cập nhật được) | ``requested`` (đã xin, chờ máy chủ) |
+    ``current`` | ``attention`` | ``managed`` (bản cài không có nút — nhà vận hành cập nhật)."""
+    running = settings.release[:8] if settings.release != "dev" else "bản thử tại máy"
+    st = instance_update.status()
+    if st is None or not st.get("button"):
+        return {"id": "instance", "running": running, "state": "managed", "status": "Nhà vận hành cập nhật", "new": "", "note": "", "release": "", "stops": False,
+                "checked": _when(_parsed(st.get("checked_at"))) if st else ""}
+    new = st.get("available") or None
+    if instance_update.pending():
+        state, label = "requested", "Đã yêu cầu — máy chủ sẽ cập nhật trong vài phút"
+    elif st.get("attention"):
+        state, label = "attention", "Cần người vận hành xem"
+    elif new:
+        state, label = "available", "Có bản mới"
+    else:
+        state, label = "current", "Đang dùng bản mới nhất"
+    stop = " · sẽ gián đoạn vài phút khi cập nhật" if new and new.get("mode") == "maintenance" else ""
+    return {"id": "instance", "running": running, "state": state, "status": label, "release": str(new.get("release", "")) if new else "",
+            "stops": bool(new and new.get("mode") == "maintenance"),
+            "new": f"{str(new.get('release', ''))[:8]}{stop}" if new else "", "note": (str(new.get("notes", "")) if new else "") or str(st.get("message", "")),
+            "checked": _when(_parsed(st.get("checked_at")))}
+
+
+def _parsed(at: Any) -> Any:
+    try:
+        return datetime.fromisoformat(str(at))
+    except ValueError:
+        return None
+
+
+@m.query("instance_update", resource="core.admin", title="Bản cài")
+async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Bản Barista đang chạy trên máy chủ này, có bản mới không, lần máy chủ kiểm gần nhất. Bản cài nhiều công ty / không bật nút: chỉ xem."""
+    tones = {"Có bản mới": "blue", "Đang dùng bản mới nhất": "green", "Cần người vận hành xem": "red", "Nhà vận hành cập nhật": "gray",
+             "Đã yêu cầu — máy chủ sẽ cập nhật trong vài phút": "orange"}
+    return ui.table([_instance_row()],
+                    [ui.col("running", "Đang chạy", width=140), ui.col("status", "", "badge", tones=tones), ui.col("new", "Bản mới", width=220),
+                     ui.col("note", "Ghi chú", width=360), ui.col("checked", "Máy chủ kiểm lúc", width=180)],
+                    title="Bản cài")
+
+
+@m.command("request_update", purpose="Cập nhật Barista trên máy chủ này lên bản mới của kênh phát hành — máy chủ tự kiểm chữ ký rồi cài trong vài phút.",
+           reversible="Không hoàn tác từ app: bản mới lỗi thì máy chủ tự trả về bản cũ; muốn về bản trước phải nhờ người vận hành",
+           resource="core.admin", action="manage", title="Cập nhật bản cài", agent="deny", risk="authority", category="setup")
+async def request_update(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Ghi một yêu cầu cho máy chủ (ADR 0278), gắn với ĐÚNG bản người bấm đang thấy — KHÔNG tự cài gì: bộ hẹn giờ trên máy chủ đọc yêu cầu, kiểm bản đã ký của kênh đã cấu hình rồi cài.
+    Trợ lý không bấm thay. Chỉ chạy khi bản cài bật nút và máy chủ báo có bản mới bấm được."""
+    row = _instance_row()
+    if row["state"] == "managed":
+        raise Invalid("Bản cài này do nhà vận hành cập nhật — không cập nhật từ app")
+    if row["state"] == "requested":
+        raise Invalid("Đã có yêu cầu cập nhật đang chờ máy chủ thực hiện")
+    if row["state"] != "available":
+        raise Invalid("Không có bản mới nào để cập nhật lúc này")
+    who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (ctx.p.user_id,)) or "Quản trị"
+    company = await ctx.val("SELECT name FROM core.tenants") or ""
+    await asyncio.to_thread(instance_update.request, str(who), str(company), clock.now(), row["release"])
+    stop = [{"label": "Gián đoạn", "before": "Không", "after": "Dịch vụ dừng vài phút trong lúc cập nhật"}] if row["stops"] else []
+    return {"summary": f"Yêu cầu cập nhật lên bản {row['release'][:8]}{' — DỊCH VỤ SẼ DỪNG VÀI PHÚT' if row['stops'] else ''}; máy chủ thực hiện trong vài phút. "
+                       "Kênh chuyển sang bản khác trước lúc đó thì máy chủ không cài, màn này báo lại để xem bản mới",
+            "subject": {"label": "Bản cài", "open": None},
+            "changes": [{"label": "Bản cài", "before": row["running"], "after": row["release"][:8]}, *stop]}
+
+
 @m.query("timezone", resource="core.admin", title="Múi giờ công ty")
 async def timezone_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Một dòng: múi giờ đang dùng + giờ hiện tại theo múi đó (nút Đổi điền sẵn)."""
@@ -3498,6 +3568,9 @@ _STORE_SCREENS = (
            actions=(A("admin.save_field", "Thêm trường", style="primary"),),
            row_actions=(A("admin.save_field", "Sửa", bind={"key": "key", "subject": "subject", "kind": "kind"},
                           prefill={"label": "label", "options": "choices", "help": "help", "active": "active"}),)),
+    Screen("instance_update", "Bản cài", "arrow.triangle.2.circlepath", "admin.instance_update",
+           about="Bản Barista đang chạy trên máy chủ này và bản mới (nếu có). Bấm Cập nhật: máy chủ tự kiểm rồi cài trong vài phút.",
+           row_actions=(A("admin.request_update", "Cập nhật", when={"state": ["available"]}, style="primary"),)),
     Screen("timezone", "Múi giờ công ty", "globe", "admin.timezone",
            row_actions=(A("admin.set_timezone", "Đổi", prefill={"timezone": "timezone"}, style="primary"),)),
     Screen("country", "Quốc gia công ty", "flag", "admin.country",

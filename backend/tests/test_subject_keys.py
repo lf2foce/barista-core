@@ -20,9 +20,9 @@ loader.load()
 
 # Lệnh ghi công khai CHƯA khai hồ sơ của các module trong repo này, đo 29/11/2026. Chỉ được GIẢM. Phần lớn là lệnh cấu hình (quản trị, chính sách trợ lý,
 # cài đặt) không tác động một hồ sơ nào; phần còn lại chờ module khai loại hồ sơ của mình (``m.subject``) rồi khai ``subject=`` ở lệnh.
-# (admin 34 = 33 + ``admin.set_background`` của mục F — lệnh cấu hình công ty, không gắn hồ sơ.)
+# (admin 35 = 33 + ``admin.set_background`` của mục F + ``admin.request_update`` của ADR 0278 — lệnh cấu hình công ty / bản cài, không gắn hồ sơ.)
 WITHOUT_SUBJECT = {
-    "acct": 42, "admin": 34, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 6, "core": 29, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
+    "acct": 42, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 6, "core": 29, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
     "kpi": 4, "leadflow": 9, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 12, "onboard": 3, "outbound": 5, "papers": 6, "parties": 3, "pay": 10,
     "schedule": 14, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }

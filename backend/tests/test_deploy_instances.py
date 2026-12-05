@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import tarfile
 import uuid
 from pathlib import Path
@@ -82,6 +83,10 @@ def test_the_sample_install_renders_byte_identical_to_the_pinned_files():
     named = '"BARISTA_DEMO_COMPANY": "Sàn mẫu"'
     assert stack.count(named) == 1
     stack = stack.replace(named, '"BARISTA_DEMO_COMPANY": "Sàn mẫu (dữ liệu giả)"')
+    # thư mục trao đổi cập nhật bản cài (ADR 0278) thêm 05/12/2026 — bản ghim chưa có
+    stack, env = re.subn(r'\n\s+"BARISTA_UPDATES_DIR": "/var/lib/barista/updates",', "", stack)
+    stack, mount = re.subn(r',\n\s+"[^"\n]+/updates:/var/lib/barista/updates"', "", stack)
+    assert (env, mount) == (1, 1)
     assert hashlib.sha256(stack.encode()).hexdigest() == STACK_SHA256
     assert hashlib.sha256(compose.encode()).hexdigest() == COMPOSE_SHA256
 
@@ -113,7 +118,7 @@ def test_instances_share_images_but_nothing_else():
     for n, (inst, compose, stack) in rendered.items():
         assert "{{" not in compose and "{{" not in json.dumps(stack), n
         assert f"aliases: [{inst['db_host']}]" in compose and f"{inst['root']}/ops/initdb:" in compose
-        assert stack["services"]["api"]["volumes"] == [f"{inst['root']}/files:{ops.FILES_MOUNT}"]
+        assert stack["services"]["api"]["volumes"] == [f"{inst['root']}/files:{ops.FILES_MOUNT}", f"{inst['root']}/updates:/var/lib/barista/updates"]
         assert stack["services"]["api"]["environment"]["BARISTA_DEMO_COMPANY"] == inst["demo_company"]
         labels = _labels(stack)
         assert labels[f"traefik.http.routers.{n}-api.rule"] == f"Host(`{inst['api_host']}`)"
@@ -298,7 +303,7 @@ def test_build_reuses_the_shared_image_of_this_commit_and_renders_the_stack(tmp_
     stack = json.loads(text)
     assert images == {"api": f"barista-api:{SHA}", "web": f"barista-web:{SHA}"}   # bản cài không khai gói ⇒ thẻ ảnh như trước khi có gói
     assert built == ([] if have else [f"barista-api:{SHA}", f"barista-web:{SHA}"])
-    assert stack["services"]["api"]["volumes"] == [f"{tmp_path}/files:{ops.FILES_MOUNT}"]
+    assert stack["services"]["api"]["volumes"] == [f"{tmp_path}/files:{ops.FILES_MOUNT}", f"{tmp_path}/updates:/var/lib/barista/updates"]
     assert "traefik.http.routers.bank-web.rule" in stack["services"]["web"]["deploy"]["labels"]
 
 

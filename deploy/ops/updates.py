@@ -184,10 +184,13 @@ def update_config(instance: dict) -> dict:
     raw = instance.get("update")
     if raw is None:
         return {"channel": "off"}
-    if not isinstance(raw, dict) or set(raw) - {"channel", "when", "window", "maintenance", "hold", "source"}:
-        raise ValueError(f"instances/{instance['name']}.json: \"update\" chỉ nhận channel, when, window, maintenance, hold, source")
+    if not isinstance(raw, dict) or set(raw) - {"channel", "when", "window", "maintenance", "hold", "source", "button"}:
+        raise ValueError(f"instances/{instance['name']}.json: \"update\" chỉ nhận channel, when, window, maintenance, hold, source, button")
     cfg = {"channel": raw.get("channel", "off"), "when": raw.get("when", "manual"), "window": raw.get("window", ""),
-           "maintenance": raw.get("maintenance", "manual"), "hold": raw.get("hold"), "source": raw.get("source", "")}
+           "maintenance": raw.get("maintenance", "manual"), "hold": raw.get("hold"), "source": raw.get("source", ""),
+           "button": raw.get("button", False)}   # nút Cập nhật trong app (ADR 0278) — mặc định tắt; bản cài nhiều công ty để tắt
+    if not isinstance(cfg["button"], bool):
+        raise ValueError(f"instances/{instance['name']}.json: update.button là true / false")
     if cfg["channel"] not in (*CHANNELS, "off"):
         raise ValueError(f"instances/{instance['name']}.json: update.channel chỉ nhận {', '.join(CHANNELS)}, off")
     if cfg["when"] not in ("window", "manual") or cfg["maintenance"] not in ("window", "manual"):
@@ -340,10 +343,95 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"action": "none", "why": "một lượt cập nhật khác của bản cài này đang chạy — lượt này thôi"}
-        return _apply(instance, store, root, ship, allow_now=allow_now, resume=resume, now=now)
+        cfg = update_config(instance)
+        asked = take_request(root)   # luôn đọc + xoá; nút tắt ⇒ yêu cầu không có hiệu lực
+        if not cfg["button"]:
+            asked = None
+        if asked and not fresh(asked, now):
+            asked = {**asked, "outcome": "yêu cầu đã quá hạn — xem lại bản mới rồi bấm Cập nhật lần nữa"}
+        try:
+            result = _apply(instance, store, root, ship, allow_now=allow_now, resume=resume, now=now,
+                            only=asked["release"] if asked and "outcome" not in asked else None)
+        except Refused as e:
+            write_status(root, cfg, {"action": "none", "attention": True, "why": f"TỪ CHỐI: {e}"}, asked, now)
+            raise
+        if asked and "outcome" not in asked and result.get("release") != asked["release"]:
+            # người bấm đã đồng ý với MỘT bản cụ thể; kênh đã sang bản khác ⇒ không cài thay, để họ xem bản mới rồi bấm lại
+            asked = {**asked, "outcome": f"kênh đã chuyển sang bản {str(result.get('release', ''))[:8]} sau lúc bấm — xem bản mới rồi bấm Cập nhật lần nữa"}
+        write_status(root, cfg, result, asked, now)
+        return result
 
 
-def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime) -> dict:
+# ── trao đổi với app (ADR 0278): <thư mục bản cài>/updates/ gắn vào container api. Máy chủ ghi status.json, app ghi request.json ──
+# Thư mục này container api GHI được ⇒ coi mọi thứ trong đó là dữ liệu không tin: không theo symlink khi đọc, ghi bằng tệp tạm + đổi tên
+# (đổi tên thay chính đường dẫn, không ghi xuyên qua symlink đặt sẵn), yêu cầu không mang tham số nào ảnh hưởng tới việc cài.
+
+EXCHANGE = "updates"
+
+
+def take_request(root: Path) -> dict | None:
+    """Đọc RỒI XOÁ ``updates/request.json``. Trả ``{"by", "tenant", "at", "release"}`` (chữ, đã cắt; ``release`` = mã bản người bấm đã xem, 40 ký tự)
+    hoặc None. Tệp hỏng / lạ / thiếu mã bản ⇒ None (vẫn xoá)."""
+    path = root / EXCHANGE / "request.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        return None
+    with os.fdopen(fd, "rb") as f:
+        raw = f.read(4097)
+    path.unlink(missing_ok=True)
+    try:
+        data = json.loads(raw) if len(raw) <= 4096 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return None
+    if not SHA_RE.fullmatch(str(data.get("release", ""))):
+        return None
+    return {k: str(data.get(k, ""))[:200] for k in ("by", "tenant", "at", "release")}
+
+
+def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: datetime) -> None:
+    """``updates/status.json`` cho màn "Bản cài" của app: bản đang chạy, có bản mới bấm được không, lời của lượt này."""
+    folder = root / EXCHANGE
+    folder.mkdir(mode=0o755, exist_ok=True)
+    state = _state(root)
+    current = root / "release.json"
+    running = json.loads(current.read_text()).get("sha") if current.is_file() else None
+    sha = result.get("release")
+    blocked = bool(state.get("blocked"))
+    # "bấm được": có bản khác bản đang chạy mà lượt này chưa cài, và bấm thì máy chủ SẼ thử (không bị giữ / bỏ qua / đứng yên / cần người xem)
+    can = bool(sha and sha != running and not blocked and sha not in (state.get("skipped") or [])
+               and (result["action"] == "wait" or (result.get("failed") and not result.get("done"))))
+    status = {"v": 1, "checked_at": now.isoformat(timespec="seconds"), "channel": cfg["channel"], "button": cfg["button"], "running": running,
+              "available": ({"release": sha, "mode": result.get("mode"), "notes": str(result.get("notes", ""))[:2000],
+                             "published_at": result.get("published_at", "")} if can else None),
+              "attention": bool(result.get("attention")) or blocked,
+              "message": (f"Yêu cầu của {asked['by']} không thực hiện: {asked['outcome']}" if asked and asked.get("outcome") else str(result.get("why", "")))[:500],
+              "last": state.get("last"), "requested": asked}
+    tmp = folder / f".status.{os.getpid()}.tmp"
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(dump(status))
+    os.replace(tmp, folder / "status.json")
+
+
+REQUEST_TTL = timedelta(minutes=30)   # yêu cầu từ nút chỉ có hiệu lực chừng này (bộ hẹn giờ chết lâu rồi sống lại không cài theo cú bấm cũ)
+
+
+def fresh(asked: dict, now: datetime) -> bool:
+    try:
+        at = datetime.fromisoformat(asked["at"])
+    except ValueError:
+        return False
+    return at.tzinfo is not None and timedelta(minutes=-5) <= now - at <= REQUEST_TTL
+
+
+def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime, only: str | None = None) -> dict:
+    """``only``: mã bản người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm."""
     state = _state(root)
     if resume and state.pop("blocked", None):
         _save(root, state)
@@ -354,6 +442,8 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     current_file = root / "release.json"
     current = json.loads(current_file.read_text()) if current_file.is_file() else None
     result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=allow_now)
+    if only and result["action"] == "wait" and result.get("release") == only:   # đúng bản đã ký mà người dùng xem ⇒ được phép ngay
+        result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=True)
     channel = update_config(instance)["channel"]
     if "sequence" in result:   # con trỏ hợp lệ ⇒ nhớ số + mã băm: lần sau không nhận con trỏ cũ hơn, không nhận con trỏ khác cùng số
         state.setdefault("sequence", {})[channel] = result["sequence"]

@@ -1,0 +1,12 @@
+# Một lượt tự cập nhật của bản cài %i (ADR 0277 / 0278). Người vận hành cài tay — lõi không tự cài:
+#   cp deploy/ops/systemd/barista-pull@.* /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now barista-pull@<tên bản cài>.timer
+# Chỉ có tác dụng khi file bản cài có "update" (kênh khác off). Mã thoát 1 = lượt này cần người xem (journalctl -u barista-pull@<tên>).
+[Unit]
+Description=Barista: kiểm và cài bản mới cho bản cài %i
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /root/%i/ops/deploy.py --instance %i pull --apply
+TimeoutStartSec=45min

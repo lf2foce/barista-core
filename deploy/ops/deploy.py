@@ -343,6 +343,7 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         # (deploy/stack.json) — bước dữ liệu của migration 042 đẩy thân tệp cũ vào đây; thiếu cấu hình thì bước đó từ chối, 042 không chạy.
         files = self.root / "files"
         files.mkdir(mode=0o700, exist_ok=True)
+        (self.root / "updates").mkdir(mode=0o755, exist_ok=True)   # thư mục trao đổi với app (ADR 0278) — deploy/stack.json gắn vào dịch vụ api
         real = production(self.instance)
         command("docker", "run", "--rm", "--network", "dokploy-network", "--label", "traefik.enable=false",
                 "--env-file", str(self.root / "runtime.env"), "-e", f"BARISTA_FILES_DIR={FILES_MOUNT}",

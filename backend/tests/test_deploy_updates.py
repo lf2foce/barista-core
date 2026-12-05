@@ -313,3 +313,80 @@ def test_off_instance_apply_touches_nothing(tmp_path: Path):
     root.mkdir()
     r = updates.apply(_instance(PACKS), updates.Store(str(tmp_path / "khong-co")), root, lambda *a: pytest.fail("không được chạy"))
     assert r["action"] == "none" and list(root.iterdir()) == []
+
+
+# ── ADR 0278: trao đổi với app — status.json máy chủ ghi, request.json app ghi ──
+
+def _ask(root: Path, body: str | None = None, *, release: str = SHA, at: datetime | None = None) -> Path:
+    (root / "updates").mkdir(exist_ok=True)
+    f = root / "updates" / "request.json"
+    f.write_text(body if body is not None else json.dumps({"by": "Quản trị", "tenant": "Công ty Mẫu", "at": (at or NOW).isoformat(), "release": release, "cmd": "rm"}))
+    return f
+
+
+def test_button_request_runs_now_and_is_consumed(repo):
+    root, calls = _root(repo), []
+
+    def ship(sha, bundle, mode, digests, before):
+        calls.append(sha)
+        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))
+
+    inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
+    assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                 # manual, chưa ai bấm
+    st = json.loads((root / "updates" / "status.json").read_text())
+    assert st["button"] and st["running"] == OLD and st["available"]["release"] == SHA and st["requested"] is None
+    flag = _ask(root)
+    assert updates.apply(inst, store, root, ship, now=NOW)["done"] and calls == [SHA] and not flag.exists()
+    st = json.loads((root / "updates" / "status.json").read_text())
+    assert st["running"] == SHA and st["available"] is None and st["requested"] == {"by": "Quản trị", "tenant": "Công ty Mẫu", "at": NOW.isoformat(), "release": SHA}
+
+
+def test_request_is_ignored_when_button_is_off(repo):
+    root = _root(repo)
+    flag = _ask(root)
+    r = updates.apply(_instance(PACKS, channel="early"), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
+    assert r["action"] == "wait" and not flag.exists()
+    st = json.loads((root / "updates" / "status.json").read_text())
+    assert st["button"] is False and st["requested"] is None
+
+
+def test_exchange_folder_is_untrusted(repo, tmp_path: Path):
+    """Container api ghi được thư mục trao đổi: tệp rác / symlink không làm máy chủ đọc hay ghi ra ngoài thư mục đó."""
+    root = _root(repo)
+    secret, victim = tmp_path / "bi-mat.json", tmp_path / "nan-nhan"
+    secret.write_text('{"by": "LỘ"}')
+    victim.write_text("nguyên vẹn")
+    (root / "updates").mkdir()
+    (root / "updates" / "request.json").symlink_to(secret)
+    (root / "updates" / "status.json").symlink_to(victim)
+    inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
+    assert updates.apply(inst, store, root, lambda *a: pytest.fail("không được chạy"), now=NOW)["action"] == "wait"   # symlink không phải yêu cầu
+    assert victim.read_text() == "nguyên vẹn" and secret.exists() and not (root / "updates" / "status.json").is_symlink()
+    assert json.loads((root / "updates" / "status.json").read_text())["requested"] is None
+    _ask(root, "không phải json")
+    assert updates.apply(inst, store, root, lambda *a: pytest.fail("không được chạy"), now=NOW)["action"] == "wait"
+
+
+def test_refusal_reaches_the_app(repo):
+    root = _root(repo)
+    (repo["out"] / repo["set"] / "early.json.sig").write_text("chữ ký hỏng")
+    with pytest.raises(updates.Refused):
+        updates.apply(_instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
+    st = json.loads((root / "updates" / "status.json").read_text())
+    assert st["attention"] and "TỪ CHỐI" in st["message"] and st["available"] is None
+
+
+def test_request_installs_only_the_release_the_person_saw(repo):
+    """Người bấm đồng ý với MỘT bản; kênh sang bản khác trước lượt hẹn giờ ⇒ không cài thay, báo lại cho app. Yêu cầu quá hạn cũng vậy."""
+    root = _root(repo)
+    inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
+    never = lambda *a: pytest.fail("không được chạy")   # noqa: E731
+    _ask(root, release="f" * 40)
+    assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
+    st = json.loads((root / "updates" / "status.json").read_text())
+    assert "không thực hiện" in st["message"] and SHA[:8] in st["message"] and st["available"]["release"] == SHA
+    _ask(root, at=NOW - timedelta(minutes=31))
+    assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
+    assert "quá hạn" in json.loads((root / "updates" / "status.json").read_text())["message"]
+    _ask(root, '{"by": "Quản trị", "tenant": "x", "at": "' + NOW.isoformat() + '"}')                       # thiếu mã bản ⇒ không phải yêu cầu
+    assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"

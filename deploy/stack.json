@@ -18,6 +18,7 @@
         "BARISTA_MIGRATE_ON_START": "false",
         "BARISTA_FILES_STORE": "${BARISTA_FILES_STORE:?BARISTA_FILES_STORE phải là local hoặc r2 (runbook 11)}",
         "BARISTA_FILES_DIR": "/var/lib/barista/files",
+        "BARISTA_UPDATES_DIR": "/var/lib/barista/updates",
         "BARISTA_FILES_SIGN_SECRET": "${BARISTA_FILES_SIGN_SECRET}",
         "BARISTA_APPS_SIGNING_SECRET": "${BARISTA_APPS_SIGNING_SECRET}",
         "BARISTA_R2_ACCOUNT_ID": "${BARISTA_R2_ACCOUNT_ID}",
@@ -41,7 +42,8 @@
         "TZ": "Asia/Ho_Chi_Minh"
       },
       "volumes": [
-        "{{root}}/files:/var/lib/barista/files"
+        "{{root}}/files:/var/lib/barista/files",
+        "{{root}}/updates:/var/lib/barista/updates"
       ],
       "deploy": {
         "replicas": 1,
