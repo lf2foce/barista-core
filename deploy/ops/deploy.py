@@ -680,14 +680,37 @@ def receive(instance: dict) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> | manual-maintenance <sha> | manual-rebuild <sha> (XOÁ DB, dựng lại từ bản gốc)"
+    usage = "Dùng: deploy.py [--instance <tên>] receive | git archive … | deploy.py [--instance <tên>] manual-v2 <sha> | manual-maintenance <sha> | pull --dry-run [--from <kho gói>] | manual-rebuild <sha> (XOÁ DB, dựng lại từ bản gốc)"
     name = default_instance()   # khoá SSH ép `deploy.py receive` không nêu bản cài ⇒ bản cài chứa file này
     if args[:1] == ["--instance"] and len(args) >= 2:
         name, args = args[1], args[2:]
     if name is None:
         raise SystemExit(f"Thiếu bản cài: nêu --instance <tên> (không có bản cài mặc định). {usage}")
     target = load_instance(name)
-    if args == ["receive"]:
+    if args[:1] == ["pull"]:
+        # ADR 0277 lát 1 — CHỈ XEM: đọc kênh phát hành của bản cài, kiểm chữ ký, nói sẽ làm gì. Không tải gói, không đổi gì trên máy.
+        # `deploy.py [--instance <tên>] pull --dry-run [--from <thư mục | https://…>] [--now]` (--now: coi như người vận hành cho phép ngay)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("barista_deploy_updates", HERE / "updates.py")
+        if spec is None or spec.loader is None:
+            raise SystemExit("Thiếu updates.py cạnh deploy.py")
+        updates = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updates)
+        rest = args[1:]
+        if "--dry-run" not in rest:
+            raise SystemExit("Lát này chỉ có `pull --dry-run` (chỉ xem) — tự cập nhật thật chưa bật (ADR 0277)")
+        source = rest[rest.index("--from") + 1] if "--from" in rest and rest.index("--from") + 1 < len(rest) else updates.update_config(target).get("source", "")
+        root = Path(target["root"])
+        try:
+            if updates.update_config(target)["channel"] != "off" and not source:
+                raise updates.Refused("chưa biết kho gói ở đâu — nêu --from <thư mục | https://…> hoặc update.source trong file bản cài")
+            read = lambda f: json.loads(f.read_text()) if f.is_file() else None   # noqa: E731
+            result = updates.plan(target, updates.Store(source or "."), root / "ops" / "allowed_signers", current=read(root / "release.json"),
+                                  state=read(root / "update-state.json"), allow_now="--now" in rest)
+        except updates.Refused as e:
+            raise SystemExit(f"TỪ CHỐI: {e}") from None
+        print(updates.describe(result))
+    elif args == ["receive"]:
         receive(target)
     elif len(args) == 2 and args[0] == "manual-rebuild" and SHA_RE.fullmatch(args[1]):
         # XOÁ DB của bản cài rồi dựng lại từ bản gốc (ADR 0269 C) — chỉ khi người vận hành nêu rõ; có sao lưu trước, dữ liệu phải nạp lại sau

@@ -1,0 +1,198 @@
+"""BẢN CÀI TỰ KÉO BẢN MỚI (ADR 0277 lát 1): gói phát hành có ký + phần kiểm của bản cài (`deploy.py pull --dry-run`). Kho gói ở đây là thư mục tạm,
+khoá ký sinh tại chỗ — không gọi mạng, không chạm bản cài thật. Mỗi lý do từ chối một ca: chữ ký sai, mô tả bị sửa, lệch bộ gói, con trỏ cũ / hết hạn."""
+
+import hashlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import tarfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="cần ssh-keygen")
+
+
+def _load(name: str, path: str):
+    spec = importlib.util.spec_from_file_location(name, REPO / path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+updates = _load("barista_deploy_updates_t", "deploy/ops/updates.py")
+publish = _load("barista_deploy_publish_t", "deploy/publish.py")
+SHA, OLD = "a" * 40, "b" * 40
+IMAGES = {"api": "sha256:" + "1" * 64, "web": "sha256:" + "2" * 64}
+PACKS = {"orderdesk": {"version": "v1.0.0", "commit": "c" * 40, "dist": "orderdesk"}}
+NOW = datetime(2026, 12, 5, 3, 0, tzinfo=UTC)   # 10:00 giờ Việt Nam
+
+
+def _key(tmp: Path, name: str = "key") -> tuple[Path, Path]:
+    key = tmp / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(key)], check=True)
+    signers = tmp / f"{name}.signers"
+    signers.write_text(f"{updates.SIGNER} {key.with_suffix('.pub').read_text()}")
+    return key, signers
+
+
+def _bundle(tmp: Path, packs: dict | None = None) -> Path:
+    path = tmp / "release.tar.gz"
+    with tarfile.open(path, "w:gz") as t:
+        for name, body in {"deploy/stack.json": b"{}", **({"deploy/packs/manifest.json": json.dumps(packs).encode()} if packs else {})}.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            t.addfile(info, io.BytesIO(body))
+    return path
+
+
+def _instance(packs: dict | None = None, **update) -> dict:
+    return {"name": "thu", "root": "/root/thu", **({"packs": {k: {"version": v["version"], "commit": v["commit"]} for k, v in packs.items()}} if packs else {}),
+            **({"update": update} if update else {})}
+
+
+@pytest.fixture
+def repo(tmp_path: Path):
+    key, signers = _key(tmp_path)
+    out = tmp_path / "kho"
+    publish.publish(bundle=_bundle(tmp_path, PACKS), sha=SHA, mode="rolling", key=key, out=out, channel="early", images=IMAGES, sequence=10)
+    return {"out": out, "key": key, "signers": signers, "set": updates.pack_set(PACKS), "tmp": tmp_path}
+
+
+def _plan(repo, instance, **kw):
+    return updates.plan(instance, updates.Store(str(repo["out"])), repo["signers"], current=kw.pop("current", {"sha": OLD}), now=kw.pop("now", NOW), **kw)
+
+
+def test_off_by_default_reads_nothing(tmp_path: Path):
+    """File bản cài không có "update" ⇒ không làm gì, KHÔNG đọc kho (kho không tồn tại cũng không lỗi)."""
+    r = updates.plan(_instance(PACKS), updates.Store(str(tmp_path / "khong-co")), tmp_path / "khong-co", current=None)
+    assert r["action"] == "none" and "chưa bật" in r["why"]
+
+
+def test_pack_set_matches_image_tag():
+    """Dấu bộ gói = phần sau `-p` của thẻ ảnh api — cùng bộ gói ⇒ cùng ảnh, cùng gói phát hành."""
+    ops = _load("barista_deploy_ops_t", "deploy/ops/deploy.py")
+    assert ops.api_tag(SHA, PACKS) == f"{SHA}-{updates.pack_set(PACKS)}" and updates.pack_set({}) == "core"
+    assert updates.instance_pack_set(_instance(PACKS)) == updates.pack_set(PACKS)
+
+
+def test_manual_waits_then_updates_when_allowed(repo):
+    inst = _instance(PACKS, channel="early")
+    r = _plan(repo, inst)
+    assert r["action"] == "wait" and r["release"] == SHA and r["images"] == IMAGES
+    assert _plan(repo, inst, allow_now=True)["action"] == "update"
+    assert _plan(repo, inst, current={"sha": SHA})["action"] == "none"
+
+
+def test_window(repo):
+    inst = _instance(PACKS, channel="early", when="window", window="01:00-04:00")
+    assert _plan(repo, inst)["action"] == "wait"                                              # 10:00 giờ VN
+    assert _plan(repo, inst, now=datetime(2026, 12, 4, 19, 30, tzinfo=UTC))["action"] == "update"   # 02:30 giờ VN
+    assert updates.in_window("22:00-02:00", datetime(2026, 12, 4, 16, 30, tzinfo=UTC))            # 23:30 giờ VN, khung qua nửa đêm
+
+
+def test_maintenance_release_needs_a_person_by_default(repo):
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=SHA, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
+    inst = _instance(PACKS, channel="early", when="window", window="00:00-23:59")
+    assert _plan(repo, inst)["action"] == "wait" and "DỪNG DỊCH VỤ" in _plan(repo, inst)["why"]
+
+
+def test_hold_and_skipped(repo):
+    assert _plan(repo, _instance(PACKS, channel="early", hold=OLD), allow_now=True)["action"] == "none"
+    assert _plan(repo, _instance(PACKS, channel="early"), allow_now=True, state={"skipped": [SHA]})["action"] == "none"
+
+
+def test_wrong_key_is_refused(repo, tmp_path: Path):
+    _, other = _key(tmp_path, "khac")
+    with pytest.raises(updates.Refused, match="chữ ký"):
+        updates.plan(_instance(PACKS, channel="early"), updates.Store(str(repo["out"])), other, current=None, now=NOW)
+
+
+def test_tampered_manifest_is_refused(repo):
+    f = repo["out"] / repo["set"] / f"{SHA}.json"
+    f.write_bytes(f.read_bytes().replace(b"rolling", b"ROLLING"))
+    with pytest.raises(updates.Refused, match="chữ ký"):
+        _plan(repo, _instance(PACKS, channel="early"))
+
+
+def test_resigned_manifest_must_still_match_pointer(repo):
+    """Kẻ có khoá cũng không đổi được mô tả mà không đổi con trỏ: con trỏ ký mã băm của mô tả."""
+    f = repo["out"] / repo["set"] / f"{SHA}.json"
+    f.write_bytes(f.read_bytes().replace(b'"notes": ""', b'"notes": "x"'))
+    updates.sign(f, repo["key"])
+    with pytest.raises(updates.Refused, match="mã băm"):
+        _plan(repo, _instance(PACKS, channel="early"))
+
+
+def test_other_pack_set_is_not_found(repo):
+    other = {"orderdesk": {"version": "v2.0.0", "commit": "d" * 40}}
+    with pytest.raises(updates.Refused, match="kho gói không có"):
+        _plan(repo, _instance(other, channel="early"))
+    with pytest.raises(updates.Refused, match="chưa ghim commit"):
+        _plan(repo, {"name": "thu", "root": "/root/thu", "packs": {"orderdesk": "v1.0.0"}, "update": {"channel": "early"}})
+
+
+def test_stale_and_expired_pointer(repo):
+    inst = _instance(PACKS, channel="early")
+    with pytest.raises(updates.Refused, match="CŨ hơn"):
+        _plan(repo, inst, state={"sequence": {"early": 11}})
+    with pytest.raises(updates.Refused, match="hết hạn"):
+        _plan(repo, inst, now=datetime.now(UTC) + timedelta(days=updates.POINTER_DAYS + 1))
+
+
+def test_withdrawal_is_not_a_downgrade(repo):
+    """Kênh phát hành B rồi THU HỒI về A: máy đã nhận B đứng yên chờ người (không tự hạ); máy chưa nhận B thì theo con trỏ như thường."""
+    folder, b = repo["out"] / repo["set"], "e" * 40
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel="early", images=IMAGES)
+    publish.write_pointer(folder, "early", folder / f"{SHA}.json", repo["key"], withdraw=[b])
+    inst = _instance(PACKS, channel="early")
+    took_b = _plan(repo, inst, current={"sha": b}, allow_now=True)
+    assert took_b["action"] == "none" and took_b["attention"] and "THU HỒI" in took_b["why"] and "CẦN NGƯỜI XEM" in updates.describe(took_b)
+    assert _plan(repo, inst, current={"sha": SHA}, allow_now=True)["action"] == "none"          # máy còn ở A: đang đúng bản
+    assert _plan(repo, inst, current={"sha": OLD}, allow_now=True)["action"] == "update"       # máy ở bản cũ hơn: lên A, bỏ qua B
+    # kênh quên khai thu hồi vẫn không hạ được máy đã từng chạy A rồi lên bản khác
+    assert _plan(repo, inst, current={"sha": "f" * 40}, state={"history": [SHA]}, allow_now=True)["attention"]
+    # phát hành lại B (đã sửa) ⇒ B ra khỏi danh sách thu hồi
+    publish.write_pointer(folder, "early", folder / f"{b}.json", repo["key"])
+    assert json.loads((folder / "early.json").read_text())["withdrawn"] == []
+
+
+def test_one_sequence_one_pointer(repo):
+    """Số thứ tự tăng theo từng (bộ gói, kênh) kể cả hai lượt trong cùng một giây; cùng số chỉ nhận lại ĐÚNG con trỏ đã thấy."""
+    folder, inst = repo["out"] / repo["set"], _instance(PACKS, channel="early")
+    first = _plan(repo, inst)
+    seen = {"sequence": {"early": first["sequence"]}, "pointer": {"early": first["pointer_sha256"]}}
+    assert _plan(repo, inst, state=seen)["action"] == "wait"                                    # đúng con trỏ đã thấy: nhận
+    b = "e" * 40
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
+    forged = updates.pointer_of(channel="early", manifest_bytes=(folder / f"{b}.json").read_bytes(), manifest=json.loads((folder / f"{b}.json").read_text()),
+                                sequence=first["sequence"])
+    (folder / "early.json").write_bytes(updates.dump(forged))
+    updates.sign(folder / "early.json", repo["key"])
+    with pytest.raises(updates.Refused, match="nội dung KHÁC"):
+        _plan(repo, inst, state=seen)
+    numbers = [json.loads(publish.write_pointer(folder, "early", folder / f"{s}.json", repo["key"]).read_text())["sequence"] for s in (SHA, b, SHA)]
+    assert numbers == sorted(set(numbers)) and numbers[0] > first["sequence"]
+    with pytest.raises(ValueError, match="không lớn hơn"):
+        publish.write_pointer(folder, "early", folder / f"{SHA}.json", repo["key"], sequence=numbers[-1])
+
+
+def test_promote_to_stable(repo):
+    inst = _instance(PACKS, channel="stable")
+    with pytest.raises(updates.Refused, match="kho gói không có"):
+        _plan(repo, inst)
+    publish.write_pointer(repo["out"] / repo["set"], "stable", repo["out"] / repo["set"] / f"{SHA}.json", repo["key"], 12)
+    assert _plan(repo, inst, allow_now=True)["action"] == "update"
+
+
+def test_bundle_hash_and_bad_config(repo):
+    m = json.loads((repo["out"] / repo["set"] / f"{SHA}.json").read_text())
+    assert m["bundle"]["sha256"] == hashlib.sha256((repo["out"] / repo["set"] / f"{SHA}.tar.gz").read_bytes()).hexdigest()
+    for bad in ({"channel": "nightly"}, {"channel": "early", "when": "window"}, {"channel": "early", "hold": "abc"}, {"kenh": "early"}):
+        with pytest.raises(ValueError):
+            updates.update_config({"name": "thu", "update": bad})
