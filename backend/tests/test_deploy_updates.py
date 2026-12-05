@@ -390,3 +390,18 @@ def test_request_installs_only_the_release_the_person_saw(repo):
     assert "quá hạn" in json.loads((root / "updates" / "status.json").read_text())["message"]
     _ask(root, '{"by": "Quản trị", "tenant": "x", "at": "' + NOW.isoformat() + '"}')                       # thiếu mã bản ⇒ không phải yêu cầu
     assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
+
+
+def test_channel_moving_between_the_two_reads_does_not_install_the_other_release(repo, monkeypatch: pytest.MonkeyPatch):
+    """Người dùng đồng ý bản A; lượt kéo thấy A rồi đọc kênh lần nữa để cho phép cài ngay — kênh sang B đúng lúc đó ⇒ B KHÔNG được cài."""
+    root, other, real, reads = _root(repo), "e" * 40, updates.plan, []
+
+    def plan(*a, **kw):
+        result = real(*a, **kw)
+        reads.append(kw.get("allow_now"))
+        return {**result, "release": other, "action": "update"} if kw.get("allow_now") else result
+
+    monkeypatch.setattr(updates, "plan", plan)
+    _ask(root)
+    r = updates.apply(_instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
+    assert reads == [False, True] and r["action"] == "wait" and r["release"] == SHA

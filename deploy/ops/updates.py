@@ -443,7 +443,10 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     current = json.loads(current_file.read_text()) if current_file.is_file() else None
     result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=allow_now)
     if only and result["action"] == "wait" and result.get("release") == only:   # đúng bản đã ký mà người dùng xem ⇒ được phép ngay
-        result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=True)
+        allowed = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=True)
+        # lần đọc kênh thứ hai có thể đã thấy bản KHÁC (kênh đổi giữa hai lần đọc): sự cho phép chỉ dành cho bản người dùng đã xem
+        if allowed.get("release") == only:
+            result = allowed
     channel = update_config(instance)["channel"]
     if "sequence" in result:   # con trỏ hợp lệ ⇒ nhớ số + mã băm: lần sau không nhận con trỏ cũ hơn, không nhận con trỏ khác cùng số
         state.setdefault("sequence", {})[channel] = result["sequence"]
