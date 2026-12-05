@@ -26,6 +26,7 @@ enum SettingsLayout {
         ("auto", "Tự động hoá", "bolt.badge.clock", [], ["việc tự chạy", "luật tự động"]),
         ("data", "Dữ liệu", "tablecells", ["Nhập liệu"], ["trường riêng", "từ vựng", "nhập", "ghi trùng", "sức khoẻ dữ liệu"]),
         ("ops", "Nhật ký & vận hành", "list.bullet.rectangle", ["Hệ thống", "Đưa vào dùng"], []),
+        ("update", "Cập nhật phần mềm", "arrow.triangle.2.circlepath", [], ["bản cài"]),   // màn "Bản cài" (ADR 0278): bản đang chạy, bản mới, nút Cập nhật
     ]
     /// Phân hệ quản trị của manifest (màn của chúng thuộc phần Công ty); phân hệ khác chỉ góp các màn CẤU HÌNH vào "Theo phân hệ".
     static let adminAreas: Set<String> = ["admin", "plugins"]
