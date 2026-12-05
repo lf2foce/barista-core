@@ -2380,7 +2380,9 @@ async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 @m.command("request_update", purpose="Cập nhật Barista trên máy chủ này lên bản mới của kênh phát hành — máy chủ tự kiểm chữ ký rồi cài trong vài phút.",
-           reversible="Không hoàn tác từ app: bản mới lỗi thì máy chủ tự trả về bản cũ; muốn về bản trước phải nhờ người vận hành",
+           irreversible=True,   # không có "chạm là chạy": mọi app hiện hộp nói hệ quả trước (luật xác nhận một chỗ — ADR 0253)
+           effect="Máy chủ sẽ cài bản Barista mới cho MỌI người dùng của bản cài này trong vài phút tới; dịch vụ có thể gián đoạn ngắn. Không hoàn tác từ app — "
+                  "bản mới lỗi thì máy chủ tự trả về bản cũ.",
            resource="core.admin", action="manage", title="Cập nhật bản cài", agent="deny", risk="authority", category="setup")
 async def request_update(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Ghi một yêu cầu cho máy chủ (ADR 0278), gắn với ĐÚNG bản người bấm đang thấy — KHÔNG tự cài gì: bộ hẹn giờ trên máy chủ đọc yêu cầu, kiểm bản đã ký của kênh đã cấu hình rồi cài.

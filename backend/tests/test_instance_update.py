@@ -71,3 +71,11 @@ async def test_maintenance_update_says_service_will_stop(who: Who, tmp_path: Pat
     assert "gián đoạn" in (await _row(admin))["new"]
     r = await executor.run(admin, "admin.request_update", {})
     assert r.status == "ok" and "DỪNG" in r.output["summary"] and any(c["label"] == "Gián đoạn" for c in r.output["changes"])
+
+
+def test_update_button_always_asks_first() -> None:
+    """Đổi phiên bản cả máy chủ không được "chạm là chạy" (đã gặp 06/12: bấm đúp vào dòng là ghi yêu cầu luôn) — nút phải mang hộp nói hệ quả."""
+    from barista.kernel import preview, registry
+
+    rule = preview.action_rule(registry.OPS["admin.request_update"], set())
+    assert "instant" not in rule and "MỌI người dùng" in rule["confirm"]
