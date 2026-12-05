@@ -245,6 +245,7 @@ final class ACPAgent {
                 // chỉ kèm dòng lỗi cuối khi agent THOÁT LỖI; nhật ký thường của agent không phải thứ cho người dùng đọc
                 let last = self.lastStderr.split(separator: "\n").last.map { String($0.prefix(200)) } ?? ""
                 let why = p.terminationStatus == 0 || last.isEmpty ? "agent đã dừng" : "agent đã dừng (mã \(p.terminationStatus)): \(last)"
+                self.dead = true
                 for (_, done) in self.pending { done(.failure(ACPError(message: why))) }
                 self.pending = [:]
                 self.onExit?(why)
@@ -306,8 +307,12 @@ final class ACPAgent {
         try? input.fileHandleForWriting.write(contentsOf: d)
     }
 
+    /// Tiến trình đã kết thúc ⇒ mọi lời gọi sau báo lỗi NGAY (ghi vào ống của tiến trình chết thì không bao giờ có trả lời — lời gọi sẽ treo mãi).
+    private var dead = false
+
     @MainActor
     func call(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+        guard !dead, proc.isRunning else { throw ACPError(message: "agent đã dừng") }
         let id = nextId
         nextId += 1
         return try await withCheckedThrowingContinuation { cont in

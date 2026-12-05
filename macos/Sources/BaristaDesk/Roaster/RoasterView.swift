@@ -281,37 +281,44 @@ final class RoasterModel: ObservableObject {
         }
         starting = t
         await t.value
+        if starting == t { starting = nil; booting = false }   // chỉ lần khởi động CUỐI trong hàng mới tắt cờ
     }
 
+    /// BẤT BIẾN: ``agent === a`` là thẻ của lần khởi động này. Đổi agent / tắt agent / đổi thư mục giữa chừng ⇒ ``agent`` đã khác ⇒ lần này
+    /// không ghi gì thêm vào màn hình (kể cả lỗi của tiến trình vừa bị tắt có chủ ý — đã gặp 05/12: lỗi của agent cũ hiện dưới tên agent mới).
     private func boot() async {
         stop()
         spend = ""; spendDetail = ""; usage = nil; sessionSpend = [:]
-        booting = true
-        defer { booting = false }
-        var mine: ACPAgent?
-        defer { if let mine, mine.sessionId.isEmpty { mine.stop(); if agent === mine { agent = nil } } }   // lượt này không mở được phiên ⇒ dọn agent của CHÍNH nó
+        let kind = self.kind, folder = self.folder   // chụp lúc bắt đầu: người dùng có thể đổi trong lúc chờ
+        let a: ACPAgent
+        do { a = try ACPAgent(kind: kind, cwd: folder) } catch { note(startFailure(kind, error)); return }
+        agent = a
+        func live() -> Bool { agent === a }
+        defer {   // lượt này không mở được phiên, hoặc đã bị thay ⇒ dọn agent của CHÍNH nó
+            if a.sessionId.isEmpty || !live() { a.stop() }
+            if live(), a.sessionId.isEmpty { agent = nil }
+        }
+        a.onUpdate = { [weak self] u in self?.apply(u) }
+        a.onPermission = { [weak self] title, detail, options, answer in
+            self?.request(RoasterAsk(title: title, detail: detail, options: options, answer: answer))
+            self?.tick += 1
+        }
+        a.onExit = { [weak self] why in
+            guard let self, self.agent === a else { return }   // agent đã bị thay / tắt có chủ ý ⇒ im lặng
+            self.agent = nil
+            self.busy = false
+            self.modes = []
+            self.configs = []
+            self.note(why)
+        }
         do {
-            let a = try ACPAgent(kind: kind, cwd: folder)
-            mine = a
-            agent = a
-            a.onUpdate = { [weak self] u in self?.apply(u) }
-            a.onPermission = { [weak self] title, detail, options, answer in
-                self?.request(RoasterAsk(title: title, detail: detail, options: options, answer: answer))
-                self?.tick += 1
-            }
-            a.onExit = { [weak self] why in
-                guard let self, self.agent === a else { return }   // agent đã bị thay / tắt có chủ ý ⇒ im lặng
-                self.agent = nil
-                self.busy = false
-                self.modes = []
-                self.configs = []
-                self.note(why)
-            }
             var mcp = await baristaMCP()
             if kind.browser == true, let chrome = AgentStore.playwright { mcp.append(chrome) }
+            guard live() else { return }
             do {
                 try await a.open(cwd: folder, mcp: mcp)
             } catch let e as ACPError where e.needsLogin {
+                guard live() else { return }
                 // agent chưa đăng nhập: để agent tự mở trình duyệt đăng nhập (tài khoản của chính người dùng), rồi mở phiên lại
                 note("\(kind.name) cần đăng nhập — đang mở trang đăng nhập…")
                 if try await a.login() {
@@ -323,16 +330,33 @@ final class RoasterModel: ObservableObject {
                     throw e
                 }
             }
+            guard live() else { return }
             // luôn khởi động ở chế độ HỎI TỪNG VIỆC, kể cả khi cấu hình agent trên máy để tự duyệt — tự duyệt là lựa chọn của từng phiên
             if a.modes.contains(where: { $0.0 == "default" }), a.modeId != "default" { try? await a.setMode("default") }
+            guard live() else { return }
             syncModes()
             await applyPreferred()
+            guard live() else { return }
             if linked, !a.mcpHTTP { note("\(kind.name) không nhận máy chủ MCP kiểu http — chưa dùng được công cụ Barista.") }
-            sessions = await a.sessions()
+            let list = await a.sessions()
+            guard live() else { return }
+            sessions = list
             await priceSessions()
         } catch {
-            note("Không chạy được \(kind.name): \(error.localizedDescription). Máy cần có Node (npx) và đã đăng nhập \(kind.name).")
+            guard live() else { return }   // bị thay / tắt có chủ ý ⇒ im lặng, cùng luật với onExit
+            note(startFailure(kind, error))
         }
+    }
+
+    /// Lời báo không chạy được, đúng theo loại agent (agent qua npx cần Node + đăng nhập; agent Goose cần Goose + khoá API / model tại máy).
+    private func startFailure(_ k: AgentKind, _ e: Error) -> String {
+        let hint: String
+        switch k.binary {
+        case "npx": hint = "Máy cần có Node (npx) và đã đăng nhập \(k.name)."
+        case "goose": hint = k.secretEnv.isEmpty ? "Kiểm tra Goose đã cài và model đang chạy trên máy." : "Kiểm tra Goose đã cài và khoá API của model."
+        default: hint = "Kiểm tra lệnh chạy agent “\(k.binary)” có trên máy."
+        }
+        return "Không chạy được \(k.name): \(e.localizedDescription). \(hint)"
     }
 
     func stop() {
