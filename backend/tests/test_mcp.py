@@ -172,6 +172,13 @@ async def _drafts_a_proposal_and_nothing_is_written_until_the_person_confirms(c:
         cards = (await c.get("/v1/assistant/morning", headers=dev)).json()                        # thẻ nằm cùng chỗ đề xuất buổi sáng
         card = next(x for x in cards if x["id"] == out["id"])
         assert card["command"] == "crm.create_lead" and "Claude (test)" in card["reason"] and "khách vừa nhắn" in card["reason"]
+        # thẻ ứng dụng ngoài soạn sống 24 giờ kể từ lúc lập, không theo ngày lịch: lập tối hôm trước vẫn còn sau nửa đêm; quá 24 giờ thì thôi hiện
+        await owner_val("UPDATE core.proposals SET day = day - 1, created_at = now() - interval '3 hours' WHERE id = %s RETURNING 1", (out["id"],))
+        assert any(x["id"] == out["id"] for x in (await c.get("/v1/assistant/morning", headers=dev)).json())
+        await owner_val("UPDATE core.proposals SET created_at = now() - interval '25 hours' WHERE id = %s RETURNING 1", (out["id"],))
+        assert not any(x["id"] == out["id"] for x in (await c.get("/v1/assistant/morning", headers=dev)).json())
+        assert await owner_val("SELECT status FROM core.proposals WHERE id = %s", (out["id"],)) == "expired"   # lượt soạn kế cho hết hạn thật
+        await owner_val("UPDATE core.proposals SET day = day + 1, created_at = now(), status = 'open' WHERE id = %s RETURNING 1", (out["id"],))
         other = {"X-Dev-User": sale2.email, "X-Tenant-Id": str(sale2.tenant_id)}
         r = await c.post(f"/v1/assistant/morning/{out['id']}/decide", headers=other, json={"decision": "confirm", "key": uuid.uuid4().hex})
         assert r.json()["status"] == "not_found"                                                 # người khác không bấm hộ được

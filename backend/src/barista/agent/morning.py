@@ -45,7 +45,7 @@ async def prepare(p: Principal, day: date | None = None) -> int:
         return 0
     async with db.tenant_tx(p) as conn:
         day = day or today()   # trong giao dịch: "hôm nay" theo múi giờ công ty (0169)
-        await conn.execute("UPDATE core.proposals SET status = 'expired' WHERE status = 'open' AND day < %s", (day,))
+        await conn.execute(f"UPDATE core.proposals SET status = 'expired' WHERE status = 'open' AND NOT {LIVE}", (day,))
         # thẻ do ứng dụng AI ngoài soạn (0228) không chiếm chỗ của đề xuất buổi sáng
         cur = await conn.execute("SELECT key, status FROM core.proposals WHERE day = %s AND key NOT LIKE %s", (day, OUTSIDE + ":%"))
         rows = await cur.fetchall()
@@ -100,6 +100,9 @@ async def file_cards(p: Principal, prefix: str, cards: list[dict[str, Any]], rea
 
 OUTSIDE = "mcp"          # tiền tố khoá của thẻ do ứng dụng AI ngoài soạn (0228)
 AUTO = "auto"            # tiền tố khoá của thẻ do LUẬT TỰ ĐỘNG soạn (ADR 0246 — hành động "đề xuất")
+# Thẻ buổi sáng sống theo NGÀY (sáng sau soạn lại từ số liệu mới). Thẻ do ứng dụng ngoài / luật tự động soạn thì sống 24 giờ kể từ lúc lập — lập 23 giờ
+# không được biến mất sau nửa đêm. Một điều kiện dùng chung cho "còn hiện" lẫn "chưa hết hạn" (tham số: ngày hôm nay).
+LIVE = f"(day = %s OR ((key LIKE '{OUTSIDE}:%%' OR key LIKE '{AUTO}:%%') AND created_at > now() - interval '24 hours'))"
 OUTSIDE_PER_DAY = 20     # trần thẻ một người nhận từ ứng dụng AI ngoài mỗi ngày — app bị dẫn dắt sai không làm ngập bàn việc
 
 
@@ -182,7 +185,7 @@ async def open_count(p: Principal) -> int:
     if not p.ai:
         return 0
     async with db.tenant_tx(p, read_only=True) as conn:
-        cur = await conn.execute("SELECT count(*) AS n FROM core.proposals WHERE day = %s AND status = 'open'", (today(),))
+        cur = await conn.execute(f"SELECT count(*) AS n FROM core.proposals WHERE {LIVE} AND status = 'open'", (today(),))
         row = await cur.fetchone()
     return int(row["n"]) if row else 0
 
@@ -215,8 +218,8 @@ async def cards(p: Principal) -> list[dict[str, Any]]:
         await prepare(p, day)
     async with db.tenant_tx(p, read_only=True) as conn:
         # thẻ đang chạy / lỗi hôm nay vẫn hiện (người thấy kết cục, không biến mất — rà 22/11); thẻ CẦN ĐỐI SOÁT hiện tới khi có người đóng, dù từ hôm nào
-        cur = await conn.execute("""SELECT id, command, title, reason, input, basis, preview, status, decided_at, result FROM core.proposals
-                                    WHERE (day = %s AND status IN ('open', 'running', 'failed'))
+        cur = await conn.execute(f"""SELECT id, command, title, reason, input, basis, preview, status, decided_at, result FROM core.proposals
+                                    WHERE ({LIVE} AND status IN ('open', 'running', 'failed'))
                                        OR status = 'running' OR (status = 'failed' AND result->>'status' = %s)
                                     ORDER BY (status = 'open'), rank, created_at""", (day, previews.RECONCILIATION))
         rows = await cur.fetchall()
