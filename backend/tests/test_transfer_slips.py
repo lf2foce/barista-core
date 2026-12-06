@@ -254,6 +254,9 @@ def test_one_rule_says_when_a_slip_went_to_another_account() -> None:
     one = [{"id": pid, "status": "pending_transfer", "bank_ref": "", "name": "Công ty A", "instruction": "0606000444 — NH Mẫu"}]
     assert slips.match({"amount_vnd": 1, "recipient_account": "0707000555"}, [], one) is None                 # một lệnh cùng số tiền nhưng lệch tài khoản
     assert slips.match({"amount_vnd": 1, "recipient_account": "0606000444"}, [], one) == (pid, "matched")
+    sent = [{**one[0], "status": "transferred", "bank_ref": "FT01"}]   # chứng từ tới SAU khi đã xác nhận chuyển: cùng quy tắc
+    assert slips.match({"amount_vnd": 1, "bank_ref": "FT01", "recipient_account": "0707000555"}, [], sent) is None
+    assert slips.match({"amount_vnd": 1, "bank_ref": "FT01", "recipient_account": "0606000444"}, [], sent) == (pid, "confirmed")
 
 
 async def test_a_slip_to_another_account_is_never_matched_or_confirmed(co: dict[str, Any]) -> None:
@@ -269,9 +272,9 @@ async def test_a_slip_to_another_account_is_never_matched_or_confirmed(co: dict[
     await ok(kt, "acct.drop_slip", slip_id=r.output["slip_id"])
 
 
-async def test_a_batch_approved_after_the_upgrade_still_carries_each_recipients_account(co: dict[str, Any]) -> None:
-    """Rà Codex 06/12 (P1): lệnh lập chi là MỘT nơi chốt tài khoản nhận — phiếu lô lập trước khi payload mang tài khoản từng dòng, duyệt sau, vẫn chụp tài
-    khoản đã ghi của từng người nhận (không ra lệnh chi trống tài khoản)."""
+async def test_opening_a_payout_is_the_one_place_that_fixes_the_recipient_account(co: dict[str, Any]) -> None:
+    """Lệnh lập chi là MỘT nơi chốt tài khoản nhận: dòng lô không mang tài khoản vẫn ra lệnh chi chụp tài khoản đã ghi của người nhận (không trống). Phiếu lô
+    lưu theo hình TRƯỚC 06/12 (tài khoản ở đầu phiếu) KHÔNG được đọc — phát hành bản này bằng chế độ bảo trì sau khi xác nhận không còn phiếu lô chờ duyệt."""
     kt = await who(co, "ketoan")
     name = f"Công ty Lô Cũ {uuid.uuid4().hex[:4]}"
     payable, party = await _owed(co, 4_450_000, name)

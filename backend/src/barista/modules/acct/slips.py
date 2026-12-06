@@ -127,7 +127,8 @@ def match(read: dict[str, Any], unsure: list[str], payouts: list[dict[str, Any]]
         return None
     ref = _tight(read.get("bank_ref")) if "bank_ref" not in unsure else ""
     if ref:
-        done = [p for p in payouts if p["status"] == "transferred" and _tight(p["bank_ref"]) == ref]
+        done = [p for p in payouts if p["status"] == "transferred" and _tight(p["bank_ref"]) == ref
+                and not other_account(read, unsure, p["instruction"])]   # chứng từ tới sau cũng qua cùng quy tắc tài khoản (rà Codex 06/12)
         if len(done) == 1:
             return done[0]["id"], "confirmed"   # đã xác nhận chuyển với đúng mã này ⇒ chứng từ chỉ là phần đính kèm
     waiting = [p for p in payouts if p["status"] in OPEN and not other_account(read, unsure, p["instruction"])]   # lệch tài khoản ⇒ không bao giờ tự ghép
