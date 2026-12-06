@@ -53,7 +53,7 @@
 | `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 15 | 32 | 16 |
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 8 | 7 | 8 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
-| `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (3 file) | 13 | 20 | 5 |
+| `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (4 file) | 13 | 20 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 27 | 22 | 27 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
@@ -406,7 +406,7 @@
 
 ### `papers` — Giấy tờ
 
-- **Mã:** `papers/__init__.py`, `papers/compose.py`, `papers/template.py`
+- **Mã:** `papers/__init__.py`, `papers/body.py`, `papers/compose.py`, `papers/template.py`
 - **Tài nguyên quyền:** `papers`, `papers.office`, `papers.templates`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `papers.company` → `paper_draft`
