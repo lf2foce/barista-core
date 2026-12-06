@@ -25,14 +25,13 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-MAX_BYTES = 20 * 1024 * 1024          # file .docx tối đa
-MAX_UNZIPPED = 300 * 1024 * 1024      # tổng cỡ giải nén (chặn bom nén)
+from barista.api.docx_fill import BadDocx, check  # MỘT cửa kiểm file Word (cỡ, bom nén, macro) cho Văn bản Word lẫn mẫu giấy tờ
+
 MAX_BLOCKS = 6000                     # số đoạn + ô bảng tối đa dựng mô hình
 IMG_MAX = 1024 * 1024                 # mỗi ảnh nhúng vào mô hình
 IMG_TOTAL = 6 * 1024 * 1024           # tổng ảnh nhúng vào mô hình
 TEXT_MAX = 20000                      # chữ tối đa của một đoạn khi sửa
 
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 A_BLIP = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
@@ -49,10 +48,6 @@ LOCK_WHY = {"hyperlink": "có liên kết", "fldSimple": "có trường tự đ�
             "instrText": "có trường tự động", "drawing": "có hình", "pict": "có hình", "object": "có đối tượng nhúng", "ins": "có theo dõi thay đổi",
             "del": "có theo dõi thay đổi", "footnoteReference": "có chú thích", "endnoteReference": "có chú thích", "commentReference": "có ghi chú",
             "sdt": "có ô nhập liệu", "smartTag": "có thẻ thông minh", "sym": "có ký hiệu đặc biệt", "AlternateContent": "có hình", "br_page": "có ngắt trang"}
-
-
-class BadDocx(Exception):
-    """File không đọc được / vượt giới hạn / thay đổi không áp được — chữ cho người dùng."""
 
 
 def _local(tag: Any) -> str:
@@ -106,18 +101,10 @@ def _on(el: Any) -> bool:
 
 
 def load(data: bytes) -> Any:
-    if len(data) > MAX_BYTES:
-        raise BadDocx(f"File quá {MAX_BYTES // (1024 * 1024)} MB")
+    check(data)
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
-                raise BadDocx("File giải nén quá lớn — không mở")
-            if "word/vbaProject.bin" in z.namelist():
-                raise BadDocx("File có macro — chỉ nhận .docx không macro")
         return Document(io.BytesIO(data))
-    except BadDocx:
-        raise
-    except Exception as e:   # GIỮ rộng: byte người ngoài đưa vào làm zip / lxml / python-docx ném đủ loại lỗi
+    except Exception as e:   # GIỮ rộng: byte người ngoài đưa vào làm lxml / python-docx ném đủ loại lỗi
         raise BadDocx("Không đọc được file Word (file hỏng hoặc không phải .docx)") from e
 
 

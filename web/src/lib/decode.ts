@@ -23,6 +23,7 @@ import type {
   DetailPage,
   Sheet,
   SheetCompose,
+  SheetRun,
   SheetOfficial,
   Input,
   Paging,
@@ -470,6 +471,17 @@ function decodeDetail(raw: unknown): DetailPage {
   };
 }
 
+/** Một mẩu chữ của tờ giấy: chữ, ô (khoá + lớp), đậm / nghiêng theo mẫu (ADR 0279). */
+function decodeSheetRun(r: unknown): SheetRun {
+  const ro = obj(r);
+  return {
+    t: str(ro.t),
+    ...(typeof ro.k === "string" ? { k: ro.k, layer: str(ro.layer, "record") } : {}),
+    ...(ro.b === true ? { b: true } : {}),
+    ...(ro.i === true ? { i: true } : {}),
+  };
+}
+
 /** Tờ giấy (0251): dung thứ — thiếu `blocks` ⇒ không có tờ giấy (app vẽ như trang chi tiết thường). */
 export function decodeSheet(raw: unknown): Sheet | null {
   if (!isObj(raw) || !Array.isArray(raw.blocks)) return null;
@@ -483,7 +495,8 @@ export function decodeSheet(raw: unknown): Sheet | null {
       return {
         type: str(bo.type, "para"),
         text: str(bo.text),
-        ...(Array.isArray(bo.runs) ? { runs: arr(bo.runs).map((r) => { const ro = obj(r); return { t: str(ro.t), ...(typeof ro.k === "string" ? { k: ro.k, layer: str(ro.layer, "record") } : {}) }; }) } : {}),
+        ...(Array.isArray(bo.runs) ? { runs: arr(bo.runs).map(decodeSheetRun) } : {}),
+        ...(bo.place === "c" || bo.place === "r" ? { place: bo.place } : {}),
         ...(Array.isArray(bo.columns) ? { columns: strs(bo.columns), rows: arr(bo.rows).map(strs), total: strs(bo.total), align: strs(bo.align) } : {}),
         ...(typeof bo.slot === "string" && bo.slot ? { slot: bo.slot, hint: str(bo.hint), ...(bo.empty === true ? { empty: true } : {}) } : {}),
       };

@@ -290,7 +290,7 @@ export type DetailField = { label: string; value: Json; format: string; open?: O
 /** `b` / `i`: mẩu chữ đậm / nghiêng theo dấu của mẫu (ADR 0279). */
 export type SheetRun = { t: string; k?: string; layer?: string; b?: boolean; i?: boolean };
 /** `slot`: khối là ĐOẠN TỰ DO của mẫu (0251 lát 2) — `hint` viết gì, `empty` chưa viết (tờ giấy vẽ chỗ trống, bản in bỏ). */
-export type SheetBlock = { type: string; text: string; runs?: SheetRun[]; columns?: string[]; rows?: string[][]; total?: string[]; align?: string[]; slot?: string; hint?: string; empty?: boolean };
+export type SheetBlock = { type: string; text: string; runs?: SheetRun[]; place?: "c" | "r"; columns?: string[]; rows?: string[][]; total?: string[]; align?: string[]; slot?: string; hint?: string; empty?: boolean };
 /** MÀN "SOẠN" (0251 lát 2): agent bên trái + VĂN BẢN MỚI bên phải. `doc`: thao tác của trình soạn nhận mở văn bản mới (tạo lúc gửi câu đầu, mở,
  *  trợ lý viết) — server gửi tên thao tác, web không viết cứng. `kinds`: cách soạn khác thành lựa chọn "Loại" (mở màn của nó). */
 export type StudioData = {

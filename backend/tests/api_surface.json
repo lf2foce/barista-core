@@ -1,5 +1,5 @@
 {
- "version": "1.94.0",
+ "version": "1.95.0",
  "names": [
   "Action",
   "Ask",
@@ -67,6 +67,7 @@
   "day_of",
   "day_start",
   "docread",
+  "docx_fill",
   "dong",
   "entities",
   "extra_fields",
@@ -177,6 +178,16 @@
    "read_free",
    "read_images",
    "register"
+  ],
+  "docx_fill": [
+   "BadDocx",
+   "DOCX_MIME",
+   "MAX_BYTES",
+   "check",
+   "fill",
+   "outline",
+   "problems",
+   "tokens"
   ],
   "entities": [
    "default",

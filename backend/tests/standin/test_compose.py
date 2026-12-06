@@ -391,7 +391,7 @@ async def test_issue_needs_the_basis_the_issuer_saw_and_freezes_exactly_that(who
     assert blind.status == "conflict" and "Mở lại giấy" in (blind.error or "")
     assert await owner_val("SELECT status FROM papers.documents WHERE id = %s", (pid,)) == "draft"
 
-    real_live = compose.live
+    real_live = compose._live   # lượt đọc của bước chốt (``ready`` → ``_live``)
 
     async def changed_between_check_and_freeze(ctx: Any, d: dict[str, Any]) -> Any:
         # người khác sửa đơn và COMMIT ngay sau khi lệnh đã so căn cứ (kết nối riêng của owner) — rồi lệnh mới đọc để chốt
@@ -400,9 +400,9 @@ async def test_issue_needs_the_basis_the_issuer_saw_and_freezes_exactly_that(who
         return await real_live(ctx, d)
 
     seen = executor.basis_of_token(next(a for a in (await q(admin, "papers.view", paper_id=pid))["actions"] if a["command"] == "papers.issue")["basis"])
-    monkeypatch.setattr(compose, "live", changed_between_check_and_freeze)   # chỉ trong lệnh phát hành: sau khi executor đã so căn cứ
+    monkeypatch.setattr(compose, "_live", changed_between_check_and_freeze)   # chỉ trong lệnh phát hành: sau khi executor đã so căn cứ
     r = await executor.run(admin, "papers.issue", {"paper_id": pid}, expect_basis=seen)
-    monkeypatch.setattr(compose, "live", real_live)
+    monkeypatch.setattr(compose, "_live", real_live)
     assert r.status == "ok", r.error
     out = r.output
     text = docx_text((await q(admin, "papers.export", paper_id=pid))["docx_b64"])

@@ -92,6 +92,10 @@ class Block:
     start: int = 0                # chỉ ``numbered``: số người soạn đặt ở dòng đó (dòng đầu của dãy quyết số bắt đầu)
     cells: tuple[tuple[str, ...], ...] = ()   # chỉ ``grid`` (bảng tĩnh): dòng đầu = tiêu đề cột
     align: tuple[str, ...] = ()   # chỉ ``grid``: căn từng cột l / c / r
+    # THÂN WORD (ADR 0279 lát 3): khối dựng từ dàn bài của file — chữ NGUYÊN của file (không đọc dấu ``**`` / ``*``), dáng đoạn của file cho màn xem
+    plain: bool = False
+    bold: bool = False            # cả đoạn đậm
+    place: str = ""               # căn đoạn: "c" giữa · "r" phải
 
 
 GRID = re.compile(r"^\|.*\|$")
@@ -290,6 +294,7 @@ class Filled:
     blocks: list[dict[str, Any]]   # {type: heading|para|bullet|table, text?, columns?, rows?, align?, total?}
     missing: list[str]             # khoá thiếu giá trị ở phần THỰC SỰ in (mục điều kiện tắt không tính)
     markdown: str                  # bản đã điền dạng chữ — lưu theo từng bản để so sánh
+    shown: dict[str, str] = field(default_factory=dict)   # "khoá|bộ lọc" → chữ ĐÃ IN của ô (kể cả "……") — thân Word điền đúng chữ này (một nguồn với tờ giấy)
 
 
 def _table(f: Field, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -311,13 +316,16 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
     marks = marks or {}
     missing: list[str] = []
     out: list[dict[str, Any]] = []
+    shown: dict[str, str] = {}
     title = ""
 
-    def runs(text: str) -> list[dict[str, Any]]:
+    def runs(text: str, plain: bool = False, bold: bool = False) -> list[dict[str, Any]]:
         """Đoạn chữ ⇒ các mẩu: chữ của mẫu ``{t}`` và ô ``{t, k, layer}`` — ``layer`` record (số từ hồ sơ / công ty: khoá, sửa ở nguồn) · person (người
-        nhập trên giấy) · missing (ô trống: chạm điền). App vẽ tờ giấy tô theo lớp (ADR 0251); chữ liền (``text``) là các mẩu nối lại."""
+        nhập trên giấy) · missing (ô trống: chạm điền). App vẽ tờ giấy tô theo lớp (ADR 0251); chữ liền (``text``) là các mẩu nối lại. ``plain``: chữ
+        nguyên của file Word — không đọc dấu định dạng; ``bold``: cả đoạn đậm (dáng đoạn của file)."""
         out: list[dict[str, Any]] = []
-        for span in paper_body.spans(text):   # định dạng đọc trên CHỮ CỦA MẪU trước khi điền: giá trị hồ sơ là chữ nguyên, không thành dấu định dạng
+        # định dạng đọc trên CHỮ CỦA MẪU trước khi điền: giá trị hồ sơ là chữ nguyên, không thành dấu định dạng
+        for span in ([{"t": text, "b": bold}] if plain else paper_body.spans(text)):
             style = {k: True for k in ("b", "i") if span.get(k)}
             seg = span["t"]
             at = 0
@@ -331,21 +339,24 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
                         missing.append(k)
                     out.append({"t": GAP, "k": k, "layer": "missing", **style})
                 else:
-                    shown = fmt(v, catalog[k].kind if k in catalog else "text", flt)
-                    out.append({"t": f"{shown} [{marks[k]}]" if k in marks else shown, "k": k, "layer": "person" if k in marks else "record", **style})
+                    got = fmt(v, catalog[k].kind if k in catalog else "text", flt)
+                    out.append({"t": f"{got} [{marks[k]}]" if k in marks else got, "k": k, "layer": "person" if k in marks else "record", **style})
+                shown[f"{k}|{flt}"] = out[-1]["t"]
                 at = m.end()
             if at < len(seg):
                 out.append({"t": seg[at:], **style})
         return out
 
-    def sub(text: str) -> str:
-        return "".join(r["t"] for r in runs(text))
+    def sub(text: str, plain: bool = False) -> str:
+        return "".join(r["t"] for r in runs(text, plain))
 
-    def block(kind: str, text: str) -> dict[str, Any]:
-        rs = runs(text)
+    def block(kind: str, text: str, src: Block | None = None) -> dict[str, Any]:
+        rs = runs(text, src.plain, src.bold) if src else runs(text)
         b: dict[str, Any] = {"type": kind, "text": "".join(r["t"] for r in rs)}
         if any("k" in r or r.get("b") or r.get("i") for r in rs):
             b["runs"] = rs
+        if src and src.place:
+            b["place"] = src.place
         return b
 
     for b in blocks:
@@ -374,12 +385,12 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
         elif b.type == "numbered":
             out.append({**block("para", b.text), "list": "numbered", "start": b.start})
         elif b.type == "grid":
-            out.append({"type": "table", "columns": [sub(c) for c in b.cells[0]], "rows": [[sub(c) for c in row] for row in b.cells[1:]],
+            out.append({"type": "table", "columns": [sub(c, b.plain) for c in b.cells[0]], "rows": [[sub(c, b.plain) for c in row] for row in b.cells[1:]],
                         "align": list(b.align)})
         else:
-            out.append(block(b.type, b.text))
+            out.append(block(b.type, b.text, b))
     paper_body.number(out)
-    return Filled(title, out, missing, to_markdown(title, printable(out)))
+    return Filled(title, out, missing, to_markdown(title, printable(out)), shown)
 
 
 def printable(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:

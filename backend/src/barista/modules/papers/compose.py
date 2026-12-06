@@ -10,6 +10,8 @@
   số đổi giữa lúc xem và lúc bấm ⇒ căn cứ của lệnh (0071, ``issue_basis``) báo "xem lại". Còn ô thiếu ⇒ không ban hành.
 """
 
+import base64
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -19,7 +21,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from barista.kernel import executor, registry, ui
+from barista.kernel import docx_fill, executor, files, registry, ui
 from barista.kernel.clock import today, zone
 from barista.kernel.errors import Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx
@@ -43,10 +45,12 @@ from barista.modules.papers import (
     settings,
     status_label,
     tail_actions,
+    word_body,
 )
 from barista.modules.papers.template import (
     CONTROL,
     FACTS,
+    GAP,
     KINDS,
     PARAGRAPH_MAX,
     Field,
@@ -63,6 +67,7 @@ from barista.modules.papers.template import (
     used,
     validate,
 )
+from barista.modules.papers.word_body import PAPER_NUMBER, WORD
 
 m.consumes("plug")   # danh mục ô của gói là siêu dữ liệu ⇒ hỏi bằng quyền hệ thống; SỐ LIỆU luôn hỏi bằng quyền người soạn
 
@@ -102,7 +107,7 @@ async def subjects(ctx: Ctx) -> dict[str, Subject]:
                 extra.append(raw)
                 continue
             own = {f.key: f for f in map(Field.of, raw["fields"])}
-            if clash := sorted(set(own) & COMMON_KEYS):
+            if clash := sorted(set(own) & (COMMON_KEYS | {PAPER_NUMBER})):
                 raise RuntimeError(f"{raw['subject_kind']}: ô {clash} trùng ô chung của giấy tờ")
             authority = raw.get("authority") or OFFICE
             if authority not in registry.RESOURCES:
@@ -118,7 +123,7 @@ async def subjects(ctx: Ctx) -> dict[str, Subject]:
         if (subj := out.get(raw["subject_kind"])) is None:
             continue
         add = {f.key: f for f in map(Field.of, raw["fields"])}
-        if clash := sorted(set(add) & set(subj.fields)):
+        if clash := sorted(set(add) & (set(subj.fields) | {PAPER_NUMBER})):
             raise RuntimeError(f"{raw['subject_kind']}: ô góp {clash} trùng ô đã có của loại hồ sơ")
         subj.fields.update(add)
         subj.starters.extend(raw.get("starters") or [])
@@ -227,9 +232,10 @@ def _unsealed(sealed: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
 
 
 def _content(t: dict[str, Any], sheet: Sheet) -> dict[str, Any]:
-    """Nội dung IN / CHỐT của giấy — bỏ chỗ giữ của đoạn tự do chưa viết (``printable``). Kính gửi / trích yếu là cột của tờ giấy (``head``)."""
+    """Nội dung IN / CHỐT của giấy — bỏ chỗ giữ của đoạn tự do chưa viết (``printable``). Kính gửi / trích yếu là cột của tờ giấy (``head``). Mẫu Word:
+    ``fills`` = chữ đã in của từng ô ("khoá|bộ lọc") — file điền đúng chữ màn hình hiện (một nguồn), ``blocks`` là dàn bài đã điền (xem, tìm, trợ lý đọc)."""
     return {"title": sheet.filled.title, "blocks": printable(sheet.filled.blocks), "signers": sheet.head["signers"], "receivers": sheet.head["receivers"],
-            "template": f"{t['name']} — mẫu v{t['version']}", "notes": sheet.notes}
+            "template": f"{t['name']} — mẫu v{t['version']}", "notes": sheet.notes, **({"fills": sheet.filled.shown} if t.get("body_file_id") else {})}
 
 
 async def _notes(ctx: Ctx, rows: dict[str, dict[str, Any]]) -> tuple[dict[str, int], list[str]]:
@@ -479,6 +485,8 @@ async def _template(ctx: Ctx, template_id: UUID) -> dict[str, Any]:
 async def save_template_version(ctx: Ctx, inp: TemplateBody) -> dict[str, Any]:
     """Sửa bản nháp đang có, hoặc mở phiên bản mới khi mọi phiên bản đã phát hành — bản đã phát hành không bao giờ đổi."""
     t = await _template(ctx, inp.template_id)
+    if await ctx.val("SELECT body_file_id IS NOT NULL FROM papers.template_versions WHERE template_id = %s ORDER BY version DESC LIMIT 1", (t["id"],)):
+        raise Invalid("Mẫu này là file Word — sửa trong Word rồi Tải mẫu Word lên lại (cùng tên file); muốn soạn thân trong app thì tạo mẫu mới")
     subj = await _subject(ctx, t["subject_kind"])
     _check_body(subj, inp.body)
     signers, receivers = _signers(inp.signers), _receivers(inp.receivers)
@@ -501,11 +509,80 @@ async def publish_template(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
     if v is None:
         raise Invalid("Mẫu không có bản nháp để phát hành")
     subj = await _subject(ctx, t["subject_kind"])   # danh mục ô của gói có thể đã đổi từ lúc lưu
-    _check_body(subj, v["body"])
-    _check_head(subj, _head_src(v))
+    if v["body_file_id"]:
+        word_body.check(subj.fields, await word_body.outline(ctx, v["body_file_id"]))
+    else:
+        _check_body(subj, v["body"])
+        _check_head(subj, _head_src(v))
     await ctx.exec("UPDATE papers.template_versions SET status = 'published', published_by = %s, published_at = now() WHERE id = %s",
                    (ctx.p.user_id, v["id"]))
     return {"template_id": t["id"], "version": v["version"], "status": "published"}
+
+
+class UploadTemplate(Input):
+    filename: str = ffield("Tệp", "", hidden=True, max_length=300)
+    size: int = ffield("Cỡ", 0, hidden=True, ge=0)
+    sha256: str = ffield("Mã băm", "", hidden=True, max_length=64)
+    template_id: UUID | None = ffield("Mẫu", None, hidden=True, help="Tải từ một mẫu đã có ⇒ file thành bản nháp mới của mẫu đó")
+
+
+@m.command("upload_template", resource="papers.templates", action="manage", title="Tải mẫu Word", agent="deny", upload="docx",
+           shows=("papers.template_view", "template_id"),
+           purpose="Đưa hợp đồng / biểu mẫu Word của công ty có ô {{khoá}} thành mẫu văn bản: lập giấy thì số của hồ sơ điền đúng chỗ, phần còn lại của file "
+                   "giữ nguyên.",
+           reversible="Tải lên chỉ tạo BẢN NHÁP của mẫu — chưa lập giấy được cho tới khi phát hành; tải file khác lên thay bản nháp bất cứ lúc nào")
+async def upload_template(ctx: Ctx, inp: UploadTemplate) -> dict[str, Any]:
+    """File Word của công ty ⇒ phiên bản mẫu có thân là file (ADR 0279 lát 3). Ít nhập nhất (0225): tên mẫu lấy từ tên file, loại hồ sơ đoán từ ô; đã có mẫu
+    cùng tên (hoặc tải từ trang một mẫu) ⇒ BẢN NHÁP MỚI của mẫu đó (bản nháp đang có bị thay), chưa có ⇒ mẫu mới. Kiểm hết trước khi cất tệp: file hỏng /
+    macro / ô đặt sai chỗ / ô lạ ⇒ báo rõ, không lưu gì."""
+    raw = ctx.files.get("file")
+    if not raw:
+        raise Invalid("Thiếu nội dung tệp")
+    data = bytes(raw)
+    if len(data) != inp.size or hashlib.sha256(data).hexdigest() != inp.sha256.lower():
+        raise Invalid("Nội dung tệp không khớp cỡ / mã băm đã khai")
+    try:
+        outline = docx_fill.outline(data)
+        errs = docx_fill.problems(data)
+    except docx_fill.BadDocx as e:
+        raise Invalid(str(e)) from None
+    if errs:
+        raise Invalid("File Word chưa dùng làm mẫu được: " + "; ".join(dict.fromkeys(errs)))
+    name = word_body.name_of(inp.filename)
+    t = await _template(ctx, inp.template_id) if inp.template_id else \
+        await ctx.one("SELECT * FROM papers.templates WHERE lower(name) = lower(%s) ORDER BY created_at LIMIT 1", (name,))
+    kind = t["subject_kind"] if t else word_body.guess([(s.kind, s.label, s.fields) for s in (await subjects(ctx)).values()], outline, COMMON_KEYS)
+    subj = await _subject(ctx, kind)
+    blocks = word_body.check(subj.fields, outline)
+    stored = await files.put(ctx, data, inp.filename or f"{name}.docx", docx_fill.DOCX_MIME, max_bytes=docx_fill.MAX_BYTES)
+    text = word_body.text(t["name"] if t else name, outline)
+    old_file = None
+    if t is None:
+        tid = await ctx.val("""INSERT INTO papers.templates (key, name, subject_kind, abbr, authority, layout, series, created_by)
+                               VALUES (%s, %s, %s, %s, '', 'contract', '', %s) RETURNING id""",
+                            (await _template_key(ctx, name), name, subj.kind, _abbr(name), ctx.p.user_id))
+        version = 1
+        await ctx.exec("""INSERT INTO papers.template_versions (template_id, version, body, body_file_id, signers, recipient, summary, receivers, created_by)
+                          VALUES (%s, 1, %s, %s, '{}', '', '', '{}', %s)""", (tid, text, stored.id, ctx.p.user_id))
+    else:
+        tid = t["id"]
+        draft = await ctx.one("SELECT id, version, body_file_id FROM papers.template_versions WHERE template_id = %s AND status = 'draft' FOR UPDATE", (tid,))
+        if draft is not None:   # bản nháp đang có (chữ hay Word) ⇒ thay bằng file này; phần thể thức của mẫu chữ bỏ (khung là của file)
+            version, old_file = draft["version"], draft["body_file_id"]
+            await ctx.exec("""UPDATE papers.template_versions SET body = %s, body_file_id = %s, signers = '{}', recipient = '', summary = '', receivers = '{}'
+                              WHERE id = %s""", (text, stored.id, draft["id"]))
+        else:
+            version = await ctx.val("""INSERT INTO papers.template_versions (template_id, version, body, body_file_id, signers, recipient, summary, receivers,
+                                                                              created_by)
+                                       SELECT %s, coalesce(max(version), 0) + 1, %s, %s, '{}', '', '', '{}', %s FROM papers.template_versions
+                                       WHERE template_id = %s RETURNING version""", (tid, text, stored.id, ctx.p.user_id, tid))
+    if old_file and old_file != stored.id:
+        await files.release(ctx, old_file)   # file của bản nháp bị thay không còn ai trỏ tới
+    keys = [k for k in used(blocks) if k != PAPER_NUMBER]
+    shown = ", ".join(word_body.catalog(subj.fields)[k].label for k in keys[:6]) + (f" và {len(keys) - 6} ô khác" if len(keys) > 6 else "")
+    return {"template_id": tid, "version": version, "status": "draft",
+            "summary": f"Mẫu “{t['name'] if t else name}” — bản nháp v{version} từ file Word, lấy số từ {subj.label.lower()}"
+                       + (f": {shown}" if keys else " (file chưa có ô nào)") + ". Xem rồi bấm Phát hành để dùng."}
 
 
 class OptionsOf(Input):
@@ -582,38 +659,59 @@ async def templates_list(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 @m.query("template_view", resource="papers", title="Xem mẫu văn bản")
 async def template_view(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
     t = await _template(ctx, inp.template_id)
-    versions = await ctx.all("""SELECT v.version, v.status, v.body, v.signers, v.recipient, v.summary, v.receivers, v.published_at, u.name AS publisher
+    versions = await ctx.all("""SELECT v.version, v.status, v.body, v.body_file_id, v.signers, v.recipient, v.summary, v.receivers, v.published_at,
+                                       u.name AS publisher
                                 FROM papers.template_versions v
                                 LEFT JOIN core.users u ON u.id = v.published_by WHERE v.template_id = %s ORDER BY v.version DESC""", (t["id"],))
     subj = (await subjects(ctx)).get(t["subject_kind"])
     latest = versions[0]
     pub = next((v for v in versions if v["status"] == "published"), None)
+    word = latest["body_file_id"] is not None   # thân là file Word (ADR 0279 lát 3): khung trang của chính file, không phần thể thức riêng
+    frame = [ui.field("Khuôn in", "File Word của công ty — tên, số, quốc hiệu, khối ký là của chính file; lõi chỉ điền chữ vào ô")] if word else [
+        ui.field("Khuôn in", LAYOUTS[t["layout"]]),
+        *([ui.field("Kính gửi", latest["recipient"] or "(không)"), ui.field("Trích yếu", latest["summary"] or "(không)"),
+           ui.field("Nơi nhận", " · ".join(latest["receivers"]) or "(không)")] if t["layout"] == "official" else []),
+        ui.field("Các bên ký", " · ".join(latest["signers"]) or ("một người ký theo chức vụ" if t["layout"] == "official" else "(không khung ký)"))]
+    state = "bản nháp" if latest["status"] == "draft" else "đã phát hành"
     sections = [
         ui.section("Thông tin", [
             ui.field("Tên mẫu", t["name"]), ui.field("Mã", t["key"]), ui.field("Viết tắt trong số ký hiệu", t["abbr"] or "(không)"),
             ui.field("Lấy số liệu từ", subj.label if subj else f"{t['subject_kind']} (gói đang tắt)"),
             ui.field("Phiên bản đang dùng", f"v{pub['version']} — {pub['publisher'] or 'bộ mẫu mặc định của gói'}, {pub['published_at'].astimezone(zone()):%d/%m/%Y}" if pub
                      else "(chưa phát hành — chưa soạn được)"),
-            ui.field("Khuôn in", LAYOUTS[t["layout"]]),
-            *([ui.field("Kính gửi", latest["recipient"] or "(không)"), ui.field("Trích yếu", latest["summary"] or "(không)"),
-               ui.field("Nơi nhận", " · ".join(latest["receivers"]) or "(không)")] if t["layout"] == "official" else []),
-            ui.field("Các bên ký", " · ".join(latest["signers"]) or ("một người ký theo chức vụ" if t["layout"] == "official" else "(không khung ký)")),
+            *frame,
             ui.field("Ai phát hành", authority_label(t["authority"] or (subj.authority if subj else OFFICE))),
         ]),
-        ui.section(f"Thân mẫu v{latest['version']} — {'bản nháp' if latest['status'] == 'draft' else 'đã phát hành'}", text=latest["body"]),
+        ui.section(f"Chữ trong file Word v{latest['version']} — {state}", text=latest["body"].partition("\n")[2]) if word else
+        ui.section(f"Thân mẫu v{latest['version']} — {state}", text=latest["body"]),
     ]
     if subj:
-        sections.append(ui.section("Ô dùng được trong thân mẫu",
+        sections.append(ui.section("Ô dùng được trong thân mẫu" if not word else "Ô dùng được trong file Word — gõ đúng {{khoá}} vào file",
                                    [ui.field("{{" + f.key + "}}", f"{f.label} · {KINDS[f.kind]}" + (f" ({f.help})" if f.help else "")
                                              + (" · người soạn nhập được khi hồ sơ trống" if f.person else ""))
-                                    for f in subj.fields.values()]))
+                                    for f in (word_body.catalog(subj.fields) if word else subj.fields).values()
+                                    if not (word and f.kind == "rows")]))
     page = ui.detail(t["name"], sections, subtitle=f"Mẫu văn bản · {len(versions)} phiên bản")
-    page["actions"] = [ui.act("papers.save_template_version", "Sửa thân mẫu", {"template_id": str(t["id"])},
-                              values={"body": latest["body"], "signers": " | ".join(latest["signers"]), "recipient": latest["recipient"],
-                                      "summary": latest["summary"], "receivers": " | ".join(latest["receivers"])})]
+    if word:   # sửa = sửa file trong Word rồi tải lên lại (cùng tên file ⇒ bản nháp mới của mẫu này)
+        page["actions"] = []
+        page["links"] = [{"title": "Tải file Word của mẫu", "path": f"/v1/papers/templates/{t['id']}/docx", "filename": f"{t['name']}.docx"}]
+    else:
+        page["actions"] = [ui.act("papers.save_template_version", "Sửa thân mẫu", {"template_id": str(t["id"])},
+                                  values={"body": latest["body"], "signers": " | ".join(latest["signers"]), "recipient": latest["recipient"],
+                                          "summary": latest["summary"], "receivers": " | ".join(latest["receivers"])})]
     if latest["status"] == "draft":
         page["actions"].append(ui.act("papers.publish_template", f"Phát hành v{latest['version']}", {"template_id": str(t["id"])}, "primary"))
     return page
+
+
+@m.query("template_file", resource="papers", title="Tải file Word của mẫu", agent="deny")
+async def template_file(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
+    """File Word của phiên bản MỚI NHẤT (bản nháp nếu có) — để sửa trong Word rồi tải lên lại. Không dành cho trợ lý (dữ liệu nhị phân)."""
+    t = await _template(ctx, inp.template_id)
+    fid = await ctx.val("SELECT body_file_id FROM papers.template_versions WHERE template_id = %s ORDER BY version DESC LIMIT 1", (t["id"],))
+    if fid is None:
+        raise NotFound("Mẫu này soạn trong app — không có file Word")
+    return {"filename": f"{t['name']}.docx", "docx_b64": base64.b64encode(await files.read(ctx, fid)).decode()}
 
 
 # ── Lập giấy từ hồ sơ ──
@@ -634,7 +732,7 @@ class StartDraft(Input):
 async def _published(ctx: Ctx, template_id: UUID | None, subject_kind: str, key: str = "") -> dict[str, Any]:
     """Phiên bản đang dùng của mẫu được chọn — hoặc, khi không chọn, của MẪU DUY NHẤT công ty đang dùng cho loại hồ sơ đó."""
     rows = await ctx.all("""SELECT DISTINCT ON (t.id) t.id AS template_id, t.key, t.name, t.abbr, t.subject_kind, t.authority, t.layout, t.series,
-                                   v.id AS version_id, v.version, v.body, v.signers, v.recipient, v.summary, v.receivers
+                                   v.id AS version_id, v.version, v.body, v.body_file_id, v.signers, v.recipient, v.summary, v.receivers
                             FROM papers.templates t JOIN papers.template_versions v ON v.template_id = t.id AND v.status = 'published'
                             WHERE t.active AND (t.id = %(t)s OR (%(t)s::uuid IS NULL AND %(key)s <> '' AND t.key = %(key)s)
                                                 OR (%(t)s::uuid IS NULL AND %(key)s = '' AND t.subject_kind = %(k)s))
@@ -657,7 +755,8 @@ async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
     if inp.subject_kind and t["subject_kind"] != inp.subject_kind:
         raise Invalid(f"Mẫu “{t['name']}” lập từ loại hồ sơ khác")
     subj = await _subject(ctx, t["subject_kind"])
-    blocks = _check_body(subj, t["body"])
+    word = t["body_file_id"] is not None   # thân là file Word ⇒ khuôn ``word`` (khung trang của chính file)
+    blocks = word_body.check(subj.fields, await word_body.outline(ctx, t["body_file_id"])) if word else _check_body(subj, t["body"])
     part = inp.part.strip()
     rec = await record(ctx, t["subject_kind"], inp.ref, part)
     if rec.get("blocked"):
@@ -668,7 +767,7 @@ async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
     # dãy số: mẫu mặc định của gói giữ dãy của loại giấy đã có (vd đề nghị thanh toán phí) — số không đếm lại khi giấy chuyển sang mẫu; mẫu công ty tạo: mau_<mã>
     head = _head_columns(t, sheet, rec)
     out = await _insert(ctx, kind=t["series"] or KIND_PREFIX + t["key"], kind_label=t["name"], title=sheet.filled.title.upper(), abbr=t["abbr"],
-                        layout=t["layout"], content=_content(t, sheet), ref=rec["ref"], authority=t["authority"] or subj.authority,
+                        layout=WORD if word else t["layout"], content=_content(t, sheet), ref=rec["ref"], authority=t["authority"] or subj.authority,
                         recipient=head["recipient"], summary=head["summary"])
     await ctx.exec("UPDATE papers.documents SET template_version_id = %s, subject_kind = %s, subject_id = %s, ref_part = %s, entity_id = %s WHERE id = %s",
                    (t["version_id"], t["subject_kind"], rec["subject_id"], part, rec.get("entity_id"), out["paper_id"]))
@@ -688,13 +787,18 @@ class Sheet:
 
 
 async def _sheet(ctx: Ctx, subj: Subject, t: dict[str, Any], blocks: list[Any], rec: dict[str, Any], draft_on: date,
-                 entries: dict[str, dict[str, Any]], paragraphs: dict[str, str] | None = None) -> Sheet:
+                 entries: dict[str, dict[str, Any]], paragraphs: dict[str, str] | None = None, number: str = "") -> Sheet:
+    """``number``: số ký hiệu (lúc cấp số) cho ô ``{{paper_number}}`` của mẫu Word — trống ⇒ "……" (không tính là ô thiếu)."""
     src = _head_src(t)
-    keys = list(dict.fromkeys([*used(blocks), *used([b for xs in src.values() for x in xs for b in _line(x)])]))
+    keys = [k for k in dict.fromkeys([*used(blocks), *used([b for xs in src.values() for x in xs for b in _line(x)])]) if k != PAPER_NUMBER]
     rows = _rows(subj, keys, rec, await _common(ctx, rec.get("entity_id"), draft_on), entries, await person_facts(ctx, subj, keys, rec))
     marks, notes = await _notes(ctx, rows)
     values = {k: r["value"] for k, r in rows.items()}
-    filled = fill(blocks, subj.fields, values, marks, paragraphs)
+    catalog = subj.fields
+    if t.get("body_file_id"):
+        catalog = word_body.catalog(subj.fields)
+        values[PAPER_NUMBER] = number or GAP
+    filled = fill(blocks, catalog, values, marks, paragraphs)
     gaps: list[str] = []
 
     def line(text: str) -> str:
@@ -710,6 +814,8 @@ async def _sheet(ctx: Ctx, subj: Subject, t: dict[str, Any], blocks: list[Any], 
         for r in b.get("runs", ()):
             if r.get("k") in COMMON_KEYS and r.get("layer") == "record":
                 r["layer"] = "company"
+            elif r.get("k") == PAPER_NUMBER:   # số ký hiệu: chữ thường của giấy (không phải số hồ sơ, không chạm để sửa)
+                del r["k"], r["layer"]
     return Sheet(rows, filled, notes, [k for k in filled.missing if k not in COMMON_KEYS], [k for k in filled.missing if k in COMMON_KEYS],
                  _mark(rows, rec), head)
 
@@ -746,10 +852,13 @@ async def _paragraphs(ctx: Ctx, doc_id: Any, blocks: list[Any]) -> dict[str, str
 
 
 async def _template_of(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, list[Any]]:
-    t = await ctx.one("""SELECT t.key, t.name, t.abbr, t.subject_kind, t.layout, v.version, v.body, v.signers, v.recipient, v.summary, v.receivers
+    t = await ctx.one("""SELECT t.key, t.name, t.abbr, t.subject_kind, t.layout, v.version, v.body, v.body_file_id, v.signers, v.recipient, v.summary,
+                                v.receivers
                          FROM papers.template_versions v JOIN papers.templates t ON t.id = v.template_id WHERE v.id = %s""", (d["template_version_id"],))
     assert t is not None
-    return t, await _subject(ctx, t["subject_kind"]), parse(t["body"])   # phiên bản đã phát hành ⇒ thân đã qua kiểm lúc phát hành
+    # phiên bản đã phát hành ⇒ thân đã qua kiểm lúc phát hành; thân Word: dàn bài đọc từ chính file của phiên bản
+    blocks = word_body.blocks(await word_body.outline(ctx, t["body_file_id"])) if t["body_file_id"] else parse(t["body"])
+    return t, await _subject(ctx, t["subject_kind"]), blocks
 
 
 def _draft_on(d: dict[str, Any]) -> date:
@@ -772,11 +881,30 @@ async def _record_of(ctx: Ctx, d: dict[str, Any], *, clicker: bool = False) -> d
     return rec
 
 
-async def live(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, dict[str, Any], Sheet]:
-    """Giấy chưa cấp số theo SỐ MỚI NHẤT, bằng quyền NGƯỜI ĐANG XEM / BẤM (0251) — mở, tải, ban hành đều qua đây."""
+@dataclass
+class Live:
+    """Một lượt đọc giấy theo SỐ MỚI NHẤT: mẫu, hồ sơ, tờ giấy — kèm phần dựng (khối, dữ kiện người nhập, đoạn tự do) để chốt dựng lại tờ có số ký hiệu
+    mà không đọc hồ sơ lần hai."""
+    t: dict[str, Any]
+    subj: Subject
+    rec: dict[str, Any]
+    sheet: Sheet
+    blocks: list[Any]
+    entries: dict[str, dict[str, Any]]
+    paragraphs: dict[str, str]
+
+
+async def _live(ctx: Ctx, d: dict[str, Any]) -> Live:
     t, subj, blocks = await _template_of(ctx, d)
     rec = await _record_of(ctx, d)
-    return t, subj, rec, await _sheet(ctx, subj, t, blocks, rec, _draft_on(d), await _entries(ctx, d, subj), await _paragraphs(ctx, d["id"], blocks))
+    entries, paragraphs = await _entries(ctx, d, subj), await _paragraphs(ctx, d["id"], blocks)
+    return Live(t, subj, rec, await _sheet(ctx, subj, t, blocks, rec, _draft_on(d), entries, paragraphs), blocks, entries, paragraphs)
+
+
+async def live(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, dict[str, Any], Sheet]:
+    """Giấy chưa cấp số theo SỐ MỚI NHẤT, bằng quyền NGƯỜI ĐANG XEM / BẤM (0251) — mở, tải, ban hành đều qua đây."""
+    x = await _live(ctx, d)
+    return x.t, x.subj, x.rec, x.sheet
 
 
 async def live_document(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
@@ -797,11 +925,12 @@ def _label(subj: Subject, ks: list[str]) -> str:
 COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ (tài khoản nhận tiền: Tài chính › Tài khoản ngân hàng)"
 
 
-async def freeze(ctx: Ctx, d: dict[str, Any]) -> Any:
-    """Gọi từ ``papers.issue`` (đã khoá dòng, đã kiểm thẩm quyền): đọc số MỚI NHẤT bằng quyền người bấm; còn ô thiếu ⇒ chặn; đủ ⇒ CHỐT nội dung lên giấy
-    + bản chốt nguồn từng ô (``sealed``) + pháp nhân đứng tên theo hồ sơ (trả về — số ký hiệu, người ký của pháp nhân đó). Số đổi giữa lúc xem và lúc bấm
+async def ready(ctx: Ctx, d: dict[str, Any]) -> Live:
+    """Bước 1 của ``papers.issue`` (đã khoá dòng, đã kiểm thẩm quyền), TRƯỚC khi cấp số: đọc số MỚI NHẤT bằng quyền người bấm; hồ sơ bị chặn / còn ô thiếu
+    ⇒ dừng (chưa tốn số nào). Trả lượt đọc — pháp nhân đứng tên theo hồ sơ (``rec.entity_id``) quyết số ký hiệu, người ký. Số đổi giữa lúc xem và lúc bấm
     đã bị căn cứ của lệnh chặn trước handler (``issue_basis``)."""
-    t, subj, rec, sheet = await live(ctx, d)
+    x = await _live(ctx, d)
+    subj, rec, sheet = x.subj, x.rec, x.sheet
     if rec.get("blocked"):
         raise Invalid(f"{rec['title']}: {rec['blocked']} — không {FAMILIES[family_of(d['authority'])]['issue'].lower()} được")
     if sheet.missing or sheet.company:
@@ -811,12 +940,19 @@ async def freeze(ctx: Ctx, d: dict[str, Any]) -> Any:
                 ([f"hồ sơ còn thiếu: {_label(subj, record_)} — bổ sung ở hồ sơ gốc"] if record_ else []) + \
                 ([f"còn thiếu: {_label(subj, person)} — chạm ô trống trên giấy để điền"] if person else [])
         raise Invalid(f"Chưa {FAMILIES[family_of(d['authority'])]['issue'].lower()} được — " + "; ".join(parts) + ".")
-    head = _head_columns(t, sheet, rec)
-    entity = rec.get("entity_id")
+    return x
+
+
+async def freeze(ctx: Ctx, d: dict[str, Any], x: Live, symbol: str) -> None:
+    """Bước 2 của ``papers.issue``, SAU khi cấp số (cùng ảnh dữ liệu của lệnh): CHỐT nội dung lên giấy + bản chốt nguồn từng ô (``sealed``) + pháp nhân
+    đứng tên. Mẫu Word: tờ giấy dựng lại với số ký hiệu trong ô ``{{paper_number}}`` — file in đóng băng có số ngay trong thân của chính file."""
+    sheet = x.sheet
+    if x.t.get("body_file_id"):
+        sheet = await _sheet(ctx, x.subj, x.t, x.blocks, x.rec, _draft_on(d), x.entries, x.paragraphs, symbol)
+    head = _head_columns(x.t, sheet, x.rec)
     await ctx.exec("UPDATE papers.documents SET content = %s, title = %s, sealed = %s, recipient = %s, summary = %s, entity_id = %s WHERE id = %s",
-                   (Jsonb(_content(t, sheet)), sheet.filled.title.upper(), Jsonb(executor.jsonable(_sealed(sheet.rows))), head["recipient"],
-                    head["summary"], entity, d["id"]))
-    return entity
+                   (Jsonb(_content(x.t, sheet)), sheet.filled.title.upper(), Jsonb(executor.jsonable(_sealed(sheet.rows))), head["recipient"],
+                    head["summary"], x.rec.get("entity_id"), d["id"]))
 
 
 async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
@@ -1091,8 +1227,10 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
         head.append(await _belongs(ctx, d, subj, d["summary"].removeprefix(t["name"] + " — ")))
         head.append(ui.field("Số", d["symbol"] or "—"))
     actions += tail_actions(ctx, d)
-    sheet = {"title": (content.get("title") or d["kind_label"]).upper(), "number": f"Số: {d['symbol']}" if d["symbol"] else
-             f"Số: (cấp khi {fam['issue'].lower()})", "draft_mark": fam["draft_mark"] if d["status"] == "draft" else "",
+    word = d["layout"] == WORD   # mẫu Word: tên, số, quốc hiệu, khối ký nằm trong chính thân file ⇒ tờ giấy không vẽ đầu riêng
+    sheet = {"title": "" if word else (content.get("title") or d["kind_label"]).upper(),
+             "number": "" if word else f"Số: {d['symbol']}" if d["symbol"] else f"Số: (cấp khi {fam['issue'].lower()})",
+             "draft_mark": fam["draft_mark"] if d["status"] == "draft" else "",
              "blocks": content.get("blocks", []), "signers": [x["who"] for x in content.get("signers", [])], "sign": content.get("signers", []),
              "notes": content.get("notes", []), "actions": fills,
              # KHUÔN CÔNG VĂN (ADR 0279 lát 2): phần thể thức quanh thân — app vẽ đầu (tên công ty + số | quốc hiệu + ngày), Kính gửi, nơi nhận + người ký
@@ -1126,7 +1264,7 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
 
 m.screens("settings", (
     Screen("paper_templates", "Mẫu văn bản", "doc.on.doc", "papers.templates_list", needs_action=True, group="Văn bản", pinnable=False,   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
-           actions=(A("papers.create_template", style="primary"),),
+           actions=(A("papers.create_template", style="primary"), A("papers.upload_template")),   # tải file Word có ô {{khoá}} (ADR 0279 lát 3)
            row_actions=(A("papers.publish_template", bind={"template_id": "id"}, when={"has_draft": [True]}, style="primary"),
                         A("papers.set_template_active", "Ngừng dùng", bind={"template_id": "id"}, preset={"active": False}, when={"state": ["draft", "published"]}),
                         A("papers.set_template_active", "Dùng lại", bind={"template_id": "id"}, preset={"active": True}, when={"state": ["off"]})),

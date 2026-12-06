@@ -9,6 +9,7 @@ dependencies = [
     "dbos>=3.3.0",
     "fastapi>=0.144.0",
     "httpx[http2]>=0.28.1",
+    "lxml>=6.1",   # điền ô trong file Word tại chỗ (kernel/docx_fill.py) — đã có sẵn qua python-docx, khai vì lõi import thẳng
     "mcp>=2.3",
     "openpyxl>=3.1.5",
     "psycopg[binary,pool]>=3.3.6",

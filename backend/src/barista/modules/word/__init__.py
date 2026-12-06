@@ -39,6 +39,7 @@ from barista.api import (
     SubjectRef,
     ai,
     convert,
+    docx_fill,
     field,
     files,
     story,
@@ -76,7 +77,7 @@ async def _bytes(ctx: Ctx, document_id: UUID, version: int) -> bytes:
 
 
 async def _add_version(ctx: Ctx, document_id: UUID, version: int, data: bytes, filename: str, note: str) -> None:
-    stored = await files.put(ctx, data, filename, dm.DOCX_MIME, max_bytes=dm.MAX_BYTES)   # kho trước, dòng sau (0122)
+    stored = await files.put(ctx, data, filename, docx_fill.DOCX_MIME, max_bytes=docx_fill.MAX_BYTES)   # kho trước, dòng sau (0122)
     await ctx.exec("INSERT INTO word.versions (document_id, version, file_id, size_bytes, note) VALUES (%s, %s, %s, %s, %s)",
                    (document_id, version, stored.id, stored.size, note[:300]))
 
@@ -706,8 +707,8 @@ async def http_upload(request: web.Request, title: str = "") -> web.JSONResponse
     """Tải một file .docx lên thành văn bản mới (thân request = file; tên file ở header ``x-filename``, mã hoá phần trăm)."""
     p = await web.caller(request)
     data = await request.body()
-    if len(data) > dm.MAX_BYTES:
-        raise web.HTTPException(413, f"File quá {dm.MAX_BYTES // (1024 * 1024)} MB")
+    if len(data) > docx_fill.MAX_BYTES:
+        raise web.HTTPException(413, f"File quá {docx_fill.MAX_BYTES // (1024 * 1024)} MB")
     filename = unquote(request.headers.get("x-filename") or "")
     return web.result(await web.run(p, "word.add", {"filename": filename, "title": title, "data_b64": base64.b64encode(data).decode()}))
 
@@ -718,7 +719,7 @@ async def http_docx(document_id: UUID, request: web.Request, version: int = 0) -
     r = await web.query(p, "word.file", {"document_id": str(document_id), "version": version})
     if not r.ok:
         return web.result(r)
-    return web.Response(base64.b64decode(r.output["data_b64"]), media_type=dm.DOCX_MIME,
+    return web.Response(base64.b64decode(r.output["data_b64"]), media_type=docx_fill.DOCX_MIME,
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(r.output['filename'])}"})
 
 

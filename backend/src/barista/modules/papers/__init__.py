@@ -313,8 +313,10 @@ async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     if d["status"] != "draft":
         raise Invalid(f"Giấy đã {status_label(d).lower()}")
     entity = d["entity_id"]
-    if d["template_version_id"] is not None:   # soạn từ mẫu (0118 / 0251): đọc số mới nhất bằng quyền người bấm, còn ô thiếu ⇒ chặn; đủ ⇒ chốt nội dung
-        entity = await compose.freeze(ctx, d)   # + pháp nhân đứng tên theo hồ sơ lúc chốt
+    live = None
+    if d["template_version_id"] is not None:   # soạn từ mẫu (0118 / 0251): đọc số mới nhất bằng quyền người bấm, còn ô thiếu ⇒ chặn TRƯỚC khi tốn số
+        live = await compose.ready(ctx, d)
+        entity = live.rec.get("entity_id")   # pháp nhân đứng tên theo hồ sơ lúc chốt
     await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"papers:{ctx.p.tenant_id}:{d['kind']}:{d['year']}",))
     n = int(await ctx.val("SELECT coalesce(max(number), 0) + 1 FROM papers.documents WHERE kind = %s AND year = %s",
                           (d["kind"], d["year"])))
@@ -326,6 +328,8 @@ async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     symbol = f"{n:02d}/{d['abbr']}-{short}" if d["abbr"] else f"{n:02d}/{short}-VP"
     await ctx.exec("UPDATE papers.documents SET status = 'issued', number = %s, symbol = %s, issued_by = %s, issued_on = core.today()"
                    " WHERE id = %s", (n, symbol, ctx.p.user_id, d["id"]))
+    if live is not None:   # chốt nội dung SAU khi có số: mẫu Word in số ký hiệu ngay trong thân file (ô {{paper_number}})
+        await compose.freeze(ctx, d, live, symbol)
     file_id = await _store_issued(ctx, d["id"])   # MỌI giấy ban hành (cả công văn tự do — ADR 0249 lát 4): tệp đóng băng lúc cấp số
     await _onto_record(ctx, d, file_id)
     # hồ sơ gốc BIẾT mình vừa có giấy số mấy (ADR 0270 mục E): sự kiện mang cặp khoá hồ sơ của giấy — không tên, không nội dung
@@ -552,8 +556,18 @@ async def export(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     if d["status"] == "draft" and d["template_version_id"] is not None:   # bản chưa cấp số theo mẫu: số MỚI NHẤT của hồ sơ, bằng quyền người tải (0251)
         d = await compose.live_document(ctx, d)
     # dựng theo dữ liệu hiện tại: bản chưa cấp số, và giấy cấp số TRƯỚC ADR 0249 lát 4 (công văn tự do chưa cất tệp lúc cấp số)
-    data = render_docx(d, await settings(ctx, d["entity_id"]))
+    data = await _docx(ctx, d)
     return {"filename": f"{file_name(d).split(' ')[0]}.docx", "docx_b64": base64.b64encode(data).decode()}
+
+
+async def _docx(ctx: Ctx, d: dict[str, Any]) -> bytes:
+    """File .docx của giấy theo khuôn: khuôn ``word`` = file Word của phiên bản mẫu điền tại chỗ (ADR 0279 lát 3 — cần đọc file ở kho); khuôn khác dựng
+    từ nội dung (``render_docx``)."""
+    if d["layout"] == compose.WORD:
+        fid = await ctx.val("SELECT body_file_id FROM papers.template_versions WHERE id = %s", (d["template_version_id"],))
+        mark = FAMILIES[family_of(d["authority"])]["draft_mark"] if d["status"] == "draft" else ""
+        return await word_body.render(ctx, fid, d["content"], mark)
+    return render_docx(d, await settings(ctx, d["entity_id"]))
 
 
 def _handout_page(d: dict[str, Any]) -> dict[str, Any]:
@@ -573,6 +587,8 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     ``body.render`` (ADR 0279 lát 2: một bộ dựng thân, một khuôn thể thức)."""
     from barista.kernel import print_layout as pl
 
+    if d["layout"] == compose.WORD:
+        raise RuntimeError("giấy khuôn word dựng bằng _docx (đọc file mẫu ở kho)")
     if d["layout"] == "handout":
         return _render_handout(d, s)
     if d["layout"] == CONTRACT:
@@ -757,7 +773,7 @@ async def _store_issued(ctx: Ctx, paper_id: UUID) -> UUID:
     d = await ctx.one("SELECT * FROM papers.documents WHERE id = %s", (paper_id,))
     assert d is not None
     name = f"{d['symbol'].replace('/', '-')} {d['kind_label']}.docx"
-    stored = await files.put(ctx, render_docx(d, await settings(ctx, d["entity_id"])), name, DOCX)
+    stored = await files.put(ctx, await _docx(ctx, d), name, DOCX)
     await ctx.exec("INSERT INTO papers.files (document_id, file_id, role, filename, created_by) VALUES (%s, %s, 'issued', %s, %s)",
                    (d["id"], stored.id, name, ctx.p.user_id))
     return stored.id
@@ -830,6 +846,17 @@ async def http_docx(paper_id: UUID, request: web.Request) -> web.Response:
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(r.output['filename'])}"})
 
 
+@m.route("GET", "/v1/papers/templates/{template_id}/docx")
+async def http_template_docx(template_id: UUID, request: web.Request) -> web.Response:
+    """File Word của mẫu (ADR 0279 lát 3) — sửa trong Word rồi tải lên lại."""
+    p = await web.caller(request)
+    r = await web.query(p, "papers.template_file", {"template_id": str(template_id)})
+    if not r.ok:
+        return web.result(r)
+    return web.Response(base64.b64decode(r.output["docx_b64"]), media_type=DOCX,
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(r.output['filename'])}"})
+
+
 @m.route("GET", "/v1/papers/{paper_id}/pdf")
 async def http_pdf(paper_id: UUID, request: web.Request) -> web.Response:
     """Giấy tờ như BẢN IN = PDF đổi từ chính file .docx (một mẫu cho xem trước lẫn file gửi đi)."""
@@ -846,4 +873,4 @@ async def http_pdf(paper_id: UUID, request: web.Request) -> web.Response:
 
 
 # Soạn thảo từ mẫu (0118) — cùng module, file riêng; nạp sau cùng vì dùng các hàm ở trên
-from barista.modules.papers import compose  # noqa: E402
+from barista.modules.papers import compose, word_body  # noqa: E402

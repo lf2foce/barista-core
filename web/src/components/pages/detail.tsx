@@ -306,17 +306,17 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
             {official.summary ? <p className="t14m text-center">{official.summary}</p> : null}
             {official.recipient ? <p className="mb-2 text-center">Kính gửi: {official.recipient}</p> : null}
           </>
-        ) : (
+        ) : sheet.title || sheet.number ? (
           <>
             <h2 className="t16 text-center">{sheet.title}</h2>
             <p className="t12 text-center text-neutral-500">{sheet.number}</p>
           </>
-        )}
+        ) : null /* mẫu Word: tên, số, quốc hiệu nằm trong chính thân file (ADR 0279 lát 3) */}
         {sheet.blocks.map((b, i) =>
           b.slot ? <SlotParagraph key={`${b.slot}-${i}`} block={b} write={compose?.write} onChanged={onChanged} />
           : b.type === "heading" ? <h3 key={i} className="t14m mt-2">{runs(b)}</h3>
           : b.type === "table" && b.columns ? <PaperTable key={i} block={b} />
-          : <p key={i} className={cn("leading-relaxed", b.type === "bullet" && "pl-4")}>{b.type === "bullet" ? "– " : null}{runs(b)}</p>)}
+          : <p key={i} className={cn("leading-relaxed", b.type === "bullet" && "pl-4", b.place === "c" && "text-center", b.place === "r" && "text-right")}>{b.type === "bullet" ? "– " : null}{runs(b)}</p>)}
         {sheet.notes.map((n) => <p key={n} className="t12 text-neutral-500">{n}</p>)}
         {signers.length ? (
           <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${signers.length}, minmax(0, 1fr))` }}>

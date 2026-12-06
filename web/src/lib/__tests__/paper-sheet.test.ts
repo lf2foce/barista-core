@@ -48,6 +48,20 @@ describe("tờ giấy (0251)", () => {
     expect(old.sheet?.sign).toEqual([]);
   });
 
+  it("mẫu Word (ADR 0279 lát 3): đoạn giữ đậm / nghiêng và căn của file; tên và số nằm trong thân nên đầu tờ giấy trống", () => {
+    const blocks = [
+      { type: "para", text: "Độc lập - Tự do - Hạnh phúc", place: "c", runs: [{ t: "Độc lập - Tự do - Hạnh phúc", b: true }] },
+      { type: "para", text: "Ghi chú Khách A", place: "x", runs: [{ t: "Ghi chú ", i: true, b: "có" }, { t: "Khách A", k: "customer_name", layer: "record", b: true }] },
+    ];
+    const p = decodePage({ ...raw, sheet: { ...raw.sheet, title: "", number: "", blocks } });
+    if (p.kind !== "detail") return;
+    expect(p.sheet?.title).toBe("");
+    expect(p.sheet?.number).toBe("");
+    expect(p.sheet?.blocks[0]).toEqual({ type: "para", text: "Độc lập - Tự do - Hạnh phúc", place: "c", runs: [{ t: "Độc lập - Tự do - Hạnh phúc", b: true }] });
+    expect(p.sheet?.blocks[1].place).toBeUndefined();   // căn lạ ⇒ bỏ qua (căn trái)
+    expect(p.sheet?.blocks[1].runs).toEqual([{ t: "Ghi chú ", i: true }, { t: "Khách A", k: "customer_name", layer: "record", b: true }]);
+  });
+
   it("trang chi tiết cũ (không sheet) vẫn như trước", () => {
     const p = decodePage({ kind: "detail", title: "T", sections: [{ title: "A", fields: [{ label: "x", value: 1 }] }] });
     if (p.kind !== "detail") return;

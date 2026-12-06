@@ -24,6 +24,7 @@ from barista.api import (
     connectors,
     convert,
     docread,
+    docx_fill,
     entities,
     extra_fields,
     files,
@@ -106,7 +107,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.94.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.95.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -319,6 +320,9 @@ __version__ = "1.94.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              cần (cài khi đủ gói, lúc bật gói nào sau). ``papers.save_draft`` giữ hợp đồng vào cũ;
 #                              nội dung LƯU một hình (``signers`` [{who, name}], ``handout.blocks``). Migration base/006 — CẦN BẢO TRÌ. Gói dùng các khoá mới khai
 #                              ``requires-core >= 1.94``
+#                         1.95 (ADR 0279 lát 3, CHỈ THÊM): ``docx_fill`` — một cửa kiểm file Word (``check`` / ``BadDocx``), dàn bài (``outline``), ô ``{{khoá}}`` của file
+#                              (``tokens`` / ``problems``), điền tại chỗ (``fill``). Mẫu văn bản có thân là FILE WORD (``papers.upload_template``; giấy khuôn ``word``).
+#                              Migration base/007 — chỉ thêm
 
 __all__ = [
     "VN",
@@ -387,6 +391,7 @@ __all__ = [
     "day_of",
     "day_start",
     "docread",
+    "docx_fill",
     "dong",
     "entities",
     "extra_fields",
