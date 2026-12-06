@@ -234,7 +234,7 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[st
                              WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
     receivables = await ctx.all("""SELECT id, code, source, party, amount_vnd, paid_vnd, due_on, status, match_hints, match_keys, entity_id, invoice_no
                                    FROM acct.receivables WHERE status <> 'void'""")
-    # 0099: tiền về tài khoản của pháp nhân nào chỉ khớp khoản phải thu CỦA pháp nhân đó (thu hộ giữa pháp nhân chưa hỗ trợ — không đề xuất)
+    # 0099: tiền về tài khoản của pháp nhân nào chỉ TỰ khớp khoản phải thu CỦA pháp nhân đó — thu hộ giữa pháp nhân (ADR 0192) do người chọn khoản, không tự đề xuất
     out: dict[Any, dict[str, Any]] = {}
     for eid in {ln["entity_id"] for ln in lines}:
         for r in match_lines([ln for ln in lines if ln["entity_id"] == eid], [t for t in receivables if t["entity_id"] == eid],
@@ -246,7 +246,7 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[st
 
 async def _other_entity_hints(ctx: Ctx, unmatched: list[dict[str, Any]], receivables: list[dict[str, Any]]) -> None:
     """Dòng chưa khớp mà nội dung có MÃ KHOẢN của pháp nhân KHÁC ⇒ nói rõ (code biết, không để người / trợ lý đoán): tiền về nhầm tài khoản
-    pháp nhân. Vẫn không tự ghép — thu hộ giữa pháp nhân chưa hỗ trợ (0099); người quyết hoàn lại / chuyển nội bộ."""
+    pháp nhân. Vẫn không tự ghép (0099): người quyết — ghi thu hộ (hai chân, một mã cặp — ADR 0192), hoàn lại, hoặc bên trả chuyển lại."""
     if not unmatched:
         return
     from barista.api import name_key
@@ -261,8 +261,9 @@ async def _other_entity_hints(ctx: Ctx, unmatched: list[dict[str, Any]], receiva
             continue
         own, other = names.get(str(hit["entity_id"]), {}), names.get(str(r["entity_id"]), {})
         r["hint"] = (f"Mã {hit['code']} là khoản của pháp nhân {own.get('code', '?')} ({own.get('name', '')}) nhưng tiền về tài khoản pháp nhân "
-                     f"{other.get('code', '?')} — có thể bên trả chuyển nhầm tài khoản. Không ghép tự động (thu hộ giữa pháp nhân chưa hỗ trợ): "
-                     f"hỏi {hit['party'] or 'bên trả'} chuyển lại đúng tài khoản, hoặc chuyển nội bộ giữa hai pháp nhân rồi ghi thu bên {own.get('code', '?')}")
+                     f"{other.get('code', '?')} — có thể bên trả chuyển nhầm tài khoản. Không ghép tự động: đúng là tiền của khoản này thì “Ghi phiếu thu” chọn "
+                     f"{hit['code']} — hệ thống ghi thu hộ (sổ {other.get('code', '?')} phải trả {own.get('code', '?')}, sổ {own.get('code', '?')} phải thu "
+                     f"{other.get('code', '?')}, cùng mã cặp); không thì hỏi {hit['party'] or 'bên trả'} chuyển lại đúng tài khoản")
 
 
 RECONCILE_VIEW = {"": "Tất cả", "full": "Khớp đủ — ghi được ngay", "diff": "Lệch số tiền", "review": "Cần người xem"}
@@ -347,7 +348,7 @@ async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool
                     else f"Đã ghi phần đã nhận. Gợi ý: {_hint(rest, left, who)}. Hỏi {who} rồi xử lý phần còn lại — chưa xoá nợ."))
         task = (await ctx.call("flow.create_task", title=title[:300], notes=notes, due_on=(today()).isoformat()))["task_id"]
     return {"line_id": line["id"], "code": no, "payment_id": out["payment_id"], "amount_vnd": out["amount_vnd"], "diff": diff,
-            "line_left": out["line_left"], "task_id": task}
+            "line_left": out["line_left"], "task_id": task, "pair_key": out["pair_key"]}
 
 
 class ApplyLine(Input):
@@ -366,7 +367,8 @@ async def apply_line(ctx: Ctx, inp: ApplyLine) -> dict[str, Any]:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     res = await _apply(ctx, rows[0], inp.code, inp.confirm_payer)
     res["summary"] = f"Ghi {_vnd(res['amount_vnd'])} vào {res['code']}" + (
-        " · đã giao việc xử lý chênh lệch" if res["task_id"] else "")
+        " · đã giao việc xử lý chênh lệch" if res["task_id"] else "") + (
+        f" · thu hộ giữa hai pháp nhân — cặp công nợ nội bộ {res['pair_key']}" if res["pair_key"] else "")
     return res
 
 

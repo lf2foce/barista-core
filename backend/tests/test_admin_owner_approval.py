@@ -191,6 +191,8 @@ async def test_upgrade_installs_owner_chain_rules_once_for_an_existing_company()
                                      "acct.cancel_expense": "receivable_correction",       # + huỷ phiếu chi phí (0170)
                                      "acct.transfer_expense_entity": "receivable_correction",   # + chuyển pháp nhân phiếu chi phí (0183)
                                      "acct.write_off_dossier": "receivable_correction",   # + xoá phần thiếu của khoản lệch (0223)
+                                     "acct.intercompany_record": "receivable_correction",  # + ghi / đảo cặp công nợ giữa hai pháp nhân (0192)
+                                     "acct.intercompany_reverse": "receivable_correction",
                                      "onboard.sign": "onboard_signoff", "onboard.go_live": "onboard_go_live"}   # + đưa công ty vào dùng (0263)
         out = await ok(system_principal(tid), "admin.install_defaults", packs=["base", "finance"])
         assert out["chains"] == 1 and out["rules"] == len(ACCESS_RULES) and len(out["owners"]) == len(want)

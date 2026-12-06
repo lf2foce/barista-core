@@ -340,9 +340,14 @@ def pair_out(lines: list[dict[str, Any]], payouts: list[dict[str, Any]]) -> dict
     viên chưa ghép. Trả {id dòng: id lệnh chi}."""
     out: dict[Any, Any] = {}
     used: set[Any] = set()
-    by_ref = {p["bank_ref"]: p for p in payouts if p["bank_ref"]}
+    ids = {ln["id"] for ln in lines}
+    for p in payouts:   # thanh toán nội bộ (ADR 0192) đã ghép ĐÚNG dòng tiền ra khi ghi — không đoán lại
+        if p.get("line_id") in ids:
+            out[p["line_id"]] = p["id"]
+            used.add(p["id"])
+    by_ref = {p["bank_ref"]: p for p in payouts if p["bank_ref"] and p["id"] not in used}
     for ln in lines:
-        if (p := by_ref.get(ln["bank_ref"])) is not None and p["id"] not in used:
+        if ln["id"] not in out and (p := by_ref.get(ln["bank_ref"])) is not None and p["id"] not in used:
             out[ln["id"]] = p["id"]
             used.add(p["id"])
     for ln in sorted((x for x in lines if x["id"] not in out), key=lambda x: (x["paid_on"], str(x["id"]))):
@@ -361,11 +366,18 @@ async def _out_state(ctx: Ctx, since: date, until: date) -> tuple[list[dict[str,
                              FROM acct.bank_lines o LEFT JOIN acct.bank_accounts b ON b.id = o.bank_account_id
                              WHERE o.direction = 'out' AND o.received_on >= %s AND o.received_on <= %s ORDER BY o.received_on, o.id""", (since, until))
     lo, hi = since - timedelta(days=MATCH_DAYS), until + timedelta(days=MATCH_DAYS)
-    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind FROM acct.payouts
-                               WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
-                               UNION ALL SELECT id, bank_ref, total_vnd, bill_on, memo, supplier_name, 'bill' FROM acct.bills
-                               WHERE mode = 'paid' AND pay_account = 'cash:bank' AND cancelled_on IS NULL AND bill_on BETWEEN %s AND %s""",
-                            (lo, hi, lo, hi))   # 0170: phiếu chi phí đã trả ngay bằng chuyển khoản cũng là "lệnh chi trong hệ thống"
+    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind, NULL::uuid AS line_id
+                               FROM acct.payouts WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
+                               UNION ALL SELECT id, bank_ref, total_vnd, bill_on, memo, supplier_name, 'bill', NULL FROM acct.bills
+                               WHERE mode = 'paid' AND pay_account = 'cash:bank' AND cancelled_on IS NULL AND bill_on BETWEEN %s AND %s
+                               UNION ALL SELECT p.id, '', p.amount_vnd, p.posted_on, 'Công nợ nội bộ ' || p.pair_key, e.name, p.kind, p.out_line_id
+                               FROM acct.intercompany_pairs p
+                               JOIN core.legal_entities e ON e.id = CASE WHEN p.kind = 'settlement' THEN p.creditor_entity_id ELSE p.debtor_entity_id END
+                               WHERE p.kind IN ('settlement', 'paid_on_behalf') AND p.reverses_id IS NULL AND p.posted_on BETWEEN %s AND %s
+                                 AND NOT EXISTS (SELECT 1 FROM acct.intercompany_pairs r WHERE r.reverses_id = p.id)""",
+                            (lo, hi, lo, hi, lo - timedelta(days=MATCH_DAYS), hi))
+    # 0170: phiếu chi phí đã trả ngay bằng chuyển khoản cũng là "lệnh chi trong hệ thống"; ADR 0192: thanh toán nội bộ (đã ghép đúng dòng ra) và trả hộ
+    # chi phí cho pháp nhân khác (ghép theo số tiền + ngày như lệnh chi) cũng vậy
     return lines, payouts, pair_out(lines, payouts)
 
 

@@ -52,7 +52,9 @@ async def test_per_entity_balances_add_up_to_the_company(who: Who) -> None:
     assert parts == whole
 
 
-async def test_money_into_one_entity_cannot_pay_another_entitys_receivable(who: Who) -> None:
+async def test_money_into_one_entity_is_not_auto_matched_to_another_entitys_receivable_but_a_person_can_record_it_as_collection(who: Who) -> None:
+    """Đối soát không TỰ ghép tiền về tài khoản pháp nhân này với khoản của pháp nhân kia (chỉ nói rõ); người chọn khoản thì ghi THU HỘ — hai chân một mã
+    cặp (ADR 0192; đủ trường hợp ở ``test_intercompany_pair``)."""
     ketoan = await who("ketoan")
     f = await money_source.revenue(who, amount=61_000_000 + uuid.uuid4().int % 900_000, entity_code="MG")   # số tiền riêng: không khoản nào khác trùng số
     inv, fee = f["code"], f["fee"]
@@ -62,10 +64,9 @@ async def test_money_into_one_entity_cannot_pay_another_entitys_receivable(who: 
     row = next(r for r in (await q(ketoan, "acct.reconcile"))["rows"] if r["bank_ref"] == ref)
     assert row["state"] == "unmatched" and not row["code"]                                  # không đề xuất ghép sang pháp nhân khác
     assert inv in row["hint"] and "pháp nhân MG" in row["hint"] and "chuyển nhầm" in row["hint"]   # …nhưng code nói rõ: mã của pháp nhân khác
-    r = await executor.run(ketoan, "acct.apply_line", {"line_id": str(line), "code": inv})
-    assert r.status == "invalid" and "pháp nhân" in (r.error or "")
-    assert await owner_val("SELECT paid_vnd FROM acct.receivables WHERE code = %s", (inv,)) == 0
-    await ok(ketoan, "acct.ignore_line", line_id=line, note="Thử pháp nhân — nạp nhầm tài khoản")
+    out = await ok(ketoan, "acct.apply_line", line_id=str(line), code=inv)
+    assert out["pair_key"] and "thu hộ" in out["summary"]
+    assert await owner_val("SELECT paid_vnd FROM acct.receivables WHERE code = %s", (inv,)) == fee
 
 
 async def test_misa_export_is_split_by_entity(who: Who) -> None:

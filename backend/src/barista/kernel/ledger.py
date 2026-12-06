@@ -296,9 +296,11 @@ async def balances_on(ctx: Ctx, on: date, entity: UUID | None = None) -> list[di
            ORDER BY a.kind, a.code""", {"on": on, "e": entity})
 
 
-async def month_totals(ctx: Ctx, date_from: date, date_to: date, kinds: tuple[str, ...], entity: UUID | None = None) -> list[dict[str, Any]]:
+async def month_totals(ctx: Ctx, date_from: date, date_to: date, kinds: tuple[str, ...], entity: UUID | None = None,
+                       exclude_sources: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Phát sinh ròng (dương = nợ) theo (pháp nhân, tháng của NGÀY HẠCH TOÁN, tài khoản) cho các loại tài khoản ``kinds`` — đầu vào báo cáo kết quả
-    kinh doanh (0170): số chỉ từ sổ cái. Tháng là ``YYYY-MM`` của ``posted_on`` (ngày của công ty — 0169), không theo lúc ghi."""
+    kinh doanh (0170): số chỉ từ sổ cái. Tháng là ``YYYY-MM`` của ``posted_on`` (ngày của công ty — 0169), không theo lúc ghi. ``exclude_sources``: bỏ
+    bút toán có nguồn (``source``) trong danh sách — báo cáo GỘP mọi pháp nhân loại phần nội bộ giữa hai pháp nhân (ADR 0192 mục 5)."""
     bad = set(kinds) - set(KINDS)
     if bad:
         raise Invalid(f"loại tài khoản lạ: {', '.join(sorted(bad))}")
@@ -306,7 +308,18 @@ async def month_totals(ctx: Ctx, date_from: date, date_to: date, kinds: tuple[st
         """SELECT j.entity_id, to_char(j.posted_on, 'YYYY-MM') AS month, a.code, a.name, a.kind, sum(p.amount_vnd)::bigint AS amount_vnd
            FROM ledger.journals j JOIN ledger.postings p ON p.journal_id = j.id JOIN ledger.accounts a ON a.id = p.account_id
            WHERE j.posted_on BETWEEN %(f)s AND %(t)s AND a.kind = ANY(%(k)s) AND (%(e)s::uuid IS NULL OR j.entity_id = %(e)s)
-           GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 5, 3""", {"f": date_from, "t": date_to, "k": list(kinds), "e": entity})
+             AND NOT (j.source = ANY(%(x)s))
+           GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 5, 3""", {"f": date_from, "t": date_to, "k": list(kinds), "e": entity, "x": list(exclude_sources)})
+
+
+async def ref_totals(ctx: Ctx, prefixes: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Tổng dòng bút toán theo (pháp nhân của bút toán, tài khoản, tham chiếu ``source_ref``) của các tài khoản mã ``<tiền tố>:…`` — đầu vào của phép
+    đối chiếu hai sổ (ADR 0192: hai chân của một cặp công nợ nội bộ mang mã cặp ở tham chiếu; bút toán đảo giữ tham chiếu của bút toán gốc nên đảo một
+    chân lộ ra ở đúng mã cặp). ``first_on`` = ngày hạch toán sớm nhất của nhóm. Số dư = tổng dòng, không bảng cộng sẵn."""
+    return await ctx.all(
+        """SELECT j.entity_id, a.code, j.source_ref, sum(p.amount_vnd)::bigint AS amount_vnd, min(j.posted_on) AS first_on
+           FROM ledger.journals j JOIN ledger.postings p ON p.journal_id = j.id JOIN ledger.accounts a ON a.id = p.account_id
+           WHERE split_part(a.code, ':', 1) = ANY(%s) GROUP BY 1, 2, 3 ORDER BY 3, 1, 2""", (list(prefixes),))
 
 
 async def accounts_active_through(ctx: Ctx, codes: list[str], entity: UUID, through: date) -> set[str]:

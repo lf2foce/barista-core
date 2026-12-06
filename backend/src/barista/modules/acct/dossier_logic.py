@@ -204,7 +204,8 @@ def explain(ln: dict[str, Any], recs: list[dict[str, Any]], cands: list[dict[str
         own, here = entities.get(str(r["entity_id"]), {}), entities.get(str(ln["entity_id"]), {})
         add("other_entity", "high" if by_ref else "medium",
             f"{'Nội dung có mã' if by_ref else 'Số tiền và tên bên chuyển trùng khoản'} {r['code']} — khoản của pháp nhân {own.get('code', '?')} ({own.get('name', '')}), "
-            f"nhưng tiền về tài khoản pháp nhân {here.get('code', '?')}. Thu hộ giữa hai pháp nhân chưa hỗ trợ: cần chuyển nội bộ hoặc bên trả chuyển lại.",
+            f"nhưng tiền về tài khoản pháp nhân {here.get('code', '?')}. Đúng là tiền của khoản này thì ghi phiếu thu chọn khoản đó — hệ thống ghi thu hộ "
+            f"giữa hai pháp nhân (hai chân, cùng mã cặp); không thì hỏi bên trả chuyển lại.",
             {"receivable": r["code"], "receivable_entity": own.get("code", ""), "line_entity": here.get("code", ""), "rest_vnd": r["rest"], "by": "ref" if by_ref else "amount"},
             [r["code"]])
         break

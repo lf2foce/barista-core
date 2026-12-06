@@ -42,13 +42,18 @@ async def _drift(ctx: Ctx) -> tuple[tuple[int, list[str]], tuple[int, list[str]]
 
 @m.query("health_report", resource="acct", title="Sức khoẻ dữ liệu kế toán", internal=True, agent="deny", callers=("health",),
          why="health._collect (Sức khoẻ dữ liệu — health.overview, min_scope all): bất biến tiền của cả công ty. Trả {rank, issues, notes, "
-             "fresh} — số khoản / dòng lệch + tối đa vài mã để tra; không số tiền, không bên trả.")
+             "fresh} — số khoản / dòng lệch / cặp công nợ nội bộ chưa khớp (ADR 0192) + tối đa vài mã để tra; không số tiền, không bên trả.")
 async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     (n_ar, ar), (n_lines, lines) = await _drift(ctx)
+    from barista.modules.acct.intercompany import mismatches
+    ic = await mismatches(ctx)   # ADR 0192: hai sổ của một cặp công nợ nội bộ không đối xứng (một chân bị đảo riêng, lịch sử nạp thiếu)
     return {"rank": 5, "fresh": [], "notes": [], "issues": [
         {"key": "money_drift", "n": n_ar + n_lines, "title": "khoản phải thu / dòng sao kê lệch với phiếu thu (lỗi phần mềm)",
          "subtitle": ", ".join([*ar, *lines][:6]), "open": "acct.receivables",
-         "why": "{n} chỗ số đã thu không khớp tổng phiếu thu ⇒ báo ngay cho bên vận hành phần mềm; đừng sửa tay số dư"}]}
+         "why": "{n} chỗ số đã thu không khớp tổng phiếu thu ⇒ báo ngay cho bên vận hành phần mềm; đừng sửa tay số dư"},
+        {"key": "intercompany_mismatch", "n": len(ic), "title": "cặp công nợ nội bộ hai sổ chưa khớp", "subtitle": ", ".join(ic[:6]),
+         "open": "acct.intercompany",
+         "why": "{n} cặp công nợ giữa hai pháp nhân mà sổ bên này khác sổ bên kia ⇒ kế toán xem Công nợ nội bộ, đảo / ghi lại đủ cặp; không sửa tay một bên"}]}
 
 
 _drift_alerted: dict[str, date] = {}   # công ty → ngày đã báo (mỗi tiến trình) — vòng quét chạy liên tục, báo tối đa một lần / ngày

@@ -158,7 +158,8 @@ async def settle_line(ctx: Ctx, inp: SettleLine) -> dict[str, Any]:
     if over := [i.source_ref for i in inp.items if i.amount_vnd > found[(i.source, i.source_ref)]["rest"]]:
         raise Invalid(f"{len(over)} mục vượt số còn phải thu: {', '.join(over[:5])}")
     if other := [i.source_ref for i in inp.items if found[(i.source, i.source_ref)]["entity_id"] != line["entity_id"]]:
-        raise Invalid(f"{len(other)} mục thuộc pháp nhân khác pháp nhân nhận tiền — ghi tay bút toán nội bộ: {', '.join(other[:5])}")
+        raise Invalid(f"{len(other)} mục thuộc pháp nhân khác pháp nhân nhận tiền — bảng kê có khấu trừ chỉ ghi cho khoản cùng pháp nhân; ghi riêng từng "
+                      f"khoản ở Đối soát sao kê (thu hộ giữa pháp nhân): {', '.join(other[:5])}")
     if msg := await locked_message(ctx, line["entity_id"], line["received_on"]):
         raise Invalid(msg)
     await _accept(ctx, line)

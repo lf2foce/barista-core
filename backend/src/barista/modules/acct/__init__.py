@@ -61,7 +61,9 @@ Pack("finance", "Tài chính",
                      # 0183: chuyển pháp nhân của phiếu chi phí = đảo + ghi lại — cùng chuỗi sửa tiền
                      ("acct.transfer_expense_entity", "receivable_correction"),
                      # 0223: xoá phần thiếu của khoản lệch = giảm phải thu qua giấy báo có — cùng chuỗi, người duyệt khác người xin
-                     ("acct.write_off_dossier", "receivable_correction")),
+                     ("acct.write_off_dossier", "receivable_correction"),
+                     # ADR 0192: ghi / đảo cặp công nợ giữa hai pháp nhân là tiền ghi tay vào hai sổ — cùng chuỗi, người duyệt khác người xin
+                     ("acct.intercompany_record", "receivable_correction"), ("acct.intercompany_reverse", "receivable_correction")),
      kind="capability", requires=("directory",),
      rules="""- ĐỐI SOÁT TIỀN VỀ: ảnh / PDF SAO KÊ TÀI KHOẢN CỦA CÔNG TY ⇒ ĐỀ XUẤT acct__add_statement_line cho TỪNG dòng tiền VÀO (người xác nhận; source="image"; ngày, số tiền,
   nội dung chuyển khoản, bên chuyển, mã giao dịch chép đúng như ảnh — ô không đọc rõ để trống, KHÔNG đoán), rồi acct__reconcile để code khớp
@@ -128,6 +130,8 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
            actions=(A("acct.add_statement_line", "Nạp sao kê", style="primary"), A("acct.record_unapplied", "Tiền về chưa có khoản")),
            row_actions=(A("acct.apply_line", "Ghi phiếu thu", bind={"line_id": "id"}, prefill={"code": "code"},
                           when={"state": ["full", "short", "over", "amount_only", "unmatched"]}, style="primary"),
+                        # ADR 0192: tiền một pháp nhân khác của công ty chuyển trả công nợ nội bộ ⇒ ghép với dòng tiền ra của bên trả
+                        A("acct.intercompany_settle", "Thanh toán nội bộ", bind={"in_line_id": "id"}, when={"state": ["unmatched", "amount_only", "parked"]}),
                         A("acct.ignore_line", "Bỏ qua", bind={"line_id": "id"}))),
     Screen("receivables", "Khoản phải thu", "list.bullet.rectangle.portrait.fill", "acct.receivables", tint="teal", min_scope="all", group=G_AR,
            open=Open("acct.receivable_pay", {"code": "code"}, "Mã QR chuyển khoản"),
@@ -193,7 +197,7 @@ m.screens("accounting", (
 
 
 
-from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D), one-tap links (0281)
+from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D), one-tap links (0281), intercompany pairs (0192)
     asklinks,
     assurance,
     bank,
@@ -201,6 +205,7 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     dossier,
     expenses,
     goods,
+    intercompany,
     ledger_read,
     periods,
     placements,

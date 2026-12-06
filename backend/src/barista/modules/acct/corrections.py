@@ -35,7 +35,7 @@ from barista.api import (
     ui,
 )
 from barista.kernel import ledger
-from barista.modules.acct import m
+from barista.modules.acct import m, pairs
 from barista.modules.acct.cash_in import _accept
 from barista.modules.acct.common import LINE_LEFT, _vnd, locked_message, receivable_subject
 from barista.modules.acct.receivables import _target, void_books
@@ -208,9 +208,10 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
         await _guard(ctx, t, amount)
     left = amount
     payments = await ctx.all(
-        """SELECT p.id, p.line_id, p.received_on,
+        """SELECT p.id, p.line_id, p.received_on, ic.pair_key, ic.debtor_entity_id AS line_entity,
                   p.amount_vnd - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.payment_id = p.id) AS left_vnd
-           FROM acct.payments p WHERE p.receivable_id = %s ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (t["id"],))
+           FROM acct.payments p LEFT JOIN acct.intercompany_pairs ic ON ic.payment_id = p.id
+           WHERE p.receivable_id = %s ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (t["id"],))
     for p in payments:
         part = min(left, int(p["left_vnd"]))
         if part <= 0:
@@ -219,8 +220,17 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
             raise Invalid(f"Ngày đảo không được trước ngày thu {p['received_on']:%d/%m/%Y}")
         await ctx.one("SELECT id FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (p["line_id"],))
         rid = uuid4()
-        jid = (await ledger.post(ctx, key=f"acct.payment_reversal:{rid}", memo=f"Đảo phiếu thu {t['code']}: {reason}"[:300], source="acct.payment_reversal",
-                                ref=t["code"], lines=[(t["receivable_account"], part), ("unapplied:bank", -part)], entity=t["entity_id"], on=on)).journal_id
+        memo = f"Đảo phiếu thu {t['code']}: {reason}"
+        if p["pair_key"] is None:
+            jid = (await ledger.post(ctx, key=f"acct.payment_reversal:{rid}", memo=memo[:300], source="acct.payment_reversal",
+                                    ref=t["code"], lines=[(t["receivable_account"], part), ("unapplied:bank", -part)], entity=t["entity_id"], on=on)).journal_id
+        else:   # ADR 0192: phiếu thu hộ (tiền ở tài khoản pháp nhân khác) — đảo CẢ HAI CHÂN cùng mã cặp, tiền về lại chưa phân bổ của đúng dòng ở sổ bên giữ tiền
+            due = (await pairs.accounts(ctx, p["line_entity"]))[0]
+            owed = (await pairs.accounts(ctx, t["entity_id"]))[1]
+            jid = (await pairs.post(ctx, p["pair_key"], [
+                pairs.Leg(f"acct.payment_reversal:{rid}", t["entity_id"], on, [(t["receivable_account"], part), (due, -part)], "acct.payment_reversal", memo),
+                pairs.Leg(f"acct.payment_reversal:{rid}:ic", p["line_entity"], on, [(owed, part), ("unapplied:bank", -part)], f"{pairs.SOURCE}.collection",
+                          f"Đảo thu hộ {t['code']}: {reason}")]))[0].journal_id
         await ctx.exec("""INSERT INTO acct.corrections (id, kind, receivable_id, payment_id, amount_vnd, reason, corrects, corrected_on, journal_id, created_by)
                           VALUES (%s, 'payment_reversal', %s, %s, %s, %s, %s, %s, %s, core.me())""", (rid, t["id"], p["id"], part, reason, corrects, on, jid))
         await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd - %s, status = 'open', decided_by = core.me(), decided_at = now()

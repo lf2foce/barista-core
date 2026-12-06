@@ -79,7 +79,9 @@ _OLD_LINE = """(l.allocated_vnd > l.amount_vnd + l.deducted_vnd
                 OR l.allocated_vnd <> (SELECT coalesce(sum(p.amount_vnd), 0) FROM acct.payments p WHERE p.line_id = l.id)
                   - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x JOIN acct.payments p ON p.id = x.payment_id WHERE p.line_id = l.id)
                   + (SELECT coalesce(sum(r.amount_vnd), 0) FROM acct.recovery_receipts r WHERE r.line_id = l.id)
-                  + (SELECT coalesce(sum(t.amount_vnd), 0) FROM acct.placement_receipts t WHERE t.line_id = l.id))"""
+                  + (SELECT coalesce(sum(t.amount_vnd), 0) FROM acct.placement_receipts t WHERE t.line_id = l.id)
+                  + (SELECT coalesce(sum(CASE WHEN c.reverses_id IS NULL THEN c.amount_vnd ELSE -c.amount_vnd END), 0) FROM acct.intercompany_pairs c
+                     WHERE c.kind = 'settlement' AND c.in_line_id = l.id))"""   # ADR 0192: thanh toán nội bộ là một loại phân bổ của dòng vào
 
 
 async def test_set_based_drift_check_matches_the_per_row_definition() -> None:
@@ -88,7 +90,7 @@ async def test_set_based_drift_check_matches_the_per_row_definition() -> None:
         await conn.execute("""UPDATE acct.receivables SET paid_vnd = paid_vnd + 1 WHERE id IN (
                                   SELECT id FROM acct.receivables WHERE paid_vnd + 1 < amount_vnd ORDER BY id DESC LIMIT 2)""")
         await conn.execute("""UPDATE acct.bank_lines SET allocated_vnd = allocated_vnd + 1 WHERE id IN (
-                                  SELECT id FROM acct.bank_lines WHERE status = 'open' AND allocated_vnd + 1 < amount_vnd ORDER BY id LIMIT 2)""")
+                                  SELECT id FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND allocated_vnd + 1 < amount_vnd ORDER BY id LIMIT 2)""")
 
         async def ids(sql: str) -> list[Any]:
             return sorted(str(r["id"]) for r in await (await conn.execute(sql)).fetchall())   # type: ignore[arg-type]

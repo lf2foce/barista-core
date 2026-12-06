@@ -20,7 +20,7 @@ from barista.api import (
     today,
 )
 from barista.kernel import ledger
-from barista.modules.acct import m
+from barista.modules.acct import m, pairs
 from barista.modules.acct.common import _vnd, line_left, locked_message, receivable_subject
 from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
@@ -98,10 +98,11 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
         raise Invalid(f"{ref.upper()} đang “{AR_STATUS.get(t['status'], t['status'])}”")
     if amount > _rest(t):
         raise Invalid(f"Thu vượt số còn phải thu ({_vnd(_rest(t))})")
-    if line["entity_id"] != t["entity_id"]:   # 0099: thu hộ giữa hai pháp nhân cần bút toán nội bộ — chưa hỗ trợ, chặn rõ thay vì lệch sổ
-        names = await entities.names(ctx)
-        raise Invalid(f"Tiền về tài khoản của {names[str(line['entity_id'])]['name']}, khoản {t['code']} thuộc "
-                      f"{names[str(t['entity_id'])]['name']} — thu hộ giữa hai pháp nhân chưa hỗ trợ (kế toán ghi tay bút toán nội bộ)")
+    # 0099 / ADR 0192: tiền về tài khoản pháp nhân A cho khoản phải thu của pháp nhân B = THU HỘ — một cặp công nợ nội bộ: sổ A ghi tiền về (chưa phân bổ)
+    # đối ứng "phải trả B", sổ B ghi "phải thu A" đối ứng phải thu khách (phiếu thu như mọi phiếu thu); hai chân cùng mã cặp, cùng giao dịch
+    ic = line["entity_id"] != t["entity_id"]
+    if ic:
+        await pairs.refuse_locked(ctx, [(line["entity_id"], line["received_on"]), (t["entity_id"], line["received_on"])])
     await _accept(ctx, line)
     paid = t["paid_vnd"] + amount
     status = "paid" if paid == t["amount_vnd"] else "partial"
@@ -112,15 +113,27 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
     pid = await ctx.val("""INSERT INTO acct.payments (receivable_id, amount_vnd, fee_vnd, received_on, line_id, created_by, entity_id)
                            VALUES (%s, %s, %s, %s, %s, core.me(), %s) RETURNING id""",
                         (t["id"], amount, fee_now, line["received_on"], line["id"], t["entity_id"]))
+    cash_side = (await pairs.accounts(ctx, line["entity_id"]))[0] if ic else "unapplied:bank"   # sổ B: tiền nằm ở "phải thu A", không ở ngân hàng của B
     if t["nature"] in ("revenue", "deferred"):   # deferred (0147): thu tiền chỉ giảm phải thu — doanh thu nhận trước vẫn đứng ở `deferred:<pháp nhân>`
-        lines = [("unapplied:bank", amount), (t["receivable_account"], -amount)]
+        lines = [(cash_side, amount), (t["receivable_account"], -amount)]
     else:
         to = f"{'held' if t['nature'] == 'pass_through' else 'deposit'}:{t['payee_key']}"
         await ledger.ensure_account(ctx, to, f"{'Giữ hộ' if t['nature'] == 'pass_through' else 'Cọc giữ'} — {t['payee_name'] or t['party']}",
                                     "liability")
-        lines = [("unapplied:bank", amount), (to, -(amount - fee_now))] + ([(t["revenue_account"], -fee_now)] if fee_now else [])
-    await ledger.post(ctx, key=f"acct.payment:{pid}", memo=f"Thu {t['label']}", source="acct.payment", ref=t["code"], lines=lines,
-                      entity=t["entity_id"], on=line["received_on"])   # phiếu thu mang ngày tiền về (như acct.payments.received_on)
+        lines = [(cash_side, amount), (to, -(amount - fee_now))] + ([(t["revenue_account"], -fee_now)] if fee_now else [])
+    pair_key = ""
+    if not ic:
+        await ledger.post(ctx, key=f"acct.payment:{pid}", memo=f"Thu {t['label']}", source="acct.payment", ref=t["code"], lines=lines,
+                          entity=t["entity_id"], on=line["received_on"])   # phiếu thu mang ngày tiền về (như acct.payments.received_on)
+    else:   # hai chân, một mã cặp: sổ B — phiếu thu (khoá chống lặp của phiếu thu như thường); sổ A — tiền về chưa phân bổ chuyển sang "phải trả B"
+        pair_key = pairs.new_key()
+        owed = (await pairs.accounts(ctx, t["entity_id"]))[1]
+        await pairs.post(ctx, pair_key, [
+            pairs.Leg(f"acct.payment:{pid}", t["entity_id"], line["received_on"], lines, "acct.payment", f"Thu {t['label']} — {t['code']} (thu hộ)"),
+            pairs.Leg(f"acct.payment:{pid}:ic", line["entity_id"], line["received_on"], [("unapplied:bank", amount), (owed, -amount)],
+                      f"{pairs.SOURCE}.collection", f"Thu hộ {t['code']} — {t['label']}")])
+        await pairs.record(ctx, pair_key=pair_key, kind="collection", creditor=t["entity_id"], debtor=line["entity_id"], amount=amount, on=line["received_on"],
+                           line_key=f"payment:{pid}", doc=t["code"], reason=(line["bank_ref"] or line["memo"])[:200], payment_id=pid)
     await ctx.exec("UPDATE acct.receivables SET paid_vnd = %s, status = %s WHERE id = %s", (paid, status, t["id"]))
     ctx.emit("acct.payment_received", receivable_id=t["id"], code=t["code"], source=t["source"], source_ref=t["source_ref"], paid_vnd=paid,
              amount_vnd=t["amount_vnd"], payment_vnd=amount)
@@ -129,7 +142,7 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
                       decided_by = core.me(), decided_at = now() WHERE id = %s AND direction = 'in'""", (allocated, allocated, line["id"]))
     line["allocated_vnd"] = allocated
     return {"ref": t["code"], "status": status, "amount_vnd": amount, "payment_id": pid, "fee_vnd": fee_now, "party": t["party"],
-            "line_id": line["id"], "line_left": line_left(line)}
+            "line_id": line["id"], "line_left": line_left(line), "pair_key": pair_key}
 
 
 # Ô của MỘT dòng sao kê → (nhãn, tên cột hay gặp trong file ngân hàng) — MỘT nguồn cho form, mẫu Excel và bộ đọc sao kê theo tài khoản (``bank.py``);

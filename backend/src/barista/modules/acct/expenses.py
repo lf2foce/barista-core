@@ -537,9 +537,11 @@ def _months(a: date, b: date) -> list[str]:
     return out
 
 
-def pnl_from(rows: list[dict[str, Any]], months: list[str], entity_codes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def pnl_from(rows: list[dict[str, Any]], months: list[str], entity_codes: dict[str, dict[str, Any]],
+             by_entity_rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Hàm thuần: dòng phát sinh sổ cái (pháp nhân, tháng, tài khoản, loại, số ròng dương = nợ) ⇒ báo cáo. Doanh thu = −phát sinh ròng (bên Có), chi phí =
-    phát sinh ròng (bên Nợ); lãi sau vận hành = doanh thu − chi phí. Mọi số dương theo bản chất (giảm doanh thu ⇒ số âm trong tháng đó)."""
+    phát sinh ròng (bên Nợ); lãi sau vận hành = doanh thu − chi phí. Mọi số dương theo bản chất (giảm doanh thu ⇒ số âm trong tháng đó). ``by_entity_rows``:
+    dòng cho phần theo từng pháp nhân khi khác ``rows`` (báo cáo gộp đã loại phần nội bộ, sổ từng pháp nhân vẫn đủ — ADR 0192 mục 5)."""
     def section(kind: str) -> dict[str, Any]:
         sign = -1 if kind == "revenue" else 1
         acc: dict[str, dict[str, Any]] = {}
@@ -555,7 +557,7 @@ def pnl_from(rows: list[dict[str, Any]], months: list[str], entity_codes: dict[s
     rev, exp = section("revenue"), section("expense")
     profit = {mth: rev["by_month"][mth] - exp["by_month"][mth] for mth in months}
     per: dict[str, dict[str, Any]] = {}
-    for r in rows:
+    for r in rows if by_entity_rows is None else by_entity_rows:
         e = entity_codes.get(str(r["entity_id"]), {})
         x = per.setdefault(str(r["entity_id"]), {"entity": e.get("code", ""), "name": e.get("name", ""), "revenue": 0, "expenses": 0,
                                                  "operating_profit": 0, "by_month": dict.fromkeys(months, 0)})
@@ -575,8 +577,14 @@ async def _pnl(ctx: Ctx, inp: PnlIn) -> dict[str, Any]:
     eid = await entities.resolve(ctx, inp.entity_code) if inp.entity_code.strip() else None
     rows = await ledger.month_totals(ctx, a, b, ("revenue", "expense"), eid)
     ents = await entities.names(ctx)
-    return {"from": a.isoformat(), "to": b.isoformat(), "entity": ents[str(eid)]["code"] if eid else "", "basis": "ledger",
-            **pnl_from(rows, _months(a, b), ents)}
+    if eid is not None:
+        return {"from": a.isoformat(), "to": b.isoformat(), "entity": ents[str(eid)]["code"], "basis": "ledger", **pnl_from(rows, _months(a, b), ents)}
+    # GỘP mọi pháp nhân (ADR 0192 mục 5): doanh thu / chi phí của hoá đơn dịch vụ NỘI BỘ là cùng một đồng tiền ở hai sổ — không tính vào số "ra ngoài";
+    # phần theo từng pháp nhân giữ nguyên sổ của pháp nhân đó
+    from barista.modules.acct.pairs import SOURCE
+    group = await ledger.month_totals(ctx, a, b, ("revenue", "expense"), None, exclude_sources=(f"{SOURCE}.service_invoice", f"{SOURCE}.service_invoice.reversal"))
+    return {"from": a.isoformat(), "to": b.isoformat(), "entity": "", "basis": "ledger", "eliminated": "intercompany",
+            **pnl_from(group, _months(a, b), ents, by_entity_rows=rows)}
 
 
 @m.query("pnl_data", resource="ledger", title="Kết quả kinh doanh (số liệu)", min_scope="all")
@@ -610,7 +618,8 @@ async def pnl(ctx: Ctx, inp: PnlIn) -> dict[str, Any]:
         kpis=[ui.kpi("Doanh thu", d["revenue"]["total"], "money"), ui.kpi("Chi phí", d["expenses"]["total"], "money"),
               ui.kpi("Lãi (lỗ) sau vận hành", profit, "money", tone="green" if profit >= 0 else "red")],
         note="Số từ sổ cái: tài khoản loại doanh thu / chi phí theo ngày hạch toán (huỷ / đảo nằm ở tháng của bút toán đảo). Chưa gồm thuế TNDN, khấu hao, "
-             "phân bổ chi phí trả trước — chỉ những gì đã ghi sổ. Tiền thu hộ, tiền cọc, doanh thu nhận trước chưa ghi nhận không phải doanh thu.")
+             "phân bổ chi phí trả trước — chỉ những gì đã ghi sổ. Tiền thu hộ, tiền cọc, doanh thu nhận trước chưa ghi nhận không phải doanh thu."
+             + (" Gộp mọi pháp nhân: không tính hoá đơn dịch vụ nội bộ giữa các pháp nhân (Công nợ nội bộ)." if d.get("eliminated") else ""))
 
 
 # ── Hợp đồng chỉ đọc cho gói so sánh với sổ cái (0219 — ngân sách so với thực tế) ──
