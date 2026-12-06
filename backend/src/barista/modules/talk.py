@@ -397,8 +397,10 @@ async def _deliver(ctx: Ctx, kind: str, sid: UUID, body: str, mentions: list[str
     await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, last_read_id, reason) VALUES (%s, core.me(), %s, 'posted')
                       ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true, last_read_id = EXCLUDED.last_read_id""", (tid, mid))
     for uid, _ in mentioned:
-        await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason) VALUES (%s, %s, 'mentioned')
-                          ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true""", (tid, uid))
+        # người được nhắc lần đầu: chỉ tin này trở đi là "chưa đọc" — lịch sử trước đó của luồng không dội thành hàng trăm tin chưa đọc
+        await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason, last_read_id)
+                          VALUES (%s, %s, 'mentioned', coalesce((SELECT max(x.id) FROM talk.messages x WHERE x.thread_id = %s AND x.id < %s), 0))
+                          ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true""", (tid, uid, tid, mid))
     # Thông báo KHÔNG chép chữ tin (0115): hộp thông báo đọc được cả sau khi người nhận mất quyền xem hồ sơ — chữ chỉ đọc trong luồng, qua RLS
     await ctx.notify([u for u, _ in mentioned], kind="mention", title=f"{ctx.p.name} nhắc anh/chị: {subj['title']}",
                      push="Anh/chị được nhắc trong một trao đổi", open=_open(kind, sid))
@@ -1048,8 +1050,9 @@ async def _add_people(ctx: Ctx, room_id: UUID, emails: list[str]) -> list[UUID]:
         if await ctx.val("""INSERT INTO talk.room_members (room_id, user_id, added_by) VALUES (%s, %s, core.me())
                             ON CONFLICT DO NOTHING RETURNING user_id""", (room_id, uid)):
             added.append(uid)
-    await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason)
-                      SELECT t.id, rm.user_id, 'follow' FROM talk.threads t JOIN talk.room_members rm ON rm.room_id = t.subject_id
+    # người MỚI vào phòng: tin có trước lúc vào coi như đã đọc (vẫn kéo lên xem được); người đã ở phòng giữ nguyên mốc đọc
+    await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason, last_read_id)
+                      SELECT t.id, rm.user_id, 'follow', coalesce(t.last_message_id, 0) FROM talk.threads t JOIN talk.room_members rm ON rm.room_id = t.subject_id
                       WHERE t.subject_kind = 'talk.room' AND t.subject_id = %s
                       ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true""", (room_id,))
     if tid := await ctx.val("SELECT id FROM talk.threads WHERE subject_kind = 'talk.room' AND subject_id = %s", (room_id,)):
@@ -1255,8 +1258,9 @@ async def seat_room(ctx: Ctx, inp: RoomRef) -> dict[str, Any]:
         raise NotFound("Không thấy phòng (hoặc anh/chị không ở trong phòng)")
     tid = await ctx.val("""INSERT INTO talk.threads (subject_kind, subject_id, title) VALUES ('talk.room', %s, %s)
                            ON CONFLICT (tenant_id, subject_kind, subject_id) DO UPDATE SET title = EXCLUDED.title RETURNING id""", (r["id"], r["name"]))
-    await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason) SELECT %s, rm.user_id, 'follow' FROM talk.room_members rm WHERE rm.room_id = %s
-                      ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true""", (tid, r["id"]))
+    await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, reason, last_read_id)
+                      SELECT %s, rm.user_id, 'follow', coalesce((SELECT last_message_id FROM talk.threads WHERE id = %s), 0) FROM talk.room_members rm WHERE rm.room_id = %s
+                      ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true""", (tid, tid, r["id"]))
     await ctx.exec("""UPDATE talk.members SET following = false WHERE thread_id = %s AND following
                       AND user_id NOT IN (SELECT user_id FROM talk.room_members WHERE room_id = %s)""", (tid, r["id"]))
     await _signal(ctx, tid)

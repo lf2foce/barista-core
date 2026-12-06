@@ -164,6 +164,32 @@ async def test_new_room_shows_up_for_added_people_before_any_message(who: Who) -
     assert (await executor.query(sale3, "talk.thread", {"subject_kind": "talk.room", "subject_id": rid})).ok
 
 
+async def test_someone_added_or_first_mentioned_later_does_not_get_the_old_history_as_unread(who: Who) -> None:
+    truonga, sale1, sale3 = await who("truonga"), await who("sale1"), await who("sale3")
+    out = await ok(truonga, "talk.create_room", name=f"Phòng có lịch sử {uuid.uuid4().hex[:4]}", members=[sale1.email])
+    rid = str(out["room_id"])
+    subj = {"subject_kind": "talk.room", "subject_id": rid}
+    for i in range(3):
+        await ok(truonga, "talk.post", **subj, body=f"Tin cũ {i}")
+
+    def row(inbox: dict[str, Any]) -> dict[str, Any]:
+        return next(i for i in inbox["items"] if i["subject_id"] == rid)
+
+    await ok(truonga, "talk.add_members", room_id=rid, members=[sale3.email])
+    assert row(await q(sale3, "talk.inbox"))["unread"] == 0                                    # tin có trước lúc vào phòng: không tính chưa đọc
+    assert row(await q(sale1, "talk.inbox"))["unread"] == 3                                    # người đã ở phòng: mốc đọc giữ nguyên
+    await ok(truonga, "talk.post", **subj, body="Tin mới sau khi thêm người")
+    assert row(await q(sale3, "talk.inbox"))["unread"] == 1
+    # hồ sơ: người được @nhắc lần đầu chỉ thấy từ tin nhắc trở đi là chưa đọc
+    lead = await ok(sale1, "crm.create_lead", name=f"Khách có trao đổi {uuid.uuid4().hex[:4]}", phone=fresh_phone(), offering_code="HSR")
+    ls = {"subject_kind": "crm.lead", "subject_id": str(lead["lead_id"])}
+    for i in range(3):
+        await ok(sale1, "talk.post", **ls, body=f"Ghi chú {i}")
+    await ok(sale1, "talk.post", **ls, body="Anh xem giúp", mentions=[truonga.email])
+    mine = next(i for i in (await q(truonga, "talk.inbox"))["items"] if i["subject_id"] == ls["subject_id"])
+    assert mine["unread"] == 1 and mine["mentioned"] == 1
+
+
 async def test_the_same_card_shared_many_times_is_computed_once_per_thread_open(who: Who, monkeypatch: Any) -> None:
     """Thẻ trùng (cùng truy vấn + tham số) chỉ chạy lại MỘT lần mỗi lần mở luồng — chia sẻ một thẻ nặng nhiều lần không nhân tải."""
     from barista.modules import talk

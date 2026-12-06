@@ -32,7 +32,7 @@ async def suggestions(p: Principal) -> list[dict[str, Any]]:
     """Mọi gợi ý cho ``p`` từ các nguồn module khai — nguồn lỗi / gói tắt thì bỏ qua (không làm hỏng cả buổi sáng)."""
     out: list[tuple[int, int, dict[str, Any]]] = []
     for src in attention.SOURCES:
-        r = await executor.query(p, src.query, {})
+        r = await executor.query(p, src.query, {}, count=False)   # nguồn gợi ý tự chạy, không phải người mở màn (ADR 0260)
         if not r.ok or not isinstance(r.output, list):
             continue
         out += [(int(s.get("rank", 500)), src.rank, s) for s in r.output if isinstance(s, dict) and s.get("command") and s.get("key")]
@@ -208,7 +208,10 @@ async def cards(p: Principal) -> list[dict[str, Any]]:
         cur = await conn.execute("SELECT count(*) AS n FROM core.proposals WHERE day = %s AND key NOT LIKE %s AND key NOT LIKE %s",
                                  (day, OUTSIDE + ":%", AUTO + ":%"))   # thẻ luật tự động (0246) cũng không thay lượt soạn buổi sáng
         row = await cur.fetchone()
-    if not row or not row["n"]:
+        # soạn theo yêu cầu khi mở màn cũng là việc TỰ CHẠY của công ty (ADR 0270 mục F): chỉ khi công ty đã bật việc nền "đề xuất buổi sáng" —
+        # cùng công tắc với ``run_once``; tắt ⇒ chỉ hiện thẻ đã có (ứng dụng ngoài / luật tự động soạn, thẻ chờ đối soát)
+        on = await background.is_on(conn, p.tenant_id, background.MORNING)
+    if on and (not row or not row["n"]):
         await prepare(p, day)
     async with db.tenant_tx(p, read_only=True) as conn:
         # thẻ đang chạy / lỗi hôm nay vẫn hiện (người thấy kết cục, không biến mất — rà 22/11); thẻ CẦN ĐỐI SOÁT hiện tới khi có người đóng, dù từ hôm nào

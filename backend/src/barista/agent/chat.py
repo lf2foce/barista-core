@@ -874,7 +874,7 @@ async def instructions(p: Principal) -> str:
         for name, label in pk.context if pk.key in on else ():
             op = registry.get(name)
             if op and executor.allowed(p, op):
-                r = await executor.query(p.as_agent(), op.name, {})
+                r = await executor.query(p.as_agent(), op.name, {}, count=False)   # ngữ cảnh nạp sẵn, không ai mở màn (ADR 0260)
                 if r.status == "ok" and r.output:
                     context.append(f"- {label}: " + "; ".join(o["label"] for o in r.output))
     # Công ty làm gì = hồ sơ công ty (cấu hình riêng, admin.set_profile) — KHÔNG viết cứng ngành; phân hệ = các gói đang bật

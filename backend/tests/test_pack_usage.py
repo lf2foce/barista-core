@@ -157,3 +157,15 @@ async def test_reads_are_counted_per_query_so_unused_screens_show_up_and_desk_ca
     assert by["accounting/payables"]["reads"] == 0 and by["accounting/payables"]["state"] == "unused"
     assert [r["reads"] for r in page["rows"]] == sorted(r["reads"] for r in page["rows"])           # ít dùng nhất lên đầu
     assert next(k for k in page["kpis"] if k["label"] == "Chưa ai mở")["value"] >= 1
+
+
+async def test_the_desk_and_morning_suggestions_load_their_own_figures_without_counting_as_opens() -> None:
+    """Bàn việc và gợi ý buổi sáng TỰ chạy truy vấn của các màn — không phải người mở màn, nên không được vào bộ đếm (trước đây mọi mục bàn việc đều
+    ra cùng một số lượt, kể cả màn không ai mở)."""
+    from barista.agent import desk, morning
+
+    _, _, staff = await _company("bàn việc")
+    usage._pending.clear()
+    await desk.desk(staff)
+    await morning.suggestions(staff)
+    assert not usage._pending

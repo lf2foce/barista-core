@@ -45,7 +45,7 @@ _flights: dict[tuple[Any, ...], tuple[asyncio.Task[executor.Result], asyncio.Eve
 async def _source(p: Principal, name: str, inp: dict[str, Any], passed: asyncio.Event) -> executor.Result:
     async with _gate():
         passed.set()
-        return await executor.query(p, name, inp)
+        return await executor.query(p, name, inp, count=False)   # bàn việc tự tải số của từng mục, không phải người mở màn (ADR 0260)
 
 
 def _flight(p: Principal, name: str, inp: dict[str, Any]) -> tuple[asyncio.Task[executor.Result], asyncio.Event]:

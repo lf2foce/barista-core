@@ -202,7 +202,7 @@ def _owns(ctx: Ctx, ev: dict[str, Any], held: int) -> bool:
 
 
 async def _may_change(ctx: Ctx, ev: dict[str, Any]) -> None:
-    """Sửa một lịch: quyền đặt lịch ở đội của lịch (``_may_write_at``), HOẶC đó là lịch của chính mình (``_owns``). RLS chặn lần nữa ở DB."""
+    """Sửa một lịch: quyền đặt lịch ở đội của lịch (``_may_write_at``), HOẶC đó là lịch của chính mình (``_owns``). DB chặn lần nữa bằng chính sách ``p_write`` (migration 002)."""
     if ctx.p.user_id is not None and ev["created_by"] == ctx.p.user_id and not ev["source"]:
         held = await ctx.val("SELECT count(*) FROM schedule.bookings WHERE event_id = %s AND released_at IS NULL", (ev["id"],)) or 0
         if _owns(ctx, ev, held):
@@ -264,6 +264,9 @@ async def _guarded(ctx: Ctx, sql: Any, params: Any) -> Any:
 async def _event(ctx: Ctx, event_id: UUID, *, lock: bool = True) -> dict[str, Any]:
     row = await ctx.one("SELECT * FROM schedule.events WHERE id = %s" + (" FOR UPDATE" if lock else ""), (event_id,))
     if row is None:
+        # khoá dòng đi qua chính sách SỬA của DB (``p_write``): người chỉ xem được lịch (tham dự, được xếp) không khoá được ⇒ nói rõ là không được sửa
+        if lock and await ctx.val("SELECT 1 FROM schedule.events WHERE id = %s", (event_id,)):
+            raise Denied("Chỉ sửa được lịch do chính bạn tạo, hoặc lịch ở đội bạn có quyền đặt lịch")
         raise NotFound("Không thấy lịch (hoặc ngoài phạm vi sửa của bạn)")
     return row
 

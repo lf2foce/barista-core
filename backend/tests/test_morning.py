@@ -136,3 +136,24 @@ async def test_team_task_nobody_took_goes_to_the_direct_lead_only(who: Who) -> N
     assert mine and mine[0]["command"] == "flow.adjust_task" and "ít việc nhất" in mine[0]["reason"]
     assert not any((c.get("input") or {}).get("task_id") == str(t["task_id"]) for c in await morning.suggestions(gd))   # giám đốc không nhận trùng
 
+
+
+async def test_opening_the_cards_drafts_nothing_while_the_company_has_the_morning_job_off(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Không gì tự chạy khi công ty chưa bật (ADR 0270 mục F): mở "Chờ tôi duyệt" / bàn việc chỉ ĐỌC thẻ đã có, không tự soạn đề xuất mới."""
+    from barista.kernel import background
+
+    sale = await who("sale1")
+    calls: list[Any] = []
+
+    async def spy(p: Principal, day: Any) -> None:
+        calls.append(p.user_id)
+    monkeypatch.setattr(morning, "prepare", spy)
+    await owner_val("DELETE FROM core.proposals WHERE tenant_id = %s AND user_id = %s AND day = %s RETURNING 1", (sale.tenant_id, sale.user_id, today()))
+    await owner_val("UPDATE core.background SET enabled = false WHERE tenant_id = %s AND job = %s RETURNING 1", (sale.tenant_id, background.MORNING))
+    try:
+        await morning.cards(sale)
+        assert calls == []
+    finally:
+        await owner_val("UPDATE core.background SET enabled = true WHERE tenant_id = %s AND job = %s RETURNING 1", (sale.tenant_id, background.MORNING))
+    await morning.cards(sale)
+    assert calls == [sale.user_id]

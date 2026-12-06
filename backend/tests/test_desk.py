@@ -86,7 +86,7 @@ async def test_a_source_that_fails_is_shown_unchecked_not_as_nothing_to_do(who: 
     sale1 = await who("sale1")
     real = executor.query
 
-    async def broken(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def broken(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         return executor.Result("error", error="hỏng thử") if name == "flow.tasks" else await real(p, name, inp)
     monkeypatch.setattr(executor, "query", broken)
     sec = _sections(await desk.desk(sale1))["tasks"]
@@ -132,7 +132,7 @@ async def test_a_broken_signal_or_slow_source_is_unchecked_too(who: Who, monkeyp
 
     query = executor.query
 
-    async def slow(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def slow(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         if name == "flow.tasks":
             await asyncio.sleep(10)
         return await query(p, name, inp)
@@ -158,7 +158,7 @@ async def test_concurrent_askers_share_one_run_and_a_timeout_never_cancels_it(wh
     finished: list[str] = []
     query = executor.query
 
-    async def counting(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def counting(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         calls.append(name)
         if name == "flow.tasks":
             await asyncio.sleep(0.6)
@@ -190,7 +190,7 @@ async def test_no_result_is_reused_across_requests(who: Who, monkeypatch: pytest
     calls: list[str] = []
     query = executor.query
 
-    async def counting(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def counting(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         calls.append(name)
         return await query(p, name, inp)
     monkeypatch.setattr(executor, "query", counting)
@@ -204,7 +204,7 @@ async def test_an_unexpected_failure_costs_one_entry_not_the_whole_desk(who: Who
     sale1 = await who("sale1")
     query, spec = executor.query, workspaces.screen_spec
 
-    async def exploding(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def exploding(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         if name == "flow.tasks":
             raise ConnectionError("mất kết nối thử")
         return await query(p, name, inp)
@@ -236,7 +236,7 @@ async def test_whole_desk_deadline_and_the_rail_count(who: Who, monkeypatch: pyt
 
     query = executor.query
 
-    async def slow(p: Principal, name: str, inp: dict[str, Any] | None = None) -> executor.Result:
+    async def slow(p: Principal, name: str, inp: dict[str, Any] | None = None, **kw: Any) -> executor.Result:
         await asyncio.sleep(0.2)
         return await query(p, name, inp)
     monkeypatch.setattr(executor, "query", slow)

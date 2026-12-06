@@ -219,6 +219,27 @@ async def test_moving_a_whole_series_carries_its_cancelled_and_edited_exceptions
                                                          (f"{first + timedelta(days=3)} 20:00", True), (f"{first + timedelta(days=5)} 06:00", False)]
 
 
+async def test_the_database_itself_refuses_edits_from_people_who_can_only_see_an_event(co: dict[str, Any]) -> None:
+    """Quyền hai tầng: người tham dự THẤY lịch nhưng không sửa được — kể cả khi ghi thẳng vào bảng (chính sách ``p_write``), không chỉ ở lệnh."""
+    w = co["who"]
+    day = MON + timedelta(days=42)
+    made = await ok(w["dpa"], "schedule.create", **_ev(co, day, "08:00", "08:30", "ra", title="Họp có khách mời", attendee_emails=[_email(co, "nv3")],
+                                                       repeat="weekly", repeat_count=2))
+    eid = (await _occ(made["series_id"]))[0]["id"]
+
+    async def raw(p: Principal, sql: LiteralString, params: Any) -> int:
+        async with db.tenant_tx(p, rollback=True) as conn:
+            return (await conn.execute(sql, params)).rowcount
+
+    assert await _sql_count(w["nv3"], "SELECT count(*) AS n FROM schedule.events WHERE id = %s", (eid,)) == 1          # người tham dự thấy dòng
+    assert await raw(w["nv3"], "UPDATE schedule.events SET title = 'Sửa chui' WHERE id = %s", (eid,)) == 0             # nhưng DB không cho sửa
+    assert await raw(w["nv3"], "UPDATE schedule.series SET title = 'Sửa chui' WHERE id = %s", (made["series_id"],)) == 0
+    assert await raw(w["dpa"], "UPDATE schedule.events SET title = 'Người tạo sửa' WHERE id = %s", (eid,)) == 1         # người tạo / điều phối đội: được
+    assert await raw(w["dpc"], "UPDATE schedule.events SET title = 'Đội khác sửa' WHERE id = %s", (eid,)) == 0          # điều phối ĐỘI KHÁC: không
+    r = await executor.run(w["nv3"], "schedule.move", {"event_id": str(eid), "day": day.isoformat(), "start": "09:00", "end": "09:30", "scope": "this"})
+    assert r.status == "denied" and "Chỉ sửa được lịch" in r.error
+
+
 async def test_an_endless_daily_series_is_materialised_ninety_days_ahead_and_extended_without_duplicates(co: dict[str, Any]) -> None:
     w = co["who"]
     start = today() + timedelta(days=3)
