@@ -21,7 +21,8 @@ Pack("finance", "Tài chính",
      roles={
          "accountant": Role("Kế toán", ai_tier="manager",
                             tools=("acct.receivables", "acct.receivable_detail", "acct.cashflow", "acct.reconcile", "acct.unapplied", "acct.cash_brief",
-                                   "acct.cash_moves", "acct.payouts", "acct.remittances", "acct.payout_checks", "acct.out_lines", "acct.payables",
+                                   "acct.cash_moves", "acct.payouts", "acct.payout_view", "acct.slips", "acct.remittances", "acct.payout_checks", "acct.out_lines",
+                                   "acct.payables",   # payout_view / slips (ADR 0280): trợ lý đọc được lệnh chi kèm chứng từ; tải UNC + xác nhận vẫn do người
                                    "acct.misa_export", "acct.vat_summary", "acct.pnl", "acct.balances", "acct.expenses", "acct.apply_statement",
                                    "acct.apply_line", "acct.record_payment", "acct.confirm_payout", "flow.tasks",
                                    "acct.dossiers", "acct.dossier"),   # 0218; 0223 hồ sơ khoản lệch

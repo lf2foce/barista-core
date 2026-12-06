@@ -216,6 +216,26 @@ async def test_a_slip_for_another_amount_stops_the_confirmation_and_an_unreadabl
     assert {str(x["id"]) for x in listed} >= {late.output["slip_id"], r.output["slip_id"]} and r2.output["slip_id"] not in {str(x["id"]) for x in listed}
 
 
+async def test_the_assistant_reads_the_payout_with_its_slip_but_never_uploads_or_confirms_on_its_own(co: dict[str, Any]) -> None:
+    """Trợ lý của kế toán trả lời "đã chi khoản nào, chứng từ đâu, pháp nhân nào chi" bằng đúng trang người xem; tải chứng từ và bỏ chứng từ là việc của người,
+    xác nhận đã chuyển chỉ thành thẻ đề xuất chờ người bấm."""
+    kt = await who(co, "ketoan")
+    agent = kt.as_agent()
+    pid = await payout(co, 4_400_000, f"Công ty Bốn {uuid.uuid4().hex[:4]}")
+    with Reader(slip_text("4.400.000", "FTEEE555", "CONG TY BON"), {"amount_vnd": 4_400_000, "bank_ref": "FTEEE555"}):
+        assert (await upload(agent, "g")).status == "denied"
+        sid = (await upload(kt, "g")).output["slip_id"]
+    page = (await executor.query(agent, "acct.payout_view", {"payout_id": pid})).output
+    facts = {i["subtitle"]: i["title"] for i in page["blocks"][0]["right"][1]["items"]}
+    assert facts["Số tiền"] == "4.400.000 đ" and facts["Pháp nhân chi"] and "Người nhận" in facts
+    read = {i["subtitle"]: i["title"] for i in page["blocks"][0]["right"][2]["items"]}
+    assert read == {"Số tiền": "4.400.000 đ", "Mã giao dịch": "FTEEE555"}
+    assert pid in {str(r["id"]) for r in (await executor.query(agent, "acct.payouts", {})).output["rows"]}
+    assert (await executor.run(agent, "acct.drop_slip", {"slip_id": sid})).status == "denied"
+    r = await executor.run(agent, "acct.confirm_payout", {"payout_id": pid, "bank_ref": "FTEEE555"})
+    assert r.status != "ok" and await owner_val("SELECT status FROM acct.payouts WHERE id = %s", (pid,)) == "pending_transfer"   # trợ lý không tự xác nhận tiền ra
+
+
 @pytest.mark.parametrize("name", ["hop-dong.docx", "x.exe"])
 async def test_only_images_and_pdf_are_taken(co: dict[str, Any], name: str) -> None:
     from barista.kernel import registry

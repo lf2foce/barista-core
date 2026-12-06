@@ -34,6 +34,7 @@ from barista.api import (
     basis_token,
     can_run,
     docread,
+    entities,
     field,
     files,
     fold,
@@ -360,8 +361,9 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
     else:
         done = f"{PAYOUT_STATUS[p['status']]}" + (f" ngày {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']}" if p["status"] == "transferred" else "")
         right.append(ui.b_callout("green" if p["status"] == "transferred" else "muted", done, p["status_note"] or ""))
+    payer = (await entities.names(ctx)).get(str(p["entity_id"]), {}).get("name") or ""
     right.append(ui.b_list([{"title": p["name"], "subtitle": "Người nhận"}, {"title": _vnd(p["amount_vnd"]), "subtitle": "Số tiền"},
-                            {"title": p["label"], "subtitle": "Chi cho"},
+                            {"title": p["label"], "subtitle": "Chi cho"}, *([{"title": payer, "subtitle": "Pháp nhân chi"}] if payer else []),
                             *([{"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"}] if p["recipient_instruction"] else [])],
                            "Lệnh chi"))
     if s and (items := _read_items(s)):
