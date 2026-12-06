@@ -14,10 +14,12 @@ from pydantic_ai import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from barista import docread, seed
+from barista.db import db
 from barista.kernel import executor
 from barista.kernel.clock import today
 from barista.kernel.principal import Principal
 from barista.modules.acct import slips
+from barista.workspaces import manifest
 from tests.conftest import approved, ok, owner_val, q
 
 DOMAIN = "unc.demo"
@@ -187,6 +189,58 @@ async def test_same_amount_needs_the_recipient_and_what_the_machine_cannot_decid
     with Reader(slip_text("7.700.000", "FTAAA111", two.upper(), "0404000222"), {"amount_vnd": 7_700_000, "bank_ref": "FTAAA111"}):
         back = await upload(kt, "b")                                                         # tệp đã bỏ tải lại được
     assert back.status == "ok" and back.output["duplicate"] is False
+
+
+async def _owed(co: dict[str, Any], amount: int, supplier: str) -> tuple[str, str]:
+    kt = await who(co, "ketoan")
+    out = await ok(kt, "acct.record_expense", category="quang_cao", amount_vnd=str(amount), mode="payable", supplier=supplier, doc_no=f"QC-{uuid.uuid4().hex[:6]}",
+                   due_on=(today() + timedelta(days=30)).isoformat())
+    return str(out["payable_id"]), str(await owner_val("SELECT party_id FROM acct.payables WHERE id = %s", (out["payable_id"],)))
+
+
+async def test_the_recipient_account_is_recorded_once_on_the_person_and_snapshotted_on_each_payout(co: dict[str, Any]) -> None:
+    """Tài khoản nhận tiền có cấu trúc (ADR 0280 "còn mở" 1): kế toán ghi MỘT lần từ dòng phải trả, đề nghị chi để trống "Tài khoản nhận" thì lệnh chi chụp
+    tài khoản đó; chưa có ⇒ nói rõ ghi ở đâu. Tài nguyên quyền riêng: kế toán ghi được mà không thấy giấy tờ tuỳ thân; sale không thấy; số không vào nhật ký."""
+    kt, gd, sale = await who(co, "ketoan"), await who(co, "giamdoc"), await who(co, "sale1")
+    name = f"Công ty Tài khoản {uuid.uuid4().hex[:4]}"
+    payable, party = await _owed(co, 3_300_000, name)
+    bare = await executor.run(kt, "acct.request_payment", {"payable_id": payable, "amount_vnd": "3300000", "reason": "Trả tiền"})
+    assert bare.status == "invalid" and "chưa có tài khoản nhận tiền" in (bare.error or "")
+
+    screens = {s["key"]: s for w in manifest(kt, "Công ty")["workspaces"] for s in w["screens"]}
+    assert "parties.save_bank_account" in {a["command"] for a in screens["payables"]["row_actions"]}   # nút ngay trên dòng phải trả
+    assert not kt.can("parties.identity", "read") and kt.can("parties.bank", "manage")
+    bad = await executor.run(kt, "parties.save_bank_account", {"party_id": party, "bank": "NH Mẫu", "account_no": "12ab", "holder": "X"})
+    assert bad.status == "invalid"
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0101-000 999", holder=name.upper())
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu — chi nhánh Hà Nội", account_no="0101 000 777", holder=name.upper())   # thay
+    assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = %s", (party,)) == 1
+    res = await approved(kt, "acct.request_payment", payable_id=payable, amount_vnd="3300000", reason="Trả tiền")
+    assert await owner_val("SELECT recipient_instruction FROM acct.payouts WHERE id = %s", (res["payout_id"],)) == \
+        f"0101000777 — Ngân hàng Mẫu — chi nhánh Hà Nội — {name.upper()}"
+    # đổi tài khoản SAU khi lập chi không đổi lệnh chi đã lập (chụp lại, không trỏ)
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Khác", account_no="0909000111", holder=name.upper())
+    assert "0101000777" in await owner_val("SELECT recipient_instruction FROM acct.payouts WHERE id = %s", (res["payout_id"],))
+
+    assert await owner_val("SELECT count(*) FROM core.audit_log WHERE command = 'parties.save_bank_account' AND input::text LIKE '%%0909000111%%'") == 0
+    async with db.tenant_tx(sale) as conn:
+        assert (await (await conn.execute("SELECT count(*) AS n FROM parties.bank_accounts")).fetchone() or {})["n"] == 0
+    seen = await q(gd, "parties.person", party_id=party)   # giám đốc xem, không có nút ghi
+    assert "0909000111 — Ngân hàng Khác" in str(seen) and "parties.save_bank_account" not in {a["command"] for a in seen["actions"]}
+
+    # lô: người thiếu tài khoản được nêu tên, cả lô không lập; ghi xong thì mỗi lệnh chi chụp tài khoản của chính người nhận
+    other = f"Công ty Chưa Khai {uuid.uuid4().hex[:4]}"
+    p2, _ = await _owed(co, 1_100_000, name)
+    p3, party3 = await _owed(co, 2_200_000, other)
+    lot = await executor.run(kt, "acct.request_payment_batch", {"payable_ids": [p2, p3], "reason": "Chi lô"})
+    assert lot.status == "invalid" and other in (lot.error or "") and name not in (lot.error or "")
+    await ok(kt, "parties.save_bank_account", party_id=party3, bank="Ngân hàng Mẫu", account_no="0202000333", holder=other.upper())
+    await approved(kt, "acct.request_payment_batch", payable_ids=[p2, p3], reason="Chi lô")
+    got = await owner_val("""SELECT jsonb_object_agg(a.payable_id::text, p.recipient_instruction) FROM acct.payouts p
+                             JOIN acct.payout_allocations a ON a.payout_id = p.id WHERE a.payable_id = ANY(%s::uuid[])""", ([p2, p3],))
+    assert got[p2].startswith("0909000111 — Ngân hàng Khác") and got[p3].startswith("0202000333 — Ngân hàng Mẫu")
+    await ok(kt, "parties.remove_bank_account", party_id=party3)
+    assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = %s", (party3,)) == 0
 
 
 async def test_a_slip_for_another_amount_stops_the_confirmation_and_an_unreadable_one_is_kept_for_a_person(co: dict[str, Any]) -> None:

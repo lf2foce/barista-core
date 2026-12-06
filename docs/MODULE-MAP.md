@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1133 thao tác (323 nội bộ) · 22 bên nghe sự kiện.
+17 gói · 31 module · 1136 thao tác (324 nội bộ) · 22 bên nghe sự kiện.
 
 ## Gói
 
@@ -54,7 +54,7 @@
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 8 | 7 | 8 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 27 | 22 | 27 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 29 | 23 | 28 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
@@ -428,7 +428,7 @@
 
 ### `parties` — Cá nhân & tổ chức
 
-- **Tài nguyên quyền:** `parties`, `parties.contacts`, `parties.identity`
+- **Tài nguyên quyền:** `parties`, `parties.bank`, `parties.contacts`, `parties.identity`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `parties.attach_contact` ← `crm`
   - `parties.birthdays_soon` ← `crm`
@@ -445,6 +445,7 @@
   - `parties.names` ← `acct`, `hr`, `pay`
   - `parties.note_birth_date` ← `crm`
   - `parties.note_identity` ← `papers`
+  - `parties.payout_account` ← `acct`
   - `parties.record_contact_consent` ← `crm`
   - `parties.resolve_for_payment` ← `acct`, `hr`, `pay`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):

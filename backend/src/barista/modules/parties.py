@@ -54,18 +54,26 @@ Pack(
         # quyền này (hợp đồng hẹp identity_facts / note_identity) — chủ dự án chọn giữ 29/11/2026; công tắc chặt hơn: backlog.
         ("admin", "parties.identity", "all", "read write manage"),
         ("director", "parties.identity", "all", "read"),
+        # tài khoản nhận tiền (ADR 0280 "còn mở" 1): tài nguyên riêng — kế toán ghi / dùng để chi mà không thấy giấy tờ tuỳ thân
+        ("admin", "parties.bank", "all", "read write manage"),
+        ("accountant", "parties.bank", "all", "read write manage"),
+        ("director", "parties.bank", "all", "read"),
     ),
     # 0239 phần 3 (rà Codex F2 — nhãn nói đúng chỗ áp): liên hệ ở danh mục cá nhân; SĐT trên khách / lead theo nhóm "Khách & lead" của gói Khách hàng
     info_groups=(InfoGroup("contacts", "Liên hệ & sự đồng ý của từng người", "parties.contacts",
                            "SĐT, email, quan hệ, sự đồng ý ở Cá nhân & tổ chức; SĐT trên màn khách / lead theo quyền Khách & lead"),
                  InfoGroup("identity_papers", "Giấy tờ tuỳ thân & địa chỉ của từng người", "parties.identity",
                            "Số CCCD / hộ chiếu, ngày và nơi cấp, địa chỉ thường trú / liên hệ ở Cá nhân & tổ chức; trên giấy tờ soạn cho một hồ sơ thì người "
-                           "được soạn giấy của hồ sơ đó vẫn thấy để in", scopes=("all",))),
+                           "được soạn giấy của hồ sơ đó vẫn thấy để in", scopes=("all",)),
+                 InfoGroup("bank_accounts", "Tài khoản nhận tiền của từng người", "parties.bank",
+                           "Số tài khoản, ngân hàng, chủ tài khoản ở Cá nhân & tổ chức; đề nghị chi để trống “Tài khoản nhận” thì chụp tài khoản này lên lệnh chi",
+                           scopes=("all",))),
 )
 
 m = Module("parties", "Cá nhân & tổ chức", pack="directory", resources={"parties": "Danh mục cá nhân & tổ chức",
                                                                        "parties.contacts": "Liên hệ, quan hệ & sự đồng ý của từng người",
-                                                                       "parties.identity": "Giấy tờ tuỳ thân & địa chỉ của từng người"})
+                                                                       "parties.identity": "Giấy tờ tuỳ thân & địa chỉ của từng người",
+                                                                       "parties.bank": "Tài khoản nhận tiền của từng người"})
 
 
 PARTY_KIND = {"person": "Cá nhân", "organization": "Tổ chức"}
@@ -1291,6 +1299,57 @@ async def set_tax_code(ctx: Ctx, inp: TaxCodeIn) -> dict[str, Any]:
     return out
 
 
+class BankAccountIn(Input):
+    party_id: UUID = field("Người", hidden=True)
+    bank: str = field("Ngân hàng", max_length=120, example="Ngân hàng Mẫu — chi nhánh Hà Nội")
+    account_no: str = field("Số tài khoản", max_length=30, audit=False, example="0101000300")
+    holder: str = field("Chủ tài khoản", max_length=120, example="NGUYEN VAN A", help="Như in trên thẻ / sổ tài khoản")
+
+
+@m.command("save_bank_account", resource="parties.bank", action="manage", title="Ghi tài khoản nhận tiền", agent="propose",
+           subject=("parties.party", "party_id"))
+async def save_bank_account(ctx: Ctx, inp: BankAccountIn) -> dict[str, Any]:
+    """Tài khoản nhận tiền của một người / tổ chức — ghi MỘT lần, đề nghị chi để trống "Tài khoản nhận" thì chụp tài khoản này lên lệnh chi. Mỗi người một
+    tài khoản hiện hành; ghi lại là thay. Nhật ký thao tác không chép số tài khoản."""
+    if not ctx.p.has_scope("parties.bank", "all"):
+        raise Denied("Cần phạm vi cả công ty")
+    no = "".join(c for c in inp.account_no if c not in " .-")
+    if not no.isdigit() or not 6 <= len(no) <= 20:
+        raise Invalid("Số tài khoản chỉ gồm 6–20 chữ số")
+    if not inp.bank.strip() or not inp.holder.strip():
+        raise Invalid("Cần ngân hàng và chủ tài khoản")
+    if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (inp.party_id,)) is None:
+        raise NotFound("Không thấy cá nhân / tổ chức")
+    await ctx.exec("""INSERT INTO parties.bank_accounts (party_id, bank, account_no, holder, source, recorded_by) VALUES (%s, %s, %s, %s, 'danh mục', %s)
+                      ON CONFLICT (tenant_id, party_id) DO UPDATE SET bank = EXCLUDED.bank, account_no = EXCLUDED.account_no, holder = EXCLUDED.holder,
+                          source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now()""",
+                   (inp.party_id, " ".join(inp.bank.split()), no, " ".join(inp.holder.split()), ctx.p.user_id))
+    return {"party_id": inp.party_id}
+
+
+@m.command("remove_bank_account",
+           purpose="Bỏ tài khoản nhận tiền ghi sai hoặc không còn dùng khỏi hồ sơ người đó.", reversible="Ghi lại bằng “Ghi tài khoản nhận tiền”",
+           resource="parties.bank", action="manage", title="Bỏ tài khoản nhận tiền", agent="propose", subject=("parties.party", "party_id"))
+async def remove_bank_account(ctx: Ctx, inp: PartyRef) -> dict[str, Any]:
+    if not await ctx.exec("DELETE FROM parties.bank_accounts WHERE party_id = %s", (inp.party_id,)):
+        raise NotFound("Người này chưa có tài khoản nhận tiền")
+    return {"party_id": inp.party_id}
+
+
+async def _bank_account(ctx: Ctx, ids: list[UUID]) -> dict[str, Any] | None:
+    """Tài khoản nhận tiền hiện hành của một người (cụm đã gộp: ghi sau cùng)."""
+    return await ctx.one("SELECT bank, account_no, holder FROM parties.bank_accounts WHERE party_id = ANY(%s) ORDER BY at DESC, id LIMIT 1", (ids,))
+
+
+@m.query("payout_account", resource="parties", title="Tài khoản nhận tiền của bên nhận", internal=True, agent="deny", callers=("acct",),
+         why="acct.request_payment / request_payment_batch (kế toán đã qua quyền Kế toán cả công ty) để trống ô “Tài khoản nhận” ⇒ chụp tài khoản đã ghi ở hồ sơ "
+             "bên nhận lên đề nghị chi (rồi lên lệnh chi) — kế toán không gõ lại số tài khoản trên từng lần chi. Trả CHỈ {bank, account_no, holder} của tài khoản "
+             "hiện hành, hoặc None — không giấy tờ, không liên hệ, không người khác."
+             " [id: module gọi tự có — party_id của nghĩa vụ phải trả acct đã đọc bằng quyền kế toán]")
+async def payout_account(ctx: Ctx, inp: PartyRef) -> dict[str, Any] | None:
+    return await _bank_account(ctx, await _cluster(ctx, inp.party_id))
+
+
 async def _identity(ctx: Ctx, ids: list[UUID]) -> dict[str, Any]:
     """Giấy tờ HIỆN HÀNH (ghi sau cùng của mỗi loại), mã số thuế và địa chỉ theo loại của một người (mọi định danh đã gộp)."""
     docs = await ctx.all("""SELECT DISTINCT ON (kind) id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents
@@ -1445,6 +1504,9 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
         blocks.append(ui.b_list(papers, "Định danh"))
     if ident["addresses"]:
         blocks.append(ui.b_list([{"title": f"{ADDRESS_KIND[k]}: {v}", "subtitle": ""} for k, v in ident["addresses"].items()], "Địa chỉ"))
+    bank = await _bank_account(ctx, ids) if ctx.p.can("parties.bank", "read") else None
+    if bank:
+        blocks.append(ui.b_list([{"title": f"{bank['account_no']} — {bank['bank']}", "subtitle": bank["holder"]}], "Tài khoản nhận tiền"))
     if rels:
         blocks.append(ui.b_list([{"title": f"{r['who']} — {RELATION_KIND[r['kind']].lower()} — {r['whom']}", "subtitle": r["note"]} for r in rels], "Quan hệ"))
     if ended:   # vết: quan hệ kết thúc vẫn đọc được, kể cả khi vòng quét đủ tuổi tự kết thúc
@@ -1467,6 +1529,8 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     if can_run(ctx.p, "parties.save_id_document"):
         actions += [ui.act("parties.save_id_document", "Ghi giấy tờ tuỳ thân", {"party_id": str(root)}), ui.act("parties.save_address", "Ghi địa chỉ", {"party_id": str(root)}),
                     ui.act("parties.set_tax_code", "Ghi mã số thuế", {"party_id": str(root)})]
+    if can_run(ctx.p, "parties.save_bank_account"):
+        actions.append(ui.act("parties.save_bank_account", "Ghi tài khoản nhận tiền", {"party_id": str(root), **(bank or {})}))
     actions += [ui.act("parties.unmerge", f"Tách {x['display_name']}", {"party_id": str(x["id"])}, "destructive") for x in merged]
     return ui.card(p["display_name"], blocks, subtitle=PARTY_KIND[p["kind"]], icon="person.crop.circle", actions=actions)
 

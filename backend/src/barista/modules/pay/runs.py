@@ -392,8 +392,8 @@ async def return_to_draft(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
 
 
 class PayRun(RunRef):
-    recipient_instruction: str = field("Tài khoản nhận", kind="textarea", max_length=300, example="Theo bảng kê tài khoản kỳ lương 10/2026, đã kiểm",
-                                       help="Lát này chưa lưu tài khoản ngân hàng từng người — ghi căn cứ chuyển khoản của cả lô")
+    recipient_instruction: str = field("Tài khoản nhận", "", kind="textarea", max_length=300, example="Theo bảng kê tài khoản kỳ lương 10/2026, đã kiểm",
+                                       help="Để trống = mỗi người nhận theo tài khoản nhận tiền đã ghi ở hồ sơ của họ")
     reason: str = field("Lý do chi", max_length=300, example="Chi kỳ lương 10/2026")
 
 

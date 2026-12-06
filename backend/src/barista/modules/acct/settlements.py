@@ -958,9 +958,18 @@ class RequestPayment(Input):
     payable_id: UUID = field("Nghĩa vụ", hidden=True)
     amount_vnd: Money = field("Số tiền chi", gt=0, example="10tr", help="Không vượt phần còn lại của nghĩa vụ")
     recipient_instruction: str = field(
-        "Tài khoản nhận", kind="textarea", max_length=300, example="0101000300 — Ngân hàng mẫu — NGUYEN VAN A", help="Chụp lại trên lệnh chi"
+        "Tài khoản nhận", "", kind="textarea", max_length=300, example="0101000300 — Ngân hàng mẫu — NGUYEN VAN A",
+        help="Để trống = tài khoản nhận tiền đã ghi ở hồ sơ người nhận; chụp lại trên lệnh chi"
     )
     reason: str = field("Lý do chi", max_length=300, example="Chi đợt 1")
+
+
+async def _instruction(ctx: Ctx, party_id: UUID, typed: str) -> str:
+    """Tài khoản nhận chụp lên lệnh chi: chữ kế toán gõ, hoặc (để trống) tài khoản nhận tiền đã ghi ở hồ sơ bên nhận. Không có cả hai ⇒ "" (bên gọi từ chối)."""
+    if typed.strip():
+        return typed.strip()
+    acc = await ctx.call_system("parties.payout_account", party_id=party_id)
+    return f"{acc['account_no']} — {acc['bank']} — {acc['holder']}" if acc else ""
 
 
 @m.command("request_payment",
@@ -972,13 +981,10 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
     p = await ctx.one("SELECT * FROM acct.payables WHERE id=%s AND kind='payable'", (inp.payable_id,))
     if not p:
         raise NotFound("Không thấy nghĩa vụ")
-    if (
-        inp.amount_vnd <= 0
-        or inp.amount_vnd > await _left(ctx, p["id"])
-        or not inp.reason.strip()
-        or not inp.recipient_instruction.strip()
-    ):
-        raise Invalid("Cần số tiền trong hạn mức, bên nhận và lý do")
+    if inp.amount_vnd <= 0 or inp.amount_vnd > await _left(ctx, p["id"]) or not inp.reason.strip():
+        raise Invalid("Cần số tiền trong hạn mức và lý do")
+    if not (instruction := await _instruction(ctx, p["party_id"], inp.recipient_instruction)):
+        raise Invalid("Người nhận chưa có tài khoản nhận tiền: ghi ở hồ sơ người đó (Cá nhân & tổ chức) hoặc gõ vào ô “Tài khoản nhận”")
     from barista.modules.acct.bank import flags_for_request
     warn = await flags_for_request(ctx, [p["id"]])   # 0151: gói nguồn cảnh báo (vd giao dịch chưa xác nhận) ⇒ phiếu duyệt ghi rõ, công ty bật chặn ⇒ từ chối
     data = {
@@ -987,7 +993,7 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
         "entity_id": str(p["entity_id"]),
         "amount_vnd": inp.amount_vnd,
         "label": inp.reason,
-        "recipient_instruction": inp.recipient_instruction,
+        "recipient_instruction": instruction,
         "payable_ids": [str(p["id"])],
     }
     rid = await ctx.val(
@@ -1030,8 +1036,8 @@ async def reject_payment(ctx: Ctx, inp: PaymentRequestRef) -> None:
 class PaymentBatch(Input):
     payable_ids: list[UUID] = field("Nghĩa vụ", hidden=True)
     recipient_instruction: str = field(
-        "Tài khoản nhận", kind="textarea", max_length=300, example="Theo bảng kê tài khoản của kỳ lương 10/2026, đã kiểm",
-        help="Chụp lại trên từng lệnh chi của lô"
+        "Tài khoản nhận", "", kind="textarea", max_length=300, example="Theo bảng kê tài khoản của kỳ lương 10/2026, đã kiểm",
+        help="Để trống = mỗi lệnh chi chụp tài khoản nhận tiền đã ghi ở hồ sơ từng người nhận"
     )
     reason: str = field("Lý do chi", max_length=300, example="Chi kỳ lương 10/2026")
 
@@ -1043,20 +1049,25 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     if not ctx.p.has_scope("acct", "all") or ctx.p.user_id is None:
         raise Denied("Cần quyền kế toán cả công ty")
     ids = list(dict.fromkeys(inp.payable_ids))
-    if not ids or not inp.reason.strip() or not inp.recipient_instruction.strip():
-        raise Invalid("Cần nghĩa vụ, bên nhận và lý do")
+    if not ids or not inp.reason.strip():
+        raise Invalid("Cần nghĩa vụ và lý do")
     rows = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s) AND p.kind='payable'", (ids,))}
     if missing := [str(i) for i in ids if i not in rows or rows[i]["left_vnd"] <= 0]:
         raise Invalid(f"{len(missing)} nghĩa vụ không còn gì để chi hoặc không thấy")
     batch = [{"source": rows[i]["source"].split(".")[0] + ".payment", "party_id": str(rows[i]["party_id"]), "entity_id": str(rows[i]["entity_id"]),
-              "amount_vnd": int(rows[i]["left_vnd"]), "payable_ids": [str(i)]} for i in ids]
+              "amount_vnd": int(rows[i]["left_vnd"]), "payable_ids": [str(i)],
+              "recipient_instruction": await _instruction(ctx, rows[i]["party_id"], inp.recipient_instruction)} for i in ids]
+    if lacking := sorted({str(rows[i]["party_id"]) for i, b in zip(ids, batch, strict=True) if not b["recipient_instruction"]}):
+        names = await ctx.call_system("parties.names", party_ids=lacking)
+        raise Invalid("Chưa có tài khoản nhận tiền: " + ", ".join(names.get(x, {}).get("name", x) for x in lacking)
+                      + " — ghi ở hồ sơ từng người (Cá nhân & tổ chức) hoặc gõ chung vào ô “Tài khoản nhận”")
     total = sum(b["amount_vnd"] for b in batch)
     marks = {rows[i]["confidential"] for i in ids}
     if len(marks) != 1:
         raise Invalid("Một lô không gộp nghĩa vụ khác mức mật")
     from barista.modules.acct.bank import flags_for_request
     warn = await flags_for_request(ctx, ids)
-    data = {"batch": batch, "label": inp.reason, "recipient_instruction": inp.recipient_instruction}
+    data = {"batch": batch, "label": inp.reason}
     rid = await ctx.val("INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id",
                         (Jsonb(data), marks.pop()))
     aid = await ctx.request_approval(
@@ -1079,8 +1090,7 @@ async def execute_payment_batch(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, A
     if row["status"] != "requested":
         raise Invalid("Đề nghị đã xử lý")
     data = row["payload"]
-    out = [await prepare_payout(ctx, Prepare(**b, label=data["label"], recipient_instruction=data["recipient_instruction"],
-                                             source_ref=f"{row['id']}:{b['payable_ids'][0]}")) for b in data["batch"]]
+    out = [await prepare_payout(ctx, Prepare(**b, label=data["label"], source_ref=f"{row['id']}:{b['payable_ids'][0]}")) for b in data["batch"]]
     await ctx.exec("UPDATE acct.payment_requests SET status='executed' WHERE id=%s", (row["id"],))
     return {"payouts": len(out), "amount_vnd": sum(o["amount_vnd"] for o in out)}
 

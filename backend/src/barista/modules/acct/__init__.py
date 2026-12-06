@@ -142,7 +142,9 @@ m.screens("accounting", (
     Screen("unapplied", "Tiền về chưa phân bổ", "tray.and.arrow.down", "acct.unapplied", tint="orange", min_scope="all", group=G_IN),
     Screen("payables", "Phải trả & ứng", "banknote", "acct.payables", tint="orange", min_scope="all", group=G_OUT,
            row_actions=(A("acct.request_payment", "Đề nghị chi", bind={"payable_id": "id"}, when={"kind": ["payable"], "open": ["yes"]}, style="primary"),
-                        A("acct.recover_payment", "Ghi nhận hoàn tiền", bind={"payable_id": "id"}, when={"kind": ["advance", "recovery"], "open": ["yes"]}))),
+                        A("acct.recover_payment", "Ghi nhận hoàn tiền", bind={"payable_id": "id"}, when={"kind": ["advance", "recovery"], "open": ["yes"]}),
+                        # tài khoản nhận tiền ghi MỘT lần ở người nhận; đề nghị chi để trống "Tài khoản nhận" thì chụp tài khoản này (ADR 0280)
+                        A("parties.save_bank_account", "Ghi tài khoản nhận", bind={"party_id": "party_id"}, when={"kind": ["payable"]}))),
     Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT,
            # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; mở một dòng = lệnh chi + chứng từ + nút xác nhận điền sẵn (ADR 0280)
            actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),
