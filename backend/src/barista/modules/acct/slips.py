@@ -355,9 +355,13 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
         actions = [confirm] if can_run(ctx.p, confirm["command"]) else []
         if s and can_run(ctx.p, "acct.drop_slip"):
             actions.append(ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive"))
-        right.append(ui.b_callout("orange" if warn or (s and s["unsure"]) else "blue", title,
-                                  s["note"] if s else "Xác nhận bằng mã giao dịch ngân hàng; có ảnh uỷ nhiệm chi thì tải lên để máy điền sẵn.",
-                                  facts=warn, actions=actions))
+        if s is None:
+            hint = "Xác nhận bằng mã giao dịch ngân hàng; có ảnh uỷ nhiệm chi thì tải lên để máy điền sẵn."
+        elif s["unsure"]:
+            hint = "Có ô máy đọc chưa chắc (đánh dấu “Cần xem lại”) — so với ảnh trước khi xác nhận."
+        else:
+            hint = "" if s["source"] == "model" else s["note"]   # máy không đọc được: nói lý do; đọc được và chắc: tiêu đề đã đủ
+        right.append(ui.b_callout("orange" if warn or (s and s["unsure"]) else "blue", title, hint, facts=warn, actions=actions))
     else:
         done = f"{PAYOUT_STATUS[p['status']]}" + (f" ngày {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']}" if p["status"] == "transferred" else "")
         right.append(ui.b_callout("green" if p["status"] == "transferred" else "muted", done, p["status_note"] or ""))
