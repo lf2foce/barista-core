@@ -1045,7 +1045,8 @@ class PaymentBatch(Input):
 
 @m.command("request_payment_batch", resource="acct", title="Đề nghị chi một lô nghĩa vụ", agent="deny", risk="money")
 async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
-    """MỘT phiếu duyệt cho cả lô (0150 §7), mỗi nghĩa vụ vẫn một lệnh chi riêng, qua chuỗi chi nghĩa vụ đang có. Số chi = phần còn lại của từng
+    """MỘT phiếu duyệt cho cả lô (0150 §7), MỘT lệnh chi cho mỗi người nhận (gộp các nghĩa vụ chung người nhận / pháp nhân / nguồn / tài khoản nợ / mức
+    mật), qua chuỗi chi nghĩa vụ đang có. Số chi = phần còn lại của từng
     nghĩa vụ lúc xin; lúc duyệt mà phần đó đã đổi ⇒ lô không lập chi (báo lỗi trên phiếu)."""
     if not ctx.p.has_scope("acct", "all") or ctx.p.user_id is None:
         raise Denied("Cần quyền kế toán cả công ty")
@@ -1055,10 +1056,21 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     rows = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s) AND p.kind='payable'", (ids,))}
     if missing := [str(i) for i in ids if i not in rows or rows[i]["left_vnd"] <= 0]:
         raise Invalid(f"{len(missing)} nghĩa vụ không còn gì để chi hoặc không thấy")
-    batch = [{"source": rows[i]["source"].split(".")[0] + ".payment", "party_id": str(rows[i]["party_id"]), "entity_id": str(rows[i]["entity_id"]),
-              "amount_vnd": int(rows[i]["left_vnd"]), "payable_ids": [str(i)],
-              "recipient_instruction": await _instruction(ctx, rows[i]["party_id"], inp.recipient_instruction)} for i in ids]
-    if lacking := sorted({str(rows[i]["party_id"]) for i, b in zip(ids, batch, strict=True) if not b["recipient_instruction"]}):
+    # MỘT lệnh chi cho mỗi người nhận trong lô (rehearsal 06/12): kế toán chuyển một lần cho mỗi người ⇒ một UNC khớp một lệnh chi. Gộp các nghĩa vụ
+    # cùng người nhận, pháp nhân, nguồn, tài khoản nợ và mức mật — đúng những thứ một lệnh chi phải chung (prepare_payout kiểm lại).
+    groups: dict[tuple[str, ...], dict[str, Any]] = {}
+    for i in ids:
+        r = rows[i]
+        key = (str(r["party_id"]), str(r["entity_id"]), r["source"].split(".")[0], _liability_of(r), r["confidential"])
+        if (g := groups.get(key)) is None:
+            groups[key] = {"source": key[2] + ".payment", "party_id": key[0], "entity_id": key[1], "amount_vnd": int(r["left_vnd"]), "payable_ids": [str(i)]}
+        else:
+            g["amount_vnd"] += int(r["left_vnd"])
+            g["payable_ids"].append(str(i))
+    batch = list(groups.values())
+    for b in batch:
+        b["recipient_instruction"] = await _instruction(ctx, UUID(b["party_id"]), inp.recipient_instruction)
+    if lacking := sorted({b["party_id"] for b in batch if not b["recipient_instruction"]}):
         names = await ctx.call_system("parties.names", party_ids=lacking)
         raise Invalid("Chưa có tài khoản nhận tiền: " + ", ".join(names.get(x, {}).get("name", x) for x in lacking)
                       + " — ghi ở hồ sơ từng người (Cá nhân & tổ chức) hoặc gõ chung vào ô “Tài khoản nhận”")
@@ -1075,12 +1087,12 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
         chain="settlement_payment",
         command="acct.execute_payment_batch",
         input={"request_id": rid},
-        summary=f"Đề nghị chi {len(batch)} nghĩa vụ, tổng {total:,} đồng: {inp.reason}".replace(",", ".")
+        summary=f"Đề nghị chi {len(ids)} nghĩa vụ ({len(batch)} người nhận), tổng {total:,} đồng: {inp.reason}".replace(",", ".")
                 + (f" — CẢNH BÁO: {'; '.join(warn[:3])}" if warn else ""),
         on_reject="acct.reject_payment",
     )
     await ctx.exec("UPDATE acct.payment_requests SET approval_id=%s WHERE id=%s", (aid, rid))
-    return {"request_id": rid, "approval_id": aid, "count": len(batch), "total_vnd": total}
+    return {"request_id": rid, "approval_id": aid, "count": len(ids), "payouts": len(batch), "total_vnd": total}
 
 
 @m.command("execute_payment_batch", resource="acct", title="Lập chi một lô sau duyệt", internal=True, agent="deny", risk="money")

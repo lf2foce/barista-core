@@ -276,6 +276,29 @@ async def test_a_slip_to_another_account_is_never_matched_or_confirmed(co: dict[
     await ok(kt, "acct.drop_slip", slip_id=r.output["slip_id"])
 
 
+async def test_a_batch_pays_each_recipient_once_so_one_slip_matches_one_payout(co: dict[str, Any]) -> None:
+    """Rehearsal 06/12: hai nghĩa vụ của cùng một người trong một lô ⇒ MỘT lệnh chi (kế toán chuyển một lần), người khác vẫn lệnh riêng; UNC bằng tổng
+    hai khoản ghép đúng lệnh đó."""
+    kt = await who(co, "ketoan")
+    one, two = f"Công ty Gộp {uuid.uuid4().hex[:4]}", f"Công ty Lẻ {uuid.uuid4().hex[:4]}"
+    a1, party = await _owed(co, 1_230_000, one)
+    a2, same = await _owed(co, 2_340_000, one)
+    b1, _ = await _owed(co, 3_450_000, two)
+    assert same == party
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0303000777", holder=one.upper())
+    r = await executor.run(kt, "acct.request_payment_batch", {"payable_ids": [a1, a2, b1], "recipient_instruction": "0404000888 — NH Mẫu", "reason": "Chi lô"})
+    assert r.status == "pending_approval" and r.approval_id
+    await ok(edge(await who(co, "giamdoc")), "core.decide", approval_id=str(r.approval_id), approve=True)
+    got = await owner_val("""SELECT jsonb_agg(jsonb_build_object('n', n, 'amount', amount_vnd) ORDER BY amount_vnd) FROM (
+                               SELECT p.id, p.amount_vnd, count(*) AS n FROM acct.payouts p JOIN acct.payout_allocations a ON a.payout_id = p.id
+                               WHERE a.payable_id = ANY(%s::uuid[]) GROUP BY p.id, p.amount_vnd) x""", ([a1, a2, b1],))
+    assert got == [{"n": 1, "amount": 3_450_000}, {"n": 2, "amount": 3_570_000}]   # người lẻ một lệnh; người gộp một lệnh hai nghĩa vụ
+    with Reader(slip_text("3.570.000", "FTGOP001", one.upper(), "0404000888"),
+                {"amount_vnd": 3_570_000, "bank_ref": "FTGOP001", "recipient_name": one.upper(), "recipient_account": "0404000888"}):
+        up = await upload(kt, "gop")
+    assert up.status == "ok" and up.output["payout_id"]
+
+
 async def test_opening_a_payout_is_the_one_place_that_fixes_the_recipient_account(co: dict[str, Any]) -> None:
     """Lệnh lập chi là MỘT nơi chốt tài khoản nhận: dòng lô không mang tài khoản vẫn ra lệnh chi chụp tài khoản đã ghi của người nhận (không trống). Phiếu lô
     lưu theo hình TRƯỚC 06/12 (tài khoản ở đầu phiếu) KHÔNG được đọc — phát hành bản này bằng chế độ bảo trì sau khi xác nhận không còn phiếu lô chờ duyệt."""
