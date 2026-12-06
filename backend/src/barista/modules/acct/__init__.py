@@ -25,7 +25,7 @@ Pack("finance", "Tài chính",
                                    "acct.payables",   # payout_view / slips (ADR 0280): trợ lý đọc được lệnh chi kèm chứng từ; tải UNC + xác nhận vẫn do người
                                    "acct.misa_export", "acct.vat_summary", "acct.pnl", "acct.balances", "acct.expenses", "acct.apply_statement",
                                    "acct.apply_line", "acct.record_payment", "acct.confirm_payout", "flow.tasks",
-                                   "acct.dossiers", "acct.dossier"),   # 0218; 0223 hồ sơ khoản lệch
+                                   "acct.dossiers", "acct.dossier", "acct.line_answers"),   # 0218; 0223 hồ sơ khoản lệch; 0281 câu trả lời về dòng sao kê
                             home=("accounting", ("receivables", "cashflow", "reconcile", "cash_brief", "payout_checks", "flow_board", "payouts")),
                             picker=("Chức năng", "Khoản phải thu, tiền về & đối soát, lệnh chi, dòng tiền, xuất MISA.", "Dòng tiền 4 tháng tới có tháng nào âm không?"),
                             grants=(("ledger", "all", "read write"), ("acct", "all", "read write manage"),
@@ -34,7 +34,8 @@ Pack("finance", "Tài chính",
                                     ("papers", "all", "read write"), ("papers.office", "all", "read write manage"), ("work", "all", "read write"),
                                     ("flow", "all", "read write"), ("flow.templates", "all", "read"),
                                     ("talk", "all", "read write"), ("training", "own", "read write"), ("books", "all", "read write"),
-                                    ("books.setup", "all", "read write"),),
+                                    ("books.setup", "all", "read write"),
+                                    ("asks", "own", "read write"),),   # 0281: hỏi người ngoài về dòng sao kê qua link — xem / nhận yêu cầu của chính mình
                             suggest=(("acct.payouts", "Lệnh chi nào đang chờ chuyển khoản?"),
                                      ("acct.cashflow", "Dòng tiền 4 tháng tới thế nào?"),
                                      ("acct.misa_export", "Xuất bút toán tháng này để nhập MISA"))),
@@ -134,7 +135,8 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
                         A("acct.credit_receivable", "Giảm phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.reverse_receipt", "Đảo phiếu thu", bind={"code": "code"}, when={"status": ["partial", "paid"]}),
-                        A("acct.issue_vat_invoice", "Ghi hoá đơn GTGT", bind={"code": "code"}, when={"vat": ["ready"]}))),
+                        A("acct.issue_vat_invoice", "Ghi hoá đơn GTGT", bind={"code": "code"}, when={"vat": ["ready"]}),
+                        A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]}))),   # 0281
 ), order=70, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh
 # Menu Kế toán theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
 # Thứ tự nhóm trên menu = thứ tự màn ĐẦU TIÊN của nhóm (app vẽ theo thứ tự xuất hiện) ⇒ màn thiết lập / báo cáo khai ở hạng cao (90 / 70).
@@ -191,7 +193,8 @@ m.screens("accounting", (
 
 
 
-from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D)
+from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D), one-tap links (0281)
+    asklinks,
     assurance,
     bank,
     corrections,

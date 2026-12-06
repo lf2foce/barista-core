@@ -2,12 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, TriangleAlert, Upload } from "lucide-react";
+import { PayRequest, type PayView } from "@/components/public/pay-request";
 
 // Trang người ngoài mở từ link (core 0064 / 0075): không đăng nhập, chỉ thấy ĐÚNG một yêu cầu. Câu trả lời / file gửi bên gửi yêu cầu — bên đó nhận
 // mới thành căn cứ. recipient / due_on trống ⇒ không hiện (mọi yêu cầu đi qua năng lực chung asks — 0075 / 0077).
+// Link thu tiền (ADR 0281, output kind "pay") vẽ ở PayRequest. Mục "choice_file": bấm chọn + chụp ảnh trong CÙNG một thẻ (vd hỏi một dòng sao kê).
 
-type Item = { id: string; kind: "file" | "choice" | "text"; prompt: string; options: string[]; answer: string; files: number; done: boolean };
+type Item = { id: string; kind: "file" | "choice" | "text" | "choice_file"; prompt: string; options: string[]; answer: string; files: number; done: boolean };
 type View = { company: string; title: string; note: string; open: boolean; items: Item[]; recipient?: string; due_on?: string | null };
+
+function isPay(v: View | PayView): v is PayView {
+  return (v as PayView).kind === "pay";
+}
 
 function dmy(iso: string): string {
   const [y, m, d] = iso.split("-");
@@ -20,7 +26,7 @@ async function readError(r: Response): Promise<string> {
 }
 
 export function ClientRequest({ token }: { token: string }) {
-  const [view, setView] = useState<View | null>(null);
+  const [view, setView] = useState<View | PayView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);   // tăng ⇒ tải lại sau mỗi lần gửi
   const reload = useCallback(() => setVersion((v) => v + 1), []);
@@ -31,7 +37,7 @@ export function ClientRequest({ token }: { token: string }) {
       const r = await fetch(`/api/public/${token}`, { cache: "no-store" });
       if (!alive) return;
       if (!r.ok) setError(await readError(r));
-      else setView(((await r.json()) as { output: View }).output);
+      else setView(((await r.json()) as { output: View | PayView }).output);
     })();
     return () => {
       alive = false;
@@ -45,6 +51,7 @@ export function ClientRequest({ token }: { token: string }) {
       </Shell>
     );
   if (!view) return <Shell><p className="t14 text-muted-foreground">Đang tải…</p></Shell>;
+  if (isPay(view)) return <Shell><PayRequest view={view} token={token} onDone={reload} /></Shell>;
   const left = view.items.filter((i) => !i.done).length;
   return (
     <Shell>
@@ -122,7 +129,12 @@ function ItemCard({ n, item, token, open, onDone, onError }: {
         {item.done ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-label="Đã gửi" /> : <span className="t14m w-4 shrink-0 text-muted-foreground">{n}.</span>}
         <p className="t16">{item.prompt}</p>
       </div>
-      {item.kind === "file" ? (
+      {item.kind === "choice_file" ? (
+        <div className="flex flex-col gap-3">
+          <Choices item={item} busy={busy} open={open} answer={answer} />
+          <Files item={item} busy={busy} open={open} fileRef={fileRef} upload={upload} label="Chụp hoá đơn / uỷ nhiệm chi (nếu có)" />
+        </div>
+      ) : item.kind === "file" ? (
         <div className="flex flex-col gap-2">
           {item.files ? <p className="t12 text-muted-foreground">Đã nộp {item.files} file{open ? " — nộp thêm nếu còn" : ""}.</p> : null}
           {open ? (
@@ -138,14 +150,7 @@ function ItemCard({ n, item, token, open, onDone, onError }: {
           ) : null}
         </div>
       ) : item.kind === "choice" ? (
-        <div className="flex flex-wrap gap-2">
-          {item.options.map((o) => (
-            <button key={o} type="button" disabled={busy || !open} onClick={() => void answer(o)} aria-pressed={item.answer === o}
-                    className={`t14m h-10 rounded-lg border px-3 disabled:opacity-60 ${item.answer === o ? "border-primary bg-primary text-primary-foreground" : "border-border bg-canvas"}`}>
-              {o}
-            </button>
-          ))}
-        </div>
+        <Choices item={item} busy={busy} open={open} answer={answer} />
       ) : (
         <div className="flex flex-col gap-2">
           <textarea value={text} onChange={(e) => setText(e.target.value)} disabled={busy || !open} rows={3} maxLength={2000}
@@ -159,5 +164,38 @@ function ItemCard({ n, item, token, open, onDone, onError }: {
         </div>
       )}
     </li>
+  );
+}
+
+function Choices({ item, busy, open, answer }: { item: Item; busy: boolean; open: boolean; answer: (v: string) => Promise<void> }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {item.options.map((o) => (
+        <button key={o} type="button" disabled={busy || !open} onClick={() => void answer(o)} aria-pressed={item.answer === o}
+                className={`t14m h-10 rounded-lg border px-3 disabled:opacity-60 ${item.answer === o ? "border-primary bg-primary text-primary-foreground" : "border-border bg-canvas"}`}>
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Files({ item, busy, open, fileRef, upload, label }: {
+  item: Item; busy: boolean; open: boolean; fileRef: React.RefObject<HTMLInputElement | null>; upload: (f: FileList | null) => Promise<void>; label: string;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {item.files ? <p className="t12 text-muted-foreground">Đã gửi {item.files} ảnh / file{open ? " — gửi thêm nếu còn" : ""}.</p> : null}
+      {open ? (
+        <>
+          <input ref={fileRef} type="file" multiple className="hidden" disabled={busy} accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,image/*"
+                 onChange={(e) => void upload(e.target.files)} />
+          <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}
+                  className="t14m flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-canvas px-4 disabled:opacity-60">
+            <Upload className="size-4" aria-hidden />{busy ? "Đang gửi…" : label}
+          </button>
+        </>
+      ) : null}
+    </div>
   );
 }

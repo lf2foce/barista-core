@@ -29,7 +29,7 @@ async def test_the_menu_shows_one_entry_per_group_and_every_tab_stays_reachable(
     acct = _ws(manifest(kt, "x"), "accounting")
     by_key = {s["key"]: s for s in acct["screens"]}
     # Sao kê: màn gốc + ba tab; mỗi tab vẫn là màn với truy vấn và nút của nó
-    assert [t["key"] for t in by_key["cash_moves"]["tab_group"]] == ["cash_moves", "cash_brief", "unapplied", "out_lines"]
+    assert [t["key"] for t in by_key["cash_moves"]["tab_group"]] == ["cash_moves", "cash_brief", "unapplied", "out_lines", "line_answers"]
     assert "tab_of" not in by_key["cash_moves"]
     assert by_key["out_lines"]["tab_of"] == "cash_moves" and by_key["out_lines"]["tab_group"] == by_key["cash_moves"]["tab_group"]
     assert {a["command"] for a in by_key["out_lines"]["row_actions"]} == {"acct.ignore_out_line"}

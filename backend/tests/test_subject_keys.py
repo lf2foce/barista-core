@@ -22,9 +22,11 @@ loader.load()
 # cài đặt) không tác động một hồ sơ nào; phần còn lại chờ module khai loại hồ sơ của mình (``m.subject``) rồi khai ``subject=`` ở lệnh.
 # (admin 35 = 33 + ``admin.set_background`` của mục F + ``admin.request_update`` của ADR 0278 — lệnh cấu hình công ty / bản cài, không gắn hồ sơ.)
 # (acct 40 = 42 − 4 lệnh trên lệnh chi nay khai hồ sơ ``acct.payout`` (ADR 0280) + ``acct.upload_slip`` / ``acct.drop_slip`` — chứng từ chưa thuộc lệnh chi nào.)
+# (acct 43 = 40 + ``acct.share_pay_link`` / ``acct.revoke_pay_link`` / ``acct.link_upload`` của ADR 0281 — link thu tiền của MỘT khoản phải thu; khoản phải
+#  thu chưa là loại hồ sơ của acct. Khai ``acct.receivable`` (m.subject) thì ba lệnh này khai subject= và trần về 40.)
 # (papers 7 = 6 + ``papers.upload_template`` của ADR 0279 lát 3 — tải mẫu Word: lệnh cấu hình mẫu văn bản như ``create_template``, không gắn hồ sơ.)
 WITHOUT_SUBJECT = {
-    "acct": 40, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 6, "core": 29, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
+    "acct": 43, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 6, "core": 29, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
     "kpi": 4, "leadflow": 9, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 12, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
     "schedule": 14, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }

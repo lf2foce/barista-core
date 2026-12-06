@@ -46,7 +46,7 @@ REMINDERS = m.background("reminders", "Nhắc hạn yêu cầu gửi bên ngoài
     help="Yêu cầu gửi bên ngoài còn mục chưa nộp mà hạn tới ngày mai hoặc đã qua: người gửi nhận một thông báo mỗi ngày để tự nhắc bên ngoài (bên ngoài không nhận gì tự động).")
 
 LINK = "asks.request"
-ITEM_KIND = {"file": "Nộp tệp", "choice": "Chọn một", "text": "Trả lời"}
+ITEM_KIND = {"file": "Nộp tệp", "choice": "Chọn một", "text": "Trả lời", "choice_file": "Chọn một + ảnh / tệp"}   # choice_file: ADR 0281
 ITEM_STATUS = {"open": "Chờ bên nhận", "answered": "Đã gửi — chờ nhận", "accepted": "Đã nhận"}
 ITEM_TONES = {"open": "orange", "answered": "blue", "accepted": "green"}
 MAX_ITEMS = 30
@@ -82,7 +82,7 @@ def _check_items(items: list[dict[str, Any]]) -> None:
     for it in items:
         if not it["prompt"].strip():
             raise Invalid("Có mục thiếu nội dung câu hỏi / giấy tờ")
-        if it["kind"] == "choice" and not 2 <= len(it["options"]) <= 8:
+        if it["kind"] in ("choice", "choice_file") and not 2 <= len(it["options"]) <= 8:
             raise Invalid(f"“{it['prompt']}”: cần 2–8 lựa chọn, cách nhau bằng dấu ;")
 
 
@@ -153,7 +153,7 @@ async def create(ctx: Ctx, inp: CreateRequest) -> dict[str, Any]:
 
 
 class ItemIn(Input):
-    kind: Literal["file", "choice", "text"]
+    kind: Literal["file", "choice", "text", "choice_file"]
     prompt: str = field("Nội dung", max_length=1000)
     options: list[str] = field("Lựa chọn", [])
     ref: str = field("Khoá của gói", "", max_length=100)
@@ -172,8 +172,9 @@ class OpenRequest(Input):
     days: int = field("Link dùng được tối đa (ngày)", 30, ge=1, le=60)
 
 
-@m.command("open", resource="asks", title="Mở yêu cầu gửi ra ngoài (cho gói khác)", internal=True, agent="deny", callers=("flow",), family="outreach",
-           why="Gói đã kiểm người gọi thấy đối tượng (flow: người xin việc nhờ đã duyệt; gói ngoài khai consumes(\"outreach\"): đối tượng của gói) và tự soạn mục: tạo "
+@m.command("open", resource="asks", title="Mở yêu cầu gửi ra ngoài (cho gói khác)", internal=True, agent="deny", callers=("flow", "acct"), family="outreach",
+           why="Gói đã kiểm người gọi thấy đối tượng (flow: người xin việc nhờ đã duyệt; acct: kế toán cả công ty hỏi các dòng sao kê chưa rõ — bộ câu hỏi "
+               "acct.line_questions, ADR 0281; gói ngoài khai consumes(\"outreach\"): đối tượng của gói) và tự soạn mục: tạo "
                "yêu cầu + link một lần, người gửi = người gọi, kệ nhận file = kệ người gọi thêm được (kiểm bằng quyền người gọi). Trả mã yêu cầu + "
                "link một lần.")
 async def open_request(ctx: Ctx, inp: OpenRequest) -> dict[str, Any]:
@@ -337,7 +338,7 @@ async def request(ctx: Ctx, inp: RequestView) -> dict[str, Any]:
         blocks.append(ui.b_callout("warn", label, f"Còn {left} mục bên nhận chưa gửi — nhắc bên nhận (link cũ mất ⇒ Tạo lại link)."))
     lines = []
     for it in items:
-        ans = it["answer"] or (f"{len(it['document_ids'])} file" if it["document_ids"] else "")
+        ans = " · ".join(x for x in (it["answer"], f"{len(it['document_ids'])} file" if it["document_ids"] else "") if x)   # choice_file: cả hai
         lines.append({"title": f"{it['seq']}. {it['prompt']}", "subtitle": f"{ITEM_KIND[it['kind']]} · {ITEM_STATUS[it['status']]}" + (f" · {ans}" if ans else ""),
                       "tone": ITEM_TONES[it["status"]],
                       **({"open": {"query": "kb.document", "input": {"document_id": str(it["document_ids"][-1])}}} if it["document_ids"] else {})})
@@ -457,10 +458,11 @@ class LinkAnswer(Input):
 
 @m.command("link_answer", resource="asks", title="Bên ngoài trả lời qua link", public=LINK, agent="deny")
 async def link_answer(ctx: Ctx, inp: LinkAnswer) -> dict[str, Any]:
-    it = await _link_item(ctx, inp.item_id, ("choice", "text"))
+    it = await _link_item(ctx, inp.item_id, ("choice", "text", "choice_file"))
     ans = inp.answer.strip()
-    if not ans or (it["kind"] == "choice" and ans not in it["options"]):
-        raise Invalid("Chọn một trong các lựa chọn" if it["kind"] == "choice" else "Chưa có câu trả lời")
+    picks = it["kind"] in ("choice", "choice_file")
+    if not ans or (picks and ans not in it["options"]):
+        raise Invalid("Chọn một trong các lựa chọn" if picks else "Chưa có câu trả lời")
     await ctx.exec("UPDATE asks.items SET answer = %s, status = 'answered', answered_at = now() WHERE id = %s", (ans, it["id"]))
     await ctx.call_system("asks.notify_owner", request_id=it["request_id"], title=f"Bên ngoài trả lời: {it['prompt'][:80]}",
                           body=f"{it['title']} — {ans[:200]}")
@@ -476,7 +478,7 @@ class LinkUpload(Input):
 
 @m.command("link_upload", resource="asks", title="Bên ngoài nộp file qua link", public=LINK, agent="deny")
 async def link_upload(ctx: Ctx, inp: LinkUpload) -> dict[str, Any]:
-    it = await _link_item(ctx, inp.item_id, ("file",))
+    it = await _link_item(ctx, inp.item_id, ("file", "choice_file"))
     name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "_", inp.filename.strip())[:200] or "tep"
     ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
     if ext not in UPLOAD_TYPES:
