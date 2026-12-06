@@ -40,6 +40,23 @@ export function Rail() {
   const firstName = desk.manifest?.user.name.trim().split(/\s+/).pop() ?? "bạn";
   // phân hệ đang mở nhưng thanh bên không hiện (mở từ "Tất cả mục") vẫn có một mục sáng; màn hẹp chỉ có phần cốt lõi nên cần cả phân hệ đang mở dù đã ở nhóm
   const here = railCurrent(layout, current.startsWith("ws:") ? current.slice(3) : null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const measure = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const next = { top: el.scrollTop > 1, bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 1 };
+    setEdges((e) => (e.top === next.top && e.bottom === next.bottom ? e : next));
+  };
+  // đo lại sau mỗi lần vẽ (thêm / bớt phân hệ) và khi cửa sổ đổi cỡ
+  useEffect(measure);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const workspaceButton = (w: WorkspaceSpec, className?: string) => {
     const s: Section = { kind: "workspace", key: w.key };
     const on = current === sectionId(s);
@@ -53,7 +70,7 @@ export function Rail() {
 
   return (
     // < 640px: thanh dưới (order-last trong khung cột dọc của Shell), một hàng cuộn ngang; vạch ngăn ẩn, mục phân hệ trải phẳng vào hàng (contents)
-    <nav className="no-scrollbar flex h-full w-20 shrink-0 flex-col items-center gap-1.5 border-r border-hairline bg-bar pt-3 pb-3.5 max-sm:order-last max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:gap-0.5 max-sm:overflow-x-auto max-sm:border-t max-sm:border-r-0 max-sm:px-1 max-sm:pt-1.5 max-sm:pb-[max(6px,env(safe-area-inset-bottom))]" aria-label="Thanh bên trái">
+    <nav className="no-scrollbar flex h-full w-20 shrink-0 flex-col items-center gap-1.5 sm:[@media(max-height:760px)]:gap-1 border-r border-hairline bg-bar pt-3 pb-3.5 max-sm:order-last max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:gap-0.5 max-sm:overflow-x-auto max-sm:border-t max-sm:border-r-0 max-sm:px-1 max-sm:pt-1.5 max-sm:pb-[max(6px,env(safe-area-inset-bottom))]" aria-label="Thanh bên trái">
       <RailButton title="Tìm" help="Tìm khách, căn, giao dịch, màn (⌘K)" onClick={() => desk.setPaletteOpen(true)}>
         <Search className="size-[18px]" />
       </RailButton>
@@ -81,7 +98,9 @@ export function Rail() {
         <MessagesSquare className="size-[18px]" {...(current === "messages" ? { fill: "currentColor", fillOpacity: 0.22, strokeWidth: 2.25 } : {})} />
       </RailButton>
       <span className="my-1 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
-      <div className="no-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto max-sm:contents">
+      {/* cửa sổ thấp: vùng giữa cuộn (không bao giờ nén / đè nút); còn mục khuất ⇒ mép mờ dần báo "cuộn tiếp" thay cho thanh cuộn đã ẩn */}
+      <div ref={scroller} onScroll={measure} style={fadeMask(edges)}
+           className="no-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto sm:[@media(max-height:760px)]:gap-1 max-sm:contents">
         {layout.grouped ? (
           <>
             {/* phân hệ theo vai nằm ngay dưới vạch sau "Tin nhắn" — không thêm vạch, không chữ nhóm (tự hiểu — anh Anh 24/11/2026) */}
@@ -121,6 +140,13 @@ function RailGroup({ label, children }: { label: string; children: React.ReactNo
 }
 
 const RAIL_BUTTON = "group flex w-[76px] shrink-0 flex-col items-center gap-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:w-[60px] max-sm:gap-0.5";
+
+/** Mép vùng cuộn mờ dần ở phía còn mục khuất (thanh cuộn đã ẩn) — không cuộn được thì không mờ. */
+function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSSProperties | undefined {
+  if (!top && !bottom) return undefined;
+  const mask = `linear-gradient(to bottom, ${top ? "transparent, #000 18px" : "#000, #000"}, ${bottom ? "#000 calc(100% - 18px), transparent" : "#000"})`;
+  return { maskImage: mask, WebkitMaskImage: mask };
+}
 
 /** Nút "Tất cả mục": panel liệt kê MỌI phân hệ người này thấy, bấm tên ⇒ mở, bấm ghim ⇒ ghim / bỏ ghim cả phân hệ lên thanh bên (của chính mình). Ô tìm là ⌘K sẵn có. */
 function AllItems({ layout }: { layout: RailLayout }) {
@@ -196,7 +222,7 @@ function RailFace({ title, selected, badge = 0, unknown = false, children }: { t
     <>
       <span
         className={cn(
-          "relative grid h-[34px] w-11 place-items-center rounded-[10px] transition-colors max-sm:h-7",
+          "relative grid h-[34px] w-11 place-items-center rounded-[10px] transition-colors sm:[@media(max-height:760px)]:h-7 max-sm:h-7",
           selected ? "bg-primary/15 text-primary" : "text-muted-foreground group-hover:bg-foreground/[0.07]",
         )}
       >

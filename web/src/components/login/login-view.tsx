@@ -178,11 +178,11 @@ export function LoginView() {
               </section>
             ) : null}
             {config?.email ? (
-              <EmailCode onError={setError} onDone={(r) => (r.tenant_id ? go() : setTenants(r.tenants))} />
+              <EmailCode first={!clientId} onError={setError} onDone={(r) => (r.tenant_id ? go() : setTenants(r.tenants))} />
             ) : null}
             {config?.dev && groups.length && !signinApp ? (
               <>
-                {clientId ? <p className="t12m pt-2 text-muted-foreground">Đăng nhập dev — chỉ trên máy chạy core</p> : null}
+                {clientId || config?.email ? <p className="t12m pt-2 text-muted-foreground">Hoặc đăng nhập dev — chỉ trên máy chạy core</p> : null}
                 {groups.map(([group, rows]) => (
                   <section key={group} className="flex flex-col gap-2" aria-label={group}>
                     <h2 className="t12m text-muted-foreground">{group}</h2>

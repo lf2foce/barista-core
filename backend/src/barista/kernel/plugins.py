@@ -147,7 +147,7 @@ async def _apps(ctx: Ctx) -> dict[str, Any]:
 m.workspace(Workspace("plugins", "Kết nối & kỹ năng", "puzzlepiece.extension", (
     Screen("plugin_apps", "Ứng dụng", "square.grid.2x2", "core.plugin_apps", tint="purple", pinnable=False,
            about="Ứng dụng có sẵn, gói ngành và app bên ngoài nối vào Barista (ChatGPT, Claude…); quản trị bấm vào để xem gồm gì và bật thêm."),
-    Screen("connections", "Kết nối", "link", "core.connections", tint="teal", pinnable=False,
+    Screen("connections", "Nguồn dữ liệu", "tray.and.arrow.down", "core.connections", tint="teal", pinnable=False,
            about="Barista lấy dữ liệu từ đâu: nguồn dữ liệu của công ty (sheet, CRM cũ…) và sau này tài khoản của bạn (Gmail, Lịch)."),
     Screen("my_skills", "Kỹ năng", "sparkles", "core.my_skills", tint="orange", pinnable=False,
            about="Những việc trợ lý của bạn biết làm theo cách của công ty."),

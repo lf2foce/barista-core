@@ -265,12 +265,19 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
             "nhập để số đã nộp không đổi.")
 
 
-@m.query("account_map", resource="acct", title="Ánh xạ tài khoản MISA", min_scope="all")
+# Tên người đọc cho nhóm tài khoản (tiền tố trước dấu ":") — ánh xạ theo nhóm và dòng ánh xạ tiền tố chưa có tài khoản khai (vd "advance")
+GROUP_NAMES = {"cash": "tiền", "equity": "vốn chủ sở hữu", "expense": "chi phí", "payable": "phải trả", "payout": "chi trả", "receivable": "phải thu",
+               "revenue": "doanh thu", "tax": "thuế", "unapplied": "tiền về chưa phân bổ", "advance": "tạm ứng", "recovery": "phải thu hồi", "wallet": "ví"}
+
+
+@m.query("account_map", resource="acct", title="Ánh xạ tài khoản", min_scope="all")
 async def account_map(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    rows = await ctx.all("SELECT ledger_prefix AS id, ledger_prefix, misa_account, label FROM acct.account_map ORDER BY ledger_prefix")
-    return ui.table(rows, [ui.col("ledger_prefix", "Tài khoản sổ cái"), ui.col("misa_account", "Tài khoản MISA"),
-                           ui.col("label", "Ghi chú", width=300)], title="Ánh xạ tài khoản MISA",
-                    note="Một tiền tố (vd “wallet”) áp cho mọi tài khoản con cùng tiền tố. Giá trị mặc định là GIẢ ĐỊNH — kế toán xác nhận theo hệ thống "
+    names = {o["value"]: o["label"] for o in await ledger_account_options(ctx, NoInput())}   # tên người đọc — mã chỉ là giá trị
+    rows = [{**r, "name": names.get(r["ledger_prefix"]) or f"Cả nhóm {GROUP_NAMES.get(r['ledger_prefix'], r['ledger_prefix'])}"}
+            for r in await ctx.all("SELECT ledger_prefix AS id, ledger_prefix, misa_account, label FROM acct.account_map ORDER BY ledger_prefix")]
+    return ui.table(rows, [ui.col("name", "Tài khoản trong Barista"), ui.col("misa_account", "Tài khoản MISA"),
+                           ui.col("label", "Ghi chú", width=300)], title="Ánh xạ tài khoản",
+                    note="Mỗi tài khoản trong Barista ứng với một số tài khoản khi xuất sang MISA. Một tiền tố (vd “wallet”) áp cho mọi tài khoản con cùng tiền tố. Giá trị mặc định là GIẢ ĐỊNH — kế toán xác nhận theo hệ thống "
                          "tài khoản đang dùng.")
 
 
@@ -288,7 +295,7 @@ async def ledger_account_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]
     for r in await ctx.all("SELECT account, label FROM acct.categories WHERE active"):
         names.setdefault(r["account"], r["label"])
     for pre in sorted({c.split(":")[0] for c in list(names) if ":" in c}):   # ánh xạ theo nhóm (tiền tố) — vd mọi tài khoản “payable:…”
-        names.setdefault(pre, f"Cả nhóm {pre}")
+        names.setdefault(pre, f"Cả nhóm {GROUP_NAMES.get(pre, pre)}")
     dup = {n for n in names.values() if list(names.values()).count(n) > 1}
     return [{"value": c, "label": f"{n} ({c})" if n in dup else n} for c, n in sorted(names.items(), key=lambda kv: (kv[1], kv[0]))]
 

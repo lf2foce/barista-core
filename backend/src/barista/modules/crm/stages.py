@@ -94,9 +94,9 @@ async def stages(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    (SELECT count(*) FROM crm.leads l WHERE l.pipeline_stage = s.key) AS leads
                             FROM crm.stages s ORDER BY array_position(ARRAY['lead', 'prospect', 'deal', 'lost'], s.phase), s.sort, s.key""")
     return ui.table(rows, [
-        ui.col("label", "Chặng"), ui.col("phase", "Giai đoạn", "badge", labels=PHASES, tones=STAGE_TONES), ui.col("sort", "Thứ tự", "number"),
+        ui.col("label", "Chặng"), ui.col("phase", "Giai đoạn", "badge", labels=PHASES, tones=STAGE_TONES),   # thứ tự = thứ tự dòng; mã + số thứ tự ở form sửa
         ui.col("state", "", "badge", labels={"on": "Đang dùng", "off": "Đã tắt"}, tones={"on": "green", "off": "gray"}), ui.col("leads", "Lead đang ở", "number"),
-        ui.col("idle_days", "Nằm im tối đa (ngày)", "number"), ui.col("key", "Mã"),
+        ui.col("idle_days", "Nằm im tối đa (ngày)", "number"),
     ], title="Chặng của lead", empty="Chưa có chặng — lead hiện theo giai đoạn (Lead / Tiềm năng / Giao dịch / Mất)",
         empty_actions=[ui.act("crm.save_stage", "Thêm chặng", style="primary")])
 

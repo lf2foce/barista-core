@@ -27,7 +27,18 @@ export function DetailView({ page, onClose, onChanged }: { page: DetailPage; onC
   // 0102: có bản gốc ⇒ hai góc nhìn. Chữ bóc / OCR ("extracted") là bản phụ ⇒ mặc định mở BẢN GỐC; giấy tờ tự soạn ⇒ mặc định NỘI DUNG, thêm "Bản in"
   const extracted = page.textRole === "extracted";
   const [view, setView] = useState<"original" | "content">(page.original && extracted ? "original" : "content");
-  const sections = page.sections.map((s, i) => <Record key={`${s.title}-${i}`} s={s} onChanged={onChanged} />);
+  // MỘT nút sao chép cho mỗi mục có tiêu đề: gồm chữ + bảng của chính nó và các mục nối tiếp không tiêu đề (vd "Nội dung" = đoạn mở · bảng · phần kết)
+  const copies = page.sections.map((s, i) => {
+    if (!s.title) return "";
+    const parts: string[] = [];
+    for (let k = i; k < page.sections.length && (k === i || !page.sections[k].title); k++) {
+      const x = page.sections[k];
+      if (x.text) parts.push(x.text);
+      if (x.table) parts.push([x.table.columns, ...x.table.rows, ...(x.table.total.length ? [x.table.total] : [])].map((r) => r.join("\t")).join("\n"));
+    }
+    return parts.join("\n\n");
+  });
+  const sections = page.sections.map((s, i) => <Record key={`${s.title}-${i}`} s={s} copy={copies[i]} onChanged={onChanged} />);
   // 0251: giấy lập từ hồ sơ ⇒ CHÍNH TỜ GIẤY là nội dung (ô thiếu chạm điền ngay trên giấy); các mục (Thuộc, còn thiếu, nguồn số) đi kèm dưới / trên
   const content = isDoc ? <Markdown text={documentText} /> : page.sheet ? <>{sections.slice(0, 1)}<SheetView sheet={page.sheet} onChanged={onChanged} />{sections.slice(1)}</> : sections;
 
@@ -162,15 +173,15 @@ function OriginalViewer({ original }: { original: DetailOriginal }) {
   );
 }
 
-function Record({ s, onChanged }: { s: DetailSection; onChanged?: () => void }) {
+function Record({ s, copy, onChanged }: { s: DetailSection; copy?: string; onChanged?: () => void }) {
   // ô trống bỏ — trừ ô bấm được (ô thiếu chạm để điền: chỗ trống là chính thứ cần thấy)
   const fields = s.fields.filter((f) => fmt.cell(f.value, f.format).trim() !== "" || f.action);
   return (
     <section className="flex flex-col gap-2">
-      {s.title || s.text ? (
+      {s.title ? (
         <div className="flex items-center justify-between">
           <h3 className="t16">{s.title}</h3>
-          {s.text ? <CopyButton text={s.text} label="Sao chép" /> : null}
+          {copy ? <CopyButton text={copy} label="Sao chép" /> : null}
         </div>
       ) : null}
       {fields.length ? (
@@ -386,9 +397,9 @@ function PaperTable({ block }: { block: Sheet["blocks"][number] }) {
   );
 }
 
-/** Bảng thật của mục (0102 — vd bảng phí công văn): hàng tổng cộng đậm. */
+/** Bảng thật của mục (0102 — vd bảng phí công văn): hàng tổng gộp các cột đầu làm nhãn, số đứng đúng các cột cuối (như bản in). */
 function TableBlock({ table }: { table: SectionTable }) {
-  return <Grid rows={[table.columns, ...table.rows, ...(table.total.length ? [table.total] : [])]} />;
+  return <Grid rows={[table.columns, ...table.rows]} total={table.total} />;
 }
 
 /** Đoạn chữ của mục; dạng "a | b | c" mỗi dòng (vd lịch thanh toán của bản tư vấn căn) ⇒ bảng, hàng đầu là tiêu đề, cột số canh phải. */
@@ -398,16 +409,22 @@ function SectionText({ text }: { text: string }) {
   return <Grid rows={rows} />;
 }
 
-function Grid({ rows }: { rows: string[][] }) {
+function Grid({ rows, total = [] }: { rows: string[][]; total?: string[] }) {
   const [head, ...body] = rows;
   const numeric = (c: string) => /^[\d.,]+%?$/.test(c.replace(/\s/g, ""));
+  // canh theo CỘT: cột mọi ô có chữ đều là số ⇒ cả tiêu đề lẫn ô canh phải (STT, tiền, tỷ lệ)
+  const right = head.map((_, j) => {
+    const cells = body.map((r) => (r[j] ?? "").trim()).filter(Boolean);
+    return cells.length > 0 && cells.every(numeric);
+  });
+  const span = Math.max(head.length - Math.max(total.length - 1, 0), 1);
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="t14 w-full border-collapse select-text">
         <thead className="bg-surface2">
           <tr>
             {head.map((c, i) => (
-              <th key={i} scope="col" className="t12m px-3 py-2 text-left text-muted-foreground">{c}</th>
+              <th key={i} scope="col" className={cn("t12m px-3 py-2 text-muted-foreground", right[i] ? "text-right" : "text-left")}>{c}</th>
             ))}
           </tr>
         </thead>
@@ -415,12 +432,18 @@ function Grid({ rows }: { rows: string[][] }) {
           {body.map((r, ri) => (
             <tr key={ri} className="border-t border-border">
               {r.map((c, ci) => (
-                <td key={ci} className={cn("px-3 py-1.5 align-top", numeric(c) && "tnum text-right", ri === body.length - 1 && /^(tổng|cộng)/i.test(r[0] ?? "") && "font-medium")}>
+                <td key={ci} className={cn("px-3 py-1.5 align-top", (right[ci] || numeric(c)) && "tnum text-right", ri === body.length - 1 && /^(tổng|cộng)/i.test(r[0] ?? "") && "font-medium")}>
                   {c}
                 </td>
               ))}
             </tr>
           ))}
+          {total.length ? (
+            <tr className="border-t border-border font-medium">
+              <td colSpan={span} className="px-3 py-1.5">{total[0]}</td>
+              {total.slice(1).map((c, j) => <td key={j} className="tnum px-3 py-1.5 text-right">{c}</td>)}
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>

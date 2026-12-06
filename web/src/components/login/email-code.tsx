@@ -11,7 +11,8 @@ type Done = { email: string; tenants: { id: string; name: string; role_label: st
  * Đăng nhập bằng MÃ GỬI QUA EMAIL (0205 §5c) — cho người không dùng Google. Hai bước: nhập email ⇒ server gửi mã 6 số (email chưa được mời: server
  * trả lời y hệt nhưng không gửi — trang không biết, không nói) ⇒ nhập mã ⇒ phiên như đăng nhập Google.
  */
-export function EmailCode({ onDone, onError }: { onDone: (r: Done) => void; onError: (message: string | null) => void }) {
+/** ``first``: không có cách đăng nhập nào đứng trước (vd chưa bật Google) ⇒ nhãn không mở bằng "Hoặc". */
+export function EmailCode({ onDone, onError, first = false }: { onDone: (r: Done) => void; onError: (message: string | null) => void; first?: boolean }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -46,7 +47,7 @@ export function EmailCode({ onDone, onError }: { onDone: (r: Done) => void; onEr
   if (!sentTo) {
     return (
       <form className="flex flex-col gap-2" onSubmit={(e) => (e.preventDefault(), void send())} aria-label="Đăng nhập bằng mã qua email">
-        <label className="t12m text-muted-foreground" htmlFor="login-email">Hoặc nhận mã đăng nhập qua email</label>
+        <label className="t12m text-muted-foreground" htmlFor="login-email">{first ? "Nhận mã đăng nhập qua email" : "Hoặc nhận mã đăng nhập qua email"}</label>
         <div className="flex gap-2">
           <Input id="login-email" type="email" autoComplete="email" inputMode="email" required placeholder="email@company.com" value={email}
                  onChange={(e) => setEmail(e.target.value)} className="h-9 max-w-[280px]" />

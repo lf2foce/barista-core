@@ -25,6 +25,8 @@ import { FrameHeadProvider, FrameShellProvider, useFrameHead } from "./frame-con
 import { useFullScreen, useSolo } from "./solo";
 import { ClampNote } from "@/components/clamp-note";
 
+const SHELF_MAX = 6;
+
 /** Khung làm việc: thứ trợ lý vừa đụng tới (hoặc màn bấm mở nhanh) bung ra thành THẺ LỚN; thẻ cũ lùi xuống kệ "Đã mở trước đó". */
 export function CanvasView() {
   const desk = useDesk();
@@ -32,7 +34,8 @@ export function CanvasView() {
   const solo = useSolo();
   const fullScreen = useFullScreen();
   const hero = desk.canvas.find((c) => c.id === desk.activeId);
-  const shelf = chat.builder ? [] : desk.canvas.filter((c) => c.id !== hero?.id);   // trình tạo: chỉ app đang dựng
+  // trình tạo: chỉ app đang dựng. Kệ chỉ giữ SHELF_MAX thẻ mở gần nhất (thẻ mới đứng đầu) — không dài mãi theo mỗi màn vừa xem
+  const shelf = chat.builder ? [] : desk.canvas.filter((c) => c.id !== hero?.id).slice(0, SHELF_MAX);
   // phân hệ một màn: màn là CẢ khung (không đầu khung, không thẻ bọc) — màn tự vẽ các ngăn của mình (FullFrame)
   // …hoặc màn tự khai ``full_frame`` (vd Soạn: agent + văn bản) — trọn khung dù phân hệ có nhiều màn
   const bare = hero?.kind === "screen" && ((!!solo && hero.id === solo.id) || fullScreen?.id === hero.id);

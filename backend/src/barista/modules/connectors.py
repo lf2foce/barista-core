@@ -30,7 +30,7 @@ from barista.kernel.executor import Prep
 
 log = logging.getLogger("barista.connectors")
 
-m = Module("connectors", "Kết nối ngoài", pack="base", resources={"connectors": "Kết nối ra hệ ngoài (khoá, đồng bộ, webhook)"})
+m = Module("connectors", "Kết nối hệ thống ngoài", pack="base", resources={"connectors": "Kết nối ra hệ ngoài (khoá, đồng bộ, webhook)"})
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
 PULL = m.background("pull", "Kéo dữ liệu từ kết nối ngoài theo lịch",
     help="Mỗi kết nối ra hệ ngoài đang bật sẽ tự gọi hệ đó theo lịch của bộ nối và nạp dữ liệu mới về (lead, đơn, số liệu…), thử lại mục lỗi. Tắt: kết nối vẫn lưu, không tự kéo.")
@@ -416,7 +416,7 @@ async def of_kind(ctx: Ctx, inp: OwnedIn) -> list[dict[str, Any]]:
 
 # ── Màn quản trị "Kết nối ngoài" ──
 
-@m.query("list", resource="connectors", title="Kết nối ngoài")
+@m.query("list", resource="connectors", title="Kết nối hệ thống ngoài")
 async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all("""SELECT c.*, (SELECT count(*) FROM connectors.pending p WHERE p.connection_id = c.id AND p.state = 'retry') AS retrying,
                                    (SELECT count(*) FROM connectors.pending p WHERE p.connection_id = c.id AND p.state = 'failed') AS failed,
@@ -439,7 +439,7 @@ async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         ui.col("health", "Đồng bộ", "badge", labels={"ok": "Ổn", "error": "Lỗi", "new": "Chưa chạy"}, tones={"ok": "green", "error": "red", "new": "gray"}),
         ui.col("last_ok_at", "Lần đạt gần nhất", "datetime"), ui.col("last_error", "Lỗi", width=260), ui.col("pending", "Mục chờ", "number"),
         ui.col("keys", "Khoá đã đặt"), ui.col("webhook", "Địa chỉ webhook", width=260),
-    ], title="Kết nối ngoài", kpis=[ui.kpi("Kết nối", len(out)), ui.kpi("Đang lỗi", bad, tone="red" if bad else None)],
+    ], title="Kết nối hệ thống ngoài", kpis=[ui.kpi("Kết nối", len(out)), ui.kpi("Đang lỗi", bad, tone="red" if bad else None)],
         empty="Chưa có kết nối — thêm ở màn của gói kết nối (vd tổng đài, kênh bán, quảng cáo). Gói của đối tác dùng chung màn này.",
         note="Khoá mã hoá khi lưu, chỉ hiện bốn ký tự cuối. Lỗi khoá ⇒ đặt lại khoá rồi bấm “Đồng bộ ngay”.")
 
@@ -570,7 +570,7 @@ async def _prepare_check(prep: Prep, inp: RefIn) -> dict[str, Any]:
 async def check(ctx: Ctx, inp: RefIn) -> dict[str, Any]:
     got = ctx.prepared
     if got is None:
-        raise Invalid("Thử kết nối cần gọi hệ ngoài — bấm từ màn Kết nối ngoài")
+        raise Invalid("Thử kết nối cần gọi hệ ngoài — bấm từ màn Kết nối hệ thống ngoài (Cài đặt)")
     row = await ctx.one("SELECT * FROM connectors.connections WHERE id = %s", (inp.connection_id,))
     if row is None:
         raise NotFound("Không có kết nối này")
@@ -620,7 +620,7 @@ async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any] | None:
                       "why": r["last_error"] or "", "open": "connectors.list"})
     failing = [r for r in rows if r["status"] == "active" and r["fails"]]
     dropped = sum(int(r["dropped"]) for r in rows)
-    return {"rank": 20, "notes": ["Kết nối ngoài: đồng bộ theo lịch của từng bộ nối; lỗi khoá cần quản trị đặt lại khoá."], "fresh": fresh,
+    return {"rank": 20, "notes": ["Kết nối hệ thống ngoài: đồng bộ theo lịch của từng bộ nối; lỗi khoá cần quản trị đặt lại khoá."], "fresh": fresh,
             "issues": [{"key": "connector_failing", "n": len(failing), "title": "kết nối ngoài đang lỗi", "open": "connectors.list",
                         "subtitle": ", ".join(r["label"] for r in failing[:5]), "why": "{n} kết nối đang lỗi ⇒ dữ liệu từ hệ ngoài chưa vào Barista"},
                        {"key": "connector_dropped", "n": dropped, "title": "mục từ hệ ngoài bị bỏ sau nhiều lần thử", "open": "connectors.list",
@@ -628,7 +628,7 @@ async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any] | None:
 
 
 m.screens("settings", (
-    Screen("connectors", "Kết nối ngoài", "link", "connectors.list", group="Gói & kết nối", pinnable=False, tint="teal",
+    Screen("connectors", "Kết nối hệ thống ngoài", "app.connected.to.app.below", "connectors.list", group="Gói & kết nối", pinnable=False, tint="teal",
            open=Open("connectors.runs", {"connection_id": "id"}, "Nhật ký đồng bộ"),
            row_actions=(A("connectors.check", "Thử kết nối", bind={"connection_id": "id"}, style="primary"),
                         A("connectors.sync_now", bind={"connection_id": "id"}, when={"status": ["active"]}),

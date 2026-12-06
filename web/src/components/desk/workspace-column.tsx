@@ -20,7 +20,8 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
         {groups.map((g, gi) => {
           // GẤP LẠI (rà menu 20/11/2026): "Nâng cao" / "Thiết lập" là màn dùng hiếm; phân hệ nhiều nhóm (> 4) chỉ mở 3 nhóm đầu. Nhóm gấp tự mở khi đang đứng
           // ở một màn của nó, và luôn ghi số màn để người biết còn gì bên trong.
-          const fold = !!g && (g === "Nâng cao" || g === "Thiết lập" || (groups.length > 4 && gi >= 3));
+          // Cài đặt là MỤC LỤC (như Cài đặt của macOS): mọi nhóm luôn mở để thấy hết một lượt — gấp "3 nhóm đầu" ở đây làm nhóm mở / gấp trông tuỳ hứng (rà 06/12)
+          const fold = wsKey !== "settings" && !!g && (g === "Nâng cao" || g === "Thiết lập" || (groups.length > 4 && gi >= 3));
           const Wrap = fold ? "details" : "div";
           return (
           <section key={g || "_"} aria-label={g || w?.title}>

@@ -856,8 +856,9 @@ async def info_access(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
             gr = cell.get((r["key"], g.resource))
             row[r["key"]] = SCOPE_LABEL[gr["scope"]] if gr and "read" in gr["actions"] else ""
         rows.append(row)
-    cols = [ui.col("group", "Thông tin", width=240), ui.col("applies", "Áp ở đâu", width=300), ui.col("screens", "Màn có thông tin này", width=320)] + \
-        [ui.col(r["key"], f"{r['label']} ({r['n']})", width=130) for r in roles] + [ui.col("scopes", "Phạm vi nhóm này hiểu", width=200)]
+    # cột VAI ngay sau "Thông tin" — đó là câu trả lời của màn; phần giải thích (áp ở đâu, màn nào) xếp sau, khung hẹp không đẩy ma trận ra ngoài (rà 06/12)
+    cols = [ui.col("group", "Thông tin", width=240)] + [ui.col(r["key"], f"{r['label']} ({r['n']})", width=130) for r in roles] + \
+        [ui.col("applies", "Áp ở đâu", width=300), ui.col("screens", "Màn có thông tin này", width=320), ui.col("scopes", "Phạm vi nhóm này hiểu", width=200)]
     return ui.table(rows, cols, title="Ai thấy thông tin gì", limit=500, empty="Các gói đang bật chưa khai nhóm thông tin nhạy cảm nào",
                     note="Ô trống = vai đó không thấy. “Màn có thông tin này” tự sinh từ khai báo của màn: (cả màn) = không có quyền thì không có màn; (khối) = màn "
                          "vẫn mở, ô số / cột / biểu đồ của nhóm tự bỏ (kể cả số trong dòng, trợ lý, xuất Excel). Mỗi ô là quyền XEM của vai trên tài nguyên của nhóm, cùng ma trận ở “Vai trò & quyền” — đổi ở đây là "

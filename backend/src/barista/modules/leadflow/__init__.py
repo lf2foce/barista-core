@@ -492,9 +492,8 @@ async def policy(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         blocks.append(ui.b_list([{"title": f"{r['name']} — từ {r['effective_from']:%d/%m/%Y}", "subtitle": (await _describe(ctx, r))["summary"],
                                   "tone": "accent"} for r in pending], "Sắp áp dụng"))
     return ui.card("Lead đi đâu", blocks, subtitle=f"{len(active)} luật đang áp", icon="signpost.right",
-                   actions=[ui.act("leadflow.set_rule", "Thêm luật chia", style="primary"), ui.act("leadflow.set_member", "Thêm thành viên [[offering|l]]")],
-                   open=[{"title": "Lịch sử luật", "query": "leadflow.rules", "input": {}},
-                         {"title": "Thành viên [[offering|l]]", "query": "leadflow.members", "input": {}}],
+                   # nút "Thêm luật chia" là nút của MÀN (screens.py) — không lặp ở thẻ; thành viên là màn cạnh bên trong Cài đặt › Kinh doanh
+                   open=[{"title": "Lịch sử luật", "query": "leadflow.rules", "input": {}}],
                    ask={"title": "Nhờ trợ lý đổi luật", "prompt": "Đổi luật chia lead: "})
 
 

@@ -838,12 +838,15 @@ m.workspace(Workspace("books", "Sổ sách", "book.closed.fill", (
                         A("books.reschedule_filing", "Điều chỉnh hạn", bind={"filing_id": "id", "expected_due_on": "due_on"},
                           prefill={"due_on": "due_on"}, when={"status": ["pending"]})),
            open=Open("books.filing", {"filing_id": "id"}, "Lịch sử nghĩa vụ")),
-    Screen("obligations", "Danh mục nghĩa vụ", "list.bullet.rectangle", "books.obligations", group="Thiết lập",
+), order=60))
+# Cấu hình của Sổ sách (danh mục nghĩa vụ, bộ quy định, thiết lập dịch vụ) nằm ở Cài đặt › Sổ sách như mọi màn thiết lập khác
+m.screens("settings", (
+    Screen("obligations", "Danh mục nghĩa vụ", "list.bullet.rectangle", "books.obligations", group="Sổ sách", pinnable=False,
            actions=(A("books.upsert_obligation", style="primary"),),
            row_actions=(A("books.upsert_obligation", "Sửa", prefill={"code": "code", "label": "label", "cadence": "cadence", "due_months": "due_months",
                                                                     "due_day": "due_day", "active": "active",
                                                                     "holiday_rule": "holiday_rule", "holiday_calendar": "holiday_calendar"},
                           when={"source": ["manual"]}),)),
-    Screen("regulation", "Bộ quy định", "building.columns", "books.regulation", group="Thiết lập"),
-    Screen("books_setup", "Thiết lập dịch vụ", "gearshape", "books.setup_view", group="Thiết lập"),
-), order=60))
+    Screen("regulation", "Bộ quy định", "building.columns", "books.regulation", group="Sổ sách", pinnable=False),
+    Screen("books_setup", "Thiết lập dịch vụ", "gearshape", "books.setup_view", group="Sổ sách", pinnable=False),
+), rank=62)

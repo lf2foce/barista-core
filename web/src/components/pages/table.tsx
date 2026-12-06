@@ -67,6 +67,9 @@ export function KpiRow({ kpis: all, inset = false, onChanged }: { kpis: Kpi[]; i
 }
 
 const numeric = (c: Column) => c.format === "money" || c.format === "number" || c.format === "percent";
+/** Cột chữ thường (không số / ngày / nhãn / SĐT): xuống dòng trong bề rộng tối đa (TEXT_MAX), tối đa 2 dòng — một cột mô tả dài không đẩy các cột sau
+ *  ra khỏi khung (rà 06/12/2026: "Áp ở đâu" giấu cột vai, "Phiên bản đang dùng" bị cắt). Chữ đủ ở tooltip / trang chi tiết. */
+const wraps = (c: Column) => !c.width && !["badge", "money", "number", "percent", "phone", "date", "datetime"].includes(c.format ?? "");
 
 function Cell({ c, v }: { c: Column; v: Json | undefined }) {
   const t = fmt.cell(v, c.format, c.labels);
@@ -92,7 +95,7 @@ function Cell({ c, v }: { c: Column; v: Json | undefined }) {
     case "datetime":
       return <span className="tnum whitespace-nowrap" title={t}>{t}</span>;
     default:
-      return <span className="line-clamp-2" title={t}>{t}</span>;
+      return <span className="line-clamp-2 max-w-[18rem] whitespace-normal" title={t}>{t}</span>;
   }
 }
 
@@ -175,7 +178,7 @@ export function DataTable({
                 className={cn("outline-none focus-visible:bg-accent", onActivate ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={cn("border-b border-border/60 px-3 py-1.5 align-top", !c.width && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
+                  <td key={c.key} className={cn("border-b border-border/60 px-3 py-1.5 align-top", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
                     <Cell c={c} v={row.values[c.key]} />
                   </td>
                 ))}

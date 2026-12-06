@@ -523,7 +523,9 @@ def _attn_inbox(o: Any) -> list[Line | None]:
              "Trợ lý đã soạn sẵn phần chắc chắn (dự thảo, lời nhắc) — xem rồi bấm",
              "Việc theo dõi nào đang chờ người quyết, và nên làm gì?") if kpi(o, "Cần bạn xem") else None,
         # trợ lý đã làm gì hôm nay (0142) — chỉ nói khi có việc, không nói "0"
-        line("accent", f"Hôm nay trợ lý đã kiểm {num(checked)} việc, khép {num(closed)}, soạn {num(proposed)} đề xuất",
+        # chỉ kể phần có xảy ra: "soạn 0 đề xuất" đứng cạnh dòng "2 đề xuất chờ duyệt" (soạn từ hôm trước) đọc như mâu thuẫn (rà 06/12)
+        line("accent", f"Hôm nay trợ lý đã kiểm {num(checked)} việc" + (f", khép {num(closed)}" if closed else "")
+             + (f", soạn thêm {num(proposed)} đề xuất" if proposed else ""),
              "Việc khép là theo dữ liệu (code kiểm), đề xuất chờ bạn bấm", "Hôm nay trợ lý đã làm gì cho tôi?") if checked else None,
     ]
 
