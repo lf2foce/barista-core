@@ -1,6 +1,6 @@
 """KHUNG KẾT NỐI CHUNG (ADR 0244) — phần nhân: hợp đồng BỘ NỐI, sổ đăng ký, mã hoá khoá, HTTP an toàn, nạp một kết nối thành bộ nối có khoá.
 
-Lõi giữ mọi thứ không phụ thuộc hệ ngoài (bảng ``connectors.*``, lịch kéo có con trỏ + thử lại, cửa webhook, nhật ký, màn "Kết nối ngoài", sức khoẻ —
+Lõi giữ mọi thứ không phụ thuộc hệ ngoài (bảng ``connectors.*``, lịch kéo có con trỏ + thử lại, cửa webhook, nhật ký, màn "Kết nối hệ thống ngoài" (Cài đặt), sức khoẻ —
 ``modules/connectors.py``). Gói kết nối viết:
 
 * **bộ nối** — lớp con của ``Connector``: thử kết nối, kéo một lô từ con trỏ, đọc webhook. Chỉ đổi dữ liệu hệ ngoài về MỤC (dict JSON) của gói; không chạm

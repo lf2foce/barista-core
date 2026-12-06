@@ -1,5 +1,5 @@
 """KẾT NỐI RA HỆ NGOÀI (ADR 0244, api 1.65) — bề mặt cho GÓI KẾT NỐI. Lõi giữ kết nối, khoá (mã hoá), lịch kéo có con trỏ + thử lại, cửa webhook, nhật ký,
-màn "Kết nối ngoài", sức khoẻ; gói viết:
+màn "Kết nối hệ thống ngoài" (Cài đặt), sức khoẻ; gói viết:
 
 1. **Bộ nối** — lớp con ``Connector``: ``key``, ``label``, ``secrets`` (``Secret``), ``every_min``, ``webhook``; ``check()`` · ``pull(cursor) → Batch`` ·
    ``hook_parse(payload) → Hook``. Chỉ đổi dữ liệu hệ ngoài về MỤC (dict JSON) của gói — không chạm DB, không biết quyền. HTTP qua ``client()``; link hệ

@@ -1444,7 +1444,7 @@ async def kind_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 
 # Menu theo vai (không viết tên vai): màn nào hiện cho ai do QUYỀN quyết, qua nút lệnh (needs_action) — mọi người có quyền Lịch thấy "Lịch tuần" (phạm vi "của
 # mình" thì chỉ lịch có tên mình); "Tìm người / phòng rảnh" và "Tìm giờ cho nhiều người" chỉ người đặt được lịch cho người khác; "Người & phòng", "Loại lịch"
-# (thiết lập) chỉ người quản lý, xếp ở nhóm "Thiết lập". Các màn đó không tự ghim cho vai nào.
+# (thiết lập) chỉ người quản lý, nằm ở Cài đặt › Lịch làm việc. Các màn đó không tự ghim cho vai nào.
 m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
     # 0240: màn chính là LỊCH kiểu app lịch (Ngày mặc định — hôm nay theo giờ, người cạnh nhau; Tuần; Lịch biểu). Khoá màn giữ "schedule_week" để màn đã
     # ghim / bộ menu theo vai không đổi; bảng "Lịch tuần" (schedule.week) vẫn là truy vấn cho trợ lý / xuất Excel.

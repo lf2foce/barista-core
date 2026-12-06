@@ -414,7 +414,7 @@ async def of_kind(ctx: Ctx, inp: OwnedIn) -> list[dict[str, Any]]:
                             WHERE kind = %s ORDER BY label""", (inp.kind,))
 
 
-# ── Màn quản trị "Kết nối ngoài" ──
+# ── Màn quản trị "Kết nối hệ thống ngoài" (Cài đặt › Gói & kết nối) ──
 
 @m.query("list", resource="connectors", title="Kết nối hệ thống ngoài")
 async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:

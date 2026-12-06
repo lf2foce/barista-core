@@ -18,10 +18,9 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
       <ColumnHeader title={w?.title ?? ""} subtitle={`${screens.length} màn · dữ liệu đúng quyền của bạn`} />
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
         {groups.map((g, gi) => {
-          // GẤP LẠI (rà menu 20/11/2026): "Nâng cao" / "Thiết lập" là màn dùng hiếm; phân hệ nhiều nhóm (> 4) chỉ mở 3 nhóm đầu. Nhóm gấp tự mở khi đang đứng
-          // ở một màn của nó, và luôn ghi số màn để người biết còn gì bên trong.
-          // Cài đặt là MỤC LỤC (như Cài đặt của macOS): mọi nhóm luôn mở để thấy hết một lượt — gấp "3 nhóm đầu" ở đây làm nhóm mở / gấp trông tuỳ hứng (rà 06/12)
-          const fold = wsKey !== "settings" && !!g && (g === "Nâng cao" || g === "Thiết lập" || (groups.length > 4 && gi >= 3));
+          // GẤP LẠI (rà menu 20/11/2026): phân hệ nhiều nhóm (> 4) chỉ mở 3 nhóm đầu; nhóm gấp tự mở khi đang đứng ở một màn của nó, luôn ghi số màn.
+          // Màn thiết lập không còn nằm trong phân hệ nghiệp vụ (đã về Cài đặt). Cài đặt là MỤC LỤC (như Cài đặt của macOS): mọi nhóm luôn mở (rà 06/12)
+          const fold = wsKey !== "settings" && !!g && groups.length > 4 && gi >= 3;
           const Wrap = fold ? "details" : "div";
           return (
           <section key={g || "_"} aria-label={g || w?.title}>

@@ -250,7 +250,7 @@ async def upsert_obligation(ctx: Ctx, inp: ObligationIn) -> dict[str, Any]:
     """Áp cho các kỳ MỞ SAU khi sửa — kỳ đã mở giữ hạn đã tính (sửa từng nghĩa vụ của kỳ nếu cần). Nghĩa vụ THEO LUẬT không sửa ở đây."""
     code = inp.code.strip().upper().replace(" ", "-")
     if await ctx.val("SELECT 1 FROM books.obligations WHERE code = %s AND source = 'rule'", (code,)):
-        raise Invalid(f"“{code}” theo bộ quy định — khai dữ kiện ở Sổ sách › Bộ quy định (vd kỳ khai tháng / quý) hoặc chọn \"kế toán tự khai\" "
+        raise Invalid(f"“{code}” theo bộ quy định — khai dữ kiện ở Cài đặt › Sổ sách › Bộ quy định (vd kỳ khai tháng / quý) hoặc chọn \"kế toán tự khai\" "
                       "ở Thiết lập dịch vụ")
     cal = inp.holiday_calendar if inp.holiday_rule == "next_workday" else ""
     if cal and cal not in business_calendar.calendars():
@@ -357,7 +357,7 @@ async def open_due(ctx: Ctx, inp: OpenDue) -> dict[str, Any]:
     if opened and owner is None:
         admins = [r["user_id"] for r in await ctx.all("SELECT user_id FROM core.memberships WHERE role = 'admin' AND active")]
         await ctx.notify([reviewer, *admins], kind="books", title=f"Kỳ sổ sách {', '.join(f'{x:%m/%Y}' for x in opened)} chưa có người phụ trách",
-                         body="Người phụ trách trong thiết lập không còn hoạt động — chọn người ở Sổ sách › Thiết lập dịch vụ",
+                         body="Người phụ trách trong thiết lập không còn hoạt động — chọn người ở Cài đặt › Sổ sách › Thiết lập dịch vụ",
                          open={"query": "books.periods", "input": {}})
     return {"opened": len(opened), "periods": [f"{x:%m/%Y}" for x in opened], "unassigned": bool(opened) and owner is None,
             "no_rules": [f"{x:%m/%Y}" for x in no_rules]}
@@ -584,7 +584,7 @@ async def obligations(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     note = ("Hộ / cá nhân kinh doanh: bộ quy định chưa có nghĩa vụ cho loại này (quy định đang đổi — sàn TMĐT khấu trừ nộp thay từ 07/2025, bỏ thuế "
             "khoán 2026). Kế toán thêm nghĩa vụ thật ở nút Thêm. " if kind == "household" else "")
     law = (f"Nghĩa vụ theo luật: {v.title}, phiên bản hiệu lực từ {v.effective_from:%d/%m/%Y} ({regulations.STATUS[v.status].lower()}) — đổi dữ kiện "
-           "ở Sổ sách › Bộ quy định. " if v else "Không theo bộ quy định — mọi nghĩa vụ do kế toán tự khai. ")
+           "ở Cài đặt › Sổ sách › Bộ quy định. " if v else "Không theo bộ quy định — mọi nghĩa vụ do kế toán tự khai. ")
     return ui.table(rows, [
         ui.col("code", "Mã"), ui.col("label", "Nghĩa vụ"), ui.col("cadence", "Kỳ", labels=CADENCE), ui.col("rule", "Hạn"),
         ui.col("holiday", "Gặp ngày nghỉ", width=220),
@@ -606,7 +606,7 @@ async def regulation(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     if setup is None or v is None:
         why = "Chưa thiết lập dịch vụ sổ sách" if setup is None else (
             "Không theo bộ quy định — kế toán tự khai" if not setup["reg_pack"] else "Bộ quy định chưa có phiên bản hiệu lực hôm nay")
-        return ui.card("Bộ quy định", [ui.b_callout("warn", why, "Chọn bộ quy định ở Sổ sách › Thiết lập dịch vụ.")], icon="building.columns")
+        return ui.card("Bộ quy định", [ui.b_callout("warn", why, "Chọn bộ quy định ở Cài đặt › Sổ sách › Thiết lập dịch vụ.")], icon="building.columns")
     facts = v.facts({**setup["profile"], "entity_kind": setup["entity_kind"]})
     rules = v.obligations_for(facts)
     soon = regulations.upcoming(setup["reg_pack"], today())

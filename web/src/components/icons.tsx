@@ -127,7 +127,7 @@ const MAP: Record<string, LucideIcon> = {
   gearshape: Settings,
   "brain.head.profile": Brain,
   "puzzlepiece.extension": Puzzle,
-  link: Link,   // Kết nối ngoài (0244)
+  link: Link,
   "app.connected.to.app.below": AppWindow,
   "arrow.left.arrow.right.circle": ArrowRightLeft,
   "arrow.up.forward.square": ArrowUpRight,
