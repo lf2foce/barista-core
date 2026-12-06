@@ -294,7 +294,7 @@ async def scan_discrepancies(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return {"opened": opened, "refreshed": refreshed, "closed": closed}
 
 
-@m.on("acct.payment_received")
+@m.on("acct.payment_received", version=1, reads=("code",))
 async def recheck_on_payment(ctx: Ctx, event: Event) -> None:
     """Có phiếu thu mới ⇒ kiểm lại hồ sơ của dòng đó / hồ sơ nhắm tới khoản đó: đủ điều kiện thì tự đóng (đánh thức việc theo dõi)."""
     code = event.payload["code"]

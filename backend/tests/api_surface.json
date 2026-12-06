@@ -1,5 +1,5 @@
 {
- "version": "2.1.0",
+ "version": "2.2.0",
  "names": [
   "Action",
   "Ask",
@@ -15,6 +15,7 @@
   "DocType",
   "DrillTo",
   "Event",
+  "EventPayload",
   "F",
   "Flow",
   "Hints",

@@ -386,9 +386,11 @@ class Ctx:
         return await self.notify(await notify.team_members(self.conn, team_id), **kw)
 
     def emit(self, event_type: str, **payload: Any) -> None:
+        """Sự kiện ghi cùng giao dịch (outbox) — bên nghe chạy SAU khi giao dịch này commit, đúng một lần. Sự kiện có HỢP ĐỒNG (``Module.event``, ADR 0282):
+        chỉ module chủ phát, thân khớp hợp đồng (thiếu trường bắt buộc / trường lạ / sai kiểu ⇒ ``TypeError``, mọi môi trường)."""
         if _readonly(self):
             raise TypeError("Căn cứ chỉ đọc — không phát sự kiện (0071)")
-        """Sự kiện ghi cùng giao dịch (outbox) — bên nghe chạy SAU khi giao dịch này commit, đúng một lần."""
+        registry.check_payload(event_type, self.module, payload)
         self.events.append((event_type, to_jsonable_python(payload)))
 
     async def call(self, name: str, /, **inp: Any) -> Any:

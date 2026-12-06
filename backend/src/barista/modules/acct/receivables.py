@@ -628,7 +628,7 @@ async def work_collection(ctx: Ctx, inp: WorkIn) -> dict[str, Any]:
     }
 
 
-@m.on("acct.payment_received")
+@m.on("acct.payment_received", version=1, reads=("code", "paid_vnd", "amount_vnd"))
 async def wake_on_payment(ctx: Ctx, event: Event) -> None:
     p = event.payload
     await ctx.call_system("work.wake", kind="collection", subject_ref=p["code"],

@@ -834,7 +834,7 @@ def register() -> Module:
 
     m.on("orderdesk.order_signed")(issue_fee)
     m.on("orderdesk.order_signed")(open_fee_work)
-    m.on("acct.payment_received", replaces=("orderdesk.wake_on_fee",))(earn_on_fee)   # bên nghe đổi tên: việc còn giao cho tên cũ chạy bằng bên này
+    m.on("acct.payment_received", replaces=("orderdesk.wake_on_fee",), version=1, reads=("source", "source_ref"))(earn_on_fee)   # bên nghe đổi tên: việc còn giao cho tên cũ chạy bằng bên này
     m.on("orderdesk.stage_paid")(wake_on_stage)
     m.on("orderdesk.order_cancelled")(void_fee)
     m.on("orderdesk.order_cancelled")(claw_back)

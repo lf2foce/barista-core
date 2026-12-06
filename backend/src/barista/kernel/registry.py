@@ -10,7 +10,7 @@ Một module khai::
     @m.query("leads", resource="crm", title="Khách & lead")
     async def leads(ctx: Ctx, inp: LeadFilter) -> dict: ...
 
-    @m.on("acct.payment_received", needs=("finance",))
+    @m.on("acct.payment_received", needs=("finance",), version=1, reads=("source", "source_ref"))   # hợp đồng sự kiện — ADR 0282
     async def mark_paid(ctx: Ctx, event: Event) -> None: ...
 
 Mỗi lệnh khai MỘT tài nguyên + MỘT hành động ⇒ ma trận quyền (core.grants) quyết định ai chạy được; RLS quyết định
@@ -28,7 +28,7 @@ from datetime import date, datetime
 from typing import Any, Literal, LiteralString
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from barista.kernel import attention, company_settings, extra_fields, vocab
 from barista.kernel import screens as scr
@@ -231,6 +231,10 @@ class Subscriber:
     # module + gói của bên nghe GHI RÕ lúc khai (review 08/11): lõi không bao giờ suy module từ tên chuỗi (``"flow.zz.grab".split(".")[0]``)
     module: str = ""
     pack: str = ""
+    # HỢP ĐỒNG SỰ KIỆN (ADR 0282): sự kiện có hợp đồng (``Module.event``) ⇒ bên nghe ghim PHIÊN BẢN và khai các trường thân nó ĐỌC. ``registry.validate``
+    # chặn trường ngoài hợp đồng / phiên bản lạ lúc nạp; ``tests/test_event_contracts.py`` (cả gói đang cài) so ``reads`` với mã thật của bên nghe.
+    version: int = 0
+    reads: tuple[str, ...] = ()
 
 
 OPS: dict[str, Op] = {}
@@ -340,6 +344,46 @@ class Trigger:
 
 
 TRIGGERS: dict[str, Trigger] = {}
+
+
+class EventPayload(BaseModel):
+    """THÂN của một sự kiện có HỢP ĐỒNG (ADR 0282, ``barista.api`` 2.2) — module chủ khai bằng ``Module.event``. Mỗi trường một kiểu + nhãn tiếng Việt
+    (``field("Mã thanh toán")`` — nhãn dùng lại cho cò tự động hoá / màn). Trường không mặc định là BẮT BUỘC (kiểu ``X | None`` = bắt buộc có mặt, được rỗng);
+    trường có mặc định là TUỲ CHỌN (có thể vắng). Kiểu chặt: số tiền là ``int`` (không nhận chữ / bool), mã là ``UUID``, ngày là ``date``; trường lạ bị từ chối."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+@dataclass(frozen=True)
+class Contract:
+    """HỢP ĐỒNG SỰ KIỆN (ADR 0282): phiên bản + thân (``EventPayload``) + nghĩa ngắn. ``ctx.emit`` kiểm thân mỗi lần phát (mọi môi trường); bên nghe khai
+    ``Module.on(..., version=, reads=)``. Đổi NGHĨA một trường hoặc bỏ trường ⇒ tăng ``version`` — bên nghe còn ghim phiên bản cũ không nạp được tới khi sửa;
+    THÊM trường tuỳ chọn không đổi phiên bản."""
+    event_type: str
+    version: int
+    label: str
+    module: str
+    payload: type[EventPayload]
+
+    def labels(self) -> dict[str, str]:
+        return {k: f.title or k for k, f in self.payload.model_fields.items()}
+
+
+CONTRACTS: dict[str, Contract] = {}
+
+
+def check_payload(event_type: str, module: str, payload: dict[str, Any]) -> None:
+    """Thân sự kiện khớp hợp đồng của nó (``Ctx.emit`` gọi — sự kiện chưa có hợp đồng thì không kiểm). Chỉ module chủ phát được sự kiện của mình;
+    thiếu trường bắt buộc / trường lạ / sai kiểu ⇒ ``TypeError`` (lỗi lập trình, không im lặng ghi sự kiện sai)."""
+    c = CONTRACTS.get(event_type)
+    if c is None:
+        return
+    if module != c.module:
+        raise TypeError(f"sự kiện {event_type} là của module {c.module} — module {module or '(không rõ)'} không phát thay được (ADR 0282)")
+    try:
+        c.payload.model_validate(payload)
+    except ValidationError as e:
+        bad = "; ".join(f"{'.'.join(str(x) for x in err['loc']) or '?'}: {err['msg']}" for err in e.errors())
+        raise TypeError(f"sự kiện {event_type} v{c.version} sai hợp đồng — {bad}") from None
 
 
 class DateIn(BaseModel):
@@ -909,6 +953,7 @@ def validate() -> None:
     bad += [f"gói {p.key}: từ vựng {k} chưa khai (Module.term) hoặc nhãn không hợp lệ" for p in PACKS.values() for k, v in p.vocab.items()
             if k not in vocab.TERMS or not vocab.clean(v) or len(v) > vocab.MAX_LABEL or "[[" in v]
     bad += _tool_entries_bad()
+    bad += contract_problems()
     for c in CONFIGS.values():   # gói cấu hình (0263 C): đọc = truy vấn của chính module; ghi = lệnh người gọi sẵn có, khoá tự nhiên là ô của lệnh
         r, w = OPS.get(c.read), OPS.get(c.write)
         if r is None or r.kind != "query" or r.module != c.module:
@@ -930,6 +975,26 @@ def validate() -> None:
             for s in SUBJECTS if MODULE_PACK.get(s.split(".")[0]) in fixed]
     if bad:
         raise RuntimeError("; ".join(bad))
+
+
+def contract_problems() -> list[str]:
+    """HỢP ĐỒNG SỰ KIỆN (ADR 0282) giữa bên nghe / webhook với module chủ ĐÃ NẠP (kiểm hoãn tới sau khi nạp hết gói — bên nghe có thể nạp trước module chủ).
+    Bên nghe đã ghim mà sai (trường ngoài hợp đồng, phiên bản khác, ghim sự kiện chưa có hợp đồng) ⇒ không khởi động. Bên nghe của sự kiện có hợp đồng mà
+    CHƯA ghim không dừng nạp (gói cũ vẫn chạy trên lõi mới — semver), nhưng ``tests/test_event_contracts.py`` (cả gói đang cài, mỗi lần phát hành) từ chối."""
+    bad = []
+    for s in SUBSCRIBERS.values():
+        c = CONTRACTS.get(s.event_type)
+        if c is None:
+            if s.version and s.event_type.split(".")[0] in MODULES:
+                bad.append(f"bên nghe {s.name}: ghim v{s.version} của {s.event_type} nhưng sự kiện chưa có hợp đồng (Module.event)")
+            continue
+        if s.version and s.version != c.version:
+            bad.append(f"bên nghe {s.name}: ghim {s.event_type} v{s.version}, hợp đồng đang là v{c.version} — đọc lại nghĩa các trường rồi ghim lại")
+        if miss := [k for k in s.reads if k not in c.payload.model_fields]:
+            bad.append(f"bên nghe {s.name}: đọc trường ngoài hợp đồng {s.event_type} v{c.version}: {miss}")
+    bad += [f"webhook {w.name}: mang trường ngoài hợp đồng {w.event_type}: {miss}" for w in WEBHOOKS.values()
+            if (c := CONTRACTS.get(w.event_type)) is not None and (miss := [k for k in w.ids if k not in c.payload.model_fields])]
+    return bad
 
 
 def tool_entry_module(entry: str) -> str | None:
@@ -1474,6 +1539,12 @@ class Module:
         """Khai một sự kiện của CHÍNH module này làm CÒ tự động hoá (0090) — chỉ các ``fields`` khai ở đây mới dùng được trong điều kiện / lời báo.
         ``ids`` (ADR 0246, 1.69): khoá MÃ trong sự kiện được làm đầu vào cho lệnh của luật (mặc định: các khoá ``open`` trỏ tới); ``owner``: khoá mang
         người phụ trách bản ghi (luật gửi được cho "người phụ trách")."""
+        if event_type in CONTRACTS:
+            raise ValueError(f"cò {event_type}: sự kiện có hợp đồng — khai cò ở Module.event(trigger=…), một nguồn cho khoá lẫn nhãn (ADR 0282)")
+        self._trigger(event_type, label, fields, open=open, ids=ids, owner=owner)
+
+    def _trigger(self, event_type: str, label: str, fields: dict[str, str], *, open: tuple[str, dict[str, str]] | None,
+                 ids: tuple[str, ...] | None, owner: str) -> None:
         if not event_type.startswith(self.key + "."):
             raise ValueError(f"module {self.key} chỉ khai cò cho sự kiện của chính nó: {event_type}")
         if event_type in TRIGGERS:
@@ -1482,6 +1553,37 @@ class Module:
         if bad := [k for k in (*keys, *([owner] if owner else [])) if not (k == "id" or k.endswith("_id"))]:
             raise ValueError(f"cò {event_type}: ids / owner chỉ là khoá mã (*_id): {bad}")
         TRIGGERS[event_type] = Trigger(event_type, label, self.key, dict(fields), open, keys, owner)
+
+    def event(self, event_type: str, label: str, payload: type[EventPayload], *, version: int, trigger: tuple[str, ...] = (),
+              open: tuple[str, dict[str, str]] | None = None, ids: tuple[str, ...] | None = None, owner: str = "") -> None:
+        """HỢP ĐỒNG của một sự kiện của CHÍNH module này (ADR 0282, ``barista.api`` 2.2): ``payload`` — lớp ``EventPayload`` (trường bắt buộc, kiểu, nhãn
+        tiếng Việt), ``version`` — số nguyên từ 1, ``label`` — nghĩa ngắn. ``ctx.emit`` kiểm thân theo hợp đồng mỗi lần phát; bên nghe khai
+        ``Module.on(..., version=, reads=)``. Đổi nghĩa / bỏ trường ⇒ tăng ``version``; thêm trường TUỲ CHỌN (có mặc định) không tăng.
+
+        Sự kiện cũng là CÒ tự động hoá ⇒ ``trigger`` = các trường AN TOÀN cho điều kiện / lời báo (không tên khách), nhãn lấy từ hợp đồng; ``open`` / ``ids`` /
+        ``owner`` như ``Module.trigger``. Sự kiện có hợp đồng KHÔNG khai thêm ``Module.trigger`` (một khai báo cho mỗi sự kiện)."""
+        if not event_type.startswith(self.key + "."):
+            raise ValueError(f"module {self.key} chỉ khai hợp đồng cho sự kiện của chính nó: {event_type}")
+        if event_type in CONTRACTS:
+            raise ValueError(f"hợp đồng sự kiện {event_type} khai hai lần")
+        if event_type in TRIGGERS:
+            raise ValueError(f"sự kiện {event_type} đã khai cò bằng Module.trigger — chuyển sang Module.event(trigger=…) (ADR 0282)")
+        if not (isinstance(payload, type) and issubclass(payload, EventPayload)):
+            raise ValueError(f"hợp đồng {event_type}: payload phải là lớp con của EventPayload")
+        if type(version) is not int or version < 1:
+            raise ValueError(f"hợp đồng {event_type}: version là số nguyên từ 1")
+        if bad := [k for k, f in payload.model_fields.items() if not f.title]:
+            raise ValueError(f"hợp đồng {event_type}: trường chưa có nhãn {bad} — khai bằng field(\"Nhãn\")")
+        c = Contract(event_type, version, label, self.key, payload)
+        known = c.labels()
+        refs = [*trigger, *(ids or ()), *([owner] if owner else []), *((open or ("", {}))[1].values())]
+        if bad := sorted({k for k in refs if k not in known}):
+            raise ValueError(f"hợp đồng {event_type}: cò nhắc trường ngoài hợp đồng {bad}")
+        if not trigger and (open is not None or ids is not None or owner):
+            raise ValueError(f"hợp đồng {event_type}: open / ids / owner chỉ dùng khi khai trigger=")
+        if trigger:
+            self._trigger(event_type, label, {k: known[k] for k in trigger}, open=open, ids=ids, owner=owner)
+        CONTRACTS[event_type] = c
 
     def date_source(self, name: str, label: str, *, date_label: str, fields: dict[str, str], resource: str, why: str,
                     ids: tuple[str, ...] = (), open: tuple[str, dict[str, str]] | None = None):
@@ -1641,8 +1743,11 @@ class Module:
         scr.PERSONAL.append(scr.PersonalSource(into, query))
 
     def on(self, event_type: str, *, needs: tuple[str, ...] = (), replaces: tuple[str, ...] = (), background: str = "",
+           version: int = 0, reads: tuple[str, ...] = (),
            ) -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
-        """``background`` (ADR 0270 mục F): bên nghe thuộc VIỆC NỀN ``<module>.<tên>`` đã khai (``Module.background``) — công ty chưa bật việc đó ⇒ không nhận
+        """``version`` + ``reads`` (ADR 0282, 2.2): sự kiện có HỢP ĐỒNG (``Module.event``) ⇒ bên nghe ghim phiên bản hợp đồng nó hiểu và kê ĐÚNG các trường
+        thân nó đọc (kể cả qua hàm phụ cùng file). Lúc nạp: trường ngoài hợp đồng / phiên bản khác ⇒ dừng; ``tests/test_event_contracts.py`` so ``reads`` với mã.
+        ``background`` (ADR 0270 mục F): bên nghe thuộc VIỆC NỀN ``<module>.<tên>`` đã khai (``Module.background``) — công ty chưa bật việc đó ⇒ không nhận
         việc (sự kiện vẫn ghi). Chỉ cho phản ứng TỰ CHẠY (chạy luật tự động, gửi ra ngoài); phản ứng giữ dữ liệu nhất quán giữa module KHÔNG khai (luôn chạy).
         ``needs``: gói cần thêm để bên nghe chạy (tắt ⇒ sự kiện vẫn ghi, bên này không phản ứng). ``replaces``: tên bên nghe CŨ (cùng sự
         kiện, cùng payload) mà bên này thay — việc còn giao cho tên cũ chạy bằng bên này (đổi bản không mất phản ứng)."""
@@ -1654,7 +1759,12 @@ class Module:
                 raise ValueError(f"bên nghe {name}: tên hàm phải dạng chữ thường_gạch_dưới")
             if background and (background not in BACKGROUND or BACKGROUND[background].module != self.key):
                 raise ValueError(f"bên nghe {name}: việc nền {background} chưa khai ở module này (Module.background)")
-            SUBSCRIBERS[name] = Subscriber(name, event_type, fn, needs, background, module=self.key, pack=MODULE_PACK[self.key])
+            if (reads or version) and (type(version) is not int or version < 1 or event_type == ANY_TRIGGER):
+                raise ValueError(f"bên nghe {name}: reads= đi cùng version= (số nguyên từ 1) của hợp đồng sự kiện {event_type}")
+            if len(set(reads)) != len(reads) or isinstance(reads, str):
+                raise ValueError(f"bên nghe {name}: reads= là bộ tên trường không trùng")
+            SUBSCRIBERS[name] = Subscriber(name, event_type, fn, needs, background, module=self.key, pack=MODULE_PACK[self.key],
+                                           version=version, reads=tuple(reads))
             for old in replaces:
                 if old in REPLACED or old in SUBSCRIBERS:
                     raise ValueError(f"bên nghe {old} đã có / đã được thay")

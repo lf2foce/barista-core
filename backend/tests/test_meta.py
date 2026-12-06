@@ -404,7 +404,7 @@ async def test_foreign_keys_between_company_tables_carry_the_company() -> None:
 
 # Test KHÔNG quét mã nhưng đọc sổ đăng ký đã nạp (lệnh / màn của mọi gói đang cài) và luật của nó phải giữ cả gói ngoài ⇒ cũng chạy lại sau khi cài gói.
 # Thêm ở đây có chủ đích (kèm dòng trong pack_guards.txt); test quét mã thì KHÔNG khai ở đây — phép kiểm dưới tự tìm.
-REGISTRY_GUARDS = {"tests/test_preview_declarations.py"}   # ADR 0253: lệnh tiền / quyền có purpose + khai đảo được; nút không ô đã phân loại
+REGISTRY_GUARDS = {"tests/test_preview_declarations.py", "tests/test_event_contracts.py"}   # ADR 0253: lệnh tiền / quyền có purpose + khai đảo được; nút không ô đã phân loại
 
 
 def test_pack_guards_list_names_every_source_scanning_test() -> None:

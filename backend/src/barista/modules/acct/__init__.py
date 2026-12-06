@@ -11,8 +11,10 @@ thu, phí thu hộ) · ``reconcile`` (đối soát sao kê) · ``payouts`` (lệ
 ``integrity`` (bất biến tiền trên dữ liệu thật, chặn tắt gói) · ``ledger_read`` (hợp đồng đọc sổ cho gói) · và các file theo nghiệp vụ còn lại.
 """
 
+from uuid import UUID
+
 from barista.api import Action as A
-from barista.api import Desk, Hints, Module, OnboardStep, Open, Pack, Role, Screen, Workspace
+from barista.api import Desk, EventPayload, Hints, Module, OnboardStep, Open, Pack, Role, Screen, Workspace, field
 from barista.kernel import ledger
 
 # Gói 'finance' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
@@ -115,8 +117,32 @@ ledger.declare({
 }, mechanism=("revenue:advance_charge", "revenue:opening_adjustment"))   # 0189: tài khoản cơ chế — không vào danh mục khoản thu / chi
 m.trigger("acct.receivable_overdue", "Khoản phải thu quá hạn", {"code": "Mã thanh toán", "label": "Nội dung", "rest": "Còn phải thu (đồng)"},
           open=("acct.receivables", {}), owner="owner_id")
-m.trigger("acct.payment_received", "Có tiền về", {"code": "Mã thanh toán", "payment_vnd": "Số tiền vừa thu (đồng)", "amount_vnd": "Phải thu (đồng)"},
-          open=("acct.receivables", {}))
+
+
+# ---- HỢP ĐỒNG SỰ KIỆN TIỀN (ADR 0282): thân bắt buộc, kiểu, nhãn — ``ctx.emit`` kiểm mỗi lần phát; bên nghe ghim ``version=`` + kê ``reads=``.
+# Đổi nghĩa / bỏ trường ⇒ tăng version (bên nghe cũ không nạp được tới khi sửa); thêm trường tuỳ chọn (có mặc định) không tăng.
+class PaymentReceived(EventPayload):
+    """Một PHIẾU THU vừa phân bổ tiền của một dòng sao kê vào một khoản phải thu (``cash_in._allocate``)."""
+    receivable_id: UUID = field("Khoản phải thu")
+    code: str = field("Mã thanh toán", help="Mã khoản phải thu in trên đề nghị thanh toán — bên trả ghi vào nội dung chuyển khoản")
+    source: str = field("Nguồn", help="Module / loại nghiệp vụ lập khoản phải thu (vd <module>.<loại>) — bên nghe lọc khoản của mình theo trường này")
+    source_ref: str = field("Mã ở nguồn", help="Mã bản ghi của nguồn (do module nguồn đặt lúc lập khoản)")
+    payment_vnd: int = field("Số tiền vừa thu (đồng)", help="Số của RIÊNG phiếu thu này")
+    paid_vnd: int = field("Đã thu luỹ kế (đồng)", help="Tổng đã thu của khoản SAU phiếu này")
+    amount_vnd: int = field("Phải thu (đồng)", help="Tổng phải thu của khoản")
+
+
+class PayoutTransferred(EventPayload):
+    """Một LỆNH CHI vừa được xác nhận đã chuyển khoản (``payouts.confirm_payout`` — có bút toán ra ngân hàng, kèm chứng từ ADR 0280)."""
+    payout_id: UUID = field("Lệnh chi")
+    source: str = field("Nguồn", help="Module / loại nghiệp vụ xin chi (rỗng = lệnh chi lập tay)")
+    source_ref: str = field("Mã ở nguồn")
+    amount_vnd: int = field("Số tiền chuyển (đồng)")
+
+
+m.event("acct.payment_received", "Có tiền về", PaymentReceived, version=1, trigger=("code", "payment_vnd", "amount_vnd"),
+        open=("acct.receivables", {}))
+m.event("acct.payout_transferred", "Lệnh chi đã chuyển khoản", PayoutTransferred, version=1)
 
 # Khối nghiệp vụ của Tài chính — mỗi file một khối của docs/MONEY-INVARIANTS.md; nạp TRƯỚC khi khai màn (màn trỏ thao tác của chúng)
 from barista.modules.acct import cash_in, integrity, payouts, receivables, reconcile, reports  # noqa: E402, F401 — đăng ký thao tác

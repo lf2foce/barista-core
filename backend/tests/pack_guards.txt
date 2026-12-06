@@ -19,3 +19,5 @@ tests/test_timezone.py
 # Test đọc SỔ ĐĂNG KÝ đã nạp (không quét mã) mà luật của nó áp cho lệnh của MỌI gói đang cài — liệt kê ở REGISTRY_GUARDS của tests/test_meta.py:
 # lệnh tiền / quyền trợ lý soạn thẻ được phải khai purpose + đảo được / không; nút không ô phải phân loại (ADR 0253).
 tests/test_preview_declarations.py
+# ADR 0282: bên nghe sự kiện có HỢP ĐỒNG ghim phiên bản + kê đúng trường thân đọc (đọc sổ đăng ký + mã của chính hàm nghe, cả gói đang cài).
+tests/test_event_contracts.py
