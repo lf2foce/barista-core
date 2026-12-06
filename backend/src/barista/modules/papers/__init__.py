@@ -212,18 +212,16 @@ class Draft(Input):
                "Trả {paper_id, status, summary}.")
 async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
     """Hợp đồng HẸP cho gói: gói đã kiểm quyền người soạn (lệnh soạn của gói khai ``resource="papers"``) và lấy số liệu bằng quyền người đó;
-    ở đây chỉ lưu. Khuôn ``official``: {blocks (thân giấy — ``body.py``), receivers?, signature: single|two_party|requester, requester?} — hình cũ
-    {paragraphs, table?, after?} còn nhận và được đổi sang khối trước khi lưu (ADR 0279);
+    ở đây chỉ lưu. Khuôn ``official``: {blocks (thân giấy — ``body.py``), receivers?, signature: single|two_party|requester, requester?};
     ``handout`` (không cấp số; mặc định gửi khách, ``internal: true`` = hồ sơ nội bộ): {handout: {headline, for?, internal?, facts: [[nhãn, giá trị]], sections: [{title, lines?, table?, note?}]}}."""
     if not re.fullmatch(r"[a-z_]+", inp.kind) or inp.kind == LETTER or inp.kind.startswith(compose.KIND_PREFIX):
         raise Invalid("Mã loại giấy chỉ chữ thường / gạch dưới, khác công văn và khác dãy của mẫu văn bản (mau_…)")
     if inp.layout == "handout" and not isinstance(inp.content.get("handout"), dict):
         raise Invalid("Tài liệu gửi khách cần nội dung handout")
     content = inp.content
-    if inp.layout == "official":   # MỘT hình lưu (ADR 0279): gói còn gửi đoạn / bảng / phần kết ⇒ đổi sang khối ngay ở cửa
-        content = body.official(content)
+    if inp.layout == "official":   # MỘT hình lưu (ADR 0279): thân giấy là danh sách khối
         try:
-            body.check(content["blocks"])
+            body.check(content.get("blocks"))
         except ValueError as e:
             raise Invalid(str(e)) from None
     authority = inp.authority or OFFICE
@@ -504,7 +502,7 @@ async def view(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
         return await compose.draft_page(ctx, d)
     # 0102: nội dung là dữ liệu có CẤU TRÚC (đoạn · bảng · phần kết) — vẽ đúng cấu trúc (bảng thật), và XEM TRƯỚC như bản in = PDF đổi từ CHÍNH
     # file .docx tải về (một mẫu cho cả hai — xem trước và file gửi đi không lệch nhau)
-    shown = body.sections(body.official(c)["blocks"])
+    shown = body.sections(c["blocks"])
     name = file_name(d)
     page = ui.detail(d["summary"] or d["kind_label"], [
         ui.section("", [ui.field("Số", d["symbol"] or "—"), ui.field("Kính gửi", d["recipient"])]),
@@ -602,7 +600,7 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
         r.bold, r.italic, r.underline, r.font.size = bold, italic, underline, Pt(size)
         return p
 
-    c = body.official(d["content"])
+    c = d["content"]
     draft = d["status"] == "draft"
     issued: date = d["issued_on"] or today()
     center, right = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
@@ -897,7 +895,7 @@ async def send_to(ctx: Ctx, inp: SendTo) -> dict[str, Any]:
         attachments = [{"file_id": kept["file_id"], "grant_id": await files.grant(ctx, kept["file_id"], "outbound"), "filename": kept["filename"]}]
         letter = f"Kính gửi {{ten_nguoi_nhan}},\n\nXin gửi kèm {label}" + (f" — {d['summary']}" if d["summary"] else "") + f".\nTệp đính kèm: {kept['filename']}."
     else:
-        text = body.text_of(body.official(d["content"] or {})["blocks"]) if d["layout"] == "official" else ""
+        text = body.text_of(d["content"].get("blocks", [])) if d["layout"] == "official" else ""
         letter = f"Kính gửi {{ten_nguoi_nhan}},\n\n{label}" + (f" — {d['summary']}" if d["summary"] else "") + (f":\n\n{text}" if text else ".")
     if inp.note.strip():
         letter = f"{inp.note.strip()}\n\n{letter}"

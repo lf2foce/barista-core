@@ -1,16 +1,18 @@
-"""THÂN GIẤY (ADR 0279): mọi giấy có thể thức lưu MỘT hình khối và dựng bằng MỘT bộ; hình cũ của khuôn ``official`` chỉ ``body.official`` hiểu.
+"""THÂN GIẤY (ADR 0279): mọi giấy có thể thức lưu MỘT hình khối và dựng bằng MỘT bộ; dòng hình cũ của khuôn ``official`` đổi một lần bằng
+migration ``base/005_paper_blocks`` (cần bảo trì) — mã không còn đọc hình cũ.
 Cú pháp mẫu thêm đánh số, bảng tĩnh, đậm / nghiêng — dấu định dạng đọc trên chữ của mẫu, không bao giờ từ số liệu hồ sơ."""
 
 import base64
 import io
 import uuid
 from datetime import date
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import pytest
 from docx import Document
 from psycopg.types.json import Jsonb
 
+from barista.db import db
 from barista.kernel import executor
 from barista.kernel.principal import system_principal
 from barista.modules import papers
@@ -21,6 +23,9 @@ from tests.conftest import Who, ok, owner_val, q
 
 TABLE = {"columns": ["STT", "Khoản", "Số tiền (đồng)"], "align": ["c", "l", "r"], "rows": [["1", "Phí đợt 1", "10.000.000"]], "total": ["Tổng cộng", "10.000.000"]}
 OLD = {"paragraphs": ["Căn cứ hợp đồng;", "Đề nghị như sau:"], "table": TABLE, "after": ["Trân trọng./."], "receivers": ["Như trên;", "Lưu: VT."], "signature": "single"}
+NEW = {"blocks": [{"type": "para", "text": "Căn cứ hợp đồng;"}, {"type": "para", "text": "Đề nghị như sau:"}, {"type": "table", **TABLE},
+                  {"type": "para", "text": "Trân trọng./."}], "receivers": ["Như trên;", "Lưu: VT."], "signature": "single"}
+MIGRATION = module_src.SRC / "migrations" / "base" / "005_paper_blocks.sql"
 SET = {"company_name": "Công ty Thử", "short_name": "CTT", "city": "Hà Nội", "signer_title": "GIÁM ĐỐC", "signer_name": "Người Ký Thử", "phone": "", "address": ""}
 
 
@@ -52,25 +57,14 @@ def _shape(raw: bytes) -> list[Any]:
 
 # ── phần thuần ──
 
-def test_old_official_content_becomes_blocks_in_order_and_keeps_the_frame() -> None:
-    new = body.official(OLD)
-    assert [b["type"] for b in new["blocks"]] == ["para", "para", "table", "para"]
-    assert [b.get("text") for b in new["blocks"] if b["type"] == "para"] == [*OLD["paragraphs"], *OLD["after"]]
-    assert new["blocks"][2] == {"type": "table", **TABLE}
-    assert new["receivers"] == OLD["receivers"] and new["signature"] == "single" and not set(new) & {"paragraphs", "table", "after"}
-    assert body.official(new) is new                                                   # hình khối: chính nó
-
-
-def test_one_renderer_gives_the_same_document_for_old_and_block_content() -> None:
-    old, new = papers.render_docx(_doc("official", OLD), SET), papers.render_docx(_doc("official", body.official(OLD)), SET)
-    assert _shape(old) == _shape(new)
-    texts = [x[0] for x in _shape(new) if isinstance(x[0], str)]
+def test_one_renderer_draws_the_body_in_order_for_both_layouts() -> None:
+    official = _shape(papers.render_docx(_doc("official", NEW), SET))
+    texts = [x[0] for x in official if isinstance(x[0], str)]
     assert texts.index("Căn cứ hợp đồng;") < texts.index("Trân trọng./.")                # bảng nằm giữa, phần kết sau bảng
     # khuôn mẫu văn bản (contract) dùng cùng bộ dựng thân: cùng khối ⇒ cùng bảng, chỉ khác cỡ chữ đoạn và khung quanh
-    blocks = body.official(OLD)["blocks"]
-    contract = _shape(papers.render_docx(_doc("contract", {"title": "Văn bản thử", "blocks": blocks, "signers": ["BÊN A", "BÊN B"]}), SET))
+    contract = _shape(papers.render_docx(_doc("contract", {"title": "Văn bản thử", "blocks": NEW["blocks"], "signers": ["BÊN A", "BÊN B"]}), SET))
     tables = [x for x in contract if x and not isinstance(x[0], str)]
-    assert tables[0] == [x for x in _shape(new) if x and not isinstance(x[0], str)][1]   # [0] của khuôn official là bảng đầu trang (tên công ty | quốc hiệu)
+    assert tables[0] == [x for x in official if x and not isinstance(x[0], str)][1]      # [0] của khuôn official là bảng đầu trang (tên công ty | quốc hiệu)
 
 
 def test_inline_marks_need_word_boundaries_so_stray_asterisks_stay_text() -> None:
@@ -88,7 +82,7 @@ def test_free_body_reads_headings_bullets_numbers_and_marks() -> None:
 
 
 def test_block_check_refuses_malformed_content() -> None:
-    assert body.check(body.official(OLD)["blocks"])
+    assert body.check(NEW["blocks"])
     for bad in ("chữ", [{"type": "lạ", "text": "x"}], [{"type": "para"}], [{"type": "table", "columns": ["a", "b"], "rows": [["1"]]}],
                 [{"type": "table", "columns": ["a"], "rows": [["1"]], "align": ["x"]}]):
         with pytest.raises(ValueError):
@@ -163,32 +157,33 @@ async def test_letters_and_pack_drafts_are_stored_as_blocks(who: Who) -> None:
     assert any(x[0] == "- ý một" and ["một", True, False, "177800"] in x[4] for x in _shape(raw) if isinstance(x[0], str))
 
     r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": f"thử {tag}", "content": OLD})   # gói còn gửi hình cũ
+        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": f"thử {tag}", "content": NEW})
     assert r.status == "ok", r.error
-    c = await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],))
-    assert c == body.official(OLD)                                                       # đổi ngay ở cửa: DB chỉ có hình khối
+    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)) == NEW
+    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
+        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": "cũ", "content": OLD})   # hình cũ: không còn nhận
+    assert r.status != "ok" and "danh sách khối" in (r.error or "")
     r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
         "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": "sai", "content": {"blocks": [{"type": "lạ"}]}})
     assert r.status != "ok" and "Khối lạ" in (r.error or "")
 
 
-async def test_a_row_saved_before_the_change_still_views_exports_and_issues(who: Who) -> None:
+async def test_migration_turns_old_rows_into_blocks_word_for_word_and_the_paper_still_works(who: Who) -> None:
     gd = await who("giamdoc")
-    tag = uuid.uuid4().hex[:6]
-    made = await ok(gd, "papers.draft_letter", recipient="Tổ chức Mẫu Một", subject=f"cũ {tag}", body="x")
-    await owner_val("UPDATE papers.documents SET content = %s WHERE id = %s RETURNING 1", (Jsonb(OLD), made["paper_id"]))   # dòng lưu từ trước ADR 0279
+    made = await ok(gd, "papers.draft_letter", recipient="Tổ chức Mẫu Một", subject=f"cũ {uuid.uuid4().hex[:6]}", body="x")
+    await owner_val("UPDATE papers.documents SET content = %s WHERE id = %s RETURNING 1", (Jsonb(OLD), made["paper_id"]))   # dòng lưu trước ADR 0279
+    async with db.owner.connection() as conn:
+        await conn.execute(cast(LiteralString, MIGRATION.read_text()))                   # chạy lại được: dòng đã có khối không đụng
+        await conn.execute(cast(LiteralString, MIGRATION.read_text()))
+    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (made["paper_id"],)) == NEW
     page = await q(gd, "papers.view", paper_id=str(made["paper_id"]))
     assert "Căn cứ hợp đồng;" in str(page) and "Phí đợt 1" in str(page) and "Trân trọng./." in str(page)
-    draft = base64.b64decode((await q(gd, "papers.export", paper_id=str(made["paper_id"])))["docx_b64"])
-    texts = [x[0] for x in _shape(draft) if isinstance(x[0], str)]
-    assert "Căn cứ hợp đồng;" in texts and "Trân trọng./." in texts
     await ok(gd, "papers.issue", paper_id=str(made["paper_id"]))
     kept = base64.b64decode((await q(gd, "papers.export", paper_id=str(made["paper_id"])))["docx_b64"])
-    assert "Căn cứ hợp đồng;" in [x[0] for x in _shape(kept) if isinstance(x[0], str)]   # tệp ban hành dựng từ dòng cũ vẫn đủ nội dung
+    assert "Căn cứ hợp đồng;" in [x[0] for x in _shape(kept) if isinstance(x[0], str)]
 
 
-def test_only_the_body_module_knows_the_old_official_shape() -> None:
-    """Hình cũ (``paragraphs`` / ``after``) chỉ được đọc ở ``papers/body.py`` — nơi khác đọc là thêm một bộ hiểu thứ hai (ADR 0279)."""
-    root = module_src.SRC / "modules" / "papers"
-    seen = sorted(p.name for p in root.glob("*.py") if p.name != "body.py" and any(f'"{k}"' in p.read_text() for k in ("paragraphs", "after")))
+def test_no_code_writes_or_reads_the_old_official_shape() -> None:
+    """Hình cũ (``paragraphs`` / ``after``) chỉ còn trong migration đổi dữ liệu — không module nào (lõi + gói đang cài) ghi hay đọc lại (ADR 0279)."""
+    seen = sorted(str(p) for p in module_src.py_files() if '"paragraphs"' in p.read_text(encoding="utf-8"))
     assert seen == []

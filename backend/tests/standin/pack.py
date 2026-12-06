@@ -353,11 +353,13 @@ async def draft_fee_request(ctx: Ctx, inp: FeeRef) -> dict[str, Any]:
     if fee["status"] == "void" or rest <= 0:
         raise Invalid(f"Khoản phí {fee['code']} không còn phải thu")
     company = await ctx.call_system("papers.company")
-    content = {"paragraphs": [f"Căn cứ đơn dịch vụ {d['code']} ký ngày {d['signed_on']:%d/%m/%Y} giữa {company['company_name'] or '[tên công ty]'} và {d['customer']};",
-                              f"Chúng tôi đề nghị Quý khách thanh toán phí dịch vụ còn lại: {dong(rest)}."],
-               "table": {"columns": ["STT", "Đơn", "Giá trị đơn", "Phí dịch vụ"], "align": ["c", "l", "r", "r"],   # giấy có BẢNG (0102)
-                         "rows": [["1", d["code"], dong(d["amount_vnd"]), dong(fee["amount_vnd"])]], "total": ["Còn phải thanh toán", dong(rest)]},
-               "after": ["Trân trọng cảm ơn./."], "receivers": ["Như trên;", "Lưu: VT, KT."], "signature": "single"}
+    content = {"blocks": [   # thân giấy = danh sách khối (ADR 0279): đoạn · bảng · đoạn
+        {"type": "para", "text": f"Căn cứ đơn dịch vụ {d['code']} ký ngày {d['signed_on']:%d/%m/%Y} giữa {company['company_name'] or '[tên công ty]'} và {d['customer']};"},
+        {"type": "para", "text": f"Chúng tôi đề nghị Quý khách thanh toán phí dịch vụ còn lại: {dong(rest)}."},
+        {"type": "table", "columns": ["STT", "Đơn", "Giá trị đơn", "Phí dịch vụ"], "align": ["c", "l", "r", "r"],   # giấy có BẢNG (0102)
+         "rows": [["1", d["code"], dong(d["amount_vnd"]), dong(fee["amount_vnd"])]], "total": ["Còn phải thanh toán", dong(rest)]},
+        {"type": "para", "text": "Trân trọng cảm ơn./."}],
+               "receivers": ["Như trên;", "Lưu: VT, KT."], "signature": "single"}
     out: dict[str, Any] = await ctx.call_system("papers.save_draft", kind="order_fee_request", kind_label="Đề nghị thanh toán phí đơn",
                                                 title="Giấy đề nghị thanh toán", abbr="ĐNTT", summary=f"V/v thanh toán phí đơn {d['code']}",
                                                 recipient=d["customer"], content=content, ref=fee["code"])

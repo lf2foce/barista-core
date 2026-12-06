@@ -11,8 +11,7 @@ Khối (``content.blocks``) — cùng hình với khối của giấy theo mẫu
 Thân KHÔNG mang thể thức: quốc hiệu, số ký hiệu, kính gửi, nơi nhận, khối ký là việc của khuôn in (``render_docx`` / ``render_contract``) cộng vài
 trường của tờ giấy (``receivers`` / ``signature`` / ``requester`` / ``signers`` / ``notes``).
 
-Hình CŨ của khuôn ``official`` (``paragraphs`` · một ``table`` · ``after``) chỉ còn MỘT nơi hiểu: ``official()`` ở đây. Dòng đã lưu trước ADR 0279 không
-đổi tại chỗ được (công ty đóng băng từ chối mọi lệnh ghi, kể cả migration — ADR 0272) nên được đọc qua hàm này; lệnh mới chỉ ghi hình khối.
+Dòng lưu trước ADR 0279 (đoạn · một bảng · phần kết) đã đổi sang khối bằng migration ``base/005_paper_blocks`` (cần bảo trì) — mã chỉ hiểu hình khối.
 """
 
 import re
@@ -27,7 +26,6 @@ _OPEN, _FIRST, _AFTER = r"(?<![\w*])", r"(?=[\w“\"'(\[{])", r"(?![\w*])"
 MARK = re.compile(rf"{_OPEN}\*\*{_FIRST}(.+?)(?<=[^\s*])\*\*{_AFTER}|{_OPEN}\*{_FIRST}(.+?)(?<=[^\s*])\*{_AFTER}")
 NUMBERED = re.compile(r"^(\d{1,3})[.)]\s+(.+)$")
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-OLD = ("paragraphs", "table", "after")
 
 
 def spans(text: str) -> list[dict[str, Any]]:
@@ -109,18 +107,6 @@ def check(blocks: Any) -> list[dict[str, Any]]:
         elif not isinstance(b.get("text"), str):
             raise ValueError("Khối chữ cần text")
     return blocks
-
-
-def official(content: dict[str, Any]) -> dict[str, Any]:
-    """Nội dung khuôn ``official`` ở hình khối. Hình cũ (đoạn · một bảng · phần kết) ⇒ đổi sang khối, giữ nguyên thứ tự và từng chữ; hình khối ⇒ chính
-    nó. NƠI DUY NHẤT hiểu hình cũ: dòng lưu trước ADR 0279 và nội dung gói còn gửi theo hợp đồng ``paper_draft`` cũ."""
-    if "blocks" in content:
-        return content
-    blocks: list[dict[str, Any]] = [{"type": "para", "text": t} for t in content.get("paragraphs", [])]
-    if isinstance(content.get("table"), dict):
-        blocks.append({"type": "table", **content["table"]})
-    blocks += [{"type": "para", "text": t} for t in content.get("after", [])]
-    return {**{k: v for k, v in content.items() if k not in OLD}, "blocks": blocks}
 
 
 def text_of(blocks: list[dict[str, Any]]) -> str:
