@@ -162,7 +162,8 @@ async def test_extracted_values_need_the_caller_to_read_the_document(who: Who, m
 
 SETTLEMENT = {"acct.recognize_payable", "acct.recognize_recovery", "acct.release_recovery", "acct.prepare_payout", "acct.void_payables", "acct.position",
               "acct.owner_positions", "acct.my_settlements", "acct.payable_states", "acct.payout_states", "acct.payout_payables", "acct.payouts_open",
-              "acct.source_settlement_blockers"}
+              "acct.source_settlement_blockers",
+              "acct.payout_trail"}   # ADR 0280: lệnh chi + chứng từ của nghĩa vụ nguồn mình — chỉ ĐỌC, cho khối "đã chi cho ai" trên hồ sơ của gói
 PLACEMENT = {"acct.place", "acct.place_refund", "acct.place_reverse", "acct.place_balances"}
 
 

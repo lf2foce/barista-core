@@ -32,6 +32,7 @@ from barista.api import (
     SubjectRef,
     ai,
     basis_token,
+    can_run,
     docread,
     field,
     files,
@@ -348,8 +349,10 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
         if s and (amount := (s["read"] or {}).get("amount_vnd")) and "amount_vnd" not in (s["unsure"] or []) and int(amount) != p["amount_vnd"]:
             warn.append(f"Chứng từ ghi {_vnd(int(amount))}, lệnh chi là {_vnd(p['amount_vnd'])}")
         title = "Chứng từ đã ghép — liếc ảnh rồi xác nhận" if s else "Chờ chuyển khoản — chưa có uỷ nhiệm chi"
-        actions = [await _confirm_action(ctx, p, s)]
-        if s:
+        # nút chỉ vẽ cho người bấm được (kế toán); người nhận tiền mở lệnh chi của CHÍNH mình vẫn xem được tình trạng + chứng từ
+        confirm = await _confirm_action(ctx, p, s)
+        actions = [confirm] if can_run(ctx.p, confirm["command"]) else []
+        if s and can_run(ctx.p, "acct.drop_slip"):
             actions.append(ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive"))
         right.append(ui.b_callout("orange" if warn or (s and s["unsure"]) else "blue", title,
                                   s["note"] if s else "Xác nhận bằng mã giao dịch ngân hàng; có ảnh uỷ nhiệm chi thì tải lên để máy điền sẵn.",
@@ -408,6 +411,25 @@ async def slips(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     ], title="Uỷ nhiệm chi đã tải", kpis=[ui.kpi("Chưa ghép lệnh chi", waiting, tone="orange" if waiting else None),
                                            ui.kpi("Chờ xác nhận", sum(1 for r in rows if r["status"] == "matched"))],
         empty="Chưa có uỷ nhiệm chi nào — thả ảnh / PDF chứng từ chuyển khoản vào nút Tải uỷ nhiệm chi, máy đọc và ghép với lệnh chi đang chờ")
+
+
+class PayableIds(Input):
+    payable_ids: list[UUID]
+
+
+@m.query("payout_trail", resource="acct", title="Lệnh chi và chứng từ của nghĩa vụ", internal=True, agent="deny", family="settlement",
+         why="Gói khai consumes(\"settlement\") dựng khối “đã chi cho ai, kèm chứng từ nào” trên hồ sơ nguồn của mình (vd hồ sơ giao dịch): chỉ các nghĩa vụ "
+             "nguồn đã ghi (payable_id lưu trên quyết định mở của gói), chỉ của nguồn caller. Trả từng lệnh chi chưa huỷ chạm các nghĩa vụ đó: {payable_id, "
+             "payout_id, amount_vnd (phần phân bổ cho nghĩa vụ), status, transferred_on, bank_ref, slip ('' | matched | confirmed)} — không bên nhận, không "
+             "tài khoản ngân hàng, không chữ trên chứng từ.")
+async def payout_trail(ctx: Ctx, inp: PayableIds) -> list[dict[str, Any]]:
+    return await ctx.all(
+        """SELECT a.payable_id, x.id AS payout_id, a.amount_vnd, x.status, x.transferred_on, x.bank_ref,
+                  coalesce((SELECT s.status FROM acct.transfer_slips s WHERE s.payout_id = x.id AND s.status IN ('matched', 'confirmed')
+                            ORDER BY (s.status = 'confirmed') DESC LIMIT 1), '') AS slip
+           FROM acct.payout_allocations a JOIN acct.payouts x ON x.id = a.payout_id AND x.kind = 'payout' JOIN acct.payables p ON p.id = a.payable_id
+           WHERE a.payable_id = ANY(%s) AND split_part(p.source, '.', 1) = %s AND x.status <> 'cancelled' ORDER BY x.created_at, x.id""",
+        (inp.payable_ids, ctx.caller or ctx.module))
 
 
 @m.subject(PAYOUT, "Lệnh chi", view="acct.payout_view")

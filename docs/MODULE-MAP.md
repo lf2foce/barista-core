@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1132 thao tác (322 nội bộ) · 22 bên nghe sự kiện.
+17 gói · 31 module · 1133 thao tác (323 nội bộ) · 22 bên nghe sự kiện.
 
 ## Gói
 
@@ -31,7 +31,7 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (22 file) | 73 | 94 | 60 |
+| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (22 file) | 73 | 95 | 61 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 46 | 61 | 14 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -94,6 +94,7 @@
   - `acct.payable_states` → `settlement`
   - `acct.payout_payables` → `settlement`
   - `acct.payout_states` → `settlement`
+  - `acct.payout_trail` → `settlement`
   - `acct.payouts_open` → `settlement`
   - `acct.period_open` → `ledger_ref`
   - `acct.place` → `placement`

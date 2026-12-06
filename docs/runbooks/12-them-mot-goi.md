@@ -94,7 +94,7 @@ người thuộc đối tượng của gói), `booking` (`schedule.book / releas
 nguồn lực theo mã), `work_log` (`pay.record_work`: ghi công vào sổ công, nguồn `<module gọi>.*`), `call_log` (`crm.leads_for_phones / record_call /
 offering_by_code`: nhật ký cuộc gọi của tổng đài vào Khách hàng), và từ 1.16 (0186):
 `settlement` (`acct.recognize_payable / recognize_recovery / release_recovery / prepare_payout / void_payables / position / owner_positions /
-my_settlements / payable_states / payout_states / payout_payables / payouts_open / source_settlement_blockers`: nghĩa vụ phải trả người hưởng của
+my_settlements / payable_states / payout_states / payout_payables / payouts_open / source_settlement_blockers / payout_trail` (2.0: lệnh chi + uỷ nhiệm chi của nghĩa vụ nguồn mình, chỉ đọc): nghĩa vụ phải trả người hưởng của
 CHÍNH nguồn `<module gọi>.*` — ghi nhận ở dạng cơ bản (một dòng chi phí, khấu trừ chỉ vào `tax:withheld`, cấn ứng cùng nguồn), lập chi chỉ sau phiếu
 do người khác duyệt, không chuyển ngân hàng), `placement` (`acct.place / place_refund / place_reverse / place_balances`: tiền công ty đặt tại đối tác,
 khuôn bút toán cố định trên `placed:<module gọi>-<khoá>`), `ledger_ref` (`acct.category / period_open`: chỉ đọc), `structure` (`hr.structure_on`,
