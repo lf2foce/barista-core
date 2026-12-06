@@ -88,7 +88,9 @@ describe("phiên cookie mã hoá", () => {
     expect((await unseal(c))?.token).toBe("SECRET-TOKEN");
     expect(c).not.toContain("SECRET");
     expect(atob(c.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")).includes("SECRET")).toBe(false);
-    expect(await unseal(c.replace(/.$/, (x) => (x === "A" ? "B" : "A")))).toBeNull();
+    // sửa ký tự ĐẦU của phần mã hoá (ký tự cuối base64url có thể chỉ mang bit đệm ⇒ đổi mà dữ liệu y nguyên — test từng chập chờn)
+    const [head, body] = c.split(".");
+    expect(await unseal(`${head}.${body[0] === "A" ? "B" : "A"}${body.slice(1)}`)).toBeNull();
     const forged = btoa(JSON.stringify({ ...base, email: "admin@b.vn" })).replace(/=+$/, "");
     expect(await unseal(`${forged}.${forged}`)).toBeNull();
     expect(await unseal(await seal({ ...base, exp: 1 }))).toBeNull();
