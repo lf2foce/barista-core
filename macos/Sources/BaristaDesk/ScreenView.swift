@@ -97,9 +97,26 @@ struct ScreenView: View {
         return !(ask.app_id != nil && deskEnv.builder?.appId == ask.app_id)
     }
 
+    /// NHÓM TAB (rà màn 06/12/2026): màn có ``tab_group`` ⇒ thanh tab của cả nhóm; chọn tab = mở màn đó tại chỗ (mỗi tab là màn riêng).
+    @ViewBuilder private var tabStrip: some View {
+        if let group = spec.tab_group, group.count > 1, let desk = deskEnv,
+           let ws = desk.manifest?.workspaces.first(where: { $0.screens.contains { $0.key == spec.key && $0.query == spec.query } }) {
+            let tabs = group.compactMap { t in ws.screens.first { $0.key == t.key }.map { (t.title, $0) } }
+            if tabs.count > 1 {
+                Picker(spec.title, selection: Binding(get: { spec.key }, set: { k in
+                    if k != spec.key, let to = tabs.first(where: { $0.1.key == k })?.1 { desk.switchScreen(from: spec, to: to) }
+                })) {
+                    ForEach(tabs, id: \.1.key) { Text($0.0).tag($0.1.key) }
+                }
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let head { headRow(head) } else if !embedded { header }
+            tabStrip
             if !inHead && (!split.inline.isEmpty || !split.more.isEmpty || (head == nil && embedded) || !spec.actions.isEmpty || table != nil) {
                 filterBar
             }

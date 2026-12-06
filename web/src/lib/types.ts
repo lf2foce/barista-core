@@ -93,6 +93,10 @@ export type ScreenSpec = {
   /** Bấm MỘT lần vào dòng (core 12/11/2026): "open" ⇒ mở `open`; tên lệnh ⇒ form của nút đó trong `row_actions`. Không có ⇒ bấm chỉ chọn dòng.
    *  Server chỉ gửi khi người xem chạy được đích. */
   row_click?: string;
+  /** Màn là MỘT TAB của màn `tab_of` (rà màn 06/12/2026): không lên menu, mở qua thanh tab của màn gốc. Core cũ không gửi. */
+  tab_of?: string;
+  /** Các màn cùng nhóm tab (màn gốc trước) — có ⇒ màn vẽ thanh tab, bấm tab = mở màn đó. Core cũ không gửi. */
+  tab_group?: { key: string; title: string }[];
 };
 
 /** `pinned`: người xem tự ghim CẢ PHÂN HỆ này lên thanh bên (ADR 0255) — kể cả khi nó đã nằm ở nhóm "Theo vai". Core cũ không gửi. */

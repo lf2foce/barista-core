@@ -116,7 +116,7 @@ final class Desk {
         if let pins = manifest?.pins, !pins.isEmpty {
             return pins.compactMap { pin in spaces.first { $0.key == pin.workspace }?.screens.first { $0.key == pin.key } }
         }
-        return Array(spaces.flatMap { $0.screens.filter { $0.group != "Nhập liệu" }.prefix(2) }.prefix(5))
+        return Array(spaces.flatMap { $0.menu.filter { $0.group != "Nhập liệu" }.prefix(2) }.prefix(5))
     }
     /// Màn ghim trên đầu khung THEO CHỖ ĐANG ĐỨNG: trong một phân hệ ⇒ ghim của phân hệ đó; trợ lý / việc / tin nhắn ⇒ bộ ghim chung;
     /// trình tạo app (0098) ⇒ không có (khung dành cho app đang dựng).
@@ -534,6 +534,25 @@ final class Desk {
             if canvas.count > 12 { canvas.removeLast() }  // giữ tối đa 12 thứ đang mở
         }
         activeId = item.id
+    }
+
+    /// Khoá màn của mục đang mở (``screen:<truy vấn>:<khoá>``) — để mục menu có nhóm tab sáng khi đang ở một tab của nó.
+    var activeScreenKey: String? {
+        guard let id = activeId, id.hasPrefix("screen:") else { return nil }
+        return id.split(separator: ":", maxSplits: 2).dropFirst(2).first.map(String.init)
+    }
+
+    /// Đổi tab của một nhóm tab (rà màn 06/12/2026): màn ``to`` thay màn ``from`` NGAY TẠI CHỖ trên khung (không chồng thêm thẻ).
+    func switchScreen(from: ScreenSpec, to: ScreenSpec) {
+        let fromId = CanvasItem.screen(from).id, toId = CanvasItem.screen(to).id
+        if canvas.contains(where: { $0.id == toId }) {
+            if fromId != toId { canvas.removeAll { $0.id == fromId } }
+        } else if let i = canvas.firstIndex(where: { $0.id == fromId }) {
+            canvas[i] = .screen(to)
+        } else {
+            canvas.insert(.screen(to), at: 0)
+        }
+        activeId = toId
     }
 
     func clearCanvas() {

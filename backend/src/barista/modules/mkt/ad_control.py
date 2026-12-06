@@ -965,13 +965,18 @@ async def ad_conversions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 _bind = {"channel": "channel", "level": "level", "ref": "ref", "finding_id": "id"}
 m.screens("marketing", (
-    Screen("ad_findings", "Đề xuất quảng cáo", "wand.and.stars", "mkt.ad_findings", tint="pink", row_actions=(
+    Screen("ad_findings", "Tối ưu quảng cáo", "wand.and.stars", "mkt.ad_findings", tint="pink", tab="Đề xuất", row_actions=(
         A("mkt.set_ad_status", "Tạm dừng trên kênh", bind=_bind, preset={"status": "paused"}, when={"proposal": ["pause"]}, style="primary"),
         A("mkt.set_ad_budget", "Giảm ngân sách ngày", bind=_bind, prefill={"daily_budget": "proposed_budget"}, when={"proposal": ["cut"]}, style="primary"),
         A("mkt.record_ad_manual", "Đã làm tay", bind=_bind, prefill={"action": "manual_action", "daily_budget": "proposed_budget"},
           when={"has_object": [True], "state": ["open"]}),
         A("mkt.dismiss_ad_finding", "Bỏ qua", bind={"finding_id": "id"}, when={"state": ["open"]}))),
-    Screen("ad_changes", "Sổ thay đổi quảng cáo", "list.bullet.rectangle", "mkt.ad_changes", tint="gray", feature=USE_ADS),
-    Screen("ad_conversions", "Chuyển đổi gửi về kênh", "arrow.up.forward.square", "mkt.ad_conversions", tint="gray", feature=USE_ADS),
-    Screen("ad_policy", "Chính sách quảng cáo", "slider.horizontal.3", "mkt.ad_policy_page", tint="gray"),
+    Screen("ad_changes", "Sổ thay đổi quảng cáo", "list.bullet.rectangle", "mkt.ad_changes", tint="gray", feature=USE_ADS,
+           tab_of="ad_findings", tab="Sổ thay đổi"),
+    Screen("ad_conversions", "Chuyển đổi gửi về kênh", "arrow.up.forward.square", "mkt.ad_conversions", tint="gray", feature=USE_ADS,
+           tab_of="ad_findings", tab="Chuyển đổi gửi về kênh"),
+), rank=40)
+# chính sách quảng cáo là THIẾT LẬP (khai một lần) ⇒ Cài đặt › Marketing (rà màn 06/12/2026); khoá màn giữ nguyên nên ghim cũ vẫn mở được
+m.screens("settings", (
+    Screen("ad_policy", "Chính sách quảng cáo", "slider.horizontal.3", "mkt.ad_policy_page", tint="gray", group="Marketing", pinnable=False),
 ), rank=40)

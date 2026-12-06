@@ -67,7 +67,7 @@ struct RailLayout {
         switch i.place {
         case .role: i.pinned ? "Hiện sẵn theo vai · đã ghim" : "Hiện sẵn theo vai"
         case .pinned: "Đã ghim"
-        case .none: "\(i.ws.screens.count) màn"
+        case .none: "\(i.ws.menu.count) màn"
         }
     }
 }

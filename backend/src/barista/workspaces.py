@@ -129,6 +129,27 @@ def _screen(p: Principal, s: Screen) -> dict[str, Any] | None:
     }
 
 
+def _tabbed(shown: list[tuple[Screen, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Nhóm tab (``Screen.tab_of``, rà màn 06/12/2026) theo những màn NGƯỜI XEM thấy: màn con có màn gốc thấy được ⇒ ``tab_of``; mọi màn của nhóm (từ hai
+    màn trở lên) mang ``tab_group`` [{key, title}] — màn gốc trước, màn con theo thứ tự khai. Màn gốc không thấy ⇒ màn con đứng riêng như màn thường."""
+    keys = {s.key for s, _ in shown}
+    kids: dict[str, list[tuple[Screen, dict[str, Any]]]] = {}
+    for s, x in shown:
+        if s.tab_of and s.tab_of in keys:
+            kids.setdefault(s.tab_of, []).append((s, x))
+    if not kids:
+        return [x for _, x in shown]
+    out = []
+    for s, x in shown:
+        parent = s.tab_of if s.tab_of in kids else s.key if s.key in kids else ""
+        if parent:
+            head = next((t, y) for t, y in shown if t.key == parent)
+            group = [{"key": t.key, "title": t.tab or y["title"]} for t, y in (head, *kids[parent])]
+            x = {**x, "tab_group": group, **({"tab_of": parent} if s.key != parent else {})}
+        out.append(x)
+    return out
+
+
 # Màn chính theo VAI: phân hệ đứng đầu + màn ghim lên đầu khung làm việc (vẫn lọc theo quyền thật) — vai khai ``Role.home`` ở gói của mình,
 # gói khác GÓP thêm cho vai đó bằng ``Pack.pins`` (vd gói bán hàng ghim màn giao dịch cho giám đốc). Phân hệ chính có thể là nhiều phân hệ
 # (cùng một vai làm ở nhiều loại công ty) — phân hệ không thấy được trong công ty đó tự bị bỏ qua.
@@ -201,7 +222,8 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
         if p.packs is not None and w.pack and w.pack not in p.packs:
             continue   # gói của phân hệ chưa bật ở công ty này ⇒ không có phân hệ (màn góp từ gói nền không kéo nó lên menu)
         own = mine.screens.get(w.key, [])
-        screens_ = [x for s in (*own, *w.screens) if s.in_menu and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
+        shown = [(s, x) for s in (*own, *w.screens) if s.in_menu and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
+        screens_ = _tabbed(shown)
         if w.key == ACCOUNT:   # màn CÁ NHÂN (trí nhớ của trợ lý…): không lên menu phân hệ — app vẽ trong menu tài khoản
             account = screens_
             continue

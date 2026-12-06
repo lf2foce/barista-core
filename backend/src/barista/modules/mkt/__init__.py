@@ -1234,14 +1234,19 @@ USE_COST_SHARE = m.setting("use_cost_share", "Chi phí quảng cáo chia cho nhi
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("marketing", "Marketing", "megaphone.fill", (
-    Screen("overview", "Hiệu quả quảng cáo", "chart.line.uptrend.xyaxis.circle.fill", "mkt.overview", tint="pink"),
-    Screen("creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", tint="pink", feature=USE_ADS),
-    Screen("campaigns", "Chiến dịch", "megaphone.fill", "mkt.campaigns", tint="pink",
+    # rà màn 06/12/2026: 11 màn thành 4 mục có tab (hiệu quả · quảng cáo · tối ưu · đồng chi trả); chính sách quảng cáo sang Cài đặt
+    Screen("overview", "Hiệu quả quảng cáo", "chart.line.uptrend.xyaxis.circle.fill", "mkt.overview", tint="pink", tab="Hiệu quả"),
+    Screen("creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", tint="pink", feature=USE_ADS, tab_of="ads", tab="Mẫu ra khách"),
+    Screen("campaigns", "Chiến dịch", "megaphone.fill", "mkt.campaigns", tint="pink", tab_of="overview", tab="Chiến dịch",
            actions=(A("mkt.upsert_campaign", style="primary"), A("mkt.record_spend"))),
-    Screen("spend", "Chi phí theo ngày", "banknote.fill", "mkt.spend", tint="orange", actions=(A("mkt.record_spend", style="primary"),)),
-    Screen("ads", "Quảng cáo", "photo.on.rectangle", "mkt.ads", tint="pink", actions=(A("mkt.upsert_ad"), A("mkt.record_ad_day")), feature=USE_ADS),
-    Screen("cost_shares", "Đồng chi trả", "person.2.fill", "mkt.cost_shares", tint="orange", actions=(A("mkt.set_cost_share", style="primary"),), feature=USE_COST_SHARE),
-    Screen("cost_share_statement", "Bảng kê đồng chi trả", "doc.text.fill", "mkt.cost_share_statement", tint="orange", feature=USE_COST_SHARE),
+    Screen("spend", "Chi phí theo ngày", "banknote.fill", "mkt.spend", tint="orange", actions=(A("mkt.record_spend", style="primary"),),
+           tab_of="overview", tab="Chi phí theo ngày"),
+    Screen("ads", "Quảng cáo", "photo.on.rectangle", "mkt.ads", tint="pink", actions=(A("mkt.upsert_ad"), A("mkt.record_ad_day")), feature=USE_ADS,
+           tab="Quảng cáo"),
+    Screen("cost_shares", "Đồng chi trả", "person.2.fill", "mkt.cost_shares", tint="orange", actions=(A("mkt.set_cost_share", style="primary"),), feature=USE_COST_SHARE,
+           tab="Thoả thuận"),
+    Screen("cost_share_statement", "Bảng kê đồng chi trả", "doc.text.fill", "mkt.cost_share_statement", tint="orange", feature=USE_COST_SHARE,
+           tab_of="cost_shares", tab="Bảng kê"),
 ), order=20))
 
 

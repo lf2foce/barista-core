@@ -7,6 +7,7 @@ import { newKey } from "@/lib/idempotency";
 import { railCurrent, railLayout, railWorkspaceKeys, type RailItem, type RailLayout } from "@/lib/rail";
 import { badgeText, messagesBadge, railSections, sectionId, type Section } from "@/lib/talk";
 import { setTheme } from "@/lib/theme";
+import { menuScreens } from "@/lib/tabs";
 import type { WorkspaceSpec } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useMedia } from "@/hooks/use-media";
@@ -62,7 +63,7 @@ export function Rail() {
     const on = current === sectionId(s);
     const k = keyOf(s);
     return (
-      <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} className={className} help={`${w.title} — ${w.screens.length} màn${k ? ` (${k})` : ""}`} onClick={() => desk.select(s)}>
+      <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} className={className} help={`${w.title} — ${menuScreens(w).length} màn${k ? ` (${k})` : ""}`} onClick={() => desk.select(s)}>
         <SfIcon name={w.icon} className="size-[18px]" filled={on} />
       </RailButton>
     );
@@ -214,7 +215,7 @@ function AllItems({ layout }: { layout: RailLayout }) {
 function allSub(i: RailItem): string {
   if (i.place === "role") return i.pinned ? "Hiện sẵn theo vai · đã ghim" : "Hiện sẵn theo vai";
   if (i.place === "pinned") return "Đã ghim";
-  return `${i.ws.screens.length} màn`;
+  return `${menuScreens(i.ws).length} màn`;
 }
 
 function RailFace({ title, selected, badge = 0, unknown = false, children }: { title: string; selected: boolean; badge?: number; unknown?: boolean; children: React.ReactNode }) {

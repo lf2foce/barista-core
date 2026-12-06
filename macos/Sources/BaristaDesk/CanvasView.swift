@@ -139,7 +139,7 @@ private struct CanvasHeader: View {
             }
         }
         if let module, desk.builder == nil {
-            let rest = module.screens.filter { s in !pinned.contains { $0.key == s.key && $0.query == s.query } }
+            let rest = module.menu.filter { s in !pinned.contains { $0.key == s.key && $0.query == s.query } }
             if !rest.isEmpty {
                 Section("Màn khác") {
                     ForEach(rest) { s in
@@ -224,7 +224,7 @@ private struct CanvasHeader: View {
         #if os(iOS)
         if desk.builder == nil, let module {
             let keys = Set((desk.manifest?.pins ?? []).filter { $0.workspace == module.key }.map(\.key))
-            var list = keys.isEmpty ? Array(module.screens.filter { $0.group != "Nhập liệu" }.prefix(4)) : module.screens.filter { keys.contains($0.key) }
+            var list = keys.isEmpty ? Array(module.menu.filter { $0.group != "Nhập liệu" }.prefix(4)) : module.screens.filter { keys.contains($0.key) }
             if case .screen(let a)? = desk.active, !list.contains(where: { $0.key == a.key }),
                let here = module.screens.first(where: { $0.key == a.key && $0.query == a.query }) { list.append(here) }
             return list
@@ -264,7 +264,7 @@ private struct CanvasHeader: View {
             if let module, desk.builder == nil {
                 // màn khác của phân hệ: mở hoặc ghim lên dải
                 Menu {
-                    ForEach(module.screens) { s in
+                    ForEach(module.menu) { s in
                         Menu {
                             Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: { Label("Mở", systemImage: "arrow.up.right") }
                             pinButton(s, in: module)
@@ -302,13 +302,13 @@ private struct CanvasHeader: View {
         // mỗi phân hệ một menu con có nút ghim / bỏ ghim. Vai không có mặc định ⇒ liệt kê hết như trước.
         let layout = desk.rail
         ForEach(layout.onRail) { w in
-            Section(w.title) { screenButtons(w.screens) }
+            Section(w.title) { screenButtons(w.menu) }
         }
         if layout.grouped {
             Section("Tất cả mục") {
                 ForEach(layout.all) { i in
                     Menu {
-                        screenButtons(i.ws.screens)
+                        screenButtons(i.ws.menu)
                         Divider()
                         Button { Task { await desk.togglePin(i) } } label: {
                             Label(i.pinned ? "Bỏ ghim phân hệ" : "Ghim lên đầu menu", systemImage: i.pinned ? "pin.slash" : "pin")

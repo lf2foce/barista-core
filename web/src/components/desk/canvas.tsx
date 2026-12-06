@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, ChevronLeft, Maximize2, Minimize2, Pin, PinOff, RefreshCw, Sparkles, X, XCircle } from "lucide-react";
+import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import type { ChatCard, Input, ScreenSpec } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -104,7 +105,7 @@ function useMenuScreens(): { title: string; screens: ScreenSpec[] } {
   if (chat.builder || desk.section.kind !== "workspace") return { title: "Màn ghim", screens: pins };
   const key = desk.section.key;
   const ws = desk.manifest?.workspaces.find((w) => w.key === key);
-  return { title: ws?.title ?? "Màn", screens: ws?.screens ?? [] };
+  return { title: ws?.title ?? "Màn", screens: menuScreens(ws) };
 }
 
 function CanvasHeader() {
@@ -146,7 +147,7 @@ function CanvasHeader() {
               <DropdownMenuGroup>
                 <DropdownMenuLabel>{menu.title}</DropdownMenuLabel>
                 {menu.screens.map((s) => {
-                  const on = desk.activeId === screenItemId(s);
+                  const on = desk.activeId === screenItemId(s) || tabGroupHas(s, activeKey(desk.activeId));
                   return (
                     <DropdownMenuItem key={s.key + s.query} onClick={() => desk.openScreen(s)} aria-current={on ? "true" : undefined} className="gap-2.5 px-2 py-1.5">
                       <IconTile icon={s.icon} tint={screenTint(s)} size={24} />

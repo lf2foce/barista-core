@@ -1,6 +1,7 @@
 "use client";
 
 import { Pin } from "lucide-react";
+import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { IconTile, screenTint } from "@/components/icons";
 import { ColumnHeader } from "./column";
@@ -10,7 +11,7 @@ import { screenItemId, useDesk } from "./desk-context";
 export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
   const desk = useDesk();
   const w = desk.manifest?.workspaces.find((x) => x.key === wsKey);
-  const screens = w?.screens ?? [];
+  const screens = menuScreens(w);   // màn là tab của màn khác (rà màn 06/12) mở qua thanh tab của màn gốc
   const groups = [...new Set(screens.map((s) => s.group))];
   const pinned = new Set(desk.quickScreens.map((s) => screenItemId(s)));
   return (
@@ -24,14 +25,14 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
           const Wrap = fold ? "details" : "div";
           return (
           <section key={g || "_"} aria-label={g || w?.title}>
-            <Wrap {...(fold ? { open: screens.some((s) => s.group === g && desk.activeId === screenItemId(s)) } : {})}>
+            <Wrap {...(fold ? { open: screens.some((s) => s.group === g && tabGroupHas(s, activeKey(desk.activeId))) } : {})}>
             {g ? (fold ? <summary className="t12m cursor-pointer select-none px-3 pt-3 pb-1 text-muted-foreground">{g} · {screens.filter((s) => s.group === g).length} màn</summary> : <h3 className="t12m px-3 pt-3 pb-1 text-muted-foreground">{g}</h3>) : null}
             <ul>
               {screens
                 .filter((s) => s.group === g)
                 .map((s) => {
                   const id = screenItemId(s);
-                  const on = desk.activeId === id;
+                  const on = desk.activeId === id || tabGroupHas(s, activeKey(desk.activeId));
                   return (
                     <li key={id}>
                       <button

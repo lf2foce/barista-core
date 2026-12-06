@@ -166,5 +166,6 @@ async def assurance(ctx: Ctx, inp: AssuranceIn) -> dict[str, Any]:
 
 
 m.screens("accounting", (
-    Screen("money_assurance", "Bảo đảm tiền", "lock.shield", "acct.assurance", tint="indigo", min_scope="all", group=G_REPORT),
+    Screen("money_assurance", "Bảo đảm tiền", "lock.shield", "acct.assurance", tint="indigo", min_scope="all", group=G_REPORT,
+           tab_of="balances", tab="Bảo đảm tiền"),
 ), rank=70)

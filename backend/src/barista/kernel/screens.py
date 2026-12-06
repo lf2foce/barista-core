@@ -122,6 +122,12 @@ class Screen:
     # MÀN TỰ NÓI MÌNH ĐỂ LÀM GÌ (cơ chế lõi G1, rà 23/11/2026): MỘT câu "để làm gì / dùng khi nào", viết cho người dùng nghiệp vụ, không thuật ngữ kỹ thuật.
     # Web hiện dưới tên màn; cũng là câu của màn trống khi truy vấn không tự nói gì hơn. Chỉ THÊM trường vào manifest — app cũ bỏ qua.
     about: str = ""
+    # GỘP MÀN THÀNH TAB (rà màn 06/12/2026): màn này là MỘT TAB của màn ``tab_of`` (khoá màn cùng phân hệ) — menu chỉ hiện màn gốc, mở màn gốc hay màn con
+    # đều có thanh tab của cả nhóm; mỗi tab vẫn là màn riêng (truy vấn, nút, mở chi tiết, quyền như cũ) nên không mất chức năng nào. ``tab``: nhãn ngắn trên
+    # thanh tab (trống = ``title``). Người xem không thấy màn gốc ⇒ màn con lên menu như màn thường. Chỉ THÊM trường manifest (``tab_of``, ``tab_group``):
+    # app cũ bỏ qua ⇒ vẫn hiện mọi màn như trước.
+    tab_of: str = ""
+    tab: str = ""
 
     @property
     def in_menu(self) -> bool:
@@ -135,6 +141,26 @@ class Screen:
             raise ValueError(f"màn {self.key}: row_click='open' nhưng màn không khai open=")
         if self.row_click not in ("", "open") and sum(a.command == self.row_click for a in self.row_actions) != 1:
             raise ValueError(f"màn {self.key}: row_click={self.row_click!r} phải là 'open' hoặc lệnh của ĐÚNG MỘT nút trong row_actions")
+        if self.tab_of == self.key:
+            raise ValueError(f"màn {self.key}: tab_of trỏ chính nó")
+        if self.tab_of and not self.in_menu:
+            raise ValueError(f"màn {self.key}: màn việc chỉ ở bàn việc (desk) không làm tab được")
+
+
+def tab_problems(spaces: tuple[Workspace, ...]) -> list[str]:
+    """Nhóm tab hợp lệ: ``tab_of`` trỏ một màn CÙNG phân hệ, màn đó lên menu và tự nó không là tab của màn khác (một tầng)."""
+    out = []
+    for w in spaces:
+        by_key = {s.key: s for s in w.screens}
+        for s in w.screens:
+            if not s.tab_of:
+                continue
+            parent = by_key.get(s.tab_of)
+            if parent is None:
+                out.append(f"{w.key}.{s.key}: tab_of={s.tab_of!r} không phải màn của phân hệ {w.key}")
+            elif parent.tab_of or not parent.in_menu:
+                out.append(f"{w.key}.{s.key}: màn gốc {s.tab_of!r} phải là màn menu và không là tab của màn khác")
+    return out
 
 
 @dataclass(frozen=True)

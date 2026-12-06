@@ -130,6 +130,8 @@ struct Workspace: Decodable, Identifiable {
     /// Người xem tự ghim CẢ phân hệ này lên thanh bên (ADR 0255) — kể cả khi nó đã ở nhóm "Theo vai".
     var pinned: Bool? = nil
     var id: String { key }
+    /// Màn lên MENU (rà màn 06/12/2026): màn là tab của màn khác (``tab_of``) chỉ mở qua thanh tab của màn gốc. Core cũ không gửi ⇒ như ``screens``.
+    var menu: [ScreenSpec] { screens.filter { $0.tab_of == nil } }
 }
 
 struct ScreenSpec: Decodable, Identifiable, Hashable {
@@ -150,7 +152,22 @@ struct ScreenSpec: Decodable, Identifiable, Hashable {
     var filters_side: Bool? = nil
     /// Màn tự vẽ trọn khung làm việc (không thẻ bọc) — vd "Soạn"; chỉ web vẽ, app khác bỏ qua.
     var full_frame: Bool? = nil
+    /// Màn là MỘT TAB của màn ``tab_of`` (rà màn 06/12/2026): không lên menu, mở qua thanh tab của màn gốc. Core cũ không gửi.
+    var tab_of: String? = nil
+    /// Các màn cùng nhóm tab (màn gốc trước) — có ⇒ màn vẽ thanh tab, chọn tab = mở màn đó tại chỗ.
+    var tab_group: [TabRef]? = nil
     var id: String { key }
+
+    struct TabRef: Decodable, Hashable, Identifiable {
+        let key, title: String
+        var id: String { key }
+    }
+
+    /// Mục menu này đang mở — chính nó hoặc một tab trong nhóm của nó.
+    func groupHas(_ key: String?) -> Bool {
+        guard let key else { return false }
+        return self.key == key || (tab_group?.contains { $0.key == key } ?? false)
+    }
 }
 
 struct ActionSpec: Decodable, Hashable, Identifiable {

@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { IconTile, screenTint } from "@/components/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { screenItemId, useDesk } from "./desk-context";
 import { useFullScreen } from "./solo";
@@ -17,7 +18,7 @@ export function ScreensMenu({ title }: { title: string }) {
   const desk = useDesk();
   const full = useFullScreen();
   const [open, setOpen] = useState(false);
-  const screens = full?.ws.screens ?? [];
+  const screens = menuScreens(full?.ws);
   if (!full || screens.length < 2) return <h1 className="t16 truncate">{title}</h1>;
   const groups = [...new Set(screens.map((s) => s.group))];
   return (
@@ -37,7 +38,7 @@ export function ScreensMenu({ title }: { title: string }) {
           <div key={g || "_"} className="flex flex-col gap-0.5">
             {g ? <p className="t12m px-2 pt-2 pb-0.5 text-muted-foreground">{g}</p> : null}
             {screens.filter((s) => s.group === g).map((s) => {
-              const on = screenItemId(s) === full.id;
+              const on = screenItemId(s) === full.id || tabGroupHas(s, activeKey(full.id));
               return (
                 <button key={s.key} type="button" aria-current={on ? "page" : undefined}
                         onClick={() => { setOpen(false); if (!on) desk.openScreen(s); }}

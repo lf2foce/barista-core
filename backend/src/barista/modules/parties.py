@@ -1547,6 +1547,7 @@ m.screens(
             tint="blue",
             min_scope="all",
             group="Danh bạ",   # danh mục đối tượng của menu Kế toán (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
+            tab="Danh bạ",
             actions=(A("parties.create", style="primary"),),
             row_actions=(A("parties.update", "Sửa", bind={"party_id": "id"}, prefill={"display_name": "display_name", "active": "active", "listed": "listed"}),),
             row_click="open", open=Open("parties.person", {"party_id": "id"}, "Thông tin người"),
@@ -1559,6 +1560,7 @@ m.screens(
             tint="orange",
             min_scope="all",
             group="Danh bạ",   # danh mục đối tượng của menu Kế toán (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
+            tab_of="parties", tab="Nghi trùng",
             row_actions=(A("parties.merge", "Gộp", bind={"party_id": "party_id", "into_party_id": "other_party_id"}, style="primary"),
                          A("parties.dismiss_candidate", "Không trùng", bind={"candidate_id": "id"})),
         ),

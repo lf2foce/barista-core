@@ -9,6 +9,7 @@ import { newKey } from "@/lib/idempotency";
 import { leaveSession, takePrimedDesk } from "@/lib/session";
 import type { OpenRecord } from "@/lib/documents";
 import { decodeInbox, noticeIdsForSubject, talkAvailable, talkItemFor, type Section, type TalkInbox, type TalkItem } from "@/lib/talk";
+import { menuScreens } from "@/lib/tabs";
 import type { ActionSpec, ChatCard, DeskPage, Input, Json, Manifest, Notice, Row, ScreenSpec, SessionInfo, SheetCompose, UndoSpec } from "@/lib/types";
 import { useCallHub } from "@/components/call/call-provider";
 
@@ -56,6 +57,8 @@ type DeskValue = {
   reloadManifest: () => Promise<void>;
   /** Màn theo khoá (vd app tự ghép "app-<mã>") — đọc manifest mới nhất. */
   screenByKey: (key: string) => ScreenSpec | undefined;
+  /** Đổi tab của một nhóm tab (rà màn 06/12): màn `to` thay màn `from` NGAY TẠI CHỖ trên khung (không chồng thêm thẻ). */
+  switchScreen: (from: ScreenSpec, to: ScreenSpec) => void;
   /** Mở màn lên khung làm việc và TẢI LẠI nếu đang mở (trình tạo app vừa sửa xong — 0098). */
   openScreenFresh: (spec: ScreenSpec) => void;
   /** Tải lại TẠI CHỖ thẻ đang mở (nút ⟳ trên tiêu đề thẻ). */
@@ -163,7 +166,7 @@ export function pinnedScreens(manifest: Manifest | null): ScreenSpec[] {
       return s ? [s] : [];
     });
   }
-  return spaces.flatMap((w) => w.screens.filter((s) => s.group !== "Nhập liệu").slice(0, 2)).slice(0, 5);
+  return spaces.flatMap((w) => menuScreens(w).filter((s) => s.group !== "Nhập liệu").slice(0, 2)).slice(0, 5);
 }
 
 let seq = 1;
@@ -245,6 +248,16 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         : [{ id, kind: "screen", spec, rev: 0 } as CanvasItem, ...cur].slice(0, MAX_OPEN),
     );
     setActiveId(id);
+  }, []);
+  const switchScreen = useCallback((from: ScreenSpec, to: ScreenSpec) => {
+    const fromId = screenItemId(from);
+    const toId = screenItemId(to);
+    setCanvas((cur) => {
+      if (cur.some((c) => c.id === toId)) return fromId === toId ? cur : cur.filter((c) => c.id !== fromId);   // tab đó đã mở ⇒ chỉ chuyển sang, bỏ thẻ cũ
+      if (cur.some((c) => c.id === fromId)) return cur.map((c) => (c.id === fromId ? ({ id: toId, kind: "screen", spec: to } as CanvasItem) : c));
+      return [{ id: toId, kind: "screen", spec: to } as CanvasItem, ...cur].slice(0, MAX_OPEN);
+    });
+    setActiveId(toId);
   }, []);
   const refreshItem = useCallback((id: string) => setCanvas((cur) => cur.map((c) => (c.id === id ? ({ ...c, rev: (c.rev ?? 0) + 1 } as CanvasItem) : c))), []);
   const [canvasMax, setCanvasMax] = useState(false);
@@ -383,9 +396,10 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     // Màn rộng (cột danh sách + khung cạnh nhau): chọn sẵn màn DÙNG GẦN NHẤT của phân hệ (chưa có ⇒ màn đầu) — khung không trống, không mất chỗ đang làm.
     // Màn hẹp: giữ danh sách màn để chọn (tự mở sẽ che mất danh sách) — trừ hai trường hợp trên.
     if (s.kind === "workspace") {
-      const screens = manifestRef.current?.workspaces.find((w) => w.key === s.key)?.screens ?? [];
+      const wsSpec = manifestRef.current?.workspaces.find((w) => w.key === s.key);
+      const screens = menuScreens(wsSpec);
       const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 980px)").matches;
-      const last = screens.find((x) => x.key === lastScreens()[s.key]);
+      const last = wsSpec?.screens.find((x) => x.key === lastScreens()[s.key]);   // có thể là một tab
       if (screens.length === 1 || screens[0]?.full_frame) openScreen(last && wide ? last : screens[0]);
       // chưa dùng màn nào: màn làm việc đầu tiên — không phải màn thiết lập (nhóm cột danh sách vốn gấp lại: "Thiết lập" / "Nâng cao")
       else if (wide && screens.length) openScreen(last ?? screens.find((x) => x.group !== "Thiết lập" && x.group !== "Nâng cao") ?? screens[0]);
@@ -559,7 +573,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const value: DeskValue = {
     manifest, loadError, session, reloadManifest,
-    canvas, activeId, setActiveId, openItem, openScreen, openCard, closeItem, clearCanvas, screenFor, openTarget, quickScreens, screenByKey, openScreenFresh, refreshItem, canvasMax: canvasMax && canvas.length > 0, toggleCanvasMax,
+    canvas, activeId, setActiveId, openItem, openScreen, openCard, closeItem, clearCanvas, screenFor, openTarget, quickScreens, screenByKey, switchScreen, openScreenFresh, refreshItem, canvasMax: canvasMax && canvas.length > 0, toggleCanvasMax,
     section, select, railHidden, toggleRail, messagesPane, setMessagesPane, talk, refreshTalk, openTalk, closeTalk, talkOpenSubject,
     inspectorOpen, setInspectorOpen,
     narrowShowsCanvas, setNarrowShowsCanvas,

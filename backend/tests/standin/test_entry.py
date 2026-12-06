@@ -22,7 +22,8 @@ async def test_manifest_is_filtered_by_role(who: Who) -> None:
     assert spaces["sale1"]["hr"] == ["hr_my_credentials"]   # chứng chỉ của chính mình (0202) — không màn của đội / cả công ty
     assert set(spaces["sale1"]["schedule"]) == {"schedule_week"}   # không có công cụ tìm / thiết lập (cần quyền đặt lịch / quản lý)
     assert spaces["sale1"]["sales"] == ["leads", "orders"]                                # màn của gói góp vào phân hệ Kinh doanh
-    assert set(spaces["mkt"]) == {"marketing", "docs", "work", "apps", "schedule", "plugins"}   # không quyền với tài nguyên của gói ⇒ không có màn của gói; Lịch của mình (0240)
+    assert set(spaces["mkt"]) == {"marketing", "docs", "work", "apps", "schedule", "plugins", "settings"}   # không quyền với tài nguyên của gói ⇒ không có màn của gói; Lịch của mình (0240)
+    assert spaces["mkt"]["settings"] == ["ad_policy"]   # chính sách quảng cáo là thiết lập ⇒ Cài đặt › Marketing (rà màn 06/12/2026)
     assert "accounting" in spaces["ketoan"] and spaces["ketoan"]["sales"] == ["orders"]   # kế toán đọc đơn cả công ty, không đọc khách
     assert spaces["ketoan"].get("admin") == ["hr_staff", "hr_org"]                        # không thấy màn hệ thống
     # cấu hình người & quyền ở phân hệ Cài đặt (gom một chỗ); Vận hành giữ màn làm việc của quản trị

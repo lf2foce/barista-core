@@ -204,7 +204,7 @@ struct Rail: View {
     private func workspaceButton(_ w: Workspace, shortcut: [String]) -> some View {
         let on = desk.railSelected == .workspace(w.key)
         let i = shortcut.firstIndex(of: w.key)
-        return RailButton(title: w.title, selected: on, help: "\(w.title) — \(w.screens.count) màn" + (i.map { $0 < 6 ? " (⌘\($0 + 4))" : "" } ?? "")) {
+        return RailButton(title: w.title, selected: on, help: "\(w.title) — \(w.menu.count) màn" + (i.map { $0 < 6 ? " (⌘\($0 + 4))" : "" } ?? "")) {
             RailSymbol(name: w.icon, selected: on)
         } action: { desk.select(.workspace(w.key)) }
         .id(w.key)
@@ -615,7 +615,7 @@ private struct WorkspaceColumn: View {
 
     var body: some View {
         let w = desk.manifest?.workspaces.first { $0.key == key }
-        let screens = w?.screens ?? []
+        let screens = w?.menu ?? []   // màn là tab của màn khác (rà màn 06/12) mở qua thanh tab của màn gốc
         let groups = screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
         VStack(spacing: 0) {
             ColumnHeader(title: w?.title ?? "", subtitle: "\(screens.count) màn · dữ liệu đúng quyền của bạn")
@@ -641,7 +641,7 @@ private struct ScreenRow: View {
     @State private var hover = false
 
     var body: some View {
-        let selected = desk.activeId == CanvasItem.screen(spec).id
+        let selected = desk.activeId == CanvasItem.screen(spec).id || spec.groupHas(desk.activeScreenKey)
         let pinned = desk.quickScreens.contains { $0.query == spec.query && $0.key == spec.key }
         Button { withAnimation(.snappy) { desk.open(.screen(spec), show: true) } } label: {
             HStack(spacing: 10) {

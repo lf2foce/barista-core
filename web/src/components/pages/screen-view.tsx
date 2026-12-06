@@ -72,6 +72,16 @@ export function ScreenView({
   const [options, setOptions] = useState<Record<string, Option[]>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const full = useFullFrame();   // đang chiếm trọn khung (phân hệ một màn)
+  // NHÓM TAB (rà màn 06/12/2026): màn có `tab_group` ⇒ thanh tab của cả nhóm; bấm tab = mở màn đó tại chỗ (mỗi tab là màn riêng: truy vấn, nút, quyền)
+  const tabs = useMemo(() => {
+    if (!spec.tab_group || spec.tab_group.length < 2) return null;
+    const ws = desk.manifest?.workspaces.find((w) => w.screens.some((s) => s.key === spec.key && s.query === spec.query));
+    const items = spec.tab_group.flatMap((t) => {
+      const s = ws?.screens.find((x) => x.key === t.key);
+      return s ? [{ title: t.title, spec: s }] : [];
+    });
+    return items.length > 1 ? items : null;
+  }, [spec, desk.manifest]);
   const [mode, setMode] = useState("table");   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
   const { page, error, errorAt, loading, reload, more } = usePage(spec.query, filters, initialPage, mode === "table");
   useBareFrame(isSelfFramed(page));   // trong thẻ của khung làm việc: khối tự vẽ khung ⇒ thẻ không vẽ đầu / viền (0231)
@@ -275,6 +285,19 @@ export function ScreenView({
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {headTools}
+      {tabs ? (
+        <div className="flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg bg-surface2 p-0.5" role="tablist" aria-label={spec.title}>
+          {tabs.map((t) => {
+            const on = t.spec.key === spec.key;
+            return (
+              <button key={t.spec.key} type="button" role="tab" aria-selected={on} onClick={() => { if (!on) desk.switchScreen(spec, t.spec); }}
+                      className={cn("t14m whitespace-nowrap rounded-md px-3.5 py-1.5", on ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                {t.title}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
         {inHead ? null : primary.map((f) => renderFilter(f))}
         {inHead ? null : panel}
