@@ -3,11 +3,8 @@ nơi nhận, họ tên dưới chỗ ký); module khác của gói GÓP ô vào 
 hoa hồng góp "phí đã thu" vào giao dịch của gói BĐS); mẫu mặc định của gói dùng TIẾP dãy số của loại giấy gói đã cấp (số không đếm lại khi giấy chuyển sang
 mẫu); bộ mặc định chỉ thêm, bỏ qua mẫu của loại hồ sơ chưa có."""
 
-from collections.abc import AsyncIterator
-from typing import Any
 
 import pytest
-import pytest_asyncio
 
 from barista import presets
 from barista.kernel import executor, registry
@@ -21,18 +18,9 @@ STARTER = f"{pack.ORDER}/{pack.FEE_STARTER['key']}"
 GROUP_RECEIVERS = ["Như trên;", "Lưu: VT, KT."]
 
 
-@pytest_asyncio.fixture(scope="module", autouse=True, loop_scope="session")
-async def fee_papers(standin: Any) -> AsyncIterator[None]:
-    """Khai thêm module góp ô phí cho riêng file này (gỡ cùng gói khi fixture ``standin`` trả sổ đăng ký)."""
-    pack.register_fee_papers()
-    registry.validate()
-    yield
-
-
 async def fee_template(admin: Principal) -> str:
-    """Bộ mặc định của gói — đúng lời gọi ``Pack(records=…)``: chép mẫu gợi ý, phát hành sẵn, chỉ thêm khi công ty chưa có mã đó."""
+    """Mẫu mặc định của gói — ``Pack(records=…)`` đã cài lúc bật gói (chép mẫu gợi ý, phát hành sẵn); cài lại chỉ thêm khi công ty chưa có mã đó."""
     await slip_template(admin)   # thông tin công ty / pháp nhân in trên giấy
-    await ok(admin, "papers.create_template", starter=STARTER, only_new=True, publish=True)
     assert await ok(admin, "papers.create_template", starter=STARTER, only_new=True, publish=True) == {"added": False}
     return str(await owner_val("SELECT id FROM papers.templates WHERE tenant_id = %s AND key = %s", (admin.tenant_id, pack.FEE_STARTER["key"])))
 
@@ -43,8 +31,10 @@ async def test_pack_default_official_template_fills_its_head_from_the_record_and
     o = await signed(who, customer="Khách Công Văn")
     fee = o["fee"]
 
-    # giấy cũ của gói (nội dung soạn sẵn, cùng loại giấy) cấp số trước — mẫu mặc định nối tiếp đúng dãy đó
-    old = str((await ok(kt, "orderdesk.draft_fee_request", code=o["inv"]))["paper_id"])
+    # giấy CŨ cùng loại (cấp số từ trước khi loại giấy này thành mẫu — dòng lịch sử của công ty) — mẫu mặc định nối tiếp đúng dãy đó
+    old = str((await ok(kt, "papers.draft_letter", recipient="Khách Cũ", subject="thanh toán phí đơn cũ", body="Đề nghị thanh toán."))["paper_id"])
+    await owner_val("UPDATE papers.documents SET kind = 'order_fee_request', kind_label = 'Đề nghị thanh toán phí đơn', abbr = 'ĐNTT' WHERE id = %s RETURNING 1",
+                    (old,))
     await ok(kt, "papers.issue", paper_id=old)
     old_no = await owner_val("SELECT number FROM papers.documents WHERE id = %s", (old,))
 

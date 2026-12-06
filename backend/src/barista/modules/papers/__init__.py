@@ -10,7 +10,7 @@ import base64
 import io
 import logging
 import re
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
@@ -189,69 +189,55 @@ async def _insert(ctx: Ctx, *, kind: str, kind_label: str, title: str, abbr: str
 class Draft(Input):
     kind: str = field("Mã loại", max_length=40)
     kind_label: str = field("Tên loại (danh sách)", max_length=80)
-    title: str = field("Tên loại in trên giấy", "", max_length=120, help="Trống = công văn (trích yếu dưới số ký hiệu)")
-    abbr: str = field("Viết tắt trong số ký hiệu", "", max_length=12)
-    layout: Literal["official", "handout"] = "official"
-    summary: str = field("Trích yếu", max_length=300)
-    recipient: str = field("Kính gửi", "", max_length=300)
+    title: str = field("Tên loại in trên tài liệu", "", max_length=120)
+    summary: str = field("Tóm tắt (danh sách)", max_length=300)
+    recipient: str = field("Gửi cho", "", max_length=300)
     content: dict[str, Any]
     ref: str = field("Liên quan", "", max_length=200)
-    authority: str = field("Thẩm quyền ban hành", "", max_length=80,
-                           help="Tài nguyên thẩm quyền của loại giấy (ADR 0251) — trống = văn bản hành chính (papers.office); chứng từ của gói: tài nguyên gói khai")
-    # ADR 0270 mục E: giấy gói soạn mang CẶP KHOÁ HỒ SƠ (không chỉ ``ref`` chữ) ⇒ hiện ở "Giấy tờ của hồ sơ", ban hành xong tệp gắn về hồ sơ
+    authority: str = field("Thẩm quyền", "", max_length=80,
+                           help="Tài nguyên thẩm quyền của loại giấy (ADR 0251) — trống = văn bản hành chính (papers.office); tài liệu của gói: tài nguyên gói khai")
+    # ADR 0270 mục E: tài liệu gói soạn mang CẶP KHOÁ HỒ SƠ (không chỉ ``ref`` chữ) ⇒ hiện ở "Giấy tờ của hồ sơ"
     subject_kind: str = field("Loại hồ sơ", "", max_length=60)
     subject_id: UUID | None = field("Hồ sơ", None)
 
 
-@m.command("save_draft", resource="papers", title="Lưu bản soạn (cho gói)", internal=True, agent="deny", family="paper_draft",
-           why="Lệnh soạn của gói khai consumes(\"paper_draft\") (tờ giới thiệu một mặt hàng, đề nghị thanh toán / đối chiếu phí, đề nghị tạm ứng, "
-               "hồ sơ nội bộ của gói, bản phát hành gửi khách sau duyệt…) khai "
-               "resource=\"papers\" nên executor đã kiểm quyền soạn; căn / khách / phiếu ứng / khoản phí đọc bằng quyền người soạn, còn hợp "
-               "đồng, dự án và khoản phí của đối chiếu lấy bằng quyền hệ thống. Chỉ GHI một dự thảo papers.documents (người tạo + đội nhà = "
-               "người gọi), không đọc gì. "
-               "Trả {paper_id, status, summary}.")
+@m.command("save_draft", resource="papers", title="Lưu tài liệu gói soạn", internal=True, agent="deny", family="paper_draft",
+           why="Lệnh soạn của gói khai consumes(\"paper_draft\") (tờ giới thiệu một mặt hàng, hồ sơ nội bộ của gói, bản phát hành gửi khách sau duyệt…) "
+               "khai resource=\"papers\" nên executor đã kiểm quyền soạn; số liệu gói đọc bằng quyền người soạn. Chỉ GHI một tài liệu papers.documents "
+               "(người tạo + đội nhà = người gọi), không đọc gì. Trả {paper_id, status, summary}.")
 async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
-    """Hợp đồng HẸP cho gói: gói đã kiểm quyền người soạn (lệnh soạn của gói khai ``resource="papers"``) và lấy số liệu bằng quyền người đó;
-    ở đây chỉ lưu. Khuôn ``official``: {blocks (thân giấy — ``body.py``), receivers?, signature: single|two_party|requester, requester?};
-    ``handout`` (không cấp số; mặc định gửi khách, ``internal: true`` = hồ sơ nội bộ): {handout: {headline, for?, internal?, facts: [[nhãn, giá trị]], sections: [{title, lines?, table?, note?}]}}.
-    Hình LƯU là một (ADR 0279 lát 2): khối ký thành ``signers`` [{who, name}] (rỗng = một người ký theo chức vụ), mục tài liệu gửi khách thành ``blocks``.
-    Giấy có câu chữ CÔNG TY tự sửa (đề nghị, biên bản…) nên là MẪU của gói (``papers.start_draft`` + ``template_key``), không ghép chữ ở đây."""
+    """Hợp đồng HẸP cho gói (2.0 — ADR 0279): TÀI LIỆU gói tự soạn nội dung, KHÔNG cấp số (gửi khách, hoặc ``internal: true`` = hồ sơ nội bộ) —
+    ``content = {handout: {headline, for?, internal?, facts_title?, facts: [[nhãn, giá trị]], blocks: [khối]}}``; khối viết bằng ``barista.api.paper_body``
+    (một hình: thứ gói gửi là thứ được lưu, dựng .docx và vẽ trên màn). Giấy CÓ SỐ / có câu chữ công ty tự sửa (đề nghị, biên bản, hợp đồng…) là MẪU
+    của gói (``papers.start_draft`` + ``template_key``), không đi đường này."""
     if not re.fullmatch(r"[a-z_]+", inp.kind) or inp.kind == LETTER or inp.kind.startswith(compose.KIND_PREFIX):
         raise Invalid("Mã loại giấy chỉ chữ thường / gạch dưới, khác công văn và khác dãy của mẫu văn bản (mau_…)")
-    if inp.layout == "handout" and not isinstance(inp.content.get("handout"), dict):
-        raise Invalid("Tài liệu gửi khách cần nội dung handout")
-    try:   # MỘT hình lưu (ADR 0279): thân giấy là danh sách khối, khối ký là danh sách bên ký
-        content = _official(inp.content) if inp.layout == "official" else {"handout": _handout(inp.content["handout"])}
+    try:
+        content = {"handout": _handout(inp.content.get("handout"))}
     except (ValueError, KeyError, TypeError) as e:
-        raise Invalid(f"Nội dung giấy sai hình: {e}") from None
+        raise Invalid(f"Nội dung tài liệu sai hình: {e}") from None
     authority = inp.authority or OFFICE
     if authority not in registry.RESOURCES:
         raise Invalid(f"Thẩm quyền {authority} chưa được khai (tài nguyên của module)")
     if (inp.subject_id is None) != (not inp.subject_kind) or (inp.subject_kind and inp.subject_kind not in registry.SUBJECTS):
         raise Invalid("Hồ sơ của giấy cần cả loại (đã khai m.subject) lẫn mã")
-    return await _insert(ctx, kind=inp.kind, kind_label=inp.kind_label, title=inp.title.upper(), abbr=inp.abbr.upper(), layout=inp.layout,
+    return await _insert(ctx, kind=inp.kind, kind_label=inp.kind_label, title=inp.title.upper(), abbr="", layout="handout",
                          summary=inp.summary, recipient=inp.recipient, content=content, ref=inp.ref, authority=authority,
                          subject_kind=inp.subject_kind, subject_id=inp.subject_id)
 
 
-SIGNATURES = {"single": (), "two_party": ("ĐẠI DIỆN BÊN A", "ĐẠI DIỆN BÊN B"), "requester": ("NGƯỜI ĐỀ NGHỊ", "KẾ TOÁN", "GIÁM ĐỐC DUYỆT")}
+HANDOUT_KEYS = ("headline", "for", "internal", "facts_title", "facts", "blocks")
 
 
-def _official(c: dict[str, Any]) -> dict[str, Any]:
-    """Công văn / giấy gói soạn ⇒ hình lưu: {blocks, receivers, signers: [{who, name}]} — ``signature`` (kiểu ký có sẵn) đổi thành các bên ký."""
-    kind = c.get("signature") or "single"
-    if kind not in SIGNATURES:
-        raise ValueError(f"kiểu ký lạ {kind}")
-    signers = [{"who": w, "name": str(c.get("requester") or "") if kind == "requester" and i == 0 else ""} for i, w in enumerate(SIGNATURES[kind])]
-    return {"blocks": body.check(c.get("blocks")), "receivers": [str(x) for x in c.get("receivers") or []], "signers": signers}
-
-
-def _handout(h: dict[str, Any]) -> dict[str, Any]:
-    """Tài liệu gửi khách ⇒ hình lưu: đầu tài liệu (headline, for, facts) + ``blocks`` (mục ⇒ khối — ``body.from_sections``)."""
+def _handout(h: Any) -> dict[str, Any]:
+    """Tài liệu gói soạn đúng hình ⇒ hình lưu (chính nó, ô thông tin thành chữ): đầu tài liệu (headline, for, facts) + ``blocks``. Khoá lạ ⇒ từ chối —
+    không nhận thêm hình nào khác rồi lặng lẽ bỏ."""
     if not isinstance(h, dict) or not h.get("headline"):
-        raise ValueError("tài liệu gửi khách cần headline")
+        raise ValueError("tài liệu cần handout có headline")
+    if odd := sorted(set(h) - set(HANDOUT_KEYS)):
+        raise ValueError(f"khoá lạ trong handout: {', '.join(odd)} (có: {', '.join(HANDOUT_KEYS)})")
     return {**{k: h[k] for k in ("headline", "for", "internal", "facts_title") if k in h}, "facts": [[str(a), str(b)] for a, b in h.get("facts") or []],
-            "blocks": body.from_sections(h.get("sections") or [])}
+            "blocks": body.check(h.get("blocks"))}
 
 
 class Letter(Input):

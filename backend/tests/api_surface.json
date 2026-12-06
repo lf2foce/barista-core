@@ -1,5 +1,5 @@
 {
- "version": "1.95.0",
+ "version": "2.0.0",
  "names": [
   "Action",
   "Ask",
@@ -92,6 +92,7 @@
   "notify",
   "num",
   "onboard",
+  "paper_body",
   "parse_money",
   "parse_phone",
   "phone_display",
@@ -273,6 +274,14 @@
    "compare",
    "fingerprint",
    "load"
+  ],
+  "paper_body": [
+   "TYPES",
+   "bullet",
+   "check",
+   "heading",
+   "para",
+   "table"
   ],
   "print_layout": [
    "GAP",

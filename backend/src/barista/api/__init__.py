@@ -37,6 +37,7 @@ from barista.api import (
     metrics,
     notify,
     onboard,
+    paper_body,
     print_layout,
     ratelimit,
     record_files,
@@ -107,7 +108,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.95.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "2.0.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -323,6 +324,10 @@ __version__ = "1.95.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                         1.95 (ADR 0279 lát 3, CHỈ THÊM): ``docx_fill`` — một cửa kiểm file Word (``check`` / ``BadDocx``), dàn bài (``outline``), ô ``{{khoá}}`` của file
 #                              (``tokens`` / ``problems``), điền tại chỗ (``fill``). Mẫu văn bản có thân là FILE WORD (``papers.upload_template``; giấy khuôn ``word``).
 #                              Migration base/007 — chỉ thêm
+#                         2.0 (ADR 0279 — ĐỔI HỢP ĐỒNG họ ``paper_draft``, một hình thân giấy): ``papers.save_draft`` chỉ còn TÀI LIỆU gói tự soạn, không cấp số —
+#                              ``content.handout.blocks`` là khối viết bằng ``paper_body`` (MỚI: ``heading`` / ``para`` / ``bullet`` / ``table`` / ``check``); bỏ
+#                              ``handout.sections``, bỏ ``layout`` / ``abbr`` và khuôn công văn (``signature`` / ``requester``) — giấy có số là MẪU của gói
+#                              (``papers.start_draft`` + ``template_key``, có từ 1.94). Gói khai ``requires-core = ">=2.0,<3"``
 
 __all__ = [
     "VN",
@@ -416,6 +421,7 @@ __all__ = [
     "notify",
     "num",
     "onboard",
+    "paper_body",
     "parse_money",
     "parse_phone",
     "phone_display",

@@ -13,6 +13,7 @@ import pytest
 from docx import Document
 from psycopg.types.json import Jsonb
 
+from barista.api import paper_body
 from barista.db import db
 from barista.kernel import executor
 from barista.kernel.principal import system_principal
@@ -167,34 +168,30 @@ async def test_letters_and_pack_drafts_are_stored_as_blocks(who: Who) -> None:
     raw = base64.b64decode((await q(gd, "papers.export", paper_id=str(letter["paper_id"])))["docx_b64"])
     assert any(x[0] == "- ý một" and ["một", True, False, "177800"] in x[4] for x in _shape(raw) if isinstance(x[0], str))
 
-    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": f"thử {tag}", "content": NEW})
+    # hợp đồng của gói (2.0): TÀI LIỆU không cấp số, thân là khối viết bằng ``barista.api.paper_body`` — thứ gói gửi là thứ được lưu
+    blocks = [paper_body.heading("Lịch thanh toán"), paper_body.table(["Đợt", "Số tiền"], [["1", "300.000.000"]], total=["Tổng", "300.000.000"]),
+              paper_body.para("Đóng theo tiến độ."), paper_body.heading("Lưu ý"), paper_body.para("Giá chưa gồm phí bảo trì.", italic=True)]
+    assert blocks == HANDOUT_BLOCKS
+    sent = {"headline": "Căn A-12", "for": "Gửi anh Mẫu", "facts": [["Giá", "3 tỷ"]], "blocks": blocks}
+    draft = {"kind": "thu_tai_lieu", "kind_label": "Tài liệu thử", "summary": f"tài liệu {tag}"}
+    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {**draft, "content": {"handout": sent}})
     assert r.status == "ok", r.error
-    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)) == STORED
-    for kind, want in (("two_party", [("ĐẠI DIỆN BÊN A", ""), ("ĐẠI DIỆN BÊN B", "")]),
-                       ("requester", [("NGƯỜI ĐỀ NGHỊ", "Người Đề Nghị Thử"), ("KẾ TOÁN", ""), ("GIÁM ĐỐC DUYỆT", "")])):
-        r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-            "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": kind,
-            "content": {**NEW, "signature": kind, "requester": "Người Đề Nghị Thử"}})
-        c = await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],))
-        assert "signature" not in c and [(x["who"], x["name"]) for x in c["signers"]] == want
-        raw = base64.b64decode((await q(gd, "papers.export", paper_id=str(r.output["paper_id"])))["docx_b64"])
-        assert want[0][0] in str(_shape(raw)) and "Nơi nhận:" not in str(_shape(raw))   # nhiều bên ký: khung ký các bên, không khối nơi nhận
-    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-        "kind": "thu_tai_lieu", "kind_label": "Tài liệu thử", "layout": "handout", "summary": "tài liệu", "content": {"handout": HANDOUT}})
-    assert r.status == "ok", r.error
-    h = (await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)))["handout"]
-    assert "sections" not in h and h["blocks"] == HANDOUT_BLOCKS
+    d = await owner_val("SELECT row_to_json(d) FROM papers.documents d WHERE id = %s", (r.output["paper_id"],))
+    assert d["layout"] == "handout" and d["content"] == {"handout": sent}
     page = await q(gd, "papers.view", paper_id=str(r.output["paper_id"]))
     assert [s["title"] for s in page["sections"]] == ["Thông tin", "Lịch thanh toán", "", "Lưu ý"]
     raw = base64.b64decode((await q(gd, "papers.export", paper_id=str(r.output["paper_id"])))["docx_b64"])
     assert "Giá chưa gồm phí bảo trì." in str(_shape(raw)) and "300.000.000" in str(_shape(raw))
-    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": "cũ", "content": OLD})   # hình cũ: không còn nhận
-    assert r.status != "ok" and "danh sách khối" in (r.error or "")
-    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
-        "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": "sai", "content": {"blocks": [{"type": "lạ"}]}})
-    assert r.status != "ok" and "Khối lạ" in (r.error or "")
+    assert (await executor.run(gd, "papers.issue", {"paper_id": str(r.output["paper_id"])})).status == "invalid"   # tài liệu không cấp số
+    # MỘT hình: mục kiểu cũ (``sections``), khuôn công văn qua đường của gói, khối lạ — đều bị từ chối, không lặng lẽ bỏ
+    for content, want in (({"handout": {"headline": "x", "sections": HANDOUT["sections"]}}, "khoá lạ trong handout: sections"),
+                          ({"handout": {"headline": "x", "blocks": [{"type": "lạ"}]}}, "Khối lạ"),
+                          ({"handout": {"headline": "x"}}, "danh sách khối"),
+                          (NEW, "handout có headline"), (OLD, "handout có headline")):
+        r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {**draft, "content": content})
+        assert r.status == "invalid" and want in (r.error or ""), (content, r.error)
+    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {**draft, "layout": "official", "content": {"handout": sent}})
+    assert r.status == "invalid", r.status   # không còn chọn khuôn: giấy có số là mẫu của gói (papers.start_draft)
 
 
 async def test_migration_turns_old_rows_into_blocks_word_for_word_and_the_paper_still_works(who: Who) -> None:
@@ -241,7 +238,6 @@ async def test_migration_2_moves_signatures_contract_signers_and_handout_section
     assert c["signers"] == [{"who": "BÊN A", "name": ""}, {"who": "BÊN B", "name": ""}]
     h = (await owner_val("SELECT content FROM papers.documents WHERE id = %s", (ho["paper_id"],)))["handout"]
     assert h["blocks"] == HANDOUT_BLOCKS and "sections" not in h and h["headline"] == "Căn A-12"
-    assert h["blocks"] == body.from_sections(HANDOUT["sections"])                        # migration và bộ đổi của mã cho cùng một hình
 
 
 def test_no_code_writes_or_reads_the_old_official_shape() -> None:

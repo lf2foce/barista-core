@@ -34,7 +34,7 @@ def test_the_template_makes_a_pack_that_passes_the_static_contract(made: Path) -
     assert info == {"key": "kho_lanh", "pkg": "barista_pack_kho_lanh", "dist": "barista-pack-kho-lanh", "version": "0.1.0"}
     meta = tomllib.loads((made / "pyproject.toml").read_text(encoding="utf-8"))
     major, minor = barista.api.__version__.split(".")[:2]
-    assert meta["tool"]["barista"]["requires-core"] == f">={major}.{minor},<2"
+    assert meta["tool"]["barista"]["requires-core"] == f">={major}.{minor},<{int(major) + 1}"
     assert (made / "src/barista_pack_kho_lanh/migrations/kho_lanh/001_kho_lanh.sql").read_text().startswith("-- module: kho_lanh\n")
     assert (made / ".gitignore").is_file() and (made / "tests/test_kho_lanh.py").is_file()
 

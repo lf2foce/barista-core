@@ -240,7 +240,7 @@ def new(key: str, dest: Path, title: str, kind: str = "plain") -> Path:
     major, minor = api.split(".")[:2]
     pkg = f"barista_pack_{key}"
     vals = {"KEY": key, "TITLE": title, "PKG": pkg, "DIST": f"barista-pack-{key.replace('_', '-')}", "API": api,
-            "API_MINOR": f"{major}.{minor}", "CORE_BACKEND": os.path.relpath(CORE / "backend", dest)}
+            "API_MINOR": f"{major}.{minor}", "API_NEXT_MAJOR": str(int(major) + 1), "CORE_BACKEND": os.path.relpath(CORE / "backend", dest)}
     tmpl = TEMPLATES[kind]
     for f in sorted(tmpl.rglob("*.tmpl")):
         rel = f.relative_to(tmpl).as_posix()[: -len(".tmpl")]
@@ -325,7 +325,7 @@ def static_check(pack: Path, api: str, r: Report) -> dict[str, str] | None:
     spec = str(meta.get("tool", {}).get("barista", {}).get("requires-core", ""))
     try:
         if not spec:
-            r.fail("thiếu [tool.barista] requires-core (vd \">=1.63,<2\")")
+            r.fail("thiếu [tool.barista] requires-core (vd \">=2.0,<3\")")
         elif release_packs.satisfies(api, spec):
             r.ok(f"requires-core '{spec}' chứa barista.api {api} của lõi")
         else:

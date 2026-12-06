@@ -338,8 +338,8 @@ async def test_drafts_are_hidden_from_people_who_cannot_read_the_source_record(w
     # tài liệu gửi khách / hồ sơ nội bộ (handout) không có bước ban hành ⇒ không phải "bản chưa ban hành": ai có phạm vi giấy tờ vẫn đọc như cũ (0251 —
     # vd kiểm soát viên đọc bộ hồ sơ kiểm tra chuyên viên xuất)
     handout = (await executor.run(system_principal(admin.tenant_id, sale.user_id), "papers.save_draft", {
-        "kind": "order_brief", "kind_label": "Bản tóm tắt đơn", "summary": "Tóm tắt thử", "layout": "handout",
-        "content": {"handout": {"headline": "Tóm tắt", "internal": True, "facts": [], "sections": []}}})).output["paper_id"]
+        "kind": "order_brief", "kind_label": "Bản tóm tắt đơn", "summary": "Tóm tắt thử",
+        "content": {"handout": {"headline": "Tóm tắt", "internal": True, "facts": [], "blocks": []}}})).output["paper_id"]
     assert str(handout) in {str(r["id"]) for r in (await q(rh, "papers.list"))["rows"]}
     listed = {str(r["id"]) for r in (await q(rh, "papers.list"))["rows"]}
     assert pid not in listed and str(letter["paper_id"]) in listed

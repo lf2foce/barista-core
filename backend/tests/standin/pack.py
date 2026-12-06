@@ -344,25 +344,18 @@ async def case_file(ctx: Ctx, inp: Ref) -> dict[str, Any]:
 
 
 async def draft_fee_request(ctx: Ctx, inp: FeeRef) -> dict[str, Any]:
-    """Giấy đề nghị khách thanh toán phí của một đơn (số liệu từ khoản phí bên Tài chính — cần quyền kế toán); lưu dự thảo qua họ ``paper_draft``."""
+    """Giấy đề nghị khách thanh toán phí của một đơn — MẪU MẶC ĐỊNH của gói (ADR 0279: giấy có số là mẫu công ty sửa được, không ghép chữ trong mã),
+    lập bằng quyền người bấm cho đúng KHOẢN phí đó (``part``); số phí đọc từ Tài chính lúc lập / xem / cấp số (cần quyền kế toán)."""
     src = await _fee_of(ctx, inp.code)
     if src is None:
         raise NotFound(f"Không thấy khoản phí {inp.code}")
     fee, d = src
-    rest = fee["amount_vnd"] - fee["paid_vnd"]
-    if fee["status"] == "void" or rest <= 0:
+    if fee["status"] == "void" or fee["amount_vnd"] - fee["paid_vnd"] <= 0:
         raise Invalid(f"Khoản phí {fee['code']} không còn phải thu")
-    company = await ctx.call_system("papers.company")
-    content = {"blocks": [   # thân giấy = danh sách khối (ADR 0279): đoạn · bảng · đoạn
-        {"type": "para", "text": f"Căn cứ đơn dịch vụ {d['code']} ký ngày {d['signed_on']:%d/%m/%Y} giữa {company['company_name'] or '[tên công ty]'} và {d['customer']};"},
-        {"type": "para", "text": f"Chúng tôi đề nghị Quý khách thanh toán phí dịch vụ còn lại: {dong(rest)}."},
-        {"type": "table", "columns": ["STT", "Đơn", "Giá trị đơn", "Phí dịch vụ"], "align": ["c", "l", "r", "r"],   # giấy có BẢNG (0102)
-         "rows": [["1", d["code"], dong(d["amount_vnd"]), dong(fee["amount_vnd"])]], "total": ["Còn phải thanh toán", dong(rest)]},
-        {"type": "para", "text": "Trân trọng cảm ơn./."}],
-               "receivers": ["Như trên;", "Lưu: VT, KT."], "signature": "single"}
-    out: dict[str, Any] = await ctx.call_system("papers.save_draft", kind="order_fee_request", kind_label="Đề nghị thanh toán phí đơn",
-                                                title="Giấy đề nghị thanh toán", abbr="ĐNTT", summary=f"V/v thanh toán phí đơn {d['code']}",
-                                                recipient=d["customer"], content=content, ref=fee["code"])
+    try:
+        out: dict[str, Any] = await ctx.call("papers.start_draft", template_key=FEE_STARTER["key"], subject_kind=ORDER, ref=d["code"], part=fee["code"])
+    except NotFound:
+        raise NotFound(f"Công ty chưa có mẫu “{FEE_STARTER['name']}” đang dùng — quản trị cài bộ mặc định còn thiếu hoặc bật lại mẫu ở Mẫu văn bản") from None
     return out
 
 
@@ -736,9 +729,9 @@ def register_lines() -> Module:
     return m
 
 
-# ── Ô GÓP + mẫu công văn (ADR 0279 lát 2) — module THỨ BA của gói, KHAI RIÊNG (``register_fee_papers``): góp ô "phí đã thu / còn lại" vào loại hồ sơ đơn
-# (``extends``) — đúng hình gói hoa hồng góp vào giao dịch của gói BĐS — số đọc bằng quyền NGƯỜI SOẠN qua ``papers.field_extra``; mẫu gợi ý khuôn công văn
-# dùng tiếp dãy số của giấy ``order_fee_request`` mà ``draft_fee_request`` (đường soạn sẵn nội dung) đã cấp. ──
+# ── Ô GÓP + mẫu công văn (ADR 0279 lát 2) — module THỨ BA của gói: góp ô "phí đã thu / còn lại" vào loại hồ sơ đơn (``extends``) — đúng hình gói hoa
+# hồng góp vào giao dịch của gói BĐS — số đọc bằng quyền NGƯỜI SOẠN qua ``papers.field_extra``; mẫu mặc định khuôn công văn (cài qua ``Pack(records=)``)
+# giữ dãy số ``order_fee_request`` của loại giấy này (giấy cấp số trước khi có mẫu vẫn cùng dãy). ``draft_fee_request`` lập giấy từ mẫu đó. ──
 
 FEE_PAPERS_MODULE = "orderfees"
 FEE_FIELDS = [{"key": "fee_vnd", "label": "Phí dịch vụ", "kind": "amount"}, {"key": "fee_paid_vnd", "label": "Phí đã thu", "kind": "amount"},
@@ -778,8 +771,8 @@ async def plug_fee_values(ctx: Ctx, inp: FieldExtraIn) -> dict[str, Any] | None:
     return {"values": {"fee_vnd": fee["amount_vnd"], "fee_paid_vnd": fee["paid_vnd"], "fee_rest_vnd": fee["amount_vnd"] - fee["paid_vnd"]}}
 
 
-def register_fee_papers() -> Module:
-    """Khai module góp ô phí vào hồ sơ đơn (gọi SAU ``register()``, trong lúc fixture ``standin`` còn giữ gói)."""
+def _register_fee_papers() -> Module:
+    """Module góp ô phí vào hồ sơ đơn (``register()`` gọi)."""
     m = Module(FEE_PAPERS_MODULE, "Giấy phí đơn", pack=PACK)
     m.plug("papers.field_catalog", "Ô phí đơn góp vào hồ sơ đơn cho Soạn thảo")(plug_fee_catalog)
     m.plug("papers.field_extra", "Số phí một đơn cho Soạn thảo", resource="orderdesk")(plug_fee_values)
@@ -797,6 +790,9 @@ def register() -> Module:
          approval_rules=(("orderdesk.cancel", "order_cancel"),),
          flows=(Flow(FLOW_KEY, "Hồ sơ đơn dịch vụ (giả định)", ORDER, True, ORDER_FLOW, follow=True),),
          vocab={"service_order": "Đơn dịch vụ"}, rank_metric="orderdesk.metric_signed",
+         # bộ mặc định (ADR 0279): mẫu đề nghị thanh toán phí đơn — chỉ thêm mã chưa có, phát hành sẵn; công ty sửa câu chữ ở Mẫu văn bản
+         records=(("papers.create_template", f"{ORDER}/{FEE_STARTER['key']}",
+                   {"starter": f"{ORDER}/{FEE_STARTER['key']}", "only_new": True, "publish": True}),),
          # bộ công cụ trợ lý (0218): gói ngành góp nhóm của mình vào bộ của vai gói khác — sale / trưởng nhóm mang cả nhóm đơn, giám đốc / kế toán vài công cụ
          tools={"sale": ("orderdesk",), "team_lead": ("orderdesk",), "director": ("orderdesk.list", "orderdesk.report_year"), "accountant": ("orderdesk.list",)},
          # thanh bên theo vai (0255, 1.82): gói ngành khai phân hệ hiện sẵn cho vai của gói khác; khoá không có phân hệ nào ("ghost_ws") phải bị bỏ qua lặng lẽ
@@ -876,4 +872,5 @@ def register() -> Module:
         drill=DrillTo("orderdesk.list", dims={"line": "line", "status": "status"}, dates={"signed_on": ("signed_from", "signed_before")},
                       measures={"count": None, "value": "amount_vnd", "fee": "fee_vnd"}, base={"status": ""}),
     )
+    _register_fee_papers()   # module góp ô phí + mẫu mặc định của gói
     return m

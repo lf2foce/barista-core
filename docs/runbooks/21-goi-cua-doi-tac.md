@@ -36,7 +36,7 @@ bash scripts/pack.sh new kho_lanh ../goi-cua-toi/kho_lanh --title "Kho lạnh"
 - Một repo của bạn có thể chứa nhiều gói, mỗi gói một thư mục (như repo gói chính thức).
 - Khuôn sinh ra một gói chạy được ngay: `Pack` + module + một lệnh + một truy vấn + màn, migration 001 có RLS, test ở ranh giới (người không có quyền
   bị từ chối, công ty khác không thấy dữ liệu, mã chạy chỉ dùng `barista.api`), README, `.gitignore`.
-- `requires-core` được đặt theo `barista.api` của lõi lúc sinh gói, ví dụ `">=1.63,<2"`.
+- `requires-core` được đặt theo `barista.api` của lõi lúc sinh gói, ví dụ `">=2.0,<3"`.
 
 ## 3. Thử trên máy
 
@@ -89,7 +89,7 @@ Khai trong `pyproject.toml`:
 
 ```toml
 [tool.barista]
-requires-core = ">=1.69,<2"
+requires-core = ">=2.0,<3"
 permissions = ["network"]   # [] nếu không cần quyền nào
 ```
 
@@ -111,7 +111,7 @@ permissions = ["network"]   # [] nếu không cần quyền nào
 
 ## Lõi đổi `barista.api` thế nào
 
-- Chỉ thêm ⇒ tăng số giữa (`1.69` → `1.70`). Gói khai `requires-core = ">=1.69,<2"` chạy tiếp trên mọi bản `1.x` sau.
+- Chỉ thêm ⇒ tăng số giữa (`2.0` → `2.1`). Gói khai `requires-core = ">=2.0,<3"` chạy tiếp trên mọi bản `2.x` sau.
 - Bỏ hay đổi tên một thứ: đánh dấu trước ở `backend/tests/api_surface.json` → `deprecated` (dùng gì thay, ngày sớm nhất bị bỏ). Tên vẫn chạy ít nhất
   **90 ngày** và chỉ bị bỏ ở **bản lớn kế tiếp** (`2.0.0`). `pack.sh check` báo chú ý khi gói còn dùng tên đã đánh dấu, kèm thứ thay.
 
