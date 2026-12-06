@@ -354,6 +354,26 @@ async def test_intake_ids_are_bound_to_the_app_and_hidden_when_the_app_cannot_re
                            (company["tid"], ref)) == 2
 
 
+async def test_the_same_origin_lead_by_a_second_path_is_not_a_returning_customer(company: dict[str, Any]) -> None:
+    """Một lead Meta đi hai đường (thẳng vào lõi, và qua app từ xa) với CÙNG khách: một lần khách để lại thông tin — không đếm “quay lại”, không báo,
+    không mở lại lead đã mất. Cùng khách để lại form MỚI (mã lead khác) vẫn là quay lại."""
+    admin = company["admin"]
+    a = await _install(company, grants="leadflow:team:write; crm:all:read", events="")
+    ka = await ok(admin, "connect.claim_secret", app_id=a["app_id"])
+    phone, ref = fresh_phone(), f"lg-{uuid.uuid4().hex[:8]}"
+    first = await ok(admin, "leadflow.intake", name="Khách hai đường", phone=phone, provider="meta", external_ref=ref)
+    lead = first["lead_id"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as h:
+        ta = (await _token(h, a["client_id"], ka["once_client_secret"])).json()["access_token"]
+        via_app = (await h.post("/v1/commands/leadflow.intake", json={"name": "Khách hai đường", "phone": phone, "provider": "meta", "external_ref": ref},
+                                headers=_auth(ta, "two-paths"))).json()["output"]
+    assert str(via_app["lead_id"]) == str(lead)
+    assert await owner_val("SELECT returns FROM leadflow.lead_state WHERE lead_id = %s", (lead,)) == 0
+    assert await owner_val("SELECT count(DISTINCT provider) FROM leadflow.external_refs WHERE tenant_id = %s AND ref = %s", (company["tid"], ref)) == 2
+    await ok(admin, "leadflow.intake", name="Khách hai đường", phone=phone, provider="meta", external_ref=f"{ref}-moi")   # form mới thật
+    assert await owner_val("SELECT returns FROM leadflow.lead_state WHERE lead_id = %s", (lead,)) == 1
+
+
 def test_ssrf_guard_treats_embedded_and_special_ranges_as_private(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 08/11 (THẤP): NAT64, ánh xạ ::ffff:, IPv4-compatible, 6to4, Teredo, CGNAT, link-local… đều không công khai."""
     monkeypatch.setattr(settings, "webhook_allow_private", False)   # luật thật; máy dev / CI có BARISTA_WEBHOOK_ALLOW_PRIVATE=1 ở .env (dev-db.sh)

@@ -572,6 +572,13 @@ async def intake(ctx: Ctx, inp: Intake) -> dict[str, Any]:
     if provider:
         await ctx.exec("INSERT INTO leadflow.external_refs (provider, ref, lead_id, party_id) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                        (provider, inp.external_ref, got["lead_id"], got["party_id"]))
+    if not got["created"] and provider and await ctx.val(
+            """SELECT 1 FROM leadflow.external_refs WHERE ref = %s AND lead_id = %s AND provider <> %s
+               AND split_part(provider, '@', 1) = split_part(%s, '@', 1)""", (inp.external_ref, got["lead_id"], provider, provider)):
+        # CÙNG lead gốc (cùng nhà cung cấp gốc + mã, vd leadgen_id của Meta) tới bằng đường thứ hai (thẳng và qua app từ xa) VÀ đúng khách đó: là một lần
+        # khách để lại thông tin, không phải khách quay lại — không báo, không đếm lần quay lại, không mở lại lead đã mất. Mã ngoài vẫn gắn theo đường
+        # (review 08/11: app khác gửi cùng mã nhưng khách khác vẫn ra lead riêng, không nuốt được lead của nguồn kia).
+        return await _answer(ctx, got["lead_id"], got["party_id"], duplicate=True, assigned_to=None)
     if not got["created"]:   # khách đã có lead [[offering|l]] này — không tạo trùng, không chia lại; KHÔNG nuốt im: báo / mở lại theo luật
         await ctx.call_system("leadflow.returned", lead_id=got["lead_id"], source=inp.source, campaign_code=inp.campaign_code,
                               provider=inp.provider, qualified_by=qualified)
