@@ -25,6 +25,8 @@ JSONB_ALLOWED = {
     ("payment_requests", "payload"): "nội dung đề nghị chi chờ duyệt (đầu vào của lệnh sau duyệt) — KHÔNG phải bản sao cột; giữ ở bảng có RLS mật, "
                                      "không đưa vào core.approvals.input (người duyệt / người đọc phiếu duyệt không có quyền xem lương sẽ thấy số từng người)",
     ("bank_accounts", "columns"): "mẫu cột sao kê của ngân hàng — cấu hình công ty đọc nguyên khối",
+    ("transfer_slips", "read"): "các ô MÁY ĐỌC trên chứng từ chuyển khoản (gợi ý cho người xác nhận, ADR 0280) — không phải dữ kiện tiền: số tiền / mã giao "
+                                "dịch chính thức nằm ở cột của acct.payouts sau khi người xác nhận",
     ("discrepancy_dossiers", "facts"): "ảnh chụp lúc dựng hồ sơ chênh lệch (dòng, ứng viên, bằng chứng) — đọc nguyên khối",
     ("discrepancy_events", "data"): "sổ sự kiện của hồ sơ — tải trọng đọc nguyên khối",
 }

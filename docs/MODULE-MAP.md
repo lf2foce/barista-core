@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1124 thao tác (321 nội bộ) · 22 bên nghe sự kiện.
+17 gói · 31 module · 1132 thao tác (322 nội bộ) · 22 bên nghe sự kiện.
 
 ## Gói
 
@@ -31,7 +31,7 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (21 file) | 70 | 89 | 59 |
+| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (22 file) | 73 | 94 | 60 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 46 | 61 | 14 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -67,7 +67,7 @@
 
 ### `acct` — Kế toán
 
-- **Mã:** `acct/__init__.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/expenses.py`, `acct/goods.py`, `acct/integrity.py`, `acct/ledger_read.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/vat.py`, `acct/vietqr.py`
+- **Mã:** `acct/__init__.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/expenses.py`, `acct/goods.py`, `acct/integrity.py`, `acct/ledger_read.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/slips.py`, `acct/vat.py`, `acct/vietqr.py`
 - **Tài nguyên quyền:** `acct`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `acct.advances_left` ← `pay`
@@ -125,6 +125,7 @@
 - **Nghe sự kiện:** `acct.receivable_overdue` → `acct.open_collection`, `acct.payment_received` → `acct.recheck_on_payment`, `acct.payment_received` → `acct.wake_on_payment`
 - **Cò tự động hoá:** `acct.dossier_closed`, `acct.dossier_opened`, `acct.payment_received`, `acct.receivable_overdue`
 - **Tìm nhanh:** `acct.search_receivables`
+- **Đối tượng:** `acct.payout`
 - **Việc theo dõi:** `collection`, `discrepancy`
 - **Vòng quét:** `acct.cash_digest`, `acct.cash_low_alert`, `acct.check_money`, `acct.follow_overdue`, `acct.link_receivable_parties`, `acct.scan_discrepancies`
 

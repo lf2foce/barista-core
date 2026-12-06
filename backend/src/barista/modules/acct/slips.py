@@ -1,0 +1,421 @@
+"""CHỨNG TỪ CHUYỂN KHOẢN của tiền RA (uỷ nhiệm chi — ADR 0280): kế toán THẢ ảnh / PDF uỷ nhiệm chi, máy đọc và GHÉP với lệnh chi, người xác nhận.
+
+* Tải lên (``acct.upload_slip`` — nút nhận nhiều tệp ở màn Lệnh chi): bước chuẩn bị đọc chữ trên tệp (``docread``, mục đích ``invoice`` — bộ đọc + model là hồ
+  sơ của công ty) rồi một lượt model trích số tiền / mã giao dịch / ngày / người nhận / số tài khoản. CODE đối chiếu: con số máy trích phải có nguyên văn trên
+  chữ đã đọc, không thì ô đó "cần xem lại" và KHÔNG dùng để ghép. AI tắt / đọc không ra ⇒ chứng từ vẫn được giữ, người tự chọn lệnh chi.
+* Ghép (``match`` — hàm thuần): lệnh chi đã chuyển có đúng mã giao dịch + số tiền ⇒ chứng từ gắn luôn (không còn gì để quyết). Còn lại: lệnh chi đang chờ
+  có đúng số tiền; nhiều lệnh cùng số tiền thì phân biệt bằng tên người nhận / số tài khoản; vẫn không ra MỘT ⇒ để người chọn.
+* Chứng từ KHÔNG ghi sổ và không tự xác nhận gì: sổ cái chỉ ghi khi người bấm "Đã chuyển khoản" (``acct.confirm_payout`` / ``confirm_remittance``). Lúc đó
+  chứng từ đang ghép của lệnh chi được ĐỐI CHIẾU (``consume``): số tiền trên chứng từ khác lệnh chi, hoặc mã giao dịch người gõ khác mã trên chứng từ ⇒ dừng,
+  nói rõ lệch ở đâu — rồi mới gắn chặt vào lệnh chi.
+* Trang lệnh chi (``acct.payout_view`` — lệnh chi là hồ sơ ``acct.payout``): chứng từ bên trái, lệnh chi + nút xác nhận ĐIỀN SẴN mã giao dịch / ngày bên phải;
+  nút mang căn cứ (0071) — lệnh chi hay chứng từ đổi giữa lúc xem và lúc bấm thì không chạy.
+"""
+
+import re
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel
+
+from barista.api import (
+    Conflict,
+    Ctx,
+    Denied,
+    Input,
+    Invalid,
+    NoInput,
+    NotFound,
+    Prep,
+    SubjectRef,
+    ai,
+    basis_token,
+    docread,
+    field,
+    files,
+    fold,
+    ui,
+)
+from barista.modules.acct import m
+from barista.modules.acct.common import _vnd
+
+PAYOUT = "acct.payout"
+SLIP_KINDS = "pdf,jpg,jpeg,png"
+FILE_MAX = 20 * 1024 * 1024
+MODEL: Any = None   # test tiêm model giả (đọc + trích); None = model của công ty theo hồ sơ
+EXTRACT_MAX_CHARS = 12_000
+OPEN = ("pending_transfer", "unknown")   # lệnh chi còn chờ xác nhận đã chuyển
+STATUS = {"unmatched": "Chưa ghép lệnh chi", "matched": "Chờ xác nhận", "confirmed": "Đã kèm lệnh chi", "dropped": "Đã bỏ"}
+TONES = {"unmatched": "orange", "matched": "blue", "confirmed": "green", "dropped": "gray"}
+PAYOUT_STATUS = {"requested": "Chờ duyệt", "pending_transfer": "Chờ chuyển khoản", "transferred": "Đã chuyển", "cancelled": "Đã huỷ", "rejected": "Từ chối",
+                 "unknown": "Cần tra soát"}
+LABELS = {"amount_vnd": "Số tiền", "bank_ref": "Mã giao dịch", "transferred_on": "Ngày chuyển", "recipient_name": "Người nhận",
+          "recipient_account": "Tài khoản nhận", "memo": "Nội dung chuyển khoản"}
+INSTRUCTIONS = """Bạn đọc MỘT chứng từ chuyển khoản ngân hàng (uỷ nhiệm chi / biên lai chuyển tiền, tiếng Việt). Điền các ô theo đúng chữ trên chứng từ; ô nào
+không thấy thì để trống — KHÔNG đoán.
+- amount_vnd: số tiền chuyển, số nguyên đồng (bỏ dấu chấm / phẩy ngăn nghìn).
+- bank_ref: mã giao dịch / số tham chiếu / số bút toán của ngân hàng cho lần chuyển này (chép nguyên, kể cả chữ).
+- transferred_on: ngày giao dịch, dạng YYYY-MM-DD.
+- recipient_name / recipient_account: BÊN NHẬN (người thụ hưởng) và số tài khoản nhận — không phải bên chuyển.
+- memo: nội dung chuyển khoản."""
+
+
+class Read(BaseModel):
+    amount_vnd: int | None = None
+    bank_ref: str = ""
+    transferred_on: str = ""
+    recipient_name: str = ""
+    recipient_account: str = ""
+    memo: str = ""
+
+
+# ── Phần thuần: đối chiếu chữ, ghép lệnh chi ──
+
+NUMBER = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)*(?![\d])")
+
+
+def _digits(v: Any) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def _tight(v: Any) -> str:
+    return re.sub(r"[^0-9a-z]", "", fold(str(v or "")))
+
+
+def unverified(read: dict[str, Any], text: str) -> list[str]:
+    """Ô máy trích mà KHÔNG thấy nguyên văn trên chữ đã đọc ⇒ "cần xem lại" (lỗi hay gặp nhất của model đọc chứng từ: chép sai một ký tự). Số tiền / số tài
+    khoản so với từng CON SỐ đứng riêng; mã giao dịch so cả chuỗi (bỏ khoảng trắng, không phân biệt hoa thường)."""
+    nums = {_digits(x.group(0)) for x in NUMBER.finditer(text)}
+    out = []
+    if read.get("amount_vnd") and _digits(read["amount_vnd"]) not in nums:
+        out.append("amount_vnd")
+    if read.get("recipient_account") and _digits(read["recipient_account"]) not in nums:
+        out.append("recipient_account")
+    if read.get("bank_ref") and _tight(read["bank_ref"]) not in _tight(text):
+        out.append("bank_ref")
+    return out
+
+
+def as_day(v: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(v or "")[:10])
+    except ValueError:
+        return None
+
+
+def match(read: dict[str, Any], unsure: list[str], payouts: list[dict[str, Any]]) -> tuple[UUID, str] | None:
+    """(lệnh chi, trạng thái chứng từ) hoặc None. ``payouts``: lệnh chi chưa huỷ có cùng số tiền — {id, status, bank_ref, name, instruction}. Chỉ dùng ô
+    đã đối chiếu được với chữ (không trong ``unsure``)."""
+    amount = read.get("amount_vnd") if "amount_vnd" not in unsure else None
+    if not amount:
+        return None
+    ref = _tight(read.get("bank_ref")) if "bank_ref" not in unsure else ""
+    if ref:
+        done = [p for p in payouts if p["status"] == "transferred" and _tight(p["bank_ref"]) == ref]
+        if len(done) == 1:
+            return done[0]["id"], "confirmed"   # đã xác nhận chuyển với đúng mã này ⇒ chứng từ chỉ là phần đính kèm
+    waiting = [p for p in payouts if p["status"] in OPEN]
+    if len(waiting) > 1:
+        name = _tight(read.get("recipient_name"))
+        account = _digits(read.get("recipient_account")) if "recipient_account" not in unsure else ""
+        narrowed = [p for p in waiting
+                    if (name and len(name) >= 4 and (name in _tight(p["name"]) or (_tight(p["name"]) and _tight(p["name"]) in name)))
+                    or (account and len(account) >= 6 and account in _digits(p["instruction"]))]
+        waiting = narrowed if len(narrowed) == 1 else []
+    return (waiting[0]["id"], "matched") if len(waiting) == 1 else None
+
+
+# ── Tải lên: máy đọc ở bước chuẩn bị, lệnh giữ tệp + ghép ──
+
+class Upload(Input):
+    filename: str = field("Tên tệp", max_length=300)
+    size: int = field("Cỡ (byte)", ge=1, le=FILE_MAX, hidden=True)
+    sha256: str = field("Mã băm SHA-256", max_length=64, hidden=True, help="Của nội dung tệp gửi kèm — tệp không nằm trong đầu vào")
+
+
+async def _read(prep: Prep, inp: Upload) -> dict[str, Any] | None:
+    """Bước CHUẨN BỊ (ngoài giao dịch — ADR 0200), chỉ đọc: chữ trên tệp rồi một lượt model trích ô. Lệnh chạy lại (khoá chống lặp) không đọc lại."""
+    data = bytes(prep.files.get("file") or b"")
+    if not data:
+        return None
+    doc = await docread.read(prep.p, inp.filename, data, purpose="invoice", model=MODEL, module="acct")
+    text = doc.text()
+    if not text.strip():
+        why = "; ".join(n.message for n in doc.notices) if doc.notices else "không có chữ"
+        return {"source": "none", "read": {}, "unsure": [], "note": f"Chưa đọc được chữ trên tệp ({why}) — chọn lệnh chi bằng tay"}
+    try:
+        out = await ai.run(prep, text[:EXTRACT_MAX_CHARS], instructions=INSTRUCTIONS, output_type=Read, category="acct:transfer_slip", modules=["acct"],
+                           model=MODEL)
+    except Denied as e:
+        return {"source": "none", "read": {}, "unsure": [], "note": f"Máy chưa trích được ô ({e}) — chọn lệnh chi bằng tay"}
+    read = {k: v for k, v in out.model_dump().items() if v not in (None, "")}
+    if read.get("transferred_on") and as_day(read["transferred_on"]) is None:
+        read.pop("transferred_on")
+    return {"source": "model", "read": read, "unsure": unverified(read, text), "note": "Máy đọc chứng từ — liếc ảnh rồi xác nhận"}
+
+
+async def _candidates(ctx: Ctx, amount: int) -> list[dict[str, Any]]:
+    return await ctx.all("""SELECT p.id, p.status, p.bank_ref, coalesce(u.name, p.recipient_name, '') AS name, coalesce(p.recipient_instruction, '') AS instruction
+                            FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id
+                            WHERE p.kind IN ('payout', 'remittance') AND p.amount_vnd = %s AND p.status IN ('pending_transfer', 'unknown', 'transferred')
+                              AND NOT EXISTS (SELECT 1 FROM acct.transfer_slips s WHERE s.payout_id = p.id AND s.status = 'matched')""", (amount,))
+
+
+@m.command("upload_slip", resource="acct", title="Tải uỷ nhiệm chi", agent="deny", upload=SLIP_KINDS, prepare=_read, prepare_writes=False,
+           shows=("acct.slip", "slip_id"),
+           purpose="Đưa ảnh / PDF uỷ nhiệm chi vào để máy đọc và ghép với lệnh chi đang chờ; kế toán chỉ còn liếc ảnh rồi bấm xác nhận.",
+           reversible="Tải lên không ghi sổ, không xác nhận lệnh chi nào — nhầm tệp thì bấm Bỏ chứng từ")
+async def upload_slip(ctx: Ctx, inp: Upload) -> dict[str, Any]:
+    """MỘT chứng từ chuyển khoản ⇒ giữ tệp + các ô máy đọc + lệnh chi máy ghép được (nếu có đúng một). Cùng tệp tải lại ⇒ trỏ về chứng từ cũ."""
+    data = bytes(ctx.files.get("file") or b"")
+    if not data:
+        raise Invalid("Thiếu tệp chứng từ")
+    sha = inp.sha256.lower()
+
+    async def existing() -> dict[str, Any] | None:
+        old = await ctx.one("SELECT id, status FROM acct.transfer_slips WHERE sha256 = %s AND status <> 'dropped'", (sha,))
+        return {"slip_id": str(old["id"]), "duplicate": True, "summary": f"{inp.filename} đã tải trước đó ({STATUS[old['status']].lower()})"} if old else None
+
+    if got := await existing():
+        return got
+    got = ctx.prepared or {"source": "none", "read": {}, "unsure": [], "note": "Chưa đọc — chọn lệnh chi bằng tay"}
+    read, unsure = got["read"], list(got["unsure"])
+    hit = match(read, unsure, await _candidates(ctx, int(read["amount_vnd"]))) if read.get("amount_vnd") else None
+    stored = await files.put(ctx, data, inp.filename, files.sniff(inp.filename, data), max_bytes=FILE_MAX)
+    status = hit[1] if hit else "unmatched"
+    sid = await ctx.val("""INSERT INTO acct.transfer_slips (file_id, filename, sha256, source, read, unsure, note, status, payout_id, decided_by, decided_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'confirmed' THEN core.me() END, CASE WHEN %s = 'confirmed' THEN now() END)
+                           ON CONFLICT (tenant_id, sha256) WHERE status <> 'dropped' DO NOTHING RETURNING id""",
+                        (stored.id, inp.filename[:300], sha, got["source"], Jsonb(read), unsure, got["note"][:500], status, hit[0] if hit else None,
+                         status, status))
+    if sid is None:   # lượt khác vừa tải CÙNG tệp ⇒ trỏ về chứng từ đó, bỏ bản tệp thừa
+        await files.release(ctx, stored.id)
+        if got2 := await existing():
+            return got2
+        raise Conflict("Tệp này vừa được tải ở lượt khác — tải lại")
+    money = f" {_vnd(int(read['amount_vnd']))}" if read.get("amount_vnd") else ""
+    if hit is None:
+        tail = "chưa ghép được lệnh chi nào — mở chứng từ để chọn"
+    else:
+        p = await ctx.one("SELECT p.label FROM acct.payouts p WHERE p.kind IN ('payout', 'remittance') AND p.id = %s", (hit[0],))
+        about = (p or {}).get("label") or ""
+        tail = f"đã kèm lệnh chi {about} (đã chuyển từ trước)" if hit[1] == "confirmed" else f"ghép với lệnh chi {about} — chờ xác nhận đã chuyển"
+    return {"slip_id": str(sid), "payout_id": str(hit[0]) if hit else None, "duplicate": False, "summary": f"Đã nhận uỷ nhiệm chi{money}: {tail}"}
+
+
+# ── Ghép tay / bỏ chứng từ ──
+
+class SlipRef(Input):
+    slip_id: UUID = field("Chứng từ", hidden=True)
+
+
+class SlipAmount(Input):
+    slip_id: UUID | None = field("Chứng từ", None, hidden=True)
+
+
+@m.query("slip_payout_options", resource="acct", title="Lệnh chi đang chờ để ghép chứng từ", min_scope="all")
+async def slip_payout_options(ctx: Ctx, inp: SlipAmount) -> list[dict[str, Any]]:
+    """Lệnh chi đang chờ xác nhận, chưa có chứng từ chờ — lệnh ĐÚNG số tiền trên chứng từ đứng đầu (đánh dấu gợi ý)."""
+    amount = None
+    if inp.slip_id:
+        s = await ctx.one("SELECT read, unsure FROM acct.transfer_slips WHERE id = %s", (inp.slip_id,))
+        if s and "amount_vnd" not in (s["unsure"] or []):
+            amount = (s["read"] or {}).get("amount_vnd")
+    rows = await ctx.all("""SELECT p.id, p.label, p.amount_vnd, coalesce(u.name, p.recipient_name, '') AS name FROM acct.payouts p
+                            LEFT JOIN core.users u ON u.id = p.user_id
+                            WHERE p.kind IN ('payout', 'remittance') AND p.status IN ('pending_transfer', 'unknown')
+                              AND NOT EXISTS (SELECT 1 FROM acct.transfer_slips s WHERE s.payout_id = p.id AND s.status = 'matched')
+                            ORDER BY (p.amount_vnd = %s) DESC NULLS LAST, p.created_at LIMIT 300""", (amount,))
+    return [{"value": str(r["id"]), "label": f"{r['name']} — {_vnd(r['amount_vnd'])} · {r['label']}", **({"suggested": True} if amount and r["amount_vnd"] == amount else {})}
+            for r in rows]
+
+
+class MatchSlip(SlipRef):
+    payout_id: UUID = field("Lệnh chi", options_query="acct.slip_payout_options", options_with=("slip_id",))
+
+
+async def _slip(ctx: Ctx, slip_id: UUID, *, lock: bool = False) -> dict[str, Any]:
+    s = await ctx.one("SELECT * FROM acct.transfer_slips WHERE id = %s" + (" FOR UPDATE" if lock else ""), (slip_id,))
+    if s is None:
+        raise NotFound("Không thấy chứng từ này")
+    return s
+
+
+@m.command("match_slip", resource="acct", title="Ghép chứng từ với lệnh chi", agent="propose", subject=(PAYOUT, "payout_id"), shows=("acct.slip", "slip_id"),
+           purpose="Chứng từ máy chưa ghép được (nhiều lệnh cùng số tiền, ảnh mờ) — người chỉ đúng lệnh chi nó thuộc về.",
+           reversible="Ghép nhầm thì ghép lại với lệnh chi khác trước khi xác nhận đã chuyển; ghép không ghi sổ")
+async def match_slip(ctx: Ctx, inp: MatchSlip) -> dict[str, Any]:
+    s = await _slip(ctx, inp.slip_id, lock=True)
+    if s["status"] not in ("unmatched", "matched"):
+        raise Invalid(f"Chứng từ {STATUS[s['status']].lower()} — không ghép lại được")
+    p = await ctx.one("SELECT p.id, p.status, p.label, p.amount_vnd FROM acct.payouts p WHERE p.kind IN ('payout', 'remittance') AND p.id = %s FOR UPDATE", (inp.payout_id,))
+    if p is None:
+        raise NotFound("Không thấy lệnh chi")
+    if p["status"] not in OPEN:
+        raise Invalid(f"Lệnh chi đang “{PAYOUT_STATUS[p['status']]}” — chỉ ghép chứng từ với lệnh đang chờ chuyển khoản")
+    if await ctx.val("SELECT 1 FROM acct.transfer_slips WHERE payout_id = %s AND status = 'matched' AND id <> %s", (p["id"], s["id"])):
+        raise Invalid("Lệnh chi này đã có một chứng từ đang chờ xác nhận — bỏ chứng từ kia trước nếu nó sai")
+    await ctx.exec("UPDATE acct.transfer_slips SET status = 'matched', payout_id = %s WHERE id = %s", (p["id"], s["id"]))
+    return {"slip_id": str(s["id"]), "payout_id": str(p["id"]), "summary": f"Đã ghép chứng từ với lệnh chi {p['label']} ({_vnd(p['amount_vnd'])})"}
+
+
+@m.command("drop_slip", resource="acct", title="Bỏ chứng từ", agent="deny",
+           purpose="Tệp tải nhầm (không phải uỷ nhiệm chi, hoặc của khoản không thuộc hệ thống).",
+           reversible="Chứng từ chưa xác nhận bỏ được và tải lại bất cứ lúc nào; chứng từ đã kèm lệnh chi đã chuyển thì không bỏ")
+async def drop_slip(ctx: Ctx, inp: SlipRef) -> dict[str, Any]:
+    s = await _slip(ctx, inp.slip_id, lock=True)
+    if s["status"] == "dropped":
+        return {"slip_id": str(s["id"]), "summary": "Chứng từ đã bỏ"}
+    if s["status"] == "confirmed":
+        raise Invalid("Chứng từ đã kèm một lệnh chi đã chuyển — là bằng chứng của lần chuyển đó, không bỏ")
+    await ctx.exec("UPDATE acct.transfer_slips SET status = 'dropped', payout_id = NULL, decided_by = %s, decided_at = now() WHERE id = %s",
+                   (ctx.p.user_id, s["id"]))
+    return {"slip_id": str(s["id"]), "summary": f"Đã bỏ chứng từ {s['filename']}"}
+
+
+# ── Lúc xác nhận đã chuyển: đối chiếu chứng từ đang ghép rồi gắn chặt ──
+
+async def consume(ctx: Ctx, payout: dict[str, Any], bank_ref: str) -> None:
+    """Gọi từ lệnh xác nhận đã chuyển (dòng lệnh chi đã khoá), TRƯỚC khi ghi sổ: chứng từ đang ghép của lệnh chi phải khớp — số tiền trên chứng từ (ô đã đối
+    chiếu được) khác lệnh chi, hoặc mã giao dịch người gõ khác mã trên chứng từ ⇒ dừng. Khớp ⇒ chứng từ thành bằng chứng của lần chuyển này."""
+    s = await ctx.one("SELECT * FROM acct.transfer_slips WHERE payout_id = %s AND status = 'matched' FOR UPDATE", (payout["id"],))
+    if s is None:
+        return
+    read, unsure = s["read"] or {}, s["unsure"] or []
+    amount = read.get("amount_vnd") if "amount_vnd" not in unsure else None
+    if amount and int(amount) != payout["amount_vnd"]:
+        raise Invalid(f"Chứng từ {s['filename']} ghi {_vnd(int(amount))}, lệnh chi là {_vnd(payout['amount_vnd'])} — ghép lại đúng lệnh chi hoặc bỏ chứng từ")
+    ref = read.get("bank_ref") if "bank_ref" not in unsure else ""
+    if ref and _tight(ref) != _tight(bank_ref):
+        raise Invalid(f"Mã giao dịch nhập “{bank_ref}” khác mã trên chứng từ “{ref}” — xem lại ảnh; chứng từ sai thì bỏ chứng từ rồi xác nhận")
+    await ctx.exec("UPDATE acct.transfer_slips SET status = 'confirmed', decided_by = %s, decided_at = now() WHERE id = %s", (ctx.p.user_id, s["id"]))
+
+
+async def payout_basis(ctx: Ctx, payout_id: UUID) -> dict[str, str]:
+    """Căn cứ của lệnh xác nhận đã chuyển (0071): người nhận + số tiền + trạng thái lệnh chi và chứng từ đang ghép — đổi giữa lúc xem và lúc bấm ⇒ xem lại."""
+    p = await ctx.one("""SELECT p.amount_vnd, p.status, coalesce(u.name, p.recipient_name, '') AS name FROM acct.payouts p
+                         LEFT JOIN core.users u ON u.id = p.user_id WHERE p.kind IN ('payout', 'remittance') AND p.id = %s""", (payout_id,))
+    if p is None:
+        return {}
+    s = await ctx.one("SELECT filename, read FROM acct.transfer_slips WHERE payout_id = %s AND status = 'matched'", (payout_id,))
+    slip = f"{s['filename']} · {(s['read'] or {}).get('bank_ref', '')} · {(s['read'] or {}).get('amount_vnd', '')}" if s else "chưa có"
+    return {"Lệnh chi": f"{p['name']} · {_vnd(p['amount_vnd'])} · {PAYOUT_STATUS[p['status']]}", "Chứng từ chuyển khoản": slip}
+
+
+# ── Trang: chứng từ / lệnh chi ──
+
+def _read_items(s: dict[str, Any]) -> list[dict[str, Any]]:
+    read, unsure = s["read"] or {}, set(s["unsure"] or [])
+    out = []
+    for key, label in LABELS.items():
+        v = read.get(key)
+        if v in (None, ""):
+            continue
+        text = _vnd(int(v)) if key == "amount_vnd" else f"{d:%d/%m/%Y}" if key == "transferred_on" and (d := as_day(v)) else str(v)
+        out.append({"title": text, "subtitle": label, "badge": "Cần xem lại" if key in unsure else "", "tone": "warn" if key in unsure else "ok"})
+    return out
+
+
+async def _image(ctx: Ctx, s: dict[str, Any] | None) -> dict[str, Any]:
+    if s is None:
+        return ui.b_image("", note="Chưa có uỷ nhiệm chi — tải ở nút Tải uỷ nhiệm chi của màn Lệnh chi, máy tự ghép theo số tiền")
+    return ui.b_image(await files.signed_url(ctx, s["file_id"], 60, inline=True), caption=s["filename"])
+
+
+async def _payout_row(ctx: Ctx, payout_id: UUID) -> dict[str, Any]:
+    p = await ctx.one("""SELECT p.*, coalesce(u.name, p.recipient_name, '') AS name FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id
+                         WHERE p.kind IN ('payout', 'remittance') AND p.id = %s""", (payout_id,))
+    if p is None:
+        raise NotFound("Không thấy lệnh chi")
+    return p
+
+
+async def _confirm_action(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) -> dict[str, Any]:
+    """Nút "Đã chuyển khoản" của lệnh chi: mã giao dịch / ngày ĐIỀN SẴN từ chứng từ (chỉ ô đã đối chiếu được), người vẫn thấy và sửa; mang căn cứ."""
+    read, unsure = (s["read"] or {}, s["unsure"] or []) if s else ({}, [])
+    values = {k: read[k] for k in ("bank_ref", "transferred_on") if read.get(k) and k not in unsure}
+    command, key = ("acct.confirm_payout", "payout_id") if p["kind"] == "payout" else ("acct.confirm_remittance", "remittance_id")
+    return ui.act(command, "Đã chuyển khoản", {key: str(p["id"])}, "primary", values=values,
+                  basis=basis_token(await payout_basis(ctx, p["id"])))
+
+
+async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) -> list[dict[str, Any]]:
+    right: list[dict[str, Any]] = []
+    if (p["status"] in OPEN and p["kind"] == "payout") or p["status"] == "pending_transfer":
+        warn = []
+        if s and (amount := (s["read"] or {}).get("amount_vnd")) and "amount_vnd" not in (s["unsure"] or []) and int(amount) != p["amount_vnd"]:
+            warn.append(f"Chứng từ ghi {_vnd(int(amount))}, lệnh chi là {_vnd(p['amount_vnd'])}")
+        title = "Chứng từ đã ghép — liếc ảnh rồi xác nhận" if s else "Chờ chuyển khoản — chưa có uỷ nhiệm chi"
+        actions = [await _confirm_action(ctx, p, s)]
+        if s:
+            actions.append(ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive"))
+        right.append(ui.b_callout("orange" if warn or (s and s["unsure"]) else "blue", title,
+                                  s["note"] if s else "Xác nhận bằng mã giao dịch ngân hàng; có ảnh uỷ nhiệm chi thì tải lên để máy điền sẵn.",
+                                  facts=warn, actions=actions))
+    else:
+        done = f"{PAYOUT_STATUS[p['status']]}" + (f" ngày {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']}" if p["status"] == "transferred" else "")
+        right.append(ui.b_callout("green" if p["status"] == "transferred" else "muted", done, p["status_note"] or ""))
+    right.append(ui.b_list([{"title": p["name"], "subtitle": "Người nhận"}, {"title": _vnd(p["amount_vnd"]), "subtitle": "Số tiền"},
+                            {"title": p["label"], "subtitle": "Chi cho"},
+                            *([{"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"}] if p["recipient_instruction"] else [])],
+                           "Lệnh chi"))
+    if s and (items := _read_items(s)):
+        right.append(ui.b_list(items, "Máy đọc trên chứng từ"))
+    return [ui.b_split([await _image(ctx, s)], right, ratio="1:1")]
+
+
+class PayoutRef(Input):
+    payout_id: UUID = field("Lệnh chi", hidden=True)
+
+
+@m.query("payout_view", resource="acct", title="Lệnh chi")
+async def payout_view(ctx: Ctx, inp: PayoutRef) -> dict[str, Any]:
+    """Một lệnh chi (cả chi nội bộ lẫn chi trả thu hộ) với chứng từ chuyển khoản của nó: đang ghép chờ xác nhận, hoặc đã kèm sau khi chuyển."""
+    p = await _payout_row(ctx, inp.payout_id)
+    s = await ctx.one("""SELECT * FROM acct.transfer_slips WHERE payout_id = %s AND status IN ('matched', 'confirmed')
+                         ORDER BY (status = 'matched') DESC, uploaded_at DESC LIMIT 1""", (p["id"],))
+    return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}")
+
+
+@m.query("slip", resource="acct", title="Uỷ nhiệm chi")
+async def slip(ctx: Ctx, inp: SlipRef) -> dict[str, Any]:
+    """Một chứng từ đã tải: đã ghép ⇒ đúng trang lệnh chi của nó; chưa ghép ⇒ ảnh + ô máy đọc + nút chọn lệnh chi."""
+    s = await _slip(ctx, inp.slip_id)
+    if s["payout_id"]:
+        p = await _payout_row(ctx, s["payout_id"])
+        return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}")
+    right = [ui.b_callout("muted" if s["status"] == "dropped" else "orange", STATUS[s["status"]], s["note"], actions=[] if s["status"] == "dropped" else [
+        ui.act("acct.match_slip", "Chọn lệnh chi", {"slip_id": str(s["id"])}, "primary"),
+        ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive")])]
+    right.append(ui.b_list(_read_items(s) or [{"title": "Máy chưa đọc được ô nào", "subtitle": "Chọn lệnh chi bằng tay"}], "Máy đọc trên chứng từ"))
+    return ui.card(s["filename"], [ui.b_split([await _image(ctx, s)], right, ratio="1:1")], subtitle="Uỷ nhiệm chi")
+
+
+@m.query("slips", resource="acct", title="Uỷ nhiệm chi đã tải", min_scope="all")
+async def slips(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    rows = await ctx.all("""SELECT s.id, s.filename, s.status, s.uploaded_at, u.name AS uploader, (s.read->>'amount_vnd')::bigint AS amount_vnd,
+                                   s.read->>'bank_ref' AS bank_ref, coalesce(pu.name, p.recipient_name, '') AS payee, p.label
+                            FROM acct.transfer_slips s LEFT JOIN core.users u ON u.id = s.uploaded_by LEFT JOIN acct.payouts p ON p.id = s.payout_id AND p.kind IN ('payout', 'remittance')
+                            LEFT JOIN core.users pu ON pu.id = p.user_id
+                            WHERE s.status <> 'dropped' ORDER BY (s.status = 'unmatched') DESC, (s.status = 'matched') DESC, s.uploaded_at DESC LIMIT 1000""")
+    waiting = sum(1 for r in rows if r["status"] == "unmatched")
+    return ui.table(rows, [
+        ui.col("status", "Trạng thái", "badge", labels=STATUS, tones=TONES), ui.col("filename", "Tệp", width=220), ui.col("amount_vnd", "Số tiền", "money"),
+        ui.col("bank_ref", "Mã giao dịch"), ui.col("payee", "Người nhận"), ui.col("label", "Chi cho", width=220), ui.col("uploader", "Người tải"),
+        ui.col("uploaded_at", "Tải lúc", "datetime"),
+    ], title="Uỷ nhiệm chi đã tải", kpis=[ui.kpi("Chưa ghép lệnh chi", waiting, tone="orange" if waiting else None),
+                                           ui.kpi("Chờ xác nhận", sum(1 for r in rows if r["status"] == "matched"))],
+        empty="Chưa có uỷ nhiệm chi nào — thả ảnh / PDF chứng từ chuyển khoản vào nút Tải uỷ nhiệm chi, máy đọc và ghép với lệnh chi đang chờ")
+
+
+@m.subject(PAYOUT, "Lệnh chi", view="acct.payout_view")
+async def subject_payout(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+    """Lệnh chi như một HỒ SƠ (ADR 0270): lệnh trên lệnh chi (xác nhận, tra soát, huỷ, ghép chứng từ) mang khoá của nó trên nhật ký / đề xuất. Gọi bằng quyền
+    người hỏi — không thấy dòng lệnh chi (RLS) ⇒ NotFound."""
+    p = await _payout_row(ctx, inp.subject_id)
+    return {"title": f"Lệnh chi {p['name']} — {_vnd(p['amount_vnd'])}", "owner_id": p["user_id"], "team_id": None,
+            "state": "active" if p["status"] in ("requested", *OPEN) else "done",
+            "open": {"query": "acct.payout_view", "input": {"payout_id": str(p["id"])}}}
+

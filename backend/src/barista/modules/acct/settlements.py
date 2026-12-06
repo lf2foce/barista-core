@@ -556,6 +556,8 @@ async def _cancel(ctx: Ctx, p: dict[str, Any], reason: str, investigation: str =
         raise Invalid("Lệnh đang tra soát hoặc đã chuyển: cần ghi kết quả tra soát của ngân hàng trước khi huỷ, không tự huỷ")
     await _release_payout(ctx, p, reason)
     await ctx.exec("UPDATE acct.payouts SET status='cancelled',status_note=%s WHERE id=%s", (investigation.strip() or reason, p["id"]))
+    # chứng từ chuyển khoản đang ghép chờ xác nhận (ADR 0280) trở lại "chưa ghép" — lệnh đã huỷ không giữ chứng từ; người ghép lại với lệnh đúng hoặc bỏ
+    await ctx.exec("UPDATE acct.transfer_slips SET status = 'unmatched', payout_id = NULL WHERE payout_id = %s AND status = 'matched'", (p["id"],))
 
 
 async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
@@ -595,7 +597,7 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
     )
 
 
-@m.command("cancel_payout", resource="acct", action="manage", title="Huỷ lệnh chưa chuyển", agent="deny")
+@m.command("cancel_payout", resource="acct", action="manage", title="Huỷ lệnh chưa chuyển", agent="deny", subject=("acct.payout", "payout_id"))
 async def cancel_payout(ctx: Ctx, inp: CancelPayout) -> dict[str, Any]:
     if not ctx.p.has_scope("acct", "all"):
         raise Denied("Cần phạm vi cả công ty")
@@ -1139,7 +1141,7 @@ class UnknownPayout(Input):
     )
 
 
-@m.command("mark_payout_unknown", resource="acct", action="manage", title="Chờ tra soát lệnh chi", agent="deny")
+@m.command("mark_payout_unknown", resource="acct", action="manage", title="Chờ tra soát lệnh chi", agent="deny", subject=("acct.payout", "payout_id"))
 async def mark_payout_unknown(ctx: Ctx, inp: UnknownPayout) -> dict[str, Any]:
     if not ctx.p.has_scope("acct", "all") or not inp.reason.strip():
         raise Denied("Cần quyền và căn cứ tra soát")

@@ -143,11 +143,17 @@ m.screens("accounting", (
            row_actions=(A("acct.request_payment", "Đề nghị chi", bind={"payable_id": "id"}, when={"kind": ["payable"], "open": ["yes"]}, style="primary"),
                         A("acct.recover_payment", "Ghi nhận hoàn tiền", bind={"payable_id": "id"}, when={"kind": ["advance", "recovery"], "open": ["yes"]}))),
     Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT,
+           # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; mở một dòng = lệnh chi + chứng từ + nút xác nhận điền sẵn (ADR 0280)
+           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),
            row_actions=(A("acct.confirm_payout", "Đã chuyển khoản", bind={"payout_id": "id"}, when={"status": ["pending_transfer", "unknown"]},
                           style="primary"),
                         A("acct.mark_payout_unknown", "Cần tra soát", bind={"payout_id": "id"}, when={"status": ["pending_transfer"]}),
                         A("acct.cancel_payout", "Huỷ lệnh", bind={"payout_id": "id"}, when={"status": ["pending_transfer", "unknown"]}, style="destructive"))),
+    Screen("transfer_slips", "Uỷ nhiệm chi đã tải", "doc.text.viewfinder", "acct.slips", tint="orange", min_scope="all", group=G_OUT,
+           about="Thả ảnh / PDF uỷ nhiệm chi: máy đọc số tiền, mã giao dịch và ghép với lệnh chi đang chờ; bạn liếc ảnh rồi xác nhận đã chuyển.",
+           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi", style="primary"),), open=Open("acct.slip", {"slip_id": "id"}, "Uỷ nhiệm chi")),
     Screen("remittances", "Chi trả thu hộ", "arrow.uturn.up.square", "acct.remittances", group=G_OUT, feature=USE_REMITTANCES,
+           open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),
            row_actions=(A("acct.confirm_remittance", "Đã chuyển khoản", bind={"remittance_id": "id"}, when={"status": ["pending_transfer"]},
                           style="primary"),)),
 ), rank=20)

@@ -52,7 +52,7 @@ from barista.kernel.clock import VN, add_months, day_of, day_start, month_of, sh
 from barista.kernel.datasets import Dim, DrillTo, Measure, Ratio
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound, OpError
 from barista.kernel.executor import Ctx as _Ctx
-from barista.kernel.executor import NeedsConfirmation, can_run
+from barista.kernel.executor import NeedsConfirmation, basis_token, can_run
 from barista.kernel.executor import Prep as _Prep
 from barista.kernel.extract import DocType, F
 from barista.kernel.fields import (
@@ -328,6 +328,7 @@ __version__ = "2.0.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: bu
 #                              ``content.handout.blocks`` là khối viết bằng ``paper_body`` (MỚI: ``heading`` / ``para`` / ``bullet`` / ``table`` / ``check``); bỏ
 #                              ``handout.sections``, bỏ ``layout`` / ``abbr`` và khuôn công văn (``signature`` / ``requester``) — giấy có số là MẪU của gói
 #                              (``papers.start_draft`` + ``template_key``, có từ 1.94). Gói khai ``requires-core = ">=2.0,<3"``
+#                              Thêm ``basis_token`` (ADR 0280): căn cứ của nút trên trang (``ui.act(basis=)``) cho lệnh khai ``basis=`` — trang lệnh chi của Kế toán
 
 __all__ = [
     "VN",
@@ -386,6 +387,7 @@ __all__ = [
     "add_months",
     "add_working_minutes",
     "ai",
+    "basis_token",
     "brochure",
     "business_calendar",
     "can_run",

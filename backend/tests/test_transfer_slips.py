@@ -1,0 +1,224 @@
+"""ADR 0280 — XÁC NHẬN CHI KÈM UỶ NHIỆM CHI: kế toán thả ảnh chứng từ chuyển khoản, máy đọc + ghép với lệnh chi đang chờ, người xác nhận.
+Chứng từ không ghi sổ; lúc xác nhận nó được đối chiếu (số tiền, mã giao dịch) rồi thành bằng chứng của lần chuyển. Model giả (FunctionModel), Postgres thật,
+công ty thử riêng, dữ liệu giả."""
+
+import hashlib
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from pydantic_ai import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from barista import docread, seed
+from barista.kernel import executor
+from barista.kernel.clock import today
+from barista.kernel.principal import Principal
+from barista.modules.acct import slips
+from tests.conftest import approved, ok, owner_val, q
+
+DOMAIN = "unc.demo"
+PNG = (Path(docread.__file__).parent / "fixtures" / "hoa-don.png").read_bytes()
+
+
+@pytest_asyncio.fixture(scope="module")
+async def co(demo: dict[str, Any]) -> dict[str, Any]:
+    tid = await seed.create_tenant("Công ty thử uỷ nhiệm chi", DOMAIN,
+                                   people=[("giamdoc", "Giám đốc thử", "director", "HQ", True), ("ketoan", "Kế toán thử", "accountant", "KT", True),
+                                           ("sale1", "Sale thử", "sale", "KD-A", False)], packs=seed.ALL_PACKS)
+    kt = await seed.who(tid, "ketoan", DOMAIN)
+    await ok(kt, "acct.set_category", code="quang_cao", direction="out", label="Quảng cáo", account="expense:marketing")
+    return {"tid": tid}
+
+
+async def who(co: dict[str, Any], local: str) -> Principal:
+    return await seed.who(co["tid"], local, DOMAIN)
+
+
+async def payout(co: dict[str, Any], amount: int, supplier: str, account: str = "0101000999 — Ngân hàng Mẫu") -> str:
+    """Một lệnh chi đang CHỜ CHUYỂN KHOẢN qua đường sẵn có: phiếu chi phí ghi nợ nhà cung cấp → đề nghị chi → giám đốc duyệt."""
+    kt = await who(co, "ketoan")
+    out = await ok(kt, "acct.record_expense", category="quang_cao", amount_vnd=str(amount), mode="payable", supplier=supplier, doc_no=f"QC-{uuid.uuid4().hex[:6]}",
+                   due_on=(today() + timedelta(days=30)).isoformat())
+    res = await approved(kt, "acct.request_payment", payable_id=str(out["payable_id"]), amount_vnd=str(amount), recipient_instruction=account, reason="Trả tiền")
+    return str(res["payout_id"])
+
+
+class Reader:
+    """Model giả cho CẢ hai lượt: bộ đọc tài liệu (trả chữ trên ảnh) và lượt trích ô (trả các ô ``fields``). ``text`` rỗng = ảnh không có chữ."""
+
+    def __init__(self, text: str, fields: dict[str, Any]) -> None:
+        self.text, self.fields, self.extracts = text, fields, 0
+
+    def __enter__(self) -> Reader:
+        def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            if info.output_tools:
+                tool = info.output_tools[0]
+                if "amount_vnd" in (tool.parameters_json_schema.get("properties") or {}):
+                    self.extracts += 1
+                    return ModelResponse(parts=[ToolCallPart(tool.name, self.fields)])
+                return ModelResponse(parts=[ToolCallPart(tool.name, {"text": self.text, "caption": "", "title": "Uỷ nhiệm chi"})])
+            return ModelResponse(parts=[TextPart(self.text)])
+
+        slips.MODEL = FunctionModel(reply, model_name="slip-fake")
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        slips.MODEL = None
+
+
+def slip_text(amount: str, ref: str, name: str, account: str = "0101000999") -> str:
+    return (f"UỶ NHIỆM CHI\nSố tham chiếu: {ref}\nNgày giao dịch: 05/12/2026\nNgười thụ hưởng: {name}\nSố tài khoản: {account}\n"
+            f"Số tiền: {amount} VND\nNội dung: thanh toan")
+
+
+async def upload(p: Principal, tag: str, name: str = "unc.png") -> executor.Result:
+    data = PNG + tag.encode()   # byte thừa sau ảnh ⇒ mỗi chứng từ một mã băm riêng
+    return await executor.run(p, "acct.upload_slip", {"filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}, files={"file": data})
+
+
+async def bank_out(tid: Any, payout_id: str) -> int:
+    return int(await owner_val("""SELECT coalesce(sum(p.amount_vnd), 0) FROM ledger.postings p JOIN ledger.accounts a ON a.id = p.account_id
+                                  JOIN ledger.journals j ON j.id = p.journal_id
+                                  WHERE a.tenant_id = %s AND a.code = 'cash:bank' AND j.idempotency_key = %s""", (tid, f"acct.payout:{payout_id}")))
+
+
+# ── Phần thuần ──
+
+def test_fields_the_reader_cannot_point_to_in_the_text_are_flagged_and_never_used_to_match() -> None:
+    text = slip_text("15.000.000", "FT26340 ABC123", "CONG TY DICH VU MAU")
+    read = {"amount_vnd": 15_000_000, "bank_ref": "ft26340abc123", "recipient_account": "0101000999", "recipient_name": "Cong ty Dich vu Mau"}
+    assert slips.unverified(read, text) == []
+    assert slips.unverified({**read, "amount_vnd": 5_000_000, "bank_ref": "FT99", "recipient_account": "999"}, text) == ["amount_vnd", "recipient_account", "bank_ref"]
+    a, b = uuid.uuid4(), uuid.uuid4()
+    rows = [{"id": a, "status": "pending_transfer", "bank_ref": "", "name": "Công ty Dịch vụ Mẫu", "instruction": "0101000999 — NH Mẫu"},
+            {"id": b, "status": "pending_transfer", "bank_ref": "", "name": "Công ty Khác", "instruction": "0202000888"}]
+    assert slips.match(read, [], rows[:1]) == (a, "matched")
+    assert slips.match(read, [], rows) == (a, "matched")                                   # cùng số tiền: tên người nhận phân biệt
+    assert slips.match({**read, "recipient_name": "", "recipient_account": "0202000888"}, [], rows) == (b, "matched")   # hoặc số tài khoản
+    assert slips.match({**read, "recipient_name": "", "recipient_account": ""}, [], rows) is None                       # không phân biệt được ⇒ người chọn
+    assert slips.match(read, ["amount_vnd"], rows[:1]) is None                              # số tiền máy đọc không chắc ⇒ không ghép
+    done = [{"id": b, "status": "transferred", "bank_ref": "FT26340ABC123", "name": "x", "instruction": ""}, rows[0]]
+    assert slips.match(read, [], done) == (b, "confirmed")                                  # lệnh đã chuyển với đúng mã ⇒ chỉ là phần đính kèm
+    assert slips.match(read, ["bank_ref"], done) == (a, "matched")
+
+
+# ── Trọn vòng ──
+
+async def test_a_dropped_slip_is_read_matched_checked_at_confirmation_and_becomes_the_evidence(co: dict[str, Any]) -> None:
+    kt, sale = await who(co, "ketoan"), await who(co, "sale1")
+    supplier = f"Công ty Dịch vụ Mẫu {uuid.uuid4().hex[:4]}"
+    pid = await payout(co, 15_250_000, supplier)
+    fields = {"amount_vnd": 15_250_000, "bank_ref": "FT26340XK91", "transferred_on": "2026-12-05", "recipient_name": supplier.upper(),
+              "recipient_account": "0101000999", "memo": "thanh toan"}
+    with Reader(slip_text("15.250.000", "FT26340XK91", supplier.upper()), fields) as reader:
+        assert (await upload(sale, "a")).status == "denied"                                 # tải chứng từ là việc của kế toán
+        r = await upload(kt, "a")
+        assert r.status == "ok", (r.status, r.error)
+        assert r.output["payout_id"] == pid and "chờ xác nhận đã chuyển" in r.output["summary"] and reader.extracts == 1
+        again = await upload(kt, "a", "ban-sao.png")
+        assert again.output["duplicate"] is True and again.output["slip_id"] == r.output["slip_id"]   # cùng tệp ⇒ không chứng từ thứ hai
+    sid = r.output["slip_id"]
+    s = await owner_val("SELECT row_to_json(s) FROM acct.transfer_slips s WHERE id = %s", (sid,))
+    assert s["status"] == "matched" and s["unsure"] == [] and s["read"]["bank_ref"] == "FT26340XK91"
+    assert await owner_val("SELECT status FROM acct.payouts WHERE id = %s", (pid,)) == "pending_transfer" and await bank_out(co["tid"], pid) == 0   # chưa ghi gì
+
+    row = next(x for x in (await q(kt, "acct.payouts"))["rows"] if str(x["id"]) == pid)
+    assert row["slip"] == "matched"
+    page = await q(kt, "acct.payout_view", payout_id=pid)
+    split = page["blocks"][0]
+    assert split["left"][0]["type"] == "image" and split["left"][0]["src"] and split["left"][0]["caption"] == "unc.png"
+    callout = split["right"][0]
+    confirm = next(a for a in callout["actions"] if a["command"] == "acct.confirm_payout")
+    assert confirm["values"] == {"bank_ref": "FT26340XK91", "transferred_on": "2026-12-05"} and confirm["preset"] == {"payout_id": pid} and confirm["basis"]
+    assert (await q(kt, "acct.slip", slip_id=sid))["title"] == page["title"]               # chứng từ đã ghép mở đúng trang lệnh chi
+
+    seen = executor.basis_of_token(confirm["basis"])
+    wrong = await executor.run(kt, "acct.confirm_payout", {"payout_id": pid, "bank_ref": "FT000"}, expect_basis=seen)
+    assert wrong.status == "invalid" and "khác mã trên chứng từ" in (wrong.error or "") and await bank_out(co["tid"], pid) == 0
+    done = await executor.run(kt, "acct.confirm_payout", {"payout_id": pid, **confirm["values"]}, expect_basis=seen)
+    assert done.status == "ok", (done.status, done.error)
+    p = await owner_val("SELECT row_to_json(p) FROM acct.payouts p WHERE id = %s", (pid,))
+    assert (p["status"], p["bank_ref"], p["transferred_on"]) == ("transferred", "FT26340XK91", "2026-12-05") and await bank_out(co["tid"], pid) == -15_250_000
+    s = await owner_val("SELECT row_to_json(s) FROM acct.transfer_slips s WHERE id = %s", (sid,))
+    assert s["status"] == "confirmed" and s["decided_by"] == str(kt.user_id)
+    # bấm lại (mạng chập chờn): không ghi sổ lần hai; căn cứ cũ (lệnh còn chờ) nay đã đổi ⇒ nút cũ không chạy
+    stale = await executor.run(kt, "acct.confirm_payout", {"payout_id": pid, **confirm["values"]}, expect_basis=seen)
+    assert stale.status == "conflict" and await bank_out(co["tid"], pid) == -15_250_000
+    assert (await ok(kt, "acct.confirm_payout", payout_id=pid, **confirm["values"]))["status"] == "transferred" and await bank_out(co["tid"], pid) == -15_250_000
+    page = await q(kt, "acct.payout_view", payout_id=pid)
+    assert page["blocks"][0]["left"][0]["src"] and page["blocks"][0]["right"][0]["actions"] == [] and "Đã chuyển" in page["blocks"][0]["right"][0]["title"]
+    dropped = await executor.run(kt, "acct.drop_slip", {"slip_id": sid})
+    assert dropped.status == "invalid" and "bằng chứng" in (dropped.error or "")
+    # lệnh xác nhận mang khoá hồ sơ lệnh chi trên nhật ký (ADR 0270)
+    assert await owner_val("""SELECT subject_kind || ':' || subject_id FROM core.audit_log WHERE command = 'acct.confirm_payout' AND user_id = %s
+                              ORDER BY id DESC LIMIT 1""", (kt.user_id,)) == f"acct.payout:{pid}"
+
+
+async def test_same_amount_needs_the_recipient_and_what_the_machine_cannot_decide_a_person_does(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    one, two = f"Công ty Một {uuid.uuid4().hex[:4]}", f"Công ty Hai {uuid.uuid4().hex[:4]}"
+    p1, p2 = await payout(co, 7_700_000, one, "0303000111 — NH Mẫu"), await payout(co, 7_700_000, two, "0404000222 — NH Mẫu")
+    with Reader(slip_text("7.700.000", "FTAAA111", two.upper(), "0404000222"),
+                {"amount_vnd": 7_700_000, "bank_ref": "FTAAA111", "recipient_name": two.upper(), "recipient_account": "0404000222"}):
+        r = await upload(kt, "b")
+    assert r.status == "ok" and r.output["payout_id"] == p2                                  # cùng số tiền: người nhận quyết
+    p3 = await payout(co, 7_700_000, f"Công ty Ba {uuid.uuid4().hex[:4]}", "0505000333 — NH Mẫu")   # còn HAI lệnh cùng số tiền chưa có chứng từ
+    with Reader(slip_text("7.700.000", "FTBBB222", "NGUOI NHAN KHONG RO", "9999"), {"amount_vnd": 7_700_000, "bank_ref": "FTBBB222"}):
+        r2 = await upload(kt, "c")
+    assert r2.status == "ok" and r2.output["payout_id"] is None and "chưa ghép" in r2.output["summary"]
+    card = await q(kt, "acct.slip", slip_id=r2.output["slip_id"])
+    assert [a["command"] for a in card["blocks"][0]["right"][0]["actions"]] == ["acct.match_slip", "acct.drop_slip"]
+    options = await q(kt, "acct.slip_payout_options", slip_id=r2.output["slip_id"])
+    assert {o["value"] for o in options if o.get("suggested")} == {p1, p3} and p2 not in {o["value"] for o in options}   # p2 đã có chứng từ chờ
+    busy = await executor.run(kt, "acct.match_slip", {"slip_id": r2.output["slip_id"], "payout_id": p2})
+    assert busy.status == "invalid" and "đã có một chứng từ" in (busy.error or "")
+    await ok(kt, "acct.match_slip", slip_id=r2.output["slip_id"], payout_id=p1)
+    await ok(kt, "acct.confirm_payout", payout_id=p1, bank_ref="FTBBB222")
+    assert await owner_val("SELECT status FROM acct.transfer_slips WHERE id = %s", (r2.output["slip_id"],)) == "confirmed"
+
+    # huỷ lệnh chi đang có chứng từ chờ ⇒ chứng từ trở lại chưa ghép (không mất, không bám lệnh đã huỷ)
+    await ok(kt, "acct.cancel_payout", payout_id=p2, reason="Lập nhầm")
+    assert await owner_val("SELECT status || ':' || coalesce(payout_id::text, '') FROM acct.transfer_slips WHERE id = %s", (r.output["slip_id"],)) == "unmatched:"
+    await ok(kt, "acct.drop_slip", slip_id=r.output["slip_id"])
+    with Reader(slip_text("7.700.000", "FTAAA111", two.upper(), "0404000222"), {"amount_vnd": 7_700_000, "bank_ref": "FTAAA111"}):
+        back = await upload(kt, "b")                                                         # tệp đã bỏ tải lại được
+    assert back.status == "ok" and back.output["duplicate"] is False
+
+
+async def test_a_slip_for_another_amount_stops_the_confirmation_and_an_unreadable_one_is_kept_for_a_person(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    pid = await payout(co, 3_300_000, f"Công ty Ba {uuid.uuid4().hex[:4]}")
+    with Reader("", {}):                                                                     # ảnh mờ: không đọc ra chữ
+        r = await upload(kt, "d")
+    assert r.status == "ok" and r.output["payout_id"] is None
+    s = await owner_val("SELECT row_to_json(s) FROM acct.transfer_slips s WHERE id = %s", (r.output["slip_id"],))
+    assert s["source"] == "none" and s["read"] == {} and "Chưa đọc được chữ" in s["note"]
+    with Reader(slip_text("3.030.000", "FTCCC333", "CONG TY BA"), {"amount_vnd": 3_030_000, "bank_ref": "FTCCC333"}):
+        r2 = await upload(kt, "e")
+    assert r2.output["payout_id"] is None                                                    # số tiền khác ⇒ máy không ghép
+    await ok(kt, "acct.match_slip", slip_id=r2.output["slip_id"], payout_id=pid)             # người ghép nhầm
+    page = await q(kt, "acct.payout_view", payout_id=pid)
+    assert any("3.030.000" in f for f in page["blocks"][0]["right"][0]["facts"])            # trang báo lệch ngay
+    stop = await executor.run(kt, "acct.confirm_payout", {"payout_id": pid, "bank_ref": "FTCCC333"})
+    assert stop.status == "invalid" and "ghi 3.030.000 đ, lệnh chi là 3.300.000 đ" in (stop.error or "")
+    assert await owner_val("SELECT status FROM acct.payouts WHERE id = %s", (pid,)) == "pending_transfer"
+    await ok(kt, "acct.drop_slip", slip_id=r2.output["slip_id"])
+    await ok(kt, "acct.confirm_payout", payout_id=pid, bank_ref="FTDDD444")                  # không chứng từ vẫn xác nhận được bằng mã giao dịch
+    with Reader(slip_text("3.300.000", "FTDDD444", "CONG TY BA"), {"amount_vnd": 3_300_000, "bank_ref": "FTDDD444"}):
+        late = await upload(kt, "f")                                                         # chứng từ tới sau: đúng mã + số tiền ⇒ kèm luôn
+    assert late.output["payout_id"] == pid and "đã chuyển từ trước" in late.output["summary"]
+    assert await owner_val("SELECT status FROM acct.transfer_slips WHERE id = %s", (late.output["slip_id"],)) == "confirmed"
+    listed = (await q(kt, "acct.slips"))["rows"]
+    assert {str(x["id"]) for x in listed} >= {late.output["slip_id"], r.output["slip_id"]} and r2.output["slip_id"] not in {str(x["id"]) for x in listed}
+
+
+@pytest.mark.parametrize("name", ["hop-dong.docx", "x.exe"])
+async def test_only_images_and_pdf_are_taken(co: dict[str, Any], name: str) -> None:
+    from barista.kernel import registry
+
+    op = registry.get("acct.upload_slip")
+    assert op is not None and op.upload == "pdf,jpg,jpeg,png" and name.rsplit(".", 1)[1] not in op.upload.split(",")

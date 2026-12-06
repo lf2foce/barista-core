@@ -19,14 +19,14 @@ from barista.api import (
     ui,
 )
 from barista.kernel import ledger
-from barista.modules.acct import m
+from barista.modules.acct import m, slips
 from barista.modules.acct.common import _vnd
 
 PAYOUT_STATUS = {"pending_transfer": "Chờ chuyển khoản", "transferred": "Đã chuyển", "cancelled": "Đã huỷ", "unknown": "Cần tra soát"}
 
 
 
-# ── Chi cho người trong công ty (hoa hồng, hoàn ứng…): gói nguồn lập qua acct.create_payout sau khi đã duyệt + ghi bút toán của mình vào
+# ── Chi cho người trong công ty (hoa hồng, hoàn ứng…): gói nguồn lập qua acct.prepare_payout sau khi đã duyệt + ghi bút toán của mình vào
 # "chờ chuyển khoản"; kế toán chuyển khoản rồi xác nhận ⇒ ghi chờ chuyển khoản / tiền gửi. Chi trả cho người NGOÀI (thu hộ, hoàn cọc) là
 # acct.request_remittance (có chuỗi duyệt riêng). ──
 
@@ -36,7 +36,12 @@ class ConfirmPayout(Input):
     transferred_on: Day | None = field("Ngày chuyển", None, placeholder="Hôm nay")
 
 
-@m.command("confirm_payout", resource="acct", title="Xác nhận đã chuyển khoản")
+async def _confirm_basis(ctx: Ctx, inp: ConfirmPayout) -> dict[str, str]:
+    """Căn cứ (0071): lệnh chi + chứng từ chuyển khoản đang ghép như người bấm đã thấy trên trang lệnh chi."""
+    return await slips.payout_basis(ctx, inp.payout_id)
+
+
+@m.command("confirm_payout", resource="acct", title="Xác nhận đã chuyển khoản", subject=(slips.PAYOUT, "payout_id"), basis=_confirm_basis)
 async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
     p = await ctx.one("SELECT * FROM acct.payouts WHERE id = %s AND kind = 'payout'", (inp.payout_id,))
     if p:
@@ -53,6 +58,7 @@ async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
         return {"payout_id": p["id"], "status": "transferred"}
     if p["status"] not in ("pending_transfer", "unknown"):
         raise Invalid("Lệnh chi đã huỷ")
+    await slips.consume(ctx, p, inp.bank_ref)   # chứng từ đang ghép phải khớp số tiền + mã giao dịch — rồi thành bằng chứng của lần chuyển này (ADR 0280)
     await ledger.post(ctx, key=f"acct.payout:{p['id']}", memo=f"Chuyển khoản {p['label'].lower()} ({inp.bank_ref})", source="acct.payout",
                       ref=inp.bank_ref, lines=[("payout:clearing", p["amount_vnd"]), ("cash:bank", -p["amount_vnd"])], entity=p["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
@@ -66,12 +72,15 @@ async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
 async def payouts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Xuất Excel bảng này = file chuyển khoản lô (số tài khoản lấy từ hồ sơ nhân sự — bước sau)."""
     rows = await ctx.all(
-        """SELECT p.id, coalesce(u.name,p.recipient_name) AS person, u.phone, p.label, p.amount_vnd, p.status, p.created_at, p.bank_ref, p.transferred_on, p.status_note
+        """SELECT p.id, coalesce(u.name,p.recipient_name) AS person, u.phone, p.label, p.amount_vnd, p.status, p.created_at, p.bank_ref, p.transferred_on, p.status_note,
+                  coalesce((SELECT s.status FROM acct.transfer_slips s WHERE s.payout_id = p.id AND s.status IN ('matched', 'confirmed')
+                            ORDER BY (s.status = 'matched') DESC LIMIT 1), '') AS slip
            FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id WHERE p.kind = 'payout' ORDER BY p.status, p.created_at DESC LIMIT 2000""")
     pending = [r for r in rows if r["status"] == "pending_transfer"]
     return ui.table(rows, [
         ui.col("person", "Người nhận"), ui.col("label", "Chi cho"), ui.col("amount_vnd", "Số tiền", "money"),
         ui.col("status", "Trạng thái", "badge", labels=PAYOUT_STATUS, tones={"pending_transfer": "orange", "transferred": "green", "unknown": "red"}),
+        ui.col("slip", "Uỷ nhiệm chi", "badge", labels={"matched": "Chờ xác nhận", "confirmed": "Đã kèm", "": ""}, tones={"matched": "blue", "confirmed": "green"}),
         ui.col("created_at", "Lập lúc", "datetime"), ui.col("bank_ref", "Mã CK"), ui.col("transferred_on", "Ngày chuyển", "date"),
         ui.col("status_note", "Ghi chú tra soát / huỷ", width=240),
     ], title="Lệnh chi", kpis=[ui.kpi("Chờ chuyển khoản", sum(r["amount_vnd"] for r in pending), "money", tone="orange" if pending else None),
@@ -219,13 +228,18 @@ class ConfirmRemittance(Input):
     transferred_on: Day | None = field("Ngày chuyển", None, placeholder="Hôm nay")
 
 
-@m.command("confirm_remittance", resource="acct", title="Xác nhận đã chuyển trả")
+async def _remit_basis(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, str]:
+    return await slips.payout_basis(ctx, inp.remittance_id)
+
+
+@m.command("confirm_remittance", resource="acct", title="Xác nhận đã chuyển trả", subject=(slips.PAYOUT, "remittance_id"), basis=_remit_basis)
 async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]:
     r = await _remittance(ctx, inp.remittance_id)
     if r is None:
         raise NotFound("Không thấy lệnh chi")
     if r["status"] != "pending_transfer":
         raise Invalid(f"Lệnh chi đang “{REMIT_STATUS[r['status']]}”")
+    await slips.consume(ctx, r, inp.bank_ref)
     await ledger.post(ctx, key=f"acct.remit_paid:{r['id']}", memo=f"Chuyển trả {r['payee_name']} ({inp.bank_ref})", source="acct.remittance_paid",
                       ref=inp.bank_ref, lines=[("payout:clearing", r["amount_vnd"]), ("cash:bank", -r["amount_vnd"])], entity=r["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
