@@ -44,6 +44,7 @@ from barista.api import (
     zone,
 )
 from barista.kernel import attention, convert, entities, registry
+from barista.modules.papers import body
 
 log = logging.getLogger("barista.papers")
 OFFICE = "papers.office"   # tài nguyên THẨM QUYỀN của văn bản hành chính (ADR 0251) — chỉ cấp cho vai ban hành, luôn kèm ``manage``
@@ -211,26 +212,35 @@ class Draft(Input):
                "Trả {paper_id, status, summary}.")
 async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
     """Hợp đồng HẸP cho gói: gói đã kiểm quyền người soạn (lệnh soạn của gói khai ``resource="papers"``) và lấy số liệu bằng quyền người đó;
-    ở đây chỉ lưu. Khuôn ``official``: {paragraphs, table?, after?, receivers?, signature: single|two_party|requester, requester?};
+    ở đây chỉ lưu. Khuôn ``official``: {blocks (thân giấy — ``body.py``), receivers?, signature: single|two_party|requester, requester?} — hình cũ
+    {paragraphs, table?, after?} còn nhận và được đổi sang khối trước khi lưu (ADR 0279);
     ``handout`` (không cấp số; mặc định gửi khách, ``internal: true`` = hồ sơ nội bộ): {handout: {headline, for?, internal?, facts: [[nhãn, giá trị]], sections: [{title, lines?, table?, note?}]}}."""
     if not re.fullmatch(r"[a-z_]+", inp.kind) or inp.kind == LETTER or inp.kind.startswith(compose.KIND_PREFIX):
         raise Invalid("Mã loại giấy chỉ chữ thường / gạch dưới, khác công văn và khác dãy của mẫu văn bản (mau_…)")
     if inp.layout == "handout" and not isinstance(inp.content.get("handout"), dict):
         raise Invalid("Tài liệu gửi khách cần nội dung handout")
+    content = inp.content
+    if inp.layout == "official":   # MỘT hình lưu (ADR 0279): gói còn gửi đoạn / bảng / phần kết ⇒ đổi sang khối ngay ở cửa
+        content = body.official(content)
+        try:
+            body.check(content["blocks"])
+        except ValueError as e:
+            raise Invalid(str(e)) from None
     authority = inp.authority or OFFICE
     if authority not in registry.RESOURCES:
         raise Invalid(f"Thẩm quyền {authority} chưa được khai (tài nguyên của module)")
     if (inp.subject_id is None) != (not inp.subject_kind) or (inp.subject_kind and inp.subject_kind not in registry.SUBJECTS):
         raise Invalid("Hồ sơ của giấy cần cả loại (đã khai m.subject) lẫn mã")
     return await _insert(ctx, kind=inp.kind, kind_label=inp.kind_label, title=inp.title.upper(), abbr=inp.abbr.upper(), layout=inp.layout,
-                         summary=inp.summary, recipient=inp.recipient, content=inp.content, ref=inp.ref, authority=authority,
+                         summary=inp.summary, recipient=inp.recipient, content=content, ref=inp.ref, authority=authority,
                          subject_kind=inp.subject_kind, subject_id=inp.subject_id)
 
 
 class Letter(Input):
     recipient: str = field("Kính gửi", example="Công ty CP Đầu tư Mẫu Một", max_length=300)
     subject: str = field("Trích yếu (V/v …)", example="đề nghị cung cấp hồ sơ năng lực", max_length=300)
-    body: str = field("Nội dung", kind="textarea", help="Mỗi đoạn một dòng", max_length=20_000)
+    body: str = field("Nội dung", kind="textarea", max_length=20_000,
+                      help="Mỗi đoạn một dòng. Dòng mở bằng “- ” là gạch đầu dòng, “1. ” là đánh số, “## ” là tiêu đề mục; **đậm**, *nghiêng*")
     receivers: str = field("Nơi nhận khác", "", help="Cách nhau dấu chấm phẩy; luôn có 'Như trên' và 'Lưu: VT'")
 
 
@@ -238,7 +248,7 @@ class Letter(Input):
 async def draft_letter(ctx: Ctx, inp: Letter) -> dict[str, Any]:
     subject = inp.subject.removeprefix("V/v").strip()
     content = {
-        "paragraphs": [p.strip() for p in inp.body.split("\n") if p.strip()],
+        "blocks": body.parse_free(inp.body),
         "receivers": ["Như trên;", *[f"{x.strip()};" for x in inp.receivers.split(";") if x.strip()], "Lưu: VT."],
         "signature": "single",
     }
@@ -494,15 +504,11 @@ async def view(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
         return await compose.draft_page(ctx, d)
     # 0102: nội dung là dữ liệu có CẤU TRÚC (đoạn · bảng · phần kết) — vẽ đúng cấu trúc (bảng thật), và XEM TRƯỚC như bản in = PDF đổi từ CHÍNH
     # file .docx tải về (một mẫu cho cả hai — xem trước và file gửi đi không lệch nhau)
-    body = [ui.section("Nội dung", text="\n\n".join(c.get("paragraphs", [])))]
-    if c.get("table"):
-        body.append(ui.section("", table={"columns": c["table"]["columns"], "rows": c["table"]["rows"], "total": c["table"].get("total") or []}))
-    if c.get("after"):
-        body.append(ui.section("", text="\n\n".join(c["after"])))
+    shown = body.sections(body.official(c)["blocks"])
     name = file_name(d)
     page = ui.detail(d["summary"] or d["kind_label"], [
         ui.section("", [ui.field("Số", d["symbol"] or "—"), ui.field("Kính gửi", d["recipient"])]),
-        *body,
+        *shown,
     ], subtitle=f"{d['kind_label']} · {status_label(d)}")
     page["original"] = {"title": "Bản in", "path": f"/v1/papers/{d['id']}/pdf", "filename": f"{name}.pdf", "page": None, "kind": "pdf"}
     page["links"] = [{"title": "Tải .docx", "path": f"/v1/papers/{d['id']}/docx", "filename": f"{name}.docx"},
@@ -596,10 +602,10 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
         r.bold, r.italic, r.underline, r.font.size = bold, italic, underline, Pt(size)
         return p
 
-    c = d["content"]
+    c = body.official(d["content"])
     draft = d["status"] == "draft"
     issued: date = d["issued_on"] or today()
-    center, right, just = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.JUSTIFY
+    center, right = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
 
     if draft:
         para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], bold=True, size=12, align=right)
@@ -630,32 +636,7 @@ def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     if d["recipient"] and c.get("signature") != "two_party":   # biên bản hai bên: không "Kính gửi"
         para(doc, f"Kính gửi: {d['recipient']}", size=14, align=center)
 
-    for t in c.get("paragraphs", []):
-        para(doc, t, size=14, align=just, indent=True)
-    if tb := c.get("table"):
-        table = doc.add_table(rows=1, cols=len(tb["columns"]))
-        table.style = "Table Grid"
-        aligns = {"c": center, "r": right, "l": WD_ALIGN_PARAGRAPH.LEFT}
-        for j, h in enumerate(tb["columns"]):
-            cell = table.rows[0].cells[j]
-            cell.paragraphs[0].text = ""
-            para(cell, h, bold=True, size=12, align=center)
-        for row in tb["rows"]:
-            cells = table.add_row().cells
-            for j, v in enumerate(row):
-                cells[j].paragraphs[0].text = ""
-                para(cells[j], v, size=12, align=aligns[tb.get("align", ["l"] * len(row))[j]])
-        if tot := tb.get("total"):
-            cells = table.add_row().cells
-            label_span = len(tb["columns"]) - (len(tot) - 1)
-            merged = cells[0].merge(cells[label_span - 1]) if label_span > 1 else cells[0]
-            merged.paragraphs[0].text = ""
-            para(merged, tot[0], bold=True, size=12, align=center)
-            for j, v in enumerate(tot[1:]):
-                cells[label_span + j].paragraphs[0].text = ""
-                para(cells[label_span + j], v, bold=True, size=12, align=right)
-    for t in c.get("after", []):
-        para(doc, t, size=14, align=just, indent=True)
+    body.render(doc, c["blocks"], size=14)
 
     # Phần ký
     para(doc, "")
@@ -914,14 +895,13 @@ async def send_to(ctx: Ctx, inp: SendTo) -> dict[str, Any]:
     attachments = []
     if kept is not None:   # quyền lấy tệp MỘT lần cho hộp thư đi, đúng người bấm — đã kiểm người bấm thấy giấy (require_seen) và tệp (files.grant)
         attachments = [{"file_id": kept["file_id"], "grant_id": await files.grant(ctx, kept["file_id"], "outbound"), "filename": kept["filename"]}]
-        body = f"Kính gửi {{ten_nguoi_nhan}},\n\nXin gửi kèm {label}" + (f" — {d['summary']}" if d["summary"] else "") + f".\nTệp đính kèm: {kept['filename']}."
+        letter = f"Kính gửi {{ten_nguoi_nhan}},\n\nXin gửi kèm {label}" + (f" — {d['summary']}" if d["summary"] else "") + f".\nTệp đính kèm: {kept['filename']}."
     else:
-        c = d["content"] or {}
-        text = "\n\n".join([*c.get("paragraphs", []), *c.get("after", [])]).strip()
-        body = f"Kính gửi {{ten_nguoi_nhan}},\n\n{label}" + (f" — {d['summary']}" if d["summary"] else "") + (f":\n\n{text}" if text else ".")
+        text = body.text_of(body.official(d["content"] or {})["blocks"]) if d["layout"] == "official" else ""
+        letter = f"Kính gửi {{ten_nguoi_nhan}},\n\n{label}" + (f" — {d['summary']}" if d["summary"] else "") + (f":\n\n{text}" if text else ".")
     if inp.note.strip():
-        body = f"{inp.note.strip()}\n\n{body}"
-    out = await ctx.call_as("outbound.compose", ctx.p, party_id=inp.party_id, purpose="transactional", subject=label, body=body,
+        letter = f"{inp.note.strip()}\n\n{letter}"
+    out = await ctx.call_as("outbound.compose", ctx.p, party_id=inp.party_id, purpose="transactional", subject=label, body=letter,
                             source="papers", source_ref=str(d["id"]), dedupe_key=f"papers:{d['id']}:{inp.party_id}", template="papers.issued",
                             attachments=attachments)
     return {"message_id": out["message_id"], "summary": out["summary"]}

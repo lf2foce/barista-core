@@ -2,7 +2,11 @@
 
 Thân mẫu là Markdown rút gọn — đọc được, so sánh được giữa hai phiên bản bằng diff chữ thường:
 
-* ``# Tên văn bản`` (một dòng, in hoa khi in) · ``## Tiêu đề mục`` (vd "Điều 1. …") · ``- dòng gạch đầu`` · dòng khác = một đoạn.
+* ``# Tên văn bản`` (một dòng, in hoa khi in) · ``## Tiêu đề mục`` (vd "Điều 1. …") · ``- dòng gạch đầu`` · ``1. dòng đánh số`` · dòng khác = một đoạn.
+* ĐÁNH SỐ (ADR 0279): các dòng ``1. …`` liền nhau được đánh số lại từ số của dòng đầu — mục điều kiện tắt giữa chừng không để lỗ số.
+* BẢNG TĨNH (ADR 0279): các dòng ``| ô | ô |`` liền nhau = một bảng, dòng đầu là tiêu đề cột; dòng ``|---|:-:|--:|`` (tuỳ chọn) đặt căn trái / giữa /
+  phải. Ô của bảng nhận ``{{khoá}}`` như chữ thường (không nhận ô kiểu bảng).
+* ``**đậm**`` · ``*nghiêng*`` trong dòng (ADR 0279). Dấu đọc trên CHỮ CỦA MẪU trước khi điền — dấu ``*`` trong số liệu hồ sơ không bao giờ thành định dạng.
 * ``{{khoá}}`` = ô lấy từ hồ sơ (danh mục ô do gói khai qua điểm cắm ``papers.field_catalog``) hoặc ô chung của giấy tờ (pháp nhân, người ký…).
   Bộ lọc: ``{{khoá|chu}}`` số tiền bằng chữ · ``{{khoá|dai}}`` ngày viết dài ("ngày 08 tháng 11 năm 2026").
 * Ô kiểu bảng (``rows``, vd lịch đóng tiền) đứng MỘT MÌNH trên một dòng ⇒ thành bảng.
@@ -17,12 +21,13 @@ liệt kê — bản có ô thiếu không ban hành được.
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from barista.kernel.text import money, vnd_words
+from barista.modules.papers import body as paper_body
 
 KINDS = {"text": "chữ", "number": "số", "amount": "số tiền", "date": "ngày", "rows": "bảng"}
 FILTERS = {"chu": "amount", "dai": "date"}   # bộ lọc → kiểu ô nhận được
@@ -79,17 +84,29 @@ class Field:
 
 @dataclass(frozen=True)
 class Block:
-    type: str                     # title · heading · para · bullet · rows
+    type: str                     # title · heading · para · bullet · numbered · grid · solo · slot
     text: str = ""
     line: int = 0
     when: tuple[tuple[bool, str], ...] = field(default=())   # (phủ định?, khoá) — mọi điều kiện bao quanh phải đúng
     hint: str = ""                # chỉ ``slot``: gợi ý viết gì (hiện ở chỗ trống + cho agent)
+    start: int = 0                # chỉ ``numbered``: số người soạn đặt ở dòng đó (dòng đầu của dãy quyết số bắt đầu)
+    cells: tuple[tuple[str, ...], ...] = ()   # chỉ ``grid`` (bảng tĩnh): dòng đầu = tiêu đề cột
+    align: tuple[str, ...] = ()   # chỉ ``grid``: căn từng cột l / c / r
+
+
+GRID = re.compile(r"^\|.*\|$")
+RULE = re.compile(r"^:?-{1,}:?$")
+
+
+def _grid_cells(s: str) -> tuple[str, ...]:
+    return tuple(c.strip() for c in s[1:-1].split("|"))
 
 
 def parse(body: str) -> list[Block]:
     out: list[Block] = []
     stack: list[tuple[str, bool, str, int]] = []
     titles = 0
+    grid_at = 0   # số dòng của dòng bảng tĩnh ngay trước (0 = dòng trước không phải bảng) — dòng trống / dòng khác cắt bảng
     for n, raw in enumerate(body.replace("\r\n", "\n").split("\n"), 1):
         if CONTROL.search(raw):
             raise TemplateError(f"Dòng {n}: có ký tự điều khiển — xoá đi rồi lưu lại")
@@ -97,6 +114,22 @@ def parse(body: str) -> list[Block]:
         if not s:
             continue
         when = tuple((neg, k) for _, neg, k, _ in stack)
+        if GRID.match(s) and len(s) > 1 and "{{#" not in s and "{{/" not in s:
+            row = _grid_cells(s)
+            last = out[-1] if out and grid_at == n - 1 and out[-1].type == "grid" and out[-1].when == when else None
+            if last is None:
+                out.append(Block("grid", "", n, when, cells=(row,), align=("l",) * len(row)))
+            elif len(row) != len(last.cells[0]):
+                raise TemplateError(f"Dòng {n}: bảng có {len(last.cells[0])} cột nhưng dòng này {len(row)} ô")
+            elif len(last.cells) == 1 and all(RULE.match(c) for c in row):   # dòng kẻ ngay dưới tiêu đề: căn cột
+                out[-1] = replace(last, align=tuple("c" if c.startswith(":") and c.endswith(":") else "r" if c.endswith(":") else "l" for c in row))
+            else:
+                out[-1] = replace(last, cells=(*last.cells, row))
+            if last is None or not all(RULE.match(c) for c in row):
+                for c in row:
+                    _check_tokens(Block("para", c, n), n)
+            grid_at = n
+            continue
         if m := OPEN.match(s):
             stack.append((m[1], m[1] == "unless", m[2], n))
             continue
@@ -116,6 +149,8 @@ def parse(body: str) -> list[Block]:
             out.append(Block("heading", s[3:].strip(), n, when))
         elif s.startswith("- "):
             out.append(Block("bullet", s[2:].strip(), n, when))
+        elif (m := paper_body.NUMBERED.match(s)) and not SOLO.match(m[2]):
+            out.append(Block("numbered", m[2], n, when, start=int(m[1])))
         elif m := SLOT.match(s):
             if any(b.type == "slot" and b.text == m[1] for b in out):
                 raise TemplateError(f"Dòng {n}: đoạn tự do {m[1]} đã có ở trên — mỗi đoạn một khoá")
@@ -152,8 +187,9 @@ def used(blocks: list[Block]) -> dict[str, set[str]]:
         if b.type == "solo":
             out.setdefault(b.text, set()).add("")
         else:
-            for k, f in TOKEN.findall(b.text):
-                out.setdefault(k, set()).add(f)
+            for text in (b.text, *(c for row in b.cells for c in row)):
+                for k, f in TOKEN.findall(text):
+                    out.setdefault(k, set()).add(f)
     return out
 
 
@@ -179,9 +215,10 @@ def validate(blocks: list[Block], catalog: dict[str, Field]) -> list[str]:
         if b.type == "slot" and b.text in catalog:
             errs.append(f"dòng {b.line}: đoạn tự do {b.text} trùng khoá một ô của danh mục — đặt khoá khác")
         if b.type not in ("solo", "slot"):
-            for k, _ in TOKEN.findall(b.text):
-                if (f := catalog.get(k)) and f.kind == "rows":
-                    errs.append(f"dòng {b.line}: ô bảng {{{{{k}}}}} phải đứng riêng một dòng")
+            for text in (b.text, *(c for row in b.cells for c in row)):
+                for k, _ in TOKEN.findall(text):
+                    if (f := catalog.get(k)) and f.kind == "rows":
+                        errs.append(f"dòng {b.line}: ô bảng {{{{{k}}}}} phải đứng riêng một dòng")
     return errs
 
 
@@ -280,22 +317,25 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
         """Đoạn chữ ⇒ các mẩu: chữ của mẫu ``{t}`` và ô ``{t, k, layer}`` — ``layer`` record (số từ hồ sơ / công ty: khoá, sửa ở nguồn) · person (người
         nhập trên giấy) · missing (ô trống: chạm điền). App vẽ tờ giấy tô theo lớp (ADR 0251); chữ liền (``text``) là các mẩu nối lại."""
         out: list[dict[str, Any]] = []
-        at = 0
-        for m in TOKEN.finditer(text):
-            if m.start() > at:
-                out.append({"t": text[at:m.start()]})
-            k, flt = m[1], m[2] or ""
-            v = values.get(k)
-            if empty(v):
-                if k not in missing:
-                    missing.append(k)
-                out.append({"t": GAP, "k": k, "layer": "missing"})
-            else:
-                shown = fmt(v, catalog[k].kind if k in catalog else "text", flt)
-                out.append({"t": f"{shown} [{marks[k]}]" if k in marks else shown, "k": k, "layer": "person" if k in marks else "record"})
-            at = m.end()
-        if at < len(text):
-            out.append({"t": text[at:]})
+        for span in paper_body.spans(text):   # định dạng đọc trên CHỮ CỦA MẪU trước khi điền: giá trị hồ sơ là chữ nguyên, không thành dấu định dạng
+            style = {k: True for k in ("b", "i") if span.get(k)}
+            seg = span["t"]
+            at = 0
+            for m in TOKEN.finditer(seg):
+                if m.start() > at:
+                    out.append({"t": seg[at:m.start()], **style})
+                k, flt = m[1], m[2] or ""
+                v = values.get(k)
+                if empty(v):
+                    if k not in missing:
+                        missing.append(k)
+                    out.append({"t": GAP, "k": k, "layer": "missing", **style})
+                else:
+                    shown = fmt(v, catalog[k].kind if k in catalog else "text", flt)
+                    out.append({"t": f"{shown} [{marks[k]}]" if k in marks else shown, "k": k, "layer": "person" if k in marks else "record", **style})
+                at = m.end()
+            if at < len(seg):
+                out.append({"t": seg[at:], **style})
         return out
 
     def sub(text: str) -> str:
@@ -304,7 +344,7 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
     def block(kind: str, text: str) -> dict[str, Any]:
         rs = runs(text)
         b: dict[str, Any] = {"type": kind, "text": "".join(r["t"] for r in rs)}
-        if any("k" in r for r in rs):
+        if any("k" in r or r.get("b") or r.get("i") for r in rs):
             b["runs"] = rs
         return b
 
@@ -331,8 +371,14 @@ def fill(blocks: list[Block], catalog: dict[str, Field], values: dict[str, Any],
                     out.append(_table(f, list(v or [])))
             else:
                 out.append(block("para", "{{" + b.text + "}}"))
+        elif b.type == "numbered":
+            out.append({**block("para", b.text), "list": "numbered", "start": b.start})
+        elif b.type == "grid":
+            out.append({"type": "table", "columns": [sub(c) for c in b.cells[0]], "rows": [[sub(c) for c in row] for row in b.cells[1:]],
+                        "align": list(b.align)})
         else:
             out.append(block(b.type, b.text))
+    paper_body.number(out)
     return Filled(title, out, missing, to_markdown(title, printable(out)))
 
 

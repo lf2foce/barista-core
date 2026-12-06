@@ -287,7 +287,8 @@ export type Compact = { shown: number; total: number | null };
 /** Ô bấm được (0251, chỉ THÊM): `open` mở trang khác (vd "Thuộc: Giao dịch …"), `action` mở form của đúng ô (vd ô thiếu ⇒ điền); `placeholder` hiện khi ô trống. */
 export type DetailField = { label: string; value: Json; format: string; open?: OpenRef; action?: ActionSpec; placeholder?: string };
 /** Mẩu chữ của tờ giấy (0251): chữ của mẫu `{t}`; ô `{t, k, layer}` — `record` số từ hồ sơ (khoá), `company` thông tin công ty, `missing` ô trống (chạm điền), `person` người nhập. */
-export type SheetRun = { t: string; k?: string; layer?: string };
+/** `b` / `i`: mẩu chữ đậm / nghiêng theo dấu của mẫu (ADR 0279). */
+export type SheetRun = { t: string; k?: string; layer?: string; b?: boolean; i?: boolean };
 /** `slot`: khối là ĐOẠN TỰ DO của mẫu (0251 lát 2) — `hint` viết gì, `empty` chưa viết (tờ giấy vẽ chỗ trống, bản in bỏ). */
 export type SheetBlock = { type: string; text: string; runs?: SheetRun[]; columns?: string[]; rows?: string[][]; total?: string[]; align?: string[]; slot?: string; hint?: string; empty?: boolean };
 /** MÀN "SOẠN" (0251 lát 2): agent bên trái + VĂN BẢN MỚI bên phải. `doc`: thao tác của trình soạn nhận mở văn bản mới (tạo lúc gửi câu đầu, mở,

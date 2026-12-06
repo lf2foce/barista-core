@@ -33,6 +33,7 @@ from barista.modules.papers import (
     OFFICE,
     _insert,
     authority_label,
+    body,
     can_discard,
     can_issue,
     family_of,
@@ -257,7 +258,8 @@ class NewTemplate(Input):
     subject_kind: str = ffield("Loại hồ sơ lấy số liệu", "", options_query="papers.subject_kind_options")
     abbr: str = ffield("Viết tắt trong số ký hiệu", "", max_length=12, group="Tuỳ chọn khác", help="Để trống — máy lấy chữ cái đầu của tên mẫu")
     body: str = ffield("Thân mẫu", "", kind="textarea", max_length=60_000,
-                       help="# Tên văn bản · ## Mục · - dòng · {{ô}} · {{ô|chu}} số tiền bằng chữ · {{ô|dai}} ngày viết dài · {{#if ô}} … {{/if}}")
+                       help="# Tên văn bản · ## Mục · - dòng · 1. đánh số · | ô | ô | bảng · **đậm** · *nghiêng* · {{ô}} · {{ô|chu}} số tiền bằng chữ · "
+                            "{{ô|dai}} ngày viết dài · {{#if ô}} … {{/if}}")
     signers: str = ffield("Các bên ký (cách nhau dấu |)", "", max_length=200, example="BÊN A | BÊN B")
     authority: str = ffield("Ai phát hành", "", options_query="papers.authority_options", group="Tuỳ chọn khác",
                             help="Để trống — theo loại hồ sơ (gói khai). Vai có quyền quản lý mục này mới phát hành / ban hành giấy của mẫu")
@@ -969,7 +971,7 @@ def render_contract(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     normal.font.name = "Times New Roman"
     normal.font.size = Pt(13)
     normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")  # type: ignore[union-attr]
-    center, right, just = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.JUSTIFY
+    center, right = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
 
     def para(target: Any, text: str, *, bold: bool = False, italic: bool = False, size: float = 13, align: Any = None,
              underline: bool = False, indent: bool = False, after: float = 3) -> Any:
@@ -991,37 +993,7 @@ def render_contract(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     para(doc, (c.get("title") or d["kind_label"]).upper(), bold=True, size=14, align=center, after=0)
     number = d["symbol"] or (f"    /{d['abbr']}-{s['short_name'] or 'CT'}" if d["abbr"] else f"    /{s['short_name'] or 'CT'}")
     para(doc, f"Số: {number}", size=13, align=center, after=8)
-    aligns = {"c": center, "r": right, "l": WD_ALIGN_PARAGRAPH.LEFT}
-    for b in c.get("blocks", []):
-        if b["type"] == "heading":
-            para(doc, b["text"], bold=True, size=13, after=4)
-        elif b["type"] == "bullet":
-            p = para(doc, f"- {b['text']}", size=13, align=just)
-            p.paragraph_format.left_indent = Cm(0.5)
-        elif b["type"] == "table":
-            table = doc.add_table(rows=1, cols=len(b["columns"]))
-            table.style = "Table Grid"
-            for j, h in enumerate(b["columns"]):
-                cell = table.rows[0].cells[j]
-                cell.paragraphs[0].text = ""
-                para(cell, h, bold=True, size=12, align=center)
-            for row in b["rows"]:
-                cells = table.add_row().cells
-                for j, v in enumerate(row):
-                    cells[j].paragraphs[0].text = ""
-                    para(cells[j], v, size=12, align=aligns[(b.get("align") or ["l"] * len(row))[j]])
-            if tot := b.get("total"):
-                cells = table.add_row().cells
-                span = len(b["columns"]) - (len(tot) - 1)
-                merged = cells[0].merge(cells[span - 1]) if span > 1 else cells[0]
-                merged.paragraphs[0].text = ""
-                para(merged, tot[0], bold=True, size=12, align=center)
-                for j, v in enumerate(tot[1:]):
-                    cells[span + j].paragraphs[0].text = ""
-                    para(cells[span + j], v, bold=True, size=12, align=right)
-            para(doc, "", after=2)
-        else:
-            para(doc, b["text"], size=13, align=just, indent=True)
+    body.render(doc, c.get("blocks", []), size=13, gap_after_table=True)
     if notes := c.get("notes"):   # dữ kiện người nhập: luôn in, ngay trên khung ký
         para(doc, "", after=2)
         for n in notes:

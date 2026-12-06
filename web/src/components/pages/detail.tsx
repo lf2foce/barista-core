@@ -238,7 +238,8 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
   }, [composeKey, setWorking]);
   const runs = (b: Sheet["blocks"][number]) =>
     (b.runs ?? [{ t: b.text }]).map((r, i) => {
-      if (!r.k) return <span key={i}>{r.t}</span>;
+      const look = cn(r.b && "font-semibold", r.i && "italic");   // đậm / nghiêng theo dấu của mẫu (ADR 0279)
+      if (!r.k) return <span key={i} className={look || undefined}>{r.t}</span>;
       const fill = r.layer === "missing" ? fills.get(r.k) : undefined;
       if (fill) {
         return (
@@ -250,13 +251,13 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
       const open = sheet.open;
       if (r.layer === "record" && open) {
         return (
-          <button key={i} type="button" title="Số từ hồ sơ — chạm để mở hồ sơ và sửa ở đó" className={cn(LAYER.record, "hover:bg-sky-500/20")}
+          <button key={i} type="button" title="Số từ hồ sơ — chạm để mở hồ sơ và sửa ở đó" className={cn(LAYER.record, look, "hover:bg-sky-500/20")}
                   onClick={() => desk.openPage(open.query, open.input, open.title ?? "")}>
             {r.t}
           </button>
         );
       }
-      return <span key={i} className={LAYER[r.layer ?? "record"]} title={r.layer === "company" ? "Thông tin công ty — sửa ở Quản trị" : undefined}>{r.t}</span>;
+      return <span key={i} className={cn(LAYER[r.layer ?? "record"], look)} title={r.layer === "company" ? "Thông tin công ty — sửa ở Quản trị" : undefined}>{r.t}</span>;
     });
   return (
     <div className="flex flex-col gap-2">
