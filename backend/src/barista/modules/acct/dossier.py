@@ -610,7 +610,7 @@ m.screens("accounting", (
            row_actions=(A("acct.refresh_dossier", "Làm mới", bind={"code": "code"}, when={"state": ["open"]}),
                         A("acct.dismiss_dossier", "Đóng hồ sơ", bind={"code": "code"}, when={"state": ["open"]}))),
 ), rank=22)
-m.screens("accounting", (
+m.screens("settings", (
     Screen("discrepancy_rules", "Luật phân công khoản lệch", "person.badge.key", "acct.discrepancy_rules", min_scope="all", pinnable=False,
            group=G_SETUP, actions=(A("acct.set_discrepancy_rule", style="primary"),)),
 ), rank=90)

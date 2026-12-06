@@ -33,7 +33,7 @@ async def seed_routing(tid: UUID, domain: str = DOMAIN, offerings: tuple[str, st
     admin = await who(tid, "admin", domain)
     for nth, local, tier, weight in MEMBERS:
         await run(admin, "leadflow.set_member", offering_code=(first, second)[nth], user_email=f"{local}@{domain}", tier=tier, weight=weight,
-                  note="giả định — quản lý chỉnh ở Kinh doanh › Thành viên")
+                  note="giả định — quản lý chỉnh ở Cài đặt › Kinh doanh › Thành viên")
     await run(admin, "leadflow.set_rule", name=MARK, offering_code=first, effective_from=today().isoformat(), receivers="members", roles=["sale"],
               strategy="rotate", cap_uncalled=10, first_call_min=120, remind_before_min=15, escalate=True, grace_min=30, max_recalls=2,
               days="mon_sat", open_at="08:30", close_at="18:00", calendar="vn-public", off_hours="duty", duty_team_code="KD-A",

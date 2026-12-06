@@ -220,7 +220,7 @@ async def _cost_object(ctx: Ctx, code: str) -> str:
         return ""
     c = await ctx.one("SELECT code, active FROM acct.cost_objects WHERE code = upper(%s)", (code.strip(),))
     if c is None or not c["active"]:
-        raise Invalid(f"Không có đối tượng chi phí đang dùng mã “{code.strip()}” (Kế toán › Đối tượng tập hợp chi phí)")
+        raise Invalid(f"Không có đối tượng chi phí đang dùng mã “{code.strip()}” (Cài đặt › Kế toán › Đối tượng tập hợp chi phí)")
     return str(c["code"])
 
 
@@ -724,7 +724,7 @@ class CostObjectIn(Input):
 async def cost_object(ctx: Ctx, inp: CostObjectIn) -> dict[str, Any]:
     c = await ctx.one("SELECT code, label, kind, active FROM acct.cost_objects WHERE code = upper(%s)", (inp.code.strip(),))
     if c is None:
-        raise NotFound(f"Không có đối tượng chi phí {inp.code} — thêm ở Kế toán › Đối tượng tập hợp chi phí")
+        raise NotFound(f"Không có đối tượng chi phí {inp.code} — thêm ở Cài đặt › Kế toán › Đối tượng tập hợp chi phí")
     return dict(c)
 
 
@@ -737,7 +737,7 @@ m.screens("accounting", (
 m.screens("accounting", (
     Screen("pnl", "Kết quả kinh doanh", "chart.bar.doc.horizontal", "acct.pnl", tint="green", min_scope="all", group=G_REPORT),
 ), rank=70)
-m.screens("accounting", (
-    Screen("cost_objects", "Đối tượng tập hợp chi phí", "folder", "acct.cost_objects", min_scope="all", group=G_SETUP, feature=USE_COST_OBJECTS,
+m.screens("settings", (
+    Screen("cost_objects", "Đối tượng tập hợp chi phí", "folder", "acct.cost_objects", min_scope="all", group=G_SETUP, feature=USE_COST_OBJECTS, pinnable=False,
            actions=(A("acct.set_cost_object", style="primary"),)),
 ), rank=90)

@@ -177,7 +177,7 @@ async def _statement_rows(ctx: Ctx, grid: list[list[Any]]) -> list[dict[str, Any
 async def add_statement_line(ctx: Ctx, inp: StatementLine) -> dict[str, Any]:
     """Nạp một dòng sao kê để đối soát (chưa ghi sổ cái — chỉ là hàng chờ, nên trợ lý nạp thẳng được từ ảnh sao kê). Tiền VÀO ⇒ hàng chờ đối soát
     khoản phải thu; tiền RA ⇒ dòng đối chiếu với lệnh chi đã ghi (0151). Không có tiền ⇒ bỏ qua; cùng mã giao dịch đã nạp ⇒ bỏ qua (nhập lại
-    cùng sao kê không nhân đôi). File nhiều ngân hàng: mẫu cột từng tài khoản là dữ liệu công ty (Kế toán › Tài khoản ngân hàng)."""
+    cùng sao kê không nhân đôi). File nhiều ngân hàng: mẫu cột từng tài khoản là dữ liệu công ty (Cài đặt › Kế toán › Tài khoản ngân hàng)."""
     ctx.require("acct", "write")
     from barista.modules.acct.bank import add_out_line, bank_account
     account = await bank_account(ctx, inp.bank_account)

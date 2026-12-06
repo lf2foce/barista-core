@@ -788,8 +788,8 @@ m.screens("accounting", (
     Screen("out_lines", "Tiền ra theo sao kê", "arrow.up.forward.square", "acct.out_lines", group=G_OUT,
            row_actions=(A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}),)),
 ), rank=21)
-m.screens("accounting", (
-    Screen("bank_accounts", "Tài khoản ngân hàng", "building.columns", "acct.bank_accounts", group=G_SETUP,
+m.screens("settings", (
+    Screen("bank_accounts", "Tài khoản ngân hàng", "building.columns", "acct.bank_accounts", group=G_SETUP, pinnable=False,
            actions=(A("acct.set_bank_account", style="primary"),),
            row_actions=(A("acct.set_bank_account", "Sửa", bind={"code": "code"},
                           prefill={"label": "label", "bank": "bank", "account_no": "account_no", "entity_code": "entity", "col_date": "col_date",

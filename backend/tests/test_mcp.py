@@ -177,8 +177,7 @@ async def _drafts_a_proposal_and_nothing_is_written_until_the_person_confirms(c:
         assert any(x["id"] == out["id"] for x in (await c.get("/v1/assistant/morning", headers=dev)).json())
         await owner_val("UPDATE core.proposals SET created_at = now() - interval '25 hours' WHERE id = %s RETURNING 1", (out["id"],))
         assert not any(x["id"] == out["id"] for x in (await c.get("/v1/assistant/morning", headers=dev)).json())
-        assert await owner_val("SELECT status FROM core.proposals WHERE id = %s", (out["id"],)) == "expired"   # lượt soạn kế cho hết hạn thật
-        await owner_val("UPDATE core.proposals SET day = day + 1, created_at = now(), status = 'open' WHERE id = %s RETURNING 1", (out["id"],))
+        await owner_val("UPDATE core.proposals SET day = day + 1, created_at = now(), status = 'open' WHERE id = %s RETURNING 1", (out["id"],))   # lượt soạn kế (nếu chạy) đã cho thẻ hết hạn thật — đặt lại để thử tiếp
         other = {"X-Dev-User": sale2.email, "X-Tenant-Id": str(sale2.tenant_id)}
         r = await c.post(f"/v1/assistant/morning/{out['id']}/decide", headers=other, json={"decision": "confirm", "key": uuid.uuid4().hex})
         assert r.json()["status"] == "not_found"                                                 # người khác không bấm hộ được

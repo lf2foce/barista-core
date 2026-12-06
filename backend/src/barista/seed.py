@@ -404,7 +404,7 @@ async def seed_business(tid: UUID) -> dict[str, Any]:
             await run(sale4, "crm.log_activity", lead_id=out["lead_id"], kind="call", note="Khách quan tâm, hẹn gọi lại",
                       next_follow_up=(t + timedelta(days=i)).isoformat())
 
-    # Chia lead (GIẢ ĐỊNH — công ty chỉnh ở Kinh doanh › Lead đi đâu): luật chung tự chia cho sale; lead QUẢNG CÁO về hàng chờ team Digital
+    # Chia lead (GIẢ ĐỊNH — công ty chỉnh ở Cài đặt › Kinh doanh › Lead đi đâu): luật chung tự chia cho sale; lead QUẢNG CÁO về hàng chờ team Digital
     # để người điều phối chia (có gợi ý). Lead sự kiện vào hệ thống tự chia và sale đã gọi ngay (để thẻ "gọi đúng hạn" có số thật).
     common = dict(team_code="HQ", roles=["sale"], strategy="rotate", cap_uncalled=10, first_call_min=15, followup_hours=48, max_recalls=2,
                   days="mon_sat", open_at="08:30", close_at="18:00", effective_from="2026-01-01")

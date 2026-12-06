@@ -51,9 +51,13 @@ m.screens("sales", (
            desk=Desk("decide", say=lambda o: [_attn_overview(o), _attn_grace(o), _attn_overview_2(o), _attn_returned(o)], menu=True, rank=40)),
     Screen("lead_queue", "Lead chờ chia", "tray.and.arrow.down.fill", "leadflow.queue", tint="indigo", min_scope="team",
            desk=Desk("decide", say=_attn_queue, team_only=True, rank=50)),
-    Screen("lead_policy", "Lead đi đâu", "signpost.right", "leadflow.policy", needs_action=True, actions=(A("leadflow.set_rule", style="primary"),)),
     Screen("lead_mine", "Lead của tôi — hạn liên hệ", "timer", "leadflow.mine", tint="orange", max_scope="own", desk=Desk("do", say=_attn_mine, rank=35)),
     Screen("lead_scorecard", "Phản hồi lead theo người", "chart.bar.xaxis", "leadflow.scorecard", min_scope="team"),
-    Screen("lead_members", "Thành viên [[offering|l]]", "person.3", "leadflow.members", needs_action=True,
-           actions=(A("leadflow.set_member", style="primary"),)),
 ), rank=10)
+
+# Màn THIẾT LẬP chia lead: khai một lần rồi ít khi mở ⇒ phân hệ Cài đặt, nhóm "Kinh doanh"
+m.screens("settings", (
+    Screen("lead_policy", "Lead đi đâu", "signpost.right", "leadflow.policy", needs_action=True, group="Kinh doanh", pinnable=False, actions=(A("leadflow.set_rule", style="primary"),)),
+    Screen("lead_members", "Thành viên [[offering|l]]", "person.3", "leadflow.members", needs_action=True, group="Kinh doanh", pinnable=False,
+           actions=(A("leadflow.set_member", style="primary"),)),
+), rank=31)

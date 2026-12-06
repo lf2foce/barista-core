@@ -235,7 +235,7 @@ async def _category(ctx: Ctx, code: str, r: dict[str, Any]) -> dict[str, Any]:
     if code.strip():
         got = await ctx.one("SELECT * FROM acct.tax_categories WHERE code = %s AND active", (code.strip().lower(),))
         if got is None:
-            raise Invalid(f"Không có loại thuế đang dùng mã “{code.strip()}” (Kế toán › Loại thuế GTGT)")
+            raise Invalid(f"Không có loại thuế đang dùng mã “{code.strip()}” (Cài đặt › Kế toán › Loại thuế GTGT)")
         return got
     keys = [k for k in (r.get("revenue_account") or "", r["source"]) if k]
     rows = await ctx.all("SELECT * FROM acct.tax_categories WHERE active AND applies_to && %s::text[] ORDER BY code", (keys,))

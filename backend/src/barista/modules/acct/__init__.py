@@ -72,7 +72,8 @@ Pack("finance", "Tài chính",
 
 # Nhóm màn trên menu Kế toán (Screen.group) — theo nhịp việc kế toán; gói góp màn dùng đúng các chữ này để màn của gói vào cùng nhóm
 G_IN, G_AR, G_OUT = "Tiền về & đối soát", "Phải thu", "Chi & phải trả"
-G_BOOK, G_REPORT, G_SETUP = "Sổ sách & thuế", "Báo cáo & kiểm soát", "Thiết lập"
+G_BOOK, G_REPORT = "Sổ sách & thuế", "Báo cáo & kiểm soát"
+G_SETUP = "Kế toán"   # nhóm của các màn THIẾT LẬP kế toán trong phân hệ Cài đặt (khai một lần, ít khi mở) — không nằm ở menu làm việc
 
 m = Module("acct", "Kế toán", pack="finance", resources={"acct": "Kế toán (khoản phải thu, tiền về, chi, dòng tiền)"})
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật từng việc ở Quản trị › Việc tự chạy
@@ -158,10 +159,10 @@ m.screens("accounting", (
     Screen("balances", "Số dư sổ cái", "books.vertical", "acct.balances", group=G_BOOK),
     Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK),
 ), rank=40)
-m.screens("accounting", (
-    Screen("account_map", "Ánh xạ tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP,
+m.screens("settings", (
+    Screen("account_map", "Ánh xạ tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP, pinnable=False,
            actions=(A("acct.set_account_map", style="primary"),)),
-    Screen("categories", "Danh mục khoản thu / chi", "list.bullet.indent", "acct.category_list", group=G_SETUP,
+    Screen("categories", "Danh mục khoản thu / chi", "list.bullet.indent", "acct.category_list", group=G_SETUP, pinnable=False,
            actions=(A("acct.set_category", style="primary"),)),
     Screen("tax_categories", "Loại thuế GTGT", "tag", "acct.tax_category_list", min_scope="all", pinnable=False, group=G_SETUP,
            actions=(A("acct.set_tax_category", style="primary"),)),

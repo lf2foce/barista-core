@@ -8,7 +8,7 @@
 | Siết việc trợ lý được làm | Quản trị › Trợ lý được làm gì (chỉ siết được, không nới quá trần) |
 | Chính sách hoa hồng mới | Quản trị › Chính sách hoa hồng — thêm bản có ngày hiệu lực, không sửa bản cũ |
 | Thông tin công ty trên giấy tờ | Quản trị › Thông tin công ty trên giấy tờ |
-| Ánh xạ tài khoản MISA | Kế toán › Ánh xạ tài khoản (mặc định là GIẢ ĐỊNH) |
+| Ánh xạ tài khoản MISA | Cài đặt › Kế toán › Ánh xạ tài khoản (mặc định là GIẢ ĐỊNH) |
 | Tài liệu cho trợ lý tra | Tài liệu & giấy tờ › Kho tài liệu (chọn đúng kệ = ai được đọc) |
 
 ## Nới cho trợ lý tự làm một lệnh (thang tin cậy — 0143)

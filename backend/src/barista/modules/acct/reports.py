@@ -261,7 +261,7 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
         ui.kpi("Số dòng", len(rows)), ui.kpi("Tài khoản chưa ánh xạ", unmapped, tone="red" if unmapped else "green"),
         ui.kpi("Sổ khoá tới", lock, "date", tone="green" if lock is not None and lock >= d_to else "orange",
                hint="kỳ này đã khoá" if lock is not None and lock >= d_to else "kỳ này chưa khoá — số còn đổi được"),
-    ], note="Bấm Xuất Excel để tải file nhập MISA của kỳ. Tài khoản “????” = chưa ánh xạ — sửa ở Kế toán › Ánh xạ tài khoản. Nên khoá kỳ trước khi "
+    ], note="Bấm Xuất Excel để tải file nhập MISA của kỳ. Tài khoản “????” = chưa ánh xạ — sửa ở Cài đặt › Kế toán › Ánh xạ tài khoản. Nên khoá kỳ trước khi "
             "nhập để số đã nộp không đổi.")
 
 

@@ -938,14 +938,14 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
     return page
 
 
-m.screens("docs", (
-    Screen("paper_templates", "Mẫu văn bản", "doc.on.doc", "papers.templates_list", needs_action=True, group="Thiết lập",   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
+m.screens("settings", (
+    Screen("paper_templates", "Mẫu văn bản", "doc.on.doc", "papers.templates_list", needs_action=True, group="Văn bản", pinnable=False,   # rà vai 18/11/2026: màn THIẾT LẬP — chỉ người sửa được thấy trên menu (người đọc dùng kết quả ở màn việc)
            actions=(A("papers.create_template", style="primary"),),
            row_actions=(A("papers.publish_template", bind={"template_id": "id"}, when={"has_draft": [True]}, style="primary"),
                         A("papers.set_template_active", "Ngừng dùng", bind={"template_id": "id"}, preset={"active": False}, when={"state": ["draft", "published"]}),
                         A("papers.set_template_active", "Dùng lại", bind={"template_id": "id"}, preset={"active": True}, when={"state": ["off"]})),
            open=Open("papers.template_view", {"template_id": "id"}, "Xem mẫu")),
-), rank=-2)   # 0231: soạn theo mẫu + mẫu văn bản ngay sau giấy tờ
+), rank=60)   # màn THIẾT LẬP: ở phân hệ Cài đặt, nhóm "Văn bản" — không chiếm chỗ ở menu làm việc
 
 
 # ── .docx khuôn "contract": Quốc hiệu, tên văn bản, số, các mục, bảng, khung ký nhiều bên ──

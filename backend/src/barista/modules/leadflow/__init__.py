@@ -55,7 +55,7 @@ m.consumes("plug")   # điểm cắm của chính module: leadflow.contact_proof
 MEMBERS_ONLY = m.setting(
     "members_only", "Người nhận lead chỉ nhận và thấy lead, căn của [[offering|l]] mình là thành viên", default=False,
     help="Bật: sale (phạm vi chia lead của mình) chỉ được chia, giao, thấy lead và bảng hàng của [[offering|l]] có tên mình trong danh sách thành viên "
-         "(Kinh doanh › Thành viên [[offering|l]]) — chặn ở cơ sở dữ liệu. Trưởng nhóm, quản lý không bị chặn. Tắt: như cũ, ai cũng thấy mọi [[offering|l]].")
+         "(Cài đặt › Kinh doanh › Thành viên [[offering|l]]) — chặn ở cơ sở dữ liệu. Trưởng nhóm, quản lý không bị chặn. Tắt: như cũ, ai cũng thấy mọi [[offering|l]].")
 
 STRATEGIES = {"rotate": "Xoay vòng (người nhận lâu nhất được chia trước)", "least_loaded": "Theo tải (ít lead chưa gọi nhất)"}
 STRATEGY_SHORT = {"rotate": "xoay vòng", "least_loaded": "theo tải (ít lead chưa gọi nhất)"}
@@ -233,7 +233,7 @@ class SetRule(Input):
                                  help="Chỉ cho chế độ điều phối: lead nằm hàng chờ của đội này, trưởng đội chia (có gợi ý người nhận)")
     receivers: Literal["team", "members"] = field("Người nhận", "team", options=RECEIVERS,
                                                   help="Thành viên: chia theo danh sách thành viên của [[offering|l]] của lead — hạng 1 nhận trước, trong hạng "
-                                                       "chia theo trọng số (Kinh doanh › Thành viên [[offering|l]])")
+                                                       "chia theo trọng số (Cài đặt › Kinh doanh › Thành viên [[offering|l]])")
     team_code: str = field("Đội nhận lead", "", options_query="admin.team_options", help="Ai được giao lead (gồm đội con). Trống = cả công ty")
     roles: list[str] = field("Vai được nhận", ["sale"], options_query="admin.role_options",
                              help="Chỉ vai có quyền xem + ghi Khách hàng mới chọn được (không thì người nhận không thấy lead)")
