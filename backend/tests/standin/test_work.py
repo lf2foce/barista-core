@@ -138,12 +138,12 @@ async def test_dbos_sleeps_then_wakes_on_receipt(who: Who, company: UUID, monkey
 
         # GIỮ HẠN sổ DBOS (ADR 0269 mục D): chỉ workflow ĐÃ KẾT THÚC quá hạn bị dọn (cùng các bước của nó); workflow đang ngủ thì không bao giờ
         _, sleeping, _ = await _signed(who, days_ago=40)
-        for _ in range(100):
-            if await owner_val("SELECT status FROM work.items WHERE id = %s", (sleeping,)) == "waiting":
-                break
-            await asyncio.sleep(0.1)
         done_id, live_id = work_runtime.workflow_id(item), work_runtime.workflow_id(sleeping)
         steps = "SELECT count(*) FROM dbos.operation_outputs WHERE workflow_uuid = %s"
+        for _ in range(150):   # "đang ngủ" = việc đã chuyển waiting VÀ sổ DBOS đã ghi bước của nó — hai lần ghi khác giao dịch, máy bận thì cách nhau thấy được
+            if await owner_val("SELECT status FROM work.items WHERE id = %s", (sleeping,)) == "waiting" and await owner_val(steps, (live_id,)) > 0:
+                break
+            await asyncio.sleep(0.1)
         assert await owner_val(steps, (done_id,)) > 0 and await owner_val(steps, (live_id,)) > 0
         assert await work_runtime.prune_once() == 0                                          # vừa xong: còn trong hạn giữ (14 ngày)
         assert await work_runtime.DBOS.get_workflow_status_async(done_id) is not None
