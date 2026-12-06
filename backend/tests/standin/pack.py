@@ -588,6 +588,9 @@ async def plug_field_catalog(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
             "starters": [{"key": "phieu_xac_nhan_don", "name": "Phiếu xác nhận đơn", "abbr": "PXN", "body": ORDER_SLIP, "signers": ["BÊN CUNG CẤP", "KHÁCH HÀNG"]}]}
 
 
+ENTITY_OF: dict[str, str] = {}   # mã đơn → pháp nhân đứng tên đơn (test công ty nhiều pháp nhân đặt; đơn của gói thế vai không có cột pháp nhân)
+
+
 async def plug_field_values(ctx: Ctx, inp: FieldValuesIn) -> dict[str, Any] | None:
     """Đọc bằng quyền NGƯỜI SOẠN (RLS của đơn)."""
     if inp.subject_kind != ORDER:
@@ -597,6 +600,7 @@ async def plug_field_values(ctx: Ctx, inp: FieldValuesIn) -> dict[str, Any] | No
         raise NotFound(f"Không thấy đơn {inp.ref} — sai mã, hoặc bạn không có quyền xem đơn này")
     plan = await ctx.all("SELECT seq, label, due_on, amount_vnd FROM orderdesk.stages WHERE order_id = %s ORDER BY seq", (d["id"],))
     return {"subject_id": d["id"], "ref": d["code"], "title": f"{d['customer']} — {d['title']}", "blocked": "đơn đã huỷ" if d["status"] == "cancelled" else "",
+            "entity_id": ENTITY_OF.get(d["code"]),
             "values": {"order_code": d["code"], "customer_name": d["customer"], "order_title": d["title"], "amount_vnd": d["amount_vnd"],
                        "signed_on": d["signed_on"], "owner_name": await ctx.val("SELECT name FROM core.users WHERE id = %s", (d["owner_id"],)),
                        "stages": plan}}
@@ -729,6 +733,56 @@ def register_lines() -> Module:
     m.plug("crm.offering", "Tra dòng dịch vụ theo mã cho Khách hàng")(plug_offering)
     m.plug("crm.offering_options", "Danh sách dòng dịch vụ cho Khách hàng", resource="orderdesk")(plug_offering_options)
     m.plug("crm.lead_story", "Đơn dịch vụ trên hành trình khách", resource="orderdesk")(plug_lead_story)
+    return m
+
+
+# ── Ô GÓP + mẫu công văn (ADR 0279 lát 2) — module THỨ BA của gói, KHAI RIÊNG (``register_fee_papers``): góp ô "phí đã thu / còn lại" vào loại hồ sơ đơn
+# (``extends``) — đúng hình gói hoa hồng góp vào giao dịch của gói BĐS — số đọc bằng quyền NGƯỜI SOẠN qua ``papers.field_extra``; mẫu gợi ý khuôn công văn
+# dùng tiếp dãy số của giấy ``order_fee_request`` mà ``draft_fee_request`` (đường soạn sẵn nội dung) đã cấp. ──
+
+FEE_PAPERS_MODULE = "orderfees"
+FEE_FIELDS = [{"key": "fee_vnd", "label": "Phí dịch vụ", "kind": "amount"}, {"key": "fee_paid_vnd", "label": "Phí đã thu", "kind": "amount"},
+              {"key": "fee_rest_vnd", "label": "Phí còn phải thu", "kind": "amount"}]
+FEE_REQUEST = """# Giấy đề nghị thanh toán
+Căn cứ đơn dịch vụ {{order_code}} ký ngày {{signed_on}} giữa {{entity_name}} và {{customer_name}};
+Chúng tôi đề nghị Quý khách thanh toán phí dịch vụ còn lại: {{fee_rest_vnd}} (bằng chữ: {{fee_rest_vnd|chu}}).
+Trân trọng cảm ơn./."""
+FEE_STARTER = {"key": "de_nghi_thanh_toan_phi_don", "name": "Đề nghị thanh toán phí đơn", "abbr": "ĐNTT", "body": FEE_REQUEST, "layout": "official",
+               "series": "order_fee_request", "recipient": "{{customer_name}}", "summary": "V/v thanh toán phí đơn {{order_code}}",
+               "receivers": ["Như trên;", "Lưu: VT, KT."], "authority": "papers.office"}   # kế toán lập + ban hành (như giấy cũ cùng dãy)
+FEE_STARTERS = [FEE_STARTER]   # mẫu gợi ý gói góp (test thay danh sách để thử ``replaces``)
+
+
+class FieldExtraIn(Input):
+    subject_kind: str
+    subject_id: str
+    ref: str
+    part: str = ""   # phần của hồ sơ giấy nói tới (đơn chỉ có một khoản phí ⇒ không dùng)
+
+
+async def plug_fee_catalog(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    return {"subject_kind": ORDER, "extends": True, "fields": FEE_FIELDS, "starters": FEE_STARTERS}
+
+
+async def plug_fee_values(ctx: Ctx, inp: FieldExtraIn) -> dict[str, Any] | None:
+    """Số phí của một đơn — số của KẾ TOÁN cả công ty, đọc bằng QUYỀN NGƯỜI SOẠN (nguồn phí thuộc module đơn: module này không đọc qua hợp đồng hệ
+    thống). Người soạn không có quyền Kế toán cả công ty / không thấy khoản phí ⇒ không góp (ô trống, giấy báo thiếu)."""
+    if inp.subject_kind != ORDER or not ctx.p.has_scope("acct", "all"):
+        return None
+    try:
+        fee = await ctx.call("acct.receivable_detail", code=inp.part or f"PD-{inp.ref}")   # giấy cho MỘT khoản (phần của hồ sơ) ⇒ đúng khoản đó
+    except NotFound:
+        return None
+    if fee["status"] == "void":
+        return None
+    return {"values": {"fee_vnd": fee["amount_vnd"], "fee_paid_vnd": fee["paid_vnd"], "fee_rest_vnd": fee["amount_vnd"] - fee["paid_vnd"]}}
+
+
+def register_fee_papers() -> Module:
+    """Khai module góp ô phí vào hồ sơ đơn (gọi SAU ``register()``, trong lúc fixture ``standin`` còn giữ gói)."""
+    m = Module(FEE_PAPERS_MODULE, "Giấy phí đơn", pack=PACK)
+    m.plug("papers.field_catalog", "Ô phí đơn góp vào hồ sơ đơn cho Soạn thảo")(plug_fee_catalog)
+    m.plug("papers.field_extra", "Số phí một đơn cho Soạn thảo", resource="orderdesk")(plug_fee_values)
     return m
 
 

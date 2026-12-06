@@ -467,6 +467,7 @@ def test_new_documents_get_the_official_layout_by_kind() -> None:
     mô tả, ngày ghi đúng thể thức (ngày < 10 và tháng 1, 2 có số 0), tên công ty do code điền, công văn không có tên loại trong ký hiệu."""
     from datetime import date
 
+    from barista.kernel import print_layout
     from barista.modules.word import forms
 
     assert forms.infer("Công văn gửi đối tác về lịch làm việc") == "cong_van"
@@ -474,8 +475,8 @@ def test_new_documents_get_the_official_layout_by_kind() -> None:
     assert forms.infer("Biên bản họp giao ban tuần") == "bien_ban"
     assert forms.infer("Thư cảm ơn khách hàng") == "thu"
     assert forms.infer("viết giúp một đoạn giới thiệu") == "trang"
-    assert forms._date_line(date(2026, 2, 5)) == "……, ngày 05 tháng 02 năm 2026"
-    assert forms._date_line(date(2026, 11, 22)) == "……, ngày 22 tháng 11 năm 2026"
+    assert print_layout.date_line("", date(2026, 2, 5)) == "……, ngày 05 tháng 02 năm 2026"
+    assert print_layout.date_line("", date(2026, 11, 22)) == "……, ngày 22 tháng 11 năm 2026"
     for key in forms.FORMS:
         model = dm.read(forms.build(key, {"name": "Công ty Mẫu"}, date(2026, 11, 22)))
         text = dm.plain_text(model)

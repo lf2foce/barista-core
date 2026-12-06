@@ -36,6 +36,7 @@ from barista.api import (
     metrics,
     notify,
     onboard,
+    print_layout,
     ratelimit,
     record_files,
     regulations,
@@ -105,7 +106,7 @@ type Ctx = _Ctx
 # gọi model NGOÀI giao dịch.
 type Prep = _Prep
 
-__version__ = "1.93.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "1.94.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)
@@ -307,6 +308,17 @@ __version__ = "1.93.0"   # 1.4: Module.command(import_rows=…) (0151) · 1.5: b
 #                              dạng dữ liệu (tên, vai, ảnh hay không, đường tải) để thẻ của gói tự bố cục: ảnh thành ``ui.b_image``. Không migration
 #                         1.93: phân hệ "settings" (Cài đặt) — gói góp màn cấu hình bằng ``m.screens("settings", …)``; giấy khuôn official chỉ đọc / nhận
 #                              ``content.blocks`` (ADR 0279, migration base/005). Gói góp màn vào Cài đặt hoặc gửi ``blocks`` khai ``requires-core >= 1.93``
+#                         1.94 (ADR 0279 lát 2, CHỈ THÊM): ``print_layout`` — khuôn in NĐ 30 dùng chung (đầu, tên loại, Kính gửi, khối ký). Mẫu văn bản có KHUÔN IN
+#                              (``layout`` contract | official) + phần thể thức có ô (``recipient`` / ``summary`` / ``receivers``, họ tên dưới chỗ ký ``NHÃN = {{ô}}``) + DÃY SỐ
+#                              (``series``: mẫu mặc định của gói dùng tiếp dãy số của loại giấy gói đã cấp); mẫu gợi ý của gói (``starters``) nhận các khoá đó.
+#                              ``papers.field_catalog`` nhận ``extends: True`` — gói GÓP ô / mẫu vào loại hồ sơ của gói khác; số của ô góp qua điểm cắm mới
+#                              ``papers.field_extra`` (vào ``{subject_kind, subject_id, ref, part}``, trả ``{values}`` hoặc None; đọc bằng quyền người soạn).
+#                              ``papers.start_draft`` nhận ``template_key`` (nút của gói lập đúng mẫu mặc định của mình) + ``part`` (giấy cho MỘT phần của hồ sơ —
+#                              vd một khoản phí trong hồ sơ; lưu ở giấy, ô góp tính đúng phần đó tới lúc cấp số). Mẫu gợi ý nhận ``replaces`` (mã mẫu mặc định
+#                              cũ: cài bộ mặc định thì mẫu cũ công ty chưa sửa ngừng dùng). ``Pack(records=…)``: phần tử thứ tư tuỳ chọn = các gói khác dòng đó
+#                              cần (cài khi đủ gói, lúc bật gói nào sau). ``papers.save_draft`` giữ hợp đồng vào cũ;
+#                              nội dung LƯU một hình (``signers`` [{who, name}], ``handout.blocks``). Migration base/006 — CẦN BẢO TRÌ. Gói dùng các khoá mới khai
+#                              ``requires-core >= 1.94``
 
 __all__ = [
     "VN",
@@ -403,6 +415,7 @@ __all__ = [
     "parse_phone",
     "phone_display",
     "phone_search",
+    "print_layout",
     "ratelimit",
     "record_files",
     "reflow",

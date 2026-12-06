@@ -115,29 +115,55 @@ def text_of(blocks: list[dict[str, Any]]) -> str:
 
 
 def sections(blocks: list[dict[str, Any]], title: str = "Nội dung") -> list[dict[str, Any]]:
-    """Thân giấy ⇒ các mục của trang xem: chữ liền thành một mục, mỗi bảng một mục bảng thật — đúng thứ tự trên giấy."""
+    """Thân giấy ⇒ các mục của trang xem, đúng thứ tự trên giấy: mỗi tiêu đề mở một mục mang tên đó, chữ liền thành một mục, mỗi bảng một mục bảng thật.
+    Mục đầu chưa có tiêu đề mang ``title``."""
     out: list[dict[str, Any]] = []
     buf: list[str] = []
+    name = title
 
     def flush() -> None:
+        nonlocal name
         if buf:
-            out.append(ui.section(title if not out else "", text="\n\n".join(buf)))
+            out.append(ui.section(name, text="\n\n".join(buf)))
             buf.clear()
+            name = ""
 
     for b in blocks:
-        if b["type"] == "table":
+        if b["type"] == "heading":
             flush()
-            out.append(ui.section("", table={"columns": b["columns"], "rows": b["rows"], "total": b.get("total") or []}))
+            name = b.get("text") or ""
+        elif b["type"] == "table":
+            flush()
+            out.append(ui.section(name, table={"columns": b["columns"], "rows": b["rows"], "total": b.get("total") or []}))
+            name = ""
         elif b.get("text"):
             buf.append(("- " if b["type"] == "bullet" else "") + b["text"])
     flush()
     return out or [ui.section(title, text="")]
 
 
-def render(doc: Any, blocks: list[dict[str, Any]], *, size: float, gap_after_table: bool = False) -> None:
-    """Dựng thân vào tài liệu python-docx đang mở — MỘT bộ cho mọi khuôn có thể thức; khuôn chỉ quyết cỡ chữ và khung quanh (đầu trang, khối ký)."""
+def from_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mục của tài liệu gửi khách do gói đưa vào (``{title, table?, lines?, note?}``) ⇒ khối của thân giấy (ADR 0279 lát 2 — một hình lưu, một bộ dựng):
+    tiêu đề mục · bảng (cột số cuối căn phải) · từng dòng là một đoạn; mục ``note`` in nghiêng."""
+    out: list[dict[str, Any]] = []
+    for x in sections:
+        if x.get("title"):
+            out.append({"type": "heading", "text": str(x["title"])})
+        if tb := x.get("table"):
+            n = len(tb["columns"])
+            out.append({"type": "table", "columns": list(tb["columns"]), "rows": [list(r) for r in tb["rows"]], "align": ["l"] * (n - 1) + ["r"],
+                        **({"total": list(tb["total"])} if tb.get("total") else {})})
+        for line in x.get("lines") or []:
+            out.append({"type": "para", "text": str(line), **({"runs": [{"t": str(line), "i": True}]} if x.get("note") else {})})
+    return check(out)
+
+
+def render(doc: Any, blocks: list[dict[str, Any]], *, size: float, gap_after_table: bool = False, accent: tuple[int, int, int] | None = None,
+           indent: bool = True) -> None:
+    """Dựng thân vào tài liệu python-docx đang mở — MỘT bộ cho mọi khuôn (công văn, hợp đồng, tài liệu gửi khách); khuôn chỉ quyết cỡ chữ, màu tiêu đề
+    (``accent``), thụt đầu dòng và khung quanh (đầu trang, khối ký)."""
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Cm, Pt
+    from docx.shared import Cm, Pt, RGBColor
 
     center, right, just = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.JUSTIFY
     aligns = {"c": center, "r": right, "l": WD_ALIGN_PARAGRAPH.LEFT}
@@ -162,7 +188,10 @@ def render(doc: Any, blocks: list[dict[str, Any]], *, size: float, gap_after_tab
 
     for b in blocks:
         if b["type"] == "heading":
-            para(doc, b, bold=True, size=size, after=4)
+            h = para(doc, b, bold=True, size=size + (1 if accent else 0), after=4)
+            if accent:
+                for r in h.runs:
+                    r.font.color.rgb = RGBColor(*accent)
         elif b["type"] == "bullet":
             para(doc, b, size=size, align=just, lead="- ").paragraph_format.left_indent = Cm(0.5)
         elif b["type"] == "table":
@@ -191,4 +220,4 @@ def render(doc: Any, blocks: list[dict[str, Any]], *, size: float, gap_after_tab
         elif b.get("list") == "numbered":
             para(doc, b, size=size, align=just).paragraph_format.left_indent = Cm(0.5)
         else:
-            para(doc, b, size=size, align=just, indent=True)
+            para(doc, b, size=size, align=just if indent else None, indent=indent)

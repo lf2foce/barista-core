@@ -10,7 +10,6 @@ import base64
 import io
 import logging
 import re
-from datetime import date
 from typing import Any, Literal
 from urllib.parse import quote
 from uuid import UUID
@@ -94,7 +93,8 @@ PRINT_COLUMNS = ("short_name", "phone", "city", "signer_title", "signer_name")  
 async def settings(ctx: Ctx, entity_id: Any = None) -> dict[str, Any]:
     """Thông tin công ty in trên giấy — MỘT nguồn (ADR 0269): pháp nhân (``core.legal_entities``: tên, mã số thuế, địa chỉ + các ô in giấy) và tài khoản
     nhận tiền của pháp nhân ở Tài chính (``acct.paper_bank_account``; gói Tài chính tắt ⇒ trống). ``entity_id`` = pháp nhân đứng tên giấy (trống = pháp
-    nhân mặc định); ô in giấy pháp nhân đó để trống ⇒ lấy của pháp nhân mặc định. Tên công ty luôn là tên pháp nhân mặc định, in HOA."""
+    nhân mặc định); ô in giấy pháp nhân đó để trống ⇒ lấy của pháp nhân mặc định. Tên công ty (``company_name``) luôn là tên pháp nhân mặc định, in HOA;
+    tên in ở ĐẦU GIẤY là pháp nhân đứng tên (``entity_name`` — pháp nhân ban hành, NĐ 30)."""
     rows = await ctx.all("""SELECT id, is_default, name, tax_code, address, short_name, phone, city, signer_title, signer_name
                             FROM core.legal_entities WHERE is_default OR id = %s::uuid""", (str(entity_id) if entity_id else None,))
     main = next((r for r in rows if r["is_default"]), {})
@@ -108,7 +108,7 @@ async def settings(ctx: Ctx, entity_id: Any = None) -> dict[str, Any]:
         bank = await ctx.call_system_optional("acct.paper_bank_account", entity_id=e["id"]) or {}
         if bank.get("account_no"):
             break
-    return {"company_name": (main.get("name") or "").upper(), "short_name": pick("short_name"), "address": pick("address"), "tax_code": pick("tax_code"),
+    return {"company_name": (main.get("name") or "").upper(), "entity_name": (own.get("name") or "").upper(), "short_name": pick("short_name"), "address": pick("address"), "tax_code": pick("tax_code"),
             "phone": pick("phone"), "bank_account": bank.get("account_no", ""), "bank_name": bank.get("bank", ""), "city": pick("city"),
             "signer_title": pick("signer_title"), "signer_name": pick("signer_name")}
 
@@ -213,17 +213,17 @@ class Draft(Input):
 async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
     """Hợp đồng HẸP cho gói: gói đã kiểm quyền người soạn (lệnh soạn của gói khai ``resource="papers"``) và lấy số liệu bằng quyền người đó;
     ở đây chỉ lưu. Khuôn ``official``: {blocks (thân giấy — ``body.py``), receivers?, signature: single|two_party|requester, requester?};
-    ``handout`` (không cấp số; mặc định gửi khách, ``internal: true`` = hồ sơ nội bộ): {handout: {headline, for?, internal?, facts: [[nhãn, giá trị]], sections: [{title, lines?, table?, note?}]}}."""
+    ``handout`` (không cấp số; mặc định gửi khách, ``internal: true`` = hồ sơ nội bộ): {handout: {headline, for?, internal?, facts: [[nhãn, giá trị]], sections: [{title, lines?, table?, note?}]}}.
+    Hình LƯU là một (ADR 0279 lát 2): khối ký thành ``signers`` [{who, name}] (rỗng = một người ký theo chức vụ), mục tài liệu gửi khách thành ``blocks``.
+    Giấy có câu chữ CÔNG TY tự sửa (đề nghị, biên bản…) nên là MẪU của gói (``papers.start_draft`` + ``template_key``), không ghép chữ ở đây."""
     if not re.fullmatch(r"[a-z_]+", inp.kind) or inp.kind == LETTER or inp.kind.startswith(compose.KIND_PREFIX):
         raise Invalid("Mã loại giấy chỉ chữ thường / gạch dưới, khác công văn và khác dãy của mẫu văn bản (mau_…)")
     if inp.layout == "handout" and not isinstance(inp.content.get("handout"), dict):
         raise Invalid("Tài liệu gửi khách cần nội dung handout")
-    content = inp.content
-    if inp.layout == "official":   # MỘT hình lưu (ADR 0279): thân giấy là danh sách khối
-        try:
-            body.check(content.get("blocks"))
-        except ValueError as e:
-            raise Invalid(str(e)) from None
+    try:   # MỘT hình lưu (ADR 0279): thân giấy là danh sách khối, khối ký là danh sách bên ký
+        content = _official(inp.content) if inp.layout == "official" else {"handout": _handout(inp.content["handout"])}
+    except (ValueError, KeyError, TypeError) as e:
+        raise Invalid(f"Nội dung giấy sai hình: {e}") from None
     authority = inp.authority or OFFICE
     if authority not in registry.RESOURCES:
         raise Invalid(f"Thẩm quyền {authority} chưa được khai (tài nguyên của module)")
@@ -232,6 +232,26 @@ async def save_draft(ctx: Ctx, inp: Draft) -> dict[str, Any]:
     return await _insert(ctx, kind=inp.kind, kind_label=inp.kind_label, title=inp.title.upper(), abbr=inp.abbr.upper(), layout=inp.layout,
                          summary=inp.summary, recipient=inp.recipient, content=content, ref=inp.ref, authority=authority,
                          subject_kind=inp.subject_kind, subject_id=inp.subject_id)
+
+
+SIGNATURES = {"single": (), "two_party": ("ĐẠI DIỆN BÊN A", "ĐẠI DIỆN BÊN B"), "requester": ("NGƯỜI ĐỀ NGHỊ", "KẾ TOÁN", "GIÁM ĐỐC DUYỆT")}
+
+
+def _official(c: dict[str, Any]) -> dict[str, Any]:
+    """Công văn / giấy gói soạn ⇒ hình lưu: {blocks, receivers, signers: [{who, name}]} — ``signature`` (kiểu ký có sẵn) đổi thành các bên ký."""
+    kind = c.get("signature") or "single"
+    if kind not in SIGNATURES:
+        raise ValueError(f"kiểu ký lạ {kind}")
+    signers = [{"who": w, "name": str(c.get("requester") or "") if kind == "requester" and i == 0 else ""} for i, w in enumerate(SIGNATURES[kind])]
+    return {"blocks": body.check(c.get("blocks")), "receivers": [str(x) for x in c.get("receivers") or []], "signers": signers}
+
+
+def _handout(h: dict[str, Any]) -> dict[str, Any]:
+    """Tài liệu gửi khách ⇒ hình lưu: đầu tài liệu (headline, for, facts) + ``blocks`` (mục ⇒ khối — ``body.from_sections``)."""
+    if not isinstance(h, dict) or not h.get("headline"):
+        raise ValueError("tài liệu gửi khách cần headline")
+    return {**{k: h[k] for k in ("headline", "for", "internal", "facts_title") if k in h}, "facts": [[str(a), str(b)] for a, b in h.get("facts") or []],
+            "blocks": body.from_sections(h.get("sections") or [])}
 
 
 class Letter(Input):
@@ -248,7 +268,7 @@ async def draft_letter(ctx: Ctx, inp: Letter) -> dict[str, Any]:
     content = {
         "blocks": body.parse_free(inp.body),
         "receivers": ["Như trên;", *[f"{x.strip()};" for x in inp.receivers.split(";") if x.strip()], "Lưu: VT."],
-        "signature": "single",
+        "signers": [],   # một người ký theo chức vụ (khối ký của khuôn công văn)
     }
     return await _insert(ctx, kind=LETTER, kind_label="Công văn", title="", abbr="", layout="official", summary=f"V/v {subject}",
                          recipient=inp.recipient, content=content, ref="")
@@ -292,12 +312,13 @@ async def issue(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
         raise Invalid(f"{d['kind_label']} là tài liệu gửi khách — không cần ban hành / cấp số")
     if d["status"] != "draft":
         raise Invalid(f"Giấy đã {status_label(d).lower()}")
+    entity = d["entity_id"]
     if d["template_version_id"] is not None:   # soạn từ mẫu (0118 / 0251): đọc số mới nhất bằng quyền người bấm, còn ô thiếu ⇒ chặn; đủ ⇒ chốt nội dung
-        await compose.freeze(ctx, d)
+        entity = await compose.freeze(ctx, d)   # + pháp nhân đứng tên theo hồ sơ lúc chốt
     await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"papers:{ctx.p.tenant_id}:{d['kind']}:{d['year']}",))
     n = int(await ctx.val("SELECT coalesce(max(number), 0) + 1 FROM papers.documents WHERE kind = %s AND year = %s",
                           (d["kind"], d["year"])))
-    s = await settings(ctx)
+    s = await settings(ctx, entity)   # số ký hiệu, địa danh, người ký: của pháp nhân đứng tên giấy
     if lacking := [label for key, label in (("city", "địa danh ghi ngày tháng"), ("signer_title", "chức vụ người ký")) if not s[key]]:
         # không điền thay công ty (trước: mặc định "Hà Nội" / "GIÁM ĐỐC" viết cứng) — trống ⇒ chặn cấp số, chỉ chỗ khai như các ô công ty khác
         raise Invalid(f"Công ty chưa khai {', '.join(lacking)} — Quản trị khai một lần ở Quản trị › Thông tin công ty trên giấy tờ")
@@ -531,31 +552,14 @@ async def export(ctx: Ctx, inp: PaperRef) -> dict[str, Any]:
     if d["status"] == "draft" and d["template_version_id"] is not None:   # bản chưa cấp số theo mẫu: số MỚI NHẤT của hồ sơ, bằng quyền người tải (0251)
         d = await compose.live_document(ctx, d)
     # dựng theo dữ liệu hiện tại: bản chưa cấp số, và giấy cấp số TRƯỚC ADR 0249 lát 4 (công văn tự do chưa cất tệp lúc cấp số)
-    data = render_docx(d, await settings(ctx))
+    data = render_docx(d, await settings(ctx, d["entity_id"]))
     return {"filename": f"{file_name(d).split(' ')[0]}.docx", "docx_b64": base64.b64encode(data).decode()}
-
-
-def _d(v: Any) -> str:
-    if isinstance(v, str):
-        v = date.fromisoformat(v[:10])
-    return f"{v:%d/%m/%Y}" if isinstance(v, date) else "…/…/……"
-
-
-def _table_text(t: dict[str, Any]) -> list[str]:
-    lines = [" | ".join(t["columns"]), *[" | ".join(r) for r in t["rows"]]]
-    if t.get("total"):
-        lines.append(" | ".join(t["total"]))
-    return ["\n".join(lines)]
-
-
-def _section_text(sec: dict[str, Any]) -> str:
-    return "\n".join([*sec.get("lines", []), *(_table_text(sec["table"]) if sec.get("table") else [])])
 
 
 def _handout_page(d: dict[str, Any]) -> dict[str, Any]:
     h = d["content"]["handout"]
     page = ui.detail(h["headline"], [ui.section(h.get("facts_title") or "Thông tin", [ui.field(k, v) for k, v in h.get("facts", [])]),
-                                     *(ui.section(x["title"], text=_section_text(x)) for x in h.get("sections", []))],
+                                     *body.sections(h.get("blocks") or [], "")],
                      subtitle=" · ".join(x for x in (h.get("for", ""), d["kind_label"]) if x))
     page["links"] = [{"title": "Tải .docx" if h.get("internal") else "Tải .docx gửi khách", "path": f"/v1/papers/{d['id']}/docx",
                       "filename": f"{d['kind_label']} {d['ref'].replace('/', ' ')}.docx".strip()}]
@@ -565,116 +569,41 @@ def _handout_page(d: dict[str, Any]) -> dict[str, Any]:
 # ── .docx theo thể thức Nghị định 30/2020/NĐ-CP (Phụ lục I) ──
 
 def render_docx(d: dict[str, Any], s: dict[str, Any]) -> bytes:
-    from docx import Document
-    from docx.enum.table import WD_TABLE_ALIGNMENT
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.oxml.ns import qn
-    from docx.shared import Cm, Pt
+    """.docx của giấy: khuôn công văn (Nghị định 30) / hợp đồng / tài liệu gửi khách — thể thức từ khuôn in chung (``kernel/print_layout``), thân từ
+    ``body.render`` (ADR 0279 lát 2: một bộ dựng thân, một khuôn thể thức)."""
+    from barista.kernel import print_layout as pl
 
     if d["layout"] == "handout":
         return _render_handout(d, s)
     if d["layout"] == CONTRACT:
         return compose.render_contract(d, s)
-    doc = Document()
-    sec = doc.sections[0]
-    sec.page_width, sec.page_height = Cm(21), Cm(29.7)  # A4
-    sec.top_margin, sec.bottom_margin, sec.left_margin, sec.right_margin = Cm(2), Cm(2), Cm(3), Cm(1.5)
-    from docx.styles.style import ParagraphStyle
-
-    normal = doc.styles["Normal"]
-    assert isinstance(normal, ParagraphStyle)
-    normal.font.name = "Times New Roman"
-    normal.font.size = Pt(13)
-    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")  # type: ignore[union-attr]
-    normal.paragraph_format.space_after = Pt(6)
-
-    def para(cell_or_doc: Any, text: str = "", *, bold: bool = False, italic: bool = False, size: float = 13,
-             align: Any = None, underline: bool = False, indent: bool = False, upper: bool = False) -> Any:
-        p = cell_or_doc.add_paragraph()
-        if align is not None:
-            p.alignment = align
-        if indent:
-            p.paragraph_format.first_line_indent = Cm(1)
-        p.paragraph_format.space_after = Pt(3)
-        r = p.add_run(text.upper() if upper else text)
-        r.bold, r.italic, r.underline, r.font.size = bold, italic, underline, Pt(size)
-        return p
-
     c = d["content"]
-    draft = d["status"] == "draft"
-    issued: date = d["issued_on"] or today()
-    center, right = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
-
-    if draft:
-        para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], bold=True, size=12, align=right)
-    # Phần đầu: tên cơ quan + số ký hiệu (trái) | Quốc hiệu, tiêu ngữ, địa danh ngày tháng (phải)
-    head = doc.add_table(rows=1, cols=2)
-    head.alignment = WD_TABLE_ALIGNMENT.CENTER
-    left, right_cell = head.rows[0].cells
-    left.width, right_cell.width = Cm(6.5), Cm(10)
-    left.paragraphs[0].text = ""
-    para(left, s["company_name"] or "TÊN CÔNG TY", bold=True, size=12, align=center, upper=True)
-    para(left, "———", size=10, align=center)
+    doc = pl.new_document()
+    if d["status"] == "draft":
+        pl.para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], size=12, bold=True, align="right")
     number = d["symbol"] or (f"    /{d['abbr']}-{s['short_name'] or 'CT'}" if d["abbr"] else f"    /{s['short_name'] or 'CT'}-VP")
-    para(left, f"Số: {number}", size=13, align=center)
-    if not d["title"]:   # công văn: trích yếu dưới số ký hiệu
-        para(left, d["summary"], size=12, align=center)
-    right_cell.paragraphs[0].text = ""
-    para(right_cell, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", bold=True, size=12, align=center)
-    para(right_cell, "Độc lập - Tự do - Hạnh phúc", bold=True, size=13, align=center, underline=True)
-    para(right_cell, f"{s['city'] or '……'}, ngày {issued.day:02d} tháng {issued.month:02d} năm {issued.year}", italic=True,
-         size=13, align=center)
-
-    # Tên loại + trích yếu (văn bản có tên loại); "Kính gửi"
+    pl.head(doc, org=s["entity_name"] or "", number=number, dated=pl.date_line(s["city"] or "", d["issued_on"]),
+            about="" if d["title"] else d["summary"])   # công văn: trích yếu dưới số ký hiệu; văn bản có tên loại: dưới tên loại
     if d["title"]:
-        para(doc, "")
-        para(doc, d["title"], bold=True, size=14, align=center)
-        if d["summary"]:
-            para(doc, d["summary"], bold=True, size=14, align=center)
-    if d["recipient"] and c.get("signature") != "two_party":   # biên bản hai bên: không "Kính gửi"
-        para(doc, f"Kính gửi: {d['recipient']}", size=14, align=center)
-
+        pl.title(doc, d["title"], d["summary"])
+    if d["recipient"]:
+        pl.to(doc, d["recipient"])
     body.render(doc, c["blocks"], size=14)
-
-    # Phần ký
-    para(doc, "")
-    kind = c.get("signature", "single")
-    if kind == "two_party":
-        sig = doc.add_table(rows=1, cols=2).rows[0].cells
-        for cell, who in zip(sig, ("ĐẠI DIỆN BÊN A", "ĐẠI DIỆN BÊN B"), strict=True):
-            cell.paragraphs[0].text = ""
-            para(cell, who, bold=True, size=13, align=center)
-            para(cell, "(Ký, ghi rõ họ tên, đóng dấu)", italic=True, size=12, align=center)
-        para(sig[0], "\n\n" + (s["signer_name"] or ""), bold=True, size=13, align=center)
-    elif kind == "requester":
-        sig = doc.add_table(rows=1, cols=3).rows[0].cells
-        for cell, who in zip(sig, ("NGƯỜI ĐỀ NGHỊ", "KẾ TOÁN", "GIÁM ĐỐC DUYỆT"), strict=True):
-            cell.paragraphs[0].text = ""
-            para(cell, who, bold=True, size=12, align=center)
-            para(cell, "(Ký, ghi rõ họ tên)", italic=True, size=11, align=center)
-        para(sig[0], "\n\n" + c.get("requester", ""), bold=True, size=12, align=center)
+    for n in c.get("notes") or []:   # dữ kiện người nhập (giấy theo mẫu): luôn in, ngay trên khối ký
+        pl.para(doc, n, size=11, italic=True)
+    if signers := c.get("signers"):
+        pl.sign_columns(doc, [(x["who"], x.get("name") or "") for x in signers])
     else:
-        sig = doc.add_table(rows=1, cols=2).rows[0].cells
-        sig[0].paragraphs[0].text = ""
-        p = para(sig[0], "Nơi nhận:", bold=True, italic=True, size=12)
-        p.paragraph_format.space_after = Pt(0)
-        for rcv in c.get("receivers", ["Như trên;", "Lưu: VT."]):
-            q = para(sig[0], f"- {rcv}", size=11)
-            q.paragraph_format.space_after = Pt(0)
-        sig[1].paragraphs[0].text = ""
-        para(sig[1], s["signer_title"] or "……", bold=True, size=13, align=center, upper=True)
-        para(sig[1], "(Ký, ghi rõ họ tên, đóng dấu)", italic=True, size=12, align=center)
-        para(sig[1], "\n\n" + (s["signer_name"] or ""), bold=True, size=13, align=center)
-
+        pl.sign_single(doc, receivers=c.get("receivers") or ["Như trên;", "Lưu: VT."], authority=[s["signer_title"] or pl.GAP],
+                       name=s["signer_name"] or "")
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
 def _render_handout(d: dict[str, Any], s: dict[str, Any]) -> bytes:
-    """Tài liệu gửi khách: trình bày như tài liệu bán hàng (không Quốc hiệu, không số ký hiệu, không chữ ký) — số y như lúc soạn."""
+    """Tài liệu gửi khách (không cấp số, không thể thức hành chính): dòng công ty, tên loại, tiêu đề, bảng thông tin, rồi THÂN bằng bộ dựng chung."""
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt, RGBColor
     from docx.styles.style import ParagraphStyle
@@ -691,10 +620,8 @@ def _render_handout(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Arial")  # type: ignore[union-attr]
 
     def para(text: str, *, bold: bool = False, italic: bool = False, size: float = 11, color: tuple[int, int, int] | None = None,
-             align: Any = None, after: float = 4) -> None:
+             after: float = 4) -> None:
         p = doc.add_paragraph()
-        if align is not None:
-            p.alignment = align
         p.paragraph_format.space_after = Pt(after)
         r = p.add_run(text)
         r.bold, r.italic, r.font.size = bold, italic, Pt(size)
@@ -710,31 +637,16 @@ def _render_handout(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     para(h["headline"], bold=True, size=18, after=2)
     if h.get("for"):
         para(h["for"], italic=True, size=12, after=8)
-    table = doc.add_table(rows=0, cols=2)
-    table.style = "Table Grid"
-    for k, v in h.get("facts", []):
-        cells = table.add_row().cells
-        cells[0].text, cells[1].text = k, v
-        cells[0].paragraphs[0].runs[0].bold = True
-        cells[0].width, cells[1].width = Cm(5), Cm(12)
-    for x in h.get("sections", []):
+    if h.get("facts"):
+        table = doc.add_table(rows=0, cols=2)
+        table.style = "Table Grid"
+        for k, v in h["facts"]:
+            cells = table.add_row().cells
+            cells[0].text, cells[1].text = k, v
+            cells[0].paragraphs[0].runs[0].bold = True
+            cells[0].width, cells[1].width = Cm(5), Cm(12)
         para("", after=2)
-        para(x["title"], bold=True, size=12, color=blue, after=3)
-        if tb := x.get("table"):
-            t = doc.add_table(rows=1, cols=len(tb["columns"]))
-            t.style = "Table Grid"
-            for j, col in enumerate(tb["columns"]):
-                t.rows[0].cells[j].text = col
-                t.rows[0].cells[j].paragraphs[0].runs[0].bold = True
-            total = tb.get("total") or []
-            for row in [*tb["rows"], *([[""] * (len(tb["columns"]) - len(total)) + total] if total else [])]:
-                cells = t.add_row().cells
-                for j, v in enumerate(row):
-                    cells[j].text = v
-                    if j == len(row) - 1:
-                        cells[j].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        for line in x.get("lines", []):
-            para(line, italic=bool(x.get("note")), size=10 if x.get("note") else 11)
+    body.render(doc, h.get("blocks") or [], size=11, accent=blue, indent=False)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -845,7 +757,7 @@ async def _store_issued(ctx: Ctx, paper_id: UUID) -> UUID:
     d = await ctx.one("SELECT * FROM papers.documents WHERE id = %s", (paper_id,))
     assert d is not None
     name = f"{d['symbol'].replace('/', '-')} {d['kind_label']}.docx"
-    stored = await files.put(ctx, render_docx(d, await settings(ctx)), name, DOCX)
+    stored = await files.put(ctx, render_docx(d, await settings(ctx, d["entity_id"])), name, DOCX)
     await ctx.exec("INSERT INTO papers.files (document_id, file_id, role, filename, created_by) VALUES (%s, %s, 'issued', %s, %s)",
                    (d["id"], stored.id, name, ctx.p.user_id))
     return stored.id

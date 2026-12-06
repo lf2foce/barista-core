@@ -1,1 +1,1 @@
-{"maintenance": ["004_company_freeze.sql", "005_paper_blocks.sql"]}
+{"maintenance": ["004_company_freeze.sql", "005_paper_blocks.sql", "006_paper_templates_official.sql"]}

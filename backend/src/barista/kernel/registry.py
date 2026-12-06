@@ -778,8 +778,10 @@ class Pack:
     context: tuple[tuple[str, str], ...] = ()                          # (truy vấn, nhãn): danh mục ngắn nạp sẵn vào lời dặn trợ lý
     vocab: dict[str, str] = field(default_factory=dict)               # từ vựng MẶC ĐỊNH của ngành (0124): khoá khái niệm → nhãn; bật gói ⇒ công ty có sẵn
     rank_metric: str = ""                                              # chỉ số bảng xếp hạng KPI mở sẵn khi công ty bật gói này (0124) — khoá ``Module.metric``
-    # dòng cấu hình MẶC ĐỊNH của gói ghi qua đúng lệnh của module sở hữu (0153): (lệnh, khoá, đầu vào) — vd chặng lead mặc định qua ``crm.save_stage``
-    records: tuple[tuple[str, str, dict[str, Any]], ...] = ()
+    # dòng cấu hình MẶC ĐỊNH của gói ghi qua đúng lệnh của module sở hữu (0153): (lệnh, khoá, đầu vào) — vd chặng lead mặc định qua ``crm.save_stage``.
+    # Phần tử thứ tư tuỳ chọn (api 1.94): các GÓI KHÁC dòng đó cần (vd mẫu giấy gói góp vào loại hồ sơ của gói khác) — cài khi cả gói này lẫn các gói đó
+    # đang bật, lúc bật gói nào sau (như mẫu quy trình bám đối tượng của gói khác); chưa đủ gói ⇒ không thuộc kế hoạch, không ghi nhật ký
+    records: tuple[tuple[str, str, dict[str, Any]] | tuple[str, str, dict[str, Any], tuple[str, ...]], ...] = ()
     always_on: bool = False                                            # LUÔN BẬT cho mọi công ty như "base" (0157): không tắt được, mặc định cài cho mọi công ty
     # vai của gói KHÁC → nhóm / thao tác của gói NÀY góp vào bộ công cụ trợ lý mặc định của vai đó (ADR 0218, cùng dạng ``Role.tools``; như ``pins``)
     tools: dict[str, tuple[str, ...]] = field(default_factory=dict)

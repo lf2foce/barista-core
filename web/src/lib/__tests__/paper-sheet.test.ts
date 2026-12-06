@@ -34,6 +34,20 @@ describe("tờ giấy (0251)", () => {
     expect(p.sheet?.actions[0].preset.key).toBe("addr");
   });
 
+  it("khuôn công văn (ADR 0279 lát 2): phần thể thức + họ tên dưới chỗ ký; máy chủ cũ không gửi ⇒ không có", () => {
+    const official = { company: "CÔNG TY A", dated: "Hà Nội, ngày …… tháng …… năm ……", recipient: "Công ty B", summary: "V/v thanh toán phí",
+                       receivers: ["Như trên;", "Lưu: VT, KT.", 3], signer_title: "GIÁM ĐỐC", signer_name: "Nguyễn Văn Mẫu" };
+    const p = decodePage({ ...raw, sheet: { ...raw.sheet, official, sign: [{ who: "BÊN A", name: "Ông X" }, { name: "không nhãn" }] } });
+    if (p.kind !== "detail") return;
+    expect(p.sheet?.official).toEqual({ company: "CÔNG TY A", dated: "Hà Nội, ngày …… tháng …… năm ……", recipient: "Công ty B", summary: "V/v thanh toán phí",
+                                        receivers: ["Như trên;", "Lưu: VT, KT."], signerTitle: "GIÁM ĐỐC", signerName: "Nguyễn Văn Mẫu" });
+    expect(p.sheet?.sign).toEqual([{ who: "BÊN A", name: "Ông X" }]);
+    const old = decodePage(raw);
+    if (old.kind !== "detail") return;
+    expect(old.sheet?.official).toBeUndefined();
+    expect(old.sheet?.sign).toEqual([]);
+  });
+
   it("trang chi tiết cũ (không sheet) vẫn như trước", () => {
     const p = decodePage({ kind: "detail", title: "T", sections: [{ title: "A", fields: [{ label: "x", value: 1 }] }] });
     if (p.kind !== "detail") return;

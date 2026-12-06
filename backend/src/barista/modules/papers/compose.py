@@ -14,7 +14,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -91,9 +91,16 @@ log = logging.getLogger("barista.papers")
 
 
 async def subjects(ctx: Ctx) -> dict[str, Subject]:
+    """Loại hồ sơ lấy số liệu: gói SỞ HỮU loại khai danh mục ô + mẫu gợi ý; gói khác GÓP thêm ô / mẫu vào loại đó (``extends: True`` — vd giấy đề nghị thanh
+    toán phí lập từ hồ sơ của gói khác, ô "phí đã thu" do gói góp; số của ô góp qua điểm cắm ``papers.field_extra``, ADR 0279 lát 2). Loại
+    chưa có gói sở hữu đang bật ⇒ phần góp bị bỏ qua."""
     out: dict[str, Subject] = {}
+    extra: list[dict[str, Any]] = []
     for got in await ctx.plugs("papers.field_catalog", system=True):
         for raw in got if isinstance(got, list) else [got]:
+            if raw.get("extends"):
+                extra.append(raw)
+                continue
             own = {f.key: f for f in map(Field.of, raw["fields"])}
             if clash := sorted(set(own) & COMMON_KEYS):
                 raise RuntimeError(f"{raw['subject_kind']}: ô {clash} trùng ô chung của giấy tờ")
@@ -107,6 +114,14 @@ async def subjects(ctx: Ctx) -> dict[str, Subject]:
                 continue
             out[raw["subject_kind"]] = Subject(raw["subject_kind"], raw["label"], raw.get("ref_label") or "Mã hồ sơ",
                                                {**{f.key: f for f in COMMON}, **own}, list(raw.get("starters") or []), authority)
+    for raw in extra:
+        if (subj := out.get(raw["subject_kind"])) is None:
+            continue
+        add = {f.key: f for f in map(Field.of, raw["fields"])}
+        if clash := sorted(set(add) & set(subj.fields)):
+            raise RuntimeError(f"{raw['subject_kind']}: ô góp {clash} trùng ô đã có của loại hồ sơ")
+        subj.fields.update(add)
+        subj.starters.extend(raw.get("starters") or [])
     return out
 
 
@@ -117,13 +132,30 @@ async def _subject(ctx: Ctx, kind: str) -> Subject:
     return s
 
 
-async def record(ctx: Ctx, kind: str, ref: str) -> dict[str, Any]:
+async def record(ctx: Ctx, kind: str, ref: str, part: str = "") -> dict[str, Any]:
     """Số liệu MỘT hồ sơ, bằng quyền người đang chạy (soạn / cập nhật / ban hành). Vào ``{subject_kind, ref}`` (mã người gõ; lần sau là ``ref``
     chuẩn gói đã trả). Gói trả ``{subject_id, ref, title, values, entity_id?, blocked?}`` hoặc None (không phải loại của gói); không gói nào
-    thấy ⇒ như không có hồ sơ."""
+    thấy ⇒ như không có hồ sơ. ``part``: giấy lập cho MỘT PHẦN của hồ sơ (vd một khoản phí trong hồ sơ) — chỉ gói GÓP ô nhận (``_with_extra``)."""
     for got in await ctx.plugs("papers.field_values", subject_kind=kind, ref=ref.strip()):
-        return got
+        return await _with_extra(ctx, kind, got, part=part)
     raise NotFound(f"Không thấy hồ sơ “{ref}” — sai mã, hoặc bạn không có quyền xem hồ sơ này")
+
+
+async def _with_extra(ctx: Ctx, kind: str, rec: dict[str, Any], who: Any = None, part: str = "") -> dict[str, Any]:
+    """Số của Ô GÓP (gói khác góp vào loại hồ sơ này — ``papers.field_extra``, vào ``{subject_kind, subject_id, ref, part}``, trả ``{values}`` hoặc None),
+    đọc bằng quyền NGƯỜI SOẠN (``who``: người bấm nạp lại, trong căn cứ của lệnh). Phần góp thiếu quyền / gói tắt ⇒ ô trống — giấy báo còn thiếu, không chặn
+    cả hồ sơ. Ô của gói sở hữu không bị ghi đè. ``part`` (mã phần của hồ sơ, lưu ở ``papers.documents.ref_part``): gói góp tính số cho ĐÚNG phần đó (một
+    khoản phí, không cộng cả hồ sơ); trống = cả hồ sơ."""
+    inp = {"subject_kind": kind, "subject_id": str(rec["subject_id"]), "ref": rec["ref"], "part": part}
+    got = ([r for name in registry.PLUGS.get("papers.field_extra", ()) if (r := await ctx.call_as_optional(name, who, **inp)) is not None]
+           if who is not None else await ctx.plugs("papers.field_extra", **inp))
+    if not got:
+        return rec
+    values = dict(rec.get("values") or {})
+    for g in got:
+        for k, v in (g.get("values") or {}).items():
+            values.setdefault(k, v)
+    return {**rec, "values": values}
 
 
 async def _common(ctx: Ctx, entity_id: Any, draft_on: date) -> dict[str, Any]:
@@ -194,10 +226,10 @@ def _unsealed(sealed: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {k: {**r, "key": k, "entered_at": datetime.fromisoformat(r["entered_at"]) if r.get("entered_at") else None} for k, r in (sealed or {}).items()}
 
 
-def _content(t: dict[str, Any], filled: Any, notes: list[str]) -> dict[str, Any]:
-    """Nội dung IN / CHỐT của giấy — bỏ chỗ giữ của đoạn tự do chưa viết (``printable``)."""
-    return {"title": filled.title, "blocks": printable(filled.blocks), "signers": list(t["signers"]), "template": f"{t['name']} — mẫu v{t['version']}",
-            "notes": notes}
+def _content(t: dict[str, Any], sheet: Sheet) -> dict[str, Any]:
+    """Nội dung IN / CHỐT của giấy — bỏ chỗ giữ của đoạn tự do chưa viết (``printable``). Kính gửi / trích yếu là cột của tờ giấy (``head``)."""
+    return {"title": sheet.filled.title, "blocks": printable(sheet.filled.blocks), "signers": sheet.head["signers"], "receivers": sheet.head["receivers"],
+            "template": f"{t['name']} — mẫu v{t['version']}", "notes": sheet.notes}
 
 
 async def _notes(ctx: Ctx, rows: dict[str, dict[str, Any]]) -> tuple[dict[str, int], list[str]]:
@@ -221,11 +253,63 @@ def _check_body(subj: Subject, body: str) -> list[Any]:
     return blocks
 
 
+LAYOUTS = {"contract": "Hợp đồng / biên bản (quốc hiệu giữa trang)", "official": "Công văn / giấy đề nghị (Nghị định 30)"}
+SERIES = re.compile(r"[a-z][a-z_]{1,39}")
+
+
 def _signers(raw: str) -> list[str]:
-    out = [x.strip().upper() for x in raw.split("|") if x.strip()]
+    """Các bên ký, cách nhau ``|``: ``NHÃN`` hoặc ``NHÃN = {{ô}}`` (họ tên in dưới chỗ ký — vd người đề nghị). Nhãn in hoa; phần họ tên giữ nguyên chữ."""
+    out = []
+    for x in raw.split("|"):
+        who, eq, name = x.partition("=")
+        if who.strip():
+            out.append(who.strip().upper() + (f" = {name.strip()}" if eq and name.strip() else ""))
     if len(out) > 3:
         raise Invalid("Tối đa ba bên ký")
     return out
+
+
+def _receivers(raw: str) -> list[str]:
+    out = [x.strip() for x in raw.split("|") if x.strip()]
+    if len(out) > 8:
+        raise Invalid("Tối đa tám dòng nơi nhận")
+    return out
+
+
+def _head_src(t: dict[str, Any]) -> dict[str, list[str]]:
+    """Phần THỂ THỨC của mẫu có ô ``{{…}}`` (ngoài thân): Kính gửi, trích yếu, nơi nhận, họ tên dưới chỗ ký — mỗi mảnh một dòng chữ."""
+    return {"recipient": [t.get("recipient") or ""], "summary": [t.get("summary") or ""], "receivers": list(t.get("receivers") or []),
+            "names": [s.partition(" = ")[2] for s in t.get("signers") or []]}
+
+
+def _line(text: str) -> list[Any]:
+    """Một dòng chữ của phần thể thức ⇒ khối mẫu (đọc ô như thân; không nhận mục điều kiện / bảng / tiêu đề)."""
+    if not text.strip():
+        return []
+    try:
+        got = parse(f"# _\n{text}")[1:]   # bộ đọc mẫu đòi dòng tên văn bản ⇒ đặt một dòng tên giả rồi bỏ
+    except TemplateError as e:
+        raise Invalid(f"“{text}”: {str(e).replace('Dòng 2: ', '')}") from None
+    if len(got) != 1 or got[0].type not in ("para", "bullet", "numbered", "solo"):   # solo: cả dòng là một ô (vd Kính gửi: {{developer}})
+        raise Invalid(f"“{text}”: phần thể thức chỉ là một dòng chữ có ô {{{{…}}}}")
+    return got
+
+
+def _check_head(subj: Subject, src: dict[str, list[str]]) -> list[Any]:
+    blocks = [b for xs in src.values() for x in xs for b in _line(x)]
+    if errs := validate(blocks, subj.fields):
+        raise Invalid("Phần thể thức dùng ô không hợp lệ: " + "; ".join(errs))
+    if tables := [b.text for b in blocks if b.type == "solo" and subj.fields[b.text].kind == "rows"]:
+        raise Invalid(f"Ô bảng {', '.join(tables)} chỉ đặt trong thân mẫu, không ở phần thể thức")
+    return blocks
+
+
+def _fill_line(text: str, subj: Subject, values: dict[str, Any], marks: dict[str, int]) -> tuple[str, list[str]]:
+    blocks = _line(text)
+    if not blocks:
+        return "", []
+    f = fill(blocks, subj.fields, values, marks)
+    return "".join(b["text"] for b in f.blocks), list(f.missing)
 
 
 # ── Mẫu ──
@@ -260,7 +344,15 @@ class NewTemplate(Input):
     body: str = ffield("Thân mẫu", "", kind="textarea", max_length=60_000,
                        help="# Tên văn bản · ## Mục · - dòng · 1. đánh số · | ô | ô | bảng · **đậm** · *nghiêng* · {{ô}} · {{ô|chu}} số tiền bằng chữ · "
                             "{{ô|dai}} ngày viết dài · {{#if ô}} … {{/if}}")
-    signers: str = ffield("Các bên ký (cách nhau dấu |)", "", max_length=200, example="BÊN A | BÊN B")
+    signers: str = ffield("Các bên ký (cách nhau dấu |)", "", max_length=200, example="BÊN A | BÊN B",
+                          help="Họ tên in dưới chỗ ký: NHÃN = {{ô}} (vd NGƯỜI ĐỀ NGHỊ = {{requester_name}}). Khuôn công văn để trống = một người ký theo chức vụ")
+    layout: Literal["contract", "official"] = ffield("Khuôn in", "contract", group="Khuôn in", options=LAYOUTS,
+                                                       help="Công văn: tên công ty + số bên trái, quốc hiệu + ngày bên phải, Kính gửi, nơi nhận")
+    recipient: str = ffield("Kính gửi", "", max_length=300, group="Khuôn in", help="Khuôn công văn; có ô {{…}} được (vd {{developer}})")
+    summary: str = ffield("Trích yếu", "", max_length=300, group="Khuôn in", help="Khuôn công văn: dòng “V/v …” dưới tên văn bản; có ô {{…}} được")
+    receivers: str = ffield("Nơi nhận (cách nhau dấu |)", "", max_length=400, group="Khuôn in", example="Như trên; | Lưu: VT, KT.")
+    series: str = ffield("Dãy số", "", hidden=True, agent=False, max_length=40,
+                         help="Bộ mặc định của gói: giấy lập từ mẫu dùng tiếp dãy số của loại giấy gói đã có (số không đếm lại từ 01)")
     authority: str = ffield("Ai phát hành", "", options_query="papers.authority_options", group="Tuỳ chọn khác",
                             help="Để trống — theo loại hồ sơ (gói khai). Vai có quyền quản lý mục này mới phát hành / ban hành giấy của mẫu")
     only_new: bool = ffield("Chỉ thêm khi chưa có", False, hidden=True, agent=False,
@@ -277,13 +369,17 @@ async def create_template(ctx: Ctx, inp: NewTemplate) -> dict[str, Any]:
     v = inp.model_dump()
     if inp.only_new and inp.starter and await ctx.val("SELECT 1 FROM papers.templates WHERE key = %s", (inp.starter.partition("/")[2],)):
         return {"added": False}
+    st: dict[str, Any] | None = None
     if inp.starter:
         kind, _, key = inp.starter.partition("/")
-        st = next((x for x in (await _subject(ctx, kind)).starters if x["key"] == key), None)
-        if st is None:
-            raise NotFound("Không có mẫu gợi ý này")
+        owner = (await subjects(ctx)).get(kind)
+        st = next((x for x in (owner.starters if owner else ()) if x["key"] == key), None)
+        if st is None:   # bộ mặc định góp vào loại hồ sơ của gói khác khai gói đó (``Pack.records`` phần tử thứ tư) ⇒ chỉ tới đây khi đủ gói; lỗi thì
+            raise NotFound("Không có mẫu gợi ý này")   # bên cài báo "chưa cài", KHÔNG ghi nhật ký — lần cài sau thử lại
         v = {"subject_kind": kind, "key": st["key"], "name": st["name"], "abbr": st.get("abbr", ""), "body": st["body"],
-             "signers": " | ".join(st.get("signers") or ())} | {k: x for k, x in v.items() if x and k != "starter"}
+             "signers": " | ".join(st.get("signers") or ()), "layout": st.get("layout") or "contract", "recipient": st.get("recipient", ""),
+             "summary": st.get("summary", ""), "receivers": " | ".join(st.get("receivers") or ()), "series": st.get("series", ""),
+             "authority": st.get("authority", "")} | {k: x for k, x in v.items() if x and k not in ("starter", "layout")}
     missing = [label for k, label in (("name", "tên mẫu"), ("subject_kind", "loại hồ sơ"), ("body", "thân mẫu")) if not v[k]]
     if missing:
         raise Invalid("Thiếu " + ", ".join(missing) + " (hoặc chọn một mẫu gợi ý)")
@@ -293,19 +389,41 @@ async def create_template(ctx: Ctx, inp: NewTemplate) -> dict[str, Any]:
         v["abbr"] = _abbr(v["name"])
     subj = await _subject(ctx, v["subject_kind"])
     _check_body(subj, v["body"])
+    signers, receivers = _signers(v["signers"]), _receivers(v["receivers"])
+    _check_head(subj, _head_src({"recipient": v["recipient"], "summary": v["summary"], "receivers": receivers, "signers": signers}))
+    if v["series"] and (not SERIES.fullmatch(v["series"]) or v["series"] == "letter" or v["series"].startswith(KIND_PREFIX)
+                        or await ctx.val("SELECT 1 FROM papers.templates WHERE series = %s", (v["series"],))):
+        raise Invalid(f"Dãy số {v['series']} không hợp lệ hoặc đã có mẫu dùng")
     v.setdefault("authority", "")   # mẫu gợi ý của gói: trống = theo loại hồ sơ
     if v["authority"] and v["authority"] not in {o["value"] for o in await authority_options(ctx, NoInput())}:
         raise Invalid("Chọn người phát hành trong danh sách thẩm quyền đã khai")
     if await ctx.val("SELECT 1 FROM papers.templates WHERE key = %s", (v["key"],)):
         raise Invalid(f"Đã có mẫu mã {v['key']}")
-    tid = await ctx.val("""INSERT INTO papers.templates (key, name, subject_kind, abbr, authority, created_by) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-                        (v["key"], v["name"].strip(), v["subject_kind"], v["abbr"].upper(), v["authority"], ctx.p.user_id))
-    await ctx.exec("INSERT INTO papers.template_versions (template_id, version, body, signers, created_by) VALUES (%s, 1, %s, %s, %s)",
-                   (tid, v["body"], _signers(v["signers"]), ctx.p.user_id))
+    tid = await ctx.val("""INSERT INTO papers.templates (key, name, subject_kind, abbr, authority, layout, series, created_by)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                        (v["key"], v["name"].strip(), v["subject_kind"], v["abbr"].upper(), v["authority"], v["layout"], v["series"], ctx.p.user_id))
+    await ctx.exec("""INSERT INTO papers.template_versions (template_id, version, body, signers, recipient, summary, receivers, created_by)
+                      VALUES (%s, 1, %s, %s, %s, %s, %s, %s)""",
+                   (tid, v["body"], signers, v["recipient"].strip(), v["summary"].strip(), receivers, ctx.p.user_id))
     if inp.publish:
         await ctx.exec("UPDATE papers.template_versions SET status = 'published', published_by = %s, published_at = now() WHERE template_id = %s",
                        (ctx.p.user_id, tid))
-    return {"template_id": tid, "version": 1, "status": "published" if inp.publish else "draft", "added": True}
+    retired = await _retire_replaced(ctx, st.get("replaces") or ()) if inp.only_new and st is not None else []
+    return {"template_id": tid, "version": 1, "status": "published" if inp.publish else "draft", "added": True, "retired": retired}
+
+
+async def _retire_replaced(ctx: Ctx, keys: Any) -> list[str]:
+    """Mẫu mặc định MỚI thay mẫu mặc định cũ (``replaces`` của mẫu gợi ý — vd giấy đề nghị thanh toán phí chuyển từ gói này sang gói khác): mẫu cũ công ty
+    CHƯA SỬA (chỉ có phiên bản 1) ⇒ ngừng dùng, để một việc không còn hai mẫu; giấy đã lập giữ nguyên, bật lại được. Công ty đã sửa (có phiên bản 2+) ⇒ giữ
+    nguyên — mẫu công ty sửa là quyết định của công ty, không tự áp (ADR 0279, đã chốt 2). Chỉ chạy khi cài BỘ MẶC ĐỊNH (``only_new``)."""
+    out: list[str] = []
+    for key in keys:
+        t = await ctx.one("""SELECT t.id, t.name FROM papers.templates t WHERE t.key = %s AND t.active
+                               AND NOT EXISTS (SELECT 1 FROM papers.template_versions v WHERE v.template_id = t.id AND v.version > 1)""", (key,))
+        if t is not None:
+            await ctx.exec("UPDATE papers.templates SET active = false WHERE id = %s", (t["id"],))
+            out.append(t["name"])
+    return out
 
 
 class TemplateActive(Input):
@@ -343,7 +461,10 @@ class TemplateRef(Input):
 
 class TemplateBody(TemplateRef):
     body: str = ffield("Thân mẫu", kind="textarea", max_length=60_000)
-    signers: str = ffield("Các bên ký (cách nhau dấu |)", "", max_length=200)
+    signers: str = ffield("Các bên ký (cách nhau dấu |)", "", max_length=200, help="Họ tên dưới chỗ ký: NHÃN = {{ô}}")
+    recipient: str = ffield("Kính gửi", "", max_length=300, group="Khuôn in", help="Khuôn công văn; có ô {{…}} được")
+    summary: str = ffield("Trích yếu", "", max_length=300, group="Khuôn in", help="Khuôn công văn: dòng “V/v …”; có ô {{…}} được")
+    receivers: str = ffield("Nơi nhận (cách nhau dấu |)", "", max_length=400, group="Khuôn in")
 
 
 async def _template(ctx: Ctx, template_id: UUID) -> dict[str, Any]:
@@ -358,14 +479,17 @@ async def _template(ctx: Ctx, template_id: UUID) -> dict[str, Any]:
 async def save_template_version(ctx: Ctx, inp: TemplateBody) -> dict[str, Any]:
     """Sửa bản nháp đang có, hoặc mở phiên bản mới khi mọi phiên bản đã phát hành — bản đã phát hành không bao giờ đổi."""
     t = await _template(ctx, inp.template_id)
-    _check_body(await _subject(ctx, t["subject_kind"]), inp.body)
-    signers = _signers(inp.signers)
-    got = await ctx.val("""UPDATE papers.template_versions SET body = %s, signers = %s WHERE template_id = %s AND status = 'draft'
-                           RETURNING version""", (inp.body, signers, t["id"]))
+    subj = await _subject(ctx, t["subject_kind"])
+    _check_body(subj, inp.body)
+    signers, receivers = _signers(inp.signers), _receivers(inp.receivers)
+    _check_head(subj, _head_src({"recipient": inp.recipient, "summary": inp.summary, "receivers": receivers, "signers": signers}))
+    row = (inp.body, signers, inp.recipient.strip(), inp.summary.strip(), receivers)
+    got = await ctx.val("""UPDATE papers.template_versions SET body = %s, signers = %s, recipient = %s, summary = %s, receivers = %s
+                           WHERE template_id = %s AND status = 'draft' RETURNING version""", (*row, t["id"]))
     if got is None:
-        got = await ctx.val("""INSERT INTO papers.template_versions (template_id, version, body, signers, created_by)
-                               SELECT %s, coalesce(max(version), 0) + 1, %s, %s, %s FROM papers.template_versions WHERE template_id = %s
-                               RETURNING version""", (t["id"], inp.body, signers, ctx.p.user_id, t["id"]))
+        got = await ctx.val("""INSERT INTO papers.template_versions (template_id, version, body, signers, recipient, summary, receivers, created_by)
+                               SELECT %s, coalesce(max(version), 0) + 1, %s, %s, %s, %s, %s, %s FROM papers.template_versions WHERE template_id = %s
+                               RETURNING version""", (t["id"], *row, ctx.p.user_id, t["id"]))
     return {"template_id": t["id"], "version": got, "status": "draft"}
 
 
@@ -373,10 +497,12 @@ async def save_template_version(ctx: Ctx, inp: TemplateBody) -> dict[str, Any]:
 async def publish_template(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
     """Bản nháp ⇒ phiên bản dùng cho bản soạn MỚI; bản soạn đã mở giữ phiên bản của nó. Phát hành là quyết định chính sách ⇒ chỉ người."""
     t = await _template(ctx, inp.template_id)
-    v = await ctx.one("SELECT id, version, body FROM papers.template_versions WHERE template_id = %s AND status = 'draft' FOR UPDATE", (t["id"],))
+    v = await ctx.one("SELECT * FROM papers.template_versions WHERE template_id = %s AND status = 'draft' FOR UPDATE", (t["id"],))
     if v is None:
         raise Invalid("Mẫu không có bản nháp để phát hành")
-    _check_body(await _subject(ctx, t["subject_kind"]), v["body"])   # danh mục ô của gói có thể đã đổi từ lúc lưu
+    subj = await _subject(ctx, t["subject_kind"])   # danh mục ô của gói có thể đã đổi từ lúc lưu
+    _check_body(subj, v["body"])
+    _check_head(subj, _head_src(v))
     await ctx.exec("UPDATE papers.template_versions SET status = 'published', published_by = %s, published_at = now() WHERE id = %s",
                    (ctx.p.user_id, v["id"]))
     return {"template_id": t["id"], "version": v["version"], "status": "published"}
@@ -456,7 +582,8 @@ async def templates_list(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 @m.query("template_view", resource="papers", title="Xem mẫu văn bản")
 async def template_view(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
     t = await _template(ctx, inp.template_id)
-    versions = await ctx.all("""SELECT v.version, v.status, v.body, v.signers, v.published_at, u.name AS publisher FROM papers.template_versions v
+    versions = await ctx.all("""SELECT v.version, v.status, v.body, v.signers, v.recipient, v.summary, v.receivers, v.published_at, u.name AS publisher
+                                FROM papers.template_versions v
                                 LEFT JOIN core.users u ON u.id = v.published_by WHERE v.template_id = %s ORDER BY v.version DESC""", (t["id"],))
     subj = (await subjects(ctx)).get(t["subject_kind"])
     latest = versions[0]
@@ -467,7 +594,10 @@ async def template_view(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
             ui.field("Lấy số liệu từ", subj.label if subj else f"{t['subject_kind']} (gói đang tắt)"),
             ui.field("Phiên bản đang dùng", f"v{pub['version']} — {pub['publisher'] or 'bộ mẫu mặc định của gói'}, {pub['published_at'].astimezone(zone()):%d/%m/%Y}" if pub
                      else "(chưa phát hành — chưa soạn được)"),
-            ui.field("Các bên ký", " · ".join(latest["signers"]) or "(không khung ký)"),
+            ui.field("Khuôn in", LAYOUTS[t["layout"]]),
+            *([ui.field("Kính gửi", latest["recipient"] or "(không)"), ui.field("Trích yếu", latest["summary"] or "(không)"),
+               ui.field("Nơi nhận", " · ".join(latest["receivers"]) or "(không)")] if t["layout"] == "official" else []),
+            ui.field("Các bên ký", " · ".join(latest["signers"]) or ("một người ký theo chức vụ" if t["layout"] == "official" else "(không khung ký)")),
             ui.field("Ai phát hành", authority_label(t["authority"] or (subj.authority if subj else OFFICE))),
         ]),
         ui.section(f"Thân mẫu v{latest['version']} — {'bản nháp' if latest['status'] == 'draft' else 'đã phát hành'}", text=latest["body"]),
@@ -479,7 +609,8 @@ async def template_view(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
                                     for f in subj.fields.values()]))
     page = ui.detail(t["name"], sections, subtitle=f"Mẫu văn bản · {len(versions)} phiên bản")
     page["actions"] = [ui.act("papers.save_template_version", "Sửa thân mẫu", {"template_id": str(t["id"])},
-                              values={"body": latest["body"], "signers": " | ".join(latest["signers"])})]
+                              values={"body": latest["body"], "signers": " | ".join(latest["signers"]), "recipient": latest["recipient"],
+                                      "summary": latest["summary"], "receivers": " | ".join(latest["receivers"])})]
     if latest["status"] == "draft":
         page["actions"].append(ui.act("papers.publish_template", f"Phát hành v{latest['version']}", {"template_id": str(t["id"])}, "primary"))
     return page
@@ -494,19 +625,24 @@ class StartDraft(Input):
     ref: str = ffield("Hồ sơ", max_length=60, options_query="papers.draft_ref_options", options_with=("template_id", "subject_kind"),
                       help="Hồ sơ lấy số liệu cho giấy — chỉ hiện hồ sơ bạn xem được")
     subject_kind: str = ffield("Loại hồ sơ", "", hidden=True, agent=False)
+    template_key: str = ffield("Mã mẫu", "", hidden=True, max_length=40,
+                               help="Nút của gói lập đúng giấy của mình (vd đề nghị thanh toán phí) theo MÃ mẫu mặc định gói đã cài — công ty sửa câu chữ ở mẫu đó")
+    part: str = ffield("Phần của hồ sơ", "", hidden=True, max_length=80,
+                       help="Nút của gói lập giấy cho MỘT phần của hồ sơ (vd một khoản phí trong hồ sơ) — số của ô góp tính đúng phần đó; trống = cả hồ sơ")
 
 
-async def _published(ctx: Ctx, template_id: UUID | None, subject_kind: str) -> dict[str, Any]:
+async def _published(ctx: Ctx, template_id: UUID | None, subject_kind: str, key: str = "") -> dict[str, Any]:
     """Phiên bản đang dùng của mẫu được chọn — hoặc, khi không chọn, của MẪU DUY NHẤT công ty đang dùng cho loại hồ sơ đó."""
-    rows = await ctx.all("""SELECT DISTINCT ON (t.id) t.id AS template_id, t.key, t.name, t.abbr, t.subject_kind, t.authority, v.id AS version_id,
-                                   v.version, v.body, v.signers
+    rows = await ctx.all("""SELECT DISTINCT ON (t.id) t.id AS template_id, t.key, t.name, t.abbr, t.subject_kind, t.authority, t.layout, t.series,
+                                   v.id AS version_id, v.version, v.body, v.signers, v.recipient, v.summary, v.receivers
                             FROM papers.templates t JOIN papers.template_versions v ON v.template_id = t.id AND v.status = 'published'
-                            WHERE t.active AND (t.id = %(t)s OR (%(t)s::uuid IS NULL AND t.subject_kind = %(k)s))
-                            ORDER BY t.id, v.version DESC""", {"t": template_id, "k": subject_kind})
-    if template_id is None and not subject_kind:
+                            WHERE t.active AND (t.id = %(t)s OR (%(t)s::uuid IS NULL AND %(key)s <> '' AND t.key = %(key)s)
+                                                OR (%(t)s::uuid IS NULL AND %(key)s = '' AND t.subject_kind = %(k)s))
+                            ORDER BY t.id, v.version DESC""", {"t": template_id, "k": subject_kind, "key": key})
+    if template_id is None and not subject_kind and not key:
         raise Invalid("Chọn mẫu")
     if not rows:
-        raise NotFound("Mẫu không còn dùng hoặc chưa có phiên bản phát hành" if template_id else
+        raise NotFound("Mẫu không còn dùng hoặc chưa có phiên bản phát hành" if template_id or key else
                        "Công ty chưa có mẫu đang dùng cho loại hồ sơ này — Quản trị › Mẫu văn bản")
     if len(rows) > 1:
         raise Invalid("Có " + str(len(rows)) + " mẫu cho loại hồ sơ này (" + ", ".join(sorted(r["name"] for r in rows)) + ") — chọn một mẫu")
@@ -517,19 +653,25 @@ async def _published(ctx: Ctx, template_id: UUID | None, subject_kind: str) -> d
 async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
     """Lập giấy theo mẫu từ một hồ sơ, bằng quyền người lập (không thấy hồ sơ ⇒ không lập được). Trợ lý / luật tự động lập sẵn được (rủi ro thấp: chưa
     cấp số, chưa ai thấy ngoài người lập + người có thẩm quyền); PHÁT HÀNH luôn do người bấm (``papers.issue`` agent="deny")."""
-    t = await _published(ctx, inp.template_id, inp.subject_kind)
+    t = await _published(ctx, inp.template_id, inp.subject_kind, inp.template_key)
+    if inp.subject_kind and t["subject_kind"] != inp.subject_kind:
+        raise Invalid(f"Mẫu “{t['name']}” lập từ loại hồ sơ khác")
     subj = await _subject(ctx, t["subject_kind"])
     blocks = _check_body(subj, t["body"])
-    rec = await record(ctx, t["subject_kind"], inp.ref)
+    part = inp.part.strip()
+    rec = await record(ctx, t["subject_kind"], inp.ref, part)
     if rec.get("blocked"):
         raise Invalid(f"{rec['title']}: {rec['blocked']} — không lập {t['name'].lower()} được")
     # dữ kiện đã nhập cho hồ sơ này trên tờ trước có sẵn ngay ở tờ mới (ADR 0270 mục E)
-    sheet = await _sheet(ctx, subj, blocks, rec, today(), await _entries(ctx, {"subject_kind": t["subject_kind"], "subject_id": rec["subject_id"]}, subj))
-    out = await _insert(ctx, kind=KIND_PREFIX + t["key"], kind_label=t["name"], title=sheet.filled.title.upper(), abbr=t["abbr"], layout="contract",
-                        summary=f"{t['name']} — {rec['title']}", recipient="", content=_content(t, sheet.filled, sheet.notes), ref=rec["ref"],
-                        authority=t["authority"] or subj.authority)
-    await ctx.exec("UPDATE papers.documents SET template_version_id = %s, subject_kind = %s, subject_id = %s WHERE id = %s",
-                   (t["version_id"], t["subject_kind"], rec["subject_id"], out["paper_id"]))
+    sheet = await _sheet(ctx, subj, t, blocks, rec, today(),
+                         await _entries(ctx, {"subject_kind": t["subject_kind"], "subject_id": rec["subject_id"]}, subj))
+    # dãy số: mẫu mặc định của gói giữ dãy của loại giấy đã có (vd đề nghị thanh toán phí) — số không đếm lại khi giấy chuyển sang mẫu; mẫu công ty tạo: mau_<mã>
+    head = _head_columns(t, sheet, rec)
+    out = await _insert(ctx, kind=t["series"] or KIND_PREFIX + t["key"], kind_label=t["name"], title=sheet.filled.title.upper(), abbr=t["abbr"],
+                        layout=t["layout"], content=_content(t, sheet), ref=rec["ref"], authority=t["authority"] or subj.authority,
+                        recipient=head["recipient"], summary=head["summary"])
+    await ctx.exec("UPDATE papers.documents SET template_version_id = %s, subject_kind = %s, subject_id = %s, ref_part = %s, entity_id = %s WHERE id = %s",
+                   (t["version_id"], t["subject_kind"], rec["subject_id"], part, rec.get("entity_id"), out["paper_id"]))
     return {**out, "missing": [subj.fields[k].label for k in sheet.missing], "company_missing": [subj.fields[k].label for k in sheet.company]}
 
 
@@ -542,28 +684,43 @@ class Sheet:
     missing: list[str]   # ô thiếu CỦA TỜ GIẤY: hồ sơ chưa có / người nhập được
     company: list[str]   # thông tin công ty / pháp nhân còn trống — Quản trị khai MỘT lần, không điền trên từng giấy
     mark: str
+    head: dict[str, Any]   # phần thể thức đã điền: recipient, summary, receivers, signers [{who, name}]
 
 
-async def _sheet(ctx: Ctx, subj: Subject, blocks: list[Any], rec: dict[str, Any], draft_on: date,
+async def _sheet(ctx: Ctx, subj: Subject, t: dict[str, Any], blocks: list[Any], rec: dict[str, Any], draft_on: date,
                  entries: dict[str, dict[str, Any]], paragraphs: dict[str, str] | None = None) -> Sheet:
-    keys = list(used(blocks))
+    src = _head_src(t)
+    keys = list(dict.fromkeys([*used(blocks), *used([b for xs in src.values() for x in xs for b in _line(x)])]))
     rows = _rows(subj, keys, rec, await _common(ctx, rec.get("entity_id"), draft_on), entries, await person_facts(ctx, subj, keys, rec))
     marks, notes = await _notes(ctx, rows)
-    filled = fill(blocks, subj.fields, {k: r["value"] for k, r in rows.items()}, marks, paragraphs)
+    values = {k: r["value"] for k, r in rows.items()}
+    filled = fill(blocks, subj.fields, values, marks, paragraphs)
+    gaps: list[str] = []
+
+    def line(text: str) -> str:
+        got, miss = _fill_line(text, subj, values, marks)
+        gaps.extend(k for k in miss if k not in gaps)
+        return got
+
+    who = [x.partition(" = ")[0] for x in t.get("signers") or []]
+    head = {"recipient": line(src["recipient"][0]), "summary": line(src["summary"][0]), "receivers": [line(x) for x in src["receivers"]],
+            "signers": [{"who": w, "name": line(n)} for w, n in zip(who, src["names"], strict=True)]}
+    filled.missing.extend(k for k in gaps if k not in filled.missing)
     for b in filled.blocks:   # lớp của tờ giấy: ô CÔNG TY (pháp nhân, tài khoản…) tách khỏi số từ hồ sơ — sửa ở hai chỗ khác nhau
         for r in b.get("runs", ()):
             if r.get("k") in COMMON_KEYS and r.get("layer") == "record":
                 r["layer"] = "company"
     return Sheet(rows, filled, notes, [k for k in filled.missing if k not in COMMON_KEYS], [k for k in filled.missing if k in COMMON_KEYS],
-                 _mark(rows, rec))
+                 _mark(rows, rec), head)
 
 
 def sheet_basis(subj: Subject, d: dict[str, Any], sheet: Sheet) -> dict[str, str]:
     """CĂN CỨ của lệnh phát hành = dấu của CHÍNH tờ giấy đã dựng (tên, chữ đã điền, chú thích người nhập) — một hàm cho cả hai phía (0251, rà Codex 21/11):
     trang xem dựng tờ giấy MỘT lần rồi lấy dấu từ đúng bản đó cho nút (không đọc hồ sơ lần hai); lệnh dựng lại tờ giấy bằng quyền người bấm rồi so. Dấu
     trùng ⇔ người bấm phát hành đúng chữ đã thấy trên màn."""
-    return {f"Số liệu trên giấy ({subj.label.lower()} {d['ref']})":
-            mark({"title": sheet.filled.title, "body": sheet.filled.markdown, "notes": sheet.notes})}
+    part = f" · {d['ref_part']}" if d.get("ref_part") else ""
+    return {f"Số liệu trên giấy ({subj.label.lower()} {d['ref']}{part})":
+            mark({"title": sheet.filled.title, "body": sheet.filled.markdown, "notes": sheet.notes, "head": sheet.head})}
 
 
 async def _entries(ctx: Ctx, d: dict[str, Any], subj: Subject) -> dict[str, dict[str, Any]]:
@@ -589,8 +746,8 @@ async def _paragraphs(ctx: Ctx, doc_id: Any, blocks: list[Any]) -> dict[str, str
 
 
 async def _template_of(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, list[Any]]:
-    t = await ctx.one("""SELECT t.key, t.name, t.abbr, t.subject_kind, v.version, v.body, v.signers FROM papers.template_versions v
-                         JOIN papers.templates t ON t.id = v.template_id WHERE v.id = %s""", (d["template_version_id"],))
+    t = await ctx.one("""SELECT t.key, t.name, t.abbr, t.subject_kind, t.layout, v.version, v.body, v.signers, v.recipient, v.summary, v.receivers
+                         FROM papers.template_versions v JOIN papers.templates t ON t.id = v.template_id WHERE v.id = %s""", (d["template_version_id"],))
     assert t is not None
     return t, await _subject(ctx, t["subject_kind"]), parse(t["body"])   # phiên bản đã phát hành ⇒ thân đã qua kiểm lúc phát hành
 
@@ -607,9 +764,9 @@ async def _record_of(ctx: Ctx, d: dict[str, Any], *, clicker: bool = False) -> d
                if (r := await ctx.call_as_optional(name, who, subject_kind=d["subject_kind"], ref=d["ref"])) is not None]
         if not got:
             raise NotFound("Không thấy hồ sơ")
-        rec = got[0]
+        rec = await _with_extra(ctx, d["subject_kind"], got[0], who, d["ref_part"])
     else:
-        rec = await record(ctx, d["subject_kind"], d["ref"])   # mã chuẩn gói đã trả lúc lập
+        rec = await record(ctx, d["subject_kind"], d["ref"], d["ref_part"])   # mã chuẩn gói đã trả lúc lập + phần của hồ sơ giấy nói tới
     if str(rec["subject_id"]) != str(d["subject_id"]):
         raise Invalid(f"Mã {d['ref']} giờ trỏ tới hồ sơ khác — lập giấy mới")
     return rec
@@ -619,13 +776,18 @@ async def live(ctx: Ctx, d: dict[str, Any]) -> tuple[dict[str, Any], Subject, di
     """Giấy chưa cấp số theo SỐ MỚI NHẤT, bằng quyền NGƯỜI ĐANG XEM / BẤM (0251) — mở, tải, ban hành đều qua đây."""
     t, subj, blocks = await _template_of(ctx, d)
     rec = await _record_of(ctx, d)
-    return t, subj, rec, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d, subj), await _paragraphs(ctx, d["id"], blocks))
+    return t, subj, rec, await _sheet(ctx, subj, t, blocks, rec, _draft_on(d), await _entries(ctx, d, subj), await _paragraphs(ctx, d["id"], blocks))
 
 
 async def live_document(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
     """Dòng giấy với nội dung điền theo số hiện tại (để dựng .docx / PDF của bản chưa cấp số)."""
-    t, _, _, sheet = await live(ctx, d)
-    return {**d, "content": _content({**t, "signers": t["signers"]}, sheet.filled, sheet.notes), "title": sheet.filled.title.upper()}
+    t, _, rec, sheet = await live(ctx, d)
+    return {**d, "content": _content(t, sheet), "title": sheet.filled.title.upper(), "entity_id": rec.get("entity_id"), **_head_columns(t, sheet, rec)}
+
+
+def _head_columns(t: dict[str, Any], sheet: Sheet, rec: dict[str, Any]) -> dict[str, str]:
+    """Cột của tờ giấy theo phần thể thức: Kính gửi, trích yếu (khuôn công văn). Mẫu không khai trích yếu ⇒ "<tên mẫu> — <hồ sơ>" (nhãn danh sách)."""
+    return {"recipient": sheet.head["recipient"], "summary": sheet.head["summary"] or f"{t['name']} — {rec['title']}"}
 
 
 def _label(subj: Subject, ks: list[str]) -> str:
@@ -635,9 +797,10 @@ def _label(subj: Subject, ks: list[str]) -> str:
 COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ (tài khoản nhận tiền: Tài chính › Tài khoản ngân hàng)"
 
 
-async def freeze(ctx: Ctx, d: dict[str, Any]) -> None:
+async def freeze(ctx: Ctx, d: dict[str, Any]) -> Any:
     """Gọi từ ``papers.issue`` (đã khoá dòng, đã kiểm thẩm quyền): đọc số MỚI NHẤT bằng quyền người bấm; còn ô thiếu ⇒ chặn; đủ ⇒ CHỐT nội dung lên giấy
-    + bản chốt nguồn từng ô (``sealed``). Số đổi giữa lúc xem và lúc bấm đã bị căn cứ của lệnh chặn trước handler (``issue_basis``)."""
+    + bản chốt nguồn từng ô (``sealed``) + pháp nhân đứng tên theo hồ sơ (trả về — số ký hiệu, người ký của pháp nhân đó). Số đổi giữa lúc xem và lúc bấm
+    đã bị căn cứ của lệnh chặn trước handler (``issue_basis``)."""
     t, subj, rec, sheet = await live(ctx, d)
     if rec.get("blocked"):
         raise Invalid(f"{rec['title']}: {rec['blocked']} — không {FAMILIES[family_of(d['authority'])]['issue'].lower()} được")
@@ -648,8 +811,12 @@ async def freeze(ctx: Ctx, d: dict[str, Any]) -> None:
                 ([f"hồ sơ còn thiếu: {_label(subj, record_)} — bổ sung ở hồ sơ gốc"] if record_ else []) + \
                 ([f"còn thiếu: {_label(subj, person)} — chạm ô trống trên giấy để điền"] if person else [])
         raise Invalid(f"Chưa {FAMILIES[family_of(d['authority'])]['issue'].lower()} được — " + "; ".join(parts) + ".")
-    await ctx.exec("UPDATE papers.documents SET content = %s, title = %s, sealed = %s WHERE id = %s",
-                   (Jsonb(_content(t, sheet.filled, sheet.notes)), sheet.filled.title.upper(), Jsonb(executor.jsonable(_sealed(sheet.rows))), d["id"]))
+    head = _head_columns(t, sheet, rec)
+    entity = rec.get("entity_id")
+    await ctx.exec("UPDATE papers.documents SET content = %s, title = %s, sealed = %s, recipient = %s, summary = %s, entity_id = %s WHERE id = %s",
+                   (Jsonb(_content(t, sheet)), sheet.filled.title.upper(), Jsonb(executor.jsonable(_sealed(sheet.rows))), head["recipient"],
+                    head["summary"], entity, d["id"]))
+    return entity
 
 
 async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
@@ -663,12 +830,12 @@ async def issue_basis(ctx: Ctx, paper_id: UUID) -> dict[str, str]:
     who = await ctx.principal_of(ctx.p.user_id) if ctx.p.user_id else None
     if who is None or not who.can(d["authority"], "manage"):
         return {}   # người bấm không có thẩm quyền loại giấy này ⇒ không căn cứ; handler báo đúng lỗi (không thấy / không có quyền), không lộ "giấy có đó"
-    _, subj, blocks = await _template_of(ctx, d)
+    t, subj, blocks = await _template_of(ctx, d)
     try:
         rec = await _record_of(ctx, d, clicker=True)
     except (NotFound, Invalid):
         return {}   # hồ sơ mất / trỏ chỗ khác ⇒ handler báo lỗi rõ
-    return sheet_basis(subj, d, await _sheet(ctx, subj, blocks, rec, _draft_on(d), await _entries(ctx, d, subj),
+    return sheet_basis(subj, d, await _sheet(ctx, subj, t, blocks, rec, _draft_on(d), await _entries(ctx, d, subj),
                                              await _paragraphs(ctx, d["id"], blocks)))
 
 
@@ -819,7 +986,7 @@ def _when(ts: Any) -> str:
 async def _belongs(ctx: Ctx, d: dict[str, Any], subj: Subject | None, title: str) -> dict[str, Any]:
     """Dòng "Thuộc: <loại hồ sơ> <mã> — <tên>" — chạm mở hồ sơ khi loại đó khai đối tượng (``m.subject``) và người xem thấy nó."""
     label = subj.label if subj else d["subject_kind"]
-    text = f"{label} {d['ref']}" + (f" · {title}" if title and title != d["ref"] else "")
+    text = f"{label} {d['ref']}" + (f" · {title}" if title and title != d["ref"] else "") + (f" · {d['ref_part']}" if d.get("ref_part") else "")
     got = await ctx.call_as_optional(registry.SUBJECTS[d["subject_kind"]][1], ctx.p, subject_id=d["subject_id"]) \
         if d["subject_kind"] in registry.SUBJECTS else None
     opened = (got or {}).get("open")
@@ -858,6 +1025,16 @@ def _source(r: dict[str, Any], names: dict[str, str]) -> str:
     return f"{r['display']} — {'thông tin công ty' if r['source'].get('common') else 'từ hồ sơ ' + str(r['source'].get('ref', ''))}"
 
 
+async def _official_head(ctx: Ctx, d: dict[str, Any], cols: dict[str, str], content: dict[str, Any], entity: Any) -> dict[str, Any]:
+    """Phần thể thức của công văn — tên trên đầu giấy, địa danh, người ký: của PHÁP NHÂN ĐỨNG TÊN giấy (trống = pháp nhân mặc định), như bản .docx."""
+    from barista.kernel import print_layout as pl
+
+    s = await settings(ctx, entity)
+    return {"company": s["entity_name"], "dated": pl.date_line(s["city"] or "", d["issued_on"]), "recipient": cols["recipient"],
+            "summary": cols["summary"], "receivers": content.get("receivers", []), "signer_title": (s["signer_title"] or "").upper(),
+            "signer_name": s["signer_name"] or ""}
+
+
 async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
     """Một trang cho mọi trạng thái: chưa cấp số ⇒ số SỐNG (đọc lại hồ sơ bằng quyền người xem); đã cấp số ⇒ bản chốt lúc ban hành."""
     fam = FAMILIES[family_of(d["authority"])]
@@ -872,9 +1049,11 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
     fills: list[dict[str, Any]] = []
     compose: dict[str, Any] | None = None
     if d["status"] == "draft" and subj is not None:
-        _, subj, rec, sheet = await live(ctx, d)   # MỘT lượt đọc hồ sơ cho cả tờ giấy lẫn căn cứ của nút (sheet_basis) — không đọc lại
+        tv, subj, rec, sheet = await live(ctx, d)   # MỘT lượt đọc hồ sơ cho cả tờ giấy lẫn căn cứ của nút (sheet_basis) — không đọc lại
         head.append(await _belongs(ctx, d, subj, rec.get("title") or ""))
-        content = _content({"name": t["name"], "version": t["version"], "signers": d["content"].get("signers", [])}, sheet.filled, sheet.notes)
+        content = _content(tv, sheet)
+        cols = _head_columns(tv, sheet, rec)
+        entity = rec.get("entity_id")   # pháp nhân đứng tên theo hồ sơ hiện tại (chốt lúc cấp số)
         content["blocks"] = sheet.filled.blocks   # tờ giấy ĐANG LẬP vẽ cả chỗ trống của đoạn tự do chưa viết (bản in / bản chốt thì bỏ)
         rows = sheet.rows
         fill_ok = can_fill(ctx, d)
@@ -906,13 +1085,18 @@ async def draft_page(ctx: Ctx, d: dict[str, Any]) -> dict[str, Any]:
         compose = await _compose_panel(ctx, d, subj, sheet, fill_ok)
     else:
         content = d["content"]
+        cols = {"recipient": d["recipient"], "summary": d["summary"]}
+        entity = d["entity_id"]
         rows = _unsealed(d["sealed"])
         head.append(await _belongs(ctx, d, subj, d["summary"].removeprefix(t["name"] + " — ")))
         head.append(ui.field("Số", d["symbol"] or "—"))
     actions += tail_actions(ctx, d)
     sheet = {"title": (content.get("title") or d["kind_label"]).upper(), "number": f"Số: {d['symbol']}" if d["symbol"] else
              f"Số: (cấp khi {fam['issue'].lower()})", "draft_mark": fam["draft_mark"] if d["status"] == "draft" else "",
-             "blocks": content.get("blocks", []), "signers": content.get("signers", []), "notes": content.get("notes", []), "actions": fills,
+             "blocks": content.get("blocks", []), "signers": [x["who"] for x in content.get("signers", [])], "sign": content.get("signers", []),
+             "notes": content.get("notes", []), "actions": fills,
+             # KHUÔN CÔNG VĂN (ADR 0279 lát 2): phần thể thức quanh thân — app vẽ đầu (tên công ty + số | quốc hiệu + ngày), Kính gửi, nơi nhận + người ký
+             **({"official": await _official_head(ctx, d, cols, content, entity)} if d["layout"] == "official" else {}),
              "legend": [{"layer": "record", "label": f"Số từ {(subj.label if subj else 'hồ sơ').lower()} — sửa ở hồ sơ, chạm để mở"},
                         {"layer": "company", "label": "Thông tin công ty — sửa ở Quản trị"},
                         {"layer": "missing", "label": "Còn thiếu — chạm để điền"}, {"layer": "person", "label": "Người nhập trên giấy (ghi tên, căn cứ)"},
@@ -953,58 +1137,27 @@ m.screens("settings", (
 # ── .docx khuôn "contract": Quốc hiệu, tên văn bản, số, các mục, bảng, khung ký nhiều bên ──
 
 def render_contract(d: dict[str, Any], s: dict[str, Any]) -> bytes:
+    """Khuôn hợp đồng / biên bản: quốc hiệu giữa trang, tên văn bản + số, thân (bộ dựng chung), chú thích người nhập, khung ký các bên — thể thức từ khuôn
+    in chung (``kernel/print_layout``)."""
     import io
 
-    from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.oxml.ns import qn
-    from docx.shared import Cm, Pt
-    from docx.styles.style import ParagraphStyle
+    from barista.kernel import print_layout as pl
 
     c = d["content"]
-    doc = Document()
-    sec = doc.sections[0]
-    sec.page_width, sec.page_height = Cm(21), Cm(29.7)
-    sec.top_margin, sec.bottom_margin, sec.left_margin, sec.right_margin = Cm(2), Cm(2), Cm(3), Cm(1.5)
-    normal = doc.styles["Normal"]
-    assert isinstance(normal, ParagraphStyle)
-    normal.font.name = "Times New Roman"
-    normal.font.size = Pt(13)
-    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")  # type: ignore[union-attr]
-    center, right = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
-
-    def para(target: Any, text: str, *, bold: bool = False, italic: bool = False, size: float = 13, align: Any = None,
-             underline: bool = False, indent: bool = False, after: float = 3) -> Any:
-        p = target.add_paragraph()
-        if align is not None:
-            p.alignment = align
-        if indent:
-            p.paragraph_format.first_line_indent = Cm(1)
-        p.paragraph_format.space_after = Pt(after)
-        r = p.add_run(text)
-        r.bold, r.italic, r.underline, r.font.size = bold, italic, underline, Pt(size)
-        return p
-
+    doc = pl.new_document(13)
     if d["status"] == "draft":
-        para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], bold=True, size=12, align=right)
-    para(doc, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", bold=True, size=12, align=center, after=0)
-    para(doc, "Độc lập - Tự do - Hạnh phúc", bold=True, size=13, align=center, underline=True)
-    para(doc, "")
-    para(doc, (c.get("title") or d["kind_label"]).upper(), bold=True, size=14, align=center, after=0)
+        pl.para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], size=12, bold=True, align="right")
+    pl.para(doc, pl.NATION, size=12, bold=True, align="center")
+    pl.para(doc, pl.MOTTO, size=13, bold=True, align="center")
+    pl.para(doc, "", size=6, align="center", rule=True)
+    pl.para(doc, "", size=8)
+    pl.para(doc, (c.get("title") or d["kind_label"]).upper(), size=14, bold=True, align="center")
     number = d["symbol"] or (f"    /{d['abbr']}-{s['short_name'] or 'CT'}" if d["abbr"] else f"    /{s['short_name'] or 'CT'}")
-    para(doc, f"Số: {number}", size=13, align=center, after=8)
+    pl.para(doc, f"Số: {number}", size=13, align="center", after=8)
     body.render(doc, c.get("blocks", []), size=13, gap_after_table=True)
-    if notes := c.get("notes"):   # dữ kiện người nhập: luôn in, ngay trên khung ký
-        para(doc, "", after=2)
-        for n in notes:
-            para(doc, n, italic=True, size=11, after=0)
-    if signers := c.get("signers"):
-        para(doc, "")
-        cells = doc.add_table(rows=1, cols=len(signers)).rows[0].cells
-        for cell, who in zip(cells, signers, strict=True):
-            cell.paragraphs[0].text = ""
-            para(cell, who, bold=True, size=13, align=center, after=0)
-            para(cell, "(Ký, ghi rõ họ tên)", italic=True, size=12, align=center)
+    for n in c.get("notes") or []:   # dữ kiện người nhập: luôn in, ngay trên khung ký
+        pl.para(doc, n, size=11, italic=True)
+    pl.sign_columns(doc, [(x["who"], x.get("name") or "") for x in c.get("signers") or []])
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

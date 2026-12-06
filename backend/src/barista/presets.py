@@ -107,9 +107,15 @@ def plan(new: set[str], enabled: set[str], roles_present: set[str]) -> list[Item
     # cài đặt công ty bật / tắt (0128): module khai bằng Module.setting, mặc định đi kèm gói của module
     out += [Item("setting", s.key, registry.MODULE_PACK.get(s.module, "base"), {"enabled": s.default})
             for s in company_settings.SETTINGS.values() if registry.MODULE_PACK.get(s.module, "base") in new]
-    # dòng cấu hình mặc định ghi qua lệnh của module sở hữu (0153): cài khi gói của lệnh đang bật
-    out += [Item("record", f"{cmd}:{key}", p.key, {"command": cmd, "input": data}) for p in fresh for cmd, key, data in p.records
-            if resource_pack(cmd) in enabled]
+    # dòng cấu hình mặc định ghi qua lệnh của module sở hữu (0153): cài khi gói của lệnh đang bật. Dòng cần gói KHÁC (phần tử thứ tư — vd mẫu giấy góp vào
+    # loại hồ sơ của gói khác): cài khi đủ các gói đó, lúc bật gói nào sau — bật gói này trước thì chờ, không cài hụt rồi ghi nhật ký "đã cài"
+    for p in registry.PACKS.values():
+        for rec in p.records:
+            cmd, key, data = rec[0], rec[1], rec[2]
+            needs = set(rec[3]) if len(rec) > 3 else set()
+            if (resource_pack(cmd) in enabled and registry.pack_closure({p.key, *needs}) <= enabled
+                    and (p.key in new or bool(needs & new))):
+                out.append(Item("record", f"{cmd}:{key}", p.key, {"command": cmd, "input": data}))
     # hạng trợ lý AI mặc định của vai (ADR 0193): sau dòng cấu hình của gói nền (các hạng) — vai mới của gói mới nhận hạng gói khai cho nó
     out += [Item("record", f"{ROLE_TIER}:{k}", p.key, {"command": ROLE_TIER, "input": {"role": k, "tier": r.ai_tier}})
             for p in fresh for k, r in p.roles.items() if r.ai_tier]

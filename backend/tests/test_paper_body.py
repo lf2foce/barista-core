@@ -1,5 +1,6 @@
 """THÂN GIẤY (ADR 0279): mọi giấy có thể thức lưu MỘT hình khối và dựng bằng MỘT bộ; dòng hình cũ của khuôn ``official`` đổi một lần bằng
-migration ``base/005_paper_blocks`` (cần bảo trì) — mã không còn đọc hình cũ.
+migration ``base/005_paper_blocks`` (cần bảo trì) — mã không còn đọc hình cũ. Lát 2 (``base/006``): khối ký là ``signers`` [{who, name}] ở mọi khuôn,
+tài liệu gửi khách lưu khối như thân giấy.
 Cú pháp mẫu thêm đánh số, bảng tĩnh, đậm / nghiêng — dấu định dạng đọc trên chữ của mẫu, không bao giờ từ số liệu hồ sơ."""
 
 import base64
@@ -25,8 +26,17 @@ TABLE = {"columns": ["STT", "Khoản", "Số tiền (đồng)"], "align": ["c", 
 OLD = {"paragraphs": ["Căn cứ hợp đồng;", "Đề nghị như sau:"], "table": TABLE, "after": ["Trân trọng./."], "receivers": ["Như trên;", "Lưu: VT."], "signature": "single"}
 NEW = {"blocks": [{"type": "para", "text": "Căn cứ hợp đồng;"}, {"type": "para", "text": "Đề nghị như sau:"}, {"type": "table", **TABLE},
                   {"type": "para", "text": "Trân trọng./."}], "receivers": ["Như trên;", "Lưu: VT."], "signature": "single"}
+STORED = {"blocks": NEW["blocks"], "receivers": ["Như trên;", "Lưu: VT."], "signers": []}   # hình LƯU (lát 2): một người ký theo chức vụ
 MIGRATION = module_src.SRC / "migrations" / "base" / "005_paper_blocks.sql"
-SET = {"company_name": "Công ty Thử", "short_name": "CTT", "city": "Hà Nội", "signer_title": "GIÁM ĐỐC", "signer_name": "Người Ký Thử", "phone": "", "address": ""}
+MIGRATION_2 = module_src.SRC / "migrations" / "base" / "006_paper_templates_official.sql"
+HANDOUT = {"headline": "Căn A-12", "for": "Gửi anh Mẫu", "facts": [["Giá", "3 tỷ"]],
+           "sections": [{"title": "Lịch thanh toán", "table": {"columns": ["Đợt", "Số tiền"], "rows": [["1", "300.000.000"]], "total": ["Tổng", "300.000.000"]},
+                         "lines": ["Đóng theo tiến độ."]}, {"title": "Lưu ý", "lines": ["Giá chưa gồm phí bảo trì."], "note": True}]}
+HANDOUT_BLOCKS = [{"type": "heading", "text": "Lịch thanh toán"},
+                  {"type": "table", "columns": ["Đợt", "Số tiền"], "rows": [["1", "300.000.000"]], "align": ["l", "r"], "total": ["Tổng", "300.000.000"]},
+                  {"type": "para", "text": "Đóng theo tiến độ."}, {"type": "heading", "text": "Lưu ý"},
+                  {"type": "para", "text": "Giá chưa gồm phí bảo trì.", "runs": [{"t": "Giá chưa gồm phí bảo trì.", "i": True}]}]
+SET = {"company_name": "Công ty Thử", "entity_name": "Công ty Thử", "short_name": "CTT", "city": "Hà Nội", "signer_title": "GIÁM ĐỐC", "signer_name": "Người Ký Thử", "phone": "", "address": ""}
 
 
 def _doc(layout: str, content: dict[str, Any]) -> dict[str, Any]:
@@ -62,7 +72,8 @@ def test_one_renderer_draws_the_body_in_order_for_both_layouts() -> None:
     texts = [x[0] for x in official if isinstance(x[0], str)]
     assert texts.index("Căn cứ hợp đồng;") < texts.index("Trân trọng./.")                # bảng nằm giữa, phần kết sau bảng
     # khuôn mẫu văn bản (contract) dùng cùng bộ dựng thân: cùng khối ⇒ cùng bảng, chỉ khác cỡ chữ đoạn và khung quanh
-    contract = _shape(papers.render_docx(_doc("contract", {"title": "Văn bản thử", "blocks": NEW["blocks"], "signers": ["BÊN A", "BÊN B"]}), SET))
+    contract = _shape(papers.render_docx(_doc("contract", {"title": "Văn bản thử", "blocks": NEW["blocks"],
+                                                        "signers": [{"who": "BÊN A", "name": ""}, {"who": "BÊN B", "name": ""}]}), SET))
     tables = [x for x in contract if x and not isinstance(x[0], str)]
     assert tables[0] == [x for x in official if x and not isinstance(x[0], str)][1]      # [0] của khuôn official là bảng đầu trang (tên công ty | quốc hiệu)
 
@@ -159,7 +170,25 @@ async def test_letters_and_pack_drafts_are_stored_as_blocks(who: Who) -> None:
     r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
         "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": f"thử {tag}", "content": NEW})
     assert r.status == "ok", r.error
-    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)) == NEW
+    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)) == STORED
+    for kind, want in (("two_party", [("ĐẠI DIỆN BÊN A", ""), ("ĐẠI DIỆN BÊN B", "")]),
+                       ("requester", [("NGƯỜI ĐỀ NGHỊ", "Người Đề Nghị Thử"), ("KẾ TOÁN", ""), ("GIÁM ĐỐC DUYỆT", "")])):
+        r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
+            "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": kind,
+            "content": {**NEW, "signature": kind, "requester": "Người Đề Nghị Thử"}})
+        c = await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],))
+        assert "signature" not in c and [(x["who"], x["name"]) for x in c["signers"]] == want
+        raw = base64.b64decode((await q(gd, "papers.export", paper_id=str(r.output["paper_id"])))["docx_b64"])
+        assert want[0][0] in str(_shape(raw)) and "Nơi nhận:" not in str(_shape(raw))   # nhiều bên ký: khung ký các bên, không khối nơi nhận
+    r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
+        "kind": "thu_tai_lieu", "kind_label": "Tài liệu thử", "layout": "handout", "summary": "tài liệu", "content": {"handout": HANDOUT}})
+    assert r.status == "ok", r.error
+    h = (await owner_val("SELECT content FROM papers.documents WHERE id = %s", (r.output["paper_id"],)))["handout"]
+    assert "sections" not in h and h["blocks"] == HANDOUT_BLOCKS
+    page = await q(gd, "papers.view", paper_id=str(r.output["paper_id"]))
+    assert [s["title"] for s in page["sections"]] == ["Thông tin", "Lịch thanh toán", "", "Lưu ý"]
+    raw = base64.b64decode((await q(gd, "papers.export", paper_id=str(r.output["paper_id"])))["docx_b64"])
+    assert "Giá chưa gồm phí bảo trì." in str(_shape(raw)) and "300.000.000" in str(_shape(raw))
     r = await executor.run(system_principal(admin.tenant_id, gd.user_id), "papers.save_draft", {
         "kind": "thu_khoi", "kind_label": "Giấy thử", "title": "Giấy thử", "summary": "cũ", "content": OLD})   # hình cũ: không còn nhận
     assert r.status != "ok" and "danh sách khối" in (r.error or "")
@@ -176,11 +205,43 @@ async def test_migration_turns_old_rows_into_blocks_word_for_word_and_the_paper_
         await conn.execute(cast(LiteralString, MIGRATION.read_text()))                   # chạy lại được: dòng đã có khối không đụng
         await conn.execute(cast(LiteralString, MIGRATION.read_text()))
     assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (made["paper_id"],)) == NEW
+    await _migrate_2()
+    assert await owner_val("SELECT content FROM papers.documents WHERE id = %s", (made["paper_id"],)) == STORED
     page = await q(gd, "papers.view", paper_id=str(made["paper_id"]))
     assert "Căn cứ hợp đồng;" in str(page) and "Phí đợt 1" in str(page) and "Trân trọng./." in str(page)
     await ok(gd, "papers.issue", paper_id=str(made["paper_id"]))
     kept = base64.b64decode((await q(gd, "papers.export", paper_id=str(made["paper_id"])))["docx_b64"])
     assert "Căn cứ hợp đồng;" in [x[0] for x in _shape(kept) if isinstance(x[0], str)]
+
+
+async def _migrate_2() -> None:
+    """Phần đổi DỮ LIỆU của ``base/006`` (bỏ phần thêm cột — DB thử đã có cột), chạy hai lần: dòng đã đổi không đụng."""
+    sql = MIGRATION_2.read_text()
+    data = sql[sql.index("-- Công ty đang đóng băng"):]
+    async with db.owner.connection() as conn:
+        await conn.execute(cast(LiteralString, data))
+        await conn.execute(cast(LiteralString, data))
+
+
+async def test_migration_2_moves_signatures_contract_signers_and_handout_sections(who: Who) -> None:
+    gd = await who("giamdoc")
+    two = await ok(gd, "papers.draft_letter", recipient="Tổ chức Mẫu Một", subject=f"hai bên {uuid.uuid4().hex[:6]}", body="x")
+    old_two = {**OLD | NEW, "signature": "requester", "requester": "Người Cũ"}
+    old_two.pop("paragraphs"), old_two.pop("table"), old_two.pop("after")
+    await owner_val("UPDATE papers.documents SET content = %s WHERE id = %s RETURNING 1", (Jsonb(old_two), two["paper_id"]))
+    con = await ok(gd, "papers.draft_letter", recipient="x", subject=f"hợp đồng {uuid.uuid4().hex[:6]}", body="x")
+    await owner_val("UPDATE papers.documents SET layout = 'contract', content = %s WHERE id = %s RETURNING 1",
+                    (Jsonb({"title": "HĐ", "blocks": NEW["blocks"], "signers": ["BÊN A", "BÊN B"]}), con["paper_id"]))
+    ho = await ok(gd, "papers.draft_letter", recipient="x", subject=f"tài liệu {uuid.uuid4().hex[:6]}", body="x")
+    await owner_val("UPDATE papers.documents SET layout = 'handout', content = %s WHERE id = %s RETURNING 1", (Jsonb({"handout": HANDOUT}), ho["paper_id"]))
+    await _migrate_2()
+    c = await owner_val("SELECT content FROM papers.documents WHERE id = %s", (two["paper_id"],))
+    assert "signature" not in c and "requester" not in c and c["signers"][0] == {"who": "NGƯỜI ĐỀ NGHỊ", "name": "Người Cũ"} and len(c["signers"]) == 3
+    c = await owner_val("SELECT content FROM papers.documents WHERE id = %s", (con["paper_id"],))
+    assert c["signers"] == [{"who": "BÊN A", "name": ""}, {"who": "BÊN B", "name": ""}]
+    h = (await owner_val("SELECT content FROM papers.documents WHERE id = %s", (ho["paper_id"],)))["handout"]
+    assert h["blocks"] == HANDOUT_BLOCKS and "sections" not in h and h["headline"] == "Căn A-12"
+    assert h["blocks"] == body.from_sections(HANDOUT["sections"])                        # migration và bộ đổi của mã cho cùng một hình
 
 
 def test_no_code_writes_or_reads_the_old_official_shape() -> None:

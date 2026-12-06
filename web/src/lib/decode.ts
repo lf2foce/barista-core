@@ -23,6 +23,7 @@ import type {
   DetailPage,
   Sheet,
   SheetCompose,
+  SheetOfficial,
   Input,
   Paging,
   Json,
@@ -495,6 +496,21 @@ export function decodeSheet(raw: unknown): Sheet | null {
       ? { open: { query: raw.open.query, input: obj(raw.open.input) as Input, ...(typeof raw.open.title === "string" ? { title: raw.open.title } : {}) } }
       : {}),
     ...(decodeSheetCompose(raw.compose) ? { compose: decodeSheetCompose(raw.compose)! } : {}),
+    sign: arr(raw.sign).map((x) => ({ who: str(obj(x).who), name: str(obj(x).name) })).filter((x) => x.who),
+    ...(isObj(raw.official) ? { official: decodeSheetOfficial(raw.official) } : {}),
+  };
+}
+
+/** Phần thể thức của khuôn công văn (ADR 0279 lát 2) — thiếu trường ⇒ chuỗi rỗng (tờ giấy vẫn vẽ). */
+function decodeSheetOfficial(o: Obj): SheetOfficial {
+  return {
+    company: str(o.company),
+    dated: str(o.dated),
+    recipient: str(o.recipient),
+    summary: str(o.summary),
+    receivers: arr(o.receivers).filter((x): x is string => typeof x === "string"),
+    signerTitle: str(o.signer_title),
+    signerName: str(o.signer_name),
   };
 }
 

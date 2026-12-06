@@ -415,6 +415,7 @@
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `papers.authoring` ← `word.plug_authoring`
   - `papers.field_catalog` ← —
+  - `papers.field_extra` ← —
   - `papers.field_values` ← —
   - `papers.studio_doc` ← `word.plug_studio_doc`
   - `papers.subject_options` ← —

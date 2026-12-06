@@ -247,6 +247,9 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
     return () => setWorking(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- theo nội dung (server gửi bản mới mỗi lần tải lại), không theo tham chiếu
   }, [composeKey, setWorking]);
+  const official = sheet.official;
+  // các bên ký: bản mới mang họ tên (`sign`); máy chủ cũ chỉ gửi nhãn (`signers`)
+  const signers = sheet.sign.length ? sheet.sign : sheet.signers.map((who) => ({ who, name: "" }));
   const runs = (b: Sheet["blocks"][number]) =>
     (b.runs ?? [{ t: b.text }]).map((r, i) => {
       const look = cn(r.b && "font-semibold", r.i && "italic");   // đậm / nghiêng theo dấu của mẫu (ADR 0279)
@@ -283,17 +286,58 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
       ) : null}
       <article className="t14 mx-auto flex w-full max-w-[720px] flex-col gap-2 rounded-lg border border-border bg-[#fbfaf6] p-8 text-neutral-900 select-text">
         {sheet.draftMark ? <p className="t12m self-end text-neutral-500">{sheet.draftMark}</p> : null}
-        <h2 className="t16 text-center">{sheet.title}</h2>
-        <p className="t12 text-center text-neutral-500">{sheet.number}</p>
+        {official ? (
+          <>
+            {/* khuôn công văn (NĐ 30): tên công ty + số bên trái · quốc hiệu, tiêu ngữ + địa danh, ngày bên phải */}
+            <div className="grid grid-cols-[2fr_3fr] gap-4 text-center">
+              <div className="flex flex-col items-center gap-1">
+                <p className="t14m">{official.company || "TÊN CÔNG TY"}</p>
+                <span className="h-px w-16 bg-neutral-800" aria-hidden />
+                <p className="t12">{sheet.number}</p>
+              </div>
+              <div className="flex flex-col items-center gap-1">
+                <p className="t12m">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</p>
+                <p className="t14m">Độc lập - Tự do - Hạnh phúc</p>
+                <span className="h-px w-40 bg-neutral-800" aria-hidden />
+                <p className="t12 text-neutral-600">{official.dated}</p>
+              </div>
+            </div>
+            <h2 className="t16 mt-4 text-center">{sheet.title}</h2>
+            {official.summary ? <p className="t14m text-center">{official.summary}</p> : null}
+            {official.recipient ? <p className="mb-2 text-center">Kính gửi: {official.recipient}</p> : null}
+          </>
+        ) : (
+          <>
+            <h2 className="t16 text-center">{sheet.title}</h2>
+            <p className="t12 text-center text-neutral-500">{sheet.number}</p>
+          </>
+        )}
         {sheet.blocks.map((b, i) =>
           b.slot ? <SlotParagraph key={`${b.slot}-${i}`} block={b} write={compose?.write} onChanged={onChanged} />
           : b.type === "heading" ? <h3 key={i} className="t14m mt-2">{runs(b)}</h3>
           : b.type === "table" && b.columns ? <PaperTable key={i} block={b} />
           : <p key={i} className={cn("leading-relaxed", b.type === "bullet" && "pl-4")}>{b.type === "bullet" ? "– " : null}{runs(b)}</p>)}
         {sheet.notes.map((n) => <p key={n} className="t12 text-neutral-500">{n}</p>)}
-        {sheet.signers.length ? (
-          <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${sheet.signers.length}, minmax(0, 1fr))` }}>
-            {sheet.signers.map((s) => <p key={s} className="t14m text-center">{s}</p>)}
+        {signers.length ? (
+          <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${signers.length}, minmax(0, 1fr))` }}>
+            {signers.map((s) => (
+              <div key={s.who} className="flex flex-col items-center gap-12 text-center">
+                <p className="t14m">{s.who}</p>
+                {s.name ? <p className="t14m">{s.name}</p> : null}
+              </div>
+            ))}
+          </div>
+        ) : official ? (
+          // một người ký theo chức vụ: nơi nhận bên trái · chức vụ, họ tên người ký bên phải
+          <div className="mt-6 grid grid-cols-2 gap-4">
+            <div className="t12 flex flex-col gap-0.5">
+              <p className="t12m">Nơi nhận:</p>
+              {official.receivers.map((r) => <p key={r}>- {r}</p>)}
+            </div>
+            <div className="flex flex-col items-center gap-12 text-center">
+              <p className="t14m">{official.signerTitle || "CHỨC VỤ NGƯỜI KÝ"}</p>
+              {official.signerName ? <p className="t14m">{official.signerName}</p> : null}
+            </div>
           </div>
         ) : null}
       </article>

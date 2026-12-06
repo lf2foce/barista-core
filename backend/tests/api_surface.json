@@ -1,5 +1,5 @@
 {
- "version": "1.93.0",
+ "version": "1.94.0",
  "names": [
   "Action",
   "Ask",
@@ -95,6 +95,7 @@
   "parse_phone",
   "phone_display",
   "phone_search",
+  "print_layout",
   "ratelimit",
   "record_files",
   "reflow",
@@ -261,6 +262,20 @@
    "compare",
    "fingerprint",
    "load"
+  ],
+  "print_layout": [
+   "GAP",
+   "MOTTO",
+   "NATION",
+   "date_line",
+   "grid",
+   "head",
+   "new_document",
+   "para",
+   "sign_columns",
+   "sign_single",
+   "title",
+   "to"
   ],
   "ratelimit": [
    "allow"

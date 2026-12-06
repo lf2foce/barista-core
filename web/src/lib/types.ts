@@ -324,6 +324,20 @@ export type Sheet = {
   /** Chạm số từ hồ sơ ⇒ mở hồ sơ để sửa (số không sửa trên giấy). */
   open?: OpenRef;
   compose?: SheetCompose;
+  /** Các bên ký kèm họ tên in dưới chỗ ký (ADR 0279 lát 2) — `signers` giữ nhãn như cũ. */
+  sign: SheetSigner[];
+  /** KHUÔN CÔNG VĂN (Nghị định 30): phần thể thức quanh thân — có ⇒ vẽ đầu hai cột, Kính gửi, nơi nhận + người ký. */
+  official?: SheetOfficial;
+};
+export type SheetSigner = { who: string; name: string };
+export type SheetOfficial = {
+  company: string;
+  dated: string;
+  recipient: string;
+  summary: string;
+  receivers: string[];
+  signerTitle: string;
+  signerName: string;
 };
 /** `table` (0102): bảng thật trong văn bản (vd bảng phí của công văn) — vẽ bảng, không ghép chữ có dấu |. */
 export type SectionTable = { columns: string[]; rows: string[][]; total: string[] };

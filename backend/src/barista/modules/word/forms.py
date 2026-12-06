@@ -14,16 +14,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Mm, Pt
-
 from barista.api import fold
+from barista.api import print_layout as pl
 
-GAP = "……"
+GAP = pl.GAP
 BODY = "[Nội dung]"
 
 
@@ -60,18 +54,9 @@ def infer(brief: str) -> str:
 
 
 def build(key: str, company: dict[str, Any], day: date) -> bytes:
+    """Khung trống của loại ``key`` — khuôn in CHUNG với giấy tờ cấp số (``kernel/print_layout``, ADR 0279 lát 2): sửa thể thức một chỗ."""
     f = FORMS.get(key) or FORMS["trang"]
-    d = Document()
-    s = d.sections[0]
-    s.page_width, s.page_height = Mm(210), Mm(297)
-    s.top_margin, s.bottom_margin, s.left_margin, s.right_margin = Mm(20), Mm(20), Mm(30), Mm(15)
-    normal: Any = d.styles["Normal"]
-    normal.font.name, normal.font.size = "Times New Roman", Pt(14)
-    fonts = normal.element.get_or_add_rPr().get_or_add_rFonts()
-    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-        fonts.set(qn(attr), "Times New Roman")
-    normal.paragraph_format.line_spacing = 1.15
-    normal.paragraph_format.space_after = Pt(6)
+    d = pl.new_document()
     name = str(company.get("name") or "").strip()
     if f.key == "trang":
         d.add_paragraph("")
@@ -84,113 +69,34 @@ def build(key: str, company: dict[str, Any], day: date) -> bytes:
     return out.getvalue()
 
 
-# ── phần dựng ──
-
-def _para(container: Any, text: str = "", *, size: float = 14, bold: bool = False, italic: bool = False, align: str = "left",
-          indent: bool = False, after: float = 0, underline_line: bool = False) -> Any:
-    p = container.add_paragraph()
-    p.alignment = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT,
-                   "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}[align]
-    pf = p.paragraph_format
-    pf.space_after, pf.space_before, pf.line_spacing = Pt(after), Pt(0), 1.0 if not indent else 1.15
-    if indent:
-        pf.first_line_indent = Cm(1.27)
-    if text:
-        r = p.add_run(text)
-        r.font.size, r.bold, r.italic = Pt(size), bold, italic
-    if underline_line:   # đường kẻ ngang nét liền dưới tiêu ngữ / tên cơ quan (NĐ 30): viền dưới của đoạn, thu hai bên cho gần bằng dòng chữ
-        pf.left_indent, pf.right_indent = Cm(1.6), Cm(1.6)
-        ppr = p._p.get_or_add_pPr()
-        bdr = OxmlElement("w:pBdr")
-        bottom = OxmlElement("w:bottom")
-        for k, v in (("w:val", "single"), ("w:sz", "6"), ("w:space", "1"), ("w:color", "000000")):
-            bottom.set(qn(k), v)
-        bdr.append(bottom)
-        ppr.append(bdr)
-    return p
-
-
-def _grid(d: Any, widths: tuple[float, float]) -> Any:
-    """Bảng KHÔNG VIỀN hai cột (cm) — khung đầu / cuối văn bản."""
-    t = d.add_table(rows=1, cols=2)
-    t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    t.autofit = False
-    for i, w in enumerate(widths):
-        t.columns[i].width = Cm(w)   # cột của lưới bảng (trình soạn + Word đọc độ rộng cột ở đây) …
-        for c in t.columns[i].cells:
-            c.width = Cm(w)          # … và của từng ô (Word ưu tiên ô khi có)
-    tbl_pr = t._tbl.tblPr
-    borders = OxmlElement("w:tblBorders")
-    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        el = OxmlElement(f"w:{edge}")
-        el.set(qn("w:val"), "nil")
-        borders.append(el)
-    tbl_pr.append(borders)
-    for c in t.rows[0].cells:   # ô mới có sẵn một đoạn trống — bỏ để đoạn đầu là chữ của khung
-        c._tc.remove(c.paragraphs[0]._p)
-    return t
-
-
-def _date_line(day: date) -> str:
-    """Địa danh, ngày tháng (NĐ 30): ngày dưới 10 và tháng 1, 2 có số 0 phía trước."""
-    month = f"{day.month:02d}" if day.month <= 2 else str(day.month)
-    return f"{GAP}, ngày {day.day:02d} tháng {month} năm {day.year}"
-
-
 def _official(d: Any, f: Form, org: str, day: date) -> None:
-    head = _grid(d, (6.5, 9.5))
-    left, right = head.rows[0].cells
-    _para(left, org.upper() if org else "TÊN CƠ QUAN, TỔ CHỨC", size=13, bold=True, align="center")
-    _para(left, "", size=6, align="center", underline_line=True)
-    _para(left, f"Số: {GAP}/{f.code}-{GAP}" if f.code else f"Số: {GAP}/{GAP}-{GAP}", size=13, align="center", after=2)
-    if f.key == "cong_van":
-        _para(left, f"V/v {GAP}", size=12, align="center")
-    _para(right, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", size=12, bold=True, align="center")
-    _para(right, "Độc lập - Tự do - Hạnh phúc", size=13, bold=True, align="center")
-    _para(right, "", size=6, align="center", underline_line=True)
-    _para(right, _date_line(day), size=13, italic=True, align="center", after=6)
-    _para(d, "", size=8)
+    pl.head(d, org=org, number=f"{GAP}/{f.code}-{GAP}" if f.code else f"{GAP}/{GAP}-{GAP}", dated=pl.date_line("", day),
+            about=f"V/v {GAP}" if f.key == "cong_van" else "")
     if f.title:
-        _para(d, f.title, size=14, bold=True, align="center")
-        _para(d, f"Về việc {GAP}" if f.key in ("to_trinh", "ke_hoach", "bao_cao", "thong_bao") else GAP, size=14, bold=True, align="center", after=12)
+        pl.title(d, f.title, f"Về việc {GAP}" if f.key in ("to_trinh", "ke_hoach", "bao_cao", "thong_bao") else GAP)
     if f.key in ("cong_van", "to_trinh"):
-        _para(d, f"Kính gửi: {GAP}", size=14, align="center", after=12)
-    _para(d, BODY, size=14, align="justify", indent=True, after=6)
-    _para(d, "", size=8)
-    foot = _grid(d, (7.0, 9.0))
-    left, right = foot.rows[0].cells
+        pl.to(d, GAP)
+    pl.para(d, BODY, size=14, align="justify", indent=True, after=6)
     if f.key == "bien_ban":
-        _para(left, "THƯ KÝ", size=13, bold=True, align="center")
-        _para(left, "", size=13)
-        _para(left, "", size=13)
-        _para(left, GAP, size=13, bold=True, align="center")
-        _para(right, "CHỦ TRÌ", size=13, bold=True, align="center")
+        pl.sign_columns(d, [("THƯ KÝ", GAP), ("CHỦ TRÌ", GAP)], note="")
     else:
-        _para(left, "Nơi nhận:", size=12, bold=True, italic=True)
-        _para(left, "- Như trên;" if f.key in ("cong_van", "to_trinh") else f"- {GAP};", size=11)
-        _para(left, f"- Lưu: VT, {GAP}.", size=11)
-        _para(right, f"TM. {org.upper()}" if org else "QUYỀN HẠN, CHỨC VỤ CỦA NGƯỜI KÝ", size=13, bold=True, align="center")
-        _para(right, "CHỨC VỤ", size=13, bold=True, align="center")
-    _para(right, "", size=13)
-    _para(right, "", size=13)
-    _para(right, GAP, size=13, bold=True, align="center")
+        pl.sign_single(d, receivers=["Như trên;" if f.key in ("cong_van", "to_trinh") else f"{GAP};", f"Lưu: VT, {GAP}."],
+                       authority=[f"TM. {org}" if org else "QUYỀN HẠN, CHỨC VỤ CỦA NGƯỜI KÝ", "CHỨC VỤ"], name=GAP)
 
 
 def _letter(d: Any, org: str, address: str, day: date) -> None:
-    head = _grid(d, (8.0, 8.0))
-    left, right = head.rows[0].cells
-    _para(left, org.upper() if org else "TÊN CÔNG TY", size=12, bold=True)
-    _para(left, address or f"Địa chỉ: {GAP}", size=11)
-    _para(right, _date_line(day), size=13, italic=True, align="right")
-    _para(d, "", size=8)
-    _para(d, f"Kính gửi: {GAP}", size=14, bold=True, after=6)
-    _para(d, BODY, size=14, align="justify", indent=True, after=6)
-    _para(d, "Trân trọng.", size=14, align="justify", indent=True, after=12)
-    foot = _grid(d, (7.0, 9.0))
-    right = foot.rows[0].cells[1]
-    _para(foot.rows[0].cells[0], "", size=13)
-    _para(right, f"TM. {org.upper()}" if org else "TM. CÔNG TY", size=13, bold=True, align="center")
-    _para(right, "CHỨC VỤ", size=13, bold=True, align="center")
-    _para(right, "", size=13)
-    _para(right, "", size=13)
-    _para(right, GAP, size=13, bold=True, align="center")
+    """Thư gửi khách (không phải văn bản hành chính): đầu thư công ty, ngày bên phải, kính gửi, nội dung, khối ký."""
+    left, right = pl.grid(d, (8.0, 8.0)).rows[0].cells
+    pl.para(left, org.upper() if org else "TÊN CÔNG TY", size=12, bold=True)
+    pl.para(left, address or f"Địa chỉ: {GAP}", size=11)
+    pl.para(right, pl.date_line("", day), size=13, italic=True, align="right")
+    pl.para(d, "", size=8)
+    pl.para(d, f"Kính gửi: {GAP}", size=14, bold=True, after=6)
+    pl.para(d, BODY, size=14, align="justify", indent=True, after=6)
+    pl.para(d, "Trân trọng.", size=14, align="justify", indent=True, after=12)
+    _, right = pl.grid(d, (7.0, 9.0)).rows[0].cells
+    for line in (f"TM. {org.upper()}" if org else "TM. CÔNG TY", "CHỨC VỤ"):
+        pl.para(right, line, size=13, bold=True, align="center")
+    pl.para(right, "", size=13)
+    pl.para(right, "", size=13)
+    pl.para(right, GAP, size=13, bold=True, align="center")
