@@ -1331,7 +1331,7 @@ async def save_bank_account(ctx: Ctx, inp: BankAccountIn) -> dict[str, Any]:
            purpose="Bỏ tài khoản nhận tiền ghi sai hoặc không còn dùng khỏi hồ sơ người đó.", reversible="Ghi lại bằng “Ghi tài khoản nhận tiền”",
            resource="parties.bank", action="manage", title="Bỏ tài khoản nhận tiền", agent="propose", subject=("parties.party", "party_id"))
 async def remove_bank_account(ctx: Ctx, inp: PartyRef) -> dict[str, Any]:
-    if not await ctx.exec("DELETE FROM parties.bank_accounts WHERE party_id = %s", (inp.party_id,)):
+    if not await ctx.exec("DELETE FROM parties.bank_accounts WHERE party_id = ANY(%s)", (await _cluster(ctx, inp.party_id),)):   # cùng phạm vi với lúc đọc
         raise NotFound("Người này chưa có tài khoản nhận tiền")
     return {"party_id": inp.party_id}
 

@@ -388,8 +388,9 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
     payer = (await entities.names(ctx)).get(str(p["entity_id"]), {}).get("name") or ""
     right.append(ui.b_list([{"title": p["name"], "subtitle": "Người nhận"}, {"title": _vnd(p["amount_vnd"]), "subtitle": "Số tiền"},
                             {"title": p["label"], "subtitle": "Chi cho"}, *([{"title": payer, "subtitle": "Pháp nhân chi"}] if payer else []),
-                            ({"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"} if p["recipient_instruction"] else
-                             {"title": "Chưa có tài khoản nhận", "subtitle": "Ghi ở hồ sơ người nhận (nút “Ghi tài khoản nhận” trên Phải trả)", "tone": "warn"})],
+                            *([{"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"}] if p["recipient_instruction"] else
+                              [{"title": "Chưa có tài khoản nhận", "subtitle": "Ghi ở hồ sơ người nhận (nút “Ghi tài khoản nhận” trên Phải trả)", "tone": "warn"}]
+                              if p["kind"] == "payout" else [])],
                            "Lệnh chi"))
     if s and (items := _read_items(s)):
         right.append(ui.b_list(items, "Máy đọc trên chứng từ"))

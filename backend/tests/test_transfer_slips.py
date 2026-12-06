@@ -239,8 +239,12 @@ async def test_the_recipient_account_is_recorded_once_on_the_person_and_snapshot
     got = await owner_val("""SELECT jsonb_object_agg(a.payable_id::text, p.recipient_instruction) FROM acct.payouts p
                              JOIN acct.payout_allocations a ON a.payout_id = p.id WHERE a.payable_id = ANY(%s::uuid[])""", ([p2, p3],))
     assert got[p2].startswith("0909000111 — Ngân hàng Khác") and got[p3].startswith("0202000333 — Ngân hàng Mẫu")
-    await ok(kt, "parties.remove_bank_account", party_id=party3)
-    assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = %s", (party3,)) == 0
+    other_id = await owner_val("INSERT INTO parties.parties (tenant_id, kind, display_name) VALUES (%s, 'organization', %s) RETURNING id",
+                               (co["tid"], f"{other} (bản trùng)"))
+    await ok(kt, "parties.save_bank_account", party_id=str(other_id), bank="Ngân hàng Mẫu", account_no="0202000999", holder=other.upper())
+    await owner_val("UPDATE parties.parties SET merged_into = %s WHERE id = %s RETURNING id", (party3, other_id))   # gộp: tài khoản nằm ở định danh phụ
+    await ok(kt, "parties.remove_bank_account", party_id=party3)                                                   # bỏ từ người chính ⇒ hết cả cụm
+    assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = ANY(%s::uuid[])", ([party3, str(other_id)],)) == 0
 
 
 def test_one_rule_says_when_a_slip_went_to_another_account() -> None:
