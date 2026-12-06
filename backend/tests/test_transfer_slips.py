@@ -299,6 +299,22 @@ async def test_a_batch_pays_each_recipient_once_so_one_slip_matches_one_payout(c
     assert up.status == "ok" and up.output["payout_id"]
 
 
+async def test_a_batch_pays_exactly_what_the_approver_saw_or_nothing(co: dict[str, Any]) -> None:
+    """Rà Codex 06/12 (P1): lô gộp theo người nhận giữ số của TỪNG nghĩa vụ; số dư đổi trong lúc chờ duyệt ⇒ không lập chi, không chia lại giữa các nghĩa vụ."""
+    kt, gd = await who(co, "ketoan"), await who(co, "giamdoc")
+    name = f"Công ty Khoá Số {uuid.uuid4().hex[:4]}"
+    a1, _ = await _owed(co, 1_110_000, name)
+    a2, _ = await _owed(co, 2_220_000, name)
+    lot = await executor.run(kt, "acct.request_payment_batch", {"payable_ids": [a1, a2], "recipient_instruction": "0505000111 — NH Mẫu", "reason": "Chi lô"})
+    assert lot.status == "pending_approval" and lot.approval_id
+    await approved(kt, "acct.request_payment", payable_id=a1, amount_vnd="110000", recipient_instruction="0505000111 — NH Mẫu", reason="Chi trước một phần")
+    r = await executor.run(edge(gd), "core.decide", {"approval_id": str(lot.approval_id), "approve": True})
+    failed = r.status != "ok" or "đã đổi" in str(r.output)
+    assert failed, (r.status, r.output)
+    assert await owner_val("SELECT count(*) FROM acct.payout_allocations WHERE payable_id = %s", (a2,)) == 0   # a2 không được chi bù phần của a1
+    assert await owner_val("SELECT coalesce(sum(amount_vnd), 0) FROM acct.payout_allocations WHERE payable_id = %s", (a1,)) == 110_000
+
+
 async def test_opening_a_payout_is_the_one_place_that_fixes_the_recipient_account(co: dict[str, Any]) -> None:
     """Lệnh lập chi là MỘT nơi chốt tài khoản nhận: dòng lô không mang tài khoản vẫn ra lệnh chi chụp tài khoản đã ghi của người nhận (không trống). Phiếu lô
     lưu theo hình TRƯỚC 06/12 (tài khoản ở đầu phiếu) KHÔNG được đọc — phát hành bản này bằng chế độ bảo trì sau khi xác nhận không còn phiếu lô chờ duyệt."""

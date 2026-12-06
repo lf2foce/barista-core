@@ -409,6 +409,8 @@ class Prepare(Input):
     advance_limit_vnd: int = 0
     fee_vnd: int = 0
     payable_ids: list[UUID] = Field(default_factory=list)
+    # số người duyệt đã thấy cho TỪNG nghĩa vụ (lô gộp theo người nhận — rà Codex 06/12): lúc lập chi phải còn đúng từng số đó, không phân bổ lại
+    payable_amounts: dict[str, int] = Field(default_factory=dict)
 
 
 @m.command(
@@ -484,7 +486,16 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
                AND (split_part(source,'.',1)=%s OR source='acct.opening') AND (%s OR id=ANY(%s)) ORDER BY id FOR UPDATE""",
             (inp.party_id, entity, owner, not inp.payable_ids, inp.payable_ids),
         )
-        for p in obligations:
+        if inp.payable_amounts:   # đúng từng số đã duyệt, dưới khoá các nghĩa vụ — số dư đổi trong lúc chờ ⇒ không lập, không chia lại
+            if {str(p["id"]) for p in obligations} != set(inp.payable_amounts) or sum(inp.payable_amounts.values()) != inp.amount_vnd:
+                raise Invalid("Nghĩa vụ của đề nghị không còn khớp (sai pháp nhân / người nhận) — lập lại đề nghị chi")
+            for p in obligations:
+                want = inp.payable_amounts[str(p["id"])]
+                if await _left(ctx, p["id"]) != want:
+                    raise Invalid("Số còn phải trả của một nghĩa vụ đã đổi từ lúc xin duyệt — lập lại đề nghị chi")
+                allocations.append((p["id"], want))
+            left = 0
+        for p in obligations if not inp.payable_amounts else ():
             amount = min(left, max(0, await _left(ctx, p["id"])))
             if amount:
                 allocations.append((p["id"], amount))
@@ -1063,10 +1074,12 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
         r = rows[i]
         key = (str(r["party_id"]), str(r["entity_id"]), r["source"].split(".")[0], _liability_of(r), r["confidential"])
         if (g := groups.get(key)) is None:
-            groups[key] = {"source": key[2] + ".payment", "party_id": key[0], "entity_id": key[1], "amount_vnd": int(r["left_vnd"]), "payable_ids": [str(i)]}
+            groups[key] = {"source": key[2] + ".payment", "party_id": key[0], "entity_id": key[1], "amount_vnd": int(r["left_vnd"]), "payable_ids": [str(i)],
+                           "payable_amounts": {str(i): int(r["left_vnd"])}}
         else:
             g["amount_vnd"] += int(r["left_vnd"])
             g["payable_ids"].append(str(i))
+            g["payable_amounts"][str(i)] = int(r["left_vnd"])
     batch = list(groups.values())
     for b in batch:
         b["recipient_instruction"] = await _instruction(ctx, UUID(b["party_id"]), inp.recipient_instruction)
