@@ -107,6 +107,18 @@ def as_day(v: Any) -> date | None:
         return None
 
 
+ACCOUNT_MIN = 6   # ngắn hơn (ngân hàng che số, chỉ in 4 số cuối) ⇒ không đủ để kết luận khớp hay lệch
+
+
+def other_account(read: dict[str, Any], unsure: list[str], instruction: str) -> str:
+    """MỘT quy tắc cho cả lúc ghép lẫn lúc xác nhận (rà Codex 06/12): chứng từ ghi rõ một số tài khoản nhận (ô đã đối chiếu được, đủ dài) mà tài khoản chụp
+    trên lệnh chi KHÔNG chứa số đó ⇒ trả số trên chứng từ (tiền đã đi tài khoản khác). Lệnh chi không ghi số tài khoản nào đủ dài ⇒ không kết luận ("")."""
+    account = _digits(read.get("recipient_account")) if "recipient_account" not in unsure else ""
+    if len(account) < ACCOUNT_MIN or not re.search(rf"\d{{{ACCOUNT_MIN},}}", instruction or ""):
+        return ""
+    return "" if account in _digits(instruction) else account
+
+
 def match(read: dict[str, Any], unsure: list[str], payouts: list[dict[str, Any]]) -> tuple[UUID, str] | None:
     """(lệnh chi, trạng thái chứng từ) hoặc None. ``payouts``: lệnh chi chưa huỷ có cùng số tiền — {id, status, bank_ref, name, instruction}. Chỉ dùng ô
     đã đối chiếu được với chữ (không trong ``unsure``)."""
@@ -118,13 +130,13 @@ def match(read: dict[str, Any], unsure: list[str], payouts: list[dict[str, Any]]
         done = [p for p in payouts if p["status"] == "transferred" and _tight(p["bank_ref"]) == ref]
         if len(done) == 1:
             return done[0]["id"], "confirmed"   # đã xác nhận chuyển với đúng mã này ⇒ chứng từ chỉ là phần đính kèm
-    waiting = [p for p in payouts if p["status"] in OPEN]
+    waiting = [p for p in payouts if p["status"] in OPEN and not other_account(read, unsure, p["instruction"])]   # lệch tài khoản ⇒ không bao giờ tự ghép
     if len(waiting) > 1:
         name = _tight(read.get("recipient_name"))
         account = _digits(read.get("recipient_account")) if "recipient_account" not in unsure else ""
         narrowed = [p for p in waiting
                     if (name and len(name) >= 4 and (name in _tight(p["name"]) or (_tight(p["name"]) and _tight(p["name"]) in name)))
-                    or (account and len(account) >= 6 and account in _digits(p["instruction"]))]
+                    or (len(account) >= ACCOUNT_MIN and account in _digits(p["instruction"]))]
         waiting = narrowed if len(narrowed) == 1 else []
     return (waiting[0]["id"], "matched") if len(waiting) == 1 else None
 
@@ -252,9 +264,12 @@ async def match_slip(ctx: Ctx, inp: MatchSlip) -> dict[str, Any]:
     s = await _slip(ctx, inp.slip_id, lock=True)
     if s["status"] not in ("unmatched", "matched"):
         raise Invalid(f"Chứng từ {STATUS[s['status']].lower()} — không ghép lại được")
-    p = await ctx.one("SELECT p.id, p.status, p.label, p.amount_vnd FROM acct.payouts p WHERE p.kind IN ('payout', 'remittance') AND p.id = %s FOR UPDATE", (inp.payout_id,))
+    p = await ctx.one("""SELECT p.id, p.status, p.label, p.amount_vnd, p.recipient_instruction FROM acct.payouts p
+                         WHERE p.kind IN ('payout', 'remittance') AND p.id = %s FOR UPDATE""", (inp.payout_id,))
     if p is None:
         raise NotFound("Không thấy lệnh chi")
+    if other := other_account(s["read"] or {}, s["unsure"] or [], p["recipient_instruction"]):
+        raise Invalid(f"Chứng từ chuyển vào tài khoản {other}, lệnh chi ghi “{p['recipient_instruction']}” — không phải lệnh chi này")
     if p["status"] not in OPEN:
         raise Invalid(f"Lệnh chi đang “{PAYOUT_STATUS[p['status']]}” — chỉ ghép chứng từ với lệnh đang chờ chuyển khoản")
     if await ctx.val("SELECT 1 FROM acct.transfer_slips WHERE payout_id = %s AND status = 'matched' AND id <> %s", (p["id"], s["id"])):
@@ -281,7 +296,8 @@ async def drop_slip(ctx: Ctx, inp: SlipRef) -> dict[str, Any]:
 
 async def consume(ctx: Ctx, payout: dict[str, Any], bank_ref: str) -> None:
     """Gọi từ lệnh xác nhận đã chuyển (dòng lệnh chi đã khoá), TRƯỚC khi ghi sổ: chứng từ đang ghép của lệnh chi phải khớp — số tiền trên chứng từ (ô đã đối
-    chiếu được) khác lệnh chi, hoặc mã giao dịch người gõ khác mã trên chứng từ ⇒ dừng. Khớp ⇒ chứng từ thành bằng chứng của lần chuyển này."""
+    chiếu được) khác lệnh chi, tài khoản nhận trên chứng từ khác tài khoản chụp trên lệnh chi, hoặc mã giao dịch người gõ khác mã trên chứng từ ⇒ dừng.
+    Khớp ⇒ chứng từ thành bằng chứng của lần chuyển này."""
     s = await ctx.one("SELECT * FROM acct.transfer_slips WHERE payout_id = %s AND status = 'matched' FOR UPDATE", (payout["id"],))
     if s is None:
         return
@@ -289,6 +305,9 @@ async def consume(ctx: Ctx, payout: dict[str, Any], bank_ref: str) -> None:
     amount = read.get("amount_vnd") if "amount_vnd" not in unsure else None
     if amount and int(amount) != payout["amount_vnd"]:
         raise Invalid(f"Chứng từ {s['filename']} ghi {_vnd(int(amount))}, lệnh chi là {_vnd(payout['amount_vnd'])} — ghép lại đúng lệnh chi hoặc bỏ chứng từ")
+    if other := other_account(read, unsure, payout["recipient_instruction"]):
+        raise Invalid(f"Chứng từ {s['filename']} chuyển vào tài khoản {other}, lệnh chi ghi “{payout['recipient_instruction']}” — tiền đã đi tài khoản khác: "
+                      "ghép lại đúng lệnh chi hoặc bỏ chứng từ")
     ref = read.get("bank_ref") if "bank_ref" not in unsure else ""
     if ref and _tight(ref) != _tight(bank_ref):
         raise Invalid(f"Mã giao dịch nhập “{bank_ref}” khác mã trên chứng từ “{ref}” — xem lại ảnh; chứng từ sai thì bỏ chứng từ rồi xác nhận")
@@ -368,7 +387,8 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
     payer = (await entities.names(ctx)).get(str(p["entity_id"]), {}).get("name") or ""
     right.append(ui.b_list([{"title": p["name"], "subtitle": "Người nhận"}, {"title": _vnd(p["amount_vnd"]), "subtitle": "Số tiền"},
                             {"title": p["label"], "subtitle": "Chi cho"}, *([{"title": payer, "subtitle": "Pháp nhân chi"}] if payer else []),
-                            *([{"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"}] if p["recipient_instruction"] else [])],
+                            ({"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"} if p["recipient_instruction"] else
+                             {"title": "Chưa có tài khoản nhận", "subtitle": "Ghi ở hồ sơ người nhận (nút “Ghi tài khoản nhận” trên Phải trả)", "tone": "warn"})],
                            "Lệnh chi"))
     if s and (items := _read_items(s)):
         right.append(ui.b_list(items, "Máy đọc trên chứng từ"))

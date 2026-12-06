@@ -20,7 +20,7 @@ from barista.kernel.clock import today
 from barista.kernel.principal import Principal
 from barista.modules.acct import slips
 from barista.workspaces import manifest
-from tests.conftest import approved, ok, owner_val, q
+from tests.conftest import approved, edge, ok, owner_val, q
 
 DOMAIN = "unc.demo"
 PNG = (Path(docread.__file__).parent / "fixtures" / "hoa-don.png").read_bytes()
@@ -241,6 +241,50 @@ async def test_the_recipient_account_is_recorded_once_on_the_person_and_snapshot
     assert got[p2].startswith("0909000111 — Ngân hàng Khác") and got[p3].startswith("0202000333 — Ngân hàng Mẫu")
     await ok(kt, "parties.remove_bank_account", party_id=party3)
     assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = %s", (party3,)) == 0
+
+
+def test_one_rule_says_when_a_slip_went_to_another_account() -> None:
+    other = slips.other_account
+    assert other({"recipient_account": "0707 000 555"}, [], "0606000444 — NH Mẫu — CONG TY A") == "0707000555"
+    assert other({"recipient_account": "0606000444"}, [], "0606000444 — NH Mẫu — CONG TY A") == ""
+    assert other({"recipient_account": "0707000555"}, ["recipient_account"], "0606000444 — NH Mẫu") == ""   # máy chưa chắc ⇒ không kết luận
+    assert other({"recipient_account": "****0555"}, [], "0606000444 — NH Mẫu") == ""                       # ngân hàng che số ⇒ không đủ kết luận
+    assert other({"recipient_account": "0707000555"}, [], "Theo bảng kê kỳ lương") == ""                   # lệnh chi không ghi số ⇒ không kết luận
+    pid = uuid.uuid4()
+    one = [{"id": pid, "status": "pending_transfer", "bank_ref": "", "name": "Công ty A", "instruction": "0606000444 — NH Mẫu"}]
+    assert slips.match({"amount_vnd": 1, "recipient_account": "0707000555"}, [], one) is None                 # một lệnh cùng số tiền nhưng lệch tài khoản
+    assert slips.match({"amount_vnd": 1, "recipient_account": "0606000444"}, [], one) == (pid, "matched")
+
+
+async def test_a_slip_to_another_account_is_never_matched_or_confirmed(co: dict[str, Any]) -> None:
+    """Rà Codex 06/12 (P1): chỉ một lệnh chờ cùng số tiền mà uỷ nhiệm chi ghi tài khoản khác ⇒ không tự ghép, ghép tay bị từ chối, nói rõ số trên chứng từ."""
+    kt = await who(co, "ketoan")
+    p = await payout(co, 6_600_000, f"Công ty Lệch {uuid.uuid4().hex[:4]}", "0606000444 — NH Mẫu")
+    with Reader(slip_text("6.600.000", "FTLECH01", "CONG TY KHAC", "0707000555"),
+                {"amount_vnd": 6_600_000, "bank_ref": "FTLECH01", "recipient_name": "CONG TY KHAC", "recipient_account": "0707000555"}):
+        r = await upload(kt, "lech")
+    assert r.status == "ok" and r.output["payout_id"] is None
+    bad = await executor.run(kt, "acct.match_slip", {"slip_id": r.output["slip_id"], "payout_id": p})
+    assert bad.status == "invalid" and "0707000555" in (bad.error or "")
+    await ok(kt, "acct.drop_slip", slip_id=r.output["slip_id"])
+
+
+async def test_a_batch_approved_after_the_upgrade_still_carries_each_recipients_account(co: dict[str, Any]) -> None:
+    """Rà Codex 06/12 (P1): lệnh lập chi là MỘT nơi chốt tài khoản nhận — phiếu lô lập trước khi payload mang tài khoản từng dòng, duyệt sau, vẫn chụp tài
+    khoản đã ghi của từng người nhận (không ra lệnh chi trống tài khoản)."""
+    kt = await who(co, "ketoan")
+    name = f"Công ty Lô Cũ {uuid.uuid4().hex[:4]}"
+    payable, party = await _owed(co, 4_450_000, name)
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0808000666", holder=name.upper())
+    r = await executor.run(kt, "acct.request_payment_batch", {"payable_ids": [payable], "reason": "Chi lô cũ"})
+    assert r.status == "pending_approval" and r.approval_id
+    async with db.owner.connection() as conn:   # dựng lại hình payload cũ: không có tài khoản ở từng dòng của lô
+        await conn.execute("""UPDATE acct.payment_requests SET payload = jsonb_set(payload, '{batch,0}', (payload->'batch'->0) - 'recipient_instruction')
+                              WHERE approval_id = %s""", (r.approval_id,))
+    await ok(edge(await who(co, "giamdoc")), "core.decide", approval_id=str(r.approval_id), approve=True)
+    got = await owner_val("""SELECT p.recipient_instruction FROM acct.payouts p JOIN acct.payout_allocations a ON a.payout_id = p.id
+                             WHERE a.payable_id = %s""", (payable,))
+    assert got == f"0808000666 — Ngân hàng Mẫu — {name.upper()}"
 
 
 async def test_a_slip_for_another_amount_stops_the_confirmation_and_an_unreadable_one_is_kept_for_a_person(co: dict[str, Any]) -> None:

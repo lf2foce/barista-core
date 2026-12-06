@@ -518,7 +518,7 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
             inp.label,
             inp.amount_vnd,
             party["display_name"],
-            inp.recipient_instruction,
+            await _instruction(ctx, inp.party_id, inp.recipient_instruction),   # MỘT nơi chốt tài khoản nhận cho mọi đường lập chi (đề nghị, lô, rút ví của gói)
             confidential,
             pooled,
             Jsonb(payload),
@@ -965,7 +965,8 @@ class RequestPayment(Input):
 
 
 async def _instruction(ctx: Ctx, party_id: UUID, typed: str) -> str:
-    """Tài khoản nhận chụp lên lệnh chi: chữ kế toán gõ, hoặc (để trống) tài khoản nhận tiền đã ghi ở hồ sơ bên nhận. Không có cả hai ⇒ "" (bên gọi từ chối)."""
+    """Tài khoản nhận chụp lên lệnh chi: chữ kế toán gõ, hoặc (để trống) tài khoản nhận tiền đã ghi ở hồ sơ bên nhận. Không có cả hai ⇒ "": đề nghị chi
+    từ chối ngay; lệnh lập chi không do kế toán gõ (rút ví của gói) vẫn lập, trang lệnh chi báo thiếu tài khoản."""
     if typed.strip():
         return typed.strip()
     acc = await ctx.call_system("parties.payout_account", party_id=party_id)
