@@ -92,6 +92,13 @@ async def record(ctx: Ctx, *, pair_key: str, kind: str, creditor: UUID, debtor: 
     return pid
 
 
+async def lock_pair(ctx: Ctx, a: UUID, b: UUID) -> None:
+    """Khoá theo CẶP pháp nhân (không phụ thuộc thứ tự) TRƯỚC khi đọc vị thế để kiểm (thanh toán, cấn trừ): hai lượt cùng cặp chạy nối nhau, lượt sau đọc
+    số dư đã gồm lượt trước — không cùng đọc số cũ rồi cùng trả vượt (rà Codex 07/12)."""
+    x, y = sorted((str(a), str(b)))
+    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('acct.ic-pair:' || core.tenant()::text || %s || ':' || %s, 0))", (x, y))
+
+
 async def position(ctx: Ctx, book: UUID, other: UUID) -> tuple[int, int]:
     """(phải thu nội bộ từ ``other``, phải trả nội bộ cho ``other``) nhìn từ SỔ của ``book`` — hai số theo bản chất (dương = còn), tổng dòng sổ cái.
     Bên kia còn nợ mình (ròng) = phần đầu − phần sau."""

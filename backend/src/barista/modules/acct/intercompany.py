@@ -116,6 +116,7 @@ async def intercompany_record(ctx: Ctx, inp: RecordPair) -> dict[str, Any]:
     on = inp.posted_on or today()
     if on > today():
         raise Invalid("Ngày hạch toán sau hôm nay")
+    await pairs.lock_pair(ctx, cr, dr)   # cấn trừ đọc vị thế để kiểm ⇒ cùng khoá cặp với thanh toán
     pair_key = pairs.new_key()
     legs = await _legs(ctx, inp, cr, dr, on, pair_key)
     await pairs.post(ctx, pair_key, legs)
@@ -152,12 +153,17 @@ async def intercompany_settle(ctx: Ctx, inp: SettlePair) -> dict[str, Any]:
     if await ctx.val("""SELECT 1 FROM acct.intercompany_pairs p WHERE p.out_line_id = %s
                         AND NOT EXISTS (SELECT 1 FROM acct.intercompany_pairs r WHERE r.reverses_id = p.id)""", (out["id"],)):
         raise Conflict("Dòng tiền ra này đã ghép vào một thanh toán nội bộ khác")
+    from barista.modules.acct import bank
+    _, _, matched = await bank._out_state(ctx, out["received_on"], out["received_on"])   # CÙNG phép ghép của màn Tiền ra theo sao kê (rà Codex 07/12)
+    if out["id"] in matched:
+        raise Conflict("Dòng tiền ra này đã khớp một lệnh chi / phiếu chi phí — một lần chuyển không tính cho hai việc; chọn đúng dòng của lần trả nội bộ")
     receiver, payer = inl["entity_id"], out["entity_id"]
     if receiver == payer:
         raise Invalid("Hai dòng cùng một pháp nhân — chuyển giữa hai tài khoản của cùng pháp nhân không phải công nợ nội bộ")
     x = int(out["amount_vnd"])
     if x > line_left(inl):
         raise Invalid(f"Dòng tiền vào chỉ còn {_vnd(line_left(inl))} chưa phân bổ, dòng tiền ra {_vnd(x)} — hai dòng không cùng một lần chuyển")
+    await pairs.lock_pair(ctx, receiver, payer)   # đọc vị thế SAU khoá cặp: hai lượt cùng lúc không cùng vượt số còn nợ
     due, owed = await pairs.position(ctx, receiver, payer)
     r_code, p_code = await _code(ctx, receiver), await _code(ctx, payer)
     if x > due - owed:

@@ -286,6 +286,36 @@ async def test_settling_with_real_money_pairs_the_out_line_of_the_payer_with_the
     assert await owner_val("SELECT count(*) FROM acct.bank_lines_off_receipts() l WHERE l.tenant_id = %s", (tid,)) == 0   # bất biến dòng sao kê giữ
 
 
+async def test_two_settlements_at_once_cannot_both_overpay_and_a_matched_out_line_is_refused(co: dict[str, Any]) -> None:
+    """Rà Codex 07/12 (P1 x2): khoá theo cặp pháp nhân — hai lượt cùng lúc đọc số dư nối nhau, không cùng vượt số còn nợ; dòng tiền ra đã khớp một
+    phiếu chi phí không ghép được làm thanh toán nội bộ."""
+    import asyncio
+
+    kt = await kt_of(co)
+    await approved(kt, "acct.intercompany_record", kind="service_invoice", creditor_code="CHINH", debtor_code="BA", amount_vnd=100_000_000,
+                   reason="Phí dịch vụ", doc=f"HD-{uuid.uuid4().hex[:6]}")
+    from barista.modules.acct import pairs
+    async with db.tenant_tx(kt) as conn:
+        ctx = core_ctx(conn, kt, module="acct")
+        due, owe = await pairs.position(ctx, co["ids"]["CHINH"], co["ids"]["BA"])
+    left = due - owe
+    x = left * 4 // 5   # mỗi lượt 80% số còn nợ: hai lượt cùng qua thì trả vượt
+    ins = [await _in_line(kt, "CHINH", x) for _ in range(2)]
+    outs = [await _out_line(kt, "BA", x) for _ in range(2)]
+    rs = await asyncio.gather(*(executor.run(kt, "acct.intercompany_settle", {"in_line_id": str(i), "out_line_id": str(o)}) for i, o in zip(ins, outs, strict=True)))
+    assert sorted(r.status == "ok" for r in rs) == [False, True], [(r.status, r.error) for r in rs]
+    assert "vượt số còn nợ" in next(str(r.error) for r in rs if r.status != "ok")
+
+    ref = f"FO{uuid.uuid4().hex[:10]}"
+    await ok(kt, "acct.add_statement_line", received_on=today().isoformat(), out_vnd=3_300_000, memo=f"tra nha cung cap {ref}", bank_ref=ref, entity_code="BA")
+    paid_out = await owner_val("SELECT id FROM acct.bank_lines WHERE bank_ref = %s AND direction = 'out'", (ref,))
+    await ok(kt, "acct.record_expense", category="Chi phí khác", amount_vnd="3300000", supplier="Công ty Cho thuê Mẫu", doc_no=f"HD{ref}",
+             bank_ref=ref, entity_code="BA")
+    in3 = await _in_line(kt, "CHINH", 3_300_000)
+    r = await executor.run(kt, "acct.intercompany_settle", {"in_line_id": str(in3), "out_line_id": str(paid_out)})
+    assert r.status != "ok" and "đã khớp một lệnh chi / phiếu chi phí" in str(r.error), (r.status, r.error)
+
+
 async def test_the_assistant_only_proposes_and_a_sale_is_denied(co: dict[str, Any]) -> None:
     kt, sale, tid = await kt_of(co), await seed.who(co["tid"], "sale1", DOMAIN), co["tid"]
     inp = {"kind": "service_invoice", "creditor_code": "CHINH", "debtor_code": "HAI", "amount_vnd": 1_000_000, "reason": "Phí", "doc": "AGENT-1"}
