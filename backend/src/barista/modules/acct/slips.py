@@ -54,13 +54,14 @@ TONES = {"unmatched": "orange", "matched": "blue", "confirmed": "green", "droppe
 PAYOUT_STATUS = {"requested": "Chờ duyệt", "pending_transfer": "Chờ chuyển khoản", "transferred": "Đã chuyển", "cancelled": "Đã huỷ", "rejected": "Từ chối",
                  "unknown": "Cần tra soát"}
 LABELS = {"amount_vnd": "Số tiền", "bank_ref": "Mã giao dịch", "transferred_on": "Ngày chuyển", "recipient_name": "Người nhận",
-          "recipient_account": "Tài khoản nhận", "memo": "Nội dung chuyển khoản"}
+          "recipient_account": "Tài khoản nhận", "recipient_bank": "Ngân hàng nhận", "memo": "Nội dung chuyển khoản"}
 INSTRUCTIONS = """Bạn đọc MỘT chứng từ chuyển khoản ngân hàng (uỷ nhiệm chi / biên lai chuyển tiền, tiếng Việt). Điền các ô theo đúng chữ trên chứng từ; ô nào
 không thấy thì để trống — KHÔNG đoán.
 - amount_vnd: số tiền chuyển, số nguyên đồng (bỏ dấu chấm / phẩy ngăn nghìn).
 - bank_ref: mã giao dịch / số tham chiếu / số bút toán của ngân hàng cho lần chuyển này (chép nguyên, kể cả chữ).
 - transferred_on: ngày giao dịch, dạng YYYY-MM-DD.
-- recipient_name / recipient_account: BÊN NHẬN (người thụ hưởng) và số tài khoản nhận — không phải bên chuyển.
+- recipient_name / recipient_account / recipient_bank: BÊN NHẬN (người thụ hưởng), số tài khoản nhận và ngân hàng nhận (chép nguyên tên in trên chứng từ,
+  kể cả chi nhánh) — không phải bên chuyển.
 - memo: nội dung chuyển khoản."""
 
 
@@ -70,6 +71,7 @@ class Read(BaseModel):
     transferred_on: str = ""
     recipient_name: str = ""
     recipient_account: str = ""
+    recipient_bank: str = ""
     memo: str = ""
 
 
@@ -95,8 +97,9 @@ def unverified(read: dict[str, Any], text: str) -> list[str]:
         out.append("amount_vnd")
     if read.get("recipient_account") and _digits(read["recipient_account"]) not in nums:
         out.append("recipient_account")
-    if read.get("bank_ref") and _tight(read["bank_ref"]) not in _tight(text):
-        out.append("bank_ref")
+    for k in ("bank_ref", "recipient_name", "recipient_bank"):   # chữ: so cả chuỗi (bỏ dấu cách, không phân biệt hoa thường)
+        if read.get(k) and _tight(read[k]) not in _tight(text):
+            out.append(k)
     return out
 
 
@@ -313,6 +316,13 @@ async def consume(ctx: Ctx, payout: dict[str, Any], bank_ref: str) -> None:
     if ref and _tight(ref) != _tight(bank_ref):
         raise Invalid(f"Mã giao dịch nhập “{bank_ref}” khác mã trên chứng từ “{ref}” — xem lại ảnh; chứng từ sai thì bỏ chứng từ rồi xác nhận")
     await ctx.exec("UPDATE acct.transfer_slips SET status = 'confirmed', decided_by = %s, decided_at = now() WHERE id = %s", (ctx.p.user_id, s["id"]))
+    # NHẬP LIỆU TỐI THIỂU (ADR 0225, anh Anh 06/12): người nhận chưa có tài khoản ⇒ tài khoản trên UNC vừa được người xác nhận chuyển thành tài khoản nhận
+    # của họ — không ai phải gõ. Chỉ khi cả ba ô đọc chắc; đã có tài khoản khác thì KHÔNG ghi đè (đổi tài khoản là việc của người).
+    sure = {k: str(read.get(k) or "").strip() for k in ("recipient_account", "recipient_bank", "recipient_name") if k not in unsure}
+    if payout.get("kind") == "payout" and payout.get("party_id") and len(_digits(sure.get("recipient_account"))) >= ACCOUNT_MIN \
+            and sure.get("recipient_bank") and sure.get("recipient_name"):
+        await ctx.call_system("parties.learn_bank_account", party_id=payout["party_id"], account_no=_digits(sure["recipient_account"]),
+                              bank=sure["recipient_bank"], holder=sure["recipient_name"])
 
 
 async def payout_basis(ctx: Ctx, payout_id: UUID) -> dict[str, str]:

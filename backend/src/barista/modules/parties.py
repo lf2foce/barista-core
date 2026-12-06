@@ -1336,6 +1336,28 @@ async def remove_bank_account(ctx: Ctx, inp: PartyRef) -> dict[str, Any]:
     return {"party_id": inp.party_id}
 
 
+class LearnBankAccount(Input):
+    party_id: UUID
+    account_no: str
+    bank: str
+    holder: str
+
+
+@m.command("learn_bank_account", resource="parties", title="Ghi tài khoản nhận từ uỷ nhiệm chi đã xác nhận", internal=True, agent="deny",
+           callers=("acct",),
+           why="acct.confirm_payout / confirm_remittance: kế toán vừa xác nhận đã chuyển kèm UNC đã khớp lệnh chi ⇒ số tài khoản, ngân hàng, chủ tài khoản đọc CHẮC "
+               "trên UNC là tài khoản nhận của người nhận lệnh chi (nhập liệu tối thiểu — ADR 0225). Chỉ GHI KHI người đó (cả cụm định danh) CHƯA có tài khoản; "
+               "đã có thì không ghi đè. Trả CHỈ {saved}. [id: module gọi tự có — party_id của lệnh chi acct đang khoá]")
+async def learn_bank_account(ctx: Ctx, inp: LearnBankAccount) -> dict[str, Any]:
+    ids = await _cluster(ctx, inp.party_id)
+    no = "".join(c for c in inp.account_no if c.isdigit())
+    if await _bank_account(ctx, ids) or not 6 <= len(no) <= 20 or not inp.bank.strip() or not inp.holder.strip():
+        return {"saved": False}
+    await ctx.exec("""INSERT INTO parties.bank_accounts (party_id, bank, account_no, holder, source) VALUES (%s, %s, %s, %s, 'uỷ nhiệm chi')
+                      ON CONFLICT (tenant_id, party_id) DO NOTHING""", (inp.party_id, " ".join(inp.bank.split()), no, " ".join(inp.holder.split())))
+    return {"saved": True}
+
+
 async def _bank_account(ctx: Ctx, ids: list[UUID]) -> dict[str, Any] | None:
     """Tài khoản nhận tiền hiện hành của một người (cụm đã gộp: ghi sau cùng)."""
     return await ctx.one("SELECT bank, account_no, holder FROM parties.bank_accounts WHERE party_id = ANY(%s) ORDER BY at DESC, id LIMIT 1", (ids,))

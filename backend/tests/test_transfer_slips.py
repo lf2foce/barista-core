@@ -315,6 +315,33 @@ async def test_a_batch_pays_exactly_what_the_approver_saw_or_nothing(co: dict[st
     assert await owner_val("SELECT coalesce(sum(amount_vnd), 0) FROM acct.payout_allocations WHERE payable_id = %s", (a1,)) == 110_000
 
 
+async def test_the_first_confirmed_slip_records_the_recipient_account_so_nobody_types_it(co: dict[str, Any]) -> None:
+    """Nhập liệu tối thiểu (anh Anh 06/12): người nhận chưa có tài khoản ⇒ UNC vừa xác nhận ghi lại tài khoản (số, ngân hàng, chủ tài khoản đọc chắc);
+    đã có tài khoản khác ⇒ không ghi đè; ô đọc không chắc ⇒ không ghi."""
+    kt = await who(co, "ketoan")
+    name = f"Công ty Học STK {uuid.uuid4().hex[:4]}"
+    p = await payout(co, 5_550_000, name, "Chuyển theo hoá đơn số 12")   # chữ tự do, chưa có số tài khoản nào
+    party = str(await owner_val("SELECT party_id FROM acct.payouts WHERE id = %s", (p,)))
+    text = slip_text("5.550.000", "FTHOC001", name.upper(), "0606000123") + "\nNgân hàng hưởng: Ngân hàng Mẫu B - CN Hà Nội"
+    with Reader(text, {"amount_vnd": 5_550_000, "bank_ref": "FTHOC001", "recipient_name": name.upper(), "recipient_account": "0606000123",
+                       "recipient_bank": "Ngân hàng Mẫu B - CN Hà Nội"}):
+        up = await upload(kt, "hoc")
+    assert up.status == "ok" and up.output["payout_id"] == p
+    await ok(kt, "acct.confirm_payout", payout_id=p, bank_ref="FTHOC001")
+    got = await owner_val("SELECT jsonb_build_object('no', account_no, 'bank', bank, 'holder', holder, 'src', source) FROM parties.bank_accounts WHERE party_id = %s",
+                          (party,))
+    assert got == {"no": "0606000123", "bank": "Ngân hàng Mẫu B - CN Hà Nội", "holder": name.upper(), "src": "uỷ nhiệm chi"}
+
+    # lần sau chuyển sang tài khoản khác: không ghi đè tài khoản đã có
+    p2 = await payout(co, 5_560_000, name, "Chuyển theo hoá đơn số 13")
+    text2 = slip_text("5.560.000", "FTHOC002", name.upper(), "0707000999") + "\nNgân hàng hưởng: Ngân hàng Khác"
+    with Reader(text2, {"amount_vnd": 5_560_000, "bank_ref": "FTHOC002", "recipient_name": name.upper(), "recipient_account": "0707000999",
+                        "recipient_bank": "Ngân hàng Khác"}):
+        await upload(kt, "hoc2")
+    await ok(kt, "acct.confirm_payout", payout_id=p2, bank_ref="FTHOC002")
+    assert await owner_val("SELECT account_no FROM parties.bank_accounts WHERE party_id = %s", (party,)) == "0606000123"
+
+
 async def test_opening_a_payout_is_the_one_place_that_fixes_the_recipient_account(co: dict[str, Any]) -> None:
     """Lệnh lập chi là MỘT nơi chốt tài khoản nhận: dòng lô không mang tài khoản vẫn ra lệnh chi chụp tài khoản đã ghi của người nhận (không trống). Phiếu lô
     lưu theo hình TRƯỚC 06/12 (tài khoản ở đầu phiếu) KHÔNG được đọc — phát hành bản này bằng chế độ bảo trì sau khi xác nhận không còn phiếu lô chờ duyệt."""
