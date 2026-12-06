@@ -82,10 +82,11 @@ async def test_sale_gets_a_call_slot_for_overdue_follow_ups_and_can_dismiss(who:
                               (sale.user_id,))
     await owner_val("UPDATE crm.leads SET next_follow_up = %s WHERE id = %s RETURNING 1", (today() - timedelta(days=9), lead_id))
     await owner_val("DELETE FROM core.proposals WHERE user_id = %s RETURNING 1", (sale.user_id,))
+    before = await owner_val("SELECT count(*) FROM crm.appointments WHERE lead_id = %s", (lead_id,))   # có thể có lịch đã huỷ của test khác chạy song song
     cards = await morning.cards(sale)
     card = next(c for c in cards if c["input"].get("lead_id") == str(lead_id))
     assert card["command"] == "crm.schedule" and "quá hẹn gọi lại 9 ngày" in card["reason"]
-    assert await owner_val("SELECT count(*) FROM crm.appointments WHERE lead_id = %s", (lead_id,)) == 0
+    assert await owner_val("SELECT count(*) FROM crm.appointments WHERE lead_id = %s", (lead_id,)) == before   # thẻ chỉ đề xuất, không tự đặt lịch
     assert (await morning.decide(sale, UUID(card["id"]), "dismiss", None, "k2"))["status"] == "dismissed"
     await morning.prepare(sale)
     assert not any(c["input"].get("lead_id") == str(lead_id) for c in await morning.cards(sale))            # đã bỏ ⇒ không hỏi lại trong ngày
