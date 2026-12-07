@@ -316,6 +316,7 @@ function FrameContent({ item }: { item: CanvasItem }) {
   // cùng truy vấn với một màn ghim ⇒ có luôn bộ lọc, nút thao tác dòng, xuất Excel của màn đó
   if (spec) return <ScreenView spec={spec} initialFilters={card.input ?? {}} initialPage={card.page ?? null} onChanged={() => void desk.refreshInbox()} />;
   if (card.page?.kind === "detail" && card.page.sheet?.compose && card.query) return <LiveSheetPage card={card} />;
+  if (card.page && card.query) return <LivePage card={card} />;
   if (card.page) return <StaticPage page={card.page} />;
   return <Empty text="Thẻ không có nội dung" />;
 }
@@ -335,15 +336,32 @@ function LiveSheetPage({ card }: { card: ChatCard }) {
       alive = false;
     };
   }, [changes, rev, card.query, card.input]);
-  if (page.kind !== "detail") return <StaticPage page={page} />;
+  if (page.kind !== "detail") return <StaticPage page={page} onChanged={() => setRev((n) => n + 1)} />;
   return <DetailView page={page} onChanged={() => setRev((n) => n + 1)} />;
 }
 
+/** Thẻ mở từ một truy vấn (phiếu duyệt, hồ sơ…): bấm thao tác trong thẻ xong ⇒ đọc lại đúng truy vấn đó bằng quyền người xem, để thẻ nói trạng thái
+ *  mới (vd phiếu đã duyệt thì hết nút "Duyệt") — không giữ bản cũ rồi bấm lần hai mới báo "đã xử lý". Lỗi tải lại ⇒ giữ bản đang có. */
+function LivePage({ card }: { card: ChatCard }) {
+  const desk = useDesk();
+  const [page, setPage] = useState(card.page!);
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    if (!rev) return;
+    let alive = true;
+    void api.query(card.query!, card.input ?? {}).then((p) => alive && setPage(p)).catch(() => null);
+    return () => {
+      alive = false;
+    };
+  }, [rev, card.query, card.input]);
+  return <StaticPage page={page} onChanged={() => { setRev((n) => n + 1); void desk.refreshInbox(); }} />;
+}
+
 /** Trang không gắn màn ghim nào (gợi ý căn, profile căn, kết quả tìm…): vẽ thẳng KPI + bảng / chi tiết / thẻ. */
-function StaticPage({ page }: { page: NonNullable<ChatCard["page"]> }) {
+function StaticPage({ page, onChanged }: { page: NonNullable<ChatCard["page"]>; onChanged?: () => void }) {
   const head = useFrameHead();
-  if (page.kind === "detail") return <DetailView page={page} />;
-  if (page.kind === "card") return <FrameHeadProvider value={null}><CardView page={page} head={head} /></FrameHeadProvider>;
+  if (page.kind === "detail") return <DetailView page={page} onChanged={onChanged} />;
+  if (page.kind === "card") return <FrameHeadProvider value={null}><CardView page={page} head={head} onChanged={onChanged} /></FrameHeadProvider>;
   return (
     <div className="flex flex-col gap-3">
       <KpiRow kpis={page.kpis} inset />
