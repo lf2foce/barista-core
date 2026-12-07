@@ -25,20 +25,31 @@ def _clean() -> Any:
 
 
 class Slow(Scripted):
-    """Lần gọi model đầu chạy một công cụ ngay; lần sau treo (model rất chậm) — để lượt bị ngắt GIỮA chừng, sau một bước đã làm."""
+    """Lần gọi model đầu chạy một công cụ ngay; lần sau treo (model rất chậm) — để lượt bị ngắt GIỮA chừng, sau một bước đã làm. ``hanging`` bật khi bước
+    công cụ đã xong và model bắt đầu treo — test đợi TÍN HIỆU này, không đoán bằng giờ (máy tải nặng lúc phát hành làm hụt mọi con số cố định)."""
+
+    def __init__(self, turns: list[Any]) -> None:
+        super().__init__(turns)
+        self.hanging = asyncio.Event()
 
     async def _stream(self, messages: Any, info: Any) -> AsyncIterator[Any]:
         if not self.turns:
+            self.hanging.set()
             await asyncio.sleep(60)
         async for x in super()._stream(messages, info):
             yield x
 
 
 class Pause(Scripted):
-    """Model trả lời sau nửa giây — lượt còn đang chạy lúc bắt đầu tắt máy chủ nhưng xong trong hạn chờ."""
+    """Model chờ ``gate`` rồi mới trả lời — lượt chắc chắn còn chạy lúc bắt đầu tắt máy chủ; test mở cổng sau khi bắt đầu tắt ⇒ xong trong hạn chờ."""
+
+    def __init__(self, turns: list[Any]) -> None:
+        super().__init__(turns)
+        self.waiting, self.gate = asyncio.Event(), asyncio.Event()
 
     async def _stream(self, messages: Any, info: Any) -> AsyncIterator[Any]:
-        await asyncio.sleep(0.5)
+        self.waiting.set()
+        await self.gate.wait()
         async for x in super()._stream(messages, info):
             yield x
 
@@ -121,13 +132,13 @@ async def test_concurrent_turns_are_capped_per_person_company_and_process_with_a
 
 async def test_a_turn_over_the_time_cap_stops_and_keeps_what_it_did(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
     sale1 = await who("sale1")
-    # 2 giây: đủ rộng cho bước đầu (gọi crm.leads) xong cả khi máy đang tải nặng lúc phát hành (0,5 giây từng hụt); lần gọi model sau treo 60 giây nên
-    # lượt vẫn bị ngắt GIỮA chừng.
-    monkeypatch.setattr(settings, "chat_turn_max_s", 2.0)
-    log = Log()
-    task = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=log, model=Slow([[call("crm.leads", stage="open")]])),
-                       tenant=str(sale1.tenant_id), user=str(sale1.user_id))
-    await asyncio.wait_for(task, 10)
+    # 6 giây: đủ rộng cho bước đầu (gọi crm.leads) xong cả khi máy đang tải nặng lúc phát hành (0,5 rồi 2 giây từng hụt); lần gọi model sau treo 60 giây nên
+    # lượt vẫn bị ngắt GIỮA chừng. Bước đầu chưa xong khi hết giờ ⇒ báo rõ "máy chậm", không phải lỗi giữ bước.
+    monkeypatch.setattr(settings, "chat_turn_max_s", 6.0)
+    log, model = Log(), Slow([[call("crm.leads", stage="open")]])
+    task = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=log, model=model), tenant=str(sale1.tenant_id), user=str(sale1.user_id))
+    await asyncio.wait_for(task, 30)
+    assert model.hanging.is_set(), "máy quá chậm: bước công cụ đầu chưa xong trong 6 giây"
     done = log.done()
     assert done["stopped"] is True and done["interrupted"] == "timeout" and "quá thời gian" in done["text"]
     saved = (await chat.load_thread(sale1, done["thread_id"]))["turns"][-1]                  # type: ignore[index]
@@ -137,13 +148,15 @@ async def test_a_turn_over_the_time_cap_stops_and_keeps_what_it_did(who: Who, mo
 
 async def test_shutdown_waits_for_turns_then_interrupts_the_rest_and_records_it_before_the_pool_closes(who: Who) -> None:
     sale1 = await who("sale1")
-    fast, slow = Log(), Log()
-    quick = turns.start(chat.chat_turn(sale1, "Chào em", emit=fast, model=Pause(["Chào anh/chị."])),
-                        tenant=str(sale1.tenant_id), user=str(sale1.user_id))
-    stuck = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=slow, model=Slow([[call("crm.leads", stage="open")]])),
-                        tenant=str(sale1.tenant_id), user=str(sale1.user_id))
-    await asyncio.sleep(0.3)   # lượt chậm đã chạy xong bước công cụ, đang chờ model; lượt nhanh còn chờ nửa giây
-    finished, cut = await turns.drain(grace=2.0, settle=5.0)
+    fast, slow, pause, hang = Log(), Log(), Pause(["Chào anh/chị."]), Slow([[call("crm.leads", stage="open")]])
+    quick = turns.start(chat.chat_turn(sale1, "Chào em", emit=fast, model=pause), tenant=str(sale1.tenant_id), user=str(sale1.user_id))
+    stuck = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=slow, model=hang), tenant=str(sale1.tenant_id), user=str(sale1.user_id))
+    # đợi TÍN HIỆU, không đoán giờ: lượt chậm đã chạy xong bước công cụ và đang treo ở model; lượt nhanh đang chờ cổng (còn chạy lúc bắt đầu tắt)
+    await asyncio.wait_for(asyncio.gather(hang.hanging.wait(), pause.waiting.wait()), 30)
+    draining = asyncio.ensure_future(turns.drain(grace=5.0, settle=5.0))
+    await asyncio.sleep(0)
+    pause.gate.set()   # lượt nhanh trả lời ngay sau khi bắt đầu tắt ⇒ xong trong hạn chờ
+    finished, cut = await draining
     assert (finished, cut) == (1, 1) and quick.done() and stuck.done()
     assert fast.done()["text"].strip() == "Chào anh/chị." and "interrupted" not in fast.done()
     done = slow.done()
