@@ -21,6 +21,7 @@ import { Board } from "@/components/blocks/board";
 import { TimelineBlock } from "@/components/blocks/timeline";
 import { PickerBlock } from "@/components/blocks/picker";
 import { ImageBlock } from "@/components/blocks/image-block";
+import { AppFrameBlock } from "@/components/blocks/app-frame";
 import { Callout, ListBlock, StageList, StepStrip, TilesBlock } from "@/components/blocks/misc";
 import { FindingCard } from "@/components/blocks/finding";
 import { RecordFilesBlock } from "@/components/blocks/record-files";
@@ -194,6 +195,7 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
   // Khối tự mang tiêu đề / lịch sử / trạng thái và tự tải lại bản đang mở (đổi bản soạn ngay trong khối) — không vẽ phụ đề của thẻ.
   const composer = page.blocks.find((b) => b.type === "composer");
   const [editing, setEditing] = useState<{ selected: Selection } | null>(null);   // chế độ "Sửa dashboard" (0220 lát 3b)
+  const [plainMode, setPlainMode] = useState(false);   // cho phép lật sang khối Barista chuẩn khi thẻ có khung giao diện riêng (ADR 0283)
   if (composer?.type === "composer") return <ComposerBlock block={composer} onChanged={onChanged} />;
   // Văn bản Word (0227): thẻ có khối word ⇒ chỉ vẽ khối đó (khối chữ còn lại là bản dự phòng cho app chưa vẽ được trình sửa)
   const word = page.blocks.find((b) => b.type === "word");
@@ -201,6 +203,19 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
   // Màn "Soạn" (0251 lát 2): agent bên trái + văn bản mới bên phải — chỉ vẽ khối đó (ô tiles là bản dự phòng cho app chưa vẽ được)
   const studio = page.blocks.find((b) => b.type === "studio");
   if (studio?.type === "studio") return <StudioBlock block={studio} />;
+  // Khung giao diện riêng có hộp cát của gói (ADR 0283): chiếm trọn thẻ trên Web; khối còn lại là bản dự phòng cho Mac / iPhone / Trợ lý
+  const appFrame = page.blocks.find((b) => b.type === "frame");
+  const fallbackBlocks = appFrame ? page.blocks.filter((b) => b.type !== "frame") : page.blocks;
+  if (appFrame?.type === "frame" && !plainMode) {
+    return (
+      <AppFrameBlock
+        block={appFrame}
+        hasFallback={fallbackBlocks.length > 0}
+        onFallback={() => setPlainMode(true)}
+        onChanged={onChanged}
+      />
+    );
+  }
   // Lịch (0240): khối tự vẽ thanh điều hướng + lưới giờ — chiếm trọn thẻ
   const calendar = page.blocks.find((b) => b.type === "calendar");
   if (calendar?.type === "calendar") return <CalendarBlock block={calendar} onChanged={onChanged} />;
@@ -221,7 +236,7 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
     </button>
   ) : null;
   const content = (
-    <div className="flex flex-col gap-4">
+    <div className={cn("flex flex-col gap-4", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
       {page.subtitle && !tools ? <p className="t14 select-text text-muted-foreground">{page.subtitle}</p> : null}
       {tools && askButton ? createPortal(askButton, tools) : null}
       {(page.ask && !tools) || page.actions.length || page.open.length || arrange ? (
@@ -332,6 +347,15 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
             return <Section key={i} title={b.title}><Markdown text={b.markdown} /></Section>;
           case "image":
             return <ImageBlock key={i} src={b.src} caption={b.caption} alt={b.alt} note={b.note} />;
+          case "frame":
+            return (
+              <div key={i} className="flex items-center justify-between rounded-xl border border-hairline bg-surface2 px-3 py-2">
+                <span className="t12 text-muted-foreground">Đang xem dạng Barista chuẩn (dự phòng).</span>
+                <button type="button" className={actionClass("primary") + " h-7 text-[12px]"} onClick={() => setPlainMode(false)}>
+                  Mở lại giao diện riêng
+                </button>
+              </div>
+            );
           case "split": {
             // chia hai cột (ui.b_split): mỗi cột là danh sách khối bất kỳ; màn hẹp ⇒ xếp dọc, cột trái trước
             const [l, r] = b.ratio.split(":").map(Number);

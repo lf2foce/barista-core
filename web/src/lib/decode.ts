@@ -673,6 +673,14 @@ function decodeBlockBody(raw: unknown): Block {
         const safe = /^https?:\/\/[^\s"'<>]+$/.test(src) || /^\/v1(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+(\?[^\s"'<>]*)?$/.test(src) ? src : "";
         return { type: "image", src: safe, caption: str(o.caption), alt: str(o.alt), note: str(o.note) };
       }
+      case "frame": {
+        // khung giao diện riêng của gói (ADR 0283): chỉ chấp nhận đường nội bộ /v1/app-frames/<module>/<key>
+        const src = str(o.src);
+        const mod = str(o.module);
+        const app = str(o.app);
+        if (!/^[a-z][a-z0-9_]*$/.test(mod) || !/^\/v1\/app-frames\/[a-z][a-z0-9_]*\/[a-z][a-z0-9_]*$/.test(src)) return { type: "unknown" };
+        return { type: "frame", app, module: mod, src, title: str(o.title), height: typeof o.height === "number" ? Math.max(0, o.height) : 0 };
+      }
       case "split": {
         // chia hai cột (ui.b_split): giải mã đệ quy từng cột, bỏ khối lạ; tỉ lệ sai dạng ⇒ 1:1
         const ratio = /^[1-9]:[1-9]$/.test(str(o.ratio)) ? str(o.ratio) : "1:1";

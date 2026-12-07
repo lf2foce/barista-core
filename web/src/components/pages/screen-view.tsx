@@ -278,8 +278,9 @@ export function ScreenView({
     </button>
   ) : null;
   const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{inHead ? panel : null}{askEl}{inHead ? actionEls : null}</>, tools) : null;
-  // màn không có bộ lọc / nút nào (vd màn tự vẽ trọn khung) ⇒ không để một hàng trống chiếm chỗ
-  const bar = !inHead && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
+  const selfFramed = isSelfFramed(page);
+  // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
+  const bar = !inHead && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
   const excelAt: "row" | "head" | "bar" = !table || table.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   const content = (
@@ -419,8 +420,7 @@ export function ScreenView({
   );
   // đầu thẻ chỉ một màn nhận (màn này) ⇒ cây con (thẻ lồng, chi tiết…) thấy null
   const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{body}</ScreenFiltersContext.Provider></FrameHeadProvider>;
-  // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
-  const selfFramed = isSelfFramed(page);
+  // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI / khung app riêng) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
   return full && !selfFramed ? <SoloScreenFrame>{framed}</SoloScreenFrame> : framed;
 }
 

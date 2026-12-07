@@ -406,6 +406,67 @@ async def command(request: Request, name: str, body: Annotated[dict[str, Any], B
     return _result(await executor.run(p, name, body, key=idempotency_key, historical=p.via == "app" and p.shadow, expect_basis=expect))
 
 
+# ── Khung giao diện riêng có hộp cát của gói (ADR 0283, api 2.3): HTML tĩnh không cầm phiên, không gọi mạng trực tiếp;
+# cầu nối chỉ cho phép khung của ``module`` gọi thao tác công khai thuộc CHÍNH ``module`` đó (chặn chéo module phía server).
+APP_FRAME_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
+
+def _check_bridge_op(p: principal.Principal, module: str, name: str, kind: str) -> registry.Op:
+    pack = registry.MODULE_PACK.get(module)
+    if pack is None or (p.packs is not None and pack not in p.packs):
+        raise HTTPException(403, f"Gói của phân hệ {module} chưa bật cho công ty này")
+    op = registry.get(name)
+    if op is None or op.internal or op.kind != kind:
+        raise HTTPException(404, f"Không có thao tác {name}")
+    if op.module != module:
+        raise HTTPException(403, f"Khung giao diện của {module} không được gọi thao tác của {op.module}")
+    return op
+
+
+@app.get("/v1/app-frames/{module}/{key}")
+async def app_frame(module: str, key: str, request: Request, x_dev_user: DevUser = None, x_tenant_id: TenantId = None) -> Response:
+    p = await current(x_dev_user, x_tenant_id, request, apps=False)
+    spec = registry.APP_UIS.get(f"{module}.{key}")
+    if spec is None:
+        raise HTTPException(404, "Không có khung giao diện này")
+    if p.packs is not None and spec.pack not in p.packs:
+        raise HTTPException(403, f"Gói {spec.pack} chưa bật cho công ty này")
+    if spec.resource is not None:
+        grant = p.grants.get(spec.resource)
+        if grant is None or "read" not in grant.actions:
+            raise HTTPException(403, "Bạn không có quyền mở khung giao diện này")
+    return Response(
+        content=spec.path.read_bytes(),
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Security-Policy": APP_FRAME_CSP,
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@app.post("/v1/app-bridge/{module}/queries/{name}")
+async def app_bridge_query(module: str, name: str, request: Request, x_dev_user: DevUser = None, x_tenant_id: TenantId = None) -> JSONResponse:
+    p = await current(x_dev_user, x_tenant_id, request, apps=False)
+    _check_bridge_op(p, module, name, "query")
+    body = await request.json() if await request.body() else {}
+    return _result(await executor.query(p, name, body))
+
+
+@app.post("/v1/app-bridge/{module}/commands/{name}")
+async def app_bridge_command(module: str, name: str, request: Request, body: Annotated[dict[str, Any], Body()],
+                             x_dev_user: DevUser = None, x_tenant_id: TenantId = None,
+                             idempotency_key: Annotated[str | None, Header()] = None) -> JSONResponse:
+    p = await current(x_dev_user, x_tenant_id, request, apps=False)
+    _check_bridge_op(p, module, name, "command")
+    expect = executor.basis_of_token(request.headers.get("x-expect-basis"))
+    return _result(await executor.run(p, name, body, key=idempotency_key, expect_basis=expect))
+
+
 UPLOAD_MAX = 30 * 1024 * 1024   # một tệp tải lên cho lệnh nhận tệp (hoá đơn, ảnh phiếu…) — như Kho tài liệu
 UPLOAD_RESERVED = {"filename", "size", "sha256"}
 

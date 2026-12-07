@@ -1,0 +1,278 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useDesk } from "@/components/desk/desk-context";
+import { useFullFrame } from "@/components/desk/full-frame";
+import { newKey } from "@/lib/idempotency";
+import { Spinner, actionClass } from "@/components/primitives";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Menu, Settings2, ShieldAlert } from "lucide-react";
+
+type FrameBlock = {
+  type: "frame";
+  app: string;
+  module: string;
+  src: string;
+  title: string;
+  height: number;
+};
+
+type BridgeReq =
+  | { type: "barista.query"; id: string; name: string; input?: Record<string, unknown> }
+  | { type: "barista.command"; id: string; name: string; input?: Record<string, unknown> }
+  | { type: "barista.download"; id?: string; filename: string; base64: string; mime?: string };
+
+type PendingConfirm = {
+  id: string;
+  name: string;
+  title: string;
+  effect: string;
+  input: Record<string, unknown>;
+  resolve: (approved: boolean) => void;
+};
+
+const SAFE_DOWNLOAD_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf", "text/csv", "application/json", "text/plain"]);
+
+function cleanFilename(raw: string): string {
+  const base = raw.replace(/[/\\]/g, "_").replace(/[^\w.\-]/g, "_").slice(0, 120);
+  return base || "barista-file";
+}
+
+/**
+ * Khung giao diện riêng có hộp cát của gói (ADR 0283, kiểu MCP Apps):
+ * - Chiếm trọn 100% khung bên phải thanh Rail (KHÔNG thanh tiêu đề trắng trên đầu).
+ * - Một nút ≡ duy nhất gọn ở góc trên trái (đặt cạnh biểu tượng của app) mở trình đơn cấu hình / màn phụ / lật dạng Barista chuẩn / ẩn hiện Rail.
+ * - Iframe dùng `srcDoc` + `sandbox="allow-scripts"` (KHÔNG `allow-same-origin`): không cookie, không DOM Barista, CSP `connect-src 'none'`.
+ * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
+ */
+export function AppFrameBlock({
+  block,
+  onChanged,
+}: {
+  block: FrameBlock;
+  hasFallback?: boolean;
+  onFallback?: () => void;
+  onChanged?: () => void;
+}) {
+  const desk = useDesk();
+  const full = useFullFrame();
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [loaded, setLoaded] = useState<{ src: string; html: string | null; error: string | null }>({ src: "", html: null, error: null });
+  const html = loaded.src === block.src ? loaded.html : null;
+  const error = loaded.src === block.src ? loaded.error : null;
+  const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
+
+  const ws = desk.manifest?.workspaces.find((w) => w.key === block.module);
+  const otherScreens = ws?.screens.filter((s) => !s.full_frame) ?? [];
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/core${block.src}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+        return res.text();
+      })
+      .then((text) => {
+        if (alive) setLoaded({ src: block.src, html: text, error: null });
+      })
+      .catch((e) => {
+        if (alive) setLoaded({ src: block.src, html: null, error: e instanceof Error ? e.message : "Không tải được giao diện của gói" });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [block.src]);
+
+  const reply = useCallback((id: string, payload: { ok: boolean; output?: unknown; error?: string }) => {
+    iframeRef.current?.contentWindow?.postMessage({ type: "barista.reply", id, ...payload }, "*");
+  }, []);
+
+  const askHostConfirm = useCallback(
+    (id: string, name: string, title: string, effect: string, input: Record<string, unknown>) =>
+      new Promise<boolean>((resolve) => {
+        setConfirming({ id, name, title, effect, input, resolve });
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    const prefix = `${block.module}.`;
+    async function onMessage(ev: MessageEvent) {
+      if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return;
+      const msg = ev.data as BridgeReq | null;
+      if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+
+      if (msg.type === "barista.download") {
+        const mime = typeof msg.mime === "string" && SAFE_DOWNLOAD_MIMES.has(msg.mime) ? msg.mime : "application/octet-stream";
+        try {
+          const bin = atob(String(msg.base64 || ""));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = cleanFilename(String(msg.filename || "download"));
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (msg.id) reply(msg.id, { ok: true, output: { downloaded: true } });
+        } catch (e) {
+          if (msg.id) reply(msg.id, { ok: false, error: e instanceof Error ? e.message : "Không tải được tệp" });
+        }
+        return;
+      }
+
+      if (msg.type !== "barista.query" && msg.type !== "barista.command") return;
+      const id = String(msg.id || "");
+      const name = String(msg.name || "");
+      const input = msg.input && typeof msg.input === "object" ? msg.input : {};
+
+      if (!name.startsWith(prefix)) {
+        reply(id, { ok: false, error: `Khung ${block.module} chỉ được gọi thao tác của chính ${block.module}` });
+        return;
+      }
+
+      try {
+        if (msg.type === "barista.query") {
+          const res = await fetch(`/api/core/v1/app-bridge/${encodeURIComponent(block.module)}/queries/${encodeURIComponent(name)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+          });
+          const data = await res.json();
+          if (res.ok && data.status === "ok") reply(id, { ok: true, output: data.output });
+          else reply(id, { ok: false, error: data.error || data.detail || `HTTP ${res.status}` });
+          return;
+        }
+
+        const formRes = await fetch(`/api/core/v1/forms/${encodeURIComponent(name)}`, { cache: "no-store" });
+        if (formRes.ok) {
+          const spec = (await formRes.json()) as { title?: string; confirm?: string; effect?: string; irreversible?: boolean };
+          if (spec.confirm === "confirm" || spec.irreversible) {
+            const ok = await askHostConfirm(id, name, spec.title || name, spec.effect || "Thao tác này có thể làm thay đổi dữ liệu.", input);
+            if (!ok) {
+              reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });
+              return;
+            }
+          }
+        }
+
+        const res = await fetch(`/api/core/v1/app-bridge/${encodeURIComponent(block.module)}/commands/${encodeURIComponent(name)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": newKey() },
+          body: JSON.stringify(input),
+        });
+        const data = await res.json();
+        if (res.ok && data.status === "ok") {
+          reply(id, { ok: true, output: data.output });
+          onChanged?.();
+        } else {
+          reply(id, { ok: false, error: data.error || data.detail || `HTTP ${res.status}` });
+        }
+      } catch (e) {
+        reply(id, { ok: false, error: e instanceof Error ? e.message : "Lỗi kết nối máy chủ" });
+      }
+    }
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [askHostConfirm, block.module, onChanged, reply]);
+
+  const wrapClass = full
+    ? "relative flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
+    : "relative flex w-full flex-col overflow-hidden rounded-[14px] border border-hairline";
+
+  return (
+    <div className={wrapClass} style={!full ? { height: block.height > 0 ? block.height : "78vh", minHeight: 560 } : undefined}>
+      {/* Góc trên trái cạnh logo app: ≡ luôn là 1 chạm ẩn/hiện Rail (nhất quán toàn Barista) + ⚙ là menu màn phụ & cấu hình riêng của app */}
+      <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => desk.toggleRail()}
+          className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="Ẩn hoặc hiện thanh điều hướng"
+          title="Ẩn / hiện thanh Rail (⌃⌘S)"
+        >
+          <Menu className="size-4" aria-hidden />
+        </button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`Cấu hình và màn phụ của ${block.title || block.module}`}
+            title={`Cấu hình & dữ liệu của ${ws?.title || block.module}`}
+          >
+            <Settings2 className="size-4" aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                {ws?.title || block.title || block.module} · Dữ liệu & cấu hình
+              </DropdownMenuLabel>
+              {otherScreens.map((s) => (
+                <DropdownMenuItem key={s.key} onClick={() => desk.openScreen(s)}>
+                  {s.title}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {error ? (
+        <div className="p-6 pl-16 text-sm text-bad">{error}</div>
+      ) : html === null ? (
+        <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Spinner className="size-4" /> Đang tải giao diện gói…
+        </div>
+      ) : (
+        <iframe
+          ref={iframeRef}
+          title={block.title || block.app}
+          srcDoc={html}
+          sandbox="allow-scripts"
+          className="block h-full w-full flex-1 border-0"
+        />
+      )}
+
+      {confirming ? (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl border border-hairline bg-surface p-5 shadow-xl">
+            <div className="mb-2 flex items-center gap-2 text-warn">
+              <ShieldAlert className="size-5 shrink-0" aria-hidden />
+              <h3 className="t16m text-foreground">Xác nhận thao tác từ {block.module}</h3>
+            </div>
+            <p className="t14m text-foreground">{confirming.title}</p>
+            <p className="t13 mt-1 text-muted-foreground">{confirming.effect}</p>
+            <pre className="mt-3 max-h-36 overflow-auto rounded-lg bg-surface2 p-2.5 text-[11px] text-muted-foreground">
+              {JSON.stringify(confirming.input, null, 2)}
+            </pre>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                className={actionClass("default")}
+                onClick={() => {
+                  confirming.resolve(false);
+                  setConfirming(null);
+                }}
+              >
+                Huỷ
+              </button>
+              <button
+                type="button"
+                className={actionClass("primary")}
+                onClick={() => {
+                  confirming.resolve(true);
+                  setConfirming(null);
+                }}
+              >
+                Xác nhận thực hiện
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

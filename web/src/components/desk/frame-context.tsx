@@ -13,9 +13,9 @@ const FrameCtx = createContext<FrameShell | null>(null);
 
 export const FrameShellProvider = FrameCtx.Provider;
 
-/** Trang tự vẽ khung: thẻ có khối soạn với AI. Một chỗ định nghĩa — dùng cho cả phân hệ một màn (FullFrame) lẫn thẻ trong khung làm việc. */
+/** Trang tự vẽ khung: thẻ có khối soạn với AI hoặc khung giao diện riêng của gói (ADR 0283). Một chỗ định nghĩa — dùng cho cả phân hệ một màn (FullFrame) lẫn thẻ trong khung làm việc. */
 export function isSelfFramed(page: Page | null | undefined): boolean {
-  return page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "studio");
+  return page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "studio" || b.type === "frame");
 }
 
 /** Nội dung báo cho thẻ bọc ngoài rằng nó tự vẽ khung (hoặc thôi) — ngoài khung làm việc thì không làm gì. */

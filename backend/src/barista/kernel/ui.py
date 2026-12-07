@@ -410,6 +410,20 @@ def b_image(src: str, *, caption: str = "", alt: str = "", note: str = "", needs
     return gated({"type": "image", "src": src, "caption": caption, "alt": alt or caption, "note": note}, needs)
 
 
+def b_frame(app: str, *, title: str = "", height: int = 0, needs: Needs = None) -> dict[str, Any]:
+    """KHUNG GIAO DIỆN RIÊNG CỦA GÓI (ADR 0283, api 2.3): ``app`` = ``"<module>.<khoá>"`` đã khai bằng ``Module.app_ui``.
+    Web tải HTML tĩnh qua ``/v1/app-frames/<module>/<khoá>`` và nhúng vào ``<iframe sandbox="allow-scripts">`` (khác nguồn, không cookie,
+    chỉ gọi thao tác của CHÍNH ``module`` qua cầu ``postMessage``). App Mac / iPhone / trợ lý bỏ qua khối này và dùng các khối Barista chuẩn
+    xếp bên dưới làm lớp dự phòng."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", app):
+        raise ValueError(f"app phải dạng '<module>.<khoá>', nhận {app!r}")
+    module, key = app.split(".", 1)
+    return gated(
+        {"type": "frame", "app": app, "module": module, "src": f"/v1/app-frames/{module}/{key}", "title": title, "height": max(0, int(height))},
+        needs,
+    )
+
+
 def b_split(left: list[dict[str, Any]], right: list[dict[str, Any]], *, ratio: str = "1:1", needs: Needs = None) -> dict[str, Any]:
     """CHIA HAI CỘT (api 1.73): mỗi cột là danh sách khối bất kỳ (kể cả ``b_split`` lồng nhau). ``ratio`` "1:1" · "2:3" · "1:2"… (trái:phải); màn hẹp ⇒ xếp dọc,
     cột trái trước. Mảnh ghép bố cục chung — gói tự ghép kiểu nhìn riêng của nghiệp vụ mình (ảnh + dòng đọc, hai bản so sánh, hồ sơ + lịch sử…) mà không chờ lõi thêm khối mới."""

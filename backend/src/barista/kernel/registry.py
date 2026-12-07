@@ -25,6 +25,7 @@ import typing
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, Literal, LiteralString
 from uuid import UUID
 
@@ -514,6 +515,21 @@ class Tracked:
 TRACKED: dict[tuple[str, str], Tracked] = {}
 # TỆP CỦA HỒ SƠ (ADR 0249, api 1.72): loại đối tượng ⇒ khai của module sở hữu (``Module.record_files``) — đối tượng nào nhận tệp gắn vào, gợi ý vai của tệp.
 # Lõi giữ bảng ``core.record_files``, lệnh gắn / gỡ, khối "Tệp" (kernel/record_files.py) — không biết module nào.
+
+
+@dataclass(frozen=True)
+class AppUI:
+    """Gói giao diện tĩnh tự thiết kế (ADR 0283, api 2.3): HTML/JS chạy trong iframe sandbox khác nguồn, nói chuyện qua cầu postMessage của Web."""
+    key: str
+    module: str
+    pack: str
+    path: Path
+    title: str = ""
+    resource: str | None = None
+
+
+APP_UIS: dict[str, AppUI] = {}
+APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -1321,6 +1337,23 @@ class Module:
             raise ValueError(f"tệp của hồ sơ {kind}: managed_by= là (tài nguyên, hành động)")
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
+
+    def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None) -> str:
+        """Khai một GÓI GIAO DIỆN TĨNH riêng cho module (ADR 0283, api 2.3): tệp HTML chạy trong iframe sandbox khác nguồn (không giữ phiên,
+        không gọi mạng trực tiếp), giao tiếp với Barista qua cầu ``postMessage`` của Web và chỉ được gọi thao tác của CHÍNH module này.
+        Trả khoá ``"<module>.<key>"`` để truyền vào ``ui.b_frame(...)``."""
+        if not KEY.fullmatch(key):
+            raise ValueError(f"giao diện {self.key}.{key}: khoá chỉ gồm chữ thường, số, gạch dưới")
+        full = f"{self.key}.{key}"
+        if full in APP_UIS:
+            raise ValueError(f"giao diện {full} khai hai lần")
+        p = Path(path).resolve()
+        if not p.is_file() or p.suffix.lower() != ".html":
+            raise ValueError(f"giao diện {full}: phải trỏ tới tệp .html có thật ({p})")
+        if p.stat().st_size > APP_UI_MAX_BYTES:
+            raise ValueError(f"giao diện {full}: tệp quá {APP_UI_MAX_BYTES // (1024 * 1024)} MB")
+        APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource)
+        return full
 
     def checker(self, name: str, label: str, subject: str, args: str = ""):
         """Khai một BỘ KIỂM mục hồ sơ bằng dữ kiện thật (đợt đã thu, hợp đồng đã ký…): thao tác nội bộ nhận ``{subject_id, args}``,
