@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1155 thao tác (328 nội bộ) · 23 bên nghe sự kiện.
+17 gói · 31 module · 1167 thao tác (330 nội bộ) · 23 bên nghe sự kiện.
 
 ## Gói
 
@@ -38,7 +38,7 @@
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 10 | 6 | 6 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/story.py` | 37 | 46 | 11 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 44 | 51 | 13 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 24 | 52 | 43 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 52 | 36 |
@@ -188,14 +188,16 @@
 
 ### `core` — Lõi
 
-- **Tài nguyên quyền:** `core.admin`, `core.ai_policy`, `core.ai_skills`, `core.ai_tools`, `core.ai_usage`, `core.approvals`, `core.audit`, `core.operator`, `ledger`
+- **Tài nguyên quyền:** `core.admin`, `core.ai_policy`, `core.ai_skills`, `core.ai_tools`, `core.ai_usage`, `core.approvals`, `core.audit`, `core.operator`, `core.seats`, `ledger`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `core.default_ai_tier` ← `admin`
   - `core.default_role_ai_tier` ← `admin`
   - `core.default_role_tools` ← `admin`
+  - `core.default_seat_template` ← `admin`
   - `core.install_skill` ← `admin`
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `core.story` ← `crm.plug_story`, `flow.plug_story`, `papers.plug_story`, `parties.plug_story`, `talk.plug_story`
+- **Đối tượng:** `core.seat`
 - **Vòng quét:** `core.purge_idempotency`, `core.purge_import_rows`
 
 ### `crm` — Khách hàng
