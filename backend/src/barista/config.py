@@ -124,7 +124,10 @@ class Settings(BaseSettings):
     # — tổng nằm trong khoảng dư của stop_grace_period sau khi Uvicorn đã chờ request (deploy/serve.py)
     shutdown_turn_grace_s: float = 8.0
     shutdown_turn_settle_s: float = 3.0
-    ai_usage_wait_s: float = 5.0                   # ghi lượt dùng AI: chờ mượn kết nối tối đa — quá ⇒ xếp hàng ghi lại (F10), không treo / không bỏ
+    # Ngân sách model của GHẾ AGENT tính bằng TIỀN (ADR 0284): chi phí lượt (USD theo bảng giá của thư viện model) đổi sang đồng theo tỷ giá này của bản cài;
+    # lượt chưa có giá ⇒ quyết toán bằng mức đã giữ chỗ (coi như tiêu hết mức tối đa).
+    ai_vnd_per_usd: int = 26_000
+    ai_usage_wait_s: float = 5.0                  # ghi lượt dùng AI: chờ mượn kết nối tối đa — quá ⇒ xếp hàng ghi lại (F10), không treo / không bỏ
     # App từ xa (0140): khoá của bản cài để DẪN XUẤT khoá ký webhook từng app (không lưu khoá ký trong DB) — trống ⇒ không cấp khoá app, không gửi
     # webhook. Đổi khoá này ⇒ mọi app phải nhận lại khoá (xoay khoá). Bản cài: bootstrap sinh vào runtime.env; dev: scripts/dev-db.sh ghi backend/.env.
     apps_signing_secret: str = ""

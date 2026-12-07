@@ -42,6 +42,7 @@ from barista.kernel import (
     principal,
     registry,
     screens,
+    seat_gate,
     teams,
     timing,
     ui,
@@ -178,6 +179,27 @@ class Prep:
         if r.ok:
             return r.output
         raise {"denied": Denied, "not_found": NotFound, "conflict": Conflict}.get(r.status, Invalid)(r.error or name)
+
+    async def for_seat(self, seat_id: UUID | str) -> Prep:
+        """Bước chuẩn bị của GHẾ AGENT (ADR 0284 mục C, api 2.4): vòng quét / việc nền của gói (quyền hệ thống) hoặc chính người ủy quyền xin một ``Prep`` mang
+        người gọi của ghế (``as_seat`` — quyền HIỆN TẠI của người ủy quyền, ``via="agent"``). Chạy NGOÀI mọi giao dịch như ``Prep`` của lệnh: ``query`` đọc bằng
+        quyền ghế, ``ai.run(prep, …)`` gọi model tính lượt cho người ủy quyền + ngân sách model của ghế, ``run`` chạy lệnh bằng quyền ghế qua đúng executor.
+        Chỉ ghế của CHÍNH module này; ghế đã dừng hẳn / người ủy quyền nghỉ ⇒ ``Denied``."""
+        return _prep(await seat_gate.principal_for(self.p, self.module, seat_id), self.module)
+
+    async def seats(self) -> list[dict[str, Any]]:
+        """Ghế của module này trong công ty còn việc (đang chạy / tạm dừng / đang dừng): ``[{id, template, label, status, delegator_id, expires_at}]`` — vòng
+        quét chọn ghế để mở lượt (``for_seat``); trạng thái chỉ để biết, cửa kiểm thật ở mỗi lần gọi của ghế."""
+        return await seat_gate.of_module(self.p, self.module)
+
+    async def run(self, name: str, /, *, key: str | None = None, **inp: Any) -> dict[str, Any]:
+        """Chạy LỆNH ``name`` bằng quyền GHẾ (chỉ ``Prep`` của ``for_seat``) — giao dịch riêng, qua đúng executor: kiểm ghế đang chạy, năng lực + phạm vi hồ sơ,
+        người ủy quyền, chính sách ``agent=``, hạn mức tiền (vượt ⇒ ``proposed``). Trả ``{status, output, error, approval_id}`` (``status``: ok · proposed ·
+        pending_approval · denied · invalid · conflict · not_found · error) — bước 3 của mẫu chuẩn (khoá, kiểm lại căn cứ, ghi) nằm trong handler của lệnh."""
+        if self.p.seat_id is None:
+            raise Denied("prep.run chỉ chạy trong lượt của một ghế agent (prep.for_seat)")
+        r = await run(self.p, name, inp, key=key)
+        return {"status": r.status, "output": r.output, "error": r.error, "approval_id": r.approval_id}
 
     async def plugs(self, point: str, /, **inp: Any) -> list[Any]:
         """Hỏi mọi gói đang bật đã cắm vào điểm của CHÍNH module này (như ``Ctx.plugs(system=True)``, cùng hợp đồng ``Module.consumes("plug")``) — NGOÀI
@@ -1054,9 +1076,10 @@ async def _audit(conn: Conn, p: Principal, command: str, inp: Any, status: str, 
     """``out``: kết quả lệnh (nếu đã chạy) — lệnh TẠO hồ sơ trả mã ở kết quả, khoá hồ sơ đọc từ đó khi đầu vào chưa có."""
     kind, sid = subject_of(command, inp, out) or (None, None)
     await conn.execute(
-        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, trace, subject_kind, subject_id)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (p.user_id, list(p.approved_by), p.system, p.via, command, Jsonb(_loggable(command, inp)), status, error[:2000], ref, _trace.get(), kind, sid),
+        "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, trace, subject_kind, subject_id, seat_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (p.user_id, list(p.approved_by), p.system, p.via, command, Jsonb(_loggable(command, inp)), status, error[:2000], ref, _trace.get(), kind, sid,
+         p.seat_id),
     )
 
 
@@ -1313,14 +1336,16 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                prepared: Any = _UNPREPARED, dry_run: bool = False, claim: Callable[[Conn, bool], Awaitable[Result | None]] | None = None,
                on_prepare: Callable[[Conn], Awaitable[None]] | None = None,
                on_done: Callable[[Conn, Result], Awaitable[None]] | None = None,
-               on_fail: Callable[[Conn, Result], Awaitable[None]] | None = None, claimed: bool = False, load_key: bool = False) -> Result:
+               on_fail: Callable[[Conn, Result], Awaitable[None]] | None = None, claimed: bool = False, load_key: bool = False,
+               seat_ref: str | None = None) -> Result:
     """Chạy một LỆNH (ghi) trong giao dịch riêng. ``key``: khoá chống lặp (cùng khoá + cùng dữ liệu ⇒ trả kết quả cũ).
     ``quiet``: cho vòng quét định kỳ — kết quả là dict toàn số 0 (không có gì xảy ra) thì KHÔNG ghi nhật ký thao tác.
     ``attended``: trợ lý đang làm trong lượt CÓ NGƯỜI — MẶC ĐỊNH False, chỉ lượt chat (``agent/chat.py: ToolRun`` với ``defer=True``) bật; mọi
     đường khác mang quyền trợ lý (việc theo dõi chạy nền, đề xuất buổi sáng, MCP, bản tin, gọi lồng) không được chạy thẳng lệnh đã nới (0143):
     đầu vào có thể chứa chữ người ngoài nộp qua link (review an ninh 08/11). Chỉ áp cho người là trợ lý; người thật không bị ảnh hưởng.
     ``expect_basis``: căn cứ người bấm đã thấy (thẻ đề xuất, 0071) — khác căn cứ hiện tại ⇒ ``conflict``, không chạy; ``edited``: người đã sửa
-    đầu vào trên thẻ ⇒ chỉ so căn cứ cùng nhãn."""
+    đầu vào trên thẻ ⇒ chỉ so căn cứ cùng nhãn.
+    ``seat_ref``: CHỈ lõi — pha 2 (sau bước chuẩn bị) của lệnh ghế agent đã GIỮ CHỖ ngân sách ở pha 1 (ADR 0284): mã khoản giữ chỗ để quyết toán."""
     op = registry.get(name)
     if op is None or op.kind != "command" or (op.internal and not p.system):
         return Result("not_found", error=f"Không có lệnh {name}")
@@ -1343,6 +1368,10 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
     given_key = key   # khoá như người gọi gửi — lần chạy lại sau bước chuẩn bị nhận đúng khoá này (bên dưới ``key`` thành khoá theo người gọi)
     need_prepare = False
     res: Result | None = None
+    seat: seat_gate.Seat | None = None
+    spend_ref: str | None = None   # khoản giữ chỗ ngân sách ghế của lần gọi này (ADR 0284)
+    spend = 0
+    seat_hold: str | None = None   # khoản giữ chỗ ĐÃ COMMIT trước bước chuẩn bị — pha 2 quyết toán, bước chuẩn bị lỗi thì trả / để "chưa rõ"
     try:
         async with db.tenant_tx(p, consistent=op.consistent) as conn:
             # ``claimed``: pha 2 của một thẻ ĐÃ chiếm ``running`` trước khi gọi ngoài (bước chuẩn bị chỉ đọc không chiếm ⇒ pha 2 vẫn thấy thẻ đang chờ)
@@ -1350,6 +1379,9 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                 return short
             # lệnh ghi: khoá chia sẻ trạng thái gói + đọc gói thật (đổi gói khoá độc quyền ⇒ không lọt lệnh của gói vừa tắt)
             await packs.require_for_write(conn, p.tenant_id, op)
+            if p.seat_id is not None and not p.system:
+                # GHẾ AGENT (ADR 0284 mục B): ghế đang chạy + chưa hết hạn ⇒ năng lực + phạm vi hồ sơ ⇒ người ủy quyền còn như lúc dựng — TRƯỚC chế độ trợ lý
+                seat = await seat_gate.check(conn, p, op, payload, recording=seat_ref is not None)
             if p.via == "agent":
                 # Quyền của agent ≤ quyền người (cùng principal, cùng RLS). Thêm rào chế độ trợ lý — MỘT nơi quyết: agent_policy.decide (0144).
                 company, caller = await company_for(conn, op, within_caps=True), _caller(p, attended=attended)
@@ -1401,6 +1433,15 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                     raise Conflict(op.basis_required)   # 0251: lệnh chốt thứ người bấm phải nhìn trước
                 if changed := basis_changed(expect_basis, basis, shared_only=edited):
                     raise Conflict(f"Căn cứ đã đổi từ lúc bạn xem: {', '.join(changed)} — xem lại rồi làm lại")
+            if seat is not None and op.spend and not chain and not dry_run and (spend := seat_gate.spend_of(op, payload)):
+                # HẠN MỨC TIỀN CỦA GHẾ (ADR 0284 mục B — ``docs/MONEY-INVARIANTS.md``): giữ chỗ dưới khoá của ghế TRƯỚC khi gửi; vượt ⇒ đề xuất, không giữ gì
+                if seat_ref is None:
+                    ref = key or seat_gate.new_ref()   # mã lệnh = khoá chống lặp theo người gọi (cùng mã không giữ chỗ hai lần)
+                    if why := await seat_gate.reserve(conn, p, seat, op, spend, ref):
+                        return await _propose(conn, p, op, model, payload, why=(f"Vượt hạn mức của ghế: {why}",))
+                    spend_ref = ref
+                else:
+                    spend_ref = seat_ref
             if chain:
                 brief = await _brief_for_approval(conn, p, op, model, payload)
                 if what and not brief["changes"]:   # mô tả của luật duyệt (``sensitive``) là "đổi gì" — thẻ phiếu hiện nó như dòng thay đổi
@@ -1410,6 +1451,9 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                                              run_as="requester", basis=basis)
                 ctx.pending_approval = aid
                 out = {"approval_id": str(aid), "message": "Đã gửi phiếu duyệt"}
+            elif not ready and spend_ref is not None and seat_ref is None:
+                # ghế chi tiền qua bước chuẩn bị (gọi nhà cung cấp): khoản giữ chỗ phải COMMIT trước khi nhả kết nối gọi ra ngoài — pha 2 quyết toán
+                need_prepare, seat_hold = True, spend_ref
             elif not ready:
                 if on_prepare is None or not op.prepare_writes:
                     raise _Prepare()   # không có thẻ để chiếm, hoặc bước chuẩn bị chỉ đọc (lỗi thì thẻ vẫn chờ, bấm lại được — rà 22/11)
@@ -1429,8 +1473,12 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                     async with conn.transaction():
                         out = jsonable(await op.handler(ctx, model))
                 except NeedsConfirmation:
+                    if spend_ref is not None and seat is not None and seat_ref is None:   # khoản VỪA giữ trong giao dịch này thành đề xuất ⇒ trả lại (sổ chỉ thêm: dòng release)
+                        await seat_gate.settle_in(conn, p, seat.id, spend_ref, 0, event="release", note="thành đề xuất")
                     return await _propose(conn, p, op, model, payload)
                 await flush_events(conn, p, ctx.events, subject=registry.subject_key(op, payload, out))
+                if spend_ref is not None and seat is not None:
+                    await seat_gate.settle_in(conn, p, seat.id, spend_ref, spend)
             else:
                 out = jsonable(await op.handler(ctx, model))
                 await flush_events(conn, p, ctx.events, subject=registry.subject_key(op, payload, out))
@@ -1477,13 +1525,19 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
             prepared_outside = True
             finished = await _run(p, name, inp, key=given_key, quiet=quiet, expect_basis=expect_basis, edited=edited, files=files, attended=attended,
                                   background=background, keep_output=keep_output, prepared=value, dry_run=dry_run, claim=claim, on_prepare=on_prepare,
-                                  on_done=on_done, on_fail=on_fail, claimed=need_prepare, load_key=load_key)
+                                  on_done=on_done, on_fail=on_fail, claimed=need_prepare, load_key=load_key, seat_ref=seat_hold)
     except asyncio.CancelledError:
         if need_prepare and on_fail is not None:
             await asyncio.shield(_mark_failed(p, on_fail, Result(previews.RECONCILIATION, error=previews.RECONCILIATION_LABEL)))
+        if seat_hold is not None and p.seat_id is not None:   # bị huỷ giữa lúc gửi ⇒ không biết tiền đã đi chưa ⇒ "chưa rõ", vẫn tính như đã tiêu
+            await asyncio.shield(seat_gate.mark(p, p.seat_id, seat_hold, "unknown", note=previews.RECONCILIATION_LABEL))
         raise
     except Exception as e:
         r = map_error(e, op.input)
+        if seat_hold is not None and p.seat_id is not None:
+            # cùng hợp đồng phân loại bên dưới: bước chuẩn bị tự từ chối bằng lỗi nghiệp vụ = chắc chắn chưa gửi ⇒ trả ngân sách; còn lại ⇒ "chưa rõ" (ADR 0284)
+            sure = not prepared_outside and r.status != "error"
+            await seat_gate.mark(p, p.seat_id, seat_hold, "release" if sure else "unknown", note=r.error)
         if need_prepare and on_fail is not None:
             # HỢP ĐỒNG phân loại (rà 22/11): bước chuẩn bị TỰ TỪ CHỐI bằng lỗi nghiệp vụ (``Invalid`` / ``Denied`` / ``Conflict``… — map_error ra trạng thái
             # khác "error") là chắc chắn CHƯA gửi ⇒ ``failed``. Mọi lỗi khác (mạng, hết giờ kể cả timeout của thư viện HTTP, lỗi lạ) hoặc lỗi SAU khi bước
@@ -1497,6 +1551,9 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
         return r
     if finished.status not in ("ok", "pending_approval") and need_prepare and on_fail is not None:
         await _mark_failed(p, on_fail, Result(previews.RECONCILIATION, error=finished.error))
+    if seat_hold is not None and p.seat_id is not None and finished.status not in ("ok", "pending_approval"):
+        # đã gửi ra ngoài mà phần ghi trong Barista không chạy ⇒ khoản "chưa rõ" (tính như đã tiêu) tới khi người đối soát (``core.reconcile_seat_hold``)
+        await seat_gate.mark(p, p.seat_id, seat_hold, "unknown", note=finished.error)
     if finished.status == previews.RECONCILIATION:
         log.error("%s: hệ ngoài đã nhận lệnh nhưng phần ghi trong Barista không chạy (thẻ đã đóng) — cần đối soát tay", name)
     return finished
@@ -1542,6 +1599,8 @@ async def _propose_as(p: Principal, name: str, inp: dict[str, Any], reason: str 
     try:
         async with db.tenant_tx(p) as conn:
             await packs.require_for_write(conn, p.tenant_id, op)
+            if p.seat_id is not None and not p.system:   # ghế agent soạn đề xuất: vẫn trong ghế đang chạy + năng lực + người ủy quyền (ADR 0284)
+                await seat_gate.check(conn, p, op, payload)
             if p.via == "agent" and await agent_denied(conn, p, op):
                 raise Denied(f"Trợ lý không được làm “{op.title}” — việc này người phải tự làm")
             return await _propose(conn, p, op, model, payload, reason=reason)
@@ -1619,6 +1678,9 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
     try:
         model = op.input.model_validate(inp or {})
         prepared = None
+        if p.seat_id is not None and not p.system and op.prepare is not None:   # ghế agent: kiểm ghế TRƯỚC khi truy vấn gọi mạng (ADR 0284)
+            async with db.tenant_tx(p, read_only=True) as conn:
+                await seat_gate.check(conn, p, op, model.model_dump(mode="json"), lock=False)
         if op.prepare is not None and op.family == "plug":
             # phần cắm gọi nhà cung cấp (1.37 — ``Module.plug(prepare=)``): gói phải đang bật TRƯỚC khi gọi mạng (giao dịch đọc ngắn), rồi bước gọi mạng
             # chạy ngoài mọi giao dịch, đọc DB bằng ``Prep.query``
@@ -1629,6 +1691,8 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
             prepared = await op.prepare(p, model)   # gọi mạng NGOÀI giao dịch (không giữ kết nối)
         async with db.tenant_tx(p, read_only=True) as conn:
             await packs.require(conn, p.tenant_id, op)
+            if p.seat_id is not None and not p.system:   # ghế agent đọc: cùng cửa kiểm như lệnh (giao dịch đọc ⇒ không khoá dòng ghế) — ADR 0284
+                await seat_gate.check(conn, p, op, model.model_dump(mode="json"), lock=False)
             if p.via == "agent" and await agent_denied(conn, p, op):
                 raise Denied(f"Trợ lý không được xem “{op.title}” theo chính sách công ty")
             ctx = core_ctx(conn, p, module=op.module, prepared=prepared)

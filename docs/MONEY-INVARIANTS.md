@@ -52,6 +52,14 @@ chỉ chạy khi `created`.
 | Đối chiếu hai sổ là PHÉP TÍNH trên dòng bút toán theo (pháp nhân, tài khoản nội bộ, mã cặp) — không bảng số dư; bút toán đảo giữ mã cặp của bút toán gốc nên đảo một chân lộ ra đúng mã cặp | `ledger.ref_totals` + `acct.intercompany.reconcile_pairs` | `test_intercompany_pair::test_reconciliation_reports_a_difference_with_the_pair_key_when_one_leg_is_reversed` |
 | Báo cáo kết quả kinh doanh GỘP mọi pháp nhân không tính doanh thu / chi phí của hoá đơn dịch vụ nội bộ; sổ từng pháp nhân giữ đủ | `acct.expenses._pnl` (`ledger.month_totals(exclude_sources=…)`) | `test_intercompany_pair::test_the_group_profit_report_leaves_out_internal_service_invoices_but_each_entity_keeps_them` |
 
+## Ghế agent (ADR 0284)
+
+| Bất biến | Nơi giữ | Test |
+|---|---|---|
+| Hạn mức chi của ghế agent — executor giữ: lệnh khai ô tiền (`Module.command(spend=)`) chạy bằng ghế ⇒ GIỮ CHỖ số đó dưới khoá của ghế TRƯỚC khi gửi (kể cả trước bước chuẩn bị gọi nhà cung cấp — khoản giữ chỗ commit trước khi nhả kết nối); so (đã tiêu + đang giữ + chưa rõ + khoản mới) với hạn mức mỗi lần / tổng / theo kỳ; vượt hay chưa giao hạn mức ⇒ đề xuất, không giữ gì. Gói không tự so | `seat_gate.reserve` (gọi từ `executor._run`) | `test_agent_seats::test_over_the_money_limit_becomes_a_proposal`, `::test_two_holds_at_once_do_not_overrun_the_budget` |
+| Sổ giữ chỗ chỉ thêm (`core.seat_holds` — ứng dụng không UPDATE / DELETE), khoá chống lặp (ghế, loại, mã lệnh, sự kiện); khoản chưa rõ kết quả (`unknown` — mất mạng, hết giờ, phần ghi sau khi gửi hỏng) tính như ĐÃ TIÊU tới khi người đối soát (`core.reconcile_seat_hold`); chỉ lỗi nghiệp vụ của bước chuẩn bị (chắc chắn chưa gửi) mới trả ngân sách | `seat_gate.mark`, `seat_gate.totals` | `test_agent_seats::test_unknown_outcome_counts_as_spent_until_reconciled`, `::test_mandate_is_versioned_and_append_only` |
+| Ngân sách model của ghế bằng TIỀN: giữ chỗ mức tối đa một lượt trước khi gửi, quyết toán theo chi phí thật (không tra được giá ⇒ đủ mức đã giữ); hết ⇒ `ai.run` từ chối, không gửi gì | `seat_gate.model_hold` (gọi từ `ai.run`) | `test_agent_seats::test_ai_run_from_a_seat_prep_bills_the_delegator_and_the_seat_budget` |
+
 ## Luật cho gói ghi tiền (qua các họ thao tác của Tài chính)
 
 - **Chứng từ tiền đã lập không lập lại với dữ kiện khác.** Muốn đổi số: giảm (giấy báo có) / tăng cùng khoản (điều chỉnh tăng, api 1.90); đổi hẳn: huỷ, rồi lập lại bằng **tham chiếu mới** — thêm lần

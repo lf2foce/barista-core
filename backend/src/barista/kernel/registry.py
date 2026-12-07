@@ -209,6 +209,26 @@ class Op:
     # Web / app vẽ nút chọn / thả NHIỀU tệp; mỗi tệp một lượt ``POST /v1/uploads/<lệnh>`` (thân = bytes, ``X-Filename``) — lõi chạy lệnh qua executor với
     # ``ctx.files["file"]``, đầu vào chỉ mang ``filename`` / ``size`` / ``sha256`` (+ tham số query của nút). Không còn route tệp riêng từng module.
     upload: str = ""
+    # TIỀN LỆNH CHI (ADR 0284 mục B, api 2.4): tên ô đầu vào (số nguyên, đồng) mang số tiền lệnh này chi ra — như ``basis`` của 0071, lệnh KHAI, lõi giữ:
+    # ghế agent chạy lệnh ⇒ executor GIỮ CHỖ số đó trong ngân sách của ghế trước khi gửi (so đã tiêu + đang giữ + khoản mới), vượt ⇒ đề xuất. Người thật không bị ảnh hưởng.
+    spend: str = ""
+    # LỆNH GHI NHẬN KẾT QUẢ (ADR 0284 mục A, api 2.4): chỉ ghi nhận / đối soát kết quả của việc ĐÃ gửi trước đó, không phát sinh việc mới — ghế đang dừng
+    # (``stopping``) hay tạm dừng vẫn chạy được lệnh này (vẫn trong năng lực + quyền người ủy quyền). Không đi cùng ``spend``.
+    outcome: bool = False
+
+
+@dataclass(frozen=True)
+class SeatTemplate:
+    """MẪU GHẾ AGENT gói khai (``Module.seat`` — ADR 0284 mục A): khoá ``<module>.<khoá>``, tên, câu nói ghế làm gì, năng lực mặc định (lệnh / truy vấn của
+    gói, hoặc gói nó cần). Cài vào công ty qua ``admin.install_defaults`` (``core.seat_templates``); người tạo ghế chọn mẫu và giao trong phạm vi quyền của mình."""
+    key: str
+    module: str
+    label: str
+    capabilities: tuple[str, ...]
+    help: str = ""
+
+
+SEATS: dict[str, SeatTemplate] = {}
 
 
 @dataclass(frozen=True)
@@ -969,6 +989,7 @@ def validate() -> None:
     bad += [f"gói {p.key}: từ vựng {k} chưa khai (Module.term) hoặc nhãn không hợp lệ" for p in PACKS.values() for k, v in p.vocab.items()
             if k not in vocab.TERMS or not vocab.clean(v) or len(v) > vocab.MAX_LABEL or "[[" in v]
     bad += _tool_entries_bad()
+    bad += seat_template_problems()
     bad += contract_problems()
     for c in CONFIGS.values():   # gói cấu hình (0263 C): đọc = truy vấn của chính module; ghi = lệnh người gọi sẵn có, khoá tự nhiên là ô của lệnh
         r, w = OPS.get(c.read), OPS.get(c.write)
@@ -1010,6 +1031,28 @@ def contract_problems() -> list[str]:
             bad.append(f"bên nghe {s.name}: đọc trường ngoài hợp đồng {s.event_type} v{c.version}: {miss}")
     bad += [f"webhook {w.name}: mang trường ngoài hợp đồng {w.event_type}: {miss}" for w in WEBHOOKS.values()
             if (c := CONTRACTS.get(w.event_type)) is not None and (miss := [k for k in w.ids if k not in c.payload.model_fields])]
+    return bad
+
+
+SEAT_NEVER = frozenset({"core.decide"})   # ghế không bao giờ duyệt (bất biến 6, ADR 0284 mục D) — kể cả khai trong năng lực
+
+
+def seat_capable(op: Op) -> bool:
+    """Thao tác giao được cho ghế agent: không nội bộ, không link công khai, không bị cấm trợ lý (``agent="deny"``), không phải quyết định duyệt."""
+    return not op.internal and op.public is None and op.agent != "deny" and op.name not in SEAT_NEVER and not op.name.endswith("_options")
+
+
+def seat_template_problems() -> list[str]:
+    """Năng lực của MẪU GHẾ (``Module.seat``) chỉ là thao tác có thật, giao được cho ghế, của chính gói khai hoặc gói nó cần (luôn nạp cùng)."""
+    bad = []
+    for t in SEATS.values():
+        own = pack_closure({MODULE_PACK.get(t.module, "")}) | always_on()
+        for c in t.capabilities:
+            op = OPS.get(c)
+            if op is None or not seat_capable(op):
+                bad.append(f"mẫu ghế {t.key}: năng lực {c} không có hoặc không giao được cho ghế (nội bộ / link / agent=\"deny\" / duyệt)")
+            elif MODULE_PACK.get(op.module) not in own:
+                bad.append(f"mẫu ghế {t.key}: năng lực {c} thuộc gói {MODULE_PACK.get(op.module)} (chỉ gói khai hoặc gói nó cần)")
     return bad
 
 
@@ -1115,8 +1158,12 @@ class Module:
                   info: tuple[str, ...] = (), auto: bool = False, intent: tuple[str, ...] = (),
                   basis_required: str = "", subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "",
                   irreversible: bool = False, reversible: str = "", prepare_writes: bool = True,
-                  upload: str = "") -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+                  upload: str = "", spend: str = "", outcome: bool = False) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
         full = f"{self.key}.{name}"
+        if (spend or outcome) and (kind != "command" or internal):
+            raise ValueError(f"{full}: spend= / outcome= chỉ cho lệnh người gọi trực tiếp (ADR 0284)")
+        if spend and outcome:
+            raise ValueError(f"{full}: lệnh ghi nhận kết quả (outcome) không chi tiền mới (spend)")
         if irreversible and not effect.strip():
             raise ValueError(f"{full}: irreversible=True cần effect= — hộp xác nhận phải nói HỆ QUẢ bằng chữ người đọc (ADR 0253)")
         if irreversible and (reversible or undone_by):
@@ -1183,11 +1230,13 @@ class Module:
                 raise ValueError(f"{full}: lệnh nhận tệp cần ô filename / size / sha256 trong đầu vào (nội dung tệp ở ctx.files[\"file\"])")
             if extra and "extra" not in _input_model(fn).model_fields:
                 raise ValueError(f"{full}: lệnh khai extra= cần ô extra: dict[str, Any] trong đầu vào (fields.extra_values())")
+            if spend and spend not in _input_model(fn).model_fields:
+                raise ValueError(f"{full}: spend={spend!r} phải là ô (số tiền, đồng) của đầu vào lệnh")
             OPS[full] = Op(full, kind, self.key, resource, action, fn, _input_model(fn), title,
                            description or (fn.__doc__ or "").strip(), internal, importable, min_scope, agent, shows, needs, category, public,
                            basis, callers, why, family, description, aside, sensitive, apps, prepare, promotable, target, undone_by, risk,
                            import_rows, pin, consistent, import_key, import_table, extra, info, auto, intent, basis_required,
-                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload)
+                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload, spend, outcome)
             if sweep:
                 SWEEPS[full] = sweep
             return fn
@@ -1204,8 +1253,10 @@ class Module:
                 prepare: Callable[..., Awaitable[Any]] | None = None, consistent: bool = False, import_key: ImportKey | None = None,
                 import_table: ImportTable | None = None, extra: str = "", auto: bool = False, intent: tuple[str, ...] = (), basis_required: str = "",
                 subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "", irreversible: bool = False, reversible: str = "",
-                prepare_writes: bool = True, upload: str = "", background: str = "", always: str = ""):
-        """``background`` / ``always`` (ADR 0270 mục F, 1.88) — CHỈ cho vòng quét (``sweep=``): ``background="<module>.<tên>"`` = vòng quét thuộc việc nền đã khai
+                prepare_writes: bool = True, upload: str = "", background: str = "", always: str = "", spend: str = "", outcome: bool = False):
+        """``spend`` / ``outcome`` (ADR 0284, 2.4): ô đầu vào mang số tiền lệnh chi ra (ghế agent giữ chỗ ngân sách trước khi gửi) / lệnh chỉ ghi nhận kết quả của
+        việc đã gửi (ghế đang dừng vẫn chạy được) — xem ``Op.spend`` / ``Op.outcome``.
+        ``background`` / ``always`` (ADR 0270 mục F, 1.88) — CHỈ cho vòng quét (``sweep=``): ``background="<module>.<tên>"`` = vòng quét thuộc việc nền đã khai
         bằng ``Module.background`` (công ty chưa bật ⇒ khung vòng quét bỏ qua công ty đó); ``always="<lý do>"`` = vòng quét chỉ giữ dữ liệu nhất quán / dọn dẹp,
         luôn chạy cho mọi công ty; không khai cả hai ⇒ lõi tự coi là một việc nền riêng mang tên lệnh (mặc định TẮT).
         ``upload`` (ADR 0262, 1.86): lệnh nhận MỘT tệp người tải lên — xem ``Op.upload``.
@@ -1266,7 +1317,20 @@ class Module:
                               family=family, aside=aside, sensitive=sensitive, apps=apps, promotable=promotable, target=target, undone_by=undone_by, risk=risk,
                               import_rows=import_rows, pin=pin, min_scope=min_scope, prepare=prepare, consistent=consistent, import_key=import_key, import_table=import_table, extra=extra,
                               auto=auto, intent=intent, basis_required=basis_required, subject=subject, purpose=purpose, effect=effect,
-                              irreversible=irreversible, reversible=reversible, prepare_writes=prepare_writes, upload=upload)
+                              irreversible=irreversible, reversible=reversible, prepare_writes=prepare_writes, upload=upload, spend=spend,
+                              outcome=outcome)
+
+    def seat(self, key: str, label: str, *, capabilities: tuple[str, ...], help: str = "") -> str:
+        """Khai một MẪU GHẾ AGENT của module (ADR 0284 mục A, api 2.4): ``capabilities`` = lệnh / truy vấn (``<module>.<tên>``) ghế mẫu này mặc định được gọi —
+        của gói này hoặc gói nó cần (kiểm lúc nạp hết gói). Chính sách là DỮ LIỆU: mẫu cài vào công ty qua ``admin.install_defaults``; người tạo ghế chọn mẫu,
+        thu hẹp năng lực, đặt hạn mức / thời hạn trong app — chỉ trong phạm vi quyền HIỆN TẠI của mình. Trả khoá đầy đủ ``<module>.<khoá>``."""
+        full = f"{self.key}.{key}"
+        if not KEY.fullmatch(key) or not label.strip() or not capabilities or len(set(capabilities)) != len(capabilities):
+            raise ValueError(f"mẫu ghế {full}: khoá chữ thường_gạch_dưới, có tên, năng lực khác rỗng và không trùng")
+        if full in SEATS:
+            raise ValueError(f"mẫu ghế {full} khai hai lần")
+        SEATS[full] = SeatTemplate(full, self.key, label.strip(), tuple(capabilities), help.strip())
+        return full
 
     def query(self, name: str, *, resource: str | None, title: str, action: str = "read", description: str = "",
               internal: bool = False, min_scope: str | None = None, agent: str = "allow", needs: tuple[str, ...] = (),

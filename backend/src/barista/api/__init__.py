@@ -106,10 +106,12 @@ type Principal = _Principal
 # giả quyền hệ thống) — 1.1.1, review 08/11. Lõi còn kiểm lúc dựng (chỉ ``executor.core_ctx``) và mỗi lần gọi lồng.
 type Ctx = _Ctx
 # BƯỚC CHUẨN BỊ của lệnh (``Module.command(prepare=…)``, 1.22 — ADR 0200): chỉ là KIỂU, lõi dựng; ``prep.query`` đọc bằng quyền người gọi, ``ai.run(prep, …)``
-# gọi model NGOÀI giao dịch.
+# gọi model NGOÀI giao dịch. 2.4 (ADR 0284): ``prep.for_seat(mã ghế)`` — vòng quét / việc nền của gói mở lượt của một GHẾ AGENT (quyền người ủy quyền ∩ năng
+# lực ghế, ``via="agent"``); ``prep.seats()`` ghế của module; ``prep.run(lệnh, key=…, **đầu vào)`` chạy lệnh bằng quyền ghế qua executor (hạn mức tiền: lệnh
+# khai ``Module.command(spend="<ô tiền>")``; vượt ⇒ ``proposed``); ``ai.run(prep_của_ghế, …)`` tính lượt cho người ủy quyền + ngân sách model của ghế.
 type Prep = _Prep
 
-__version__ = "2.3.0"   # 2.3: khung giao diện riêng có hộp cát của gói — Module.app_ui + ui.b_frame + /v1/app-frames + /v1/app-bridge (ADR 0283) · 2.2: hợp đồng sự kiện — EventPayload + Module.event(version=, trigger=) + Module.on(version=, reads=) (ADR 0282) · 2.1: Screen(tab_of=, tab=) gộp màn thành tab (rà màn 06/12) · 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
+__version__ = "2.4.0"   # 2.4: ghế agent thay mặt người ủy quyền (ADR 0284 lát 1) — Module.seat (mẫu ghế), Module.command(spend=, outcome=), Prep.for_seat / seats / run; ai.run nhận Prep của ghế · 2.3: khung giao diện riêng có hộp cát của gói — Module.app_ui + ui.b_frame + /v1/app-frames + /v1/app-bridge (ADR 0283) · 2.2: hợp đồng sự kiện — EventPayload + Module.event(version=, trigger=) + Module.on(version=, reads=) (ADR 0282) · 2.1: Screen(tab_of=, tab=) gộp màn thành tab (rà màn 06/12) · 1.4: Module.command(import_rows=…) (0151) · 1.5: business_calendar.holidays; Hours(off=…) ngày nghỉ trong đồng hồ giờ làm việc (0152)
 #                         1.7: gộp ba nhánh cùng mang 1.6 — regulations.declare / compare / known_codes (0154) · Module.inbound (webhook VÀO từ nhà cung cấp) · Pack(records=…) cấu hình mặc định qua lệnh của module sở hữu (0153)
 #                              · Module.consumes nhận thêm họ outreach / doc_read / paper_draft — dịch vụ lõi mở cho gói ngoài (0155)
 #                         1.8: NeedsConfirmation — lệnh tự biết việc trợ lý định làm chạm lịch / dữ liệu của NGƯỜI KHÁC ⇒ cả lệnh thành thẻ đề xuất (0158)

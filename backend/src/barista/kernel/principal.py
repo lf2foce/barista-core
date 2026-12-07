@@ -54,6 +54,8 @@ class Principal:
     shadow: bool = False  # app đang CHỈ GHI NHẬN (0207 — người vận hành bật): lệnh của app chạy như nạp lịch sử (không báo, không tính hạn, không webhook)
     fields: Mapping[str, tuple[Any, ...]] | None = None  # trường tuỳ biến công ty đang dùng (0060): đối tượng → định nghĩa (kernel/extra_fields.FieldDef); None = không có
     vocab: Mapping[str, str] | None = None  # nhãn riêng của công ty (0124): khoá khái niệm → nhãn; None = nhãn trung tính (quyền hệ thống, link công khai)
+    # GHẾ AGENT (ADR 0284): người gọi là một ghế thay mặt ``user_id`` (người ủy quyền) — chỉ lõi dựng (``as_seat``); executor kiểm ghế + ủy quyền ở mỗi lần gọi
+    seat_id: UUID | None = None
 
     def can(self, resource: str | None, action: str) -> bool:
         """``resource=None``: thao tác của mọi thành viên (hộp duyệt, hồ sơ bản thân) — handler tự kiểm dòng."""
@@ -96,6 +98,15 @@ def elevate(p: Principal, *, approved_by: tuple[UUID, ...] = ()) -> Principal:
     """Nâng quyền hệ thống — CHỈ lõi gọi (executor: ``call_system`` sau khi kiểm hợp đồng ``callers=``, căn cứ của lệnh). Bỏ dấu link: RLS theo quyền
     hệ thống, không theo phạm vi của link (0064). Giữ ``via``: nâng quyền từ trợ lý vẫn chịu chính sách trợ lý của công ty (0066)."""
     return issued(replace(p, system=True, approved_by=approved_by or p.approved_by, link_ref=None), kind=CORE)
+
+
+def as_seat(delegator: Principal, seat_id: UUID) -> Principal:
+    """GHẾ AGENT thay mặt ``delegator`` (ADR 0284 mục B) — CHỈ lõi gọi (``kernel/seat_gate.principal_for``, sau khi nạp lại người ủy quyền từ DB và kiểm ghế),
+    như ``elevate``. Quyền = quyền HIỆN TẠI của người ủy quyền (bên gọi vừa nạp); phần giao với năng lực của ghế do executor kiểm ở mỗi lần gọi (đọc lại ghế
+    + ủy quyền). ``via="agent"`` ⇒ chịu đủ chế độ trợ lý của công ty (0066, 0144). Không bao giờ từ quyền hệ thống / link / app / người hỏi hộ."""
+    if not is_issued(delegator, CORE) or delegator.system or delegator.user_id is None or delegator.via != "human" or delegator.link_ref is not None:
+        raise TypeError("ghế chỉ thay mặt một người thật nạp từ DB (không quyền hệ thống / trợ lý / app / link) — ADR 0284")
+    return issued(replace(delegator, via="agent", seat_id=seat_id), kind=CORE)
 
 
 def system_principal(tenant_id: UUID, user_id: UUID | None = None, *, approved_by: tuple[UUID, ...] = ()) -> Principal:

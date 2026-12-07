@@ -76,6 +76,7 @@ class Item:
 
 
 ROLE_TOOLS = "core.default_role_tools"   # thao tác nội bộ thêm bộ công cụ trợ lý mặc định cho vai (kernel/ai_tools.py, ADR 0218 — chỉ thêm)
+SEAT_TEMPLATE = "core.default_seat_template"   # thao tác nội bộ cài MẪU GHẾ AGENT gói khai (kernel/seat_ops.py, ADR 0284 — chỉ thêm)
 ROLE_TIER = "core.default_role_ai_tier"   # thao tác nội bộ gán hạng trợ lý AI mặc định cho vai (kernel/ai_tiers.py, ADR 0193 — chỉ thêm)
 KIND_ORDER = ("role", "team", "grant", "chain", "rule", "flow", "vocab", "setting", "record")   # thứ tự cài: vai / đội trước quyền và mẫu nhắc tới chúng
 
@@ -126,6 +127,10 @@ def plan(new: set[str], enabled: set[str], roles_present: set[str]) -> list[Item
     out += [Item("record", f"{ROLE_TOOLS}:{k}:{p.key}", p.key, {"command": ROLE_TOOLS, "input": {"role": k, "tools": list(t)}})
             for p in registry.PACKS.values() for k, t in p.tools.items()
             if t and k in have and p.key in enabled and (p.key in new or rl.get(k, ("", ""))[1] in new)]
+    # mẫu ghế agent (ADR 0284): gói khai ``Module.seat`` ⇒ công ty có mẫu để tạo ghế khi gói của module bật
+    out += [Item("record", f"{SEAT_TEMPLATE}:{t.key}", registry.MODULE_PACK.get(t.module, "base"),
+                 {"command": SEAT_TEMPLATE, "input": {"key": t.key, "label": t.label}})
+            for t in registry.SEATS.values() if registry.MODULE_PACK.get(t.module, "base") in new]
     return sorted(out, key=lambda i: KIND_ORDER.index(i.kind))
 
 

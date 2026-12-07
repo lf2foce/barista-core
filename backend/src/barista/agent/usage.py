@@ -95,7 +95,7 @@ async def record(p: Principal, *, surface: str, category: str, modules: list[str
                                       priced if priced is not None else cost_usd(messages), ok, [s["tool"] for s in steps],
                                       [s["tool"] for s in steps if s.get("status") == "error"],
                                       round((time.monotonic() - started) * 1000) if started is not None else None,
-                                      reliability.classify(error) if error is not None else None, list(skills) or None),
+                                      reliability.classify(error) if error is not None else None, list(skills) or None, p.seat_id),
                quota_tokens(usage))
     # Bên gọi đang GIỮ một kết nối (lệnh / truy vấn gọi model trong handler — F10): không mượn kết nối thứ hai từ pool có thể đã kín; ghi ngay sau
     # khi bên gọi trả kết nối (giao dịch commit hay hoàn đều ghi — token đã tốn). Không giữ ⇒ ghi bây giờ, chờ pool có giới hạn.
@@ -214,8 +214,8 @@ async def _write(row: _Row, *, wait: float | None) -> str:
             await conn.execute(
                 """INSERT INTO core.ai_usage (user_id, team_id, surface, category, modules, model, requests, tool_calls, input_tokens,
                                               output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ok, tools, tool_errors,
-                                              duration_ms, error_class, skills)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", row.values)
+                                              duration_ms, error_class, skills, seat_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", row.values)
             if row.cost:
                 await _spend(conn, row.cost, p.tenant_id)
             if p.user_id is not None and not p.system and (row.tokens or row.cost):
