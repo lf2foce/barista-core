@@ -66,7 +66,8 @@ Bất biến — sửa code mà phá một trong những điều này là sai, k
 8. **Trợ lý = người gọi thứ hai, không hơn người.** Agent chạy bằng `principal.as_agent()` qua đúng executor. Lệnh mới
    phải chọn có chủ đích tham số `agent=` (mặc định `propose`: thành thẻ đề xuất đã chạy thử; `allow` chỉ cho việc ghi
    rủi ro thấp; `deny` cho duyệt / đổi quyền của chính agent). Duyệt phiếu luôn do người. Số liệu cho người dùng nằm trên
-   thẻ (kết quả truy vấn), không trong chữ model viết.
+   thẻ (kết quả truy vấn), không trong chữ model viết. Trợ lý trong lượt chat vẫn đề xuất; GHẾ AGENT (`Principal.as_seat`, ADR 0284) chỉ tự làm lệnh
+   người ủy quyền ghi đích danh trong ủy quyền, trong phạm vi / hạn mức / thời hạn đã giao — `deny` vẫn cấm, ngoài phạm vi thành đề xuất (`kernel/seat_gate.py`).
 9. **Dữ liệu mẫu là giả** (`seed.py`): không tên tổ chức / người / SĐT thật (SĐT đầu 010). Công ty mẫu của lõi TRUNG TÍNH (thương mại – dịch vụ, hồ sơ
    `sample`); phần của một ngành do gói góp qua `barista.seed_samples` — `seed*.py` không nêu tên gói ngành (`0187`).
 10. **Việc nhiều ngày: trạng thái ở `work.items`, DBOS chỉ giữ nhịp.** Điều kiện xong kiểm bằng code, bằng quyền người phụ trách

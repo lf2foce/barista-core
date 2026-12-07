@@ -53,7 +53,7 @@ from barista.kernel import (
 from barista.kernel import (
     preview as previews,
 )
-from barista.kernel.agent_policy import Caller, Company, Run, decide
+from barista.kernel.agent_policy import Caller, Company, Decision, Run, decide, risk_of
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound, OpError
 from barista.kernel.principal import Principal
 
@@ -1386,13 +1386,23 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                 # Quyền của agent ≤ quyền người (cùng principal, cùng RLS). Thêm rào chế độ trợ lý — MỘT nơi quyết: agent_policy.decide (0144).
                 company, caller = await company_for(conn, op, within_caps=True), _caller(p, attended=attended)
                 d = decide(op, caller, company)   # chưa đếm trần: hỏi trước có cần đếm không
+                if seat is not None:
+                    # GHẾ (ADR 0284 mục B.4 — "duyệt phạm vi một lần, agent tự vận hành trong phạm vi đó"): lệnh ghi ĐÍCH DANH trong năng lực (cửa ghế đã kiểm) là
+                    # sự cho phép người ủy quyền ký trước ⇒ tự thực hiện, kể cả lệnh "propose" — không thẻ đề xuất từng lần. ``deny`` (của lệnh hoặc công ty) vẫn
+                    # cấm; tiền thật chưa có giới hạn phía nhà cung cấp (mục F) ⇒ đề xuất. Luật duyệt nghiệp vụ của công ty vẫn áp ở dưới (dữ liệu theo việc).
+                    if d.mode == "deny":
+                        raise Denied(f"Ghế không được làm “{op.title}” — việc này người phải tự làm ({'; '.join(d.why)})")
+                    if risk_of(op) == "money" and not op.provider_capped:
+                        return await _propose(conn, p, op, model, payload,
+                                              why=("tiền thật chưa có giới hạn phía nhà cung cấp — ghế chỉ đề xuất (ADR 0284 mục F)",))
+                    d = Decision("allow", ("trong ủy quyền của ghế",))
                 if d.mode == "deny":
                     raise Denied(f"Trợ lý không được làm “{op.title}” — việc này người phải tự làm ({'; '.join(d.why)})")
-                if d.mode == "allow" and op.agent != "allow":   # được nới / công tắc (0143 / 0144): đếm trần trong cùng giao dịch rồi quyết lại
+                if seat is None and d.mode == "allow" and op.agent != "allow":   # được nới / công tắc (0143 / 0144): đếm trần trong cùng giao dịch rồi quyết lại
                     d = decide(op, caller, Company(company.overrides, await _autorun_ok(conn, op, payload), company.autorun_low_risk))
                 if d.mode == "propose":
                     return await _propose(conn, p, op, model, payload, why=d.why)
-                autorun = op.agent != "allow"
+                autorun = seat is None and op.agent != "allow"
             if key:
                 # Khoá chống lặp thuộc NGƯỜI GỌI (hai người trùng khoá không nhận kết quả của nhau) và được GIỮ trước khi đọc:
                 # hai request cùng khoá tới cùng lúc ⇒ request sau chờ request trước commit rồi trả lại kết quả đó, không chạy

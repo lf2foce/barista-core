@@ -215,6 +215,9 @@ class Op:
     # LỆNH GHI NHẬN KẾT QUẢ (ADR 0284 mục A, api 2.4): chỉ ghi nhận / đối soát kết quả của việc ĐÃ gửi trước đó, không phát sinh việc mới — ghế đang dừng
     # (``stopping``) hay tạm dừng vẫn chạy được lệnh này (vẫn trong năng lực + quyền người ủy quyền). Không đi cùng ``spend``.
     outcome: bool = False
+    # TIỀN THẬT CÓ TRẦN PHÍA NHÀ CUNG CẤP (ADR 0284 mục F, api 2.4): lệnh rủi ro tiền (``risk_of`` = "money") chỉ được GHẾ tự thực hiện khi lệnh / kết nối của nó
+    # khai đã đặt giới hạn tương ứng tại nhà cung cấp (trần chi tài khoản quảng cáo, thẻ ảo có hạn mức…) — không khai ⇒ ghế gọi thành đề xuất. Cần ``spend=``.
+    provider_capped: bool = False
 
 
 @dataclass(frozen=True)
@@ -1158,12 +1161,15 @@ class Module:
                   info: tuple[str, ...] = (), auto: bool = False, intent: tuple[str, ...] = (),
                   basis_required: str = "", subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "",
                   irreversible: bool = False, reversible: str = "", prepare_writes: bool = True,
-                  upload: str = "", spend: str = "", outcome: bool = False) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+                  upload: str = "", spend: str = "", outcome: bool = False,
+                  provider_capped: bool = False) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
         full = f"{self.key}.{name}"
         if (spend or outcome) and (kind != "command" or internal):
             raise ValueError(f"{full}: spend= / outcome= chỉ cho lệnh người gọi trực tiếp (ADR 0284)")
         if spend and outcome:
             raise ValueError(f"{full}: lệnh ghi nhận kết quả (outcome) không chi tiền mới (spend)")
+        if provider_capped and not spend:
+            raise ValueError(f"{full}: provider_capped= (giới hạn phía nhà cung cấp — ADR 0284 mục F) cần spend= (ô tiền lệnh chi)")
         if irreversible and not effect.strip():
             raise ValueError(f"{full}: irreversible=True cần effect= — hộp xác nhận phải nói HỆ QUẢ bằng chữ người đọc (ADR 0253)")
         if irreversible and (reversible or undone_by):
@@ -1236,7 +1242,7 @@ class Module:
                            description or (fn.__doc__ or "").strip(), internal, importable, min_scope, agent, shows, needs, category, public,
                            basis, callers, why, family, description, aside, sensitive, apps, prepare, promotable, target, undone_by, risk,
                            import_rows, pin, consistent, import_key, import_table, extra, info, auto, intent, basis_required,
-                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload, spend, outcome)
+                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload, spend, outcome, provider_capped)
             if sweep:
                 SWEEPS[full] = sweep
             return fn
@@ -1253,9 +1259,10 @@ class Module:
                 prepare: Callable[..., Awaitable[Any]] | None = None, consistent: bool = False, import_key: ImportKey | None = None,
                 import_table: ImportTable | None = None, extra: str = "", auto: bool = False, intent: tuple[str, ...] = (), basis_required: str = "",
                 subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "", irreversible: bool = False, reversible: str = "",
-                prepare_writes: bool = True, upload: str = "", background: str = "", always: str = "", spend: str = "", outcome: bool = False):
+                prepare_writes: bool = True, upload: str = "", background: str = "", always: str = "", spend: str = "", outcome: bool = False,
+                provider_capped: bool = False):
         """``spend`` / ``outcome`` (ADR 0284, 2.4): ô đầu vào mang số tiền lệnh chi ra (ghế agent giữ chỗ ngân sách trước khi gửi) / lệnh chỉ ghi nhận kết quả của
-        việc đã gửi (ghế đang dừng vẫn chạy được) — xem ``Op.spend`` / ``Op.outcome``.
+        việc đã gửi (ghế đang dừng vẫn chạy được) / lệnh tiền thật đã có giới hạn phía nhà cung cấp (``provider_capped``) — xem ``Op``.
         ``background`` / ``always`` (ADR 0270 mục F, 1.88) — CHỈ cho vòng quét (``sweep=``): ``background="<module>.<tên>"`` = vòng quét thuộc việc nền đã khai
         bằng ``Module.background`` (công ty chưa bật ⇒ khung vòng quét bỏ qua công ty đó); ``always="<lý do>"`` = vòng quét chỉ giữ dữ liệu nhất quán / dọn dẹp,
         luôn chạy cho mọi công ty; không khai cả hai ⇒ lõi tự coi là một việc nền riêng mang tên lệnh (mặc định TẮT).
@@ -1318,7 +1325,7 @@ class Module:
                               import_rows=import_rows, pin=pin, min_scope=min_scope, prepare=prepare, consistent=consistent, import_key=import_key, import_table=import_table, extra=extra,
                               auto=auto, intent=intent, basis_required=basis_required, subject=subject, purpose=purpose, effect=effect,
                               irreversible=irreversible, reversible=reversible, prepare_writes=prepare_writes, upload=upload, spend=spend,
-                              outcome=outcome)
+                              outcome=outcome, provider_capped=provider_capped)
 
     def seat(self, key: str, label: str, *, capabilities: tuple[str, ...], help: str = "") -> str:
         """Khai một MẪU GHẾ AGENT của module (ADR 0284 mục A, api 2.4): ``capabilities`` = lệnh / truy vấn (``<module>.<tên>``) ghế mẫu này mặc định được gọi —

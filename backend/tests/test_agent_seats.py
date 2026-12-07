@@ -82,9 +82,14 @@ LAB: tuple[tuple[str, Any, dict[str, Any]], ...] = (("lab_touch", lab_touch, {"a
        ("lab_send", lab_send, {"agent": "allow", "spend": "amount_vnd", "prepare": send_prepare}),
        ("lab_record", lab_plain, {"agent": "allow", "outcome": True}),
        ("lab_propose", lab_plain, {}),
+       ("lab_order", lab_spend, {"spend": "amount_vnd", "risk": "low"}),            # chi tiền MÔ PHỎNG, agent="propose" mặc định
+       ("lab_real", lab_spend, {"spend": "amount_vnd", "risk": "money", "purpose": "Chi thật", "reversible": "Hoàn"}),
+       ("lab_real_capped", lab_spend, {"spend": "amount_vnd", "risk": "money", "provider_capped": True, "purpose": "Chi thật", "reversible": "Hoàn"}),
+       ("lab_forbidden", lab_plain, {"agent": "deny"}),
        ("lab_secret", lab_plain, {"agent": "allow"}),
        ("lab_ledger", lab_plain, {"agent": "allow", "resource": "ledger"}))
-CAPS = ("core.lab_touch", "core.lab_plain", "core.lab_spend", "core.lab_send", "core.lab_record", "core.lab_propose", "core.lab_look", "core.lab_ledger")
+CAPS = ("core.lab_touch", "core.lab_plain", "core.lab_spend", "core.lab_send", "core.lab_record", "core.lab_propose", "core.lab_order", "core.lab_real",
+        "core.lab_real_capped", "core.lab_look", "core.lab_ledger")
 
 
 @pytest_asyncio.fixture(scope="module", autouse=True, loop_scope="session")
@@ -133,7 +138,7 @@ async def test_seat_acts_for_the_delegator_and_the_log_names_both(who: Who, demo
     row = await owner_val("""SELECT json_build_object('user', user_id, 'via', via, 'seat', seat_id) FROM core.audit_log
                              WHERE command = 'core.lab_touch' AND seat_id = %s ORDER BY at DESC LIMIT 1""", (sid,))
     assert row == {"user": str(gd.user_id), "via": "agent", "seat": str(sid)}
-    assert (await prep.run("core.lab_propose"))["status"] == "proposed"       # chính sách agent= của lệnh vẫn áp: "propose" ⇒ thẻ đề xuất
+    assert (await prep.run("core.lab_propose"))["status"] == "ok"             # lệnh "propose" ghi đích danh trong ủy quyền ⇒ ghế tự làm (B.4)
     assert (await prep.query("core.lab_look")) == {"rows": []}
 
 
@@ -340,3 +345,38 @@ def seat_gate_tx(tenant: UUID) -> Any:
     from barista.db import db
 
     return db.tenant_tx(system_principal(tenant))
+
+
+async def test_one_hand_off_runs_a_whole_round_inside_the_limits_with_no_proposal(who: Who, demo: dict[str, Any]) -> None:
+    """Nghiệm thu B.4: người dùng giao việc MỘT lần (tạo ghế + hạn mức); cả chuỗi lệnh có tiền (mô phỏng) trong phạm vi chạy trọn — 0 thẻ đề xuất."""
+    gd = await who("giamdoc")
+    sid = await _seat(gd, money_total_vnd=1_000_000, money_per_call_vnd=300_000)
+    prep = await _prep(demo["tenant"], sid)
+    steps = [("core.lab_order", {"amount_vnd": 200_000}), ("core.lab_propose", {}), ("core.lab_send", {"amount_vnd": 300_000}),
+             ("core.lab_order", {"amount_vnd": 250_000}), ("core.lab_touch", {}), ("core.lab_spend", {"amount_vnd": 150_000}),
+             ("core.lab_record", {})]
+    for name, inp in steps:
+        r = await prep.run(name, **inp)
+        assert r["status"] == "ok", (name, r)
+    assert await owner_val("SELECT count(*) FROM core.audit_log WHERE seat_id = %s AND status = 'proposed'", (sid,)) == 0
+    async with seat_gate_tx(demo["tenant"]) as conn:
+        assert (await seat_gate.totals(conn, sid, "money"))["spent"] == 900_000
+    r = await prep.run("core.lab_order", amount_vnd=200_000)                   # bước kế vượt tổng hạn mức ⇒ ngoài phạm vi ⇒ đề xuất
+    assert r["status"] == "proposed"
+
+
+async def test_forbidden_and_uncapped_real_money_are_never_run_by_a_seat(who: Who, demo: dict[str, Any]) -> None:
+    gd = await who("giamdoc")
+    sid = await _seat(gd, money_total_vnd=1_000_000)
+    prep = await _prep(demo["tenant"], sid)
+    r = await prep.run("core.lab_real", amount_vnd=100_000)                    # tiền thật, kết nối chưa có trần phía nhà cung cấp ⇒ đề xuất
+    assert r["status"] == "proposed" and "nhà cung cấp" in " ".join(r["output"]["why"])
+    assert (await prep.run("core.lab_real_capped", amount_vnd=100_000))["status"] == "ok"
+    # lệnh agent="deny" lọt vào ủy quyền (ghi tay vào DB, lối form đã chặn) vẫn bị từ chối ở cửa
+    await owner_val("""INSERT INTO core.seat_mandates (tenant_id, seat_id, version, capabilities, money_total_vnd, created_by)
+                       VALUES (%s, %s, 99, '[{"command": "core.lab_forbidden"}, {"command": "core.lab_touch"}]', 1000000, %s) RETURNING 1""",
+                    (demo["tenant"], sid, gd.user_id))
+    r = await prep.run("core.lab_forbidden")
+    assert r["status"] == "denied", r
+    r = await executor.run(gd, "core.create_seat", {"template": TEMPLATE, "capabilities": ["core.lab_forbidden"]})
+    assert r.status == "invalid"
