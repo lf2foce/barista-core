@@ -318,17 +318,47 @@ async def approval(ctx: Ctx, inp: ApprovalRef) -> dict[str, Any]:
         raise NotFound("Không thấy phiếu (hoặc bạn không xem được)")
     steps, decisions = a["steps"], a["decisions"] or []
     pending = a["status"] == "pending"
-    rows = [{"label": s["label"], "state": "done" if i < a["current_step"] or (not pending and i <= a["current_step"])
-             else "current" if pending and i == a["current_step"] else "todo",
-             "note": next((d.get("note") or "" for d in decisions if d.get("step") == i), "")} for i, s in enumerate(steps)]
+    async def names(ids: list[Any]) -> list[str]:
+        return [r["name"] for r in await ctx.all("SELECT name FROM core.users WHERE id = ANY(%s) ORDER BY name", (list(ids),))]
+
+    waiting_on = await names(a["approver_ids"] or []) if pending else []
+    # Bước chưa tới lượt: ai SẼ duyệt nếu tới lượt bây giờ (chỉ để xem — người duyệt thật chốt khi tới lượt, người có thể đổi đội / nghỉ trong lúc chờ)
+    decided = {UUID(d["user_id"]) for d in decisions if d.get("user_id")}
+    later: dict[int, list[str]] = {}
+    if pending:
+        for i in range(a["current_step"] + 1, len(steps)):
+            later[i] = await names((await resolve_step(ctx.conn, ctx.p.tenant_id, steps[i], a["requested_by"], decided))[1])
+
+    def row(i: int, s: dict[str, Any]) -> dict[str, Any]:   # tên bước là VAI; dưới nó nói AI: ai đã duyệt / từ chối (lúc nào, lời ghi), đang chờ ai, sau đó tới ai
+        d = next((d for d in decisions if d.get("step") == i), None)
+        state = ("stopped" if d and d.get("approve") is False else "done" if i < a["current_step"] or (not pending and i <= a["current_step"])
+                 else "current" if pending and i == a["current_step"] else "todo")
+        if d:
+            who = d.get("operator") or d.get("name") or ""
+            said = f"{who} {'từ chối' if state == 'stopped' else 'đã duyệt'}".strip()
+            return {"label": s["label"], "state": state, "at": d.get("at"),
+                    "note": said + (f": {d['note']}" if d.get("note") and d["note"] != who else "")}
+        if state == "current":
+            return {"label": s["label"], "state": state, "note": "", "owner": f"Đang chờ {' hoặc '.join(waiting_on)}" if waiting_on else ""}
+        if i in later:
+            return {"label": s["label"], "state": state, "note": "",
+                    "owner": f"Sau đó: {' hoặc '.join(later[i])}" if later[i] else ""}
+        return {"label": s["label"], "state": state, "note": ""}
+
+    rows = [row(i, s) for i, s in enumerate(steps)]
     mine = pending and ctx.p.user_id in (a["approver_ids"] or [])
     actions = [ui.act("core.decide", "Duyệt", {"approval_id": str(a["id"]), "approve": True}, "primary"),
                ui.act("core.decide", "Từ chối", {"approval_id": str(a["id"]), "approve": False}, "destructive")] if mine else []
-    state = (f"Chờ duyệt bước {a['current_step'] + 1}/{len(steps)}: {steps[a['current_step']]['label']}" if pending and a["current_step"] < len(steps)
+    at_step = pending and a["current_step"] < len(steps)
+    # Dòng phụ nói thẳng CHỜ AI (tên người + vai); chuỗi nhiều bước mới cần thanh các bước — một bước đang chờ thì thanh chỉ lặp lại dòng phụ
+    state = (f"Chờ {' hoặc '.join(waiting_on) or steps[a['current_step']]['label']} duyệt"
+             + (f" ({steps[a['current_step']]['label']})" if waiting_on else "")
+             + (f" · bước {a['current_step'] + 1}/{len(steps)}" if len(steps) > 1 else "") if at_step
              else STATUS.get(a["status"], a["status"]))
     sub = f"{state} · {a['requester']} xin lúc {a['created_at'].astimezone(zone()):%d/%m %H:%M}"
     blocks: list[dict[str, Any]] = [ui.b_brief(a["preview"])] if a["preview"] else []   # cùng bản chạy thử chuẩn với thẻ đề xuất
-    blocks.append(ui.b_steps(rows, "Các bước duyệt"))
+    if len(steps) > 1 or not at_step:
+        blocks.append(ui.b_steps(rows, "Các bước duyệt"))
     if a["error"]:
         blocks.append(ui.b_callout("bad" if a["status"] == "failed" else "warn", "Ghi chú của phiếu", a["error"]))
     return ui.card((a["preview"] or {}).get("title") or a["summary"], blocks, subtitle=("Chờ bạn duyệt · " if mine else "") + sub, icon="checkmark.seal", actions=actions)

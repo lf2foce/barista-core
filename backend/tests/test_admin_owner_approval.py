@@ -257,3 +257,43 @@ async def test_a_sole_owner_is_never_refused_when_no_step_finds_anyone_else_and_
     assert await sole([{"kind": "role", "role": "director"}])                        # không ai giữ vai giám đốc
     assert not await sole([{"kind": "role", "role": "accountant"}])                  # kế toán duyệt được ⇒ phiếu đi kế toán
     assert not await sole([{"kind": "team_lead"}, {"kind": "role", "role": "accountant"}])   # còn một bước có người khác ⇒ không tự duyệt
+
+
+async def test_the_approval_card_names_every_step_by_its_real_role_and_says_who_it_waits_on_and_who_decided() -> None:
+    """07/12/2026 (anh Anh): thẻ phiếu hiện "Trưởng nhóm → Vai trò" — bước chưa tới lượt mang tên LOẠI bước, không ai biết ai duyệt. Bước chưa tới ⇒ tên vai
+    thật; bước đang chờ ⇒ chờ ai; bước đã quyết ⇒ ai duyệt / từ chối."""
+    import json
+
+    from barista.kernel import approvals
+
+    tid, d = await _company([("chu", "Chủ thử", "admin", "QT", True), ("tn", "Trưởng thử", "staff", "KD-A", True),
+                             ("nv", "Nhân viên thử", "staff", "KD-A", False), ("kt", "Kế toán thử", "accountant", "KT", False)])
+    nv, tn, kt = [await seed.who(tid, k, d) for k in ("nv", "tn", "kt")]
+    await owner_val("INSERT INTO core.approval_chains (tenant_id, key, label, steps) VALUES (%s, 'thu_hai_buoc', 'Chuỗi thử', %s) RETURNING key",
+                    (tid, json.dumps([{"kind": "team_lead"}, {"kind": "role", "role": "accountant"}])))
+    async with db.tenant_tx(nv) as conn:
+        aid = await approvals.create(conn, nv, chain="thu_hai_buoc", command="admin.set_grant", input={}, summary="Phiếu thử", run_as="requester")
+    role = await owner_val("SELECT label FROM core.roles WHERE tenant_id = %s AND key = 'accountant'", (tid,))
+
+    async def steps(p: Principal) -> list[dict[str, Any]]:
+        page = (await executor.query(p, "core.approval", {"approval_id": str(aid)})).output
+        return next(b for b in page["blocks"] if b["type"] == "steps")["steps"]
+
+    assert (await steps(nv))[1]["owner"] == "Sau đó: Kế toán thử"                         # người xin cũng thấy ai duyệt tiếp (không bị RLS che)
+    s = await steps(tn)
+    assert [x["label"] for x in s] == ["Trưởng nhóm", role] and role != "Vai trò"
+    assert s[0]["state"] == "current" and s[0]["owner"] == "Đang chờ Trưởng thử" and s[1]["owner"] == "Sau đó: Kế toán thử" and s[1]["state"] == "todo"
+    assert (await executor.run(edge(tn), "core.decide", {"approval_id": str(aid), "approve": True})).status == "ok"
+    s = await steps(kt)
+    assert s[0]["state"] == "done" and s[0]["note"] == "Trưởng thử đã duyệt" and s[1]["owner"] == "Đang chờ Kế toán thử"
+    assert (await executor.run(edge(kt), "core.decide", {"approval_id": str(aid), "approve": False, "note": "Thiếu chứng từ"})).status == "ok"
+    s = await steps(kt)
+    assert s[1]["state"] == "stopped" and s[1]["note"] == "Kế toán thử từ chối: Thiếu chứng từ"
+    # Một bước đang chờ: dòng phụ nói chờ ai (+ vai), không vẽ thanh các bước chỉ để lặp lại nó
+    await owner_val("INSERT INTO core.approval_chains (tenant_id, key, label, steps) VALUES (%s, 'thu_mot_buoc', 'Chuỗi thử', %s) RETURNING key",
+                    (tid, json.dumps([{"kind": "role", "role": "accountant"}])))
+    async with db.tenant_tx(nv) as conn:
+        one = await approvals.create(conn, nv, chain="thu_mot_buoc", command="admin.set_grant", input={}, summary="Phiếu thử 2", run_as="requester")
+    page = (await executor.query(kt, "core.approval", {"approval_id": str(one)})).output
+    assert page["subtitle"].startswith(f"Chờ bạn duyệt · Chờ Kế toán thử duyệt ({role}) · ") and "bước" not in page["subtitle"]
+    assert not any(b["type"] == "steps" for b in page["blocks"])

@@ -20,7 +20,6 @@ from barista.kernel import notify, teams
 from barista.kernel.errors import Invalid
 from barista.kernel.principal import Principal
 
-STEP_KINDS = {"team_lead": "Trưởng nhóm", "role": "Vai trò", "user": "Người cụ thể", "owner": "Chủ tài khoản"}
 SOLE_OWNER_NOTE = "Tự duyệt do chỉ có một chủ tài khoản"
 ADMIN_RESOURCE = "core.admin"
 
@@ -66,8 +65,24 @@ async def resolve_step(conn: Conn, tenant_id: UUID, step: dict[str, Any], reques
     if kind == "owner":
         rows = await _rows(conn, "SELECT m.user_id FROM core.memberships m WHERE m.owner AND m.active AND m.user_id <> ALL(%(ex)s)",
                            {"ex": list(exclude | {requester})})
-        return step.get("label") or STEP_KINDS["owner"], [r["user_id"] for r in rows]
+        return step.get("label") or "Chủ tài khoản", [r["user_id"] for r in rows]
     raise Invalid(f"Bước duyệt không hợp lệ: {step}")
+
+
+async def step_label(conn: Conn, step: dict[str, Any]) -> str:
+    """Tên bước CHƯA tới lượt (người duyệt chốt khi tới lượt — ``resolve_step``): tên vai / tên người thật, không tên loại bước
+    ("Vai trò", "Người cụ thể" không cho người đọc biết ai sẽ duyệt)."""
+    if step.get("label"):
+        return str(step["label"])
+    kind = step.get("kind")
+    if kind == "role":
+        rows = await _rows(conn, "SELECT label FROM core.roles WHERE tenant_id = core.tenant() AND key = %s", (step.get("role"),))
+        return rows[0]["label"] if rows else str(step.get("role"))
+    if kind == "user":
+        rows = await _rows(conn, """SELECT u.name FROM core.users u JOIN core.memberships m ON m.user_id = u.id AND m.tenant_id = core.tenant()
+                                    WHERE u.email = %s""", (str(step.get("email", "")).lower(),))
+        return rows[0]["name"] if rows else str(step.get("email"))
+    return "Chủ tài khoản" if kind == "owner" else "Trưởng nhóm"
 
 
 async def sole_owner(conn: Conn, p: Principal, chain: str) -> bool:
@@ -122,8 +137,7 @@ async def create(conn: Conn, p: Principal, *, chain: str, command: str, input: d
     label, ids = await resolve_step(conn, p.tenant_id, row["steps"][0], p.user_id, set())
     if not ids:
         raise Invalid(f"Bước duyệt “{label}” không có người duyệt (người xin không tự duyệt) — quản trị cần sửa chuỗi duyệt")
-    steps = [{**s, "label": s.get("label") or STEP_KINDS.get(s.get("kind", ""), "")} for s in row["steps"]]
-    steps[0]["label"] = label
+    steps = [{**s, "label": label if i == 0 else await step_label(conn, s)} for i, s in enumerate(row["steps"])]
     steps[0]["approver_ids"] = [str(i) for i in ids]
     cur = await conn.execute(
         """INSERT INTO core.approvals (chain, command, input, run_as, on_reject, summary, requested_by, steps, approver_ids,
