@@ -144,3 +144,12 @@ async def test_home_follows_role(who: Who) -> None:
 
     assert "lead_mine" not in keys(gd)                    # màn cá nhân (``max_scope``): phạm vi cả công ty không cần
     assert "lead_mine" in keys(sale)
+
+
+def test_a_command_that_returns_a_one_time_link_tells_the_web_which_card_to_open() -> None:
+    """Rà video 07/12: lệnh trả link một lần (``once_link`` — không lưu ở đâu) khai ``shows=`` nhưng form gửi web không mang trường này ⇒ web không mở thẻ
+    kết quả, kế toán mất link. Form PHẢI mang ``shows`` của lệnh (chỉ thêm trường)."""
+    for name, shows in (("acct.share_pay_link", ["acct.pay_link", "once_link"]), ("acct.ask_about_lines", ["asks.request", "once_link"]),
+                        ("asks.create", ["asks.request", "once_link"])):
+        assert form_spec(registry.OPS[name]).get("shows") == shows, name
+    assert "shows" not in form_spec(registry.OPS["crm.create_lead"])   # lệnh không khai thì không có

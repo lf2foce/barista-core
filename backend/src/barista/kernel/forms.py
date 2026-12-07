@@ -130,6 +130,8 @@ def form_spec(op: Op, terms: Mapping[str, str] | None = None, fields: Mapping[st
     spec["confirm"], effect = confirm_rule(op)
     if effect:
         spec["effect"] = effect
+    if op.shows:   # lệnh xong ⇒ web mở thẻ kết quả (vd link một lần ``once_link`` chỉ trả MỘT lần — không mở là mất link); chỉ thêm trường
+        spec["shows"] = list(op.shows)
     if op.intent:
         # chỉ THÊM trường (bất biến 7): app chưa biết ⇒ vẽ đủ ô như cũ. ``intent`` = ô hỏi trước; ``draft`` = truy vấn soạn phần còn lại
         spec["intent"] = list(op.intent)
