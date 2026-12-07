@@ -63,7 +63,7 @@ export function AppFrameBlock({
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
 
   const ws = desk.manifest?.workspaces.find((w) => w.key === block.module);
-  const otherScreens = ws?.screens.filter((s) => !s.full_frame) ?? [];
+  const otherScreens = ws?.screens.filter((s) => s.query !== block.app) ?? [];
 
   useEffect(() => {
     let alive = true;
