@@ -336,8 +336,9 @@ MATCH_DAYS = 3   # lệnh chi đã chuyển và dòng tiền ra cùng số tiề
 
 
 def pair_out(lines: list[dict[str, Any]], payouts: list[dict[str, Any]]) -> dict[Any, Any]:
-    """Dòng tiền ra ↔ lệnh chi đã chuyển (hàm thuần): cùng mã giao dịch ngân hàng; không thì cùng số tiền, lệch ≤ ``MATCH_DAYS`` ngày, đúng MỘT ứng
-    viên chưa ghép. Trả {id dòng: id lệnh chi}."""
+    """Dòng tiền ra ↔ lệnh chi đã chuyển (hàm thuần): CÙNG PHÁP NHÂN với tài khoản của dòng (rà Codex 07/12 — tiền ra ở tài khoản pháp nhân B không bao giờ
+    "khớp" lệnh chi của pháp nhân A), rồi cùng mã giao dịch ngân hàng; không thì cùng số tiền, lệch ≤ ``MATCH_DAYS`` ngày, đúng MỘT ứng viên chưa ghép.
+    Trả {id dòng: id lệnh chi}."""
     out: dict[Any, Any] = {}
     used: set[Any] = set()
     ids = {ln["id"] for ln in lines}
@@ -345,13 +346,13 @@ def pair_out(lines: list[dict[str, Any]], payouts: list[dict[str, Any]]) -> dict
         if p.get("line_id") in ids:
             out[p["line_id"]] = p["id"]
             used.add(p["id"])
-    by_ref = {p["bank_ref"]: p for p in payouts if p["bank_ref"] and p["id"] not in used}
+    by_ref = {(p["entity_id"], p["bank_ref"]): p for p in payouts if p["bank_ref"] and p["id"] not in used}
     for ln in lines:
-        if ln["id"] not in out and (p := by_ref.get(ln["bank_ref"])) is not None and p["id"] not in used:
+        if ln["id"] not in out and (p := by_ref.get((ln["entity_id"], ln["bank_ref"]))) is not None and p["id"] not in used:
             out[ln["id"]] = p["id"]
             used.add(p["id"])
     for ln in sorted((x for x in lines if x["id"] not in out), key=lambda x: (x["paid_on"], str(x["id"]))):
-        cand = [p for p in payouts if p["id"] not in used and p["amount_vnd"] == ln["amount_vnd"] and p["transferred_on"]
+        cand = [p for p in payouts if p["id"] not in used and p["entity_id"] == ln["entity_id"] and p["amount_vnd"] == ln["amount_vnd"] and p["transferred_on"]
                 and abs((p["transferred_on"] - ln["paid_on"]).days) <= MATCH_DAYS]
         if len(cand) == 1:
             out[ln["id"]] = cand[0]["id"]
@@ -366,11 +367,12 @@ async def _out_state(ctx: Ctx, since: date, until: date) -> tuple[list[dict[str,
                              FROM acct.bank_lines o LEFT JOIN acct.bank_accounts b ON b.id = o.bank_account_id
                              WHERE o.direction = 'out' AND o.received_on >= %s AND o.received_on <= %s ORDER BY o.received_on, o.id""", (since, until))
     lo, hi = since - timedelta(days=MATCH_DAYS), until + timedelta(days=MATCH_DAYS)
-    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind, NULL::uuid AS line_id
+    payouts = await ctx.all("""SELECT id, bank_ref, amount_vnd, transferred_on, label, coalesce(recipient_name, '') AS who, kind, NULL::uuid AS line_id, entity_id
                                FROM acct.payouts WHERE status = 'transferred' AND transferred_on BETWEEN %s AND %s
-                               UNION ALL SELECT id, bank_ref, total_vnd, bill_on, memo, supplier_name, 'bill', NULL FROM acct.bills
+                               UNION ALL SELECT id, bank_ref, total_vnd, bill_on, memo, supplier_name, 'bill', NULL, entity_id FROM acct.bills
                                WHERE mode = 'paid' AND pay_account = 'cash:bank' AND cancelled_on IS NULL AND bill_on BETWEEN %s AND %s
-                               UNION ALL SELECT p.id, '', p.amount_vnd, p.posted_on, 'Công nợ nội bộ ' || p.pair_key, e.name, p.kind, p.out_line_id
+                               UNION ALL SELECT p.id, '', p.amount_vnd, p.posted_on, 'Công nợ nội bộ ' || p.pair_key, e.name, p.kind, p.out_line_id,
+                                      CASE WHEN p.kind = 'settlement' THEN p.debtor_entity_id ELSE p.creditor_entity_id END   -- pháp nhân CHI tiền ra
                                FROM acct.intercompany_pairs p
                                JOIN core.legal_entities e ON e.id = CASE WHEN p.kind = 'settlement' THEN p.creditor_entity_id ELSE p.debtor_entity_id END
                                WHERE p.kind IN ('settlement', 'paid_on_behalf') AND p.reverses_id IS NULL AND p.posted_on BETWEEN %s AND %s

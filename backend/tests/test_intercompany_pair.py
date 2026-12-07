@@ -316,6 +316,19 @@ async def test_two_settlements_at_once_cannot_both_overpay_and_a_matched_out_lin
     assert r.status != "ok" and "đã khớp một lệnh chi / phiếu chi phí" in str(r.error), (r.status, r.error)
 
 
+async def test_an_out_line_only_matches_a_payout_or_bill_of_its_own_entity(co: dict[str, Any]) -> None:
+    """Rà Codex 07/12: ghép dòng tiền ra theo số tiền + ngày chỉ trong CÙNG pháp nhân — tiền ra ở tài khoản BA không "khớp" phiếu chi phí đã trả của HAI
+    cùng số tiền, gần ngày (nếu không, thanh toán nội bộ dựa vào phép ghép này sẽ bị chặn sai / dòng bị báo khớp nhầm)."""
+    kt = await kt_of(co)
+    x = 4_321_000 + uuid.uuid4().int % 1000   # số tiền riêng của test
+    await ok(kt, "acct.record_expense", category="Chi phí khác", amount_vnd=str(x), supplier="Công ty Cho thuê Mẫu", doc_no=f"HD{uuid.uuid4().hex[:8]}",
+             bank_ref=f"BILL{uuid.uuid4().hex[:8]}", entity_code="HAI")
+    other = await _out_line(kt, "BA", x)    # pháp nhân khác, cùng số tiền, cùng ngày
+    own = await _out_line(kt, "HAI", x)     # đúng pháp nhân của phiếu chi phí
+    rows = {str(r["id"]): r["state"] for r in (await q(kt, "acct.out_lines", state=""))["rows"]}
+    assert rows[str(other)] == "unmatched" and rows[str(own)] == "matched", (rows.get(str(other)), rows.get(str(own)))
+
+
 async def test_the_assistant_only_proposes_and_a_sale_is_denied(co: dict[str, Any]) -> None:
     kt, sale, tid = await kt_of(co), await seed.who(co["tid"], "sale1", DOMAIN), co["tid"]
     inp = {"kind": "service_invoice", "creditor_code": "CHINH", "debtor_code": "HAI", "amount_vnd": 1_000_000, "reason": "Phí", "doc": "AGENT-1"}
