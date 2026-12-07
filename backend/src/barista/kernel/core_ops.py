@@ -412,7 +412,7 @@ async def decide(ctx: Ctx, inp: Decide) -> dict[str, Any]:
     if a is None:
         raise NotFound("Không thấy phiếu duyệt")
     if a["status"] != "pending":   # bấm lại trên thẻ cũ: nói phiếu ĐANG ở trạng thái nào, không chỉ "đã xử lý"
-        raise Invalid(f"Phiếu này đã xong — {STATUS.get(a['status'], a['status']).lower()}; không cần bấm nữa (tải lại thẻ để xem)")
+        raise Invalid(f"Phiếu này đã xong — {str(STATUS.get(a['status']) or a['status']).lower()}; không cần bấm nữa (tải lại thẻ để xem)")
     if ctx.p.via != "human":
         raise Denied("Phiếu duyệt chỉ do người bấm — trợ lý không duyệt thay")
     if ctx.p.user_id not in a["approver_ids"]:
@@ -537,7 +537,7 @@ async def operator_decide(ctx: Ctx, inp: OperatorDecide) -> dict[str, Any]:
     if a is None:
         raise NotFound("Không thấy phiếu duyệt")
     if a["status"] != "pending":
-        raise Invalid(f"Phiếu này đã xong — {STATUS.get(a['status'], a['status']).lower()}; không cần quyết nữa")
+        raise Invalid(f"Phiếu này đã xong — {str(STATUS.get(a['status']) or a['status']).lower()}; không cần quyết nữa")
     if not _owner_chain(a["steps"]):
         raise Denied("Nhà vận hành chỉ quyết phiếu đổi quyền (chuỗi chủ tài khoản) — phiếu nghiệp vụ do người duyệt trong công ty quyết")
     who = await ctx.one("SELECT name, email FROM core.users WHERE id = %s", (a["requested_by"],))
