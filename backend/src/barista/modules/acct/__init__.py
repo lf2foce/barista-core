@@ -179,16 +179,13 @@ m.screens("accounting", (
                         # tài khoản nhận tiền ghi MỘT lần ở người nhận; đề nghị chi để trống "Tài khoản nhận" thì chụp tài khoản này (ADR 0280)
                         A("parties.save_bank_account", "Ghi tài khoản nhận", bind={"party_id": "party_id"}, when={"kind": ["payable"]}))),
     Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT, tab="Lệnh chi",
-           # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; mở một dòng = lệnh chi + chứng từ + nút xác nhận điền sẵn (ADR 0280)
-           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),
-           row_actions=(A("acct.confirm_payout", "Đã chuyển khoản", bind={"payout_id": "id"}, when={"status": ["pending_transfer", "unknown"]},
-                          style="primary"),
-                        A("acct.mark_payout_unknown", "Cần tra soát", bind={"payout_id": "id"}, when={"status": ["pending_transfer"]}),
-                        A("acct.cancel_payout", "Huỷ lệnh", bind={"payout_id": "id"}, when={"status": ["pending_transfer", "unknown"]}, style="destructive"))),
+           # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; bấm MỘT dòng = trang lệnh chi: chứng từ + nút "Đã chuyển khoản" điền sẵn, tra soát /
+           # huỷ cũng ở đó (ADR 0280; rà UI 07/12 — không còn hàng bốn nút "Dòng đang chọn" trên danh sách)
+           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"), row_click="open"),
     Screen("transfer_slips", "Uỷ nhiệm chi đã tải", "doc.text.viewfinder", "acct.slips", tint="orange", min_scope="all", group=G_OUT,
            tab_of="payouts", tab="Uỷ nhiệm chi",
            about="Thả ảnh / PDF uỷ nhiệm chi: máy đọc số tiền, mã giao dịch và ghép với lệnh chi đang chờ; bạn liếc ảnh rồi xác nhận đã chuyển.",
-           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi", style="primary"),), open=Open("acct.slip", {"slip_id": "id"}, "Uỷ nhiệm chi")),
+           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi", style="primary"),), open=Open("acct.slip", {"slip_id": "id"}, "Uỷ nhiệm chi"), row_click="open"),
     Screen("remittances", "Chi trả thu hộ", "arrow.uturn.up.square", "acct.remittances", group=G_OUT, feature=USE_REMITTANCES,
            tab_of="payouts", tab="Chi trả thu hộ",
            open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),

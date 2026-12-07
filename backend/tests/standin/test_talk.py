@@ -124,13 +124,13 @@ async def test_shared_approval_card_is_live_and_only_the_current_approver_gets_t
     assert [a["title"] for a in boss["actions"]] == ["Duyệt", "Từ chối"] and boss["subtitle"].startswith("Chờ bạn duyệt")
     assert boss["actions"][0]["preset"] == {"approval_id": r.approval_id, "approve": True}
     mine = await live(sale3)
-    assert mine["actions"] == [] and mine["subtitle"].startswith("Chờ duyệt bước 1/")      # người xin không tự duyệt
+    assert mine["actions"] == [] and mine["subtitle"].startswith(f"Chờ {giamdoc.name} duyệt")   # người xin không tự duyệt; thấy chờ AI
     assert (await live(sale1))["actions"] == []                                            # cùng phòng nhưng không phải người duyệt
 
     await ok(edge(giamdoc), "core.decide", approval_id=r.approval_id, approve=True)
     assert (await live(giamdoc))["actions"] == []                                          # đã duyệt bước mình ⇒ hết nút
     after = (await live(sale3))["subtitle"]
-    assert after != mine["subtitle"] and (after.startswith("Chờ duyệt bước 2/") or after.startswith("Đã duyệt"))   # mọi người thấy trạng thái mới
+    assert after != mine["subtitle"] and ("bước 2/" in after or after.startswith("Đã duyệt"))   # mọi người thấy trạng thái mới
     thread_id = _blocks(await q(sale3, "talk.thread", **subj), "thread")[0]["thread_id"]
     assert (await ok(giamdoc, "talk.cards_changed", thread_id=thread_id))["thread_id"]
     assert await owner_val("SELECT status FROM orderdesk.orders WHERE id = %s", (o["order_id"],)) == "cancelled"

@@ -137,6 +137,14 @@ async def test_a_dropped_slip_is_read_matched_checked_at_confirmation_and_become
     confirm = next(a for a in callout["actions"] if a["command"] == "acct.confirm_payout")
     assert confirm["values"] == {"bank_ref": "FT26340XK91", "transferred_on": "2026-12-05"} and confirm["preset"] == {"payout_id": pid} and confirm["basis"]
     assert (await q(kt, "acct.slip", slip_id=sid))["title"] == page["title"]               # chứng từ đã ghép mở đúng trang lệnh chi
+    # rà UI 07/12: ô trùng giữa chứng từ và lệnh chi hiện MỘT lần (đánh dấu khớp), tra soát / huỷ ở trang lệnh chi — danh sách bấm một lần là mở
+    payout_list, read_list = split["right"][1], split["right"][2]
+    assert {i["subtitle"] for i in payout_list["items"] if i.get("badge") == "Khớp chứng từ"} >= {"Số tiền", "Người nhận"}
+    assert read_list["title"] == "Thêm trên chứng từ" and {i["subtitle"] for i in read_list["items"]} >= {"Mã giao dịch", "Ngày chuyển"}
+    assert not {"Số tiền", "Người nhận"} & {i["subtitle"] for i in read_list["items"]}
+    assert {a["command"] for a in page["actions"]} == {"acct.mark_payout_unknown", "acct.cancel_payout"}
+    listed = next(x for x in (await q(kt, "acct.slips"))["rows"] if str(x["id"]) == sid)
+    assert listed["payee"] == supplier and listed["amount_vnd"] == 15_250_000
 
     seen = executor.basis_of_token(confirm["basis"])
     wrong = await executor.run(kt, "acct.confirm_payout", {"payout_id": pid, "bank_ref": "FT000"}, expect_basis=seen)
@@ -153,6 +161,7 @@ async def test_a_dropped_slip_is_read_matched_checked_at_confirmation_and_become
     assert (await ok(kt, "acct.confirm_payout", payout_id=pid, **confirm["values"]))["status"] == "transferred" and await bank_out(co["tid"], pid) == -15_250_000
     page = await q(kt, "acct.payout_view", payout_id=pid)
     assert page["blocks"][0]["left"][0]["src"] and page["blocks"][0]["right"][0]["actions"] == [] and "Đã chuyển" in page["blocks"][0]["right"][0]["title"]
+    assert not page.get("actions")                                                          # đã chuyển: không còn tra soát / huỷ
     dropped = await executor.run(kt, "acct.drop_slip", {"slip_id": sid})
     assert dropped.status == "invalid" and "bằng chứng" in (dropped.error or "")
     # lệnh xác nhận mang khoá hồ sơ lệnh chi trên nhật ký (ADR 0270)
@@ -397,10 +406,10 @@ async def test_the_assistant_reads_the_payout_with_its_slip_but_never_uploads_or
         assert (await upload(agent, "g")).status == "denied"
         sid = (await upload(kt, "g")).output["slip_id"]
     page = (await executor.query(agent, "acct.payout_view", {"payout_id": pid})).output
-    facts = {i["subtitle"]: i["title"] for i in page["blocks"][0]["right"][1]["items"]}
-    assert facts["Số tiền"] == "4.400.000 đ" and facts["Pháp nhân chi"] and "Người nhận" in facts
+    facts = {i["subtitle"]: i for i in page["blocks"][0]["right"][1]["items"]}
+    assert facts["Số tiền"]["title"] == "4.400.000 đ" and facts["Số tiền"]["badge"] == "Khớp chứng từ" and facts["Pháp nhân chi"] and "Người nhận" in facts
     read = {i["subtitle"]: i["title"] for i in page["blocks"][0]["right"][2]["items"]}
-    assert read == {"Số tiền": "4.400.000 đ", "Mã giao dịch": "FTEEE555"}
+    assert read == {"Mã giao dịch": "FTEEE555"}                                             # số tiền khớp đã hiện một lần ở lệnh chi
     assert pid in {str(r["id"]) for r in (await executor.query(agent, "acct.payouts", {})).output["rows"]}
     assert (await executor.run(agent, "acct.drop_slip", {"slip_id": sid})).status == "denied"
     r = await executor.run(agent, "acct.confirm_payout", {"payout_id": pid, "bank_ref": "FTEEE555"})

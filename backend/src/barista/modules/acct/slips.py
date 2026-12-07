@@ -338,12 +338,12 @@ async def payout_basis(ctx: Ctx, payout_id: UUID) -> dict[str, str]:
 
 # ── Trang: chứng từ / lệnh chi ──
 
-def _read_items(s: dict[str, Any]) -> list[dict[str, Any]]:
-    read, unsure = s["read"] or {}, set(s["unsure"] or [])
+def _read_items(s: dict[str, Any], skip: set[str] | None = None) -> list[dict[str, Any]]:
+    read, unsure, skip = s["read"] or {}, set(s["unsure"] or []), skip or set()
     out = []
     for key, label in LABELS.items():
         v = read.get(key)
-        if v in (None, ""):
+        if v in (None, "") or key in skip:
             continue
         text = _vnd(int(v)) if key == "amount_vnd" else f"{d:%d/%m/%Y}" if key == "transferred_on" and (d := as_day(v)) else str(v)
         out.append({"title": text, "subtitle": label, "badge": "Cần xem lại" if key in unsure else "", "tone": "warn" if key in unsure else "ok"})
@@ -373,20 +373,49 @@ async def _confirm_action(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None)
                   basis=basis_token(await payout_basis(ctx, p["id"])))
 
 
+def _same(p: dict[str, Any], s: dict[str, Any] | None) -> set[str]:
+    """Ô chứng từ TRÙNG với lệnh chi (ô đã đối chiếu được với chữ) — trang chỉ hiện MỘT lần, đánh dấu "khớp chứng từ" trên dòng lệnh chi (rà UI 07/12: số tiền,
+    người nhận lặp ba chỗ trên cùng trang)."""
+    if s is None:
+        return set()
+    read, unsure = s["read"] or {}, set(s["unsure"] or [])
+    sure = {k: v for k, v in read.items() if v not in (None, "") and k not in unsure}
+    out = set()
+    if sure.get("amount_vnd") and int(sure["amount_vnd"]) == p["amount_vnd"]:
+        out.add("amount_vnd")
+    name, payee = _tight(sure.get("recipient_name")), _tight(p["name"])
+    if len(name) >= 4 and payee and (name in payee or payee in name):
+        out.add("recipient_name")
+    if len(_digits(sure.get("recipient_account"))) >= ACCOUNT_MIN and _digits(sure["recipient_account"]) in _digits(p["recipient_instruction"]):
+        out |= {"recipient_account", "recipient_bank"}   # tài khoản khớp ⇒ ngân hàng đã nằm trong dòng tài khoản nhận của lệnh chi
+    return out
+
+
+def _payout_actions(ctx: Ctx, p: dict[str, Any]) -> list[dict[str, Any]]:
+    """Thao tác phụ của lệnh chi đang chờ (tra soát, huỷ) — trên TRANG lệnh chi (bấm một dòng là tới), không xếp thành hàng nút trên danh sách."""
+    if p["kind"] != "payout" or p["status"] not in OPEN:
+        return []
+    acts = [ui.act("acct.mark_payout_unknown", "Cần tra soát", {"payout_id": str(p["id"])})] if p["status"] == "pending_transfer" else []
+    acts.append(ui.act("acct.cancel_payout", "Huỷ lệnh", {"payout_id": str(p["id"])}, "destructive"))
+    return [a for a in acts if can_run(ctx.p, a["command"])]
+
+
 async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) -> list[dict[str, Any]]:
     right: list[dict[str, Any]] = []
+    same = _same(p, s)
     if (p["status"] in OPEN and p["kind"] == "payout") or p["status"] == "pending_transfer":
         warn = []
         if s and (amount := (s["read"] or {}).get("amount_vnd")) and "amount_vnd" not in (s["unsure"] or []) and int(amount) != p["amount_vnd"]:
             warn.append(f"Chứng từ ghi {_vnd(int(amount))}, lệnh chi là {_vnd(p['amount_vnd'])}")
-        title = "Chứng từ đã ghép — liếc ảnh rồi xác nhận" if s else "Chờ chuyển khoản — chưa có uỷ nhiệm chi"
+        title = "Chứng từ khớp lệnh chi — liếc ảnh rồi xác nhận" if s and not warn and not s["unsure"] else \
+            "Chứng từ đã ghép — so với ảnh rồi xác nhận" if s else "Chờ chuyển khoản — chưa có uỷ nhiệm chi"
         # nút chỉ vẽ cho người bấm được (kế toán); người nhận tiền mở lệnh chi của CHÍNH mình vẫn xem được tình trạng + chứng từ
         confirm = await _confirm_action(ctx, p, s)
         actions = [confirm] if can_run(ctx.p, confirm["command"]) else []
         if s and can_run(ctx.p, "acct.drop_slip"):
             actions.append(ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive"))
         if s is None:
-            hint = "Xác nhận bằng mã giao dịch ngân hàng; có ảnh uỷ nhiệm chi thì tải lên để máy điền sẵn."
+            hint = "Có ảnh uỷ nhiệm chi thì thả vào nút Tải uỷ nhiệm chi — máy điền sẵn mã giao dịch và ngày."
         elif s["unsure"]:
             hint = "Có ô máy đọc chưa chắc (đánh dấu “Cần xem lại”) — so với ảnh trước khi xác nhận."
         else:
@@ -395,15 +424,19 @@ async def _payout_blocks(ctx: Ctx, p: dict[str, Any], s: dict[str, Any] | None) 
     else:
         done = f"{PAYOUT_STATUS[p['status']]}" + (f" ngày {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']}" if p["status"] == "transferred" else "")
         right.append(ui.b_callout("green" if p["status"] == "transferred" else "muted", done, p["status_note"] or ""))
+
+    def line(title: str, label: str, key: str = "") -> dict[str, Any]:
+        return {"title": title, "subtitle": label, "badge": "Khớp chứng từ", "tone": "ok"} if key in same else {"title": title, "subtitle": label}
+
     payer = (await entities.names(ctx)).get(str(p["entity_id"]), {}).get("name") or ""
-    right.append(ui.b_list([{"title": p["name"], "subtitle": "Người nhận"}, {"title": _vnd(p["amount_vnd"]), "subtitle": "Số tiền"},
+    right.append(ui.b_list([line(p["name"], "Người nhận", "recipient_name"), line(_vnd(p["amount_vnd"]), "Số tiền", "amount_vnd"),
                             {"title": p["label"], "subtitle": "Chi cho"}, *([{"title": payer, "subtitle": "Pháp nhân chi"}] if payer else []),
-                            *([{"title": p["recipient_instruction"], "subtitle": "Tài khoản nhận (ghi lúc lập lệnh)"}] if p["recipient_instruction"] else
+                            *([line(p["recipient_instruction"], "Tài khoản nhận (ghi lúc lập lệnh)", "recipient_account")] if p["recipient_instruction"] else
                               [{"title": "Chưa có tài khoản nhận", "subtitle": "Ghi ở hồ sơ người nhận (nút “Ghi tài khoản nhận” trên Phải trả)", "tone": "warn"}]
                               if p["kind"] == "payout" else [])],
                            "Lệnh chi"))
-    if s and (items := _read_items(s)):
-        right.append(ui.b_list(items, "Máy đọc trên chứng từ"))
+    if s and (items := _read_items(s, same)):
+        right.append(ui.b_list(items, "Thêm trên chứng từ"))
     return [ui.b_split([await _image(ctx, s)], right, ratio="1:1")]
 
 
@@ -417,7 +450,8 @@ async def payout_view(ctx: Ctx, inp: PayoutRef) -> dict[str, Any]:
     p = await _payout_row(ctx, inp.payout_id)
     s = await ctx.one("""SELECT * FROM acct.transfer_slips WHERE payout_id = %s AND status IN ('matched', 'confirmed')
                          ORDER BY (status = 'matched') DESC, uploaded_at DESC LIMIT 1""", (p["id"],))
-    return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}")
+    return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}",
+                   actions=_payout_actions(ctx, p))
 
 
 @m.query("slip", resource="acct", title="Uỷ nhiệm chi")
@@ -426,28 +460,31 @@ async def slip(ctx: Ctx, inp: SlipRef) -> dict[str, Any]:
     s = await _slip(ctx, inp.slip_id)
     if s["payout_id"]:
         p = await _payout_row(ctx, s["payout_id"])
-        return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}")
+        return ui.card(f"{p['name']} — {_vnd(p['amount_vnd'])}", await _payout_blocks(ctx, p, s), subtitle=f"{p['label']} · {PAYOUT_STATUS[p['status']]}",
+                       actions=_payout_actions(ctx, p))
     right = [ui.b_callout("muted" if s["status"] == "dropped" else "orange", STATUS[s["status"]], s["note"], actions=[] if s["status"] == "dropped" else [
         ui.act("acct.match_slip", "Chọn lệnh chi", {"slip_id": str(s["id"])}, "primary"),
         ui.act("acct.drop_slip", "Bỏ chứng từ", {"slip_id": str(s["id"])}, "destructive")])]
-    right.append(ui.b_list(_read_items(s) or [{"title": "Máy chưa đọc được ô nào", "subtitle": "Chọn lệnh chi bằng tay"}], "Máy đọc trên chứng từ"))
+    right.append(ui.b_list(_read_items(s) or [{"title": "Máy chưa đọc được ô nào", "subtitle": "Chọn lệnh chi bằng tay"}], "Trên chứng từ"))
     return ui.card(s["filename"], [ui.b_split([await _image(ctx, s)], right, ratio="1:1")], subtitle="Uỷ nhiệm chi")
 
 
 @m.query("slips", resource="acct", title="Uỷ nhiệm chi đã tải", min_scope="all")
 async def slips(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    rows = await ctx.all("""SELECT s.id, s.filename, s.status, s.uploaded_at, u.name AS uploader, (s.read->>'amount_vnd')::bigint AS amount_vnd,
-                                   s.read->>'bank_ref' AS bank_ref, coalesce(pu.name, p.recipient_name, '') AS payee, p.label
-                            FROM acct.transfer_slips s LEFT JOIN core.users u ON u.id = s.uploaded_by LEFT JOIN acct.payouts p ON p.id = s.payout_id AND p.kind IN ('payout', 'remittance')
+    """Mỗi dòng nói KHOẢN CHI (số tiền · người nhận · mã giao dịch) — tên tệp ảnh (IMG_9022.png) không cho ai biết gì, để cuối. Người nhận: của lệnh chi đã ghép,
+    chưa ghép thì tên máy đọc trên chứng từ."""
+    rows = await ctx.all("""SELECT s.id, s.filename, s.status, s.uploaded_at, (s.read->>'amount_vnd')::bigint AS amount_vnd, s.read->>'bank_ref' AS bank_ref,
+                                   coalesce(pu.name, p.recipient_name, s.read->>'recipient_name', '') AS payee, p.label
+                            FROM acct.transfer_slips s LEFT JOIN acct.payouts p ON p.id = s.payout_id AND p.kind IN ('payout', 'remittance')
                             LEFT JOIN core.users pu ON pu.id = p.user_id
                             WHERE s.status <> 'dropped' ORDER BY (s.status = 'unmatched') DESC, (s.status = 'matched') DESC, s.uploaded_at DESC LIMIT 1000""")
-    waiting = sum(1 for r in rows if r["status"] == "unmatched")
+    counts = {k: sum(1 for r in rows if r["status"] == k) for k in ("unmatched", "matched")}
     return ui.table(rows, [
-        ui.col("status", "Trạng thái", "badge", labels=STATUS, tones=TONES), ui.col("filename", "Tệp", width=220), ui.col("amount_vnd", "Số tiền", "money"),
-        ui.col("bank_ref", "Mã giao dịch"), ui.col("payee", "Người nhận"), ui.col("label", "Chi cho", width=220), ui.col("uploader", "Người tải"),
-        ui.col("uploaded_at", "Tải lúc", "datetime"),
-    ], title="Uỷ nhiệm chi đã tải", kpis=[ui.kpi("Chưa ghép lệnh chi", waiting, tone="orange" if waiting else None),
-                                           ui.kpi("Chờ xác nhận", sum(1 for r in rows if r["status"] == "matched"))],
+        ui.col("status", "Trạng thái", "badge", labels=STATUS, tones=TONES), ui.col("amount_vnd", "Số tiền", "money"), ui.col("payee", "Người nhận"),
+        ui.col("bank_ref", "Mã giao dịch"), ui.col("label", "Chi cho", width=220), ui.col("uploaded_at", "Tải lúc", "datetime"), ui.col("filename", "Tệp", width=160),
+    ], title="Uỷ nhiệm chi đã tải",
+        kpis=[*([ui.kpi("Chưa ghép lệnh chi", counts["unmatched"], tone="orange")] if counts["unmatched"] else []),
+              *([ui.kpi("Chờ xác nhận", counts["matched"])] if counts["matched"] else [])],   # số 0 thì ẩn
         empty="Chưa có uỷ nhiệm chi nào — thả ảnh / PDF chứng từ chuyển khoản vào nút Tải uỷ nhiệm chi, máy đọc và ghép với lệnh chi đang chờ")
 
 

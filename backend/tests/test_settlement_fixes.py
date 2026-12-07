@@ -158,7 +158,7 @@ async def test_party_directory_screen_and_member_cannot_be_stopped_here(who: Who
     admin, ketoan, sale = await who("admin"), await who("ketoan"), await fresh_sale(who)
     screens = {s["key"]: s for ws in manifest(ketoan, "Mẫu")["workspaces"] for s in ws["screens"]}
     assert {a["command"] for a in screens["parties"]["actions"]} == {"parties.create"}
-    assert {a["command"] for a in screens["payouts"]["row_actions"]} >= {"acct.mark_payout_unknown", "acct.cancel_payout"}
+    assert screens["payouts"]["row_click"] == "open" and not screens["payouts"]["row_actions"]   # tra soát / huỷ ở trang lệnh chi (test_transfer_slips)
     own = (await internal(admin, "parties.ensure_member", user_id=sale.user_id))["party_id"]
     refused = await executor.run(ketoan, "parties.update", {"party_id": str(own), "display_name": sale.name, "active": False})
     assert refused.status == "invalid" and "Quản trị" in (refused.error or "")
