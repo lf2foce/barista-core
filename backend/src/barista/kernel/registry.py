@@ -1347,7 +1347,8 @@ class Module:
         ``info`` (1.59): nhóm thông tin nhạy cảm đầu ra có thể chứa ở phần khai ``needs=`` (khoá ``InfoGroup`` hoặc tài nguyên) — màn "Ai thấy thông
         tin gì" đọc khai này để nói bật / tắt một nhóm ảnh hưởng tới màn nào.
         ``callers`` + ``why``: hợp đồng quyền hệ thống — module được ``call_system`` tới truy vấn này, lý do + trả những trường nào.
-        ``prepare``: bước gọi mạng chạy NGOÀI giao dịch trước handler (kết quả ở ``ctx.prepared``) — không giữ kết nối DB khi chờ nhà cung cấp.
+        ``prepare``: bước gọi mạng chạy NGOÀI giao dịch trước handler (kết quả ở ``ctx.prepared``) — không giữ kết nối DB khi chờ nhà cung cấp. Chú thích đối số
+        đầu tiên là ``Prep`` để mở bộ nối của module hoặc đọc thêm bằng quyền người gọi. Hàm hiện có vẫn nhận ``Principal`` nếu không khai ``Prep``.
         ``creates`` (1.71): truy vấn là danh sách CHỌN của một ô — tên lệnh tạo thêm một mục của danh sách đó (``<module>.<lệnh>``). Danh sách rỗng ⇒ ô hiện
         "Chưa có … — Tạo mới" mở form lệnh đó (người không có quyền lệnh thì không thấy nút), tạo xong ô tải lại. Khai MỘT lần ở truy vấn chọn, mọi form dùng ô đó đều có."""
         if creates:

@@ -8,6 +8,7 @@ Truy vấn (``query``): kiểm quyền → giao dịch READ ONLY (handler đọc
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import re
@@ -1691,14 +1692,19 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
         if p.seat_id is not None and not p.system and op.prepare is not None:   # ghế agent: kiểm ghế TRƯỚC khi truy vấn gọi mạng (ADR 0284)
             async with db.tenant_tx(p, read_only=True) as conn:
                 await seat_gate.check(conn, p, op, model.model_dump(mode="json"), lock=False)
-        if op.prepare is not None and op.family == "plug":
-            # phần cắm gọi nhà cung cấp (1.37 — ``Module.plug(prepare=)``): gói phải đang bật TRƯỚC khi gọi mạng (giao dịch đọc ngắn), rồi bước gọi mạng
-            # chạy ngoài mọi giao dịch, đọc DB bằng ``Prep.query``
-            async with db.tenant_tx(p, read_only=True) as conn:
-                await packs.require(conn, p.tenant_id, op)
-            prepared = await op.prepare(_prep(p, op.module), model)
-        elif op.prepare is not None:
-            prepared = await op.prepare(p, model)   # gọi mạng NGOÀI giao dịch (không giữ kết nối)
+        if op.prepare is not None:
+            parameter = next(iter(inspect.signature(op.prepare).parameters.values()), None)
+            annotation = parameter.annotation if parameter else None
+            uses_prep = op.family == "plug" or getattr(annotation, "__value__", annotation) is Prep or annotation == "Prep"
+            if uses_prep:
+                # Kiểm gói và quyền trước khi cho bước chuẩn bị đọc dữ liệu hay mở kết nối.
+                async with db.tenant_tx(p, read_only=True) as conn:
+                    await packs.require(conn, p.tenant_id, op)
+                    if op.family != "plug" and p.via == "agent" and await agent_denied(conn, p, op):
+                        raise Denied(f"Trợ lý không được xem “{op.title}” theo chính sách công ty")
+                prepared = await op.prepare(_prep(p, op.module), model)
+            else:
+                prepared = await op.prepare(p, model)
         async with db.tenant_tx(p, read_only=True) as conn:
             await packs.require(conn, p.tenant_id, op)
             if p.seat_id is not None and not p.system:   # ghế agent đọc: cùng cửa kiểm như lệnh (giao dịch đọc ⇒ không khoá dòng ghế) — ADR 0284
