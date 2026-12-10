@@ -15,7 +15,7 @@ import pytest_asyncio
 from barista import seed
 from barista.kernel import events, executor, imports
 from barista.kernel.clock import today
-from barista.kernel.principal import Principal, elevate
+from barista.kernel.principal import Principal, elevate, system_principal
 from barista.modules.acct.bank import read_statement
 from tests import money_source
 from tests.conftest import ok, owner_val, q
@@ -253,12 +253,67 @@ async def test_an_unclear_payment_asks_only_the_right_person_and_clear_rows_do_n
     await ok(s1, "core.import_answer", question_id=qid, choice=mine)
     await events.drain()
     assert await owner_val("SELECT status FROM flow.tasks WHERE source_ref = %s", (qid,)) == "done"   # việc tự đóng khi có trả lời
-    await ok(kt, "core.import_check", run_id=run_id)
-    row = (await rows(run_id))[unclear.ref]
+    row = (await rows(run_id))[unclear.ref]   # dòng TỰ chạy thử lại bằng quyền người hỏi — kế toán không phải bấm "Chạy thử lại lô"
     assert row["sources"]["code"]["from"] == "answer" and row["verdict"] == "mismatch"   # 20tr / 50tr: trả thiếu ⇒ kế toán thấy, quyết
     await ok(kt, "core.import_row_decide", run_id=run_id, line=row["line"], choice="accept")
     await ok(kt, "core.import_commit", run_id=run_id)
     assert await payments_of(co, mine) == 1
+
+
+async def test_an_answer_that_settles_the_row_makes_it_sure_without_a_manual_recheck(co: dict[str, Any]) -> None:
+    kt, s1 = await who(co, "ketoan"), await who(co, "sale1")
+    code = await receivable(co, 9_000_000 + uuid4().int % 900 * 1000, "CONG TY DELTA", owner=s1)
+    amount = int(await owner_val("SELECT amount_vnd FROM acct.receivables WHERE code = %s", (code,)))
+    line = tx(1, amount, "thanh toan hop dong", "BA DELTA")
+    run_id = str((await drop(kt, "tra-loi.xlsx", xlsx([line]))).output["run_id"])
+    row = (await rows(run_id))[line.ref]
+    assert row["verdict"] == "missing"
+    qid = (await ok(kt, "core.import_row_ask", run_id=run_id, line=row["line"], to=str(s1.user_id)))["question_id"]
+    await ok(s1, "core.import_answer", question_id=qid, choice=code)
+    await events.drain()
+    assert (await rows(run_id))[line.ref]["verdict"] == "create"
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, code) == 1
+
+
+# ── chỉ khớp CHẮC mới ghi không cần xem từng dòng (một định nghĩa cho lô và nút ghi hàng loạt) ──
+
+async def test_a_match_by_amount_alone_is_a_suggestion_in_the_batch_and_in_bulk_apply(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    amount = 31_000_000 + uuid4().int % 900 * 1000   # số tiền riêng của test: đúng MỘT khoản còn phải thu bằng số này
+    code = await receivable(co, amount, "CONG TY CHI SO TIEN")
+    line = tx(1, amount, "chuyen khoan", "NGUOI KHAC TEN")   # không mã, không tên trùng — chỉ trùng số tiền
+    run_id = str((await drop(kt, "so-tien.xlsx", xlsx([line]))).output["run_id"])
+    row = (await rows(run_id))[line.ref]
+    assert row["verdict"] == "missing" and "số tiền" in row["note"]
+    assert (await executor.run(kt, "core.import_commit", {"run_id": run_id})).status == "invalid"
+    # nút "Ghi phiếu thu các dòng khớp đủ" cũ: dòng chỉ trùng số tiền vẫn chờ người xem
+    ref = f"FT{uuid4().hex[:10].upper()}"
+    await ok(kt, STATEMENT, received_on=today().isoformat(), amount_vnd=amount, memo="chuyen khoan", payer="NGUOI KHAC TEN", bank_ref=ref)
+    await executor.run(kt, "acct.apply_statement", {})   # có thể "không còn dòng khớp đủ nào" — điều cần là dòng này không bị ghi
+    assert await owner_val("SELECT status FROM acct.bank_lines WHERE bank_ref = %s", (ref,)) == "open" and await payments_of(co, code) == 0
+
+
+# ── vòng dọn nội dung dòng: dòng còn mở của lô đã ghi phần chắc được giữ ──
+
+async def test_retention_sweep_keeps_open_rows_of_a_committed_batch(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    clear_code = await receivable(co, 4_000_000 + uuid4().int % 900 * 1000, "CONG TY GIU DONG")
+    amount = int(await owner_val("SELECT amount_vnd FROM acct.receivables WHERE code = %s", (clear_code,)))
+    clear, unclear = tx(1, amount, f"TT {clear_code}", "CONG TY GIU DONG"), tx(1, 1_234_000, "khong ro", "AI DO")
+    run_id = str((await drop(kt, "giu.xlsx", xlsx([clear, unclear]))).output["run_id"])
+    await ok(kt, "core.import_commit", run_id=run_id)
+    await owner_val("UPDATE core.tenants SET import_rows_keep_days = 1 WHERE id = %s RETURNING 1", (co["tid"],))
+    await owner_val("UPDATE core.import_runs SET started_at = now() - interval '5 days' WHERE id = %s RETURNING 1", (run_id,))
+    try:
+        await ok(system_principal(co["tid"]), "core.purge_import_rows")
+        assert unclear.ref in await rows(run_id)   # dòng mở còn nội dung (khoá theo mã giao dịch trong data)
+        assert await owner_val("SELECT rows_purged_at FROM core.import_runs WHERE id = %s", (run_id,)) is None
+        line = (await rows(run_id))[unclear.ref]["line"]
+        await ok(kt, "core.import_row_decide", run_id=run_id, line=line, choice="skip", reason="Không phải tiền của công ty")
+        await ok(system_principal(co["tid"]), "core.purge_import_rows")   # mọi dòng xong ⇒ lượt sau dọn
+        assert await owner_val("SELECT count(*) FROM core.import_run_rows WHERE run_id = %s AND data <> '{}'::jsonb", (run_id,)) == 0
+    finally:
+        await owner_val("UPDATE core.tenants SET import_rows_keep_days = NULL WHERE id = %s RETURNING 1", (co["tid"],))
 
 
 # ── ba số nghiệm thu (dữ liệu GIẢ) ──

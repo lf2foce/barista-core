@@ -33,7 +33,8 @@ from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx, basis_changed, basis_of, check_deferred, invoke, jsonable, map_error
 from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.forms import import_specs
-from barista.kernel.registry import CheckIn, SubjectRef
+from barista.kernel.import_log import DONE_ROWS
+from barista.kernel.registry import CheckIn, Event, SubjectRef
 
 m.consumes("follow_up")   # câu hỏi cho người biết là một việc gắn bộ kiểm của lõi (flow.module_task)
 
@@ -49,7 +50,7 @@ STATE = {"draft": "Nháp — chưa ghi", "committed": "Đã ghi", "discarded": "
 STATE_TONE = {"draft": "orange", "committed": "green", "discarded": "gray"}
 ROW_STATUS = {"planned": "Chưa ghi", "ok": "Đã ghi", "pending_approval": "Chờ duyệt", "skipped": "Bỏ qua", "conflict": "Căn cứ đã đổi / xung đột",
               "invalid": "Sai dữ liệu", "denied": "Không có quyền", "not_found": "Không thấy", "error": "Lỗi hệ thống", "proposed": "Đề xuất", "failed": "Lỗi"}
-FINAL = ("ok", "pending_approval", "skipped", "proposed")   # dòng đã xong — chạy thử lại / ghi lại không đụng tới
+FINAL = DONE_ROWS   # dòng đã xong — chạy thử lại / ghi lại không đụng tới
 FROM = {"file": "máy đọc từ tệp", "match": "máy ghép", "pick": "người chọn", "typed": "người gõ", "answer": "người được hỏi trả lời"}
 PERSON = ("pick", "typed", "answer")
 BLANK = "__blank__"   # lựa chọn "để trống" trong ô chọn (vd không ghép khoản nào — chỉ nạp dòng, đối soát sau)
@@ -551,7 +552,32 @@ async def import_answer(ctx: Ctx, inp: AnswerIn) -> dict[str, Any]:
     await ctx.exec("UPDATE core.import_run_rows SET ask = %s, data = %s, sources = %s WHERE run_id = %s AND line = %s",
                    (Jsonb(ask), Jsonb(jsonable(data)), Jsonb(jsonable(sources)), r["run_id"], r["line"]))
     ctx.emit("subject.changed", kind=QUESTION, id=str(inp.question_id))   # việc của người được hỏi tự đóng (bộ kiểm "đã trả lời")
+    if inp.choice != NOT_MINE:   # dòng tự chạy thử lại (bên nghe dưới) — đủ thì thành dòng chắc, người ghi lô chỉ còn bấm ghi
+        ctx.emit("core.import_row_answered", run_id=str(r["run_id"]), line=r["line"], asked_by=ask["by"])
     return {"question_id": str(inp.question_id), "summary": f"Đã trả lời: {ask['answer_label']} — kế toán sẽ xem rồi ghi"}
+
+
+@m.on("core.import_row_answered")
+async def recheck_answered_row(ctx: Ctx, event: Event) -> None:
+    """Chạy thử lại dòng vừa có trả lời bằng quyền NGƯỜI HỎI (người đang xử lý lô — người trả lời thường không có quyền lệnh đích, vd sales trả lời khoản
+    tiền của khách nào). Người hỏi không còn hoạt động / không còn quyền ⇒ để nguyên, người ghi lô bấm "Chạy thử lại lô"."""
+    pl = event.payload
+    who = await ctx.job_for(UUID(pl["asked_by"]))
+    if who is not None:
+        await ctx.call_as("core.import_recheck_row", who, run_id=pl["run_id"], line=pl["line"])
+
+
+# không khai callers=: chỉ gọi bằng quyền NGƯỜI HỎI (call_as) — cùng điều kiện như người ghi lô tự chạy thử lại
+@m.command("import_recheck_row", resource=None, internal=True, agent="deny", title="Chạy thử lại một dòng của lô", category="core")
+async def import_recheck_row(ctx: Ctx, inp: RowRef) -> dict[str, Any]:
+    run = await _run_row(ctx, inp.run_id, lock=True)
+    op = _target(run["command"])
+    row = await _row(ctx, inp.run_id, inp.line)
+    if run["state"] == "discarded" or row["status"] in FINAL or not _can(ctx, op):
+        return {"rechecked": False}
+    await _recheck_row(ctx, run, op, row)
+    await _counts(ctx, run["id"])
+    return {"rechecked": True}
 
 
 @m.query("import_question", resource=None, title="Câu hỏi về một dòng")

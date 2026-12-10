@@ -211,14 +211,14 @@ async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
     lệch ⇒ ngoại lệ kèm gợi ý nguyên nhân; chưa rõ chủ ⇒ "thiếu thông tin" kèm MỘT câu hỏi cho người biết (khoản gợi ý theo tên bên chuyển rồi theo số tiền,
     người phụ trách khoản nếu mọi khoản trùng tên cùng một người)."""
     from barista.api import name_key
-    from barista.modules.acct.reconcile import MATCH, _matched
+    from barista.modules.acct.reconcile import MATCH, _matched, sure
 
     got = await _matched(ctx, [line_id])
     if not got:
         return {"verdict": "missing", "note": "Không đọc lại được dòng vừa nạp"}
     r = got[0]
     match, code, hint = r["match"], r["code"], r["hint"]
-    if match == "full" and r["how"] != "số hoá đơn":
+    if sure(r):
         return {"verdict": "create", "suggest": {"code": code}, "note": f"Khớp đủ {code} (theo {r['how']})", "tag": "Khớp khoản phải thu"}
     if match in ("short", "over"):
         return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{MATCH[match]} {code} — chênh {_vnd(r['diff'])}. {hint}", "tag": "Lệch số tiền"}

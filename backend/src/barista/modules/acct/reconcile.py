@@ -371,14 +371,20 @@ async def apply_line(ctx: Ctx, inp: ApplyLine) -> dict[str, Any]:
     return res
 
 
+def sure(r: dict[str, Any]) -> bool:
+    """Dòng khớp CHẮC — ghi được không cần người xem từng dòng (nút ghi hàng loạt VÀ lô thả sao kê — ADR 0285, một định nghĩa): khớp ĐỦ theo mã nằm trong
+    nội dung chuyển khoản (mã khoản / mã riêng / mã gợi ý cùng một bên trả). Khớp chỉ nhờ số hoá đơn (số ngắn, có thể trùng ngẫu nhiên) hay chỉ theo số tiền
+    (``amount_only``) là GỢI Ý — người xác nhận từng dòng (acct.apply_line / sửa dòng trong lô)."""
+    return r["match"] == "full" and r["how"] != "số hoá đơn"
+
+
 @m.command("apply_statement",
            purpose="Dòng tiền ngân hàng khớp đủ với khoản phải thu — ghi phiếu thu hàng loạt để công nợ khớp tiền về.", irreversible=True, effect="Ghi phiếu thu vào sổ cái cho mọi dòng khớp đủ; muốn sửa phải đảo từng phiếu thu.",
            resource="acct", title="Ghi phiếu thu các dòng khớp đủ")
 async def apply_statement(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Ghi hàng loạt CHỈ các dòng khớp ĐỦ theo mã (khớp lại lúc bấm — không tin danh sách cũ). Mỗi dòng phân bổ vào khoản của nó ⇒ gói nguồn
     phản ứng (ghi nhận của gói, việc theo dõi tự đóng, hồ sơ chuyển chặng). Dòng lệch / chưa khớp để lại cho người xem từng dòng."""
-    # khớp chỉ nhờ số hoá đơn (số ngắn, có thể trùng ngẫu nhiên) không ghi hàng loạt — kế toán xem từng dòng (acct.apply_line)
-    done = [await _apply(ctx, r) for r in await _matched(ctx) if r["match"] == "full" and r["how"] != "số hoá đơn"]
+    done = [await _apply(ctx, r) for r in await _matched(ctx) if sure(r)]
     if not done:
         raise Invalid("Không có dòng nào khớp đủ để ghi")
     total = sum(d["amount_vnd"] for d in done)
