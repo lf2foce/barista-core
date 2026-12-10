@@ -58,6 +58,10 @@ def cell_text(v: Any) -> str:
 class Sheet:
     name: str
     grid: list[list[Any]]
+    # tệp có chữ (PDF / Word — ADR 0285): chỗ của từng dòng lưới trên tệp (``{"page": n}``, None = không rõ) và ô máy đọc KHÔNG CHẮC theo dòng lưới
+    # ({chỉ số dòng lưới: [(tiêu đề cột, chữ gốc)]}). Bảng tính: rỗng — ô có kiểu sẵn, không phải đoán.
+    where: list[dict[str, Any] | None] = field(default_factory=list)
+    unsure: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
 
 
 def read_sheets(data: bytes, read_csv: Any) -> list[Sheet]:

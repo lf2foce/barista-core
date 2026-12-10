@@ -301,9 +301,8 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
         ui.col("allocated_vnd", "Đã ghi trước đó", "money"),
     ], title="Đối soát sao kê",
         # màn trống TỰ NÓI mình để làm gì + MỘT lối vào là tải file (không gõ tay từng dòng) — rà 23/11/2026, kế hoạch mục 3
-        empty="Khớp từng khoản tiền về với khoản phải thu bằng mã trong nội dung chuyển khoản. Bắt đầu: tải file sao kê ngân hàng (Excel) — máy tự "
-              "khớp, dòng khớp đủ ghi một lần; dòng lệch hiện gợi ý để bạn quyết.",
-        empty_actions=[ui.act("acct.add_statement_line", "Tải sao kê (Excel)", import_only=True, style="primary")],
+        empty="Khớp từng khoản tiền về với khoản phải thu bằng mã trong nội dung chuyển khoản. Bắt đầu: bấm “Thả sao kê” (Excel, PDF có chữ hoặc Word) — "
+              "máy đọc, tự khớp, ngoại lệ lên trước; dòng chắc ghi một lần cả lô (ADR 0285).",
         # "Ghi các dòng khớp đủ" chỉ có khi CHẠY ĐƯỢC (trước là nút cố định trên thanh công cụ, bấm mới báo "không có dòng nào") — khối đầu bảng mang nút
         header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {_vnd(total('full'))}",
                              "Mỗi dòng khớp đúng một khoản phải thu, đúng số tiền: ghi phiếu thu một lần cho cả nhóm.",

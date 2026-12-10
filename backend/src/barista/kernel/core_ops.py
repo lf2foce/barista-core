@@ -802,6 +802,7 @@ from barista.kernel import (  # noqa: E402, F401
     form_draft,
     history,
     idempotency_log,
+    import_batch,
     import_log,
     plugins,
     rail,

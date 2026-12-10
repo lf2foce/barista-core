@@ -171,14 +171,16 @@ async def set_import_retention(ctx: Ctx, inp: SetRetention) -> dict[str, Any]:
 
 @m.command("purge_import_rows", resource="core.admin", title="Xoá nội dung dòng nhập file quá hạn giữ", internal=True,
            always="dọn nội dung dòng nhập file quá hạn giữ công ty đặt — dọn dữ liệu, không báo ai, không ra ngoài", sweep="""SELECT DISTINCT r.tenant_id FROM core.import_runs r JOIN core.tenants t ON t.id = r.tenant_id
-                    WHERE r.rows_purged_at IS NULL AND t.import_rows_keep_days IS NOT NULL
+                    WHERE r.rows_purged_at IS NULL AND r.state <> 'draft' AND t.import_rows_keep_days IS NOT NULL
                       AND r.started_at < now() - make_interval(days => t.import_rows_keep_days)""")
 async def purge_import_rows(ctx: Ctx, inp: NoInput) -> dict[str, int]:
-    """Vòng quét: lần nhập bắt đầu trước hạn giữ của công ty ⇒ nội dung dòng thành rỗng, đánh dấu ``rows_purged_at``. Số dòng / kết quả / lỗi / khoá chống
+    """Vòng quét: lần nhập bắt đầu trước hạn giữ của công ty ⇒ nội dung dòng thành rỗng, đánh dấu ``rows_purged_at``. Lô thả tệp còn NHÁP (ADR 0285 —
+    dòng chưa ghi, nội dung là đầu vào sẽ ghi) chờ tới khi ghi / bỏ. Số dòng / kết quả / lỗi / khoá chống
     lặp / mã nguồn giữ nguyên; nhật ký thao tác không đụng."""
     runs = [r["id"] for r in await ctx.all(
         """SELECT r.id FROM core.import_runs r JOIN core.tenants t ON t.id = r.tenant_id
-           WHERE r.rows_purged_at IS NULL AND t.import_rows_keep_days IS NOT NULL AND r.started_at < now() - make_interval(days => t.import_rows_keep_days)
+           WHERE r.rows_purged_at IS NULL AND r.state <> 'draft' AND t.import_rows_keep_days IS NOT NULL
+             AND r.started_at < now() - make_interval(days => t.import_rows_keep_days)
            ORDER BY r.started_at LIMIT %s FOR UPDATE OF r SKIP LOCKED""", (PURGE_RUNS,))]
     if not runs:
         return {"runs": 0, "rows": 0}

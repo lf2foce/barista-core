@@ -56,6 +56,12 @@ def _files() -> list[tuple[pathlib.Path, str | None]]:
     return [(f, module_of(f)) for f in py_files()]
 
 
+def _kernel_module(f: pathlib.Path) -> str:
+    """File ngoài ``modules/``: thao tác lõi đăng ký trên ``Module("core")`` (``kernel/core_ops.m``) chạy với module gọi là "core" lúc chạy (hợp đồng
+    ``consumes`` khai trên module đó — ADR 0285 lô thả tệp); file khác tính theo tên file."""
+    return "core" if "from barista.kernel.core_ops import m\n" in f.read_text() else f.stem
+
+
 def _sites() -> list[tuple[str, str, str | None, int]]:
     """(module gọi, hàm bao quanh, tên thao tác nếu là chuỗi cố định, dòng) của mọi lời gọi. Module gọi = module chứa file (package: thư mục —
     0088); file ngoài ``modules/`` (kernel, agent) tính theo tên file."""
@@ -69,7 +75,7 @@ def _sites() -> list[tuple[str, str, str | None, int]]:
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in CALLS and n.args:
                     a = n.args[0]
                     name = a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else None
-                    out.append((mod or f.stem, fn.name, name, n.lineno))
+                    out.append((mod or _kernel_module(f), fn.name, name, n.lineno))
     return list(dict.fromkeys(out))   # hàm lồng: một lời gọi gặp hai lần
 
 

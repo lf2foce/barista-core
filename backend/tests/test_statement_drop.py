@@ -1,0 +1,303 @@
+"""ADR 0285 lát 1 — MỘT CỬA THẢ FILE, MỘT LÔ DUYỆT, ca sao kê: thả Excel / PDF có chữ / Word ⇒ lô (nhật ký nhập có trạng thái) ⇒ thẻ đối soát chung ⇒ kế toán ghi cả lô.
+Giữ bằng: thả lại không ghi đôi, tệp chồng kỳ không ghi trùng, kỳ khoá / căn cứ đổi / không quyền không ghi, ô không chắc không ghi khi chưa sửa, câu hỏi chỉ tới
+đúng người và dòng rõ không chờ dòng thiếu. Postgres thật, công ty thử riêng, tệp sao kê GIẢ (``tests/statement_files.py``)."""
+
+import hashlib
+import time
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from barista import seed
+from barista.kernel import events, executor, imports
+from barista.kernel.clock import today
+from barista.kernel.principal import Principal, elevate
+from barista.modules.acct.bank import read_statement
+from tests import money_source
+from tests.conftest import ok, owner_val, q
+from tests.statement_files import Tx, docx, pdf, xlsx
+
+DOMAIN = "lo.demo"
+STATEMENT = "acct.add_statement_line"
+
+
+@pytest.fixture(autouse=True)
+def _money(monkeypatch: pytest.MonkeyPatch) -> None:
+    money_source.use(monkeypatch)
+
+
+@pytest_asyncio.fixture(scope="module")
+async def co(demo: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    tid = await seed.create_tenant("Công ty thử thả sao kê", DOMAIN,
+                                   people=[("giamdoc", "Giám đốc thử", "director", "HQ", True), ("ketoan", "Kế toán thử", "accountant", "KT", True),
+                                           ("sale1", "Sale một", "sale", "KD-A", False), ("sale2", "Sale hai", "sale", "KD-A", False)], packs=seed.ALL_PACKS)
+    yield {"tid": tid}
+
+
+async def who(co: dict[str, Any], local: str) -> Principal:
+    return await seed.who(co["tid"], local, DOMAIN)
+
+
+async def receivable(co: dict[str, Any], amount: int, party: str, owner: Principal | None = None) -> str:
+    kt = await who(co, "ketoan")
+    ref = uuid4().hex[:8].upper()
+    code = f"DT-{ref}"
+    r = await executor.run(elevate(kt), "acct.issue_receivable", {
+        "source": f"{money_source.MODULE}.fee", "source_ref": ref, "label": "Phí dịch vụ thử", "party": party, "nature": "revenue", "amount_vnd": amount,
+        "revenue_account": money_source.REVENUE, "receivable_account": money_source.RECEIVABLE, "due_on": today().isoformat(), "code": code,
+        **({"owner_id": str(owner.user_id)} if owner else {})})
+    assert r.status == "ok", r.error
+    return code
+
+
+def tx(day_offset: int, credit: int | None, memo: str, payer: str = "KHACH THU", debit: int | None = None, text: str = "") -> Tx:
+    return Tx(today() - timedelta(days=day_offset), f"FT{uuid4().hex[:10].upper()}", credit, debit, memo, payer, text)
+
+
+async def drop(p: Principal, name: str, data: bytes) -> executor.Result:
+    return await executor.run(p, "core.import_drop", {"filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "command": STATEMENT},
+                              files={"file": data})
+
+
+async def rows(run_id: Any) -> dict[str, dict[str, Any]]:
+    """Dòng của lô theo MÃ GIAO DỊCH (cột data) — trạng thái + loại."""
+    got = await owner_val("""SELECT coalesce(jsonb_object_agg(data ->> 'bank_ref', jsonb_build_object('verdict', verdict, 'status', status, 'line', line,
+                                                                                                     'note', note, 'error', error, 'sources', sources, 'ask', ask)), '{}')
+                             FROM core.import_run_rows WHERE run_id = %s""", (run_id,))
+    return dict(got or {})
+
+
+async def lines_of(co: dict[str, Any], refs: list[str]) -> int:
+    return int(await owner_val("SELECT count(*) FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = ANY(%s)", (co["tid"], refs)) or 0)
+
+
+async def payments_of(co: dict[str, Any], code: str) -> int:
+    return int(await owner_val("""SELECT count(*) FROM acct.payments p JOIN acct.receivables r ON r.id = p.receivable_id
+                                  WHERE r.tenant_id = %s AND r.code = %s""", (co["tid"], code)) or 0)
+
+
+# ── đọc tệp ──
+
+def test_pdf_and_word_read_into_the_same_rows_as_excel() -> None:
+    txs = [tx(5, 12_000_000, "TT DT-AAA111 dot 1", "CONG TY ALPHA"), tx(4, None, "Tra NCC hoa don 15", "CONG TY GAMMA", debit=3_500_000),
+           tx(3, 7_250_000, "chuyen tien hang", "NGUYEN VAN B"), tx(2, 1_000_000, "TT DT-BBB222", "CONG TY BETA"), tx(1, 980_000, "phi dich vu thang", "TRAN THI C")]
+
+    def norm(name: str, data: bytes) -> list[tuple[Any, ...]]:
+        sheets = imports.read_file(name, data)
+        return [(r["Ngày"], r["Số tiền"], r["Số tiền ghi nợ"], r["Nội dung"], r["Bên chuyển"], r["Mã giao dịch ngân hàng"]) for r in read_statement(sheets[0].grid, [])]
+
+    want = norm("sao-ke.xlsx", xlsx(txs))
+    assert len(want) == 5 and want[1][1:3] == (None, 3_500_000)
+    assert norm("sao-ke.pdf", pdf(txs)) == want
+    assert norm("sao-ke.docx", docx(txs)) == want
+    # PDF dài sang trang (dòng tiêu đề nhắc lại) vẫn ra đúng bảng; mỗi dòng nhớ trang của nó
+    sheet = imports.read_file("dai.pdf", pdf(txs, per_page=2))[0]
+    assert len(read_statement(sheet.grid, [])) == 5 and {w["page"] for w in sheet.where if w} == {1, 2, 3}
+
+
+def test_unreadable_number_on_a_text_file_is_kept_and_marked_unsure() -> None:
+    txs = [tx(3, 2_000_000, "a"), tx(2, 3_000_000, "b"), tx(1, 4_000_000, "c"), tx(1, 5_000_000, "d"), tx(0, 1_200_000, "hang", text="1.2OO.OOO")]
+    for name, f in (("x.pdf", pdf), ("x.docx", docx)):
+        sheet = imports.read_file(name, f(txs))[0]
+        got = read_statement(sheet.grid, [])
+        odd = next(r for r in got if r["Số tiền"] == "1.2OO.OOO")
+        assert [c for _, c in sheet.unsure[odd["_line"] - 1]] == ["1.2OO.OOO"]
+
+
+# ── lô: thả lại, chồng kỳ ──
+
+async def test_dropping_the_same_file_again_points_to_the_old_batch_and_never_writes_twice(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    code = await receivable(co, 9_000_000, "CONG TY LAP LAI")
+    txs = [tx(2, 9_000_000, f"TT {code}", "CONG TY LAP LAI"), tx(1, None, "chi phi", "NCC", debit=500_000)]
+    data = xlsx(txs)
+    first = await drop(kt, "tuan.xlsx", data)
+    assert first.ok and first.output["again"] is False
+    run_id = first.output["run_id"]
+    got = await rows(run_id)
+    assert got[txs[0].ref]["verdict"] == "create" and got[txs[0].ref]["sources"]["code"]["from"] == "match"
+    done = await ok(kt, "core.import_commit", run_id=str(run_id))
+    assert done["written"] == 2 and await payments_of(co, code) == 1
+    again = await drop(kt, "tuan-copy.xlsx", data)
+    assert again.output["run_id"] == run_id and again.output["again"] is True
+    r = await executor.run(kt, "core.import_commit", {"run_id": str(run_id)})
+    assert r.status == "invalid"   # không còn dòng chắc nào chưa ghi
+    assert await lines_of(co, [t.ref for t in txs]) == 2 and await payments_of(co, code) == 1
+
+
+async def test_two_overlapping_statements_write_each_transaction_once(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    codes = [await receivable(co, 1_000_000 * (i + 2), f"KHACH CHONG KY {i}") for i in range(4)]
+    txs = [tx(8 - i, 1_000_000 * (i + 2), f"Thanh toan {codes[i]}", f"KHACH CHONG KY {i}") for i in range(4)]
+    week = await drop(kt, "tuan.pdf", pdf(txs[:3]))
+    assert (await ok(kt, "core.import_commit", run_id=str(week.output["run_id"])))["written"] == 3
+    month = await drop(kt, "thang.docx", docx(txs))   # sao kê tháng chứa lại 3 giao dịch đã ghi từ sao kê tuần
+    got = await rows(month.output["run_id"])
+    assert [got[t.ref]["verdict"] for t in txs] == ["duplicate", "duplicate", "duplicate", "create"]
+    out = await ok(kt, "core.import_commit", run_id=str(month.output["run_id"]))
+    assert out["written"] == 1
+    assert await lines_of(co, [t.ref for t in txs]) == 4 and [await payments_of(co, c) for c in codes] == [1, 1, 1, 1]
+
+
+# ── C2: kiểm lại lúc ghi ──
+
+async def test_a_row_in_a_locked_period_is_an_error_and_is_not_written(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    code = await receivable(co, 4_000_000, "CONG TY KHOA KY")
+    old, new = tx(40, 3_000_000, "tien cu"), tx(0, 4_000_000, f"tien moi {code}", "CONG TY KHOA KY")
+    # khoá kỳ tới 30 ngày trước (sổ chỉ tiến, không mở lại trong test) — các test khác của file chỉ dùng ngày trong 20 ngày gần đây
+    await ok(kt, "acct.lock_period", locked_through=(today() - timedelta(days=30)).isoformat())
+    run_id = (await drop(kt, "khoa.xlsx", xlsx([old, new]))).output["run_id"]
+    got = await rows(run_id)
+    assert got[old.ref]["verdict"] == "error" and "khoá" in got[old.ref]["note"]
+    await ok(kt, "core.import_commit", run_id=str(run_id))
+    assert await lines_of(co, [old.ref]) == 0 and (await rows(run_id))[old.ref]["status"] == "planned" and await lines_of(co, [new.ref]) == 1
+
+
+async def test_basis_changed_between_dry_run_and_commit_is_not_written(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    code = await receivable(co, 6_000_000, "CONG TY CAN CU")
+    t = tx(1, 6_000_000, f"CK {code}", "CONG TY CAN CU")
+    run_id = (await drop(kt, "can-cu.xlsx", xlsx([t]))).output["run_id"]
+    assert (await rows(run_id))[t.ref]["verdict"] == "create"
+    await ok(kt, "acct.record_payment", code=code, amount_vnd="1000000", received_on=today().isoformat())   # người khác ghi thu trong lúc chờ
+    out = await ok(kt, "core.import_commit", run_id=str(run_id))
+    row = (await rows(run_id))[t.ref]
+    assert out["written"] == 0 and row["status"] == "conflict"
+    assert await lines_of(co, [t.ref]) == 0 and await payments_of(co, code) == 1
+
+
+async def test_people_without_the_target_command_drop_but_cannot_see_or_write(co: dict[str, Any]) -> None:
+    sale, kt = await who(co, "sale1"), await who(co, "ketoan")
+    code = await receivable(co, 2_000_000, "CONG TY QUYEN")
+    t = tx(1, 2_000_000, f"TT {code}", "CONG TY QUYEN")
+    r = await drop(sale, "nho-nop.xlsx", xlsx([t]))
+    assert r.ok and "đã chuyển cho" in r.output["summary"] and "Kế toán" in r.output["summary"]
+    run_id = str(r.output["run_id"])
+    card = await q(sale, "core.import_batch", run_id=run_id)
+    assert "Đã chuyển cho" in card["blocks"][0]["title"] and len(card["blocks"]) == 1   # không thấy dòng
+    assert (await executor.run(sale, "core.import_commit", {"run_id": run_id})).status == "denied"
+    assert (await executor.query(sale, "core.import_row", {"run_id": run_id, "line": 6})).status == "denied"
+    await ok(kt, "core.import_check", run_id=run_id)   # kế toán chạy thử bằng quyền của mình rồi ghi
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, code) == 1
+
+
+# ── C3: ô không chắc, nguồn giá trị ──
+
+async def test_an_unsure_cell_is_never_written_until_a_person_fixes_it(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    codes = [await receivable(co, 2_100_000 + i, f"KHACH NGHI {i}") for i in range(4)]
+    good = [tx(4, 2_100_000 + i, f"thu {codes[i]}", f"KHACH NGHI {i}") for i in range(4)]
+    odd = tx(1, 1_200_000, "tien hang", "CONG TY NGHI", text="1.2OO.OOO")
+    run_id = str((await drop(kt, "nghi.pdf", pdf([*good, odd]))).output["run_id"])
+    got = await rows(run_id)
+    assert got[odd.ref]["verdict"] == "unsure" and "1.2OO.OOO" in got[odd.ref]["note"]
+    await ok(kt, "core.import_row_decide", run_id=run_id, line=got[good[0].ref]["line"], choice="skip")   # bỏ một dòng: không ghi
+    await ok(kt, "core.import_commit", run_id=run_id)
+    assert await lines_of(co, [odd.ref]) == 0 and await lines_of(co, [t.ref for t in good]) == 3
+    line = got[odd.ref]["line"]
+    assert (await executor.run(kt, "core.import_row_fix", {"run_id": run_id, "line": line, "cell": "amount_vnd", "typed": "1.200.000"})).status == "invalid"
+    await ok(kt, "core.import_row_fix", run_id=run_id, line=line, cell="amount_vnd", typed="1.200.000", reason="Đối chiếu bản giấy: 1.200.000")
+    fixed = (await rows(run_id))[odd.ref]
+    assert fixed["verdict"] in ("create", "missing") and fixed["sources"]["amount_vnd"]["from"] == "typed"
+    if fixed["verdict"] == "missing":   # chưa rõ khoản: kế toán chọn "chỉ nạp dòng, đối soát sau"
+        await ok(kt, "core.import_row_fix", run_id=run_id, line=line, cell="code", pick="__blank__")
+    await ok(kt, "core.import_commit", run_id=run_id)
+    assert await lines_of(co, [odd.ref]) == 1
+    card = await q(kt, "core.import_batch", run_id=run_id)
+    assert "người gõ" in str(card) and "Đối chiếu bản giấy" in str(card)
+
+
+async def test_changing_a_number_the_machine_read_surely_needs_a_reason_and_is_flagged(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    t = tx(1, 3_300_000, "khong ma", "AI DO")
+    run_id = str((await drop(kt, "sua-so.docx", docx([t]))).output["run_id"])
+    line = (await rows(run_id))[t.ref]["line"]
+    r = await executor.run(kt, "core.import_row_fix", {"run_id": run_id, "line": line, "cell": "amount_vnd", "typed": "3.000.000", "reason": ""})
+    assert r.status == "invalid"
+    await ok(kt, "core.import_row_fix", run_id=run_id, line=line, cell="amount_vnd", typed="3.000.000", reason="Phí ngân hàng trừ trước")
+    src = (await rows(run_id))[t.ref]["sources"]["amount_vnd"]
+    assert src["differs"] is True and src["was"] == 3_300_000 and src["why"] == "Phí ngân hàng trừ trước"
+    assert "KHÁC CHỨNG TỪ" in str(await q(kt, "core.import_batch", run_id=run_id))
+
+
+# ── C4: câu hỏi cho người biết ──
+
+async def test_an_unclear_payment_asks_only_the_right_person_and_clear_rows_do_not_wait(co: dict[str, Any]) -> None:
+    kt, s1, s2 = await who(co, "ketoan"), await who(co, "sale1"), await who(co, "sale2")
+    mine = await receivable(co, 50_000_000, "CONG TY OMEGA", owner=s1)
+    clear_code = await receivable(co, 7_000_000, "CONG TY RO RANG")
+    unclear, clear = tx(2, 20_000_000, "chuyen tien dot 1", "CONG TY OMEGA"), tx(1, 7_000_000, f"TT {clear_code}", "CONG TY RO RANG")
+    run_id = str((await drop(kt, "hoi.xlsx", xlsx([unclear, clear]))).output["run_id"])
+    got = await rows(run_id)
+    assert got[unclear.ref]["verdict"] == "missing" and got[clear.ref]["verdict"] == "create"
+    card = await q(kt, "core.import_batch", run_id=run_id)
+    exc = card["blocks"][2]["page"]["rows"]
+    assert exc[0]["ask_to"] == str(s1.user_id)   # máy biết người phụ trách khoản trùng tên bên chuyển
+    asked = await ok(kt, "core.import_row_ask", run_id=run_id, line=got[unclear.ref]["line"], to=str(s1.user_id))
+    qid = asked["question_id"]
+    assert await owner_val("SELECT assignee_id FROM flow.tasks WHERE source_ref = %s", (qid,)) == s1.user_id
+    # dòng rõ không chờ dòng thiếu
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, clear_code) == 1
+    # người được hỏi thấy câu hỏi + phần được phép thấy; người khác không
+    page = await q(s1, "core.import_question", question_id=qid)
+    assert "khách nào" in page["title"] and any("20.000.000" in i["title"] for i in page["blocks"][1]["items"])
+    assert (await executor.query(s2, "core.import_question", {"question_id": qid})).status == "denied"
+    assert (await executor.run(s2, "core.import_answer", {"question_id": qid, "choice": mine})).status == "denied"
+    opts = await q(s1, "core.import_answer_options", question_id=qid)
+    assert opts[0]["value"] == mine
+    await ok(s1, "core.import_answer", question_id=qid, choice=mine)
+    await events.drain()
+    assert await owner_val("SELECT status FROM flow.tasks WHERE source_ref = %s", (qid,)) == "done"   # việc tự đóng khi có trả lời
+    await ok(kt, "core.import_check", run_id=run_id)
+    row = (await rows(run_id))[unclear.ref]
+    assert row["sources"]["code"]["from"] == "answer" and row["verdict"] == "mismatch"   # 20tr / 50tr: trả thiếu ⇒ kế toán thấy, quyết
+    await ok(kt, "core.import_row_decide", run_id=run_id, line=row["line"], choice="accept")
+    await ok(kt, "core.import_commit", run_id=run_id)
+    assert await payments_of(co, mine) == 1
+
+
+# ── ba số nghiệm thu (dữ liệu GIẢ) ──
+
+async def test_three_numbers_on_fake_statements(co: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    """Đo trên bộ tệp mẫu GIẢ: (1) giây từ thả tới ghi xong lô, (2) số dòng người phải xử lý tay, (3) số giao dịch ghi TRÙNG khi thả lại / chồng kỳ (phải 0).
+    Mỗi định dạng một tháng sao kê riêng: 30 dòng khớp mã khoản + 1 tiền ra + 1 chưa rõ chủ + 1 ô số đọc lệch."""
+    kt = await who(co, "ketoan")
+    n = 30
+    report, sets = [], {}
+    for name, make in (("thang.xlsx", xlsx), ("thang.pdf", pdf), ("thang.docx", docx)):
+        tag = name.rsplit(".", 1)[1].upper()
+        codes = [await receivable(co, 1_000_000 + 10_000 * i, f"KHACH {tag} {i}") for i in range(n)]
+        txs = [tx(20 - i % 20, 1_000_000 + 10_000 * i, f"CK {codes[i]} thanh toan", f"KHACH {tag} {i}") for i in range(n)]
+        txs += [tx(3, None, "Tra nha cung cap", "NCC MAU", debit=2_000_000), tx(2, 4_444_000, "chuyen khoan", "NGUOI LA"),
+                tx(1, 900_000, "hang", "KHACH NGHI", text="9OO.OOO")]
+        data = make(txs)
+        sets[name] = (data, txs)
+        t0 = time.perf_counter()
+        run_id = str((await drop(kt, name, data)).output["run_id"])
+        await ok(kt, "core.import_commit", run_id=run_id)
+        secs = time.perf_counter() - t0
+        got = await rows(run_id)
+        manual = sum(1 for r in got.values() if r["status"] == "planned")
+        report.append((name, len(txs), round(secs, 2), manual, sum(1 for r in got.values() if r["status"] == "ok")))
+    before = int(await owner_val("SELECT count(*) FROM acct.payments WHERE tenant_id = %s", (co["tid"],)) or 0)
+    data, txs = sets["thang.xlsx"]
+    again = await drop(kt, "thang-lai.xlsx", data)   # đúng tệp đó (cùng nội dung), tên khác
+    half = await drop(kt, "nua-thang.docx", docx(txs[: n // 2]))   # cùng giao dịch, tệp khác định dạng, chồng kỳ
+    r = await executor.run(kt, "core.import_commit", {"run_id": str(half.output["run_id"])})
+    after = int(await owner_val("SELECT count(*) FROM acct.payments WHERE tenant_id = %s", (co["tid"],)) or 0)
+    refs = [t.ref for _, ts in sets.values() for t in ts]
+    dupes = int(await owner_val("""SELECT count(*) FROM (SELECT bank_ref FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = ANY(%s)
+                                   GROUP BY bank_ref HAVING count(*) > 1) x""", (co["tid"], refs)) or 0)
+    with capsys.disabled():
+        print("\nBA SỐ (dữ liệu GIẢ):")
+        for name, total, secs, manual, written in report:
+            print(f"  {name}: {total} dòng · thả → ghi xong {secs}s · dòng người phải xử lý {manual} · dòng ghi {written}")
+        print(f"  thả lại cùng tệp: {'trỏ về lô cũ' if again.output['again'] else 'LÔ MỚI'}; tệp chồng kỳ: phiếu thu thêm {after - before}, "
+              f"giao dịch ghi trùng {dupes}")
+    assert again.output["again"] is True and r.status == "invalid" and after == before and dupes == 0
+    assert all(manual == 2 and written == n + 1 for _, _, _, manual, written in report)

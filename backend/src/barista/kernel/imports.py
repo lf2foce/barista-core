@@ -432,6 +432,107 @@ def read_all(data: bytes) -> list[im.Sheet]:
     return im.read_sheets(data, csv_grid)
 
 
+# ── TỆP CÓ CHỮ ⇒ LƯỚI Ô (ADR 0285): PDF có lớp chữ và Word đọc ra bảng ở tầng đọc CHUNG (``docread``, miễn phí, không model) rồi đi đúng đường như Excel ──
+
+DROP_KINDS = "xlsx,xlsm,csv,pdf,docx"   # đuôi tệp cửa thả nhận (``core.import_drop``)
+_NUM = re.compile(r"^[-+(]?\s*\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?\s*\)?\s*(?:vnd|vnđ|đ)?$|^[-+(]?\d+(?:[.,]\d{1,2})?\)?$", re.I)
+_DATE = re.compile(r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$|^\d{4}-\d{2}-\d{2}")
+_SHAPED = 0.8   # cột có ≥ 80% ô đúng dạng số / ngày ⇒ ô lạc dạng trong cột đó là "không chắc"
+
+
+def _odd_cells(header: list[str], rows: list[list[str]]) -> dict[int, list[tuple[str, str]]]:
+    """Ô máy đọc KHÔNG CHẮC của một bảng chữ: trong cột gần như toàn số (hoặc toàn ngày), ô có chữ / số mà không đúng dạng (vd "1.2OO.OOO" — chữ O thay số 0)
+    ⇒ không đối chiếu được với chính cột của nó. {chỉ số dòng trong ``rows``: [(tiêu đề, chữ gốc)]}. Ô chỉ có dấu ("-", "—") là ô trống kiểu ngân hàng, bỏ qua."""
+    out: dict[int, list[tuple[str, str]]] = {}
+    width = max([len(header), *(len(r) for r in rows)] or [0])
+    for j in range(width):
+        vals = [(i, (r[j] if j < len(r) else "").strip()) for i, r in enumerate(rows)]
+        vals = [(i, v) for i, v in vals if re.search(r"[0-9A-Za-zÀ-ỹ]", v)]
+        if len(vals) < 3:
+            continue
+        for shape in (_NUM, _DATE):
+            good = sum(1 for _, v in vals if shape.match(v))
+            if good >= _SHAPED * len(vals) and good < len(vals):
+                for i, v in vals:
+                    if not shape.match(v) and re.search(r"\d", v):   # chữ thuần ("Tổng cộng") là dòng tổng, không phải số đọc lệch
+                        out.setdefault(i, []).append((header[j] if j < len(header) else f"Cột {j + 1}", v))
+    return out
+
+
+def _joined(rows: list[list[str]], width: int) -> list[list[str]]:
+    """PDF: ô chữ dài (nội dung chuyển khoản) xuống dòng thành một DÒNG BẢNG chỉ có chữ ở vài cột, các cột luôn có (ngày, số tiền…) trống ⇒ nối vào dòng trên."""
+    if len(rows) < 2:
+        return rows
+    full = [j for j in range(width) if sum(1 for r in rows if j < len(r) and r[j].strip()) >= 0.6 * len(rows)]
+    out: list[list[str]] = []
+    for r in rows:
+        cells = [*r, *[""] * (width - len(r))]
+        if out and full and all(not cells[j].strip() for j in full) and any(c.strip() for c in cells):
+            out[-1] = [f"{a} {b}".strip() if b.strip() else a for a, b in zip(out[-1], cells, strict=False)]
+        else:
+            out.append(cells)
+    return out
+
+
+def _doc_sheet(filename: str, data: bytes) -> im.Sheet:
+    """MỘT lưới cho cả tài liệu, theo đúng thứ tự trên tệp: dòng chữ ngoài bảng (tên ngân hàng, số tài khoản, kỳ…) thành dòng một ô; bảng thành dòng tiêu đề +
+    các dòng (bảng nối trang nối tiếp nhau — bộ đọc theo mẫu bỏ dòng tiêu đề nhắc lại). Mỗi dòng lưới nhớ TRANG của nó; ô không chắc (``_odd_cells``) và bảng
+    có số cột khác bảng đầu (chia cột lệch giữa các trang) đánh dấu "không chắc" — người đối chiếu tệp gốc trước khi ghi."""
+    from barista import docread
+
+    doc = docread.read_free(filename, data, tables="text")
+    if doc.unread():
+        raise ValueError("tệp không có lớp chữ (bản scan) — lát này chỉ đọc PDF có chữ")
+    grid: list[list[Any]] = []
+    where: list[dict[str, Any] | None] = []
+    unsure: dict[int, list[tuple[str, str]]] = {}
+    first_width: int | None = None
+    pdf = doc.kind == "pdf"
+    for page in doc.pages:
+        tables = iter(page.tables)
+        in_table = False
+        for line in page.text.splitlines():
+            if line.lstrip().startswith("|"):
+                if in_table:
+                    continue
+                in_table = True
+                t = next(tables, None)
+                if t is None:
+                    continue
+                width = max([len(t.header), *(len(r) for r in t.rows)])
+                rows = _joined(t.rows, width) if pdf else [[*r, *[""] * (width - len(r))] for r in t.rows]
+                odd = _odd_cells(t.header, rows)
+                shifted = first_width is not None and width != first_width
+                first_width = width if first_width is None else first_width
+                grid.append(list(t.header))
+                where.append({"page": page.n})
+                for i, r in enumerate(rows):
+                    if shifted:
+                        odd.setdefault(i, []).append(("", f"bảng trang {page.n} có {width} cột, bảng đầu có {first_width} — máy chia cột có thể lệch"))
+                    if i in odd:
+                        unsure[len(grid)] = odd[i]
+                    grid.append(list(r))
+                    where.append({"page": page.n})
+            else:
+                in_table = False
+                if text := line.strip().lstrip("#").strip():
+                    grid.append([text])
+                    where.append({"page": page.n} if doc.paged else None)
+    if not any(len(r) > 1 for r in grid):
+        raise ValueError("không thấy bảng nào trong tệp")
+    return im.Sheet(docread.types.base_name(filename), grid, where, unsure)
+
+
+def read_file(filename: str, data: bytes) -> list[im.Sheet]:
+    """MỘT cửa đọc tệp thành trang tính cho mọi đường nhập: .xlsx / .csv như cũ; PDF có chữ và Word (.docx) qua ``docread`` (bảng có tiêu đề) — sau đó
+    tự khớp / bộ đọc theo mẫu / chạy thử y như Excel. Chỉ bọc lời gọi NÀY bằng ``UNREADABLE`` ở cửa vào."""
+    from barista.docread.types import PDF, WORD, ext_of
+
+    if ext_of(filename) in PDF | WORD:
+        return [_doc_sheet(filename, data)]
+    return read_all(data)
+
+
 def _scan(sheets: list[im.Sheet], fields: list[im.Field]) -> list[_SheetInfo]:
     known = _known_headers(fields)
     infos = []

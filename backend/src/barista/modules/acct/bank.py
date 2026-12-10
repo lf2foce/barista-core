@@ -161,7 +161,11 @@ def read_statement(grid: list[list[Any]], accounts: list[dict[str, Any]]) -> lis
             credit, debit = (signed, None) if signed > 0 else (None, -signed) if signed < 0 else (None, None)
         credit = credit if credit and credit > 0 else None
         debit = abs(debit) if debit else None
-        if day is None or (credit is None and debit is None):
+        # ô ngày / tiền CÓ chữ số mà không đọc ra được (PDF / Word: "1.2OO.OOO") ⇒ giữ dòng với chữ gốc: lệnh báo sai dữ liệu, lô thả tệp (ADR 0285) xếp "không chắc"
+        # để người đối chiếu tệp rồi sửa — không lặng lẽ bỏ một giao dịch thật như dòng tổng cộng / số dư
+        odd = {k: str(cells[k]).strip() for k in ("received_on", "amount_vnd", "out_vnd")
+               if cells.get(k) not in (None, "") and re.search(r"\d", str(cells[k])) and (day if k == "received_on" else _amount(cells[k])) is None}
+        if (day is None and "received_on" not in odd) or (credit is None and debit is None and not ({"amount_vnd", "out_vnd"} & odd.keys())):
             continue
         acc = account
         if acc is None and (v := str(cells.get("bank_account") or "").strip()):
@@ -171,11 +175,13 @@ def read_statement(grid: list[list[Any]], accounts: list[dict[str, Any]]) -> lis
         memo = str(cells.get("memo") or "").strip()
         ref = str(cells.get("bank_ref") or "").strip()
         if not ref:   # vân tay KHÔNG theo tài khoản đoán (thêm tài khoản rồi nạp lại không đổi mã) — chỉ số tài khoản ghi trong file + nội dung dòng
-            fp = (file_no, day.isoformat(), credit, debit, _key(memo), _key(cells.get("payer")))
+            fp = (file_no, day.isoformat() if day else odd["received_on"], credit or odd.get("amount_vnd"), debit or odd.get("out_vnd"), _key(memo),
+                  _key(cells.get("payer")))
             seen[fp] += 1
             ref = "~" + hashlib.sha256(repr((*fp, seen[fp])).encode()).hexdigest()[:20]
         labels = {k: STATEMENT_COLUMNS[k][0] for k in STATEMENT_COLUMNS}
-        out.append({**rest, labels["received_on"]: day.isoformat(), labels["amount_vnd"]: credit, labels["out_vnd"]: debit,
+        out.append({**rest, labels["received_on"]: day.isoformat() if day else odd["received_on"], labels["amount_vnd"]: credit or odd.get("amount_vnd"),
+                    labels["out_vnd"]: debit or odd.get("out_vnd"),
                     labels["memo"]: memo, labels["payer"]: str(cells.get("payer") or "").strip(), labels["bank_ref"]: ref,
                     **({labels["bank_account"]: acc["code"]} if acc else {}), "_line": n})
     return out

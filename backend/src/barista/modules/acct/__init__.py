@@ -148,12 +148,15 @@ m.event("acct.payout_transferred", "Lệnh chi đã chuyển khoản", PayoutTra
 from barista.modules.acct import cash_in, integrity, payouts, receivables, reconcile, reports  # noqa: E402, F401 — đăng ký thao tác
 from barista.modules.acct.reports import _say_cashflow  # noqa: E402
 
+STATEMENT = "acct.add_statement_line"   # lệnh nhận dòng của tệp sao kê thả vào lô (ADR 0285)
+
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
     Screen("reconcile", "Đối soát sao kê", "arrow.left.arrow.right.square.fill", "acct.reconcile", tint="purple", min_scope="all", group=G_IN,
            about="Ghép từng khoản tiền về trong sao kê ngân hàng với khoản phải thu: dòng khớp đủ ghi một lần, dòng lệch có gợi ý để bạn quyết.",
-           # "Ghi các dòng khớp đủ" không còn trên thanh công cụ: màn tự đưa nút vào khối đầu bảng khi có dòng khớp đủ (reconcile.py)
-           actions=(A("acct.add_statement_line", "Nạp sao kê", style="primary"), A("acct.record_unapplied", "Tiền về chưa có khoản")),
+           # "Ghi các dòng khớp đủ" không còn trên thanh công cụ: màn tự đưa nút vào khối đầu bảng khi có dòng khớp đủ (reconcile.py).
+           # ADR 0285: MỘT cửa thả sao kê (Excel, PDF có chữ, Word) ⇒ lô — thẻ đối soát chung của lõi, lịch sử lô ở tab "Lô sao kê"
+           actions=(A("core.import_drop", "Thả sao kê", preset={"command": STATEMENT}, style="primary"), A("acct.record_unapplied", "Tiền về chưa có khoản")),
            row_actions=(A("acct.apply_line", "Ghi phiếu thu", bind={"line_id": "id"}, prefill={"code": "code"},
                           when={"state": ["full", "short", "over", "amount_only", "unmatched"]}, style="primary"),
                         # ADR 0192: tiền một pháp nhân khác của công ty chuyển trả công nợ nội bộ ⇒ ghép với dòng tiền ra của bên trả
@@ -171,6 +174,12 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
 # Menu Kế toán theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
 # Thứ tự nhóm trên menu = thứ tự màn ĐẦU TIÊN của nhóm (app vẽ theo thứ tự xuất hiện) ⇒ màn thiết lập / báo cáo khai ở hạng cao (90 / 70).
 m.screens("accounting", (
+    # ADR 0285 lát 1: lô sao kê đã thả — bấm một lô = THẺ ĐỐI SOÁT CHUNG của lõi (ngoại lệ trước, "Ghi các dòng chắc"); không màn riêng cho sao kê
+    Screen("statement_batches", "Lô sao kê", "tray.full", "core.import_batches", tint="purple", group=G_IN, tab_of="reconcile", tab="Lô sao kê",
+           input={"command": STATEMENT}, needs="acct:all",   # truy vấn lô là của lõi (mọi thành viên) — màn này là việc của người xem tiền cả công ty
+           about="Mỗi lần thả tệp sao kê là một lô: máy đọc, chạy thử từng dòng, ngoại lệ lên trước; bạn ghi cả lô một lần.",
+           actions=(A("core.import_drop", "Thả sao kê", preset={"command": STATEMENT}, style="primary"),),
+           open=Open("core.import_batch", {"run_id": "id"}, "Lô sao kê"), row_click="open"),
     Screen("unapplied", "Tiền về chưa phân bổ", "tray.and.arrow.down", "acct.unapplied", tint="orange", min_scope="all", group=G_IN,
            tab_of="cash_moves", tab="Chưa phân bổ"),
     Screen("payables", "Phải trả & ứng", "banknote", "acct.payables", tint="orange", min_scope="all", group=G_OUT,
