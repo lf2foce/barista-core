@@ -275,6 +275,27 @@ async def test_an_answer_that_settles_the_row_makes_it_sure_without_a_manual_rec
     assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, code) == 1
 
 
+async def test_when_the_asker_can_no_longer_write_the_answer_waits_for_any_writer(co: dict[str, Any]) -> None:
+    """Người hỏi không còn quyền lệnh đích (đổi vai / nghỉ) ⇒ không tự chạy thử bằng quyền họ; câu trả lời vẫn nằm trong dòng (giá trị người đặt), người ghi
+    lô khác bấm "Chạy thử lại lô" là dòng dùng câu trả lời."""
+    kt, s1, s2 = await who(co, "ketoan"), await who(co, "sale1"), await who(co, "sale2")
+    code = await receivable(co, 6_000_000 + uuid4().int % 900 * 1000, "CONG TY EPSILON", owner=s1)
+    amount = int(await owner_val("SELECT amount_vnd FROM acct.receivables WHERE code = %s", (code,)))
+    line = tx(1, amount, "thanh toan", "BA EPSILON")
+    run_id = str((await drop(kt, "mat-quyen.xlsx", xlsx([line]))).output["run_id"])
+    row = (await rows(run_id))[line.ref]
+    qid = (await ok(kt, "core.import_row_ask", run_id=run_id, line=row["line"], to=str(s1.user_id)))["question_id"]
+    # người hỏi giờ là người KHÔNG có quyền nạp sao kê (như kế toán đã chuyển sang vai sales)
+    await owner_val("UPDATE core.import_run_rows SET ask = jsonb_set(ask, '{by}', to_jsonb(%s::text)) WHERE ask ->> 'id' = %s RETURNING 1", (str(s2.user_id), qid))
+    await ok(s1, "core.import_answer", question_id=qid, choice=code)
+    await events.drain()
+    row = (await rows(run_id))[line.ref]
+    assert row["verdict"] == "missing" and row["sources"]["code"]["from"] == "answer"   # không chạy thử bằng quyền người không còn quyền
+    await ok(kt, "core.import_check", run_id=run_id)
+    assert (await rows(run_id))[line.ref]["verdict"] == "create"
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, code) == 1
+
+
 # ── chỉ khớp CHẮC mới ghi không cần xem từng dòng (một định nghĩa cho lô và nút ghi hàng loạt) ──
 
 async def test_a_match_by_amount_alone_is_a_suggestion_in_the_batch_and_in_bulk_apply(co: dict[str, Any]) -> None:
@@ -309,9 +330,22 @@ async def test_retention_sweep_keeps_open_rows_of_a_committed_batch(co: dict[str
         assert unclear.ref in await rows(run_id)   # dòng mở còn nội dung (khoá theo mã giao dịch trong data)
         assert await owner_val("SELECT rows_purged_at FROM core.import_runs WHERE id = %s", (run_id,)) is None
         line = (await rows(run_id))[unclear.ref]["line"]
-        await ok(kt, "core.import_row_decide", run_id=run_id, line=line, choice="skip", reason="Không phải tiền của công ty")
+        qid = (await ok(kt, "core.import_row_ask", run_id=run_id, line=line, to=str((await who(co, "sale1")).user_id)))["question_id"]
+        task_notes = await owner_val("SELECT notes FROM flow.tasks WHERE source_ref = %s", (qid,))
+        assert "AI DO" not in task_notes and "khong ro" not in task_notes   # việc của người được hỏi chỉ trỏ tới câu hỏi, không chép nội dung dòng
+        await ok(kt, "core.import_row_decide", run_id=run_id, line=line, choice="skip", reason="Tiền của AI DO chuyển nhầm")
         await ok(system_principal(co["tid"]), "core.purge_import_rows")   # mọi dòng xong ⇒ lượt sau dọn
-        assert await owner_val("SELECT count(*) FROM core.import_run_rows WHERE run_id = %s AND data <> '{}'::jsonb", (run_id,)) == 0
+        # MỌI chỗ chép nội dung dòng đều rỗng: ô, chữ gốc trên tệp, câu giải thích, thông tin + lựa chọn của câu hỏi, lý do người gõ
+        left = await owner_val("""SELECT count(*) FROM core.import_run_rows x WHERE run_id = %s
+                                  AND (to_jsonb(x)::text ILIKE '%%AI DO%%' OR to_jsonb(x)::text ILIKE '%%khong ro%%' OR to_jsonb(x)::text ILIKE %s
+                                       OR to_jsonb(x)::text ILIKE '%%GIU DONG%%')""", (run_id, f"%{unclear.ref}%"))
+        assert left == 0, str(await owner_val("SELECT jsonb_agg(to_jsonb(x))::text FROM core.import_run_rows x WHERE run_id = %s", (run_id,)))
+        got = await owner_val("SELECT jsonb_agg(jsonb_build_object('status', status, 'verdict', verdict, 'line', place -> 'line', 'asked', ask ->> 'to')) "
+                              "FROM core.import_run_rows WHERE run_id = %s", (run_id,))
+        assert {g["status"] for g in got} == {"ok", "skipped"} and all(g["verdict"] and g["line"] for g in got)   # kết quả + chỗ trên tệp giữ
+        assert any(g["asked"] for g in got)
+        page = await q(system_principal(co["tid"]), "core.import_question", question_id=qid)   # trang câu hỏi cũ vẫn mở được sau khi dọn
+        assert page["title"]
     finally:
         await owner_val("UPDATE core.tenants SET import_rows_keep_days = NULL WHERE id = %s RETURNING 1", (co["tid"],))
 

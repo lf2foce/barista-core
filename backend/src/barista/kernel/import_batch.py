@@ -495,8 +495,10 @@ async def import_row_ask(ctx: Ctx, inp: AskIn) -> dict[str, Any]:
     qid = uuid4()
     label = _labels(op, ctx.p.vocab).get(ask["field"], ask["field"])
     question = str(ask.get("question") or f"Dòng này cần “{label}” — anh/chị biết không?")[:300]
-    got = await ctx.call_system("flow.module_task", title=question, notes="\n".join(str(f) for f in ask.get("facts") or [])[:2000], assignee_id=str(to),
+    got = await ctx.call_system("flow.module_task", title=question, notes="Mở câu hỏi để xem thông tin dòng và chọn trả lời.", assignee_id=str(to),
                                 subject_kind=QUESTION, subject_id=str(qid), done_check="core.import_answered", source_kind=QUESTION, source_ref=str(qid))
+    # thông tin dòng (nội dung chuyển khoản, bên chuyển) CHỈ nằm ở câu hỏi — trang câu hỏi chặn người ngoài, vòng dọn hạn giữ xoá được; việc của người
+    # được hỏi chỉ trỏ tới câu hỏi (ghi chú việc ở module khác, vòng dọn không với tới)
     record = {"id": str(qid), "to": str(to), "to_name": who["name"], "by": str(ctx.p.user_id), "by_name": ctx.p.name, "field": ask["field"], "label": label,
               "question": question, "facts": [str(f)[:300] for f in ask.get("facts") or []][:8],
               "options": [o for o in ask.get("options") or [] if isinstance(o, dict) and o.get("value")][:20], "task_id": str(got["task_id"])}
@@ -524,7 +526,7 @@ async def import_answer_options(ctx: Ctx, inp: QuestionRef) -> list[dict[str, st
     r = await _question(ctx, inp.question_id)
     if not _asked_me(ctx, r):
         return []
-    return [*r["ask"]["options"], {"value": NOT_MINE, "label": "Không phải của tôi / tôi không biết"}]
+    return [*(r["ask"].get("options") or []), {"value": NOT_MINE, "label": "Không phải của tôi / tôi không biết"}]
 
 
 class AnswerIn(QuestionRef):
@@ -541,7 +543,7 @@ async def import_answer(ctx: Ctx, inp: AnswerIn) -> dict[str, Any]:
         raise Denied("Câu hỏi này không gửi cho bạn")
     if ask.get("answer") is not None:
         raise Invalid("Câu hỏi đã có trả lời")
-    opts = {o["value"]: o["label"] for o in ask["options"]}
+    opts = {o["value"]: o["label"] for o in ask.get("options") or []}
     if inp.choice != NOT_MINE and inp.choice not in opts:
         raise Invalid("Chọn một trong các lựa chọn")
     ask |= {"answer": inp.choice, "answer_label": opts.get(inp.choice, "Không phải của tôi / không biết"), "answered_by": ctx.p.name}
@@ -590,7 +592,7 @@ async def import_question(ctx: Ctx, inp: QuestionRef) -> dict[str, Any]:
         raise Denied("Câu hỏi này không gửi cho bạn")
     blocks = [ui.b_list([{"title": f} for f in ask.get("facts") or []], "Thông tin")]
     if ask.get("answer") is not None:
-        blocks.insert(0, ui.b_callout("ok", f"Đã trả lời: {ask['answer_label']}", f"{ask.get('answered_by', '')}"))
+        blocks.insert(0, ui.b_callout("ok", f"Đã trả lời: {ask.get('answer_label') or ''}".strip(": "), f"{ask.get('answered_by', '')}"))
     else:
         acts = [ui.act("core.import_answer", "Trả lời", {"question_id": str(inp.question_id)}, "primary")] if _asked_me(ctx, r) else []
         blocks.insert(0, ui.b_callout("accent", ask["question"], f"{ask.get('by_name', '')} hỏi — chọn một trong {len(ask.get('options') or [])} lựa chọn",
@@ -610,7 +612,7 @@ async def subject_question(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
 async def import_answered(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
     r = await _question(ctx, inp.subject_id)
     ask = r["ask"]
-    return {"status": "verified", "value": ask["answer_label"]} if ask.get("answer") is not None else {"status": "missing", "value": "Chưa trả lời"}
+    return {"status": "verified", "value": ask.get("answer_label") or "Đã trả lời"} if ask.get("answer") is not None else {"status": "missing", "value": "Chưa trả lời"}
 
 
 # ── thẻ đối soát + lịch sử lô ──
@@ -767,7 +769,7 @@ async def import_batch(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
     def row_of(r: dict[str, Any]) -> dict[str, Any]:
         ask = r["ask"] or {}
         rv = r["review"] or {}
-        asked = (f"Đã hỏi {ask.get('to_name', '')}" + (f" — trả lời: {ask['answer_label']}" if ask.get("answer") is not None else " — chờ trả lời")) if ask else ""
+        asked = (f"Đã hỏi {ask.get('to_name', '')}" + (f" — trả lời: {ask.get('answer_label') or ''}" if ask.get("answer") is not None else " — chờ trả lời")) if ask else ""
         why = " · ".join(x for x in (r["note"] or r["error"], _source_text(r["sources"], labels), asked) if x)
         return {"id": f"{r['line']}", "run_id": str(run["id"]), "line": r["line"], "verdict": r["verdict"] or "", "status": r["status"],
                 "values": _vals(r, kinds, keys), "why": why, "error": r["error"], "place": _place_text(r["place"]),

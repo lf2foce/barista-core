@@ -139,6 +139,15 @@ _PURGEABLE = f"""FROM core.import_runs r JOIN core.tenants t ON t.id = r.tenant_
       AND r.started_at < now() - make_interval(days => t.import_rows_keep_days)
       AND (r.file_id IS NULL OR r.state = 'discarded' OR NOT EXISTS (
            SELECT 1 FROM core.import_run_rows x WHERE x.run_id = r.id AND x.status NOT IN ({", ".join(f"'{x}'" for x in DONE_ROWS)})))"""
+# NỘI DUNG của một dòng = mọi chỗ chép chữ trên tệp hay tên người: ô của dòng (``data``), chữ gốc trên tệp (``place.text``), câu giải thích / gợi ý
+# của máy (``note``, ``review``), thông tin + lựa chọn của câu hỏi (``ask``: nội dung chuyển khoản, bên chuyển, tên khách), lý do người gõ / giá trị cũ /
+# chữ ô không chắc (``sources``), căn cứ lúc chạy thử (``basis`` — mã giao dịch, số dư khoản; dòng đã xong không cần). Giữ: trạng thái, kết luận, lỗi (0174), chỗ trên tệp (trang, dòng), ai đặt / ai hỏi / ai trả lời.
+_BLANK = """data = '{}'::jsonb, note = '', review = '{}'::jsonb, basis = NULL, place = place - 'text',
+    ask = ask - ARRAY['facts', 'options', 'answer_label'],
+    sources = (SELECT coalesce(jsonb_object_agg(k, v - ARRAY['why', 'was']) FILTER (WHERE jsonb_typeof(v) = 'object'), '{}'::jsonb)
+               FROM jsonb_each(sources) e(k, v))"""
+_HAS_CONTENT = """data <> '{}'::jsonb OR note <> '' OR review <> '{}'::jsonb OR coalesce(place ? 'text', false) OR ask ?| ARRAY['facts', 'options', 'answer_label']
+    OR sources <> '{}'::jsonb OR basis IS NOT NULL"""
 PURGE_RUNS = 50   # mỗi lượt quét xoá nội dung dòng của tối đa chừng ấy lần nhập (lượt sau làm tiếp) — không khoá bảng lâu
 
 
@@ -147,10 +156,9 @@ async def import_retention(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Một dòng: số ngày giữ nội dung dòng của nhật ký nhập + bao nhiêu lần nhập / dòng còn nội dung, bao nhiêu sẽ xoá ở lượt quét tới."""
     keep = await ctx.val("SELECT import_rows_keep_days FROM core.tenants")
     got = await ctx.one(
-        """SELECT count(*) FILTER (WHERE r.rows_purged_at IS NULL) AS kept_runs, count(*) FILTER (WHERE r.rows_purged_at IS NOT NULL) AS purged_runs,
-                  count(*) FILTER (WHERE r.rows_purged_at IS NULL AND %(k)s::int IS NOT NULL
-                                   AND r.started_at < now() - make_interval(days => %(k)s::int)) AS due_runs
-           FROM core.import_runs r""", {"k": keep})
+        f"""SELECT count(*) FILTER (WHERE r.rows_purged_at IS NULL) AS kept_runs, count(*) FILTER (WHERE r.rows_purged_at IS NOT NULL) AS purged_runs,
+                   (SELECT count(*) {_PURGEABLE}) AS due_runs
+            FROM core.import_runs r""")
     g = got or {}
     return ui.table([{"id": "retention", "keep": f"{keep} ngày" if keep else "Giữ mãi", "kept_runs": g.get("kept_runs", 0),
                       "purged_runs": g.get("purged_runs", 0), "due_runs": g.get("due_runs", 0)}],
@@ -158,7 +166,8 @@ async def import_retention(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                      ui.col("due_runs", "Sẽ xoá ở lượt quét tới", "number"), ui.col("purged_runs", "Đã xoá nội dung", "number")],
                     title="Giữ nội dung dòng nhập file",
                     note="Nội dung từng dòng (có thể có dữ liệu cá nhân) chỉ giữ chừng ấy ngày kể từ lúc nhập. Lần nhập (file, người, lúc, tổng / vào / lỗi) "
-                         "và số dòng / kết quả / lỗi của từng dòng giữ mãi. Nhật ký thao tác không bị xoá.")
+                         "và số dòng / kết quả / lỗi của từng dòng giữ mãi. Lô thả tệp còn dòng chưa xử lý xong được giữ tới khi xong hoặc bỏ lô. "
+                         "Nhật ký thao tác không bị xoá.")
 
 
 class SetRetention(Input):
@@ -179,15 +188,15 @@ async def set_import_retention(ctx: Ctx, inp: SetRetention) -> dict[str, Any]:
 @m.command("purge_import_rows", resource="core.admin", title="Xoá nội dung dòng nhập file quá hạn giữ", internal=True,
            always="dọn nội dung dòng nhập file quá hạn giữ công ty đặt — dọn dữ liệu, không báo ai, không ra ngoài", sweep=f"SELECT DISTINCT r.tenant_id {_PURGEABLE}")
 async def purge_import_rows(ctx: Ctx, inp: NoInput) -> dict[str, int]:
-    """Vòng quét: lần nhập bắt đầu trước hạn giữ của công ty ⇒ nội dung dòng thành rỗng, đánh dấu ``rows_purged_at``. Lô thả tệp (ADR 0285) còn dòng CHƯA
+    """Vòng quét: lần nhập bắt đầu trước hạn giữ của công ty ⇒ NỘI DUNG dòng (``_BLANK``) thành rỗng, đánh dấu ``rows_purged_at``. Lô thả tệp (ADR 0285) còn dòng CHƯA
     XONG — lô nháp, hoặc lô đã ghi phần chắc mà còn dòng lệch / thiếu / đang hỏi người biết — chờ tới khi mọi dòng xong hoặc lô bị bỏ: nội dung dòng mở là
     đầu vào sẽ ghi, xoá thì người xử lý ngoại lệ mất dữ liệu. Số dòng / kết quả / lỗi / khoá chống lặp / mã nguồn giữ nguyên; nhật ký thao tác không đụng."""
     runs = [r["id"] for r in await ctx.all(
         f"SELECT r.id {_PURGEABLE} ORDER BY r.started_at LIMIT %s FOR UPDATE OF r SKIP LOCKED", (PURGE_RUNS,))]
     if not runs:
         return {"runs": 0, "rows": 0}
-    rows = await ctx.val("""WITH x AS (UPDATE core.import_run_rows SET data = '{}'::jsonb WHERE run_id = ANY(%s) AND data <> '{}'::jsonb RETURNING 1)
-                            SELECT count(*) FROM x""", (runs,))
+    rows = await ctx.val(f"""WITH x AS (UPDATE core.import_run_rows SET {_BLANK} WHERE run_id = ANY(%s) AND ({_HAS_CONTENT}) RETURNING 1)
+                             SELECT count(*) FROM x""", (runs,))
     await ctx.exec("UPDATE core.import_runs SET rows_purged_at = now() WHERE id = ANY(%s)", (runs,))
     return {"runs": len(runs), "rows": int(rows or 0)}
 
