@@ -100,11 +100,14 @@ def legal_rates(day: date) -> list[Rate]:
 
 
 def _from_document(base: int, tax: int, day: date, cat: dict[str, Any] | None) -> tuple[str, int | None, tuple[str, ...]]:
-    """(cách tính, mức, mã quy tắc) suy từ số trên chứng từ: loại thuế của khoản (nếu có) ra đúng số đó ⇒ lấy loại; không thì mức luật nào ra đúng số
-    (lệch ≤ 1 đồng). Ngày trước bộ quy định đầu tiên (dữ liệu cũ) ⇒ chỉ nhận 10% / 8% / 5% / 0%, không mã quy tắc. Thuế 0 mà không có loại ⇒ không biết
-    0% hay không chịu thuế ⇒ từ chối."""
+    """(cách tính, mức, mã quy tắc) suy từ số trên chứng từ: loại thuế của khoản (nếu có) ra đúng số đó ⇒ lấy loại; không thì mức luật nào ra đúng số.
+    "Đúng số" = lệch không quá 0,01 % giá (tối thiểu 1 đồng): hoá đơn nhiều dòng hàng làm tròn thuế TỪNG dòng rồi cộng nên tổng lệch vài đồng so với giá
+    × mức, còn sai mức (10 ↔ 8 %, 8 ↔ 5 %) lệch ít nhất 2 % giá. Mức 0 / không thuế: lệch ≤ 1 đồng. Ngày trước bộ quy định đầu tiên (dữ liệu cũ) ⇒ chỉ
+    nhận 10% / 8% / 5% / 0%, không mã quy tắc. Thuế 0 mà không có loại ⇒ không biết 0% hay không chịu thuế ⇒ từ chối."""
     def near(bps: int | None) -> bool:
-        return abs((split(base, bps, "exclusive", ROUNDING)[1] if bps and base else 0) - tax) <= 1
+        if not bps or not base:
+            return abs(tax) <= 1
+        return abs(split(base, bps, "exclusive", ROUNDING)[1] - tax) <= max(1, base // 10_000)
     if cat is not None:
         try:
             r = rate_on(cat["treatment"], cat["reducible"], day)

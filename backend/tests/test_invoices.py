@@ -4,14 +4,17 @@ gói đọc phần thuế / phần đã thu chưa thuế qua ``receivables_for``
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import pytest
 import pytest_asyncio
 
+from barista.api import Invalid
 from barista.kernel import executor
 from barista.kernel.clock import today
 from barista.kernel.principal import elevate
+from barista.modules.acct.invoices import _from_document
 from barista.modules.acct.receivables import INVOICE_LIST, net_paid
 from tests import money_source
 from tests.conftest import Who, approved, ok, owner_val, q
@@ -66,6 +69,17 @@ def test_net_paid_takes_tax_out_pro_rata_and_exactly_when_paid_in_full() -> None
     assert net_paid(55, 110, 10) == 50
     assert net_paid(1, 3, 1) == 1 - 0                  # 1/3 ⇒ 0,33 thuế ⇒ làm tròn 0
     assert net_paid(60_000_000, 60_000_000, 0) == 60_000_000
+
+
+def test_document_tax_tolerates_rounding_of_many_lines_but_not_a_wrong_rate() -> None:
+    """Thuế cộng từ nhiều dòng hàng đã làm tròn riêng lệch vài đồng so với giá × mức ⇒ vẫn là 10 %; lệch cỡ một mức khác (1 %, 9 %) ⇒ từ chối.
+    Cả ngày có bộ quy định lẫn ngày trước bộ đầu tiên (dữ liệu cũ)."""
+    for on in (today(), date(2024, 6, 1)):
+        assert _from_document(221_659_312, 22_165_929, on, None)[1] == 1000   # 2 đồng trên 221 triệu
+        assert _from_document(1_856_916, 185_690, on, None)[1] == 1000        # 2 đồng trên 1,86 triệu
+        for base, tax in ((13_636_364, 136_363), (1_000_000, 90_000), (138_180_949, 13_791_770)):
+            with pytest.raises(Invalid):
+                _from_document(base, tax, on, None)
 
 
 async def test_number_only_invoice_spans_two_receivables_of_one_buyer_and_number_can_be_fixed(who: Who) -> None:
