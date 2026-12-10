@@ -461,6 +461,20 @@ def invoice_numbers_in(memo_key: str) -> set[str]:
     return {str(int(x)) for x in _INVOICE_IN_MEMO.findall(memo_key)}
 
 
+# Bên trả hay viết tắt: "HD so277", "HD 4 09/01/26", "SHD 252 248 230" (số hoá đơn). "HD" trần cũng là "hợp đồng" ⇒ đọc trên nội dung GỐC (ranh giới từ —
+# name_key dính liền các số), bỏ số liền "-" / "/" / "." + chữ số (số hợp đồng "017-2025", ngày "30.11.2025"). Chỉ là ỨNG VIÊN: bộ ghép nhận khi số trỏ đúng
+# hoá đơn đã ghi trên khoản còn nợ và tiền khớp, và khớp nhờ số hoá đơn luôn là gợi ý người xác nhận (``reconcile.sure``).
+_INVOICE_SHORT = re.compile(r"(?<![0-9a-zđ])(?:s?hd|s?hđ)(?:\s*(?:so|số|no)\.?)?\s*[:#.]?\s*(\d{1,10}(?:\s+\d{1,10})*)(?![\d/.-])", re.I)
+
+
+def invoice_numbers_loose(memo: str) -> set[str]:
+    """Số hoá đơn viết tắt trong nội dung gốc (xem ``_INVOICE_SHORT``) — "SHD 252 248 230" ⇒ {"252", "248", "230"}."""
+    out: set[str] = set()
+    for group in _INVOICE_SHORT.findall(memo or ""):
+        out |= {str(int(x)) for x in group.split()}
+    return out
+
+
 class RecordInvoice(Input):
     code: str = field("Khoản phải thu", options_query="acct.receivable_options", example="TT4K7Q2M")
     invoice_no: str = field("Số hoá đơn", example="1C26TMG-0000050", max_length=40, aliases=("Số HĐ", "Số hoá đơn điện tử", "Ký hiệu - số"))
@@ -470,11 +484,11 @@ class RecordInvoice(Input):
 @m.command("record_invoice", resource="acct", title="Ghi số hoá đơn đã xuất", importable=True, agent="propose")
 async def record_invoice(ctx: Ctx, inp: RecordInvoice) -> dict[str, Any]:
     """Kế toán phát hành hoá đơn (phần mềm hoá đơn điện tử) rồi ghi số vào khoản phải thu ⇒ bên trả ghi số này khi chuyển khoản, đối soát tự khớp;
-    người ghi = người xuất (lưu tên). Số đã dùng cho khoản khác cùng pháp nhân ⇒ từ chối. Không đổi số tiền / sổ cái."""
+    người ghi = người xuất (lưu tên). Số đã dùng cho khoản của BÊN MUA KHÁC cùng pháp nhân ⇒ từ chối (một hoá đơn gom nhiều khoản của cùng bên mua được). Không đổi số tiền / sổ cái."""
     no = inp.invoice_no.strip().upper()
     if not re.fullmatch(r"[0-9A-Z/._-]{1,40}", no) or not invoice_number(no):
         raise Invalid("Số hoá đơn: chữ số (có thể kèm ký hiệu, vd 1C26TMG-0000050)")
-    r = await ctx.one("SELECT id, code, entity_id, status, invoice_no, source, source_ref FROM acct.receivables WHERE code = %s FOR UPDATE",
+    r = await ctx.one("SELECT id, code, entity_id, status, invoice_no, source, source_ref, party_id, party FROM acct.receivables WHERE code = %s FOR UPDATE",
                       (inp.code.strip().upper(),))
     if r is None:
         raise NotFound(f"Không có khoản phải thu mã {inp.code}")
@@ -483,9 +497,11 @@ async def record_invoice(ctx: Ctx, inp: RecordInvoice) -> dict[str, Any]:
     from barista.modules.acct.vat import has_active_invoice
     if await has_active_invoice(ctx, r["id"]):   # 0165: số của hoá đơn GTGT đã ghi đi cùng bút toán thuế — đổi số = huỷ rồi ghi hoá đơn thay thế
         raise Invalid(f"{r['code']} đã ghi hoá đơn GTGT {r['invoice_no']} — đổi số bằng huỷ hoá đơn rồi ghi hoá đơn thay thế")
-    if other := await ctx.val("SELECT code FROM acct.receivables WHERE entity_id = %s AND upper(invoice_no) = %s AND id <> %s AND status <> 'void'",
-                              (r["entity_id"], no, r["id"])):
-        raise Invalid(f"Số hoá đơn {no} đã ghi cho {other}")
+    # một hoá đơn có MỘT bên mua nhưng có thể gom nhiều khoản của bên đó (nhiều căn / nhiều đợt trên một hoá đơn) ⇒ chỉ từ chối khi số đã ghi cho khoản của BÊN MUA KHÁC
+    if other := await ctx.val("""SELECT code FROM acct.receivables WHERE entity_id = %s AND upper(invoice_no) = %s AND id <> %s AND status <> 'void'
+                                   AND (party_id IS DISTINCT FROM %s OR (party_id IS NULL AND lower(party) <> lower(%s))) LIMIT 1""",
+                              (r["entity_id"], no, r["id"], r["party_id"], r["party"])):
+        raise Invalid(f"Số hoá đơn {no} đã ghi cho {other} của bên mua khác")
     await ctx.exec("UPDATE acct.receivables SET invoice_no = %s, invoice_on = %s, invoiced_by = core.me() WHERE id = %s",
                    (no, inp.invoice_on or today(), r["id"]))
     ctx.emit("acct.invoice_recorded", receivable_id=r["id"], code=r["code"], source=r["source"], source_ref=r["source_ref"], invoice_no=no)

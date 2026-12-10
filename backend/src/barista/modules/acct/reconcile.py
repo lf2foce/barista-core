@@ -1,6 +1,7 @@
 """ĐỐI SOÁT SAO KÊ (0055): code khớp dòng tiền vào chưa đối soát với khoản phải thu (``match_lines`` — hàm thuần), màn đối soát, ghi phiếu thu từ dòng
 (một dòng / hàng loạt dòng khớp đủ — qua ``cash_in._allocate``), bỏ qua dòng."""
 
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
@@ -143,6 +144,26 @@ class _Owed:
         return [i for _, i in sorted(cand)[:n]]
 
 
+def _split(ln: dict[str, Any], cand: list[dict[str, Any]], left: dict[Any, int]) -> list[tuple[dict[str, Any], int]] | None:
+    """Một dòng tiền trả NHIỀU khoản: các khoản còn nợ trong ``cand`` (≥ 2) có TỔNG còn phải thu bằng đúng số tiền ⇒ mỗi khoản nhận đúng phần còn của nó.
+    Không bằng đúng ⇒ None (không đoán cách chia — người phân bổ)."""
+    owing = [(t, left[t["id"]]) for t in cand if left[t["id"]] > 0]
+    if len(owing) < 2 or sum(a for _, a in owing) != ln["amount_vnd"]:
+        return None
+    return owing
+
+
+def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int]) -> None:
+    """Ghi kết quả "chia nhiều khoản" vào dòng: vẫn là KHỚP ĐỦ (mọi màn / bộ lọc / ``sure`` dùng chung), ``code`` = các mã cách nhau dấu phẩy,
+    ``split`` = (mã, số) từng khoản; các khoản đã nhận đủ không còn "ăn" dòng sau."""
+    r.update(match="full", diff=0, how=how, code=", ".join(t["ref"] for t, _ in each), remaining=sum(a for _, a in each),
+             split=[{"code": t["ref"], "amount_vnd": a} for t, a in each],
+             hint=f"Một lần chuyển cho {len(each)} khoản — mỗi khoản nhận đúng số còn phải thu")
+    for t, a in each:
+        left[t["id"]] = 0
+        owed.set(pos[id(t)], a, 0)
+
+
 def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], horizon: date | None = None) -> list[dict[str, Any]]:
     """Khớp bằng CODE (hàm thuần, test thẳng). Ưu tiên: mã khoản > mã riêng phụ (đúng một khoản) > SỐ HOÁ ĐƠN đã xuất ngay sau chữ "hoá đơn /
     HĐĐT / invoice" (đúng một khoản mang số đó, số tiền không vượt phần còn phải thu — 0151; ghi hàng loạt KHÔNG nhận, người xem từng dòng) > gợi ý (đúng một bên trả; khoản thu định kỳ ⇒
@@ -150,7 +171,7 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
     "khớp theo số tiền" (người xác nhận từng dòng). Hai dòng cùng trỏ một khoản ⇒ tính dồn theo ngày. Khi nhiều khoản cùng trúng, khoản đứng
     trước trong ``receivables`` thắng."""
     from barista.api import name_key
-    from barista.modules.acct.bank import invoice_numbers_in
+    from barista.modules.acct.bank import invoice_numbers_in, invoice_numbers_loose
 
     targets = _targets(receivables, horizon)
     by_invoice: dict[str, list[int]] = defaultdict(list)
@@ -178,6 +199,11 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
             top = max(by_code, key=len)
             if len(by_code[top]) == 1 and all(k in top for k in by_code):
                 t, how = targets[by_code[top][0]], "mã khoản"
+            elif all(len(ix) == 1 for ix in by_code.values()) and not any(a != b and a in b for a in by_code for b in by_code) \
+                    and (each := _split(ln, [targets[ix[0]] for ix in by_code.values()], left)) is not None:   # mã độc lập (không đợt 1 / đợt 11), mỗi mã một khoản
+                _take(r, each, "mã khoản", left, owed, pos)
+                out.append(r)
+                continue
             else:
                 refs = list(dict.fromkeys(targets[i]["ref"] for i, _ in hit))
                 r["hint"] = "Nội dung khớp nhiều khoản phải thu: " + ", ".join(refs[:6]) + (" …" if len(refs) > 6 else "") + " — chọn khoản khi phân bổ"
@@ -189,9 +215,13 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                 i, j = next(iter(hits.items()))
                 t, how = targets[i], targets[i]["unique"][j][1]
         if t is None and by_invoice:   # số hoá đơn SAU mã riêng; chỉ nhận khi đúng một khoản và số tiền không vượt phần còn phải thu
-            cand = {i for no in invoice_numbers_in(key) for i in by_invoice.get(no, [])}
+            cand = {i for no in invoice_numbers_in(key) | invoice_numbers_loose(ln["memo"]) for i in by_invoice.get(no, [])}
             if len(cand) == 1 and 0 < ln["amount_vnd"] <= left[targets[(c := next(iter(cand)))]["id"]]:
                 t, how = targets[c], "số hoá đơn"
+            elif len(cand) > 1 and (each := _split(ln, [targets[i] for i in sorted(cand)], left)) is not None:   # một hoá đơn cho nhiều khoản (nhiều căn)
+                _take(r, each, "số hoá đơn", left, owed, pos)
+                out.append(r)
+                continue
         if t is None:
             hits_h = hints.hits(key)
             if hits_h and len({targets[i]["group"] for i, _ in hits_h}) == 1:
@@ -319,35 +349,49 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
              "giao việc cho kế toán.")
 
 
+def refs_of(text: str) -> list[str]:
+    """Mã khoản phải thu trong ô "Ghi vào" — một mã, hoặc NHIỀU mã cách nhau dấu phẩy / chấm phẩy / khoảng trắng (một lần chuyển cho nhiều khoản)."""
+    return list(dict.fromkeys(x for x in re.split(r"[\s,;]+", text.strip().upper()) if x))
+
+
 async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool = False) -> dict[str, Any]:
     """Một dòng sao kê → phân bổ vào khoản code đã khớp (hoặc khoản người chọn): số ghi = min(phần chưa phân bổ của dòng, số còn phải thu).
+    NHIỀU khoản (một lần chuyển trả nhiều khoản — máy chia, hoặc người ghi nhiều mã) ⇒ lần lượt từng khoản, mỗi khoản tới số còn phải thu của nó.
     Trả thiếu ⇒ khoản còn nợ + việc cho kế toán; trả thừa ⇒ phần thừa NẰM LẠI ở dòng (tiền về chưa phân bổ, dòng chưa xong) + việc."""
-    no = (ref or r["code"]).strip().upper()
-    if not no:
+    nos = refs_of(ref or r["code"])
+    if not nos:
         raise Invalid("Dòng này chưa khớp khoản nào — chọn khoản phải thu")
     line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE", (r["id"],))
     if line is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
-    t = await _target(ctx, no)
-    if ref and no != r["code"]:   # người CHỌN khoản khác khoản code đã khớp ⇒ kiểm bên chuyển (0156)
-        _payer_gate(line, t, confirm_payer)
-    left, rest = line_left(line), _rest(t)
-    if rest <= 0:
-        raise Invalid(f"{no} đã thu đủ / đã huỷ — không ghi thêm")
-    out = await _allocate(ctx, line, no, min(left, rest))
-    who = t["party"] or "khách"
-    diff = rest - left
+    targets = [await _target(ctx, no) for no in nos]
+    if ref and set(nos) != set(refs_of(r["code"])):   # người CHỌN khoản khác khoản code đã khớp ⇒ kiểm bên chuyển (0156)
+        for t in targets:
+            _payer_gate(line, t, confirm_payer)
+    rests = [_rest(t) for t in targets]
+    if done := [no for no, rest in zip(nos, rests, strict=True) if rest <= 0]:
+        raise Invalid(f"{', '.join(done)} đã thu đủ / đã huỷ — không ghi thêm")
+    got = line_left(line)   # phần chưa phân bổ của dòng TRƯỚC lần ghi này (``_allocate`` cập nhật ``line`` sau mỗi khoản)
+    outs = []
+    for no, rest in zip(nos, rests, strict=True):
+        if line_left(line) <= 0:
+            break
+        outs.append(await _allocate(ctx, line, no, min(line_left(line), rest)))
+    code, who = ", ".join(nos), next((t["party"] for t in targets if t["party"]), "khách")
+    diff = sum(rests) - got
     task = None
     if diff != 0:
         over = diff < 0
-        title = f"{who} chuyển thừa {_vnd(-diff)} — {no}" if over else f"Chênh {_vnd(diff)} — {no} ({who} trả thiếu)"
-        notes = (f"Dòng sao kê {line['received_on']:%d/%m/%Y}: {_vnd(left)}, nội dung “{line['memo']}”. "
+        title = f"{who} chuyển thừa {_vnd(-diff)} — {code}" if over else f"Chênh {_vnd(diff)} — {code} ({who} trả thiếu)"
+        notes = (f"Dòng sao kê {line['received_on']:%d/%m/%Y}: {_vnd(got)}, nội dung “{line['memo']}”. "
                  + (f"Đã ghi đủ số còn phải thu; phần thừa {_vnd(-diff)} vẫn nằm ở dòng sao kê (tiền về chưa phân bổ) — phân bổ vào khoản khác "
                     f"hoặc hỏi lại {who}." if over
-                    else f"Đã ghi phần đã nhận. Gợi ý: {_hint(rest, left, who)}. Hỏi {who} rồi xử lý phần còn lại — chưa xoá nợ."))
+                    else f"Đã ghi phần đã nhận. Gợi ý: {_hint(sum(rests), got, who)}. Hỏi {who} rồi xử lý phần còn lại — chưa xoá nợ."))
         task = (await ctx.call("flow.create_task", title=title[:300], notes=notes, due_on=(today()).isoformat()))["task_id"]
-    return {"line_id": line["id"], "code": no, "payment_id": out["payment_id"], "amount_vnd": out["amount_vnd"], "diff": diff,
-            "line_left": out["line_left"], "task_id": task, "pair_key": out["pair_key"]}
+    return {"line_id": line["id"], "code": code, "payment_id": outs[0]["payment_id"], "payment_ids": [o["payment_id"] for o in outs],
+            "parts": [{"code": o["ref"], "amount_vnd": o["amount_vnd"]} for o in outs],
+            "amount_vnd": sum(o["amount_vnd"] for o in outs), "diff": diff, "line_left": outs[-1]["line_left"], "task_id": task,
+            "pair_key": next((o["pair_key"] for o in outs if o["pair_key"]), "")}
 
 
 class ApplyLine(Input):

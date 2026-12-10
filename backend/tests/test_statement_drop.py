@@ -350,6 +350,31 @@ async def test_a_late_answer_does_not_touch_a_skipped_row_or_a_discarded_batch(c
     assert row["data"] == before["data"] and row["ask"]["moot"] == "Lô đã bỏ"
 
 
+# ── một lần chuyển trả nhiều khoản (một hoá đơn gom nhiều căn của cùng bên mua) ──
+
+async def test_one_transfer_for_one_invoice_of_several_receivables_is_split_after_one_accept(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    a = await receivable(co, 13_000_000 + uuid4().int % 900 * 1000, "CONG TY CHU DAU TU")
+    b = await receivable(co, 17_000_000 + uuid4().int % 900 * 1000, "CONG TY CHU DAU TU")
+    other = await receivable(co, 5_000_000, "CONG TY KHAC")
+    no = f"1C26TMG-{uuid4().int % 9_000_000 + 1_000_000:07d}"
+    await ok(kt, "acct.record_invoice", code=a, invoice_no=no)
+    await ok(kt, "acct.record_invoice", code=b, invoice_no=no)   # cùng bên mua ⇒ một hoá đơn cho hai khoản được
+    refused = await executor.run(kt, "acct.record_invoice", {"code": other, "invoice_no": no})
+    assert refused.status == "invalid" and "bên mua khác" in str(refused.error)
+    total = int(await owner_val("SELECT sum(amount_vnd) FROM acct.receivables WHERE code = ANY(%s)", ([a, b],)))
+    line = tx(1, total, f"CTY CDT thanh toan HHMG theo HD so{int(no[-7:])} ngay 30.11.2025", "CONG TY CHU DAU TU")
+    run_id = str((await drop(kt, "chia.xlsx", xlsx([line]))).output["run_id"])
+    row = (await rows(run_id))[line.ref]
+    assert row["verdict"] == "mismatch" and "2 khoản" in row["note"]   # gợi ý chia — chưa ghi khi người chưa xem
+    assert set(row["data"]["code"].replace(" ", "").split(",")) == {a, b}
+    assert (await executor.run(kt, "core.import_commit", {"run_id": run_id})).status == "invalid"
+    await ok(kt, "core.import_row_decide", run_id=run_id, line=row["line"], choice="accept")
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1
+    paid = await owner_val("SELECT jsonb_object_agg(code, paid_vnd = amount_vnd) FROM acct.receivables WHERE code = ANY(%s)", ([a, b],))
+    assert paid == {a: True, b: True} and await payments_of(co, a) == 1 and await payments_of(co, b) == 1
+
+
 # ── chỉ khớp CHẮC mới ghi không cần xem từng dòng (một định nghĩa cho lô và nút ghi hàng loạt) ──
 
 async def test_a_match_by_amount_alone_is_a_suggestion_in_the_batch_and_in_bulk_apply(co: dict[str, Any]) -> None:

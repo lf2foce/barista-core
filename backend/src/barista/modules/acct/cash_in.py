@@ -178,8 +178,9 @@ class StatementLine(Input):
     entity_code: str = field("Pháp nhân nhận tiền", "", options_query="admin.entity_options", aliases=("Pháp nhân", "Công ty nhận"),
                              help="Tài khoản ngân hàng của pháp nhân nào — trống = theo tài khoản ngân hàng, không có thì pháp nhân mặc định", group="Thêm chi tiết")
     # ADR 0285: dòng nạp từ LÔ thả tệp mang luôn khoản phải thu máy ghép / người chọn ⇒ nạp dòng + ghi phiếu thu một lần (cùng đường ``reconcile._apply``)
-    code: str = field("Ghi vào khoản phải thu", "", options_query="acct.collect_options", max_length=60, group="Thêm chi tiết",
-                      help="Có khoản ⇒ nạp dòng rồi ghi phiếu thu vào đúng khoản đó; trống ⇒ chỉ nạp dòng để đối soát sau")
+    code: str = field("Ghi vào khoản phải thu", "", options_query="acct.collect_options", max_length=2000, group="Thêm chi tiết",
+                      help="Có khoản ⇒ nạp dòng rồi ghi phiếu thu vào đúng khoản đó (một lần chuyển cho nhiều khoản: các mã cách nhau dấu phẩy); "
+                           "trống ⇒ chỉ nạp dòng để đối soát / phân bổ sau")
     confirm_payer: bool = field("Đúng bên trả", False, group="Thêm chi tiết",
                                 help="Chỉ khi chọn khoản mà tên bên chuyển trên sao kê khác bên trả của khoản, và đúng là tiền của họ")
 
@@ -197,13 +198,24 @@ async def _statement_basis(ctx: Ctx, inp: StatementLine) -> dict[str, str]:
         side = "out" if (not inp.amount_vnd or inp.amount_vnd <= 0) and inp.out_vnd else "in"   # mã giao dịch duy nhất theo CHIỀU (cùng ràng buộc của bảng)
         out[f"Mã giao dịch {ref}"] = ("đã nạp" if await ctx.val("SELECT 1 FROM acct.bank_lines WHERE direction = %s AND bank_ref = %s", (side, ref))
                                       else "chưa nạp")
-    if code := inp.code.strip().upper():
+    from barista.modules.acct.reconcile import refs_of
+    for code in refs_of(inp.code):
         t = await ctx.one("SELECT paid_vnd, amount_vnd, status FROM acct.receivables WHERE code = %s", (code,))
         out[f"Khoản {code}"] = f"{t['paid_vnd']}/{t['amount_vnd']}/{t['status']}" if t else "không có"
     return out
 
 
 ASK_OPTIONS = 8   # khoản gợi ý tối đa trong câu hỏi "khoản này của ai" (ADR 0285 C4)
+SPLIT_TAG = "Chia nhiều khoản"
+
+
+def _split_note(r: dict[str, Any]) -> str:
+    """Câu nói rõ một lần chuyển chia cho những khoản nào, mỗi khoản bao nhiêu (theo gì) — rỗng khi dòng chỉ trả một khoản."""
+    parts = r.get("split") or []
+    if not parts:
+        return ""
+    shown = ", ".join(f"{p['code']} {_vnd(p['amount_vnd'])}" for p in parts[:6]) + (f" và {len(parts) - 6} khoản nữa" if len(parts) > 6 else "")
+    return f"Một lần chuyển cho {len(parts)} khoản (theo {r['how']}): {shown}"
 
 
 async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
@@ -219,7 +231,9 @@ async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
     r = got[0]
     match, code, hint = r["match"], r["code"], r["hint"]
     if sure(r):
-        return {"verdict": "create", "suggest": {"code": code}, "note": f"Khớp đủ {code} (theo {r['how']})", "tag": "Khớp khoản phải thu"}
+        return {"verdict": "create", "suggest": {"code": code}, "note": _split_note(r) or f"Khớp đủ {code} (theo {r['how']})", "tag": "Khớp khoản phải thu"}
+    if r.get("split"):   # chia nhiều khoản nhờ SỐ HOÁ ĐƠN — đề xuất, kế toán kiểm rồi chấp nhận (số hoá đơn một mình chưa đủ chắc)
+        return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{_split_note(r)} — kiểm rồi chấp nhận", "tag": SPLIT_TAG}
     if match in ("short", "over"):
         return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{MATCH[match]} {code} — chênh {_vnd(r['diff'])}. {hint}", "tag": "Lệch số tiền"}
     if match == "settled":
@@ -282,15 +296,21 @@ async def add_statement_line(ctx: Ctx, inp: StatementLine) -> dict[str, Any]:
                                                                            "tag": "Đã nạp trước đó"}}
     if not code:
         return {"line_id": lid, "review": await _review(ctx, lid)}
-    from barista.modules.acct.reconcile import _apply, _matched
+    from barista.modules.acct.reconcile import _apply, _matched, refs_of, sure
 
     got = await _matched(ctx, [lid])
-    res = await _apply(ctx, got[0] if got else {"id": lid, "code": ""}, code, inp.confirm_payer)   # khoản khác khoản máy khớp ⇒ kiểm bên chuyển (0156)
+    r = got[0] if got else {"id": lid, "code": ""}
+    res = await _apply(ctx, r, code, inp.confirm_payer)   # khoản khác khoản máy khớp ⇒ kiểm bên chuyển (0156)
     diff = res["diff"]
+    # nhiều khoản mà máy KHÔNG chắc đúng bộ đó (chia theo số hoá đơn, hoặc người ghi bộ khác) ⇒ ngoại lệ tới khi người chấp nhận — một định nghĩa "chắc" (``sure``)
+    split_unsure = len(refs_of(code)) > 1 and not (r.get("split") and sure(r) and set(refs_of(r["code"])) == set(refs_of(code)))
+    verdict, tag = ("mismatch", "Lệch số tiền") if diff else ("mismatch", SPLIT_TAG) if split_unsure else ("create", "Khớp khoản phải thu")
     return {"line_id": lid, "payment_id": res["payment_id"], "code": res["code"], "task_id": res["task_id"],
-            "review": {"verdict": "mismatch" if diff else "create", "tag": "Lệch số tiền" if diff else "Khớp khoản phải thu",
-                       "note": (f"Ghi {_vnd(res['amount_vnd'])} vào {res['code']}"
-                                + (f" — {'thừa' if diff < 0 else 'thiếu'} {_vnd(abs(diff))}, giao việc xử lý chênh" if diff else ""))},
+            "review": {"verdict": verdict, "tag": tag,
+                       "note": ((_split_note({"split": res["parts"], "how": r.get("how") or "người chọn"}) if len(res["parts"]) > 1
+                                 else f"Ghi {_vnd(res['amount_vnd'])} vào {res['code']}")
+                                + (f" — {'thừa' if diff < 0 else 'thiếu'} {_vnd(abs(diff))}, giao việc xử lý chênh" if diff else "")
+                                + (" — kiểm rồi chấp nhận" if split_unsure and not diff else ""))},
             "summary": f"Nạp dòng và ghi {_vnd(res['amount_vnd'])} vào {res['code']}"}
 
 

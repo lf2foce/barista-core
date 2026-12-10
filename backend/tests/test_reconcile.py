@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from typing import Any
 
-from barista.modules.acct.reconcile import match_lines
+from barista.modules.acct.reconcile import match_lines, sure
 from tests.conftest import Who, ok, q
 
 D = date(2026, 11, 5)
@@ -38,6 +38,29 @@ def test_matching_rules() -> None:
     assert got["chuyen tien"]["match"] == "unmatched" and "HD-GD-HSR-03C01" in got["chuyen tien"]["hint"]
     assert got["TT HD-GD-HSR-09A09"]["match"] == "settled"
 
+
+
+def test_one_transfer_for_several_receivables_on_one_invoice_is_split_as_a_suggestion() -> None:
+    """Một hoá đơn gom nhiều khoản của cùng bên mua (nhiều căn) ⇒ một lần chuyển "theo HĐ số …" chia cho mọi khoản còn nợ khi TỔNG còn phải thu bằng đúng
+    số tiền. Số hoá đơn một mình chưa đủ chắc ⇒ gợi ý (người chấp nhận), không ghi hàng loạt."""
+    invs = [{**_inv(c, a, paid), "party": "CDT X", "invoice_no": "1C26TMG-0000277"}
+            for c, a, paid in (("HD-GD-X-A1", 10_000_000, 0), ("HD-GD-X-B2", 20_000_000, 5_000_000), ("HD-GD-X-C3", 30_000_000, 30_000_000))]
+    split, short = match_lines([_ln("Cong ty X thanh toan HHMG theo HD so277 ngay 30.11.2025", 25_000_000)], invs)[0], \
+        match_lines([_ln("TT theo hoa don 0000277", 24_000_000)], invs)[0]
+    assert (split["match"], split["how"], split["code"]) == ("full", "số hoá đơn", "HD-GD-X-A1, HD-GD-X-B2")   # khoản đã thu đủ không nhận thêm
+    assert split["split"] == [{"code": "HD-GD-X-A1", "amount_vnd": 10_000_000}, {"code": "HD-GD-X-B2", "amount_vnd": 15_000_000}]
+    assert not sure(split)
+    assert not short.get("split") and short["match"] != "full"   # tổng không bằng đúng ⇒ không đoán cách chia
+
+
+def test_one_transfer_naming_several_receivable_codes_is_a_sure_split() -> None:
+    invs = [_inv("HD-GD-HSR-10B06", 180_000_000), _inv("HD-GD-HSR-12A01", 90_000_000), _inv("HD-GD-HSR-3", 10_000_000), _inv("HD-GD-HSR-31", 20_000_000)]
+    both = match_lines([_ln("CDT TT HD-GD-HSR-10B06 va HD-GD-HSR-12A01", 270_000_000)], invs)[0]
+    assert (both["match"], both["how"], [p["code"] for p in both["split"]]) == ("full", "mã khoản", ["HD-GD-HSR-10B06", "HD-GD-HSR-12A01"]) and sure(both)
+    nested = match_lines([_ln("TT HD-GD-HSR-3 HD-GD-HSR-31", 30_000_000)], invs)[0]   # mã này nằm trong mã kia (đợt 3 / đợt 31) ⇒ quy tắc cũ: mã dài, không chia
+    assert nested["code"] == "HD-GD-HSR-31" and not nested.get("split")
+    off = match_lines([_ln("CDT TT HD-GD-HSR-10B06 va HD-GD-HSR-12A01", 260_000_000)], invs)[0]
+    assert off["match"] == "unmatched" and not off.get("split")
 
 
 def test_two_payments_for_one_invoice_are_counted_in_date_order() -> None:
