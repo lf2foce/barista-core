@@ -66,7 +66,7 @@ async def drop(p: Principal, name: str, data: bytes) -> executor.Result:
 async def rows(run_id: Any) -> dict[str, dict[str, Any]]:
     """Dòng của lô theo MÃ GIAO DỊCH (cột data) — trạng thái + loại."""
     got = await owner_val("""SELECT coalesce(jsonb_object_agg(data ->> 'bank_ref', jsonb_build_object('verdict', verdict, 'status', status, 'line', line,
-                                                                                                     'note', note, 'error', error, 'sources', sources, 'ask', ask)), '{}')
+                                                                                                     'note', note, 'error', error, 'sources', sources, 'ask', ask, 'data', data)), '{}')
                              FROM core.import_run_rows WHERE run_id = %s""", (run_id,))
     return dict(got or {})
 
@@ -294,6 +294,60 @@ async def test_when_the_asker_can_no_longer_write_the_answer_waits_for_any_write
     await ok(kt, "core.import_check", run_id=run_id)
     assert (await rows(run_id))[line.ref]["verdict"] == "create"
     assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, code) == 1
+
+
+async def _asked_row(co: dict[str, Any], party: str) -> tuple[str, Any, str, str, str]:
+    """Một dòng thiếu khoản + câu hỏi gửi sale1; trả (lô, dòng, mã câu hỏi, khoản A trùng số tiền, khoản B khác) — cả hai khoản của sale1, trùng tên bên chuyển."""
+    kt, s1 = await who(co, "ketoan"), await who(co, "sale1")
+    a = await receivable(co, 11_000_000 + uuid4().int % 900 * 1000, party, owner=s1)
+    b = await receivable(co, 12_000_000 + uuid4().int % 900 * 1000, party, owner=s1)
+    amount = int(await owner_val("SELECT amount_vnd FROM acct.receivables WHERE code = %s", (a,)))
+    line = tx(1, amount, "thanh toan", f"BA {party.split()[-1]}")
+    run_id = str((await drop(kt, f"{uuid4().hex[:6]}.xlsx", xlsx([line]))).output["run_id"])
+    row = (await rows(run_id))[line.ref]
+    assert row["verdict"] == "missing"
+    qid = (await ok(kt, "core.import_row_ask", run_id=run_id, line=row["line"], to=str(s1.user_id)))["question_id"]
+    assert {a, b} <= {o["value"] for o in await q(s1, "core.import_answer_options", question_id=qid)}
+    return run_id, line.ref, qid, a, b
+
+
+async def test_a_late_answer_never_overrides_what_the_accountant_already_chose(co: dict[str, Any]) -> None:
+    """Kế toán tự chọn khoản A trong lúc chờ; sales trả lời muộn khoản B ⇒ câu trả lời chỉ lưu ở câu hỏi, dòng giữ A, việc của sales đóng."""
+    kt, s1 = await who(co, "ketoan"), await who(co, "sale1")
+    run_id, ref, qid, a, b = await _asked_row(co, "CONG TY TRE HAN")
+    line = (await rows(run_id))[ref]["line"]
+    await ok(kt, "core.import_row_fix", run_id=run_id, line=line, cell="code", pick=a)
+    page = await q(s1, "core.import_question", question_id=qid)
+    assert page["blocks"][0]["title"] == "Câu hỏi không còn cần trả lời"   # sales thấy ngay, không phải đoán
+    got = await ok(s1, "core.import_answer", question_id=qid, choice=b)
+    await events.drain()
+    assert "không còn cần" in got["summary"]
+    row = (await rows(run_id))[ref]
+    assert row["data"]["code"] == a and row["sources"]["code"]["from"] == "pick" and row["verdict"] == "create"
+    assert row["ask"]["answer"] == b and row["ask"]["moot"]   # lịch sử: sales đã trả lời gì
+    assert await owner_val("SELECT status FROM flow.tasks WHERE source_ref = %s", (qid,)) == "done"
+    assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1
+    assert await payments_of(co, a) == 1 and await payments_of(co, b) == 0
+
+
+async def test_a_late_answer_does_not_touch_a_skipped_row_or_a_discarded_batch(co: dict[str, Any]) -> None:
+    kt, s1 = await who(co, "ketoan"), await who(co, "sale1")
+    run_id, ref, qid, _, b = await _asked_row(co, "CONG TY DA BO")
+    before = (await rows(run_id))[ref]
+    await ok(kt, "core.import_row_decide", run_id=run_id, line=before["line"], choice="skip")
+    await ok(s1, "core.import_answer", question_id=qid, choice=b)
+    await events.drain()
+    row = (await rows(run_id))[ref]
+    assert row["status"] == "skipped" and row["data"] == before["data"] and row["sources"] == before["sources"]
+    assert await owner_val("SELECT status FROM flow.tasks WHERE source_ref = %s", (qid,)) == "done"
+
+    run_id, ref, qid, _, b = await _asked_row(co, "CONG TY LO BO")
+    before = (await rows(run_id))[ref]
+    await ok(kt, "core.import_discard", run_id=run_id)
+    await ok(s1, "core.import_answer", question_id=qid, choice=b)
+    await events.drain()
+    row = (await rows(run_id))[ref]
+    assert row["data"] == before["data"] and row["ask"]["moot"] == "Lô đã bỏ"
 
 
 # ── chỉ khớp CHẮC mới ghi không cần xem từng dòng (một định nghĩa cho lô và nút ghi hàng loạt) ──

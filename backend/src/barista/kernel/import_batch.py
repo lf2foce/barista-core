@@ -521,6 +521,21 @@ def _asked_me(ctx: Ctx, r: dict[str, Any]) -> bool:
     return str(ctx.p.user_id) == (r["ask"] or {}).get("to")
 
 
+async def _moot(ctx: Ctx, r: dict[str, Any]) -> str | None:
+    """Câu hỏi HẾT HIỆU LỰC (lý do) hay còn — MỘT định nghĩa cho trả lời, bộ kiểm việc và trang câu hỏi. Lô đã bỏ, dòng đã xong (ghi / bỏ / chờ duyệt),
+    hoặc người xử lý lô đã tự chọn / gõ ô được hỏi trong lúc chờ ⇒ trả lời muộn không còn được điền vào dòng (không đè lựa chọn của người xử lý lô,
+    không đổi hồ sơ dòng đã ghi)."""
+    run = await ctx.one("SELECT state FROM core.import_runs WHERE id = %s", (r["run_id"],))
+    if run is None or run["state"] == "discarded":
+        return "Lô đã bỏ"
+    if r["status"] in FINAL:
+        return "Dòng đã xử lý xong"
+    src = (r["sources"] or {}).get((r["ask"] or {}).get("field")) or {}
+    if src.get("from") in ("pick", "typed"):
+        return f"{src.get('by') or 'Người xử lý lô'} đã tự chọn ô này"
+    return None
+
+
 @m.query("import_answer_options", resource=None, title="Lựa chọn trả lời")
 async def import_answer_options(ctx: Ctx, inp: QuestionRef) -> list[dict[str, str]]:
     r = await _question(ctx, inp.question_id)
@@ -546,14 +561,18 @@ async def import_answer(ctx: Ctx, inp: AnswerIn) -> dict[str, Any]:
     opts = {o["value"]: o["label"] for o in ask.get("options") or []}
     if inp.choice != NOT_MINE and inp.choice not in opts:
         raise Invalid("Chọn một trong các lựa chọn")
-    ask |= {"answer": inp.choice, "answer_label": opts.get(inp.choice, "Không phải của tôi / không biết"), "answered_by": ctx.p.name}
+    moot = await _moot(ctx, r)
+    ask |= {"answer": inp.choice, "answer_label": opts.get(inp.choice, "Không phải của tôi / không biết"), "answered_by": ctx.p.name,
+            **({"moot": moot} if moot else {})}
     data, sources = dict(r["data"] or {}), dict(r["sources"] or {})
-    if inp.choice != NOT_MINE:
+    if inp.choice != NOT_MINE and not moot:   # hết hiệu lực ⇒ chỉ lưu câu trả lời ở câu hỏi (lịch sử), không đụng dòng
         data[ask["field"]] = inp.choice
         sources[ask["field"]] = {"from": "answer", "by": ctx.p.name}
     await ctx.exec("UPDATE core.import_run_rows SET ask = %s, data = %s, sources = %s WHERE run_id = %s AND line = %s",
                    (Jsonb(ask), Jsonb(jsonable(data)), Jsonb(jsonable(sources)), r["run_id"], r["line"]))
     ctx.emit("subject.changed", kind=QUESTION, id=str(inp.question_id))   # việc của người được hỏi tự đóng (bộ kiểm "đã trả lời")
+    if moot:
+        return {"question_id": str(inp.question_id), "summary": f"Đã ghi nhận — câu hỏi không còn cần: {moot}"}
     if inp.choice != NOT_MINE:   # dòng tự chạy thử lại (bên nghe dưới) — đủ thì thành dòng chắc, người ghi lô chỉ còn bấm ghi
         ctx.emit("core.import_row_answered", run_id=str(r["run_id"]), line=r["line"], asked_by=ask["by"])
     return {"question_id": str(inp.question_id), "summary": f"Đã trả lời: {ask['answer_label']} — kế toán sẽ xem rồi ghi"}
@@ -591,8 +610,12 @@ async def import_question(ctx: Ctx, inp: QuestionRef) -> dict[str, Any]:
     if not _asked_me(ctx, r) and not (run and _can(ctx, _target(run["command"]))):
         raise Denied("Câu hỏi này không gửi cho bạn")
     blocks = [ui.b_list([{"title": f} for f in ask.get("facts") or []], "Thông tin")]
+    moot = ask.get("moot") or (await _moot(ctx, r) if ask.get("answer") is None else None)
     if ask.get("answer") is not None:
-        blocks.insert(0, ui.b_callout("ok", f"Đã trả lời: {ask.get('answer_label') or ''}".strip(": "), f"{ask.get('answered_by', '')}"))
+        blocks.insert(0, ui.b_callout("ok", f"Đã trả lời: {ask.get('answer_label') or ''}".strip(": "),
+                                      f"{ask.get('answered_by', '')}" + (f" — không điền vào dòng: {moot}" if moot else "")))
+    elif moot:
+        blocks.insert(0, ui.b_callout("muted", "Câu hỏi không còn cần trả lời", moot))
     else:
         acts = [ui.act("core.import_answer", "Trả lời", {"question_id": str(inp.question_id)}, "primary")] if _asked_me(ctx, r) else []
         blocks.insert(0, ui.b_callout("accent", ask["question"], f"{ask.get('by_name', '')} hỏi — chọn một trong {len(ask.get('options') or [])} lựa chọn",
@@ -604,7 +627,8 @@ async def import_question(ctx: Ctx, inp: QuestionRef) -> dict[str, Any]:
 async def subject_question(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
     r = await _question(ctx, inp.subject_id)
     ask = r["ask"]
-    return {"title": ask["question"], "owner_id": UUID(ask["to"]), "team_id": None, "state": "done" if ask.get("answer") is not None else "active",
+    done = ask.get("answer") is not None or await _moot(ctx, r) is not None
+    return {"title": ask["question"], "owner_id": UUID(ask["to"]), "team_id": None, "state": "done" if done else "active",
             "open": {"query": "core.import_question", "input": {"question_id": str(inp.subject_id)}}}
 
 
@@ -612,7 +636,10 @@ async def subject_question(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
 async def import_answered(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
     r = await _question(ctx, inp.subject_id)
     ask = r["ask"]
-    return {"status": "verified", "value": ask.get("answer_label") or "Đã trả lời"} if ask.get("answer") is not None else {"status": "missing", "value": "Chưa trả lời"}
+    if ask.get("answer") is not None:
+        return {"status": "verified", "value": ask.get("answer_label") or "Đã trả lời"}
+    moot = await _moot(ctx, r)   # hết hiệu lực ⇒ việc của người được hỏi đóng, không nhắc câu hỏi đã vô nghĩa
+    return {"status": "verified", "value": f"Không còn cần — {moot}"} if moot else {"status": "missing", "value": "Chưa trả lời"}
 
 
 # ── thẻ đối soát + lịch sử lô ──
