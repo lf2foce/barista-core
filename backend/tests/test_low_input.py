@@ -28,7 +28,7 @@ async def test_a_new_team_needs_no_typed_code(who: Who) -> None:
 
 
 async def test_receivable_pickers_replace_typed_codes_and_include_paid_ones(who: Who) -> None:
-    for name in ("acct.cancel_vat_invoice", "acct.adjust_vat_invoice", "acct.reverse_receipt", "acct.credit_receivable"):
+    for name in ("acct.cancel_invoice", "acct.adjust_invoice", "acct.reverse_receipt", "acct.credit_receivable"):
         spec = {f["key"]: f for f in forms.form_spec(registry.OPS[name])["fields"]}
         assert spec["code"].get("options_query") == "acct.receivable_any_options", name
     kt = await who("ketoan")

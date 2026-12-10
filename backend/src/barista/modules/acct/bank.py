@@ -475,39 +475,6 @@ def invoice_numbers_loose(memo: str) -> set[str]:
     return out
 
 
-class RecordInvoice(Input):
-    code: str = field("Khoản phải thu", options_query="acct.receivable_options", example="TT4K7Q2M")
-    invoice_no: str = field("Số hoá đơn", example="1C26TMG-0000050", max_length=40, aliases=("Số HĐ", "Số hoá đơn điện tử", "Ký hiệu - số"))
-    invoice_on: Day | None = field("Ngày hoá đơn", None, example="12/11/2026", aliases=("Ngày HĐ", "Ngày lập"), placeholder="Hôm nay")
-
-
-@m.command("record_invoice", resource="acct", title="Ghi số hoá đơn đã xuất", importable=True, agent="propose")
-async def record_invoice(ctx: Ctx, inp: RecordInvoice) -> dict[str, Any]:
-    """Kế toán phát hành hoá đơn (phần mềm hoá đơn điện tử) rồi ghi số vào khoản phải thu ⇒ bên trả ghi số này khi chuyển khoản, đối soát tự khớp;
-    người ghi = người xuất (lưu tên). Số đã dùng cho khoản của BÊN MUA KHÁC cùng pháp nhân ⇒ từ chối (một hoá đơn gom nhiều khoản của cùng bên mua được). Không đổi số tiền / sổ cái."""
-    no = inp.invoice_no.strip().upper()
-    if not re.fullmatch(r"[0-9A-Z/._-]{1,40}", no) or not invoice_number(no):
-        raise Invalid("Số hoá đơn: chữ số (có thể kèm ký hiệu, vd 1C26TMG-0000050)")
-    r = await ctx.one("SELECT id, code, entity_id, status, invoice_no, source, source_ref, party_id, party FROM acct.receivables WHERE code = %s FOR UPDATE",
-                      (inp.code.strip().upper(),))
-    if r is None:
-        raise NotFound(f"Không có khoản phải thu mã {inp.code}")
-    if r["status"] == "void":
-        raise Invalid(f"{r['code']} đã huỷ")
-    from barista.modules.acct.vat import has_active_invoice
-    if await has_active_invoice(ctx, r["id"]):   # 0165: số của hoá đơn GTGT đã ghi đi cùng bút toán thuế — đổi số = huỷ rồi ghi hoá đơn thay thế
-        raise Invalid(f"{r['code']} đã ghi hoá đơn GTGT {r['invoice_no']} — đổi số bằng huỷ hoá đơn rồi ghi hoá đơn thay thế")
-    # một hoá đơn có MỘT bên mua nhưng có thể gom nhiều khoản của bên đó (nhiều căn / nhiều đợt trên một hoá đơn) ⇒ chỉ từ chối khi số đã ghi cho khoản của BÊN MUA KHÁC
-    if other := await ctx.val("""SELECT code FROM acct.receivables WHERE entity_id = %s AND upper(invoice_no) = %s AND id <> %s AND status <> 'void'
-                                   AND (party_id IS DISTINCT FROM %s OR (party_id IS NULL AND lower(party) <> lower(%s))) LIMIT 1""",
-                              (r["entity_id"], no, r["id"], r["party_id"], r["party"])):
-        raise Invalid(f"Số hoá đơn {no} đã ghi cho {other} của bên mua khác")
-    await ctx.exec("UPDATE acct.receivables SET invoice_no = %s, invoice_on = %s, invoiced_by = core.me() WHERE id = %s",
-                   (no, inp.invoice_on or today(), r["id"]))
-    ctx.emit("acct.invoice_recorded", receivable_id=r["id"], code=r["code"], source=r["source"], source_ref=r["source_ref"], invoice_no=no)
-    return {"code": r["code"], "invoice_no": no, "summary": f"{r['code']}: hoá đơn số {no}" + (f" (thay {r['invoice_no']})" if r["invoice_no"] else "")}
-
-
 # ── Bản tin tiền về + tiền vào / ra theo tài khoản ──
 
 class DayIn(Input):
@@ -522,7 +489,8 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
     lines = await ctx.all("""SELECT l.id, l.amount_vnd, l.deducted_vnd, l.allocated_vnd, l.status, l.memo, l.payer, l.bank_ref, coalesce(b.label, '') AS account
                              FROM acct.bank_lines l LEFT JOIN acct.bank_accounts b ON b.id = l.bank_account_id
                              WHERE l.direction = 'in' AND l.received_on = %s AND l.status <> 'ignored' ORDER BY l.amount_vnd DESC""", (d,))
-    paid = await ctx.all("""SELECT r.code, r.invoice_no, r.party, r.label, p.amount_vnd, r.amount_vnd - r.paid_vnd AS rest
+    from barista.modules.acct.receivables import INVOICE_LIST
+    paid = await ctx.all(f"""SELECT r.code, {INVOICE_LIST} AS invoice_no, r.party, r.label, p.amount_vnd, r.amount_vnd - r.paid_vnd AS rest
                             FROM acct.payments p JOIN acct.receivables r ON r.id = p.receivable_id
                             WHERE p.line_id = ANY(%s) ORDER BY p.amount_vnd DESC""", ([x["id"] for x in lines],))
     month = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status <> 'ignored'"

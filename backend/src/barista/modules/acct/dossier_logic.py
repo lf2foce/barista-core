@@ -12,7 +12,7 @@ from itertools import combinations
 from typing import Any
 
 from barista.api import name_key
-from barista.modules.acct.bank import invoice_numbers_in
+from barista.modules.acct.bank import invoice_number, invoice_numbers_in
 
 MIN_SCORE = 30           # điểm tối thiểu để một khoản phải thu là ứng viên
 MAX_CANDIDATES = 5
@@ -52,7 +52,7 @@ def prepare(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out.append({**r, "rest": rest, "k_code": name_key(r["code"]), "k_party": name_key(r.get("party") or ""),
                     "k_keys": [k for x in r.get("match_keys") or [] if len(k := name_key(x)) >= 4],
                     "k_hints": [k for x in r.get("match_hints") or [] if len(k := name_key(x)) >= 4],
-                    "inv": str(int(n)) if (n := "".join(ch for ch in str(r.get("invoice_no") or "").rsplit("-", 1)[-1] if ch.isdigit())) else ""})
+                    "inv": {n for x in r.get("invoice_nos") or [] if (n := invoice_number(x))}})
     return out
 
 
@@ -87,7 +87,7 @@ def score_candidates(ln: dict[str, Any], recs: list[dict[str, Any]], vat: dict[s
             s, why = s + 50, [*why, REF_REASONS[0]]
         elif any(k in key for k in r["k_keys"]):
             s, why = s + 40, [*why, REF_REASONS[1]]
-        elif r["inv"] and r["inv"] in invs:
+        elif r["inv"] & invs:
             s, why = s + 40, [*why, REF_REASONS[2]]
         elif any(k in key for k in r["k_hints"]):
             s, why = s + 20, [*why, "mã gợi ý trong nội dung"]

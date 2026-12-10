@@ -104,7 +104,7 @@ async def test_open_group_is_capped_per_turn_and_big_groups_open_by_keyword(who:
     big = sum(1 for n in run.plan.rest if registry.OPS[n].module == "acct")
     assert big > toolset.GROUP_TOOLS_MAX
     res = toolset.open_group(run.plan, ["acct"], lambda n: True, query="hoá đơn GTGT")
-    assert res["status"] == "ok" and "acct.vat_invoices" in run.plan.visible and "Nhóm còn" in str(res["message"])
+    assert res["status"] == "ok" and "acct.invoices" in run.plan.visible and "Nhóm còn" in str(res["message"])
     stable = run.plan.stable or set()
     assert sum(1 for n in run.plan.visible if registry.OPS[n].module == "acct" and n not in stable) <= toolset.GROUP_TOOLS_MAX
     toolset.open_group(run.plan, ["talk"], lambda n: True)

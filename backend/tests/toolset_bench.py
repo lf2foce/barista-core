@@ -115,7 +115,7 @@ OUTSIDE: list[Case] = [
     Case("mkt", "Sổ thay đổi quảng cáo tuần này có gì?", ("mkt.ad_changes",)),
     Case("mkt", "Có ai nhắn gì trong trao đổi của tôi không?", ("talk.mine",)),
     Case("mkt", "Bài đào tạo nào tôi chưa làm?", ("training.my",)),
-    Case("ketoan", "Hoá đơn GTGT tháng này đã xuất những gì?", ("acct.vat_invoices",)),
+    Case("ketoan", "Hoá đơn GTGT tháng này đã xuất những gì?", ("acct.invoices",)),
     Case("ketoan", "Các kỳ kế toán nào đã khoá?", ("acct.periods",)),
     Case("ketoan", "Có ai nhắn gì cho tôi trong trao đổi không?", ("talk.mine",)),
 ]

@@ -21,6 +21,7 @@ from barista.kernel.clock import today
 from barista.kernel.errors import Invalid
 from barista.kernel.principal import Principal
 from barista.modules.acct.integrity import _AR_DRIFT
+from barista.modules.acct.receivables import INVOICE_LIST
 from barista.modules.acct.vat import ROUNDING, period_bounds, rate_on, split
 from tests import money_source
 from tests.conftest import Who, approved, edge, ok, owner_val, q
@@ -117,7 +118,7 @@ async def _bal(code: str, account: str) -> int:
 
 async def _ar(code: str) -> dict[str, Any]:
     return await owner_val("""SELECT json_build_object('amount', amount_vnd, 'fee', fee_vnd, 'paid', paid_vnd, 'credited', credited_vnd, 'status', status,
-                                                       'invoice_no', invoice_no) FROM acct.receivables WHERE code = %s""", (code,))
+                                                       'invoice_no', """ + INVOICE_LIST + """) FROM acct.receivables r WHERE code = %s""", (code,))
 
 
 async def _no_drift(code: str) -> None:
@@ -152,8 +153,10 @@ async def test_switch_off_by_default_and_unverified_rules_only_preview(who: Who)
     ketoan = await who("ketoan")
     f = await _fee(who)
     await _category(who, "thu_tat", treatment="standard", price_mode="exclusive")
-    # công tắc mặc định TẮT: không ghi được, khoản phải thu không có cột / nút hoá đơn GTGT (bản demo không đổi)
-    r = await executor.run(ketoan, "acct.issue_vat_invoice", {"code": f["code"], "category": "thu_tat", "symbol": _sym(), "number": _num()})
+    # công tắc mặc định TẮT: hoá đơn chỉ ghi số — nêu loại thuế / số thuế bị từ chối, không cột hoá đơn GTGT (bản demo không đổi)
+    r = await executor.run(ketoan, "acct.record_invoice", {"code": f["code"], "category": "thu_tat", "invoice_no": f"{_sym()}-{_num()}"})
+    assert r.status == "invalid" and "chưa bật" in str(r.error)
+    r = await executor.run(ketoan, "acct.record_invoice", {"code": f["code"], "tax_vnd": "1tr", "invoice_no": f"{_sym()}-{_num()}"})
     assert r.status == "invalid" and "chưa bật" in str(r.error)
     page = await q(ketoan, "acct.receivables", status="", q=f["code"])
     assert page["rows"][0]["vat"] == "" and "vat" not in {c["key"] for c in page["columns"]}
@@ -164,7 +167,7 @@ async def test_switch_off_by_default_and_unverified_rules_only_preview(who: Who)
         card = await q(ketoan, "acct.vat_preview", code=f["code"], category="thu_tat")
         assert card["blocks"][0]["items"][1]["value"] == f["fee"] // 10
         assert any(b.get("tone") == "warn" for b in card["blocks"])
-        r = await executor.run(ketoan, "acct.issue_vat_invoice", {"code": f["code"], "category": "thu_tat", "symbol": _sym(), "number": _num()})
+        r = await executor.run(ketoan, "acct.record_invoice", {"code": f["code"], "category": "thu_tat", "invoice_no": f"{_sym()}-{_num()}"})
         assert r.status == "invalid" and "chưa được kế toán xác minh" in str(r.error)
         assert await _bal(f["code"], "tax:vat_output") == 0 and (await _ar(f["code"]))["amount"] == f["fee"]
         assert (await q(ketoan, "acct.receivables", status="", q=f["code"]))["rows"][0]["vat"] == "ready"
@@ -180,7 +183,7 @@ async def test_exclusive_invoice_posts_balanced_entries_then_adjustment_reduces_
     await _category(who, "moi_gioi_t", treatment="standard", reducible=False, price_mode="exclusive", applies_to=money_source.REVENUE,
                     note="Thử — kế toán xác nhận ngành BĐS không được giảm")
     sym, num = _sym(), _num()
-    out = await ok(ketoan, "acct.issue_vat_invoice", code=code, symbol=sym, number=num)   # không chọn loại ⇒ loại áp mặc định cho tài khoản doanh thu của khoản
+    out = await ok(ketoan, "acct.record_invoice", code=code, invoice_no=f"{sym}-{num}")   # không chọn loại ⇒ loại áp mặc định cho tài khoản doanh thu của khoản
     tax = fee // 10
     assert (out["base_vnd"], out["tax_vnd"], out["gross_vnd"], out["rate_bps"]) == (fee, tax, fee + tax, 1000)
     # sổ cái: Nợ phải thu (gồm thuế) / Có doanh thu (chưa thuế) / Có thuế đầu ra — mỗi bút toán tổng 0 (DB kiểm), số dư theo khoản
@@ -191,19 +194,19 @@ async def test_exclusive_invoice_posts_balanced_entries_then_adjustment_reduces_
                               WHERE j.source_ref = %s GROUP BY j.id HAVING sum(p.amount_vnd) <> 0) x""", (code,)) == 0
     ar = await _ar(code)
     assert (ar["amount"], ar["fee"], ar["invoice_no"]) == (fee + tax, fee + tax, f"{sym}-{num}")
-    again = await ok(ketoan, "acct.issue_vat_invoice", code=code, symbol=sym, number=num)
+    again = await ok(ketoan, "acct.record_invoice", code=code, invoice_no=f"{sym}-{num}")
     assert again["created"] is False and await _bal(code, "tax:vat_output") == -tax       # ghi lại cùng số ⇒ không ghi lần hai
-    assert (await executor.run(ketoan, "acct.issue_vat_invoice", {"code": code, "symbol": sym, "number": _num()})).status == "conflict"
-    # đường cũ không đi vòng qua thuế: giấy báo có / ghi số hoá đơn khác trên khoản đã có hoá đơn GTGT bị chặn
+    # khoản đã xuất hoá đơn hết số phải thu ⇒ hoá đơn khác cho nó bị chặn (vượt phần chưa xuất)
+    assert (await executor.run(ketoan, "acct.record_invoice", {"code": code, "invoice_no": f"{sym}-{_num()}"})).status == "conflict"
+    # đường cũ không đi vòng qua thuế: giấy báo có trên khoản đã có hoá đơn ghi thuế bị chặn
     assert "Điều chỉnh giảm" in await _refused(ketoan, "acct.credit_receivable", {"code": code, "amount_vnd": "1tr", "reason": "thử đường cũ"})
-    assert (await executor.run(ketoan, "acct.record_invoice", {"code": code, "invoice_no": "1C26TZZ-99"})).status == "invalid"
     # bên trả chuyển đủ (gồm thuế) ⇒ đã thu đủ
     await ok(ketoan, "acct.record_payment", code=code, amount_vnd=fee + tax, bank_ref=f"VAT{uuid.uuid4().hex[:8]}")
     await events.drain()
     assert (await _ar(code))["status"] == "paid"
 
     # điều chỉnh giảm 11 triệu (đã gồm thuế) — qua phiếu duyệt; thuế tách theo mức của hoá đơn gốc: 10 triệu + 1 triệu
-    adj = await approved(ketoan, "acct.adjust_vat_invoice", code=code, reduce_vnd="11tr", reason="CĐT giảm phí theo biên bản thử", symbol=sym,
+    adj = await approved(ketoan, "acct.adjust_invoice", invoice=f"{sym}-{num}", reduce_vnd="11tr", reason="CĐT giảm phí theo biên bản thử", symbol=sym,
                          number=_num())
     assert (adj["base_vnd"], adj["tax_vnd"], adj["released_vnd"]) == (10_000_000, 1_000_000, 11_000_000)
     ar = await _ar(code)
@@ -212,7 +215,7 @@ async def test_exclusive_invoice_posts_balanced_entries_then_adjustment_reduces_
     assert await _bal(code, money_source.REVENUE) == -(fee - 10_000_000)
     await _no_drift(code)
     # đã có điều chỉnh ⇒ không huỷ được (xử lý tiếp bằng điều chỉnh)
-    assert "điều chỉnh" in await _refused(ketoan, "acct.cancel_vat_invoice", {"code": code, "reason": "thử huỷ sau điều chỉnh"})
+    assert "điều chỉnh" in await _refused(ketoan, "acct.cancel_invoice", {"invoice": f"{sym}-{num}", "reason": "thử huỷ sau điều chỉnh"})
     # tổng hợp kỳ của pháp nhân: phần bán ra 10% = hoá đơn − điều chỉnh, sổ cái khớp
     page = await q(ketoan, "acct.vat_summary", period=f"{today():%m/%Y}", entity_code=f["entity"])
     row = next(x for x in page["rows"] if x["id"] == "standard:1000")
@@ -229,43 +232,43 @@ async def test_inclusive_reduced_rate_cancel_is_reversal_and_replacement_gets_ne
     code, fee = f["code"], f["fee"]
     await _category(who, "dv_giam_t", treatment="standard", reducible=True, price_mode="inclusive")
     sym, num = _sym(), _num()
-    out = await ok(ketoan, "acct.issue_vat_invoice", code=code, category="dv_giam_t", symbol=sym, number=num, issued_on=today().isoformat())
+    out = await ok(ketoan, "acct.record_invoice", code=code, category="dv_giam_t", invoice_no=f"{sym}-{num}", invoice_on=today().isoformat())
     base, tax, _ = split(fee, 800, "inclusive")
     assert (out["rate_bps"], out["base_vnd"], out["tax_vnd"]) == (800, base, tax)          # hôm nay trong khoảng giảm (tới 31/12/2026)
     assert (await _ar(code))["amount"] == fee                                                # giá đã gồm thuế ⇒ phải thu không đổi
     assert await _bal(code, money_source.REVENUE) == -base and await _bal(code, "tax:vat_output") == -tax
-    refs = await owner_val("SELECT rule_refs FROM acct.vat_invoices WHERE id = %s", (out["invoice_id"],))
+    refs = await owner_val("SELECT rule_refs FROM acct.invoice_lines WHERE invoice_id = %s", (out["invoice_id"],))
     assert "vn-vat@2025-07-01:REDUCTION" in refs                                             # mức + quy tắc chụp lên hoá đơn
 
     # huỷ = phiếu duyệt rồi bút toán ĐẢO đúng bút toán thuế; bản ghi giữ nguyên (chỉ điền cột huỷ)
-    r = await executor.run(ketoan, "acct.cancel_vat_invoice", {"code": code, "reason": "Sai tên bên mua"})
+    r = await executor.run(ketoan, "acct.cancel_invoice", {"invoice": f"{sym}-{num}", "reason": "Sai tên bên mua"})
     assert r.status == "pending_approval"
-    gone = await approved(ketoan, "acct.cancel_vat_invoice", code=code, reason="Sai tên bên mua")
+    gone = await approved(ketoan, "acct.cancel_invoice", invoice=f"{sym}-{num}", reason="Sai tên bên mua")
     assert gone["reversed_tax_vnd"] == tax
     assert await _bal(code, "tax:vat_output") == 0 and await _bal(code, money_source.REVENUE) == -fee
     assert await owner_val("""SELECT count(*) FROM ledger.journals r JOIN ledger.journals o ON o.id = r.reverses
-                              WHERE o.idempotency_key = %s""", (f"acct.vat:{out['invoice_id']}",)) == 1
+                              WHERE o.idempotency_key = %s""", (f"acct.invoice:{out['invoice_id']}:1",)) == 1
     assert (await _ar(code))["invoice_no"] == ""
     # số đã cấp không cấp lại; hoá đơn thay thế mang số mới
-    assert (await executor.run(ketoan, "acct.issue_vat_invoice", {"code": code, "category": "dv_giam_t", "symbol": sym, "number": num})).status == "conflict"
-    rep = await ok(ketoan, "acct.issue_vat_invoice", code=code, category="dv_giam_t", symbol=sym, number=_num())
+    assert (await executor.run(ketoan, "acct.record_invoice", {"code": code, "category": "dv_giam_t", "invoice_no": f"{sym}-{num}"})).status == "conflict"
+    rep = await ok(ketoan, "acct.record_invoice", code=code, category="dv_giam_t", invoice_no=f"{sym}-{_num()}")
     assert rep["tax_vnd"] == tax and await _bal(code, "tax:vat_output") == -tax
     # rào cuối ở DB: hoá đơn chỉ thêm
     with pytest.raises(psycopg.errors.RaiseException, match="chỉ thêm"):
         async with db.owner_tx() as conn:
-            await conn.execute("UPDATE acct.vat_invoices SET tax_vnd = 0 WHERE id = %s", (rep["invoice_id"],))
+            await conn.execute("UPDATE acct.invoice_lines SET tax_vnd = 0 WHERE invoice_id = %s", (rep["invoice_id"],))
     with pytest.raises(psycopg.errors.RaiseException, match="không xoá"):
         async with db.owner_tx() as conn:
-            await conn.execute("DELETE FROM acct.vat_invoices WHERE id = %s", (out["invoice_id"],))
+            await conn.execute("DELETE FROM acct.invoices WHERE id = %s", (out["invoice_id"],))
 
 
 async def test_exempt_invoice_has_no_tax_entry_and_reports_line_26(who: Who, verified_law: None, vat_on: None) -> None:
     ketoan = await who("ketoan")
     f = await _fee(who)
     await _category(who, "khong_chiu_t", treatment="exempt")
-    out = await ok(ketoan, "acct.issue_vat_invoice", code=f["code"], category="khong_chiu_t", symbol=_sym(), number=_num())
+    out = await ok(ketoan, "acct.record_invoice", code=f["code"], category="khong_chiu_t", invoice_no=f"{_sym()}-{_num()}")
     assert out["tax_vnd"] == 0 and out["rate_bps"] is None
-    assert await owner_val("SELECT journal_id FROM acct.vat_invoices WHERE id = %s", (out["invoice_id"],)) is None
+    assert await owner_val("SELECT journal_id FROM acct.invoice_lines WHERE invoice_id = %s", (out["invoice_id"],)) is None
     page = await q(ketoan, "acct.vat_summary", period=f"Q{(today().month - 1) // 3 + 1}/{today().year}", entity_code=f["entity"])
     row = next(x for x in page["rows"] if x["id"] == "exempt:None")
     assert row["line"] == "26" and row["tax_vnd"] is None and row["base_vnd"] >= f["fee"]
@@ -275,32 +278,33 @@ async def test_permissions_sale_cannot_accountant_can_agent_only_proposes(who: W
     ketoan = await who("ketoan")
     f = await _fee(who)
     await _category(who, "quyen_t", treatment="standard", price_mode="exclusive")
-    inp = {"code": f["code"], "category": "quyen_t", "symbol": _sym(), "number": _num()}
-    assert (await executor.run(f["sale"], "acct.issue_vat_invoice", inp)).status == "denied"
-    assert (await executor.run(await who("salesadmin"), "acct.issue_vat_invoice", inp)).status in ("denied", "not_found")
+    no = f"{_sym()}-{_num()}"
+    inp = {"code": f["code"], "category": "quyen_t", "invoice_no": no}
+    assert (await executor.run(f["sale"], "acct.record_invoice", inp)).status == "denied"
+    assert (await executor.run(await who("salesadmin"), "acct.record_invoice", inp)).status in ("denied", "not_found")
     assert (await executor.run(f["sale"], "acct.set_tax_category", {"code": "sale_t", "label": "x", "treatment": "exempt"})).status == "denied"
     assert (await executor.query(f["sale"], "acct.vat_summary", {})).status == "denied"
     # trợ lý của kế toán: chỉ thành thẻ đề xuất, sổ không đổi
-    r = await executor.run(ketoan.as_agent(), "acct.issue_vat_invoice", inp)
-    assert r.status == "proposed" and r.output["command"] == "acct.issue_vat_invoice"
-    assert await owner_val("SELECT count(*) FROM acct.vat_invoices v JOIN acct.receivables r ON r.id = v.receivable_id WHERE r.code = %s", (f["code"],)) == 0
+    r = await executor.run(ketoan.as_agent(), "acct.record_invoice", inp)
+    assert r.status == "proposed" and r.output["command"] == "acct.record_invoice"
+    assert await owner_val("SELECT count(*) FROM acct.invoice_lines l JOIN acct.receivables r ON r.id = l.receivable_id WHERE r.code = %s", (f["code"],)) == 0
     assert (await executor.run(ketoan.as_agent(), "acct.set_tax_category", {"code": "agent_t", "label": "x", "treatment": "exempt"})).status == "proposed"
     # người bấm xác nhận = kế toán chạy đúng đầu vào đó
-    await ok(ketoan, "acct.issue_vat_invoice", **r.output["input"])
+    await ok(ketoan, "acct.record_invoice", **r.output["input"])
     assert await _bal(f["code"], "tax:vat_output") == -(f["fee"] // 10)
     # huỷ do người xin không tự duyệt: kế toán gửi ⇒ phiếu chờ giám đốc
-    assert (await executor.run(ketoan, "acct.cancel_vat_invoice", {"code": f["code"], "reason": "thử quyền"})).status == "pending_approval"
+    assert (await executor.run(ketoan, "acct.cancel_invoice", {"invoice": no, "reason": "thử quyền"})).status == "pending_approval"
 
 
 async def test_other_company_sees_no_invoices_or_categories(who: Who, verified_law: None, vat_on: None) -> None:
     ketoan = await who("ketoan")
     f = await _fee(who)
     await _category(who, "rls_t", treatment="standard", price_mode="exclusive")
-    out = await ok(ketoan, "acct.issue_vat_invoice", code=f["code"], category="rls_t", symbol=_sym(), number=_num())
+    out = await ok(ketoan, "acct.record_invoice", code=f["code"], category="rls_t", invoice_no=f"{_sym()}-{_num()}")
     # RLS (lưới cuối, không qua lệnh): kế toán thấy; công ty khác và sale (phạm vi own, khoản không phải của mình) không thấy dòng nào
     for p, n in ((ketoan, 1), (await who("admin", other=True), 0), (f["sale"], 0)):
         async with db.tenant_tx(p, read_only=True) as conn:
-            cur = await conn.execute("SELECT count(*) AS n FROM acct.vat_invoices WHERE id = %s", (out["invoice_id"],))
+            cur = await conn.execute("SELECT count(*) AS n FROM acct.invoices WHERE id = %s", (out["invoice_id"],))
             assert (row := await cur.fetchone()) is not None and row["n"] == n, p.email
             cur = await conn.execute("SELECT count(*) AS n FROM acct.tax_categories WHERE code = 'rls_t'")
             assert (row := await cur.fetchone()) is not None and row["n"] == (1 if p is ketoan else 0), p.email

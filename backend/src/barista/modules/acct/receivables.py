@@ -63,6 +63,25 @@ NATURE = {"revenue": "Doanh thu", "pass_through": "Thu hộ", "deposit": "Tiền
 NATURE_TONES = {"revenue": "green", "pass_through": "blue", "deposit": "purple", "deferred": "teal"}
 AR_STATUS = {"open": "Chưa thu", "partial": "Thu một phần", "paid": "Đã thu", "void": "Đã huỷ"}
 AR_TONES = {"open": "orange", "partial": "blue", "paid": "green", "void": "gray"}
+# số hoá đơn còn hiệu lực của MỘT khoản (đối soát / hồ sơ / danh sách đọc chung) — mảng "ký hiệu-số" của hoá đơn (không phải điều chỉnh) chưa huỷ, đã có số
+INVOICE_NOS: LiteralString = """(SELECT coalesce(array_agg(DISTINCT CASE WHEN i.symbol <> '' THEN i.symbol || '-' || i.number ELSE i.number END)
+                                  FILTER (WHERE i.number <> ''), '{}')
+                  FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+                  WHERE l.receivable_id = r.id AND i.kind = 'invoice' AND i.cancelled_on IS NULL)"""
+INVOICE_ON: LiteralString = """(SELECT min(i.issued_on) FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+                 WHERE l.receivable_id = r.id AND i.kind = 'invoice' AND i.cancelled_on IS NULL)"""
+INVOICE_TEXT: LiteralString = f"array_to_string({INVOICE_NOS}, ' ')"   # ô Tìm / ⌘K khớp cả số hoá đơn (ADR 0286 — số ở dòng hoá đơn, không ở khoản)
+INVOICE_LIST: LiteralString = f"array_to_string({INVOICE_NOS}, ', ')"   # cột "Số hoá đơn" / trường invoice_no đọc chung
+
+
+def net_paid(paid: int, amount: int, vat: int) -> int:
+    """Phần đã thu CHƯA GỒM THUẾ của một khoản (0286): thuế chia theo tỉ lệ đã thu / số phải thu, làm tròn nửa lên — thu đủ ⇒ trừ đúng toàn bộ thuế.
+    Gói tính hoa hồng / doanh thu theo tiền thu dùng số này, không tự chia lại."""
+    if not vat or amount <= 0:
+        return paid
+    return paid - (2 * paid * vat + amount) // (2 * amount)
+
+
 def _revenue_accounts() -> set[str]:
     """Tài khoản doanh thu gói ngành dùng được cho khoản phải thu chung = mọi tài khoản doanh thu đã khai (module gói tự khai)."""
     return {c for c, (_, kind) in ledger.ACCOUNTS.items() if kind == "revenue"}
@@ -310,7 +329,7 @@ async def void_receivables(ctx: Ctx, inp: VoidReceivables) -> dict[str, Any]:
                             WHERE source = %s AND starts_with(source_ref, %s)
                             AND due_on > %s AND status IN ('open', 'partial') FOR UPDATE""", (inp.source, inp.ref_prefix, inp.due_after))
     voided, kept = [], []
-    from barista.modules.acct.vat import has_active_invoice
+    from barista.modules.acct.invoices import has_active_invoice
     for r in rows:
         if r["paid_vnd"] > 0 or await has_active_invoice(ctx, r["id"]):   # 0165: đã có hoá đơn GTGT ⇒ kế toán huỷ / điều chỉnh hoá đơn, không huỷ ngầm
             kept.append(r["code"])
@@ -334,7 +353,7 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
     find = SearchTerms(inp.q)
     rows = await ctx.all(
         """SELECT r.id, r.code, r.label, r.party, r.nature, r.amount_vnd, r.paid_vnd, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on,
-                  r.status, r.payee_name, e.code AS entity, r.invoice_no, r.category, r.credited_vnd,
+                  r.status, r.payee_name, e.code AS entity, """ + INVOICE_LIST + """ AS invoice_no, r.category, r.credited_vnd,
                   (r.status IN ('open', 'partial') AND r.due_on < core.today()) AS overdue, core.today() - r.due_on AS late_days
            FROM acct.receivables r JOIN core.legal_entities e ON e.id = r.entity_id
            WHERE (%(s)s = '' OR (%(s)s IN ('open', 'late') AND r.status IN ('open', 'partial')) OR r.status = %(s)s)
@@ -346,11 +365,12 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
     from barista.modules.acct.vat import VAT_ON
     vat_on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, VAT_ON)
     invoiced = {r["receivable_id"] for r in await ctx.all(
-        "SELECT receivable_id FROM acct.vat_invoices WHERE kind = 'invoice' AND cancelled_on IS NULL AND receivable_id = ANY(%s)",
+        """SELECT l.receivable_id FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+           WHERE i.taxed AND i.kind = 'invoice' AND i.cancelled_on IS NULL AND l.receivable_id = ANY(%s)""",
         ([r["id"] for r in rows],))} if vat_on and rows else set()
     for r in rows:
         r["late"] = f"Quá hạn {r['late_days']} ngày" if r.pop("overdue") else ""
-        # 0165: chỉ THÊM trường — nút "Ghi hoá đơn GTGT" hiện khi công ty bật thuế và khoản chưa có hoá đơn còn hiệu lực
+        # 0165 / 0286: chỉ THÊM trường — cột "Hoá đơn GTGT" khi công ty bật thuế: khoản đã có hoá đơn ghi thuế còn hiệu lực hay chưa
         r["vat"] = "" if not vat_on or r["status"] == "void" else "issued" if r["id"] in invoiced else "ready"
     open_rows = [r for r in rows if r["status"] in ("open", "partial")]
     late = [r for r in open_rows if r["late"]]
@@ -377,7 +397,7 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
 
 
 # trường ô "Tìm" của Khoản phải thu và nguồn ⌘K cùng khớp (một chỗ khai)
-AR_FIND: tuple[LiteralString, ...] = ("r.code", "r.label", "r.party", "r.source_ref", "r.invoice_no")
+AR_FIND: tuple[LiteralString, ...] = ("r.code", "r.label", "r.party", "r.source_ref", INVOICE_TEXT)
 
 
 @m.search("search_receivables", "Khoản phải thu", resource="acct", rank=35, more=("acct.receivables", {"status": ""}))
@@ -388,7 +408,7 @@ async def search_receivables(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
     rows = await ctx.all(
         f"""SELECT r.code, r.label, r.party, r.status, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on FROM acct.receivables r
             WHERE {t.match(*AR_FIND)}
-            ORDER BY {t.rank("r.code", "r.invoice_no", "r.source_ref")}, (r.status IN ('open', 'partial')) DESC, r.due_on DESC LIMIT %(_n)s""", t.params)
+            ORDER BY {t.rank("r.code", INVOICE_TEXT, "r.source_ref")}, (r.status IN ('open', 'partial')) DESC, r.due_on DESC LIMIT %(_n)s""", t.params)
     return [{"title": f"{r['code']} — {r['label']}",
              "subtitle": " · ".join(x for x in (r["party"], f"còn {dong(r['remaining_vnd'])}" if r["status"] in ("open", "partial") else "",
                                                 f"hạn {r['due_on']:%d/%m/%Y}" if r["due_on"] else "") if x),
@@ -550,18 +570,24 @@ class ForSource(Input):
              "chỉ mã người xem thấy qua RLS của gói khi công ty bật công tắc; trước khi huỷ gói bán: đợt đã thu của gói sắp huỷ. Gói nguồn cũng "
              "hỏi MỌI khoản phí của nguồn mình trong công ty (tham chiếu \"\") — màn / ô chọn khoản phí (quyền Kế toán), đối chiếu phí (chỉ kiểm acct read), bộ "
              "kiểm hồ sơ, sức khoẻ, dòng tiền, chặn tắt gói. Trả từng khoản: id, code, source, source_ref, label, party, nature, số tiền "
-             "(amount / fee / paid), issued_on, due_on, status, created_at, last_paid_at, invoice_no / invoice_on (số hoá đơn đã xuất — 0151), category (mục khoản thu — api 1.54).")
+             "(amount / fee / paid), issued_on, due_on, status, created_at, last_paid_at, invoice_no / invoice_on (các số hoá đơn còn hiệu lực, cách nhau dấu phẩy / ngày lập sớm nhất — đọc từ dòng hoá đơn, 0286), category (mục khoản thu — api 1.54), "
+             "vat_vnd (thuế GTGT trên hoá đơn đã ghi thuế còn hiệu lực, sau điều chỉnh) và paid_net_vnd (phần đã thu chưa gồm thuế, chia theo tỉ lệ — gói tính "
+             "hoa hồng / doanh thu theo tiền thu chưa thuế — 0286).")
 async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
     """Cho gói nguồn hiện lịch thu trên hồ sơ của mình (hợp đồng thuê…). Gói nguồn chỉ hỏi đối tượng NGƯỜI XEM đã thấy (RLS bên nguồn) — số
     tiền ở đây là của chính đối tượng đó."""
     ctx.owned_by(inp.source_prefix.split(".")[0], f"Nguồn {inp.source_prefix}")   # gói chỉ đọc khoản phải thu của nguồn CỦA MÌNH ("" / tiền tố chung ⇒ Denied)
     if not inp.ref_prefixes:
         return []
-    return await ctx.all(
+    rows = await ctx.all(
         """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
-                  r.status, r.created_at, r.invoice_no, r.invoice_on, r.category, (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at
+                  r.status, r.created_at, """ + INVOICE_LIST + """ AS invoice_no, """ + INVOICE_ON + """ AS invoice_on, r.category,
+                  (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd
            FROM acct.receivables r WHERE starts_with(r.source, %s) AND r.source_ref LIKE ANY(%s) ORDER BY r.due_on, r.source_ref""",
         (inp.source_prefix, [r.replace("%", "").replace("_", r"\_") + "%" for r in inp.ref_prefixes]))
+    for x in rows:
+        x["paid_net_vnd"] = net_paid(x["paid_vnd"], x["amount_vnd"], x["vat_vnd"])
+    return rows
 
 
 class TotalsFor(Input):

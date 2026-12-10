@@ -56,8 +56,8 @@ Pack("finance", "Tài chính",
              ("receivable_correction", "Sửa khoản phải thu / đảo phiếu thu", ({"kind": "role", "role": "director"},)),),
      approval_rules=(("acct.credit_receivable", "receivable_correction"), ("acct.debit_receivable", "receivable_correction"),
                     ("acct.reverse_receipt", "receivable_correction"),
-                     # 0165: huỷ / điều chỉnh giảm hoá đơn GTGT cũng là tiền đi ngược — cùng chuỗi
-                     ("acct.cancel_vat_invoice", "receivable_correction"), ("acct.adjust_vat_invoice", "receivable_correction"),
+                     # 0165 / 0286: huỷ / điều chỉnh giảm hoá đơn cũng là tiền đi ngược — cùng chuỗi
+                     ("acct.cancel_invoice", "receivable_correction"), ("acct.adjust_invoice", "receivable_correction"),
                      # 0170: huỷ phiếu chi phí (đảo bút toán chi / phải trả bên bán) — cùng chuỗi sửa tiền
                      ("acct.cancel_expense", "receivable_correction"),
                      # 0183: chuyển pháp nhân của phiếu chi phí = đảo + ghi lại — cùng chuỗi sửa tiền
@@ -168,7 +168,7 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
                         A("acct.credit_receivable", "Giảm phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.reverse_receipt", "Đảo phiếu thu", bind={"code": "code"}, when={"status": ["partial", "paid"]}),
-                        A("acct.issue_vat_invoice", "Ghi hoá đơn GTGT", bind={"code": "code"}, when={"vat": ["ready"]}),
+                        A("acct.record_invoice", "Ghi hoá đơn", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),   # 0286
                         A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]}))),   # 0281
 ), order=70, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh
 # Menu Kế toán theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
@@ -217,14 +217,15 @@ m.screens("settings", (
     Screen("tax_categories", "Loại thuế GTGT", "tag", "acct.tax_category_list", min_scope="all", pinnable=False, group=G_SETUP,
            actions=(A("acct.set_tax_category", style="primary"),)),
 ), rank=90)
-# 0165: thuế GTGT đầu ra — màn có sẵn, nhưng ghi được chỉ khi công ty bật acct.vat_enabled (mặc định tắt)
+# 0286: hoá đơn đã xuất — MỘT nguồn cho mọi công ty (chưa bật thuế: chỉ có số để đối soát; bật acct.vat_enabled: ghi sổ thuế đầu ra — 0165)
 m.screens("accounting", (
-    Screen("vat_invoices", "Thuế GTGT", "doc.text", "acct.vat_invoices", min_scope="all", pinnable=False, group=G_BOOK, tab="Hoá đơn",
-           actions=(A("acct.issue_vat_invoice", "Ghi hoá đơn GTGT", style="primary"),),
-           row_actions=(A("acct.adjust_vat_invoice", "Điều chỉnh giảm", bind={"code": "code"}, when={"state": ["active"]}),
-                        A("acct.cancel_vat_invoice", "Huỷ hoá đơn", bind={"code": "code"}, when={"state": ["active"]}, style="destructive"))),
+    Screen("invoices", "Hoá đơn", "doc.text", "acct.invoices", min_scope="all", pinnable=False, group=G_BOOK, tab="Hoá đơn",
+           actions=(A("acct.record_invoice", "Ghi hoá đơn", style="primary"),),
+           row_actions=(A("acct.set_invoice_number", "Điền / sửa số", bind={"invoice": "id"}, when={"state": ["missing"]}, style="primary"),
+                        A("acct.adjust_invoice", "Điều chỉnh giảm", bind={"invoice": "id"}, when={"state": ["active"], "taxed": [True]}),
+                        A("acct.cancel_invoice", "Huỷ hoá đơn", bind={"invoice": "id"}, when={"state": ["active", "missing"]}, style="destructive"))),
     Screen("vat_summary", "Tổng hợp thuế GTGT", "percent", "acct.vat_summary", min_scope="all", pinnable=False, group=G_BOOK,
-           tab_of="vat_invoices", tab="Tổng hợp"),
+           tab_of="invoices", tab="Tổng hợp thuế"),
 ), rank=45)
 
 
@@ -238,6 +239,7 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     expenses,
     goods,
     intercompany,
+    invoices,
     ledger_read,
     periods,
     placements,

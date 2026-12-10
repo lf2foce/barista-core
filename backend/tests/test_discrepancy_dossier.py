@@ -28,7 +28,7 @@ D = date(2026, 11, 5)
 
 def _recs(*specs: tuple[str, int, int, str]) -> list[dict[str, Any]]:
     return L.prepare([{"id": c, "code": c, "source": "x.fee", "party": party, "amount_vnd": amt, "paid_vnd": paid, "due_on": D, "status": "open" if paid < amt else "paid",
-                       "nature": "revenue", "match_hints": [], "match_keys": [], "entity_id": "E1", "invoice_no": "", "owner_id": None} for c, amt, paid, party in specs])
+                       "nature": "revenue", "match_hints": [], "match_keys": [], "entity_id": "E1", "invoice_nos": [], "owner_id": None} for c, amt, paid, party in specs])
 
 
 def _ln(memo: str, amount: int, payer: str = "") -> dict[str, Any]:
@@ -227,7 +227,7 @@ async def test_vat_short_uses_company_invoice_data_and_vat_gap_is_followed_up(wh
     owner = await _owner_is(who, "ketoan")
     f = await _recv(who, _amt())
     await _category(who, "thu_dossier", treatment="standard", reducible=False, price_mode="exclusive")
-    await ok(owner, "acct.issue_vat_invoice", code=f["code"], category="thu_dossier", symbol=_sym(), number=_num())
+    await ok(owner, "acct.record_invoice", code=f["code"], category="thu_dossier", invoice_no=f"{_sym()}-{_num()}")
     ar = await _ar(f["code"])
     tax = ar["amount"] - f["fee"]
     assert tax == split(f["fee"], 1000, "exclusive")[1]

@@ -186,8 +186,8 @@ async def test_upgrade_installs_owner_chain_rules_once_for_an_existing_company()
         assert await _rules(tid) == {"flow.request_vendor": "outsource", "acct.credit_receivable": "receivable_correction",
                                      "acct.debit_receivable": "receivable_correction",   # + tăng phải thu cùng khoản (api 1.90)
                                      "acct.reverse_receipt": "receivable_correction",   # + luật mặc định của gói Tài chính (0156)
-                                     "acct.cancel_vat_invoice": "receivable_correction",
-                                     "acct.adjust_vat_invoice": "receivable_correction",   # + huỷ / điều chỉnh hoá đơn GTGT (0165)
+                                     "acct.cancel_invoice": "receivable_correction",
+                                     "acct.adjust_invoice": "receivable_correction",   # + huỷ / điều chỉnh hoá đơn (0165 / 0286)
                                      "acct.cancel_expense": "receivable_correction",       # + huỷ phiếu chi phí (0170)
                                      "acct.transfer_expense_entity": "receivable_correction",   # + chuyển pháp nhân phiếu chi phí (0183)
                                      "acct.write_off_dossier": "receivable_correction",   # + xoá phần thiếu của khoản lệch (0223)

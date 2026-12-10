@@ -5,11 +5,8 @@
 * LOẠI THUẾ là DỮ LIỆU CÔNG TY (``acct.tax_categories``): mỗi loại chọn cách tính theo luật, có được giảm 2% không (danh mục loại trừ do kế toán đối chiếu —
   vd kinh doanh bất động sản không được giảm), số tiền của khoản phải thu là giá ĐÃ hay CHƯA gồm thuế, áp mặc định cho tài khoản doanh thu / nguồn nào.
   Câu hỏi chờ khách (phí môi giới chịu 8% hay 10%, học phí có thuộc diện không chịu thuế) là CHỌN LOẠI, không phải sửa code.
-* GHI HOÁ ĐƠN (``issue_vat_invoice``): kế toán xuất hoá đơn ở phần mềm hoá đơn điện tử (đầu nối nhà cung cấp: lát sau) rồi ghi ký hiệu + số ở đây; code
-  CHỤP mức + mã quy tắc lên bản ghi, tách thuế, ghi sổ: tổng hợp lại = Nợ phải thu (gồm thuế) / Có doanh thu (chưa thuế) / Có thuế GTGT đầu ra. Giá đã gồm
-  thuế ⇒ bút toán chuyển phần thuế từ doanh thu sang thuế phải nộp; giá chưa gồm thuế ⇒ phải thu tăng thêm phần thuế.
-* SỬA: huỷ hoá đơn (lập thay thế) = bút toán ĐẢO của bút toán thuế; điều chỉnh GIẢM = hoá đơn điều chỉnh (số riêng) + giảm phải thu qua đúng đường giấy
-  báo có (0156) với phần thuế tách theo mức của hoá đơn gốc. Cả hai qua chuỗi duyệt ``receivable_correction`` (người xin không tự duyệt).
+* GHI HOÁ ĐƠN: một nguồn ``acct.invoices`` + ``acct.invoice_lines`` (``invoices.py``, ADR 0286) — kế toán xuất hoá đơn ở phần mềm hoá đơn điện tử rồi
+  ghi ký hiệu + số + các khoản trên hoá đơn; số thuế theo chứng từ khi điền, không thì tính ở đây (``rate_on`` / ``split``). Huỷ / điều chỉnh giảm ở đó.
 * TỔNG HỢP KỲ theo pháp nhân (``vat_summary``): doanh thu + thuế đầu ra theo mức ⇒ số cho tờ khai 01/GTGT. Thuế đầu vào: từ phiếu chi phí đã ghi khấu trừ (ADR 0170, expenses.py).
 
 Công tắc ``acct.vat_enabled`` mặc định TẮT ⇒ công ty chưa bật không đổi gì (bản demo giữ nguyên).
@@ -18,17 +15,14 @@ Công tắc ``acct.vat_enabled`` mặc định TẮT ⇒ công ty chưa bật kh
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
-from uuid import UUID, uuid4
 
 from pydantic import BeforeValidator
 
 from barista.api import (
-    Conflict,
     Ctx,
     Day,
     Input,
     Invalid,
-    Money,
     NoInput,
     NotFound,
     company_settings,
@@ -41,9 +35,7 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
-from barista.modules.acct.common import _vnd, locked_message, receivable_subject
-from barista.modules.acct.corrections import _day, _need_approval, _need_books, reduce_receivable
-from barista.modules.acct.receivables import _target
+from barista.modules.acct.common import _vnd
 
 LAW = "vn-vat"
 OUTPUT = "tax:vat_output"
@@ -245,16 +237,6 @@ async def _category(ctx: Ctx, code: str, r: dict[str, Any]) -> dict[str, Any]:
     return rows[0]
 
 
-async def _active(ctx: Ctx, receivable_id: UUID, *, lock: bool = False) -> dict[str, Any] | None:
-    return await ctx.one("SELECT * FROM acct.vat_invoices WHERE receivable_id = %s AND kind = 'invoice' AND cancelled_on IS NULL"
-                         + (" FOR UPDATE" if lock else ""), (receivable_id,))
-
-
-async def has_active_invoice(ctx: Ctx, receivable_id: UUID) -> bool:
-    """Khoản đã có hoá đơn GTGT còn hiệu lực ⇒ mọi đường giảm / huỷ khoản phải đi qua huỷ / điều chỉnh hoá đơn (một thẩm quyền — sổ thuế không lệch)."""
-    return await _active(ctx, receivable_id) is not None
-
-
 async def _plan(ctx: Ctx, r: dict[str, Any], category: str, price_mode: str, on: date) -> dict[str, Any]:
     """Phép tính của một hoá đơn trên khoản ``r`` — dùng chung cho xem trước và ghi thật (cùng một hàm, không hai cách tính)."""
     if r["status"] == "void":
@@ -271,17 +253,6 @@ async def _plan(ctx: Ctx, r: dict[str, Any], category: str, price_mode: str, on:
     base, tax, gross = split(r["amount_vnd"], rate.rate_bps, mode, rate.rounding)
     return {"category": cat["code"], "category_label": cat["label"], "rate": rate, "price_mode": mode, "base": base, "tax": tax, "gross": gross,
             "added": tax if mode == "exclusive" else 0, "unverified": regulations.require_verified(rate.refs)}
-
-
-def _no(symbol: str, number: str) -> tuple[str, str]:
-    import re
-
-    s, n = symbol.strip().upper(), number.strip()
-    if not re.fullmatch(r"[0-9A-Z]{1,12}", s):
-        raise Invalid("Ký hiệu hoá đơn: chữ in hoa / số, vd 1C26TAA")
-    if not re.fullmatch(r"[0-9]{1,12}", n):
-        raise Invalid("Số hoá đơn: chỉ chữ số, vd 0000123")
-    return s, n
 
 
 # ── Xem trước (chạy được với quy tắc chưa xác minh — số ghi rõ "giả định") ──
@@ -313,219 +284,6 @@ async def vat_preview(ctx: Ctx, inp: PreviewVat) -> dict[str, Any]:
     blocks.append(ui.b_list([{"title": x, "tone": "accent"} for x in posting], "Bút toán khi ghi"))
     return ui.card(f"{r['code']} · {p['category_label']}", blocks, subtitle=f"Ngày lập {on:%d/%m/%Y} · số tiền khoản {PRICE[p['price_mode']].lower()} · "
                    + " · ".join(rate.refs), icon="percent")
-
-
-# ── Ghi hoá đơn GTGT đã xuất ──
-
-class IssueVat(Input):
-    code: str = field("Khoản phải thu", options_query="acct.receivable_options", example="TT4K7Q2M", aliases=("Mã thanh toán",))
-    symbol: str = field("Ký hiệu", example="1C26TAA", max_length=12, aliases=("Ký hiệu hoá đơn", "Ký hiệu mẫu số"))
-    number: str = field("Số hoá đơn", example="0000123", max_length=12, aliases=("Số HĐ",))
-    issued_on: Day | None = field("Ngày lập", None, example="12/11/2026", aliases=("Ngày hoá đơn", "Ngày HĐ"), placeholder="Hôm nay")
-    category: str = field("Loại thuế", "", options_query="acct.tax_category_options", help="Trống = loại áp mặc định cho tài khoản doanh thu / nguồn của khoản", group="Thêm chi tiết")
-    price_mode: Literal["", "exclusive", "inclusive"] = field("Số tiền của khoản", "", options={"": "Theo loại thuế", **PRICE}, group="Thêm chi tiết")
-
-
-@m.command("issue_vat_invoice",
-           purpose="Hoá đơn GTGT đã xuất ở phần mềm hoá đơn — ghi ký hiệu, số và tách thuế để sổ thuế đầu ra khớp hoá đơn.", reversible="Huỷ hoá đơn GTGT rồi ghi hoá đơn thay thế",
-           resource="acct", title="Ghi hoá đơn GTGT đã xuất", importable=True, agent="propose", risk="money")
-async def issue_vat_invoice(ctx: Ctx, inp: IssueVat) -> dict[str, Any]:
-    """Hoá đơn đã xuất ở phần mềm hoá đơn điện tử ⇒ ghi ký hiệu + số + ngày lập (người lập = người ghi); code chụp mức thuế theo loại × ngày lập, tách thuế,
-    ghi sổ thuế GTGT đầu ra, gắn số hoá đơn vào khoản (đối soát sao kê khớp theo số). Cùng ký hiệu + số ghi lại ⇒ không ghi lần hai."""
-    if not await company_settings.enabled(ctx.conn, ctx.p.tenant_id, VAT_ON):
-        raise Invalid("Công ty chưa bật “Tính thuế GTGT đầu ra” (Quản trị › Cài đặt công ty) — muốn chỉ ghi số hoá đơn thì dùng “Ghi số hoá đơn đã xuất”")
-    _need_books(ctx)
-    symbol, number = _no(inp.symbol, inp.number)
-    on = inp.issued_on or today()
-    if on > today():
-        raise Invalid(f"Ngày lập {on:%d/%m/%Y} sau hôm nay")
-    t = await _target(ctx, inp.code)
-    if old := await _active(ctx, t["id"], lock=True):
-        if (old["symbol"], old["number"]) == (symbol, number):
-            return {"invoice_id": old["id"], "code": t["code"], "tax_vnd": old["tax_vnd"], "created": False, "summary": f"{t['code']}: hoá đơn {symbol}-{number} đã ghi"}
-        raise Conflict(f"{t['code']} đã có hoá đơn {old['symbol']}-{old['number']} còn hiệu lực — huỷ hoá đơn đó trước khi ghi hoá đơn thay thế")
-    if await ctx.val("SELECT 1 FROM acct.vat_invoices WHERE entity_id = %s AND symbol = %s AND number = %s", (t["entity_id"], symbol, number)):
-        raise Conflict(f"Ký hiệu {symbol} số {number} đã dùng trong pháp nhân này — số đã cấp không cấp lại")
-    p = await _plan(ctx, t, inp.category, inp.price_mode, on)
-    if p["unverified"]:
-        raise Invalid("Quy tắc thuế chưa được kế toán xác minh: " + ", ".join(p["unverified"])
-                      + " — xem trước được (Xem trước thuế GTGT), chưa ghi sổ được (runbook 13)")
-    if msg := await locked_message(ctx, t["entity_id"], on):
-        raise Invalid(msg)
-    invoice_no = f"{symbol}-{number}"
-    if other := await ctx.val("SELECT code FROM acct.receivables WHERE entity_id = %s AND upper(invoice_no) = %s AND id <> %s AND status <> 'void'",
-                              (t["entity_id"], invoice_no, t["id"])):
-        raise Conflict(f"Số hoá đơn {invoice_no} đã ghi cho {other}")
-    rate: Rate = p["rate"]
-    vid, jid = uuid4(), None
-    if p["tax"]:
-        debit = t["revenue_account"] if p["price_mode"] == "inclusive" else t["receivable_account"]
-        jid = (await ledger.post(ctx, key=f"acct.vat:{vid}", memo=f"Thuế GTGT {rate.label.lower()} — hoá đơn {invoice_no} ({t['code']})"[:300],
-                                source="acct.vat_invoice", ref=t["code"], lines=[(debit, p["tax"]), (OUTPUT, -p["tax"])], entity=t["entity_id"], on=on)).journal_id
-    await ctx.exec("""INSERT INTO acct.vat_invoices (id, receivable_id, entity_id, kind, symbol, number, issued_on, category, treatment, rate_bps, price_mode,
-                                                     base_vnd, tax_vnd, gross_vnd, rule_refs, journal_id, issued_by)
-                      VALUES (%s, %s, %s, 'invoice', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, core.me())""",
-                   (vid, t["id"], t["entity_id"], symbol, number, on, p["category"], rate.treatment, rate.rate_bps, p["price_mode"], p["base"], p["tax"],
-                    p["gross"], list(rate.refs), jid))
-    if p["added"]:   # giá chưa gồm thuế ⇒ bên trả nợ thêm phần thuế (khoản đã thu đủ trước đó mở lại phần thuế)
-        await ctx.exec("""UPDATE acct.receivables SET amount_vnd = amount_vnd + %s, fee_vnd = fee_vnd + %s,
-                          status = CASE WHEN status = 'paid' THEN 'partial' ELSE status END WHERE id = %s""", (p["added"], p["added"], t["id"]))
-    await ctx.exec("UPDATE acct.receivables SET invoice_no = %s, invoice_on = %s, invoiced_by = core.me() WHERE id = %s", (invoice_no, on, t["id"]))
-    ctx.emit("acct.invoice_recorded", receivable_id=t["id"], code=t["code"], source=t["source"], source_ref=t["source_ref"], invoice_no=invoice_no)
-    return {"invoice_id": vid, "code": t["code"], "base_vnd": p["base"], "tax_vnd": p["tax"], "gross_vnd": p["gross"], "rate_bps": rate.rate_bps,
-            "created": True, "subject": receivable_subject(t),
-            "changes": [{"label": "Hoá đơn GTGT", "before": "", "after": f"{invoice_no} · thuế {_vnd(p['tax'])}"},
-                        *([{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(t["amount_vnd"] + p["added"])}] if p["added"] else [])],
-            "summary": f"{t['code']}: hoá đơn {invoice_no} — {rate.label}, thuế {_vnd(p['tax'])}, tổng {_vnd(p['gross'])}"
-            + (f" (phải thu tăng {_vnd(p['added'])})" if p["added"] else "")}
-
-
-# ── Huỷ (lập thay thế) / điều chỉnh giảm — tiền đi ngược ⇒ chuỗi duyệt receivable_correction ──
-
-class CancelVat(Input):
-    code: str = field("Khoản phải thu", options_query="acct.receivable_any_options", example="TT4K7Q2M", aliases=("Mã thanh toán",))
-    reason: str = field("Lý do", max_length=500, example="Sai tên người mua — lập hoá đơn thay thế")
-    cancelled_on: Day | None = field("Ngày huỷ", None, placeholder="Hôm nay", help="Không trước ngày lập")
-
-
-@m.command("cancel_vat_invoice",
-           purpose="Hoá đơn sai đã huỷ hoặc thay thế ở phần mềm hoá đơn — đảo bút toán thuế để sổ thuế và công nợ như trước khi xuất.", reversible="Ghi lại hoá đơn thay thế bằng “Ghi hoá đơn GTGT đã xuất”",
-           resource="acct", title="Huỷ hoá đơn GTGT (để lập thay thế)", agent="propose", risk="money")
-async def cancel_vat_invoice(ctx: Ctx, inp: CancelVat) -> dict[str, Any]:
-    """Hoá đơn sai (đã huỷ / thay thế ở phần mềm hoá đơn điện tử) ⇒ bút toán ĐẢO của bút toán thuế; bản ghi giữ nguyên, chỉ điền ngày / lý do huỷ; khoản phải
-    thu trả về như trước khi xuất (giá chưa gồm thuế: bỏ phần thuế đã cộng) rồi ghi được hoá đơn thay thế. Đã có hoá đơn điều chỉnh ⇒ không huỷ được."""
-    _need_books(ctx)
-    _need_approval(ctx)
-    if not inp.reason.strip():
-        raise Invalid("Cần lý do huỷ")
-    t = await _target(ctx, inp.code)
-    inv = await _active(ctx, t["id"], lock=True)
-    if inv is None:
-        raise NotFound(f"{t['code']} không có hoá đơn GTGT còn hiệu lực")
-    if await ctx.val("SELECT 1 FROM acct.vat_invoices WHERE adjusts = %s LIMIT 1", (inv["id"],)):
-        raise Invalid(f"Hoá đơn {inv['symbol']}-{inv['number']} đã có hoá đơn điều chỉnh — xử lý tiếp bằng điều chỉnh, không huỷ")
-    on = _day(inp.cancelled_on, inv["issued_on"], "huỷ")
-    if msg := await locked_message(ctx, t["entity_id"], on):
-        raise Invalid(msg)
-    added = inv["tax_vnd"] if inv["price_mode"] == "exclusive" else 0
-    if added and t["paid_vnd"] > t["amount_vnd"] - added:
-        raise Invalid(f"{t['code']} đã thu cả phần thuế ({_vnd(t['paid_vnd'])}) — đảo phần phiếu thu vượt {_vnd(t['amount_vnd'] - added)} trước rồi huỷ")
-    cj = None
-    if inv["journal_id"]:
-        undo = await ledger.reverse(ctx, original_key=f"acct.vat:{inv['id']}", key=f"acct.vat_cancel:{inv['id']}",
-                                    memo=f"Huỷ hoá đơn {inv['symbol']}-{inv['number']} ({t['code']}): {inp.reason.strip()}"[:300], source="acct.vat_cancel", on=on)
-        cj = undo.journal_id if undo else None
-    await ctx.exec("""UPDATE acct.vat_invoices SET cancelled_on = %s, cancelled_by = core.me(), cancel_reason = %s, cancel_journal_id = %s WHERE id = %s""",
-                   (on, inp.reason.strip(), cj, inv["id"]))
-    if added:
-        new = t["amount_vnd"] - added
-        status = "open" if t["paid_vnd"] == 0 else "paid" if t["paid_vnd"] == new else "partial"
-        await ctx.exec("UPDATE acct.receivables SET amount_vnd = %s, fee_vnd = %s, status = %s WHERE id = %s", (new, new, status, t["id"]))
-    await ctx.exec("UPDATE acct.receivables SET invoice_no = '', invoice_on = NULL, invoiced_by = NULL WHERE id = %s", (t["id"],))
-    return {"invoice_id": inv["id"], "code": t["code"], "reversed_tax_vnd": inv["tax_vnd"], "subject": receivable_subject(t),
-            "changes": [{"label": "Hoá đơn GTGT", "before": f"{inv['symbol']}-{inv['number']}", "after": "Đã huỷ"}],
-            "summary": f"Huỷ hoá đơn {inv['symbol']}-{inv['number']} của {t['code']}" + (f" — đảo thuế {_vnd(inv['tax_vnd'])}" if inv["tax_vnd"] else "")}
-
-
-class AdjustVat(Input):
-    code: str = field("Khoản phải thu", options_query="acct.receivable_any_options", example="TT4K7Q2M", aliases=("Mã thanh toán",))
-    reduce_vnd: Money = field("Số giảm (đã gồm thuế)", ge=1, example="11.000.000", aliases=("Số giảm", "Số tiền"))
-    reason: str = field("Lý do", max_length=500, example="Bên mua được giảm phí theo biên bản 03")
-    symbol: str = field("Ký hiệu hoá đơn điều chỉnh", example="1C26TAA", max_length=12)
-    number: str = field("Số hoá đơn điều chỉnh", example="0000124", max_length=12)
-    adjusted_on: Day | None = field("Ngày lập", None, placeholder="Hôm nay", help="Không trước ngày hoá đơn gốc")
-
-
-@m.command("adjust_vat_invoice",
-           purpose="Bên mua được giảm giá trị hoá đơn — ghi hoá đơn điều chỉnh giảm để thuế đầu ra và phải thu đúng.", irreversible=True, effect="Giảm thuế đầu ra, doanh thu và số phải thu theo hoá đơn điều chỉnh; không đảo được.",
-           resource="acct", title="Điều chỉnh giảm hoá đơn GTGT", agent="propose", risk="money")
-async def adjust_vat_invoice(ctx: Ctx, inp: AdjustVat) -> dict[str, Any]:
-    """Hoá đơn điều chỉnh GIẢM (số riêng) cho hoá đơn gốc còn hiệu lực: phần thuế tách theo MỨC CỦA HOÁ ĐƠN GỐC (lần giảm cuối lấy đúng phần thuế còn lại —
-    tổng thuế giảm không lệch đồng nào); giảm phải thu qua đường giấy báo có (0156 — đã thu thừa ⇒ về tiền chưa phân bổ). Bút toán: Nợ doanh thu (giá) + Nợ
-    thuế GTGT đầu ra (thuế) / Có phải thu (tổng)."""
-    _need_books(ctx)
-    _need_approval(ctx)
-    if not inp.reason.strip():
-        raise Invalid("Cần lý do điều chỉnh")
-    symbol, number = _no(inp.symbol, inp.number)
-    t = await _target(ctx, inp.code)
-    inv = await _active(ctx, t["id"], lock=True)
-    if inv is None:
-        raise NotFound(f"{t['code']} không có hoá đơn GTGT còn hiệu lực")
-    if old := await ctx.one("SELECT * FROM acct.vat_invoices WHERE entity_id = %s AND symbol = %s AND number = %s", (t["entity_id"], symbol, number)):
-        if old["adjusts"] == inv["id"] and old["gross_vnd"] == inp.reduce_vnd:
-            return {"invoice_id": old["id"], "code": t["code"], "created": False, "summary": f"{t['code']}: hoá đơn điều chỉnh {symbol}-{number} đã ghi"}
-        raise Conflict(f"Ký hiệu {symbol} số {number} đã dùng trong pháp nhân này")
-    if t["nature"] != "revenue":
-        raise Invalid(f"{t['code']}: điều chỉnh giảm chỉ cho khoản doanh thu ở lát A (doanh thu nhận trước: lát sau)")
-    done = await ctx.one("SELECT coalesce(sum(gross_vnd), 0)::bigint AS g, coalesce(sum(tax_vnd), 0)::bigint AS t FROM acct.vat_invoices WHERE adjusts = %s",
-                         (inv["id"],))
-    assert done is not None
-    left_gross, left_tax = inv["gross_vnd"] - int(done["g"]), inv["tax_vnd"] - int(done["t"])
-    if inp.reduce_vnd > left_gross or inp.reduce_vnd > t["amount_vnd"]:
-        raise Invalid(f"Số giảm vượt phần còn lại của hoá đơn ({_vnd(min(left_gross, t['amount_vnd']))})")
-    on = _day(inp.adjusted_on, inv["issued_on"], "lập")
-    if msg := await locked_message(ctx, t["entity_id"], on):
-        raise Invalid(msg)
-    if inp.reduce_vnd == left_gross:
-        base, tax = left_gross - left_tax, left_tax
-    else:
-        base, tax, _ = split(inp.reduce_vnd, inv["rate_bps"], "inclusive", ROUNDING)
-        tax = min(tax, left_tax)
-        base = inp.reduce_vnd - tax
-    vid = uuid4()
-    lines = [(t["revenue_account"], base), (OUTPUT, tax), (t["receivable_account"], -inp.reduce_vnd)]
-    out = await reduce_receivable(ctx, t, inp.reduce_vnd, reason=inp.reason.strip(), ref=f"{symbol}-{number}", on=on, lines=lines,
-                                  key=f"acct.vat_adjust:{vid}", source="acct.vat_adjustment",
-                                  memo=f"Điều chỉnh giảm hoá đơn {inv['symbol']}-{inv['number']} bằng {symbol}-{number} ({t['code']}): {inp.reason.strip()}")
-    await ctx.exec("""INSERT INTO acct.vat_invoices (id, receivable_id, entity_id, kind, adjusts, symbol, number, issued_on, category, treatment, rate_bps,
-                                                     price_mode, base_vnd, tax_vnd, gross_vnd, rule_refs, journal_id, reason, issued_by)
-                      VALUES (%s, %s, %s, 'adjustment', %s, %s, %s, %s, %s, %s, %s, 'inclusive', %s, %s, %s, %s, %s, %s, core.me())""",
-                   (vid, t["id"], t["entity_id"], inv["id"], symbol, number, on, inv["category"], inv["treatment"], inv["rate_bps"], base, tax,
-                    inp.reduce_vnd, inv["rule_refs"], out["journal_id"], inp.reason.strip()))
-    return {"invoice_id": vid, "code": t["code"], "base_vnd": base, "tax_vnd": tax, "gross_vnd": inp.reduce_vnd, "amount_vnd": out["amount_vnd"],
-            "status": out["status"], "released_vnd": out["released_vnd"], "created": True, "subject": receivable_subject(t),
-            "changes": [{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(out["amount_vnd"])}],
-            "summary": f"Điều chỉnh giảm {_vnd(inp.reduce_vnd)} (thuế {_vnd(tax)}) hoá đơn {inv['symbol']}-{inv['number']} của {t['code']}"
-            + (f" · {_vnd(out['released_vnd'])} đã thu thừa về tiền chưa phân bổ" if out["released_vnd"] else "")}
-
-
-# ── Danh sách & tổng hợp kỳ ──
-
-INVOICE_STATE = {"active": "Còn hiệu lực", "cancelled": "Đã huỷ", "adjustment": "Điều chỉnh giảm"}
-
-
-class InvoiceFilter(Input):
-    q: str = field("Tìm", "", max_length=80, help="Mã khoản, ký hiệu / số hoá đơn, bên mua")
-
-
-@m.query("vat_invoices", resource="acct", title="Hoá đơn GTGT", min_scope="all")
-async def vat_invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
-    rows = await ctx.all(
-        """SELECT v.id, r.code, r.party, v.kind, v.symbol || '-' || v.number AS invoice, v.issued_on, v.category, v.treatment, v.rate_bps, v.price_mode,
-                  v.base_vnd, v.tax_vnd, v.gross_vnd, v.cancelled_on, v.cancel_reason, v.reason, u.name AS issued_by, e.code AS entity,
-                  a.symbol || '-' || a.number AS adjusts
-           FROM acct.vat_invoices v JOIN acct.receivables r ON r.id = v.receivable_id JOIN core.legal_entities e ON e.id = v.entity_id
-           LEFT JOIN core.users u ON u.id = v.issued_by LEFT JOIN acct.vat_invoices a ON a.id = v.adjusts
-           WHERE %(q)s = '' OR concat_ws(' ', r.code, r.party, v.symbol || '-' || v.number) ILIKE '%%' || %(q)s || '%%'
-           ORDER BY v.issued_on DESC, v.created_at DESC LIMIT 2000""", {"q": inp.q.strip()})
-    for r in rows:
-        r["state"] = "adjustment" if r["kind"] == "adjustment" else "cancelled" if r["cancelled_on"] else "active"
-        r["rate"] = TREATMENT[r["treatment"]] if r["rate_bps"] is None else f"{r['rate_bps'] / 100:g}%"
-    live = [r for r in rows if r["state"] == "active"]
-    many = await entities.many(ctx)
-    return ui.table(rows, [
-        ui.col("state", "Trạng thái", "badge", labels=INVOICE_STATE, tones={"active": "green", "cancelled": "gray", "adjustment": "orange"}),
-        ui.col("invoice", "Ký hiệu - số"), ui.col("issued_on", "Ngày lập", "date"), ui.col("code", "Khoản phải thu"), ui.col("party", "Bên mua"),
-        ui.col("rate", "Mức"), ui.col("base_vnd", "Giá tính thuế", "money"), ui.col("tax_vnd", "Thuế GTGT", "money"), ui.col("gross_vnd", "Tổng", "money"),
-        ui.col("adjusts", "Điều chỉnh cho"), ui.col("category", "Loại thuế"), ui.col("issued_by", "Người lập"),
-        ui.col("cancelled_on", "Ngày huỷ", "date"), ui.col("cancel_reason", "Lý do huỷ / điều chỉnh", width=220),
-        *([ui.col("entity", "Pháp nhân")] if many else []),
-    ], title="Hoá đơn GTGT", limit=2000, kpis=[ui.kpi("Hoá đơn còn hiệu lực", len(live)), ui.kpi("Thuế GTGT trên hoá đơn còn hiệu lực",
-                                                                                                  sum(r["tax_vnd"] for r in live), "money")],
-        empty="Chưa ghi hoá đơn GTGT nào — bật “Tính thuế GTGT đầu ra”, khai Loại thuế GTGT, rồi ghi hoá đơn từ Khoản phải thu",
-        note="Hoá đơn xuất ở phần mềm hoá đơn điện tử; ở đây ghi ký hiệu / số và tính, ghi sổ thuế (chưa nối thẳng nhà cung cấp hoá đơn điện tử). Mỗi dòng chỉ thêm — "
-             "huỷ / điều chỉnh là bút toán mới.")
 
 
 FILING_LAW, FILING_CODE = "vn-tax", "GTGT"   # bộ quy định nghĩa vụ kê khai (books khai) — mã tờ khai GTGT tháng
@@ -603,13 +361,12 @@ async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
     eid = await entities.resolve(ctx, inp.entity_code) if inp.entity_code.strip() else await entities.default(ctx)
     ent = (await entities.names(ctx)).get(str(eid), {})
     grouped = await ctx.all(
-        """SELECT treatment, rate_bps, sum(base)::bigint AS base_vnd, sum(tax)::bigint AS tax_vnd, count(*) AS n FROM (
-             SELECT treatment, rate_bps, base_vnd AS base, tax_vnd AS tax FROM acct.vat_invoices
-              WHERE entity_id = %(e)s AND kind = 'invoice' AND issued_on BETWEEN %(a)s AND %(b)s
-             UNION ALL SELECT treatment, rate_bps, -base_vnd, -tax_vnd FROM acct.vat_invoices
-              WHERE entity_id = %(e)s AND kind = 'invoice' AND cancelled_on BETWEEN %(a)s AND %(b)s
-             UNION ALL SELECT treatment, rate_bps, -base_vnd, -tax_vnd FROM acct.vat_invoices
-              WHERE entity_id = %(e)s AND kind = 'adjustment' AND issued_on BETWEEN %(a)s AND %(b)s) x
+        """WITH l AS (SELECT i.id, i.kind, i.issued_on, i.cancelled_on, l.treatment, l.rate_bps, l.base_vnd, l.tax_vnd
+                      FROM acct.invoices i JOIN acct.invoice_lines l ON l.invoice_id = i.id WHERE i.entity_id = %(e)s AND i.taxed)
+           SELECT treatment, rate_bps, sum(base)::bigint AS base_vnd, sum(tax)::bigint AS tax_vnd, count(DISTINCT id) AS n FROM (
+             SELECT id, treatment, rate_bps, base_vnd AS base, tax_vnd AS tax FROM l WHERE kind = 'invoice' AND issued_on BETWEEN %(a)s AND %(b)s
+             UNION ALL SELECT id, treatment, rate_bps, -base_vnd, -tax_vnd FROM l WHERE kind = 'invoice' AND cancelled_on BETWEEN %(a)s AND %(b)s
+             UNION ALL SELECT id, treatment, rate_bps, -base_vnd, -tax_vnd FROM l WHERE kind = 'adjustment' AND issued_on BETWEEN %(a)s AND %(b)s) x
            GROUP BY treatment, rate_bps ORDER BY treatment, rate_bps""", {"e": eid, "a": a, "b": b})
     rows: list[dict[str, Any]] = []
     unverified: set[str] = set()
@@ -623,8 +380,9 @@ async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
         rows.append({"id": f"{g['treatment']}:{g['rate_bps']}", "label": TREATMENT[g["treatment"]] if g["rate_bps"] is None
                      else f"Thuế suất {g['rate_bps'] / 100:g}%" + (" (giảm 2% — kèm phụ lục giảm thuế)" if g["treatment"] == "standard" and g["rate_bps"] < 1000 else ""),
                      "line": line, "base_vnd": g["base_vnd"], "tax_vnd": g["tax_vnd"] if g["rate_bps"] is not None else None, "n": g["n"], "note": ""})
-    for r in await ctx.all("""SELECT DISTINCT unnest(rule_refs) AS ref FROM acct.vat_invoices WHERE entity_id = %(e)s
-                              AND (issued_on BETWEEN %(a)s AND %(b)s OR cancelled_on BETWEEN %(a)s AND %(b)s)""", {"e": eid, "a": a, "b": b}):
+    for r in await ctx.all("""SELECT DISTINCT unnest(l.rule_refs) AS ref FROM acct.invoices i JOIN acct.invoice_lines l ON l.invoice_id = i.id
+                              WHERE i.entity_id = %(e)s AND i.taxed AND i.basis = 'rules'
+                              AND (i.issued_on BETWEEN %(a)s AND %(b)s OR i.cancelled_on BETWEEN %(a)s AND %(b)s)""", {"e": eid, "a": a, "b": b}):
         unverified.update(regulations.require_verified([r["ref"]]))
     # 0170: thuế đầu vào từ phiếu chi phí đã ghi khấu trừ (ngày chứng từ trong kỳ; phiếu huỷ trừ vào kỳ của ngày huỷ)
     inp_ = await ctx.one(
@@ -651,12 +409,6 @@ async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
         in_books = sum(x["amount_vnd"] for x in await ledger.journal_lines(ctx, a, b, eid) if x["code"] == "tax:vat_input")
         kpis.append(ui.kpi("Thuế GTGT đầu vào (phiếu chi phí)", int(inp_["tax"]), "money", tone="green" if in_books == int(inp_["tax"]) else "red",
                            hint="khớp sổ cái" if in_books == int(inp_["tax"]) else f"sổ cái {_vnd(in_books)} — bút toán ghi tay vào tax:vat_input?"))
-    outside = int(await ctx.val("""SELECT count(*) FROM acct.receivables r WHERE r.entity_id = %(e)s AND r.invoice_no <> '' AND r.status <> 'void'
-                                   AND r.invoice_on BETWEEN %(a)s AND %(b)s
-                                   AND NOT EXISTS (SELECT 1 FROM acct.vat_invoices v WHERE v.receivable_id = r.id AND v.kind = 'invoice'
-                                                   AND v.cancelled_on IS NULL)""", {"e": eid, "a": a, "b": b}) or 0)
-    if outside:
-        kpis.append(ui.kpi("Số hoá đơn ghi ngoài, chưa tính thuế", outside, tone="orange", hint="ghi bằng “Ghi số hoá đơn đã xuất” — không có trong tổng hợp này"))
     header = []
     if unverified:
         header.append(ui.b_callout("warn", "Có quy tắc thuế chưa xác minh", "Số trong kỳ dựa trên quy tắc giả định của bộ quy định — kế toán soát trước khi nộp.",
@@ -665,5 +417,5 @@ async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
         ui.col("label", "Hàng hoá, dịch vụ bán ra", width=260), ui.col("line", "Chỉ tiêu 01/GTGT"), ui.col("base_vnd", "Giá tính thuế", "money"),
         ui.col("tax_vnd", "Thuế GTGT", "money"), ui.col("n", "Số hoá đơn / điều chỉnh"), ui.col("note", "Ghi chú", width=280),
     ], title=f"Tổng hợp thuế GTGT · {label} · {ent.get('code', '')}", kpis=kpis, header=header or None,
-        note="Đầu ra theo hoá đơn đã ghi (ngày lập); huỷ / điều chỉnh giảm trừ vào kỳ của ngày huỷ / ngày lập điều chỉnh. Số chỉ tiêu theo mẫu 01/GTGT "
+        note="Đầu ra theo hoá đơn đã ghi thuế (ngày lập; số thuế theo hoá đơn hoặc theo quy tắc); huỷ / điều chỉnh giảm trừ vào kỳ của ngày huỷ / ngày lập điều chỉnh. Số chỉ tiêu theo mẫu 01/GTGT "
              "(TT 80/2021; TT 89/2026 từ kỳ 07/2026) — kế toán đối chiếu mẫu đang nộp. Đầu vào: từ phiếu chi phí; số thuế phải nộp: chưa tính ở đây.")

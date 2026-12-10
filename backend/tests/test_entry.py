@@ -125,7 +125,8 @@ def test_template_round_trip_for_every_importable_command() -> None:
         with_example += 1
         assert len(mapped) == 1 and {s["key"] for s in specs} <= set(mapped[0][1]), op.name
         free = {s["key"]: s["example"] for s in specs if not s.get("options")}     # ô có danh sách chọn: nhãn trên mẫu đổi về MÃ lúc ánh xạ
-        assert {k: str(mapped[0][1][k]) for k in free} == free, op.name
+        got = {k: ", ".join(map(str, v)) if isinstance(v := mapped[0][1][k], list) else str(v) for k in free}   # ô chọn nhiều: ô Excel "a, b" ⇒ danh sách
+        assert got == free, op.name
     assert with_example >= 3
 
 

@@ -43,7 +43,7 @@ def test_matching_rules() -> None:
 def test_one_transfer_for_several_receivables_on_one_invoice_is_split_as_a_suggestion() -> None:
     """Một hoá đơn gom nhiều khoản của cùng bên mua (nhiều căn) ⇒ một lần chuyển "theo HĐ số …" chia cho mọi khoản còn nợ khi TỔNG còn phải thu bằng đúng
     số tiền. Số hoá đơn một mình chưa đủ chắc ⇒ gợi ý (người chấp nhận), không ghi hàng loạt."""
-    invs = [{**_inv(c, a, paid), "party": "CDT X", "invoice_no": "1C26TMG-0000277"}
+    invs = [{**_inv(c, a, paid), "party": "CDT X", "invoice_nos": ["1C26TMG-0000277"]}
             for c, a, paid in (("HD-GD-X-A1", 10_000_000, 0), ("HD-GD-X-B2", 20_000_000, 5_000_000), ("HD-GD-X-C3", 30_000_000, 30_000_000))]
     split, short = match_lines([_ln("Cong ty X thanh toan HHMG theo HD so277 ngay 30.11.2025", 25_000_000)], invs)[0], \
         match_lines([_ln("TT theo hoa don 0000277", 24_000_000)], invs)[0]
@@ -56,7 +56,7 @@ def test_one_transfer_for_several_receivables_on_one_invoice_is_split_as_a_sugge
 def test_a_suggestion_on_an_earlier_line_never_blocks_a_later_line_that_names_the_code() -> None:
     """Đề xuất (chia theo số hoá đơn) ở dòng ngày sớm hơn không giữ chỗ: dòng sau mang đúng mã khoản vẫn khớp chắc — không thành "đã thu đủ" — và
     đề xuất cũ không còn chia vào khoản đó (Codex review 10/12/2026)."""
-    invs = [{**_inv(c, a), "party": "CDT X", "invoice_no": "277"} for c, a in (("HD-GD-X-A1", 10_000_000), ("HD-GD-X-B2", 15_000_000))]
+    invs = [{**_inv(c, a), "party": "CDT X", "invoice_nos": ["277"]} for c, a in (("HD-GD-X-A1", 10_000_000), ("HD-GD-X-B2", 15_000_000))]
     by_invoice, by_code = _ln("TT theo HD so277", 25_000_000), _ln("TT HD-GD-X-A1", 10_000_000)
     by_code["received_on"] = date(2026, 11, 9)
     alone = match_lines([by_invoice], invs)[0]

@@ -63,7 +63,7 @@ async def test_kinds_are_company_data_not_code_and_pack_defaults_keep_company_ed
     cid = UUID(str((await ok(w["nhansu"], "hr.record_credential", person=f"a@{d}", kind_key="Thẻ an toàn lao động",
                              issued_on=issued.isoformat()))["credential_id"]))
     exp = await owner_val("SELECT expires_on FROM hr.credentials WHERE id = %s", (cid,))
-    assert exp.month == ((issued.month - 1 + 24) % 12) + 1 and exp >= issued + timedelta(days=700)
+    assert (exp + timedelta(days=1)).month == ((issued.month - 1 + 24) % 12) + 1 and exp >= issued + timedelta(days=700)   # ngày cuối còn hiệu lực = trước một ngày (cấp ngày 1 ⇒ cuối tháng trước)
 
 
 async def test_own_team_all_scopes_and_the_number_only_for_the_person_and_hr() -> None:

@@ -1,0 +1,161 @@
+"""0286 — HOÁ ĐƠN – PHÂN BỔ – CÔNG NỢ: một nguồn hoá đơn (đầu + dòng, nhiều–nhiều với khoản phải thu). Chưa bật thuế ⇒ hoá đơn chỉ có số; bật ⇒ thuế theo
+chứng từ (người ghi điền) hoặc theo quy tắc đã xác minh; mỗi khoản một bút toán mang mã khoản; huỷ trả lại phần thuế; hoá đơn lịch sử thiếu số điền một lần;
+gói đọc phần thuế / phần đã thu chưa thuế qua ``receivables_for`` / ``receipt_facts``. Dữ liệu giả, Postgres thật."""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from barista.kernel import executor
+from barista.kernel.clock import today
+from barista.kernel.principal import elevate
+from barista.modules.acct.receivables import INVOICE_LIST, net_paid
+from tests import money_source
+from tests.conftest import Who, approved, ok, owner_val, q
+
+
+@pytest.fixture(autouse=True)
+def _source(monkeypatch: pytest.MonkeyPatch) -> None:
+    money_source.use(monkeypatch)
+
+
+@pytest_asyncio.fixture
+async def vat_on(who: Who) -> AsyncIterator[None]:
+    admin = await who("admin")
+    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=True)
+    yield
+    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=False)
+
+
+async def _recs(who: Who, *amounts: int, party: str = "") -> tuple[str, list[str]]:
+    """Các khoản phải thu doanh thu của CÙNG một bên mua (một nguồn giả, mỗi khoản một mã nguồn)."""
+    kt = await who("ketoan")
+    tag = uuid.uuid4().hex[:8].upper()
+    party = party or f"Chủ đầu tư thử {tag[:4]}"
+    codes = []
+    for i, amount in enumerate(amounts, 1):
+        code = f"HD-{tag}-{i}"
+        r = await executor.run(elevate(kt), "acct.issue_receivable", {
+            "source": "testpay.fee", "source_ref": f"{tag}#{i:02d}", "label": f"Phí căn {i}", "party": party, "nature": "revenue", "amount_vnd": amount,
+            "revenue_account": money_source.REVENUE, "receivable_account": money_source.RECEIVABLE, "due_on": today().isoformat(), "code": code})
+        assert r.status == "ok", r.error
+        codes.append(code)
+    return tag, codes
+
+
+async def _ar(code: str) -> dict[str, Any]:
+    return await owner_val("""SELECT json_build_object('amount', amount_vnd, 'paid', paid_vnd, 'status', status, 'invoice_no', """ + INVOICE_LIST
+                           + """) FROM acct.receivables r WHERE code = %s""", (code,))
+
+
+async def _tax_posted(code: str) -> int:
+    """Thuế GTGT đầu ra đã ghi sổ mang mã khoản này (dương = có)."""
+    return -int(await owner_val("""SELECT coalesce(sum(p.amount_vnd), 0) FROM ledger.postings p JOIN ledger.journals j ON j.id = p.journal_id
+                                   JOIN ledger.accounts a ON a.id = p.account_id WHERE j.source_ref = %s AND a.code = 'tax:vat_output'""", (code,)))
+
+
+def _no() -> str:
+    return f"1C26T{uuid.uuid4().hex[:2].upper().replace('0', 'A').replace('1', 'B')}-{uuid.uuid4().int % 10**7:07d}"
+
+
+def test_net_paid_takes_tax_out_pro_rata_and_exactly_when_paid_in_full() -> None:
+    assert net_paid(110, 110, 10) == 100
+    assert net_paid(55, 110, 10) == 50
+    assert net_paid(1, 3, 1) == 1 - 0                  # 1/3 ⇒ 0,33 thuế ⇒ làm tròn 0
+    assert net_paid(60_000_000, 60_000_000, 0) == 60_000_000
+
+
+async def test_number_only_invoice_spans_two_receivables_of_one_buyer_and_number_can_be_fixed(who: Who) -> None:
+    kt = await who("ketoan")
+    _, (a, b) = await _recs(who, 10_000_000, 15_000_000)
+    _, (other,) = await _recs(who, 5_000_000)
+    no = _no()
+    out = await ok(kt, "acct.record_invoice", code=f"{a}, {b}", invoice_no=no)
+    assert out["taxed"] is False and out["tax_vnd"] == 0 and out["codes"] == [a, b]
+    assert (await _ar(a))["invoice_no"] == no and (await _ar(b))["invoice_no"] == no
+    assert (await _ar(a))["amount"] == 10_000_000                                       # chỉ có số ⇒ không đổi tiền, không bút toán
+    assert await _tax_posted(a) == 0
+    again = await ok(kt, "acct.record_invoice", code=a, invoice_no=no)
+    assert again["created"] is False                                                     # ghi lại ⇒ không thêm dòng
+    refused = await executor.run(kt, "acct.record_invoice", {"code": other, "invoice_no": no})
+    assert refused.status == "invalid" and "bên mua khác" in str(refused.error)
+    mixed = await executor.run(kt, "acct.record_invoice", {"code": f"{a}, {other}", "invoice_no": _no()})
+    assert mixed.status == "invalid" and "một bên mua" in str(mixed.error)
+    page = await q(kt, "acct.invoices", q=no)
+    row = next(r for r in page["rows"] if r["invoice"] == no)
+    assert (row["state"], row["basis"], row["n"], row["gross_vnd"]) == ("active", "number", 2, 25_000_000)
+    # gõ nhầm số (hoá đơn chưa ghi thuế): sửa bằng lệnh điền / sửa số — bản cũ huỷ, bản mới cùng các dòng
+    fixed = _no()
+    await ok(kt, "acct.set_invoice_number", invoice=str(row["id"]), invoice_no=fixed)
+    assert (await _ar(a))["invoice_no"] == fixed and (await _ar(b))["invoice_no"] == fixed
+    # đối soát: số hoá đơn ở dòng hoá đơn vẫn là chìa khoá khớp (một lần chuyển cho hai khoản ⇒ đề xuất chia)
+    found = await q(kt, "acct.receivables", status="", q=fixed.rsplit("-", 1)[1])
+    assert {r["code"] for r in found["rows"]} == {a, b}
+
+
+async def test_document_tax_on_one_invoice_of_two_receivables_posts_per_receivable_and_reports_net(who: Who, vat_on: None) -> None:
+    kt = await who("ketoan")
+    tag, (a, b) = await _recs(who, 30_000_000, 10_000_000)
+    no = _no()
+    # số thuế in trên hoá đơn (tổng) — quy tắc thuế của bộ phát hành CHƯA xác minh vẫn ghi được: số là của chứng từ
+    out = await ok(kt, "acct.record_invoice", code=f"{a}, {b}", invoice_no=no, tax_vnd="4tr")
+    assert (out["taxed"], out["tax_vnd"], out["base_vnd"], out["gross_vnd"], out["rate_bps"]) == (True, 4_000_000, 40_000_000, 44_000_000, 1000)
+    assert (await _ar(a))["amount"] == 33_000_000 and (await _ar(b))["amount"] == 11_000_000   # giá chưa gồm thuế ⇒ phải thu tăng phần thuế của từng khoản
+    assert await _tax_posted(a) == 3_000_000 and await _tax_posted(b) == 1_000_000             # mỗi khoản một bút toán mang mã khoản
+    assert await owner_val("SELECT basis FROM acct.invoices WHERE id = %s", (out["invoice_id"],)) == "document"
+    # thuế không khớp mức luật nào ⇒ từ chối (gõ nhầm số thuế không lọt vào sổ)
+    _, (c,) = await _recs(who, 10_000_000)
+    bad = await executor.run(kt, "acct.record_invoice", {"code": c, "invoice_no": _no(), "tax_vnd": "700k"})
+    assert bad.status == "invalid" and "không khớp mức" in str(bad.error)
+    # bên mua trả hai lần chuyển; gói đọc phần đã thu CHƯA thuế (hoa hồng tính trên phí chưa thuế)
+    await ok(kt, "acct.record_payment", code=a, amount_vnd=16_500_000, bank_ref=f"T{uuid.uuid4().hex[:8]}")
+    await ok(kt, "acct.record_payment", code=b, amount_vnd=11_000_000, bank_ref=f"T{uuid.uuid4().hex[:8]}")
+    facts = {r["source_ref"]: r for r in await money_source.internal(kt, "acct.receipt_facts", source="testpay.fee", refs=[f"{tag}#01", f"{tag}#02"])}
+    assert (facts[f"{tag}#01"]["vat_vnd"], facts[f"{tag}#01"]["paid_net_vnd"]) == (3_000_000, 15_000_000)
+    assert (facts[f"{tag}#02"]["vat_vnd"], facts[f"{tag}#02"]["paid_net_vnd"]) == (1_000_000, 10_000_000)
+    rows = {r["code"]: r for r in await money_source.internal(kt, "acct.receivables_for", source_prefix="testpay.fee", ref_prefixes=[tag])}
+    assert (rows[a]["invoice_no"], rows[a]["vat_vnd"], rows[a]["paid_net_vnd"]) == (no, 3_000_000, 15_000_000)
+    assert rows[a]["invoice_on"] == today()
+
+
+async def test_one_receivable_billed_by_two_invoices_and_capacity_holds(who: Who, vat_on: None) -> None:
+    kt = await who("ketoan")
+    _, (a,) = await _recs(who, 20_000_000)
+    first = await ok(kt, "acct.record_invoice", lines=[{"code": a, "base_vnd": "12tr", "tax_vnd": "1,2tr"}], invoice_no=_no())
+    assert (first["base_vnd"], first["tax_vnd"]) == (12_000_000, 1_200_000)
+    assert (await _ar(a))["amount"] == 21_200_000
+    over = await executor.run(kt, "acct.record_invoice", {"lines": [{"code": a, "base_vnd": "9tr", "tax_vnd": "900k"}], "invoice_no": _no()})
+    assert over.status == "invalid" and "vượt phần chưa xuất" in str(over.error)              # còn 8 triệu chưa xuất
+    second_no = _no()
+    second = await ok(kt, "acct.record_invoice", code=a, invoice_no=second_no, tax_vnd="800k")   # phần còn lại
+    assert (second["base_vnd"], second["tax_vnd"]) == (8_000_000, 800_000)
+    assert (await _ar(a))["amount"] == 22_000_000 and await _tax_posted(a) == 2_000_000
+    full = await executor.run(kt, "acct.record_invoice", {"code": a, "invoice_no": _no(), "tax_vnd": "100k"})
+    assert full.status == "conflict"
+    assert len((await _ar(a))["invoice_no"].split(", ")) == 2
+
+    # huỷ hoá đơn thứ hai (phiếu duyệt) ⇒ đảo đúng bút toán của nó, khoản trả lại phần thuế đã cộng
+    gone = await approved(kt, "acct.cancel_invoice", invoice=second_no, reason="Sai giá — lập thay thế")
+    assert gone["reversed_tax_vnd"] == 800_000
+    assert (await _ar(a))["amount"] == 21_200_000 and await _tax_posted(a) == 1_200_000
+    assert second_no not in (await _ar(a))["invoice_no"]
+
+
+async def test_history_without_number_keeps_document_tax_and_number_is_filled_once(who: Who, vat_on: None) -> None:
+    kt = await who("ketoan")
+    _, (a,) = await _recs(who, 50_000_000)
+    blank = await executor.run(kt, "acct.record_invoice", {"code": a, "tax_vnd": "5tr", "invoice_on": "2025-03-15"}, historical=True)
+    assert blank.status == "ok", blank.error
+    assert (blank.output["invoice_no"], blank.output["rate_bps"]) == ("chưa có số", 1000)        # ngày trước bộ quy định ⇒ mức nhận theo chứng từ
+    assert (await executor.run(kt, "acct.record_invoice", {"code": a, "tax_vnd": "5tr"})).status == "invalid"   # ngoài nạp lịch sử: bắt buộc số
+    page = await q(kt, "acct.invoices")
+    row = next(r for r in page["rows"] if r["id"] == blank.output["invoice_id"])
+    assert row["state"] == "missing" and any(k["label"] == "Thiếu số" for k in page["kpis"])
+    no = _no()
+    await ok(kt, "acct.set_invoice_number", invoice=str(row["id"]), invoice_no=no)
+    assert (await _ar(a))["invoice_no"] == no
+    again = await executor.run(kt, "acct.set_invoice_number", {"invoice": str(row["id"]), "invoice_no": _no()})
+    assert again.status == "invalid" and "đã ghi thuế" in str(again.error)                         # số đã có trên hoá đơn ghi thuế ⇒ huỷ rồi lập thay thế

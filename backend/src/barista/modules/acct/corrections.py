@@ -329,7 +329,7 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
         return {"code": t["code"], "credited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã giảm trước đó"}
     if t["nature"] != "revenue" or t["status"] == "void":
         raise Invalid(f"{t['code']}: chỉ giảm được khoản doanh thu còn hiệu lực (khoản doanh thu nhận trước: giảm giá / hoàn phí là lát C của 0147)")
-    from barista.modules.acct.vat import has_active_invoice
+    from barista.modules.acct.invoices import has_active_invoice
     if await has_active_invoice(ctx, t["id"]):   # 0165: một thẩm quyền — giảm khoản đã có hoá đơn GTGT phải tách thuế, không giảm cả số vào doanh thu
         raise Invalid(f"{t['code']} đã ghi hoá đơn GTGT — giảm bằng “Điều chỉnh giảm hoá đơn GTGT” (tách phần thuế) hoặc huỷ hoá đơn trước")
     if not inp.reason.strip():
@@ -379,7 +379,7 @@ async def debit_receivable(ctx: Ctx, inp: DebitNote) -> dict[str, Any]:
         return {"code": t["code"], "debited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã tăng trước đó"}
     if t["nature"] != "revenue" or t["status"] == "void":
         raise Invalid(f"{t['code']}: chỉ tăng được khoản doanh thu còn hiệu lực — khoản đã huỷ thì lập khoản phải thu mới")
-    from barista.modules.acct.vat import has_active_invoice
+    from barista.modules.acct.invoices import has_active_invoice
     if await has_active_invoice(ctx, t["id"]):
         raise Invalid(f"{t['code']} đã ghi hoá đơn GTGT — phần tăng cần hoá đơn điều chỉnh tăng (tách thuế) hoặc lập khoản phải thu mới cho phần tăng")
     if not inp.reason.strip():
@@ -503,7 +503,7 @@ async def release_receipts(ctx: Ctx, inp: ReleaseIn) -> dict[str, Any]:
     rows = await ctx.all("SELECT * FROM acct.receivables WHERE source = %s AND source_ref = %s AND status <> 'void' FOR UPDATE",
                          (inp.source, inp.source_ref))
     total, voided = 0, []
-    from barista.modules.acct.vat import has_active_invoice
+    from barista.modules.acct.invoices import has_active_invoice
     for t in rows:
         if await has_active_invoice(ctx, t["id"]):   # 0165: khoản đã có hoá đơn GTGT — huỷ khoản mà không huỷ / điều chỉnh hoá đơn sẽ lệch sổ thuế
             raise Invalid(f"{t['code']} đã ghi hoá đơn GTGT — kế toán huỷ / điều chỉnh hoá đơn trước rồi chuyển giao dịch")

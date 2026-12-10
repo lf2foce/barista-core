@@ -111,7 +111,7 @@ async def _owner_for(ctx: Ctx, rules: list[dict[str, Any]], entity: Any, targets
 # ── Dữ liệu cho phần tính ──
 
 async def _vat_info(ctx: Ctx, recs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Dữ liệu thuế của công ty cho từng khoản: hoá đơn GTGT còn hiệu lực (chính xác) → loại thuế × bộ quy định khi công ty bật thuế (giả định, chưa có hoá đơn)."""
+    """Dữ liệu thuế của công ty cho từng khoản: hoá đơn đã ghi thuế còn hiệu lực (chính xác — tổng các dòng) → loại thuế × bộ quy định khi công ty bật thuế (giả định, chưa có hoá đơn)."""
     from barista.modules.acct.vat import VAT_ON, _plan
 
     out: dict[str, dict[str, Any]] = {}
@@ -119,7 +119,8 @@ async def _vat_info(ctx: Ctx, recs: list[dict[str, Any]]) -> dict[str, dict[str,
     if not ids:
         return out
     invoiced = {r["receivable_id"]: r for r in await ctx.all(
-        "SELECT receivable_id, rate_bps, tax_vnd FROM acct.vat_invoices WHERE kind = 'invoice' AND cancelled_on IS NULL AND receivable_id = ANY(%s)", (ids,))}
+        """SELECT l.receivable_id, max(l.rate_bps) AS rate_bps, sum(l.tax_vnd)::bigint AS tax_vnd FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+           WHERE i.taxed AND i.kind = 'invoice' AND i.cancelled_on IS NULL AND l.receivable_id = ANY(%s) GROUP BY 1""", (ids,))}
     on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, VAT_ON)
     for r in recs:
         if (inv := invoiced.get(r["id"])) is not None:
@@ -136,8 +137,10 @@ async def _vat_info(ctx: Ctx, recs: list[dict[str, Any]]) -> dict[str, dict[str,
 
 async def _world(ctx: Ctx) -> dict[str, Any]:
     """Mọi thứ phần tính cần, đọc MỘT lần cho cả vòng quét."""
-    rows = await ctx.all("""SELECT id, code, source, party, amount_vnd, paid_vnd, due_on, status, nature, match_hints, match_keys, entity_id, invoice_no, owner_id
-                            FROM acct.receivables WHERE status IN ('open', 'partial') OR (status = 'paid' AND issued_on >= core.today() - 180)""")
+    from barista.modules.acct.receivables import INVOICE_NOS
+    rows = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.nature, r.match_hints, r.match_keys, r.entity_id,
+                                   r.owner_id, """ + INVOICE_NOS + """ AS invoice_nos
+                            FROM acct.receivables r WHERE r.status IN ('open', 'partial') OR (r.status = 'paid' AND r.issued_on >= core.today() - 180)""")
     vat = await _vat_info(ctx, rows)
     return {"rules": await _rules(ctx), "recs": L.prepare(rows), "vat": vat, "entities": await entities.names(ctx),
             "invoiced": {c for c, v in vat.items() if v["kind"] == "invoice"}}

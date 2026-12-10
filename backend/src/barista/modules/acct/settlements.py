@@ -858,16 +858,19 @@ class ReceiptRefs(SourceRefs):
     agent="deny",
     why="Gói khai consumes(\"receivable\") gọi theo source của chính nó (ctx.owned_by)/ref đã biết từ đối tượng của nó, chỉ trả phải thu/đã thu/status "
         "+ mục khoản thu + ngày thu gần nhất để mở quyền, không PII. before (api 1.54): đã thu TÍNH TỚI trước một ngày — gói mở quyền / lập kỳ chi theo mốc cắt. "
-        "last_reversed_on (api 1.56): ngày đảo phiếu thu gần nhất trong cùng phạm vi — ngày của phần quyền vừa GIẢM.",
+        "last_reversed_on (api 1.56): ngày đảo phiếu thu gần nhất trong cùng phạm vi — ngày của phần quyền vừa GIẢM. vat_vnd / paid_net_vnd (0286): thuế GTGT gốc "
+        "trên hoá đơn đã ghi thuế và phần đã thu chưa gồm thuế — gói tính hoa hồng theo phí chưa thuế đã thu.",
 )
 async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
     """``before`` trống ⇒ ``paid_vnd`` là số đã thu hiện tại. Có ``before`` ⇒ chỉ tính phiếu thu có ngày thu TRƯỚC ngày đó, trừ phần đã đảo trước ngày đó
     (phiếu thu và bản ghi đảo đều chỉ thêm ⇒ số của một mốc đã qua không đổi khi có thu / đảo sau mốc). ``last_received_on``: ngày thu gần nhất còn hiệu lực
     trong cùng phạm vi; ``last_reversed_on``: ngày đảo phiếu thu gần nhất trong cùng phạm vi; ``category``: mục khoản thu của khoản ("" = không phân loại)."""
     _source(ctx, inp.source)
-    return await ctx.all(
+    rows = await ctx.all(
         # 0156: số GỐC (trước giấy báo có) — mở quyền theo phí đã thu / phí gốc, giảm phí không làm hoa hồng mở nhanh hơn
+        # 0286: vat_vnd = thuế GTGT GỐC trên hoá đơn đã ghi thuế (trước điều chỉnh giảm — cùng gốc với amount_vnd); paid_net_vnd = phần đã thu chưa thuế
         """SELECT r.source_ref, CASE WHEN r.status='void' THEN r.amount_vnd ELSE r.amount_vnd+r.credited_vnd END AS amount_vnd,
+                  CASE WHEN r.status='void' THEN 0 ELSE acct.receivable_vat(r.id, true) END AS vat_vnd,
                   CASE WHEN %(before)s::date IS NULL THEN r.paid_vnd ELSE coalesce(p.paid, 0)::bigint END AS paid_vnd, r.status, r.category, p.last_received_on,
                   (SELECT max(x.corrected_on) FROM acct.corrections x
                    WHERE x.kind = 'payment_reversal' AND x.receivable_id = r.id
@@ -882,6 +885,10 @@ async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
            WHERE r.source=%(source)s AND r.source_ref=ANY(%(refs)s)""",
         {"source": inp.source, "refs": inp.refs, "before": inp.before},
     )
+    from barista.modules.acct.receivables import net_paid
+    for x in rows:
+        x["paid_net_vnd"] = net_paid(x["paid_vnd"], x["amount_vnd"], x["vat_vnd"])
+    return rows
 
 
 PAYABLE_KIND = {"payable": "Phải trả", "advance": "Đang ứng", "recovery": "Phải thu hồi"}

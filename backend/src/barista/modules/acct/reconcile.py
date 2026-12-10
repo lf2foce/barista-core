@@ -21,7 +21,7 @@ from barista.api import (
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _allocate, _payer_gate
 from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
-from barista.modules.acct.receivables import _rest, _target
+from barista.modules.acct.receivables import INVOICE_NOS, _rest, _target
 
 # ── Đối soát sao kê (họp khách 31/10 — docs/clients/<khách>, F02/F03 — quyết định 0055) ──
 #
@@ -55,7 +55,7 @@ def _hint(remaining: int, amount: int, payer: str) -> str:
 
 
 def _targets(receivables: list[dict[str, Any]], horizon: date | None) -> list[dict[str, Any]]:
-    """``invoice`` = phần số của số hoá đơn đã xuất (0151). Mọi khoản phải thu một dòng tiền vào có thể trả cho, cùng một dạng để khớp. ``exact`` = mã khoản — thấy là nhận; ``unique`` = mã riêng
+    """``invoices`` = phần số của các số hoá đơn còn hiệu lực trên khoản (0151; một khoản nhiều hoá đơn — 0286). Mọi khoản phải thu một dòng tiền vào có thể trả cho, cùng một dạng để khớp. ``exact`` = mã khoản — thấy là nhận; ``unique`` = mã riêng
     phụ (số giao dịch, hợp đồng) — nhận khi đúng MỘT khoản trúng; ``hints`` = mã gợi ý (vd mã đơn vị / phòng) — nhận khi mọi khoản trúng thuộc CÙNG một bên
     trả (cùng ``group``) thì lấy khoản tới hạn sớm nhất còn nợ. ``soon`` = khoản đến hạn trong tầm (kỳ sau chưa tới không "ăn" tiền kỳ này khi
     khớp theo gợi ý / số tiền)."""
@@ -70,7 +70,7 @@ def _targets(receivables: list[dict[str, Any]], horizon: date | None) -> list[di
                     "payer": r.get("party") or "khách",
                     "group": (r.get("party") or "", tuple(sorted(r.get("match_hints") or [])), tuple(sorted(r.get("match_keys") or []))),   # cùng bên trả + cùng gợi ý (cọc lẫn tiền nhà)
                     "soon": horizon is None or r["due_on"] <= horizon, "exact": [(name_key(r["code"]), "mã khoản")],
-                    "invoice": invoice_number(r.get("invoice_no") or ""),
+                    "invoices": sorted({n for x in r.get("invoice_nos") or [] if (n := invoice_number(x))}),
                     "unique": [(k, "mã riêng") for x in r.get("match_keys") or [] if len(k := name_key(x)) >= 4],
                     "hints": [(k, "mã gợi ý") for h in r.get("match_hints") or [] if len(k := name_key(h)) >= 4]})
     return out
@@ -178,8 +178,8 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
     targets = _targets(receivables, horizon)
     by_invoice: dict[str, list[int]] = defaultdict(list)
     for i, t in enumerate(targets):
-        if t["invoice"]:
-            by_invoice[t["invoice"]].append(i)
+        for no in t["invoices"]:
+            by_invoice[no].append(i)
     left = {t["id"]: t["amount_vnd"] - t["paid_vnd"] for t in targets}
     pos = {id(t): i for i, t in enumerate(targets)}
     exact, unique = _Keys([[k for k, _ in t["exact"]] for t in targets]), _Keys([[k for k, _ in t["unique"]] for t in targets])
@@ -279,8 +279,8 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[st
     lines = await ctx.all(f"""SELECT id, received_on, {LINE_LEFT} AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
                                     bank_ref, source, entity_id, accepted_at FROM acct.bank_lines
                              WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
-    receivables = await ctx.all("""SELECT id, code, source, party, amount_vnd, paid_vnd, due_on, status, match_hints, match_keys, entity_id, invoice_no
-                                   FROM acct.receivables WHERE status <> 'void'""")
+    receivables = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.match_hints, r.match_keys, r.entity_id,
+                                          """ + INVOICE_NOS + """ AS invoice_nos FROM acct.receivables r WHERE r.status <> 'void'""")
     # 0099: tiền về tài khoản của pháp nhân nào chỉ TỰ khớp khoản phải thu CỦA pháp nhân đó — thu hộ giữa pháp nhân (ADR 0192) do người chọn khoản, không tự đề xuất
     out: dict[Any, dict[str, Any]] = {}
     for eid in {ln["entity_id"] for ln in lines}:
