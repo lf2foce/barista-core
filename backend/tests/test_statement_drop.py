@@ -301,3 +301,10 @@ async def test_three_numbers_on_fake_statements(co: dict[str, Any], capsys: pyte
               f"giao dịch ghi trùng {dupes}")
     assert again.output["again"] is True and r.status == "invalid" and after == before and dupes == 0
     assert all(manual == 2 and written == n + 1 for _, _, _, manual, written in report)
+
+
+async def test_batch_history_opens_with_empty_input(who: Any) -> None:
+    """Mọi màn mở được với đầu vào rỗng (gói kiểm như vậy) — lịch sử lô không nêu lệnh ⇒ mọi lô người xem được thấy."""
+    from barista.kernel import executor
+    r = await executor.query(await who("ketoan"), "core.import_batches", {})
+    assert r.status == "ok", r.error

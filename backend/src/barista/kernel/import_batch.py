@@ -603,7 +603,10 @@ class BatchesIn(Input):
 
 @m.query("import_batches", resource=None, title="Các lô đã thả")
 async def import_batches(ctx: Ctx, inp: BatchesIn) -> dict[str, Any]:
-    """Lịch sử lô của một lệnh: người có quyền lệnh đích thấy mọi lô; người khác chỉ thấy lô CHÍNH MÌNH thả, không số dòng."""
+    """Lịch sử lô của một lệnh: người có quyền lệnh đích thấy mọi lô; người khác chỉ thấy lô CHÍNH MÌNH thả, không số dòng. Không nêu lệnh ⇒ lịch sử MỌI
+    lô người xem được thấy (cùng luật theo từng lệnh), thêm cột loại lô — truy vấn mở được với đầu vào rỗng như mọi màn."""
+    if not inp.command:
+        return await _all_batches(ctx)
     op = _target(inp.command)
     mine_only = not _can(ctx, op)
     rows = await ctx.all("""SELECT r.id, r.started_at, r.file_name, r.state, r.total, r.ok, u.name AS who, d.name AS decided,
@@ -626,6 +629,27 @@ async def import_batches(ctx: Ctx, inp: BatchesIn) -> dict[str, Any]:
                  ui.col("open_exceptions", "Ngoại lệ còn mở", "number"), ui.col("decided", "Người ghi")]
     return ui.table(rows, cols, title="Các lô đã thả", limit=200,
                     empty=f"Chưa thả tệp nào — bấm “Thả tệp”: Excel, PDF có chữ hoặc Word. Máy đọc, chạy thử từng dòng, ngoại lệ lên trước; {op.title.lower()} ghi khi bạn bấm.")
+
+
+async def _all_batches(ctx: Ctx) -> dict[str, Any]:
+    rows = await ctx.all("""SELECT r.id, r.command, r.by_user, r.started_at, r.file_name, r.state, r.total, r.ok, u.name AS who,
+                                   (SELECT count(*) FROM core.import_run_rows x WHERE x.run_id = r.id AND x.status = 'planned'
+                                    AND x.verdict IN ('mismatch', 'missing', 'unsure', 'error')) AS open_exceptions
+                            FROM core.import_runs r LEFT JOIN core.users u ON u.id = r.by_user
+                            WHERE r.file_id IS NOT NULL ORDER BY r.started_at DESC LIMIT 400""")
+    out = []
+    for r in rows:
+        op = registry.get(r["command"])
+        if op is None:
+            continue
+        if _can(ctx, op):
+            out.append({**r, "kind": op.title})
+        elif r["by_user"] == ctx.p.user_id:
+            out.append({**r, "kind": op.title, "total": None, "ok": None, "open_exceptions": None})
+    cols = [ui.col("state", "Lô", "badge", labels=STATE, tones=STATE_TONE), ui.col("kind", "Loại", width=180), ui.col("file_name", "Tệp", width=240),
+            ui.col("started_at", "Thả lúc", "datetime"), ui.col("who", "Người thả"), ui.col("total", "Dòng", "number"), ui.col("ok", "Đã ghi", "number"),
+            ui.col("open_exceptions", "Ngoại lệ còn mở", "number")]
+    return ui.table(out[:200], cols, title="Các lô đã thả", limit=200, empty="Chưa thả tệp nào.")
 
 
 def _show(kind: str, v: Any) -> str:
