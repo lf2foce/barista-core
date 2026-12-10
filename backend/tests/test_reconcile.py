@@ -53,6 +53,31 @@ def test_one_transfer_for_several_receivables_on_one_invoice_is_split_as_a_sugge
     assert not short.get("split") and short["match"] != "full"   # tổng không bằng đúng ⇒ không đoán cách chia
 
 
+def test_a_suggestion_on_an_earlier_line_never_blocks_a_later_line_that_names_the_code() -> None:
+    """Đề xuất (chia theo số hoá đơn) ở dòng ngày sớm hơn không giữ chỗ: dòng sau mang đúng mã khoản vẫn khớp chắc — không thành "đã thu đủ" — và
+    đề xuất cũ không còn chia vào khoản đó (Codex review 10/12/2026)."""
+    invs = [{**_inv(c, a), "party": "CDT X", "invoice_no": "277"} for c, a in (("HD-GD-X-A1", 10_000_000), ("HD-GD-X-B2", 15_000_000))]
+    by_invoice, by_code = _ln("TT theo HD so277", 25_000_000), _ln("TT HD-GD-X-A1", 10_000_000)
+    by_code["received_on"] = date(2026, 11, 9)
+    alone = match_lines([by_invoice], invs)[0]
+    assert alone.get("split") and not sure(alone)
+    first, later = match_lines([by_invoice, by_code], invs)
+    assert (later["match"], later["code"]) == ("full", "HD-GD-X-A1") and sure(later)
+    assert not first.get("split") and first["match"] != "full"
+
+
+def test_a_full_match_that_counts_on_an_unrecorded_earlier_line_is_only_a_suggestion() -> None:
+    """Khoản 100.000, hai dòng cùng ghi mã: 40.000 rồi 60.000. Dòng đầu khớp thiếu (chưa ghi) ⇒ dòng sau "đủ" chỉ khi tính dòng đầu — không được ghi
+    hàng loạt (Codex review 11/12/2026)."""
+    a, b = _ln("TT HD-GD-X-A1 lan 1", 40_000), _ln("TT HD-GD-X-A1 lan 2", 60_000)
+    b["received_on"] = date(2026, 11, 9)
+    first, later = match_lines([a, b], [_inv("HD-GD-X-A1", 100_000)])
+    assert first["match"] == "short" and (later["match"], later["remaining"]) == ("full", 60_000)
+    assert not sure(later) and later["tentative"]
+    alone = match_lines([_ln("TT HD-GD-X-A1", 100_000)], [_inv("HD-GD-X-A1", 100_000)])[0]
+    assert sure(alone) and not alone.get("tentative")
+
+
 def test_one_transfer_naming_several_receivable_codes_is_a_sure_split() -> None:
     invs = [_inv("HD-GD-HSR-10B06", 180_000_000), _inv("HD-GD-HSR-12A01", 90_000_000), _inv("HD-GD-HSR-3", 10_000_000), _inv("HD-GD-HSR-31", 20_000_000)]
     both = match_lines([_ln("CDT TT HD-GD-HSR-10B06 va HD-GD-HSR-12A01", 270_000_000)], invs)[0]

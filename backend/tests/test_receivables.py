@@ -132,6 +132,23 @@ async def test_statement_line_with_payment_code_becomes_a_payment(who: Who) -> N
     assert ar["code"] not in opts                                                       # đã thu ⇒ không còn trong ô chọn
 
 
+async def test_reconcile_screen_counts_as_ready_only_what_the_bulk_command_writes(who: Who) -> None:
+    """Khớp đủ CHỈ nhờ số hoá đơn là đề xuất: màn hiện "Đề xuất — kiểm rồi ghi", không vào ô / nút "khớp đủ" — màn và lệnh ghi hàng loạt dùng chung
+    ``sure`` (Codex review 12/12/2026)."""
+    ketoan = await who("ketoan")
+    tag = uuid.uuid4().hex[:8]
+    ar = await _issue(ketoan, source_ref=f"{tag}#01", nature="revenue", amount_vnd=6_150_000)
+    no = f"1C26TMG-{uuid.uuid4().int % 9_000_000 + 1_000_000:07d}"
+    await ok(ketoan, "acct.record_invoice", code=ar["code"], invoice_no=no)
+    await ok(ketoan, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=6_150_000,
+             memo=f"CK thanh toan theo hoa don so {no.rsplit('-', 1)[1]}", bank_ref=f"FT{tag}")
+    page = await q(ketoan, "acct.reconcile")
+    row = next(r for r in page["rows"] if r["bank_ref"] == f"FT{tag}")
+    assert (row["match"], row["state"], row["how"]) == ("full", "suggested", "số hoá đơn")
+    assert all(r["bank_ref"] != f"FT{tag}" for r in (await q(ketoan, "acct.reconcile", view="full"))["rows"])
+    assert any(r["bank_ref"] == f"FT{tag}" for r in (await q(ketoan, "acct.reconcile", view="review"))["rows"])
+
+
 async def test_overdue_receivable_opens_one_generic_follow_up_that_closes_on_payment(who: Who, demo: dict[str, Any]) -> None:
     ketoan, sale = await who("ketoan"), await who("sale1")
     tag = uuid.uuid4().hex[:8]

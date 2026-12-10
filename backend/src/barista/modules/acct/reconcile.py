@@ -32,8 +32,9 @@ from barista.modules.acct.receivables import _rest, _target
 
 LINE_STATUS = {"open": "Chưa đối soát", "applied": "Đã phân bổ", "ignored": "Bỏ qua"}
 MATCH = {"full": "Khớp đủ", "short": "Trả thiếu", "over": "Trả thừa", "amount_only": "Khớp theo số tiền", "unmatched": "Chưa khớp",
-         "settled": "Khoản đã thu đủ", "parked": "Đã vào sổ — chờ phân bổ"}
-MATCH_TONE = {"full": "green", "short": "orange", "over": "orange", "amount_only": "blue", "unmatched": "red", "settled": "gray", "parked": "purple"}
+         "settled": "Khoản đã thu đủ", "parked": "Đã vào sổ — chờ phân bổ", "suggested": "Đề xuất — kiểm rồi ghi"}
+MATCH_TONE = {"full": "green", "short": "orange", "over": "orange", "amount_only": "blue", "unmatched": "red", "settled": "gray", "parked": "purple",
+              "suggested": "blue"}
 FEE_TOLERANCE = 50_000   # chênh ≤ mức này ⇒ nhiều khả năng phí chuyển khoản ngân hàng
 DUE_SOON_DAYS = 10       # khoản phải thu chung tới hạn trong ngần này ngày mới được khớp theo mã căn / số tiền
 
@@ -153,13 +154,14 @@ def _split(ln: dict[str, Any], cand: list[dict[str, Any]], left: dict[Any, int])
     return owing
 
 
-def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int]) -> None:
+def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int],
+          commit: bool = True) -> None:
     """Ghi kết quả "chia nhiều khoản" vào dòng: vẫn là KHỚP ĐỦ (mọi màn / bộ lọc / ``sure`` dùng chung), ``code`` = các mã cách nhau dấu phẩy,
     ``split`` = (mã, số) từng khoản; các khoản đã nhận đủ không còn "ăn" dòng sau."""
     r.update(match="full", diff=0, how=how, code=", ".join(t["ref"] for t, _ in each), remaining=sum(a for _, a in each),
              split=[{"code": t["ref"], "amount_vnd": a} for t, a in each],
              hint=f"Một lần chuyển cho {len(each)} khoản — mỗi khoản nhận đúng số còn phải thu")
-    for t, a in each:
+    for t, a in each if commit else ():
         left[t["id"]] = 0
         owed.set(pos[id(t)], a, 0)
 
@@ -182,79 +184,94 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
     pos = {id(t): i for i, t in enumerate(targets)}
     exact, unique = _Keys([[k for k, _ in t["exact"]] for t in targets]), _Keys([[k for k, _ in t["unique"]] for t in targets])
     hints = _Keys([[k for k, _ in t["hints"]] if t["soon"] else [] for t in targets])
-    owed = _Owed([left[t["id"]] for t in targets], [t["soon"] for t in targets])
-    out = []
-    for ln in sorted(lines, key=lambda x: (x["received_on"], str(x["id"]))):
-        key = name_key(f"{ln['memo']} {ln['payer']}")
-        r: dict[str, Any] = {**ln, "match": "unmatched", "code": "", "remaining": None, "diff": None, "hint": "", "how": ""}
-        t, how = None, ""
-        if hit := exact.hits(key):
-            # Nhiều mã khoản cùng nằm trong nội dung. Chỉ nhận chắc chắn khi có MỘT mã bao trùm mọi mã còn lại ("…-11" chứa trọn "…-1": đợt 11 và đợt 1
-            # của cùng một giao dịch — mã ngắn chỉ là một phần của mã dài, trước đây khoản đứng trước thắng nên tiền đợt 11 vào nhầm đợt 1) VÀ mã đó thuộc
-            # đúng một khoản. Hai mã độc lập cùng xuất hiện (một lần chuyển cho hai khoản), hoặc hai khoản có mã trùng nhau sau khi bỏ ký tự ("AB-123" và
-            # "AB1-23") ⇒ KHÔNG đoán: để người phân bổ, nêu các khoản ứng viên.
-            by_code: dict[str, list[int]] = defaultdict(list)
-            for i, j in hit:
-                by_code[targets[i]["exact"][j][0]].append(i)
-            top = max(by_code, key=len)
-            if len(by_code[top]) == 1 and all(k in top for k in by_code):
-                t, how = targets[by_code[top][0]], "mã khoản"
-            elif all(len(ix) == 1 for ix in by_code.values()) and not any(a != b and a in b for a in by_code for b in by_code) \
-                    and (each := _split(ln, [targets[ix[0]] for ix in by_code.values()], left)) is not None:   # mã độc lập (không đợt 1 / đợt 11), mỗi mã một khoản
-                _take(r, each, "mã khoản", left, owed, pos)
+
+    def run(batch: list[dict[str, Any]], firm_only: bool) -> list[dict[str, Any]]:
+        # firm_only: chỉ khớp CHẮC (``sure``) mới trừ vào số còn phải thu — gợi ý (số hoá đơn / số tiền / lệch) không giữ chỗ trước một dòng mang mã
+        owed = _Owed([left[t["id"]] for t in targets], [t["soon"] for t in targets])
+        out = []
+        for ln in sorted(batch, key=lambda x: (x["received_on"], str(x["id"]))):
+            key = name_key(f"{ln['memo']} {ln['payer']}")
+            r: dict[str, Any] = {**ln, "match": "unmatched", "code": "", "remaining": None, "diff": None, "hint": "", "how": ""}
+            t, how = None, ""
+            if hit := exact.hits(key):
+                # Nhiều mã khoản cùng nằm trong nội dung. Chỉ nhận chắc chắn khi có MỘT mã bao trùm mọi mã còn lại ("…-11" chứa trọn "…-1": đợt 11 và đợt 1
+                # của cùng một giao dịch — mã ngắn chỉ là một phần của mã dài, trước đây khoản đứng trước thắng nên tiền đợt 11 vào nhầm đợt 1) VÀ mã đó thuộc
+                # đúng một khoản. Hai mã độc lập cùng xuất hiện (một lần chuyển cho hai khoản), hoặc hai khoản có mã trùng nhau sau khi bỏ ký tự ("AB-123" và
+                # "AB1-23") ⇒ KHÔNG đoán: để người phân bổ, nêu các khoản ứng viên.
+                by_code: dict[str, list[int]] = defaultdict(list)
+                for i, j in hit:
+                    by_code[targets[i]["exact"][j][0]].append(i)
+                top = max(by_code, key=len)
+                if len(by_code[top]) == 1 and all(k in top for k in by_code):
+                    t, how = targets[by_code[top][0]], "mã khoản"
+                elif all(len(ix) == 1 for ix in by_code.values()) and not any(a != b and a in b for a in by_code for b in by_code) \
+                        and (each := _split(ln, [targets[ix[0]] for ix in by_code.values()], left)) is not None:   # mã độc lập (không đợt 1 / đợt 11), mỗi mã một khoản
+                    _take(r, each, "mã khoản", left, owed, pos, commit=True)
+                    out.append(r)
+                    continue
+                else:
+                    refs = list(dict.fromkeys(targets[i]["ref"] for i, _ in hit))
+                    r["hint"] = "Nội dung khớp nhiều khoản phải thu: " + ", ".join(refs[:6]) + (" …" if len(refs) > 6 else "") + " — chọn khoản khi phân bổ"
+                    out.append(r)
+                    continue
+            if t is None:
+                hits = {i: j for i, j in unique.hits(key)}
+                if len(hits) == 1:
+                    i, j = next(iter(hits.items()))
+                    t, how = targets[i], targets[i]["unique"][j][1]
+            if t is None and by_invoice:   # số hoá đơn SAU mã riêng; chỉ nhận khi đúng một khoản và số tiền không vượt phần còn phải thu
+                cand = {i for no in invoice_numbers_in(key) | invoice_numbers_loose(ln["memo"]) for i in by_invoice.get(no, [])}
+                if len(cand) == 1 and 0 < ln["amount_vnd"] <= left[targets[(c := next(iter(cand)))]["id"]]:
+                    t, how = targets[c], "số hoá đơn"
+                elif len(cand) > 1 and (each := _split(ln, [targets[i] for i in sorted(cand)], left)) is not None:   # một hoá đơn cho nhiều khoản (nhiều căn)
+                    _take(r, each, "số hoá đơn", left, owed, pos, commit=not firm_only)
+                    out.append(r)
+                    continue
+            if t is None:
+                hits_h = hints.hits(key)
+                if hits_h and len({targets[i]["group"] for i, _ in hits_h}) == 1:
+                    last = {i: j for i, j in hits_h}   # một khoản trúng nhiều mã gợi ý ⇒ nhãn của mã sau cùng (như dict cũ)
+                    ordered = sorted(((targets[i], targets[i]["hints"][j][1]) for i, j in last.items()), key=lambda h: h[0]["due_on"])
+                    t, how = next((h for h in ordered if left[h[0]["id"]] > 0), ordered[0])
+            if t is None:
+                same = owed.equal(ln["amount_vnd"])
+                if len(same) == 1:
+                    t, how = targets[next(iter(same))], "số tiền"
+            if t is None:
+                near = [targets[i] for i in owed.nearest(ln["amount_vnd"])]
+                r["hint"] = "Không thấy mã khoản / mã riêng / mã gợi ý trong nội dung" + (
+                    " — gần số tiền nhất: " + ", ".join(x["ref"] for x in near) if near else "")
                 out.append(r)
                 continue
+            rem = left[t["id"]]
+            r.update(code=t["ref"], remaining=rem, how=how)
+            if rem <= 0:
+                r.update(match="settled", hint=f"{t['ref']} đã thu đủ — có thể trả trùng, hỏi lại {t['payer']}")
+            elif how == "số tiền":
+                r.update(match="amount_only", diff=0, hint="Không có mã trong nội dung — chỉ khớp theo số tiền, kiểm trước khi ghi")
+            elif ln["amount_vnd"] == rem:
+                r.update(match="full", diff=0)
+            elif ln["amount_vnd"] < rem:
+                r.update(match="short", diff=rem - ln["amount_vnd"], hint=_hint(rem, ln["amount_vnd"], t["payer"]))
             else:
-                refs = list(dict.fromkeys(targets[i]["ref"] for i, _ in hit))
-                r["hint"] = "Nội dung khớp nhiều khoản phải thu: " + ", ".join(refs[:6]) + (" …" if len(refs) > 6 else "") + " — chọn khoản khi phân bổ"
-                out.append(r)
-                continue
-        if t is None:
-            hits = {i: j for i, j in unique.hits(key)}
-            if len(hits) == 1:
-                i, j = next(iter(hits.items()))
-                t, how = targets[i], targets[i]["unique"][j][1]
-        if t is None and by_invoice:   # số hoá đơn SAU mã riêng; chỉ nhận khi đúng một khoản và số tiền không vượt phần còn phải thu
-            cand = {i for no in invoice_numbers_in(key) | invoice_numbers_loose(ln["memo"]) for i in by_invoice.get(no, [])}
-            if len(cand) == 1 and 0 < ln["amount_vnd"] <= left[targets[(c := next(iter(cand)))]["id"]]:
-                t, how = targets[c], "số hoá đơn"
-            elif len(cand) > 1 and (each := _split(ln, [targets[i] for i in sorted(cand)], left)) is not None:   # một hoá đơn cho nhiều khoản (nhiều căn)
-                _take(r, each, "số hoá đơn", left, owed, pos)
-                out.append(r)
-                continue
-        if t is None:
-            hits_h = hints.hits(key)
-            if hits_h and len({targets[i]["group"] for i, _ in hits_h}) == 1:
-                last = {i: j for i, j in hits_h}   # một khoản trúng nhiều mã gợi ý ⇒ nhãn của mã sau cùng (như dict cũ)
-                ordered = sorted(((targets[i], targets[i]["hints"][j][1]) for i, j in last.items()), key=lambda h: h[0]["due_on"])
-                t, how = next((h for h in ordered if left[h[0]["id"]] > 0), ordered[0])
-        if t is None:
-            same = owed.equal(ln["amount_vnd"])
-            if len(same) == 1:
-                t, how = targets[next(iter(same))], "số tiền"
-        if t is None:
-            near = [targets[i] for i in owed.nearest(ln["amount_vnd"])]
-            r["hint"] = "Không thấy mã khoản / mã riêng / mã gợi ý trong nội dung" + (
-                " — gần số tiền nhất: " + ", ".join(x["ref"] for x in near) if near else "")
+                r.update(match="over", diff=ln["amount_vnd"] - rem, hint=f"{t['payer']} chuyển thừa — ghi đủ số còn phải thu, phần thừa hỏi lại")
+            if r["match"] in ("full", "short", "over", "amount_only") and (not firm_only or sure(r)):
+                left[t["id"]] = max(0, rem - ln["amount_vnd"])
+                owed.set(pos[id(t)], rem, left[t["id"]])
             out.append(r)
-            continue
-        rem = left[t["id"]]
-        r.update(code=t["ref"], remaining=rem, how=how)
-        if rem <= 0:
-            r.update(match="settled", hint=f"{t['ref']} đã thu đủ — có thể trả trùng, hỏi lại {t['payer']}")
-        elif how == "số tiền":
-            r.update(match="amount_only", diff=0, hint="Không có mã trong nội dung — chỉ khớp theo số tiền, kiểm trước khi ghi")
-        elif ln["amount_vnd"] == rem:
-            r.update(match="full", diff=0)
-        elif ln["amount_vnd"] < rem:
-            r.update(match="short", diff=rem - ln["amount_vnd"], hint=_hint(rem, ln["amount_vnd"], t["payer"]))
-        else:
-            r.update(match="over", diff=ln["amount_vnd"] - rem, hint=f"{t['payer']} chuyển thừa — ghi đủ số còn phải thu, phần thừa hỏi lại")
-        if r["match"] in ("full", "short", "over", "amount_only"):
-            left[t["id"]] = max(0, rem - ln["amount_vnd"])
-            owed.set(pos[id(t)], rem, left[t["id"]])
-        out.append(r)
-    return out
+        return out
+
+    # Hai lượt: khớp CHẮC trước (mã trong nội dung), rồi phần còn lại như cũ trên số còn phải thu sau các khớp chắc — một đề xuất (vd một hoá đơn chia cho
+    # 40 căn) ở dòng ngày sớm hơn không làm dòng sau mang đúng mã khoản thành "đã thu đủ".
+    # Kết quả lượt hai dựa trên phần trừ của dòng khác CHƯA ghi ⇒ cùng lắm là ĐỀ XUẤT: dòng 60.000 khớp đủ chỉ vì dòng 40.000 trước nó (khớp thiếu, chưa
+    # ghi) đã được trừ tạm — ghi hàng loạt lấy dòng này thì công nợ lệch (Codex review 11/12/2026).
+    first = run(lines, firm_only=True)
+    firm = {str(r["id"]): r for r in first if sure(r)}
+    rest = {str(r["id"]): r for r in run([ln for ln in lines if str(ln["id"]) not in firm], firm_only=False)}
+    for r in rest.values():
+        if sure(r):
+            r.update(tentative=True, hint="Khớp đủ khi tính cả dòng tiền khác chưa ghi vào khoản này — kiểm trước khi ghi")
+    return [firm.get(str(r["id"])) or rest[str(r["id"])] for r in first]
 
 
 async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[str, Any]]:
@@ -297,9 +314,10 @@ async def _other_entity_hints(ctx: Ctx, unmatched: list[dict[str, Any]], receiva
 
 
 RECONCILE_VIEW = {"": "Tất cả", "full": "Khớp đủ — ghi được ngay", "diff": "Lệch số tiền", "review": "Cần người xem"}
-_VIEW_MATCH = {"full": ("full",), "diff": ("short", "over"), "review": ("amount_only", "unmatched", "settled", "parked")}
+# lọc / đếm theo TRẠNG THÁI hiện trên màn (``state``), không theo ``match`` thô: "khớp đủ" = đúng tập lệnh ghi hàng loạt nhận (``sure``)
+_VIEW_MATCH = {"full": ("full",), "diff": ("short", "over"), "review": ("suggested", "amount_only", "unmatched", "settled", "parked")}
 # thứ tự việc của kế toán: ghi dòng khớp đủ → xử lý lệch → xem dòng chưa rõ (rà vai kế toán 18/11/2026: "trả thiếu" từng chìm giữa dòng lẻ)
-_MATCH_ORDER = {"full": 0, "short": 1, "over": 2, "amount_only": 3, "unmatched": 4, "parked": 5, "settled": 6}
+_MATCH_ORDER = {"full": 0, "short": 1, "over": 2, "suggested": 3, "amount_only": 4, "unmatched": 5, "parked": 6, "settled": 7}
 
 
 class ReconcileIn(Input):
@@ -312,16 +330,19 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
     trả thừa / chỉ khớp theo số tiền / chưa khớp, kèm gợi ý nguyên nhân chênh. Ghi hàng loạt = acct.apply_statement (chỉ dòng khớp đủ);
     từng dòng = acct.apply_line."""
     rows = await _matched(ctx)
-    total = lambda k: sum(r["amount_vnd"] for r in rows if r["match"] == k)  # noqa: E731
-    full = [r for r in rows if r["match"] == "full"]
     for r in rows:
         # MỘT dòng một trạng thái trên mọi màn (rà 23/11/2026): dòng đã ghi vào sổ (tiền về chưa phân bổ — ``accepted_at``) mà chưa khớp khoản nào không
         # phải "chưa ghi" — nó ĐÃ ở sổ cái, chỉ chờ phân bổ vào khoản; màn "Tiền về chưa phân bổ" nói đúng điều này.
-        r["state"] = "parked" if r.get("accepted_at") is not None and r["match"] in ("unmatched", "amount_only") else r["match"]
+        # Khớp đủ mà CHƯA chắc (nhờ số hoá đơn, chia nhiều khoản theo hoá đơn, nhờ dòng khác chưa ghi) ⇒ "đề xuất": nút ghi hàng loạt và ô "Khớp đủ"
+        # dùng đúng ``sure`` như lệnh ghi — không mời ghi dòng mà lệnh sẽ bỏ qua (Codex review 12/12/2026).
+        r["state"] = ("parked" if r.get("accepted_at") is not None and r["match"] in ("unmatched", "amount_only")
+                      else "suggested" if r["match"] == "full" and not sure(r) else r["match"])
+    full = [r for r in rows if r["state"] == "full"]
+    full_vnd = sum(r["amount_vnd"] for r in full)
     kpi_rows = rows   # ô số luôn tính trên mọi dòng chờ đối soát, không theo bộ lọc xem
     if inp.view in _VIEW_MATCH:
-        rows = [r for r in rows if r["match"] in _VIEW_MATCH[inp.view]]
-    rows.sort(key=lambda r: (_MATCH_ORDER.get(r["match"], 9), str(r.get("received_on") or "")))
+        rows = [r for r in rows if r["state"] in _VIEW_MATCH[inp.view]]
+    rows.sort(key=lambda r: (_MATCH_ORDER.get(r["state"], 9), str(r.get("received_on") or "")))
     return ui.table(rows, [
         # cột quyết định (khớp đâu, chênh bao nhiêu, vì sao) đứng trước — màn hẹp vẫn thấy không phải cuộn ngang
         ui.col("state", "Kết quả", "badge", labels=MATCH, tones=MATCH_TONE), ui.col("amount_vnd", "Số tiền chưa phân bổ", "money"),
@@ -334,13 +355,13 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
         empty="Khớp từng khoản tiền về với khoản phải thu bằng mã trong nội dung chuyển khoản. Bắt đầu: bấm “Thả sao kê” (Excel, PDF có chữ hoặc Word) — "
               "máy đọc, tự khớp, ngoại lệ lên trước; dòng chắc ghi một lần cả lô (ADR 0285).",
         # "Ghi các dòng khớp đủ" chỉ có khi CHẠY ĐƯỢC (trước là nút cố định trên thanh công cụ, bấm mới báo "không có dòng nào") — khối đầu bảng mang nút
-        header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {_vnd(total('full'))}",
-                             "Mỗi dòng khớp đúng một khoản phải thu, đúng số tiền: ghi phiếu thu một lần cho cả nhóm.",
+        header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {_vnd(full_vnd)}",
+                             "Mỗi dòng có mã khoản trong nội dung chuyển khoản và đúng số còn phải thu (một hoặc nhiều khoản): ghi phiếu thu một lần cho cả nhóm.",
                              actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ", style="primary")])] if full else None,
-        kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=_vnd(total("full")) if full else ""),
+        kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=_vnd(full_vnd) if full else ""),
               ui.kpi("Lệch số tiền", sum(1 for r in kpi_rows if r["match"] in ("short", "over")), tone="orange"),
-              ui.kpi("Cần người xem", sum(1 for r in kpi_rows if r["state"] in ("amount_only", "unmatched", "settled")), tone="red",
-                     hint="Chưa khớp mã / chỉ khớp số tiền / khoản đã thu đủ (có thể trả trùng)"),
+              ui.kpi("Cần người xem", sum(1 for r in kpi_rows if r["state"] in ("suggested", "amount_only", "unmatched", "settled")), tone="red",
+                     hint="Đề xuất theo số hoá đơn / chỉ khớp số tiền / chưa khớp mã / khoản đã thu đủ (có thể trả trùng)"),
               *([ui.kpi("Đã vào sổ, chờ phân bổ", sum(1 for r in kpi_rows if r["state"] == "parked"), tone="purple",
                         hint=_vnd(sum(r["amount_vnd"] for r in kpi_rows if r["state"] == "parked")) + " — đã ghi vào Tiền về chưa phân bổ")]
                 if any(r["state"] == "parked" for r in kpi_rows) else []),
@@ -364,7 +385,8 @@ async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool
     line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s AND status = 'open' FOR UPDATE", (r["id"],))
     if line is None:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
-    targets = [await _target(ctx, no) for no in nos]
+    locked = {no: await _target(ctx, no) for no in sorted(nos)}   # khoá theo thứ tự mã cố định — hai lượt chọn A,B và B,A không khoá chéo nhau
+    targets = [locked[no] for no in nos]
     if ref and set(nos) != set(refs_of(r["code"])):   # người CHỌN khoản khác khoản code đã khớp ⇒ kiểm bên chuyển (0156)
         for t in targets:
             _payer_gate(line, t, confirm_payer)
@@ -418,8 +440,9 @@ async def apply_line(ctx: Ctx, inp: ApplyLine) -> dict[str, Any]:
 def sure(r: dict[str, Any]) -> bool:
     """Dòng khớp CHẮC — ghi được không cần người xem từng dòng (nút ghi hàng loạt VÀ lô thả sao kê — ADR 0285, một định nghĩa): khớp ĐỦ theo mã nằm trong
     nội dung chuyển khoản (mã khoản / mã riêng / mã gợi ý cùng một bên trả). Khớp chỉ nhờ số hoá đơn (số ngắn, có thể trùng ngẫu nhiên) hay chỉ theo số tiền
-    (``amount_only``) là GỢI Ý — người xác nhận từng dòng (acct.apply_line / sửa dòng trong lô)."""
-    return r["match"] == "full" and r["how"] != "số hoá đơn"
+    (``amount_only``) là GỢI Ý — người xác nhận từng dòng (acct.apply_line / sửa dòng trong lô). ``tentative`` = khớp đủ nhờ dòng khác chưa ghi (lượt hai
+    của ``match_lines``) ⇒ cũng là gợi ý."""
+    return r["match"] == "full" and r["how"] != "số hoá đơn" and not r.get("tentative")
 
 
 @m.command("apply_statement",
