@@ -768,7 +768,10 @@ async def plug_fee_values(ctx: Ctx, inp: FieldExtraIn) -> dict[str, Any] | None:
         return None
     if fee["status"] == "void":
         return None
-    return {"values": {"fee_vnd": fee["amount_vnd"], "fee_paid_vnd": fee["paid_vnd"], "fee_rest_vnd": fee["amount_vnd"] - fee["paid_vnd"]}}
+    out: dict[str, Any] = {"values": {"fee_vnd": fee["amount_vnd"], "fee_paid_vnd": fee["paid_vnd"], "fee_rest_vnd": fee["amount_vnd"] - fee["paid_vnd"]}}
+    if inp.part and fee["amount_vnd"] - fee["paid_vnd"] <= 0:   # giấy đề nghị cho MỘT khoản đã thu đủ = giấy 0 đồng ⇒ chặn (api 2.8, ADR 0289)
+        out["blocked"] = f"khoản phí {fee['code']} đã thu đủ"
+    return out
 
 
 def _register_fee_papers() -> Module:

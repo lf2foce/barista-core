@@ -361,6 +361,8 @@ async def approval(ctx: Ctx, inp: ApprovalRef) -> dict[str, Any]:
              else STATUS.get(a["status"], a["status"]))
     sub = f"{state} · {a['requester']} xin lúc {a['created_at'].astimezone(zone()):%d/%m %H:%M}"
     blocks: list[dict[str, Any]] = [ui.b_brief(a["preview"])] if a["preview"] else []   # cùng bản chạy thử chuẩn với thẻ đề xuất
+    if warnings := (a["preview"] or {}).get("warnings"):   # ADR 0289: cảnh báo của module xin duyệt — ĐẦU thẻ, mỗi cảnh báo một dòng, không cắt
+        blocks.insert(0, ui.b_callout("warn", f"{len(warnings)} cảnh báo — xem trước khi duyệt", facts=list(warnings)))
     if len(steps) > 1 or not at_step:
         blocks.append(ui.b_steps(rows, "Các bước duyệt"))
     if a["error"]:

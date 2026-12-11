@@ -243,8 +243,12 @@ async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
     owed = await ctx.all("""SELECT code, label, party, owner_id, amount_vnd - paid_vnd AS rest FROM acct.receivables
                             WHERE status IN ('open', 'partial') AND entity_id = %s ORDER BY due_on""", (line["entity_id"],))
     payer = name_key(line["payer"] or "")
-    named = [t for t in owed if payer and (k := name_key(t["party"] or "")) and (payer in k or k in payer)]
-    near = sorted((t for t in owed if t not in named), key=lambda t: abs(t["rest"] - line["amount_vnd"]))
+
+    def gap(t: dict[str, Any]) -> int:   # trong cùng nhóm, khoản gần số tiền nhất lên trước
+        return abs(int(t["rest"]) - int(line["amount_vnd"]))
+
+    named = sorted((t for t in owed if payer and (k := name_key(t["party"] or "")) and (payer in k or k in payer)), key=gap)
+    near = sorted((t for t in owed if t not in named), key=gap)
     picks = ([t for t in owed if t["code"] == code] if code else []) + named + near
     options = [{"value": t["code"], "label": f"{t['code']} — {t['party'] or t['label']} — còn {_vnd(t['rest'])}"}
                for t in list({t["code"]: t for t in picks}.values())[:ASK_OPTIONS]]

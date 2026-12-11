@@ -1372,6 +1372,22 @@ async def payout_account(ctx: Ctx, inp: PartyRef) -> dict[str, Any] | None:
     return await _bank_account(ctx, await _cluster(ctx, inp.party_id))
 
 
+@m.query("payout_ready", resource="parties", title="Bên nhận đã có tài khoản nhận tiền", internal=True, agent="deny", callers=("acct",),
+         why="acct.payable_states (tình trạng chi của nghĩa vụ cho bảng kê / phiếu của module nguồn) nói dòng nào THIẾU tài khoản nhận TRƯỚC khi xin chi "
+             "(ADR 0289) — không để lô đi tới bước gửi mới báo thiếu. Trả CHỈ danh sách mã người (trong các mã được hỏi) đã có tài khoản hiện hành — không "
+             "số tài khoản, không ngân hàng, không người khác."
+             " [id: module gọi tự có — party_id của nghĩa vụ phải trả acct đã đọc bằng quyền kế toán]")
+async def payout_ready(ctx: Ctx, inp: PartyIds) -> list[str]:
+    """Một câu SQL cho cả danh sách: tài khoản ghi ở BẤT KỲ định danh nào của cụm đã gộp (như ``payout_account``)."""
+    rows = await ctx.all(
+        """WITH RECURSIVE up AS (SELECT id AS start, id, merged_into FROM parties.parties WHERE id = ANY(%s)
+                                 UNION SELECT up.start, p.id, p.merged_into FROM parties.parties p JOIN up ON p.id = up.merged_into),
+                          roots AS (SELECT start, id FROM up WHERE merged_into IS NULL),
+                          down AS (SELECT start, id FROM roots UNION SELECT down.start, p.id FROM parties.parties p JOIN down ON p.merged_into = down.id)
+           SELECT DISTINCT start FROM down WHERE EXISTS (SELECT 1 FROM parties.bank_accounts b WHERE b.party_id = down.id)""", (inp.party_ids,))
+    return [str(r["start"]) for r in rows]
+
+
 async def _identity(ctx: Ctx, ids: list[UUID]) -> dict[str, Any]:
     """Giấy tờ HIỆN HÀNH (ghi sau cùng của mỗi loại), mã số thuế và địa chỉ theo loại của một người (mọi định danh đã gộp)."""
     docs = await ctx.all("""SELECT DISTINCT ON (kind) id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents

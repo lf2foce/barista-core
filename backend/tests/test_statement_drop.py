@@ -13,6 +13,7 @@ import pytest
 import pytest_asyncio
 
 from barista import seed
+from barista.agent.desk import desk as desk_of
 from barista.kernel import events, executor, imports
 from barista.kernel.clock import today
 from barista.kernel.principal import Principal, elevate, system_principal
@@ -245,7 +246,18 @@ async def test_an_unclear_payment_asks_only_the_right_person_and_clear_rows_do_n
     assert (await ok(kt, "core.import_commit", run_id=run_id))["written"] == 1 and await payments_of(co, clear_code) == 1
     # người được hỏi thấy câu hỏi + phần được phép thấy; người khác không
     page = await q(s1, "core.import_question", question_id=qid)
-    assert "khách nào" in page["title"] and any("20.000.000" in i["title"] for i in page["blocks"][1]["items"])
+    # rà hướng dẫn theo vai 11/12 (ADR 0289): thông tin dòng và các lựa chọn cùng một màn — bấm một lựa chọn là trả lời, không hộp thoại che thông tin
+    ask, pick = page["blocks"][0], page["blocks"][1]
+    assert "khách nào" in page["title"] and any("20.000.000" in f for f in ask["facts"]) and any("chuyen tien dot 1" in f for f in ask["facts"])
+    assert pick["type"] == "picker" and pick["items"][0]["key"] == mine and pick["items"][0]["title"] == mine
+    assert pick["items"][0]["action"]["preset"] == {"question_id": qid, "choice": mine} and pick["items"][-1]["title"].startswith("Không phải của tôi")
+    # câu hỏi gửi riêng nổi ở "Cần tôi làm" của người được hỏi (không lẫn giữa các việc), người khác không thấy
+    mine_q = await q(s1, "core.import_questions_mine")
+    assert [r["question_id"] for r in mine_q["rows"]] == [qid] and mine_q["kpis"][0]["value"] == 1
+    assert (await q(s2, "core.import_questions_mine"))["rows"] == []
+    desk = await desk_of(s1)
+    top = next(g for g in desk["groups"] if g["key"] == "do")["sections"][0]
+    assert top["screen"]["query"] == "core.import_questions_mine" and "câu hỏi gửi riêng cho bạn" in top["lines"][0]["title"]
     assert (await executor.query(s2, "core.import_question", {"question_id": qid})).status == "denied"
     assert (await executor.run(s2, "core.import_answer", {"question_id": qid, "choice": mine})).status == "denied"
     opts = await q(s1, "core.import_answer_options", question_id=qid)
@@ -253,6 +265,7 @@ async def test_an_unclear_payment_asks_only_the_right_person_and_clear_rows_do_n
     await ok(s1, "core.import_answer", question_id=qid, choice=mine)
     await events.drain()
     assert await owner_val("SELECT status FROM flow.tasks WHERE source_ref = %s", (qid,)) == "done"   # việc tự đóng khi có trả lời
+    assert (await q(s1, "core.import_questions_mine"))["rows"] == []                                   # trả lời xong ⇒ hết khỏi "Câu hỏi gửi bạn"
     row = (await rows(run_id))[unclear.ref]   # dòng TỰ chạy thử lại bằng quyền người hỏi — kế toán không phải bấm "Chạy thử lại lô"
     assert row["sources"]["code"]["from"] == "answer" and row["verdict"] == "mismatch"   # 20tr / 50tr: trả thiếu ⇒ kế toán thấy, quyết
     await ok(kt, "core.import_row_decide", run_id=run_id, line=row["line"], choice="accept")

@@ -520,9 +520,11 @@ class Ctx:
         return any(packs.module_on(on, name.split(".")[0]) for name in registry.PLUGS.get(point, ()))
 
     async def request_approval(self, *, chain: str, command: str, input: dict[str, Any], summary: str,
-                               on_reject: str | None = None) -> UUID:
+                               on_reject: str | None = None, preview: dict[str, Any] | None = None) -> UUID:
         """Xin duyệt cho một lệnh NỘI BỘ; duyệt đủ ⇒ lõi chạy ``command`` bằng quyền hệ thống, ghi tên người duyệt. Lệnh phải là của CHÍNH module
-        xin, hoặc khai module này trong ``callers=`` (như ``call_system`` — kiểm lúc xin, vì lúc chạy lại là đường riêng của lõi)."""
+        xin, hoặc khai module này trong ``callers=`` (như ``call_system`` — kiểm lúc xin, vì lúc chạy lại là đường riêng của lõi).
+        ``preview`` (api 2.8 — ADR 0289): thứ người duyệt cần thấy trên thẻ phiếu — ``{title, changes: [{label, before, after}], reason, warnings: [chữ],
+        subject?}``; không có ⇒ thẻ chỉ có tiêu đề (người duyệt duyệt mù), nên lệnh xin duyệt việc có tiền / nhiều dòng phải truyền."""
         me, module, _ = sealed(self)
         op = registry.get(command)
         if op is None or not op.internal:
@@ -534,8 +536,9 @@ class Ctx:
         if op.module != module and module not in op.callers:
             raise Denied(f"{command}: module {module or '(không rõ)'} không có trong hợp đồng quyền hệ thống ({', '.join(op.callers) or 'không khai'})")
         payload = to_jsonable_python(input)
+        shown = None if preview is None else to_jsonable_python(previews.requested(op, summary, preview))
         aid = await approvals.create(self.conn, self.p, chain=chain, command=command, input=payload, subject=registry.subject_key(op, payload),
-                                     summary=summary, run_as="system", on_reject=on_reject, basis=await basis_of(self, op, payload))
+                                     summary=summary, run_as="system", on_reject=on_reject, basis=await basis_of(self, op, payload), preview=shown)
         self.pending_approval = aid
         return aid
 

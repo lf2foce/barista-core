@@ -120,6 +120,31 @@ async def test_a_paper_for_one_part_of_the_record_keeps_that_part_until_it_is_is
     assert out["symbol"].endswith("/ĐNTT-TV")
 
 
+async def test_one_draft_per_part_and_a_part_paid_in_full_blocks_drafting_and_issuing(who: Who) -> None:
+    """Rà hướng dẫn theo vai 11/12 (ADR 0289): bấm "Soạn đề nghị thanh toán" nhiều lần từng sinh nhiều giấy nháp trùng cho cùng một khoản; khoản thu đủ
+    rồi thì giấy nháp cũ hiện "0 đồng" mà vẫn ban hành được. Nay: soạn lại ⇒ MỞ giấy nháp đang có; gói góp trả ``blocked`` cho khoản đã thu đủ ⇒ không soạn
+    mới, không ban hành, màn xem nói lý do."""
+    admin, kt = await who("admin"), await who("ketoan")
+    await fee_template(admin)
+    o = await signed(who, customer="Khách Soạn Lại")
+    first = await ok(kt, "papers.start_draft", template_key=pack.FEE_STARTER["key"], ref=o["code"], part=o["inv"])
+    again = await ok(kt, "papers.start_draft", template_key=pack.FEE_STARTER["key"], ref=o["code"], part=o["inv"])
+    assert again["paper_id"] == first["paper_id"] and again.get("reused") is True and not first.get("reused")
+    assert await owner_val("SELECT count(*) FROM papers.documents WHERE tenant_id = %s AND ref_part = %s", (kt.tenant_id, o["inv"])) == 1
+    whole = await ok(kt, "papers.start_draft", template_key=pack.FEE_STARTER["key"], ref=o["code"])   # cả hồ sơ là phần khác ⇒ giấy riêng
+    assert whole["paper_id"] != first["paper_id"]
+
+    await ok(kt, "acct.record_payment", code=o["inv"], amount_vnd=o["fee"], bank_ref=f"DU-{o['code']}")
+    pid = str(first["paper_id"])
+    page = await q(kt, "papers.view", paper_id=pid)
+    assert any(s.get("title") == "Không phát hành được" and "đã thu đủ" in (s.get("text") or "") for s in page["sections"])
+    assert not any(a["command"] == "papers.issue" for a in page["actions"])
+    refused = await executor.run(kt, "papers.issue", {"paper_id": pid})   # gọi thẳng (không căn cứ của nút nào) cũng không cấp số
+    assert refused.status in ("invalid", "conflict") and await owner_val("SELECT number FROM papers.documents WHERE id = %s", (pid,)) is None
+    blocked = await executor.run(kt, "papers.start_draft", {"template_key": pack.FEE_STARTER["key"], "ref": o["code"], "part": o["inv"]})
+    assert blocked.status == "invalid" and "đã thu đủ" in (blocked.error or "")
+
+
 async def test_company_official_template_puts_record_names_under_the_signatures_and_counts_its_own_series(who: Who) -> None:
     admin = await who("admin")
     await fee_template(admin)

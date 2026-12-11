@@ -27,7 +27,8 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
-from barista.kernel import executor, files, imports, registry, ui
+from barista.kernel import attention, executor, files, imports, registry, ui
+from barista.kernel.clock import now
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx, basis_changed, basis_of, check_deferred, invoke, jsonable, map_error
@@ -35,6 +36,7 @@ from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.forms import import_specs
 from barista.kernel.import_log import DONE_ROWS
 from barista.kernel.registry import CheckIn, Event, SubjectRef
+from barista.kernel.screens import Desk, Open, Screen
 
 m.consumes("follow_up")   # câu hỏi cho người biết là một việc gắn bộ kiểm của lõi (flow.module_task)
 
@@ -501,7 +503,8 @@ async def import_row_ask(ctx: Ctx, inp: AskIn) -> dict[str, Any]:
     # được hỏi chỉ trỏ tới câu hỏi (ghi chú việc ở module khác, vòng dọn không với tới)
     record = {"id": str(qid), "to": str(to), "to_name": who["name"], "by": str(ctx.p.user_id), "by_name": ctx.p.name, "field": ask["field"], "label": label,
               "question": question, "facts": [str(f)[:300] for f in ask.get("facts") or []][:8],
-              "options": [o for o in ask.get("options") or [] if isinstance(o, dict) and o.get("value")][:20], "task_id": str(got["task_id"])}
+              "options": [o for o in ask.get("options") or [] if isinstance(o, dict) and o.get("value")][:20], "task_id": str(got["task_id"]),
+              "at": now().isoformat()}
     await ctx.exec("UPDATE core.import_run_rows SET ask = %s WHERE run_id = %s AND line = %s", (Jsonb(record), run["id"], inp.line))
     return {"run_id": run["id"], "question_id": str(qid), "summary": f"Đã hỏi {who['name']} — dòng rõ vẫn ghi được, không chờ dòng này"}
 
@@ -616,11 +619,52 @@ async def import_question(ctx: Ctx, inp: QuestionRef) -> dict[str, Any]:
                                       f"{ask.get('answered_by', '')}" + (f" — không điền vào dòng: {moot}" if moot else "")))
     elif moot:
         blocks.insert(0, ui.b_callout("muted", "Câu hỏi không còn cần trả lời", moot))
+    elif _asked_me(ctx, r):
+        # rà hướng dẫn theo vai 11/12 (ADR 0289): thông tin dòng và các lựa chọn CÙNG một màn — bấm một lựa chọn là trả lời (trước: nút Trả lời mở hộp thoại
+        # che mất phần Thông tin, người được hỏi phải nhớ tên người chuyển trong lúc chọn). Nút Trả lời (form) giữ cho app chưa vẽ khối chọn.
+        opts = [*(ask.get("options") or []), {"value": NOT_MINE, "label": "Không phải của tôi / tôi không biết"}]
+        blocks = [ui.b_callout("accent", ask["question"], f"{ask.get('by_name', '')} hỏi bạn — chọn một lựa chọn bên dưới",
+                               facts=list(ask.get("facts") or []),
+                               actions=[ui.act("core.import_answer", "Trả lời", {"question_id": str(inp.question_id)})]),
+                  ui.b_picker("Chọn câu trả lời", [_choice(str(inp.question_id), o) for o in opts], current="", custom="Chưa trả lời")]
     else:
-        acts = [ui.act("core.import_answer", "Trả lời", {"question_id": str(inp.question_id)}, "primary")] if _asked_me(ctx, r) else []
-        blocks.insert(0, ui.b_callout("accent", ask["question"], f"{ask.get('by_name', '')} hỏi — chọn một trong {len(ask.get('options') or [])} lựa chọn",
-                                      actions=acts))
+        blocks.insert(0, ui.b_callout("accent", ask["question"], f"{ask.get('by_name', '')} hỏi {ask.get('to_name', '')} — chờ trả lời"))
     return ui.card(ask["question"], blocks, subtitle=f"Gửi {ask.get('to_name', '')}")
+
+
+def _choice(qid: str, o: dict[str, Any]) -> dict[str, Any]:
+    """Một lựa chọn trả lời thành ô bấm được: phần đầu nhãn là tên ô, phần còn lại là dòng phụ (vd "HD-… — Bên A — còn 12.000.000 đ")."""
+    head, *rest = str(o["label"]).split(" — ")
+    return {"key": str(o["value"]), "title": head, "text": " · ".join(rest), "facts": [],
+            "action": ui.act("core.import_answer", head, {"question_id": qid, "choice": str(o["value"])})}
+
+
+@m.query("import_questions_mine", resource=None, title="Câu hỏi gửi bạn")
+async def import_questions_mine(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Câu hỏi người khác gửi RIÊNG cho bạn còn chờ trả lời (vd kế toán hỏi khoản tiền về chưa rõ của khách nào) — mục đầu "Cần tôi làm" khi có, không lẫn
+    giữa các việc khác (rà hướng dẫn theo vai 11/12, ADR 0289). Câu hỏi hết hiệu lực (lô đã bỏ, dòng đã xong, người xử lý lô đã tự chọn) không hiện."""
+    rows = await ctx.all("""SELECT r.ask FROM core.import_run_rows r JOIN core.import_runs u ON u.id = r.run_id
+                            WHERE r.ask ->> 'to' = core.me()::text AND r.ask ->> 'answer' IS NULL AND u.state <> 'discarded'
+                              AND r.status <> ALL(%s) AND coalesce(r.sources -> (r.ask ->> 'field') ->> 'from', '') NOT IN ('pick', 'typed')
+                            ORDER BY r.ask ->> 'at' NULLS LAST, r.ask ->> 'id' LIMIT 200""", (list(FINAL),))
+    items = [{"question_id": a["id"], "question": a["question"], "by": a.get("by_name") or "", "facts": " · ".join(a.get("facts") or []),
+              "at": a.get("at")} for a in (r["ask"] for r in rows)]
+    return ui.table(items, [ui.col("question", "Câu hỏi", width=260), ui.col("by", "Người hỏi"), ui.col("facts", "Thông tin", width=320),
+                            ui.col("at", "Hỏi lúc", "datetime")],
+                    title="Câu hỏi gửi bạn", kpis=[ui.kpi("Chờ bạn trả lời", len(items), tone="orange" if items else None)],
+                    empty="Không có câu hỏi nào chờ bạn", row_key="question_id")
+
+
+def _attn_questions(o: Any) -> attention.Line | None:
+    n = attention.kpi(o, "Chờ bạn trả lời")
+    return attention.line("warn", f"{attention.num(n)} câu hỏi gửi riêng cho bạn — chờ bạn trả lời", "Người hỏi cần bạn chọn đáp án; mở để trả lời") if n else None
+
+
+m.screens("work", (
+    Screen("questions_mine", "Câu hỏi gửi bạn", "questionmark.bubble.fill", "core.import_questions_mine", tint="orange", row_click="open",
+           open=Open("core.import_question", {"question_id": "question_id"}, "Câu hỏi"), desk=Desk("do", say=_attn_questions, rank=5),
+           about="Câu hỏi người khác gửi riêng cho bạn (vd kế toán hỏi khoản tiền về là của khách nào) — bấm để xem thông tin và chọn trả lời"),
+), rank=5)
 
 
 @m.subject(QUESTION, "Câu hỏi về dòng nhập", view="core.import_question")

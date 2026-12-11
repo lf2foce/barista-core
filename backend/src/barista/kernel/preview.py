@@ -90,6 +90,20 @@ async def build(ctx: Ctx, op: registry.Op, payload: dict[str, Any], out: Any, *,
             "reason": reason.strip() or op.purpose, "reversible": reversibility(op)}
 
 
+WARNINGS_MAX = 50
+
+
+def requested(op: registry.Op, summary: str, given: dict[str, Any]) -> dict[str, Any]:
+    """Bản chạy thử của phiếu do MODULE xin (``Ctx.request_approval(preview=)``, ADR 0289): module dựng ``title`` / ``changes`` / ``reason`` (lệnh sau duyệt
+    chạy bằng quyền hệ thống, không chạy thử được bằng quyền người xin) + ``warnings`` — mỗi cảnh báo một dòng mà người duyệt PHẢI thấy trước khi bấm (thẻ
+    phiếu vẽ chúng ở đầu, không nhét cuối tiêu đề rồi bị cắt). Đảo được hay không theo khai của lệnh sau duyệt, không theo chữ module."""
+    s = given.get("subject")
+    return {"title": str(given.get("title") or summary).strip(), "changes": _given(given.get("changes")),
+            "subject": {"label": str(s["label"]), "open": s.get("open")} if isinstance(s, dict) and s.get("label") else None,
+            "reason": str(given.get("reason") or op.purpose or "").strip(), "reversible": reversibility(op),
+            "warnings": [str(w) for w in given.get("warnings") or [] if str(w).strip()][:WARNINGS_MAX]}
+
+
 async def _subject(ctx: Ctx, op: registry.Op, payload: dict[str, Any], given: dict[str, Any]) -> dict[str, Any] | None:
     if (key := registry.subject_key(op, payload, given)) is not None:   # cùng khai với khoá hồ sơ trên nhật ký / phiếu duyệt (ADR 0270 mục A)
         kind, sid = key

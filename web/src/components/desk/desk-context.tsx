@@ -4,7 +4,7 @@ import { settledOf, type DecisionLabel, type Settled } from "@/lib/brief";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, auth, listenSignals, sessionGone } from "@/lib/api";
 import { undoOfOutput } from "@/lib/autonomy";
-import { droppedScreenKeys, fixedInput, menuChanged } from "@/lib/form";
+import { droppedScreenKeys, fixedInput, menuChanged, resultView } from "@/lib/form";
 import { newKey } from "@/lib/idempotency";
 import { leaveSession, takePrimedDesk } from "@/lib/session";
 import type { OpenRecord } from "@/lib/documents";
@@ -528,6 +528,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
             show(r.replayed ? "Đã gửi trước đó — không chạy lại" : `Đã xong: ${action.title}`, false, undoOfOutput(r.output) ?? undefined);
             opts.onDone?.(`Đã xong: ${action.title}`, r.output);
             if (menuChanged(r.output)) void reloadManifest();
+            // lệnh một chạm có thẻ kết quả (vd "Soạn đề nghị thanh toán" ⇒ giấy vừa soạn / giấy nháp đang có) ⇒ mở luôn, như khi chạy từ form
+            const view = resultView(null, r.output);
+            if (view) setPages((p) => [...p, { id: seq++, title: "", query: view.query, input: view.input }]);
           } else if (r.status === "pending_approval") show("Đã gửi duyệt");
           else show(r.error || r.status, true);
         } catch (e) {

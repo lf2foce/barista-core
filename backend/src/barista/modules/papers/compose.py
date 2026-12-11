@@ -150,7 +150,8 @@ async def _with_extra(ctx: Ctx, kind: str, rec: dict[str, Any], who: Any = None,
     """Số của Ô GÓP (gói khác góp vào loại hồ sơ này — ``papers.field_extra``, vào ``{subject_kind, subject_id, ref, part}``, trả ``{values}`` hoặc None),
     đọc bằng quyền NGƯỜI SOẠN (``who``: người bấm nạp lại, trong căn cứ của lệnh). Phần góp thiếu quyền / gói tắt ⇒ ô trống — giấy báo còn thiếu, không chặn
     cả hồ sơ. Ô của gói sở hữu không bị ghi đè. ``part`` (mã phần của hồ sơ, lưu ở ``papers.documents.ref_part``): gói góp tính số cho ĐÚNG phần đó (một
-    khoản phí, không cộng cả hồ sơ); trống = cả hồ sơ."""
+    khoản phí, không cộng cả hồ sơ); trống = cả hồ sơ. Gói góp trả thêm ``blocked`` (chữ — api 2.8, ADR 0289) khi PHẦN đó không còn lập / phát hành giấy
+    được (vd khoản phí đã thu đủ / đã huỷ ⇒ giấy đề nghị 0 đồng): giấy tờ chặn như ``blocked`` của gói sở hữu (soạn, phát hành, màn xem nói lý do)."""
     inp = {"subject_kind": kind, "subject_id": str(rec["subject_id"]), "ref": rec["ref"], "part": part}
     got = ([r for name in registry.PLUGS.get("papers.field_extra", ()) if (r := await ctx.call_as_optional(name, who, **inp)) is not None]
            if who is not None else await ctx.plugs("papers.field_extra", **inp))
@@ -160,7 +161,8 @@ async def _with_extra(ctx: Ctx, kind: str, rec: dict[str, Any], who: Any = None,
     for g in got:
         for k, v in (g.get("values") or {}).items():
             values.setdefault(k, v)
-    return {**rec, "values": values}
+    blocked = rec.get("blocked") or next((g["blocked"] for g in got if g.get("blocked")), None)
+    return {**rec, "values": values, **({"blocked": blocked} if blocked else {})}
 
 
 async def _common(ctx: Ctx, entity_id: Any, draft_on: date) -> dict[str, Any]:
@@ -764,6 +766,18 @@ async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
     # dữ kiện đã nhập cho hồ sơ này trên tờ trước có sẵn ngay ở tờ mới (ADR 0270 mục E)
     sheet = await _sheet(ctx, subj, t, blocks, rec, today(),
                          await _entries(ctx, {"subject_kind": t["subject_kind"], "subject_id": rec["subject_id"]}, subj))
+    missing = {"missing": [subj.fields[k].label for k in sheet.missing], "company_missing": [subj.fields[k].label for k in sheet.company]}
+    # Giấy cho MỘT PHẦN của hồ sơ (vd đề nghị thanh toán một khoản phí): MỘT giấy nháp cho mỗi (phiên bản mẫu, hồ sơ, phần) — bấm soạn lại ⇒ mở giấy nháp đang
+    # có (người này thấy được), không sinh bản trùng (rà hướng dẫn 11/12, 0289). Giấy nháp đọc số sống tới lúc cấp số (0251) nên không cần dựng lại. Giấy
+    # cho cả hồ sơ (hợp đồng, phiếu…) vẫn lập thêm tờ được; mẫu có phiên bản mới ⇒ tờ mới theo phiên bản mới.
+    if part:
+        await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                       (f"papers-draft:{ctx.p.tenant_id}:{t['version_id']}:{t['subject_kind']}:{rec['subject_id']}:{part}",))
+        same = await ctx.one("""SELECT id, summary FROM papers.documents
+                                WHERE status = 'draft' AND template_version_id = %s AND subject_kind = %s AND subject_id = %s AND ref_part = %s
+                                ORDER BY created_at DESC, id LIMIT 1""", (t["version_id"], t["subject_kind"], rec["subject_id"], part))
+        if same:
+            return {"paper_id": same["id"], "status": "draft", "summary": same["summary"], "reused": True, **missing}
     # dãy số: mẫu mặc định của gói giữ dãy của loại giấy đã có (vd đề nghị thanh toán phí) — số không đếm lại khi giấy chuyển sang mẫu; mẫu công ty tạo: mau_<mã>
     head = _head_columns(t, sheet, rec)
     out = await _insert(ctx, kind=t["series"] or KIND_PREFIX + t["key"], kind_label=t["name"], title=sheet.filled.title.upper(), abbr=t["abbr"],
@@ -771,7 +785,7 @@ async def start_draft(ctx: Ctx, inp: StartDraft) -> dict[str, Any]:
                         recipient=head["recipient"], summary=head["summary"])
     await ctx.exec("UPDATE papers.documents SET template_version_id = %s, subject_kind = %s, subject_id = %s, ref_part = %s, entity_id = %s WHERE id = %s",
                    (t["version_id"], t["subject_kind"], rec["subject_id"], part, rec.get("entity_id"), out["paper_id"]))
-    return {**out, "missing": [subj.fields[k].label for k in sheet.missing], "company_missing": [subj.fields[k].label for k in sheet.company]}
+    return {**out, **missing}
 
 
 @dataclass

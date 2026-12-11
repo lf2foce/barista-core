@@ -308,6 +308,37 @@ async def test_a_batch_pays_each_recipient_once_so_one_slip_matches_one_payout(c
     assert up.status == "ok" and up.output["payout_id"]
 
 
+async def test_the_batch_approval_card_lists_each_recipient_and_every_warning(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rà hướng dẫn theo vai 11/12 (ADR 0289): phiếu duyệt lô chi trước đây chỉ có tiêu đề + hai nút (giám đốc duyệt mù) và cảnh báo nằm cuối tiêu đề bị
+    cắt. Giờ thẻ phiếu có từng người nhận (tổng, số lệnh chi) và MỌI cảnh báo thành dòng riêng ở đầu thẻ — không chỉ ba cảnh báo đầu."""
+    from barista.modules.acct import bank
+
+    kt, gd = await who(co, "ketoan"), await who(co, "giamdoc")
+    one, two = f"Công ty Thẻ Một {uuid.uuid4().hex[:4]}", f"Công ty Thẻ Hai {uuid.uuid4().hex[:4]}"
+    a1, party = await _owed(co, 1_000_000, one)
+    a2, _ = await _owed(co, 2_000_000, one)
+    b1, other = await _owed(co, 4_000_000, two)
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0808000111", holder=one.upper())
+    await ok(kt, "parties.save_bank_account", party_id=other, bank="Ngân hàng Mẫu", account_no="0808000222", holder=two.upper())
+    words = [f"GD-THU-{i}: giao dịch chưa xác nhận người bán & hoa hồng" for i in range(4)]
+
+    async def flags(ctx: Any, ids: list[Any]) -> dict[str, dict[str, Any]]:
+        return {str(i): {"ref": "", "flags": [words[n]], "blocks": []} for n, i in enumerate(ids)}
+    monkeypatch.setattr(bank, "source_flags", flags)
+    lot = await executor.run(kt, "acct.request_payment_batch", {"payable_ids": [a1, a2, b1], "reason": "Chi hoa hồng kỳ này"})
+    assert lot.status == "pending_approval" and lot.approval_id
+    card = await q(gd, "core.approval", approval_id=str(lot.approval_id))
+    assert "2 người nhận" in card["title"] and "7.000.000" in card["title"]
+    warn = next(b for b in card["blocks"] if b["type"] == "callout")
+    assert card["blocks"].index(warn) == 0 and warn["tone"] == "warn" and warn["facts"] == words[:3]   # ba nghĩa vụ được hỏi ⇒ ba cảnh báo, đủ cả ba
+    brief = next(b for b in card["blocks"] if b["type"] == "brief")
+    rows = {c["label"]: c["after"] for c in brief["changes"]}
+    assert rows == {two: "4.000.000 đ", one: "3.000.000 đ · 2 khoản"}
+    assert brief["reason"] == "Chi hoa hồng kỳ này"
+    summary = await owner_val("SELECT summary FROM core.approvals WHERE id = %s", (lot.approval_id,))
+    assert "2 người nhận" in summary and "nghĩa vụ" not in summary and "CẢNH BÁO" in summary
+
+
 async def test_a_batch_pays_exactly_what_the_approver_saw_or_nothing(co: dict[str, Any]) -> None:
     """Rà Codex 06/12 (P1): lô gộp theo người nhận giữ số của TỪNG nghĩa vụ; số dư đổi trong lúc chờ duyệt ⇒ không lập chi, không chia lại giữa các nghĩa vụ."""
     kt, gd = await who(co, "ketoan"), await who(co, "giamdoc")

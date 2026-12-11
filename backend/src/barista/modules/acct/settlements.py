@@ -13,7 +13,7 @@ from pydantic import Field
 from barista.api import Conflict, Ctx, Denied, Input, Invalid, Money, NoInput, NotFound, entities, field, money, today, ui
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
-from barista.modules.acct.common import LINE_LEFT, line_left
+from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
 
 
 def _source(ctx: Ctx, source: str) -> None:
@@ -1018,12 +1018,15 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
     rid = await ctx.val(
         "INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id", (Jsonb(data), p["confidential"])
     )
+    name = ((await ctx.call_system("parties.names", party_ids=[str(p["party_id"])])).get(str(p["party_id"])) or {}).get("name") or "Người nhận"
     aid = await ctx.request_approval(
         chain="settlement_payment",
         command="acct.execute_payment",
         input={"request_id": rid},
         summary=f"Đề nghị chi {inp.amount_vnd:,} đồng: {inp.reason}" + (f" — CẢNH BÁO: {'; '.join(warn[:3])}" if warn else ""),
         on_reject="acct.reject_payment",
+        preview={"title": f"Đề nghị chi {name} · {_vnd(inp.amount_vnd)}", "reason": inp.reason, "warnings": warn,
+                 "changes": [{"label": name, "after": f"{_vnd(inp.amount_vnd)} · {instruction}"}]},
     )
     await ctx.exec("UPDATE acct.payment_requests SET approval_id=%s WHERE id=%s", (aid, rid))
     return {"request_id": rid, "approval_id": aid}
@@ -1059,6 +1062,38 @@ class PaymentBatch(Input):
         help="Để trống = mỗi lệnh chi chụp tài khoản nhận tiền đã ghi ở hồ sơ từng người nhận"
     )
     reason: str = field("Lý do chi", max_length=300, example="Chi kỳ lương 10/2026")
+
+
+PREVIEW_ROWS = 40   # người nhận tối đa liệt kê trên thẻ phiếu; phần còn lại gộp một dòng
+
+
+async def _batch_preview(ctx: Ctx, batch: list[dict[str, Any]], total: int, reason: str, warn: list[str]) -> dict[str, Any]:
+    """Thẻ phiếu của một lô chi (ADR 0289): MỖI NGƯỜI NHẬN một dòng — tổng, số khoản, số lệnh chi khi người đó nhận từ nhiều pháp nhân (mỗi pháp nhân một
+    lệnh) — và MỌI cảnh báo. Tiêu đề nói số người và số lệnh chi, không nói "nghĩa vụ" (chữ kế toán, người duyệt không dùng)."""
+    people: dict[str, dict[str, Any]] = {}
+    for b in batch:
+        x = people.setdefault(b["party_id"], {"amount": 0, "items": 0, "entities": set()})
+        x["amount"] += b["amount_vnd"]
+        x["items"] += len(b["payable_ids"])
+        x["entities"].add(b["entity_id"])
+    names = await ctx.call_system("parties.names", party_ids=list(people))
+    codes = {str(r["id"]): r["code"] for r in await ctx.all("SELECT id, code FROM core.legal_entities WHERE id = ANY(%s::uuid[])",
+                                                             (list({b["entity_id"] for b in batch}),))}
+    seen: dict[str, int] = {}
+    rows = []
+    for pid, x in sorted(people.items(), key=lambda kv: (-kv[1]["amount"], kv[0])):
+        name = (names.get(pid) or {}).get("name") or "Người nhận"
+        seen[name] = seen.get(name, 0) + 1
+        label = name if seen[name] == 1 else f"{name} ({seen[name]})"   # trùng tên khác người ⇒ nhãn vẫn riêng
+        bits = [_vnd(x["amount"])] + ([f"{x['items']} khoản"] if x["items"] > 1 else [])
+        if len(x["entities"]) > 1:
+            bits.append(f"{len(x['entities'])} lệnh chi ({', '.join(sorted(codes.get(e, '?') for e in x['entities']))})")
+        rows.append({"label": label, "after": " · ".join(bits)})
+    if len(rows) > PREVIEW_ROWS:
+        rest = rows[PREVIEW_ROWS - 1:]
+        rows = [*rows[:PREVIEW_ROWS - 1], {"label": f"Và {len(rest)} người nhận nữa", "after": "xem Lệnh chi sau khi duyệt"}]
+    head = f"Đề nghị chi {len(people)} người nhận" + (f" · {len(batch)} lệnh chi" if len(batch) != len(people) else "") + f", tổng {_vnd(total)}"
+    return {"title": head, "changes": rows, "reason": reason, "warnings": warn}
 
 
 @m.command("request_payment_batch", resource="acct", title="Đề nghị chi một lô nghĩa vụ", agent="deny", risk="money")
@@ -1103,13 +1138,14 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     data = {"batch": batch, "label": inp.reason}
     rid = await ctx.val("INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id",
                         (Jsonb(data), marks.pop()))
+    shown = await _batch_preview(ctx, batch, total, inp.reason, warn)
     aid = await ctx.request_approval(
         chain="settlement_payment",
         command="acct.execute_payment_batch",
         input={"request_id": rid},
-        summary=f"Đề nghị chi {len(ids)} nghĩa vụ ({len(batch)} người nhận), tổng {total:,} đồng: {inp.reason}".replace(",", ".")
-                + (f" — CẢNH BÁO: {'; '.join(warn[:3])}" if warn else ""),
+        summary=f"{shown['title']}: {inp.reason}" + (f" — CẢNH BÁO: {'; '.join(warn[:3])}" if warn else ""),
         on_reject="acct.reject_payment",
+        preview=shown,
     )
     await ctx.exec("UPDATE acct.payment_requests SET approval_id=%s WHERE id=%s", (aid, rid))
     return {"request_id": rid, "approval_id": aid, "count": len(ids), "payouts": len(batch), "total_vnd": total}
@@ -1135,12 +1171,13 @@ class PayableIds(Input):
 @m.query(
     "payable_states", resource="acct", title="Tình trạng chi của nghĩa vụ", internal=True, agent="deny", callers=("pay",), family="settlement",
     why="pay.run hiện 'đã chi chưa' của phiếu đã chốt; gói khai consumes(\"settlement\") (bộ kiểm 'đã chi đủ' của hồ sơ, cảnh báo chi vượt quyền đã mở — "
-        "0151): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định mở), chỉ của nguồn caller; trả còn phải "
-        "chi / đang chờ chuyển / đã chuyển — không bên nhận, không tài khoản ngân hàng.",
+        "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
+        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
+        "tài khoản ngân hàng.",
 )
 async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]:
     rows = await ctx.all(
-        """SELECT p.id,coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
+        """SELECT p.id,p.party_id,coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status IN ('pending_transfer','unknown')),0)::bigint AS pending_vnd,
                   -- 0156: nghĩa vụ có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
                   (p.tax_vnd > 0 OR p.liability_account <> ''
@@ -1150,8 +1187,10 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
         (inp.payable_ids, ctx.caller or ctx.module),
     )
     left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id=ANY(%s)", (inp.payable_ids,))}
+    parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
+    ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
     return {str(r["id"]): {"left_vnd": left.get(r["id"], 0), "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
-                           "complex": int(r["complex"])} for r in rows}
+                           "complex": int(r["complex"]), "no_account": int(str(r["party_id"]) not in ready)} for r in rows}
 
 
 class AdvancesIn(Input):
