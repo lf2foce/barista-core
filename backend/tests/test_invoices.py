@@ -4,7 +4,7 @@ gói đọc phần thuế / phần đã thu chưa thuế qua ``receivables_for``
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -120,6 +120,9 @@ async def test_document_tax_on_one_invoice_of_two_receivables_posts_per_receivab
     assert (await _ar(a))["amount"] == 33_000_000 and (await _ar(b))["amount"] == 11_000_000   # giá chưa gồm thuế ⇒ phải thu tăng phần thuế của từng khoản
     assert await _tax_posted(a) == 3_000_000 and await _tax_posted(b) == 1_000_000             # mỗi khoản một bút toán mang mã khoản
     assert await owner_val("SELECT basis FROM acct.invoices WHERE id = %s", (out["invoice_id"],)) == "document"
+    # tìm theo mã MỘT khoản ra hoá đơn với đủ dòng và tổng của CẢ hoá đơn (lọc dòng trước khi cộng sẽ ra 33 triệu, một dòng)
+    (found,) = (await q(kt, "acct.invoices", q=b))["rows"]
+    assert (found["n"], found["base_vnd"], found["tax_vnd"], found["gross_vnd"], found["codes"]) == (2, 40_000_000, 4_000_000, 44_000_000, f"{a}, {b}")
     # thuế không khớp mức luật nào ⇒ từ chối (gõ nhầm số thuế không lọt vào sổ)
     _, (c,) = await _recs(who, 10_000_000)
     bad = await executor.run(kt, "acct.record_invoice", {"code": c, "invoice_no": _no(), "tax_vnd": "700k"})
@@ -137,8 +140,10 @@ async def test_document_tax_on_one_invoice_of_two_receivables_posts_per_receivab
 
 async def test_one_receivable_billed_by_two_invoices_and_capacity_holds(who: Who, vat_on: None) -> None:
     kt = await who("ketoan")
-    _, (a,) = await _recs(who, 20_000_000)
-    first = await ok(kt, "acct.record_invoice", lines=[{"code": a, "base_vnd": "12tr", "tax_vnd": "1,2tr"}], invoice_no=_no())
+    tag, (a,) = await _recs(who, 20_000_000)
+    earlier = (today().replace(day=1) - timedelta(days=1)).replace(day=1)                       # tháng trước — hai hoá đơn của một khoản ở hai tháng
+    first_no = _no()
+    first = await ok(kt, "acct.record_invoice", lines=[{"code": a, "base_vnd": "12tr", "tax_vnd": "1,2tr"}], invoice_no=first_no, invoice_on=earlier.isoformat())
     assert (first["base_vnd"], first["tax_vnd"]) == (12_000_000, 1_200_000)
     assert (await _ar(a))["amount"] == 21_200_000
     over = await executor.run(kt, "acct.record_invoice", {"lines": [{"code": a, "base_vnd": "9tr", "tax_vnd": "900k"}], "invoice_no": _no()})
@@ -151,11 +156,21 @@ async def test_one_receivable_billed_by_two_invoices_and_capacity_holds(who: Who
     assert full.status == "conflict"
     assert len((await _ar(a))["invoice_no"].split(", ")) == 2
 
+    async def invoiced() -> list[dict[str, Any]]:
+        (row,) = await money_source.internal(kt, "acct.receivables_for", source_prefix="testpay.fee", ref_prefixes=[tag])
+        return row["invoiced"]
+    # gói đọc phần đã xuất THEO TỪNG HOÁ ĐƠN (ngày + giá trước thuế), không dồn cả khoản vào ngày hoá đơn sớm nhất
+    assert await invoiced() == [{"on": earlier.isoformat(), "base_vnd": 12_000_000}, {"on": today().isoformat(), "base_vnd": 8_000_000}]
+
     # huỷ hoá đơn thứ hai (phiếu duyệt) ⇒ đảo đúng bút toán của nó, khoản trả lại phần thuế đã cộng
     gone = await approved(kt, "acct.cancel_invoice", invoice=second_no, reason="Sai giá — lập thay thế")
     assert gone["reversed_tax_vnd"] == 800_000
     assert (await _ar(a))["amount"] == 21_200_000 and await _tax_posted(a) == 1_200_000
     assert second_no not in (await _ar(a))["invoice_no"]
+    assert await invoiced() == [{"on": earlier.isoformat(), "base_vnd": 12_000_000}]               # hoá đơn đã huỷ không còn tính là đã xuất
+    sym, num = _no().split("-")
+    await approved(kt, "acct.adjust_invoice", invoice=first_no, reduce_vnd="1,1tr", reason="Bên mua được giảm phí — thử", symbol=sym, number=num)
+    assert await invoiced() == [{"on": earlier.isoformat(), "base_vnd": 12_000_000}, {"on": today().isoformat(), "base_vnd": -1_000_000}]   # điều chỉnh ở ngày của nó
 
 
 async def test_history_without_number_keeps_document_tax_and_number_is_filled_once(who: Who, vat_on: None) -> None:
@@ -167,7 +182,10 @@ async def test_history_without_number_keeps_document_tax_and_number_is_filled_on
     assert (await executor.run(kt, "acct.record_invoice", {"code": a, "tax_vnd": "5tr"})).status == "invalid"   # ngoài nạp lịch sử: bắt buộc số
     page = await q(kt, "acct.invoices")
     row = next(r for r in page["rows"] if r["id"] == blank.output["invoice_id"])
-    assert row["state"] == "missing" and any(k["label"] == "Thiếu số" for k in page["kpis"])
+    assert row["state"] == "missing" and page["rows"][0]["state"] == "missing"                     # việc cần làm lên đầu danh sách
+    kpi = next(k for k in page["kpis"] if k["label"] == "Thiếu số")
+    drilled = await q(kt, kpi["drill"]["query"], **kpi["drill"]["input"])
+    assert len(drilled["rows"]) == kpi["value"] and {r["state"] for r in drilled["rows"]} == {"missing"}
     no = _no()
     await ok(kt, "acct.set_invoice_number", invoice=str(row["id"]), invoice_no=no)
     assert (await _ar(a))["invoice_no"] == no

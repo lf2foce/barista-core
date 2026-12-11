@@ -70,6 +70,13 @@ INVOICE_NOS: LiteralString = """(SELECT coalesce(array_agg(DISTINCT CASE WHEN i.
                   WHERE l.receivable_id = r.id AND i.kind = 'invoice' AND i.cancelled_on IS NULL)"""
 INVOICE_ON: LiteralString = """(SELECT min(i.issued_on) FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
                  WHERE l.receivable_id = r.id AND i.kind = 'invoice' AND i.cancelled_on IS NULL)"""
+# phần đã xuất hoá đơn của khoản THEO TỪNG DÒNG hoá đơn còn hiệu lực (0286): ngày lập + giá trước thuế (hoá đơn chỉ có số: số trên dòng); điều chỉnh giảm
+# mang dấu âm ở ngày của nó; hoá đơn đã huỷ không tính — báo cáo "đã xuất hoá đơn" theo tháng cộng dòng, không dồn cả khoản vào ngày hoá đơn sớm nhất
+INVOICED: LiteralString = """(SELECT coalesce(jsonb_agg(jsonb_build_object('on', i.issued_on,
+                                    'base_vnd', CASE WHEN i.kind = 'invoice' THEN 1 ELSE -1 END * coalesce(l.base_vnd, l.gross_vnd))
+                                    ORDER BY i.issued_on, i.created_at, l.seq), '[]'::jsonb)
+                FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+                WHERE l.receivable_id = r.id AND i.cancelled_on IS NULL)"""
 INVOICE_TEXT: LiteralString = f"array_to_string({INVOICE_NOS}, ' ')"   # ô Tìm / ⌘K khớp cả số hoá đơn (ADR 0286 — số ở dòng hoá đơn, không ở khoản)
 INVOICE_LIST: LiteralString = f"array_to_string({INVOICE_NOS}, ', ')"   # cột "Số hoá đơn" / trường invoice_no đọc chung
 
@@ -572,7 +579,8 @@ class ForSource(Input):
              "kiểm hồ sơ, sức khoẻ, dòng tiền, chặn tắt gói. Trả từng khoản: id, code, source, source_ref, label, party, nature, số tiền "
              "(amount / fee / paid), issued_on, due_on, status, created_at, last_paid_at, invoice_no / invoice_on (các số hoá đơn còn hiệu lực, cách nhau dấu phẩy / ngày lập sớm nhất — đọc từ dòng hoá đơn, 0286), category (mục khoản thu — api 1.54), "
              "vat_vnd (thuế GTGT trên hoá đơn đã ghi thuế còn hiệu lực, sau điều chỉnh) và paid_net_vnd (phần đã thu chưa gồm thuế, chia theo tỉ lệ — gói tính "
-             "hoa hồng / doanh thu theo tiền thu chưa thuế — 0286).")
+             "hoa hồng / doanh thu theo tiền thu chưa thuế — 0286), invoiced (từng dòng hoá đơn còn hiệu lực của khoản: [{on, base_vnd}] — giá trước thuế, "
+             "điều chỉnh giảm âm, hoá đơn huỷ không tính; báo cáo \"đã xuất hoá đơn\" theo tháng cộng dòng này — api 2.7).")
 async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
     """Cho gói nguồn hiện lịch thu trên hồ sơ của mình (hợp đồng thuê…). Gói nguồn chỉ hỏi đối tượng NGƯỜI XEM đã thấy (RLS bên nguồn) — số
     tiền ở đây là của chính đối tượng đó."""
@@ -582,7 +590,8 @@ async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
     rows = await ctx.all(
         """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
                   r.status, r.created_at, """ + INVOICE_LIST + """ AS invoice_no, """ + INVOICE_ON + """ AS invoice_on, r.category,
-                  (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd
+                  (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd,
+                  """ + INVOICED + """ AS invoiced
            FROM acct.receivables r WHERE starts_with(r.source, %s) AND r.source_ref LIKE ANY(%s) ORDER BY r.due_on, r.source_ref""",
         (inp.source_prefix, [r.replace("%", "").replace("_", r"\_") + "%" for r in inp.ref_prefixes]))
     for x in rows:

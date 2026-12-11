@@ -543,24 +543,30 @@ async def set_invoice_number(ctx: Ctx, inp: SetNumber) -> dict[str, Any]:
 # ── Danh sách ──
 
 class InvoiceFilter(Input):
+    state: str = field("Trạng thái", "", options={"": "Tất cả", **STATE})
     q: str = field("Tìm", "", max_length=80, help="Ký hiệu / số hoá đơn, mã khoản, bên mua")
 
 
 @m.query("invoices", resource="acct", title="Hoá đơn đã xuất", min_scope="all")
 async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
     rows = await ctx.all(
-        """SELECT i.id, i.kind, i.symbol, i.number, i.issued_on, i.party, i.taxed, i.basis, i.cancelled_on, i.cancel_reason, i.reason, u.name AS issued_by,
+        """SELECT i.id, st.state, i.kind, i.symbol, i.number, i.issued_on, i.party, i.taxed, i.basis, i.cancelled_on, i.cancel_reason, i.reason, u.name AS issued_by,
                   e.code AS entity, a.symbol AS a_symbol, a.number AS a_number,
                   string_agg(r.code, ', ' ORDER BY l.seq) AS codes, count(l.id) AS n, sum(l.base_vnd)::bigint AS base_vnd, sum(l.tax_vnd)::bigint AS tax_vnd,
                   sum(l.gross_vnd)::bigint AS gross_vnd,
                   array_remove(array_agg(DISTINCT coalesce(l.rate_bps::text, l.treatment)), NULL) AS rates
            FROM acct.invoices i JOIN acct.invoice_lines l ON l.invoice_id = i.id JOIN acct.receivables r ON r.id = l.receivable_id
            JOIN core.legal_entities e ON e.id = i.entity_id LEFT JOIN core.users u ON u.id = i.issued_by LEFT JOIN acct.invoices a ON a.id = i.adjusts
-           WHERE %(q)s = '' OR concat_ws(' ', i.symbol || '-' || i.number, i.number, i.party, r.code) ILIKE '%%' || %(q)s || '%%'
-           GROUP BY i.id, u.name, e.code, a.symbol, a.number
-           ORDER BY i.issued_on DESC, i.created_at DESC LIMIT 2000""", {"q": inp.q.strip()})
+           CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'adjustment' THEN 'adjustment' WHEN i.cancelled_on IS NOT NULL THEN 'cancelled'
+                                           WHEN coalesce(i.number, '') = '' THEN 'missing' ELSE 'active' END AS state) st
+           WHERE (%(q)s = '' OR concat_ws(' ', i.symbol || '-' || i.number, i.number, i.party) ILIKE '%%' || %(q)s || '%%'
+                  -- tìm theo mã khoản chọn HOÁ ĐƠN, không lọc dòng: hoá đơn gom nhiều khoản vẫn hiện đủ các dòng và tổng của cả hoá đơn
+                  OR EXISTS (SELECT 1 FROM acct.invoice_lines fl JOIN acct.receivables fr ON fr.id = fl.receivable_id
+                             WHERE fl.invoice_id = i.id AND fr.code ILIKE '%%' || %(q)s || '%%'))
+             AND (%(state)s = '' OR st.state = %(state)s)
+           GROUP BY i.id, st.state, u.name, e.code, a.symbol, a.number
+           ORDER BY st.state = 'missing' DESC, i.issued_on DESC, i.created_at DESC LIMIT 2000""", {"q": inp.q.strip(), "state": inp.state})
     for r in rows:
-        r["state"] = ("adjustment" if r["kind"] == "adjustment" else "cancelled" if r["cancelled_on"] else "missing" if not r["number"] else "active")
         r["invoice"] = label_no(r["symbol"], r["number"])
         r["adjusts"] = label_no(r.pop("a_symbol") or "", r.pop("a_number") or "") if r["kind"] == "adjustment" else ""
         r["rates"] = ", ".join(f"{int(x) / 100:g}%" if x.isdigit() else str(TREATMENT.get(x, x)) for x in r["rates"] or [])
@@ -570,15 +576,17 @@ async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
     missing = [r for r in live if r["state"] == "missing"]
     return ui.table(rows, [
         ui.col("state", "Trạng thái", "badge", labels=STATE, tones={"active": "green", "cancelled": "gray", "adjustment": "orange", "missing": "red"}),
-        ui.col("invoice", "Ký hiệu - số"), ui.col("issued_on", "Ngày lập", "date"), ui.col("party", "Bên mua"), ui.col("codes", "Khoản phải thu", width=220),
+        ui.col("invoice", "Ký hiệu - số"), ui.col("issued_on", "Ngày lập", "date"), ui.col("party", "Bên mua"),
         ui.col("rates", "Mức"), ui.col("base_vnd", "Giá tính thuế", "money"), ui.col("tax_vnd", "Thuế GTGT", "money"), ui.col("gross_vnd", "Tổng", "money"),
+        ui.col("codes", "Khoản phải thu", width=220),          # một hoá đơn gom được hàng chục khoản ⇒ để sau các cột tiền, không đẩy chúng khỏi màn
         ui.col("basis", "Nguồn số thuế", "badge", labels=BASIS, tones={"number": "gray", "document": "blue", "rules": "teal"}),
         ui.col("adjusts", "Điều chỉnh cho"), ui.col("issued_by", "Người ghi"), ui.col("cancelled_on", "Ngày huỷ", "date"),
         ui.col("cancel_reason", "Lý do huỷ / điều chỉnh", width=220), *([ui.col("entity", "Pháp nhân")] if many else []),
     ], title="Hoá đơn đã xuất", limit=2000, kpis=[
         ui.kpi("Hoá đơn còn hiệu lực", len(live)),
         ui.kpi("Thuế GTGT trên hoá đơn còn hiệu lực", sum(r["tax_vnd"] or 0 for r in live if r["taxed"]), "money"),
-        *([ui.kpi("Thiếu số", len(missing), tone="red", hint="hệ cũ không ghi số — bấm dòng để điền")] if missing else []),
+        *([ui.kpi("Thiếu số", len(missing), tone="red", hint="hệ cũ không ghi số — bấm để xem, chọn dòng để điền",
+                  drill=ui.drill("acct.invoices", {"state": "missing", **({"q": inp.q.strip()} if inp.q.strip() else {})}))] if missing else []),
     ], empty="Chưa ghi hoá đơn nào — ghi hoá đơn từ Khoản phải thu (chọn một hay nhiều khoản cùng bên mua)",
         note=("Công ty BẬT thuế GTGT đầu ra: mỗi hoá đơn ghi sổ thuế (số thuế theo hoá đơn khi bạn điền, không thì tính theo loại thuế). " if on else
               "Công ty CHƯA bật thuế GTGT đầu ra: hoá đơn chỉ ghi số để đối soát. ")
