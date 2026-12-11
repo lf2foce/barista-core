@@ -46,10 +46,18 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 .sec>h2{margin-bottom:6px}
 .muted{color:var(--ink3);font-size:14px}
 /* xem nhanh */
-.quick{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin-top:16px}
-.qcard{display:flex;flex-direction:column;gap:6px;min-width:0}
+.carousel{position:relative;margin-top:16px}
+.quick{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:2px;padding:2px 2px 8px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.quick::-webkit-scrollbar{display:none}
+.qcard{flex:0 0 clamp(240px,30%,300px);scroll-snap-align:start;display:flex;flex-direction:column;gap:6px;min-width:0}
+.cbtn{position:absolute;top:calc(50% - 60px);width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:22px;line-height:1;cursor:pointer;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.cbtn:disabled{opacity:0;pointer-events:none}
+.cbtn.prev{left:-14px}.cbtn.next{right:-14px}
+.dots{display:flex;justify-content:center;gap:8px;margin-top:10px}
+.dots button{width:8px;height:8px;padding:0;border-radius:50%;border:0;background:var(--line);cursor:pointer}
+.dots button.on{background:var(--accent);width:20px;border-radius:4px}
 .qcard video{display:block;width:100%;aspect-ratio:9/16;border-radius:12px;background:#000}
-.qcard h3{font-size:14px;line-height:1.4}
+.qcard h3{font-size:15px;line-height:1.4}
 .qcard .who{font-size:12px;color:var(--ink3)}
 .qcard a{font-size:13px;font-weight:500}
 /* từng việc */
@@ -71,14 +79,14 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 .rule h3{margin-bottom:4px}
 .rule p{margin:0;color:var(--ink2);font-size:15px}
 footer{border-top:1px solid var(--line);padding:24px 0 40px;font-size:13px;color:var(--ink3)}
-@media (max-width:900px){.quick{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
 @media (max-width:720px){
   .task{grid-template-columns:1fr}.task .vid{max-width:280px}
   .rules{grid-template-columns:1fr}
   .top .wrap{flex-direction:column;align-items:stretch;gap:2px;padding-top:8px;padding-bottom:6px}.nav{margin-left:0}
   html{scroll-padding-top:104px}
 }
-@media (max-width:560px){.quick{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:24px}.task{padding:18px 16px}}
+@media (max-width:560px){.qcard{flex-basis:78%}.cbtn{display:none}h1{font-size:24px}.task{padding:18px 16px}}
 </style>
 </head>
 <body>
@@ -95,8 +103,9 @@ footer{border-top:1px solid var(--line);padding:24px 0 40px;font-size:13px;color
 
 <section class="sec" id="xem-nhanh">
   <h2>Xem nhanh</h2>
-  <p class="muted">Mỗi video khoảng 20 giây. Bấm "Xem các bước" để tới hướng dẫn đầy đủ và video dài.</p>
-  <div class="quick" id="quick"></div>
+  <p class="muted">Mỗi video khoảng 20 giây, vuốt ngang để xem video tiếp theo. Bấm "Xem các bước" để tới hướng dẫn đầy đủ và video dài.</p>
+  <div class="carousel"><div class="quick" id="quick"></div><button class="cbtn prev" type="button" aria-label="Video trước">‹</button><button class="cbtn next" type="button" aria-label="Video sau">›</button></div>
+  <div class="dots" id="dots"></div>
 </section>
 
 <section class="sec" id="cac-viec">
@@ -183,6 +192,20 @@ document.getElementById("tasks").innerHTML = TASKS.map((t, i) =>
   + `<p class="why">${esc(t.why)}</p><ol class="steps">${t.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>`
   + (t.note ? `<p class="note">${esc(t.note)}</p>` : "")
   + `</div><div class="vid">${vid(`video/${t.v}.mp4`, `video/${t.v}.jpg`)}<p class="vnote">Video đầy đủ, quay trên app điện thoại</p></div></article>`).join("");
+const q = document.getElementById("quick"), cards = [...q.children], dots = document.getElementById("dots");
+dots.innerHTML = cards.map((_, i) => `<button type="button" aria-label="Video ${i + 1}"></button>`).join("");
+const go = i => cards[Math.max(0, Math.min(cards.length - 1, i))].scrollIntoView({behavior: "smooth", block: "nearest", inline: "start"});
+const cur = () => { const x = q.scrollLeft; let b = 0; cards.forEach((c, i) => { if (Math.abs(c.offsetLeft - q.offsetLeft - x) < Math.abs(cards[b].offsetLeft - q.offsetLeft - x)) b = i; }); return b; };
+const prev = document.querySelector(".cbtn.prev"), next = document.querySelector(".cbtn.next");
+const sync = () => { const i = cur(); [...dots.children].forEach((d, k) => d.classList.toggle("on", k === i));
+  prev.disabled = q.scrollLeft < 4; next.disabled = q.scrollLeft + q.clientWidth > q.scrollWidth - 4;
+  q.querySelectorAll("video").forEach((v, k) => { if (k !== i && !v.paused) v.pause(); }); };
+prev.addEventListener("click", () => go(cur() - 1));
+next.addEventListener("click", () => go(cur() + 1));
+[...dots.children].forEach((d, i) => d.addEventListener("click", () => go(i)));
+q.addEventListener("scroll", () => { clearTimeout(q._t); q._t = setTimeout(sync, 80); }, {passive: true});
+document.addEventListener("play", e => document.querySelectorAll("video").forEach(v => { if (v !== e.target) v.pause(); }), true);
+sync();
 }
 </script>
 </body>
