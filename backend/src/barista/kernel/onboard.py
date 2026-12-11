@@ -36,8 +36,10 @@ Bộ chạy ``load(tenant_id, converter, by_email=…, kind="mock" | "final", ac
   chạy ⇒ chết giữa chừng chạy lại (kể cả bằng người khác) không tạo trùng;
 * với từng bản ghi: chưa có trong sổ mã gốc ⇒ ``create`` + ghi sổ; có, DẤU VÂN TAY (băm đầu vào lệnh sau ánh xạ) giữ nguyên ⇒ bỏ qua; đổi ⇒ ``update``
   hoặc ``adjust`` nếu khai, không thì ngoại lệ "đổi sau khi nạp". Phát hiện thay đổi bằng so dấu trên TOÀN BỘ bản kéo lại — không tin ngày sửa của nguồn.
-  Sổ mã gốc nhớ ĐẦU VÀO của lần đồng bộ gần nhất (căn cứ ``prev`` của ``adjust`` / ``retire``); bản ghi nạp trước khi sổ có cột này được nhớ ở lượt đầu
-  tiên chạy lại với ĐÚNG bản kéo + ánh xạ đã nạp (dấu khớp ⇒ đầu vào đó chính là thứ đã gửi);
+  Sổ mã gốc nhớ ĐẦU VÀO của lần đồng bộ gần nhất CHỈ cho thực thể khai ``adjust`` / ``retire`` (căn cứ ``prev`` của chúng) — thực thể khác chỉ giữ dấu vân
+  tay: đầu vào lệnh có thể mang dữ liệu cá nhân (giấy tờ, ngày sinh, địa chỉ) và bản sao không ai cần là bản sao thừa; bản đã nhớ của thực thể không khai
+  được xoá ở lượt chạy lại kế tiếp. Bản ghi nạp trước khi sổ có cột này được nhớ ở lượt đầu tiên chạy lại với ĐÚNG bản kéo + ánh xạ đã nạp (dấu khớp
+  ⇒ đầu vào đó chính là thứ đã gửi);
 * LỆNH PHẢI QUA DUYỆT: mã phiếu ghi vào sổ ``onboard.pending``; lượt sau hỏi trạng thái phiếu — đã thực hiện ⇒ ghi sổ mã gốc (không còn là ngoại lệ),
   còn chờ ⇒ ngoại lệ "chờ duyệt", bị từ chối / lỗi khi chạy sau duyệt ⇒ ngoại lệ "lệnh từ chối" (gửi lại khi nguồn / ánh xạ đổi). Khai ``approver_email``
   (một hoặc vài NGƯỜI THỨ HAI có thật trong công ty, có tên trong chuỗi duyệt; không trùng người chạy nào) ⇒ khung quyết ngay các phiếu do lượt sinh ra
@@ -361,10 +363,12 @@ class _Run:
         if len(self.problems) >= BATCH:
             await self.flush()
 
-    async def put(self, entity: str, source_id: str, target: UUID | None, fp: str, version: int, inp: dict[str, Any] | None) -> None:
-        self.puts.setdefault(entity, []).append({"source_id": source_id, "target_id": str(target) if target else None, "fingerprint": fp, "version": version,
-                                                 "input": inp})
-        if len(self.puts[entity]) >= BATCH:
+    async def put(self, e: Entity, source_id: str, target: UUID | None, fp: str, version: int, inp: dict[str, Any] | None) -> None:
+        """Ghi sổ mã gốc. Đầu vào lệnh chỉ nhớ khi thực thể cần làm ``prev`` (``_remembers``) — không thì sổ xoá bản đang nhớ (``forget``)."""
+        keep = _remembers(e)
+        self.puts.setdefault(e.name, []).append({"source_id": source_id, "target_id": str(target) if target else None, "fingerprint": fp, "version": version,
+                                                 "input": inp if keep else None, "forget": not keep})
+        if len(self.puts[e.name]) >= BATCH:
             await self.flush()
 
     async def wait(self, entity: str, source_id: str, approval_id: UUID, fp: str, version: int, attempt: int) -> None:
@@ -492,9 +496,9 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
     fp = fingerprint({"mapping": e.version or run.conv.mapping_version, "input": base, "update": upd})
     if old is not None and old[1] == fp:
         run.count(e.name, "skipped")
-        if old[3] is None:   # nạp trước khi sổ nhớ đầu vào: dấu khớp ⇒ đầu vào này đúng là thứ đã gửi ⇒ nhớ, làm căn cứ cho lần đổi sau
+        if (old[3] is None) == _remembers(e):   # nhớ còn thiếu (nạp trước khi sổ nhớ đầu vào: dấu khớp ⇒ đầu vào này đúng là thứ đã gửi) / bản nhớ thừa ⇒ xoá
             have[sid] = (old[0], fp, old[2], base)
-            await run.put(e.name, sid, old[0], fp, old[2], base)
+            await run.put(e, sid, old[0], fp, old[2], base)
         return
     attempt = 0
     if (w := waiting.get(sid)) is not None:   # lần trước lệnh của bản ghi này thành PHIẾU DUYỆT — hỏi phiếu, không chạy lại khoá cũ
@@ -513,7 +517,7 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
                               w.fingerprint, w.version, base if w.fingerprint == fp else None)
             run.count(e.name, "created" if old is None else "updated")
             have[sid] = old = landed
-            await run.put(e.name, sid, *landed)
+            await run.put(e, sid, *landed)
             del waiting[sid]
             if e.settle:
                 run.delivered += await _deliver()
@@ -572,10 +576,15 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
     target = _target(e, cmd, output, inp, ids) if old is None else old[0]
     run.count(e.name, "created" if old is None else "updated")
     have[sid] = (target, fp, version, base)
-    await run.put(e.name, sid, target, fp, version, base)
+    await run.put(e, sid, target, fp, version, base)
     waiting.pop(sid, None)
     if e.settle:   # thực thể sau (hoặc bản ghi kế) cần kết quả của bên nghe sự kiện lệnh này phát
         run.delivered += await _deliver()
+
+
+def _remembers(e: Entity) -> bool:
+    """Sổ mã gốc nhớ đầu vào lệnh của thực thể này? Chỉ khi ``adjust`` / ``retire`` cần nó làm ``prev`` — một nơi quyết."""
+    return e.adjust is not None or e.retire is not None
 
 
 def _plain(inp: dict[str, Any]) -> dict[str, Any]:
@@ -618,7 +627,7 @@ async def _steps(run: _Run, e: Entity, p: Principal, sid: str, steps: Any, tag: 
         if i < len(steps):   # giữa chừng: sổ nói đúng thứ vừa thành ở Barista
             after = step[2]
             have[sid] = (old[0], PARTIAL if after else RETIRED, version, after)
-            await run.put(e.name, sid, old[0], have[sid][1], version, after)
+            await run.put(e, sid, old[0], have[sid][1], version, after)
             await run.flush()   # ghi NGAY (không chờ đủ lô): tiến trình đứt sau bước này thì sổ đã đúng
 
 
@@ -633,7 +642,7 @@ async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new
     await _steps(run, e, p, sid, _mapped(e.adjust, new, old[3], old[0]), f"v{version}:{fp[:20]}", old, have)
     run.count(e.name, "updated")
     have[sid] = (old[0], fp, version, new)
-    await run.put(e.name, sid, old[0], fp, version, new)
+    await run.put(e, sid, old[0], fp, version, new)
 
 
 async def _retire(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, have: dict[str, Loaded]) -> None:
@@ -646,7 +655,7 @@ async def _retire(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, hav
     await _steps(run, e, p, sid, _mapped(e.retire, old[3], old[0]), f"v{version}:gone", old, have)
     run.count(e.name, "retired")
     have[sid] = (old[0], RETIRED, version, {})
-    await run.put(e.name, sid, old[0], RETIRED, version, {})
+    await run.put(e, sid, old[0], RETIRED, version, {})
 
 
 async def _entity(run: _Run, e: Entity, ids: Ids, maps: dict[str, dict[str, Loaded]], waits: dict[str, dict[str, _Waiting]],

@@ -161,3 +161,21 @@ async def test_every_step_but_the_last_must_say_what_it_leaves_behind() -> None:
     with pytest.raises(ob.ConverterError, match="sau bước"):
         await ob.load(tid, ob.Converter("hecu", (moving(rows, [], declare=False),)), by_email=f"admin@{domain}")
     assert await _names(tid) == ["Người Giả Một"]   # chưa bước nào chạy
+
+
+async def test_inputs_are_kept_only_for_entities_that_adjust_or_retire_and_old_copies_are_dropped_on_the_next_run() -> None:
+    """Đầu vào lệnh có thể mang dữ liệu cá nhân (giấy tờ, ngày sinh): sổ mã gốc nhớ nó CHỈ khi ``adjust`` / ``retire`` cần làm ``prev``; thực thể khác giữ
+    dấu vân tay thôi, bản nhớ cũ (nạp trước quy tắc này) xoá ở lượt chạy lại kế tiếp — dấu khớp, không chạy lệnh nào."""
+    tid, domain = await company()
+    rows = [{"source_id": "1", "name": "Người Giả Giấy Tờ"}]
+    plain = ob.Entity("giay_to", lambda: list(rows), "parties.create", _to_input, "party_id", label="giấy tờ")   # không adjust / retire
+    first = await ob.load(tid, ob.Converter("hecu", (plain, entity([{"source_id": "2", "name": "Người Giả Có Prev"}]))), by_email=f"admin@{domain}")
+    assert (first.created, first.exceptions) == (2, 0)
+    kept = "SELECT entity, input IS NOT NULL AS kept FROM onboard.source_ids WHERE tenant_id = %s ORDER BY entity"
+    async with db.owner.connection() as c:
+        assert [(r["entity"], r["kept"]) for r in await (await c.execute(kept, (tid,))).fetchall()] == [("giay_to", False), ("person", True)]
+        await c.execute("UPDATE onboard.source_ids SET input = '{\"display_name\": \"bản sao cũ\"}' WHERE tenant_id = %s AND entity = 'giay_to'", (tid,))
+    again = await ob.load(tid, ob.Converter("hecu", (plain, entity([{"source_id": "2", "name": "Người Giả Có Prev"}]))), by_email=f"admin@{domain}")
+    assert (again.created, again.updated, again.skipped, again.exceptions) == (0, 0, 2, 0)
+    async with db.owner.connection() as c:   # bản sao cũ đã xoá, bản cần cho prev còn
+        assert [(r["entity"], r["kept"]) for r in await (await c.execute(kept, (tid,))).fetchall()] == [("giay_to", False), ("person", True)]
