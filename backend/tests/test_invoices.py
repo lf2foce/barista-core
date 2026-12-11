@@ -191,3 +191,43 @@ async def test_history_without_number_keeps_document_tax_and_number_is_filled_on
     assert (await _ar(a))["invoice_no"] == no
     again = await executor.run(kt, "acct.set_invoice_number", {"invoice": str(row["id"]), "invoice_no": _no()})
     assert again.status == "invalid" and "đã ghi thuế" in str(again.error)                         # số đã có trên hoá đơn ghi thuế ⇒ huỷ rồi lập thay thế
+
+
+async def test_one_adjustment_reduces_several_lines_and_history_without_symbol_only_on_import(who: Who, vat_on: None) -> None:
+    """0288: một hoá đơn điều chỉnh giảm nhiều dòng của CÙNG hoá đơn gốc (như hoá đơn gốc gom nhiều khoản — 0286); hệ cũ không ghi ký hiệu ⇒ CHỈ nạp lịch sử
+    của hoá đơn gốc không ký hiệu được điều chỉnh không ký hiệu; số không ký hiệu lặp giữa các năm ⇒ chỉ trùng trong điều chỉnh của chính hoá đơn gốc."""
+    kt, appr = await who("ketoan"), await money_source.approved(who)
+    _, (a, b) = await _recs(who, 50_000_000, 50_000_000)                                                 # giá trước thuế; hoá đơn cộng thuế vào khoản
+    lines = [{"code": a, "base_vnd": 50_000_000, "tax_vnd": 5_000_000}, {"code": b, "base_vnd": 50_000_000, "tax_vnd": 5_000_000}]
+    orig = await executor.run(kt, "acct.record_invoice", {"lines": lines, "invoice_no": "3", "invoice_on": "2025-02-03"}, historical=True)
+    assert orig.status == "ok", orig.error
+
+    def adj(code: str, amount: str, **kw: Any) -> dict[str, Any]:
+        return {"invoice": "3", "code": code, "reduce_vnd": amount, "reason": "Thu hồi thưởng theo hoá đơn điều chỉnh của hệ cũ", "number": "7",
+                "adjusted_on": "2025-03-21", **kw}
+
+    live = await executor.run(appr, "acct.adjust_invoice", adj(a, "55tr"))
+    assert live.status == "invalid" and "ký hiệu" in str(live.error)                                    # lập mới (không phải nạp lịch sử): bắt buộc ký hiệu
+    one = await executor.run(appr, "acct.adjust_invoice", adj(a, "55tr"), historical=True)
+    assert one.status == "ok", one.error
+    two = await executor.run(appr, "acct.adjust_invoice", adj(b, "22tr"), historical=True)
+    assert two.status == "ok", two.error
+    assert two.output["invoice_id"] == one.output["invoice_id"] and two.output["created"]                # cùng số, cùng hoá đơn gốc ⇒ thêm dòng, không báo trùng
+    again = await executor.run(appr, "acct.adjust_invoice", adj(b, "22tr"), historical=True)
+    assert again.status == "ok" and not again.output["created"]                                         # nạp lại: không ghi lần hai
+    clash = await executor.run(appr, "acct.adjust_invoice", adj(b, "11tr"), historical=True)
+    assert clash.status == "conflict"                                                                   # cùng dòng, khác số ⇒ không lặng lẽ ghi đè
+    rows = await owner_val("""SELECT json_agg(json_build_object('seq', l.seq, 'gross', l.gross_vnd, 'tax', l.tax_vnd) ORDER BY l.seq) FROM acct.invoice_lines l
+                              WHERE l.invoice_id = %s""", (one.output["invoice_id"],))
+    assert rows == [{"seq": 1, "gross": 55_000_000, "tax": 5_000_000}, {"seq": 2, "gross": 22_000_000, "tax": 2_000_000}]
+    assert (await _ar(a))["status"] == "void" and (await _ar(b))["amount"] == 33_000_000                  # giảm hết ⇒ khoản huỷ; còn lại đúng phần chưa giảm
+    assert await _tax_posted(a) == 0 and await _tax_posted(b) == 3_000_000                              # thuế đầu ra giảm theo đúng mức của dòng gốc
+
+    # số "7" không ký hiệu của một hoá đơn gốc KHÁC (năm khác / mẫu khác) không phải trùng
+    _, (c,) = await _recs(who, 10_000_000)
+    other = await executor.run(kt, "acct.record_invoice", {"lines": [{"code": c, "base_vnd": 10_000_000, "tax_vnd": 1_000_000}], "invoice_no": "5",
+                                                           "invoice_on": "2025-02-10"}, historical=True)
+    assert other.status == "ok", other.error
+    seven = await executor.run(appr, "acct.adjust_invoice", {**adj(c, "11tr"), "invoice": "5"}, historical=True)
+    assert seven.status == "ok", seven.error
+    assert seven.output["invoice_id"] != one.output["invoice_id"]
