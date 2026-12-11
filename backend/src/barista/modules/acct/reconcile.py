@@ -154,6 +154,17 @@ def _split(ln: dict[str, Any], cand: list[dict[str, Any]], left: dict[Any, int])
     return owing
 
 
+def _back(r: dict[str, Any], back: list[dict[str, Any]]) -> None:
+    """Tiền của dòng này từng ĐẢO KHỎI chính khoản code vừa khớp (``acct.reverse_receipt`` trả tiền về dòng gốc) ⇒ ghi lại vào khoản đó là quyết định của
+    người, không phải khớp chắc: người đã cố ý gỡ tiền khỏi khoản (ghi nhầm khoản, nhầm số, dòng âm của hệ cũ) — ghi hàng loạt / lô thả sao kê lấy lại thì
+    công nợ quay về đúng chỗ vừa sửa (Codex review 11/12/2026: dòng đảo của bản nạp hệ cũ hiện "Khớp đủ" cả loạt)."""
+    if back:
+        r["reversed"] = True
+        refs = ", ".join(t["ref"] for t in back)
+        r["hint"] = f"Tiền này đã đảo khỏi {refs} — ghi lại vào chính khoản đó phải do người xem (lý do đảo ở lịch sử khoản)" + (
+            f"; {r['hint']}" if r.get("hint") else "")
+
+
 def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int],
           commit: bool = True) -> None:
     """Ghi kết quả "chia nhiều khoản" vào dòng: vẫn là KHỚP ĐỦ (mọi màn / bộ lọc / ``sure`` dùng chung), ``code`` = các mã cách nhau dấu phẩy,
@@ -161,6 +172,7 @@ def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, l
     r.update(match="full", diff=0, how=how, code=", ".join(t["ref"] for t, _ in each), remaining=sum(a for _, a in each),
              split=[{"code": t["ref"], "amount_vnd": a} for t, a in each],
              hint=f"Một lần chuyển cho {len(each)} khoản — mỗi khoản nhận đúng số còn phải thu")
+    _back(r, [t for t, _ in each if t["id"] in r.get("reversed_from", ())])
     for t, a in each if commit else ():
         left[t["id"]] = 0
         owed.set(pos[id(t)], a, 0)
@@ -206,7 +218,8 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                     t, how = targets[by_code[top][0]], "mã khoản"
                 elif all(len(ix) == 1 for ix in by_code.values()) and not any(a != b and a in b for a in by_code for b in by_code) \
                         and (each := _split(ln, [targets[ix[0]] for ix in by_code.values()], left)) is not None:   # mã độc lập (không đợt 1 / đợt 11), mỗi mã một khoản
-                    _take(r, each, "mã khoản", left, owed, pos, commit=True)
+                    # lượt chắc: chia có khoản tiền từng đảo khỏi (``_back``) không chắc ⇒ không giữ chỗ trước (như chia theo số hoá đơn)
+                    _take(r, each, "mã khoản", left, owed, pos, commit=not firm_only or not any(t["id"] in ln.get("reversed_from", ()) for t, _ in each))
                     out.append(r)
                     continue
                 else:
@@ -255,6 +268,8 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                 r.update(match="short", diff=rem - ln["amount_vnd"], hint=_hint(rem, ln["amount_vnd"], t["payer"]))
             else:
                 r.update(match="over", diff=ln["amount_vnd"] - rem, hint=f"{t['payer']} chuyển thừa — ghi đủ số còn phải thu, phần thừa hỏi lại")
+            if r["match"] != "settled":
+                _back(r, [t] if t["id"] in ln.get("reversed_from", ()) else [])
             if r["match"] in ("full", "short", "over", "amount_only") and (not firm_only or sure(r)):
                 left[t["id"]] = max(0, rem - ln["amount_vnd"])
                 owed.set(pos[id(t)], rem, left[t["id"]])
@@ -276,8 +291,12 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
 
 async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[str, Any]]:
     # dòng đã ghi một phần (tiền thừa sau lần phân bổ trước) chỉ khớp tiếp phần CHƯA phân bổ
+    # ``reversed_from``: khoản mà tiền của dòng từng bị ĐẢO KHỎI (phiếu thu của dòng → dòng đảo) — khớp lại đúng khoản đó không bao giờ là khớp chắc (``_back``)
     lines = await ctx.all(f"""SELECT id, received_on, {LINE_LEFT} AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
-                                    bank_ref, source, entity_id, accepted_at FROM acct.bank_lines
+                                    bank_ref, source, entity_id, accepted_at,
+                                    ARRAY(SELECT p.receivable_id FROM acct.corrections x JOIN acct.payments p ON p.id = x.payment_id
+                                          WHERE x.kind = 'payment_reversal' AND p.line_id = acct.bank_lines.id) AS reversed_from
+                             FROM acct.bank_lines
                              WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
     receivables = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.match_hints, r.match_keys, r.entity_id,
                                           """ + INVOICE_NOS + """ AS invoice_nos FROM acct.receivables r WHERE r.status <> 'void'""")
@@ -441,8 +460,8 @@ def sure(r: dict[str, Any]) -> bool:
     """Dòng khớp CHẮC — ghi được không cần người xem từng dòng (nút ghi hàng loạt VÀ lô thả sao kê — ADR 0285, một định nghĩa): khớp ĐỦ theo mã nằm trong
     nội dung chuyển khoản (mã khoản / mã riêng / mã gợi ý cùng một bên trả). Khớp chỉ nhờ số hoá đơn (số ngắn, có thể trùng ngẫu nhiên) hay chỉ theo số tiền
     (``amount_only``) là GỢI Ý — người xác nhận từng dòng (acct.apply_line / sửa dòng trong lô). ``tentative`` = khớp đủ nhờ dòng khác chưa ghi (lượt hai
-    của ``match_lines``) ⇒ cũng là gợi ý."""
-    return r["match"] == "full" and r["how"] != "số hoá đơn" and not r.get("tentative")
+    của ``match_lines``) ⇒ cũng là gợi ý. ``reversed`` = tiền từng đảo khỏi chính khoản đó (``_back``) ⇒ người quyết."""
+    return r["match"] == "full" and r["how"] != "số hoá đơn" and not r.get("tentative") and not r.get("reversed")
 
 
 @m.command("apply_statement",

@@ -122,3 +122,38 @@ async def test_a_line_already_in_the_books_shows_as_waiting_for_allocation_not_u
     assert row["state"] == "parked"
     tiles = {k["label"]: k for k in page["kpis"]}
     assert "Đã vào sổ, chờ phân bổ" in tiles and "Số tiền chưa ghi" not in str(page["columns"])
+
+
+def test_money_reversed_off_a_receivable_is_never_a_sure_match_back_to_it() -> None:
+    """Codex review 11/12/2026: phiếu thu bị đảo (ghi nhầm khoản / dòng âm của hệ cũ) trả tiền về dòng gốc — nội dung dòng vẫn mang mã khoản cũ, số tiền đúng
+    bằng phần vừa gỡ ⇒ trước đây hiện "Khớp đủ" và nút ghi hàng loạt ghi lại vào đúng khoản người vừa gỡ. Giờ là đề xuất, nêu lý do."""
+    inv = _inv("HD-GD-X-A1", 100_000)
+    back = _ln("Thu HD-GD-X-A1", 100_000)
+    back["reversed_from"] = ["HD-GD-X-A1"]
+    r = match_lines([back], [inv])[0]
+    assert (r["match"], r["code"]) == ("full", "HD-GD-X-A1") and not sure(r) and "đã đảo khỏi HD-GD-X-A1" in r["hint"]
+    back["memo"] = "Thu HD-GD-X-B2"   # tiền đó ghi sang khoản KHÁC (mã khác trong nội dung) ⇒ khớp chắc như thường
+    assert sure(match_lines([back], [_inv("HD-GD-X-B2", 100_000)])[0])
+    split = _ln("CDT TT HD-GD-HSR-10B06 va HD-GD-HSR-12A01", 270_000_000)   # chia nhiều khoản: một khoản trong đó là khoản tiền từng đảo khỏi
+    split["reversed_from"] = ["HD-GD-HSR-12A01"]
+    s = match_lines([split], [_inv("HD-GD-HSR-10B06", 180_000_000), _inv("HD-GD-HSR-12A01", 90_000_000)])[0]
+    assert s.get("split") and s["match"] == "full" and not sure(s) and "HD-GD-HSR-12A01" in s["hint"]
+
+
+async def test_bulk_apply_skips_money_reversed_off_the_receivable_it_names(who: Who, monkeypatch: Any) -> None:
+    from barista.kernel.clock import today as _today
+    from tests import money_source
+    from tests.conftest import approved, owner_val
+    money_source.use(monkeypatch)
+    ketoan = await who("ketoan")
+    fee = await money_source.revenue(who, 7_000_000)
+    ref = f"REV{uuid.uuid4().hex[:8].upper()}"
+    await ok(ketoan, "acct.add_statement_line", received_on=_today().isoformat(), amount_vnd=7_000_000, memo=f"Thu {fee['code']}", bank_ref=ref)
+    await ok(ketoan, "acct.record_payment", code=fee["code"], amount_vnd=7_000_000, bank_ref=ref, confirm_payer=True)
+    await approved(ketoan, "acct.reverse_receipt", code=fee["code"], amount_vnd=7_000_000, reason="Ghi nhầm khoản")
+    row = next(r for r in (await q(ketoan, "acct.reconcile"))["rows"] if r.get("bank_ref") == ref)
+    assert row["state"] == "suggested" and "đã đảo khỏi" in row["hint"]
+    from barista.kernel import executor
+    await executor.run(ketoan, "acct.apply_statement", {})   # có thể "không còn dòng khớp đủ nào" — điều cần là dòng này không bị ghi lại
+    line = "SELECT status || ':' || allocated_vnd FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = %s AND direction = 'in'"
+    assert await owner_val(line, (ketoan.tenant_id, ref)) == "open:0"
