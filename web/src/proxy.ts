@@ -9,6 +9,8 @@ export function proxy(request: NextRequest) {
   const has = request.cookies.has("barista_session");
   const { pathname, search } = request.nextUrl;
   if (!has && pathname === "/" && landingOn()) return NextResponse.rewrite(new URL(LANDING, request.url));
+  // /huong-dan: trang hướng dẫn tĩnh ở public/huong-dan/ (dữ liệu mẫu, ai cũng xem được) — đường dẫn tương đối tới video/ cần tên tệp đầy đủ
+  if (pathname === "/huong-dan" || pathname === "/huong-dan/") return NextResponse.redirect(new URL("/huong-dan/index.html", request.url));
   // /c/<mã>: link gửi khách (core 0064) — khách không có tài khoản, quyền là chính mã link. /privacy, /support: trang công khai mà App Store
   // (và người chưa có tài khoản) phải mở được
   if (!has && pathname !== "/login" && pathname !== LANDING && !PUBLIC.has(pathname) && !pathname.startsWith("/c/")) {
