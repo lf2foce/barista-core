@@ -157,3 +157,16 @@ async def test_bulk_apply_skips_money_reversed_off_the_receivable_it_names(who: 
     await executor.run(ketoan, "acct.apply_statement", {})   # có thể "không còn dòng khớp đủ nào" — điều cần là dòng này không bị ghi lại
     line = "SELECT status || ':' || allocated_vnd FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = %s AND direction = 'in'"
     assert await owner_val(line, (ketoan.tenant_id, ref)) == "open:0"
+
+
+def test_bulk_match_uses_only_methods_produced_by_the_matcher() -> None:
+    for label in ("số hóa đơn", "số hoá đơn", "", "mã khoản"):
+        assert not sure({"match": "full", "how": label})
+        assert not sure({"match": "full", "how": label, "match_method": "unknown"})
+    inv = _inv("HD-GD-X-AB1234", 100_000)
+    for memo, method in (("HD-GD-X-AB1234", "code"), ("GD-X-AB1234", "unique"), ("AB1234", "hint")):
+        row = match_lines([_ln(memo, 100_000)], [inv])[0]
+        assert row["match_method"] == method and sure(row)
+        assert not sure({**row, "tentative": True}) and not sure({**row, "reversed": True})
+    row = match_lines([{**_ln("TT", 100_000), "match_method": "code"}], [inv])[0]
+    assert row["match_method"] == "amount" and not sure(row)

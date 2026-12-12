@@ -259,8 +259,21 @@ COMPACT_KPIS = 3
 _ITEM_BLOCKS = ("list", "callout", "finding", "board", "table", "tiles", "steps")
 
 
+def _compact_blocks(blocks: list[dict[str, Any]], inherited: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """Đọc trái trước, giữ cả quyền của cột cha khi thẻ được mở lại bởi người khác."""
+    out = []
+    for block in blocks:
+        needs = (*inherited, *needs_of(block.get("needs_info")))
+        if block.get("type") == "split":
+            for side in ("left", "right"):
+                out.extend(_compact_blocks(block.get(side) or [], needs))
+        else:
+            out.append(gated(block, needs) if inherited else block)
+    return out
+
+
 def compact(page: Any, rows: int = COMPACT_ROWS) -> dict[str, Any] | None:
-    """Bản xem nhanh của một trang (bảng / thẻ): ≤ ``rows`` dòng (theo đúng thứ tự module đã xếp — dòng gấp lên trước), ≤ 3 cột (cột nhãn đầu
+    """Bản xem nhanh của một trang (bảng / thẻ): giữ riêng cảnh báo, ≤ ``rows`` dòng khác (theo đúng thứ tự module đã xếp — dòng gấp lên trước), ≤ 3 cột (cột nhãn đầu
     tiên + 3 cột thường đầu); ô số chỉ giữ (≤ 3) khi KHÔNG có dòng nào — có dòng thì câu tín hiệu / tiêu đề đã nói số; khối nặng (đoạn
     văn, biểu đồ) bỏ — riêng thẻ KHÔNG có dòng nào thì MỘT biểu đồ đầu ở lại (0220 lát 5). ``compact = {shown, total}``: ``total`` chỉ có khi BIẾT tổng thật
     (bảng chưa chạm trần / khối đã tính đủ) — không biết thì app ghi "N dòng đầu", không đoán. Trang chi tiết / lạ ⇒ None (chỉ có nút Mở)."""
@@ -278,13 +291,15 @@ def compact(page: Any, rows: int = COMPACT_ROWS) -> dict[str, Any] | None:
     if page.get("kind") != "card":
         return None
     budget, total, blocks = rows, 0, []
-    for b in page.get("blocks") or []:
+    for b in _compact_blocks(page.get("blocks") or []):
         t = b.get("type")
         if t == "kpis":
             blocks.append({**b, "items": (b.get("items") or [])[:COMPACT_KPIS]})
         elif t == "choices":   # câu hỏi trước khi làm (0098): giữ nguyên — người phải trả lời được ngay trong chat
             blocks.append(b)
-        elif t in ("callout", "finding"):
+        elif t == "finding" or (t == "callout" and b.get("tone") in ("warn", "warning", "bad", "danger", "error", "red", "orange")):
+            blocks.append(b)
+        elif t == "callout":
             total += 1
             if budget > 0:
                 blocks.append(b)

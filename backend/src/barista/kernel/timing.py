@@ -9,6 +9,8 @@ Chặng (mili giây, CỘNG DỒN nếu một request đi qua nhiều lần — 
 * ``claims``     — mở claims phiên + múi giờ công ty ở đầu mỗi giao dịch (``db.tenant_tx``).
 * ``handler``    — riêng hàm xử lý của TRUY VẤN (SQL + dựng trang của module).
 * ``executor``   — cả lượt executor (truy vấn / lệnh), đã gồm ``app-wait`` + ``claims`` + ``handler``; phần còn lại = kiểm quyền, lọc nút, đổi từ vựng.
+* ``sql-read``   — tổng thời gian Ctx.all/one, gồm lấy dòng. Nằm trong handler, không cộng lần nữa.
+* ``view``       — chuẩn hoá kết quả truy vấn và lọc thao tác theo quyền.
 * ``json``       — dựng thân JSON của kết quả.
 * ``app``        — tổng ở core, từ lúc nhận request tới lúc gửi tiêu đề phản hồi (luồng SSE / NDJSON: chỉ tới lúc mở luồng).
 

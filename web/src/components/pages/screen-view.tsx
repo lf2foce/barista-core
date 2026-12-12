@@ -31,7 +31,7 @@ import { TimelineBlock } from "@/components/blocks/timeline";
 import { PickerBlock } from "@/components/blocks/picker";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
-import { filterKey, recall, remember } from "@/lib/remembered-filters";
+import { allowsEmpty, filterKey, recall, remember } from "@/lib/remembered-filters";
 import { splitFilters } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
 import { UploadButton } from "./upload-button";
@@ -450,7 +450,7 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
       <label className={row} htmlFor={id}>
         <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>
         <select id={id} className={cn(selectClass, "t12 h-8 text-foreground", stacked ? "w-full" : "w-auto max-w-[220px] truncate")} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
-          {!options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
+          {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </label>

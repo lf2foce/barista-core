@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterKey, recall, remember, type Store } from "@/lib/remembered-filters";
+import { allowsEmpty, filterKey, recall, remember, type Store } from "@/lib/remembered-filters";
 import type { FieldSpec } from "@/lib/types";
 
 function mem(): Store & { data: Map<string, string> } {
@@ -32,4 +32,19 @@ describe("nhớ bộ lọc của từng người (rà vai 18/11/2026)", () => {
     expect(filterKey("t1", "u1", "q")).not.toBe(filterKey("t1", "u2", "q"));
     expect(filterKey("t1", "u1", "q")).not.toBe(filterKey("t2", "u1", "q"));
   });
+});
+
+it("không thêm hoặc nhớ kỳ trống khi server chỉ cho chọn các kỳ cụ thể", () => {
+  const period = { ...f("period", "year"), options: ["month", "last_month", "quarter", "year", "30d", "custom"].map(value => ({ value, label: value })) };
+  const status = { ...f("status", "open"), options: [{ value: "", label: "Tất cả" }] };
+  expect(allowsEmpty(period)).toBe(false);
+  expect(allowsEmpty(status)).toBe(true);
+  expect(allowsEmpty(f("branch", ""))).toBe(true);
+  const s = mem();
+  s.setItem("k", JSON.stringify({ period: "", status: "" }));
+  expect(recall("k", [period, status], s)).toEqual({ status: "" });
+  for (const { value } of period.options) {
+    s.setItem("k", JSON.stringify({ period: value }));
+    expect(recall("k", [period], s)).toEqual({ period: value });
+  }
 });

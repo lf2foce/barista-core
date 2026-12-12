@@ -845,6 +845,61 @@ class SourceRefs(Input):
     refs: list[str]
 
 
+class ReceiptWindow(Input):
+    source: str
+    since: date
+    until: date
+
+
+@m.query(
+    "receipt_months", resource="acct", title="Thực thu chưa thuế theo tháng", internal=True, family="receivable", agent="deny",
+    why="Báo cáo toàn công ty của gói sở hữu nguồn (ctx.owned_by), cùng phạm vi với receivables_for tiền tố rỗng. "
+        "Chỉ trả source_ref, month và paid_net_vnd trong [since, until), không người trả hay chứng từ.",
+)
+async def receipt_months(ctx: Ctx, inp: ReceiptWindow) -> list[dict[str, Any]]:
+    """Hiệu hai số luỹ kế sau làm tròn thuế từng khoản, cùng quy tắc receipt_facts(before=).
+    Dòng đảo chỉ có hiệu lực khi cả ngày thu và ngày đảo đều đã qua. Tháng trống có biến động bằng 0."""
+    from barista.modules.acct.receivables import net_paid
+
+    _source(ctx, inp.source)
+    if inp.until <= inp.since:
+        return []
+    rows = await ctx.all(
+        """WITH bills AS MATERIALIZED (
+             SELECT r.id, r.source_ref,
+                    CASE WHEN r.status='void' THEN r.amount_vnd ELSE r.amount_vnd+r.credited_vnd END AS amount,
+                    CASE WHEN r.status='void' THEN 0 ELSE acct.receivable_vat(r.id, true) END AS vat
+             FROM acct.receivables r WHERE r.source=%(source)s
+           ), receipts AS MATERIALIZED (
+             SELECT p.id, p.receivable_id, p.received_on, p.amount_vnd FROM acct.payments p
+             JOIN bills b ON b.id=p.receivable_id WHERE p.received_on < %(until)s
+           ), events AS (
+             SELECT receivable_id, received_on AS day, amount_vnd AS v FROM receipts
+             UNION ALL
+             SELECT p.receivable_id, greatest(p.received_on,x.corrected_on), -x.amount_vnd
+             FROM receipts p JOIN acct.corrections x ON x.payment_id=p.id WHERE x.corrected_on < %(until)s
+           ), periods AS (
+             SELECT receivable_id, CASE WHEN day >= %(since)s THEN to_char(day, 'YYYY-MM') ELSE '' END AS month,
+                    sum(v)::bigint AS delta FROM events GROUP BY 1,2
+           )
+           SELECT b.id,b.source_ref,b.amount,b.vat,p.month,p.delta FROM periods p JOIN bills b ON b.id=p.receivable_id
+           ORDER BY b.id,p.month""",
+        {"source": inp.source, "since": inp.since, "until": inp.until},
+    )
+    out = []
+    previous = None
+    paid = net = 0
+    for row in rows:
+        if row["id"] != previous:
+            previous, paid, net = row["id"], 0, 0
+        paid += int(row["delta"])
+        after = net_paid(paid, row["amount"], row["vat"])
+        if row["month"] and after != net:
+            out.append({"source_ref": row["source_ref"], "month": row["month"], "paid_net_vnd": after - net})
+        net = after
+    return out
+
+
 class ReceiptRefs(SourceRefs):
     before: date | None = None   # đã thu tính tới TRƯỚC ngày này (mốc cắt kỳ chi); trống = hiện tại
 

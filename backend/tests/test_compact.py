@@ -42,7 +42,7 @@ def test_card_spends_one_row_budget_across_blocks_and_drops_heavy_ones() -> None
     page = ui.card("Hôm nay", [
         ui.b_kpis([ui.kpi("a", 1), ui.kpi("b", 2), ui.kpi("c", 3), ui.kpi("d", 4)]),
         ui.b_list([{"title": f"Hẹn {i}"} for i in range(3)]),
-        *[{**ui.b_callout("warn", f"Gọi {i}"), "actions": [a]} for i in range(4)],
+        *[{**ui.b_callout("info", f"Gọi {i}"), "actions": [a]} for i in range(4)],
         ui.b_chart("bar", ["x"], [ui.line("y", [1])]),
         ui.b_text("Đoạn dài"),
     ])
@@ -194,3 +194,17 @@ async def test_server_pages_of_a_table_count_the_whole_set_and_old_apps_get_ever
     assert len(one["rows"]) == 2 and {r["id"] for r in one["rows"]} <= {r["id"] for r in whole["rows"]}
     assert one["paging"] == {"offset": 1, "limit": 2, "total": len(whole["rows"]), "complete": "total" in whole} and one["kpis"] == whole["kpis"]
     assert bad.status_code == 422
+
+
+def test_compact_preserves_alerts_across_layouts_and_parent_permissions() -> None:
+    items = ui.b_list([{"title": str(i)} for i in range(5)])
+    alert = ui.b_callout("warn", "Kiểm tra số tiền")
+    finding = ui.b_finding("bad", "Sai số", "Xem chứng từ", [])
+    split = ui.b_split([items], [ui.b_split([alert], [finding])])
+    flat = ui.compact(ui.card("A", [items, alert, finding]))
+    assert flat and flat == ui.compact(ui.card("A", [split]))
+    assert flat["blocks"][1:] == [alert, finding]
+    assert flat["compact"] == {"shown": 3, "total": 5}
+    private = ui.compact(ui.card("A", [ui.b_split([items], [ui.gated(alert, "fees")], needs="acct")]))
+    assert private and private["blocks"][-1]["needs_info"] == ["acct", "fees"]
+    assert "needs_info" not in alert

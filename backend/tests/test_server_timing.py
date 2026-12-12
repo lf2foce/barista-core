@@ -21,7 +21,7 @@ async def test_query_reports_each_stage(who: Who) -> None:
         r = await c.post("/v1/queries/hr.staff", json={}, headers={"X-Dev-User": admin.email, "X-Tenant-Id": str(admin.tenant_id)})
     assert r.status_code == 200, r.text
     got = spans(r.headers["server-timing"])
-    assert {"owner-wait", "principal", "app-wait", "claims", "handler", "executor", "json", "app"} <= set(got)
+    assert {"owner-wait", "principal", "app-wait", "claims", "sql-read", "view", "handler", "executor", "json", "app"} <= set(got)
     assert got["app"] >= got["executor"] >= got["handler"] and got["app"] >= got["principal"]
     assert re.fullmatch(r"[\w-]+;dur=[\d.]+(, [\w-]+;dur=[\d.]+)*", r.headers["server-timing"])   # chỉ tên chặng + số
 

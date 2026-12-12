@@ -11,6 +11,18 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
   const [error, setError] = useState<string | null>(null);
   const [errorAt, setErrorAt] = useState<number | null>(null);   // giờ lỗi — màn lỗi ghi "lúc 14:05" để người báo đúng lần hỏng
   const [loading, setLoading] = useState(!initialPage);
+  // User Timing trong DevTools, không kèm bộ lọc, nội dung trang hay định danh người dùng.
+  const timing = useRef<{ start: number; received: number; page: Page } | null>(null);
+  useEffect(() => {
+    const mark = timing.current;
+    if (!mark || mark.page !== page) return;
+    timing.current = null;
+    if (typeof performance.measure !== "function") return;
+    performance.clearMeasures("barista:page-request");
+    performance.clearMeasures("barista:page-commit");
+    performance.measure("barista:page-request", { start: mark.start, end: mark.received });
+    performance.measure("barista:page-commit", { start: mark.received });
+  }, [page]);
   const seed = useRef(!!initialPage);
   const seq = useRef(0);
   const key = `${query}|${JSON.stringify(input)}|${paged}`;
@@ -25,9 +37,12 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
     const n = ++seq.current;
     setLoading(true);
     try {
+      const start = performance.now();
       const p = await api.page(query, inputRef.current, undefined, pagedRef.current ? { offset: 0, limit: PAGE_ROWS } : undefined);
       if (n !== seq.current) return;
+      timing.current = { start, received: performance.now(), page: p };
       setPage(p);
+      setErrorAt(null);
       setError(null);
     } catch (e) {
       if (n !== seq.current) return;

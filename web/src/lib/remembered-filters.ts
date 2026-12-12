@@ -22,14 +22,26 @@ function store(): Store | null {
 
 export const filterKey = (tenant: string, user: string, query: string) => `${PREFIX}${tenant}:${user}:${query}`;
 
+/** Danh sách cố định có mặc định cụ thể (vd Kỳ) chỉ nhận các lựa chọn server khai.
+ * Danh sách tra cứu có thể được xoá nếu trường cho phép trống. */
+export function allowsEmpty(f: FieldSpec): boolean {
+  if (f.options?.some(o => o.value === "")) return true;
+  return !f.required && (f.default == null || f.default === "");
+}
+
 /** Lựa chọn đã nhớ — chỉ ô lọc màn còn khai (ô đã bỏ / đổi tên thì quên). */
 export function recall(key: string, fields: FieldSpec[], s: Store | null = store()): Input {
   try {
     const raw = s?.getItem(key);
     const saved = raw ? (JSON.parse(raw) as unknown) : null;
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-    const known = new Set(fields.map((f) => f.key));
-    return Object.fromEntries(Object.entries(saved as Input).filter(([k]) => known.has(k)));
+    const known = new Map(fields.map(f => [f.key, f]));
+    return Object.fromEntries(Object.entries(saved as Input).filter(([k, v]) => {
+      const f = known.get(k);
+      if (!f) return false;
+      if (!f.options?.length) return true;
+      return (v === "" && allowsEmpty(f)) || f.options.some(o => o.value === String(v));
+    }));
   } catch {
     return {};
   }

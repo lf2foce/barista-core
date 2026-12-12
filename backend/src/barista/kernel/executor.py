@@ -356,13 +356,15 @@ class Ctx:
 
     async def all(self, query: SQL, params: Any = None) -> list[dict[str, Any]]:
         self._read_only_sql(query)
-        cur = await self.conn.execute(query, params)
-        return await cur.fetchall()
+        with timing.span("sql-read"):
+            cur = await self.conn.execute(query, params)
+            return await cur.fetchall()
 
     async def one(self, query: SQL, params: Any = None) -> dict[str, Any] | None:
         self._read_only_sql(query)
-        cur = await self.conn.execute(query, params)
-        return await cur.fetchone()
+        with timing.span("sql-read"):
+            cur = await self.conn.execute(query, params)
+            return await cur.fetchone()
 
     async def val(self, query: SQL, params: Any = None) -> Any:
         row = await self.one(query, params)
@@ -1731,7 +1733,8 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
                     usage.note_query(p, op.module, op.name)   # mức dùng (0163): chỉ tăng bộ đếm trong bộ nhớ, không SQL; lỗi gì cũng không được làm hỏng truy vấn
             except Exception:
                 log.exception("bộ đếm mức dùng lỗi")
-        return Result("ok", visible_actions(p, jsonable(out)))
+        with timing.span("view"):
+            return Result("ok", visible_actions(p, jsonable(out)))
     except Exception as e:   # lỗi tạm của truy vấn 'quiet' ⇒ báo thử lại (đã log); còn lại ⇒ Result đã phân loại (_failed)
         if quiet and not isinstance(e, OpError | ValidationError):
             log.warning("truy vấn %s lỗi tạm thời: %s", name, type(e).__name__)

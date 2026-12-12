@@ -165,11 +165,11 @@ def _back(r: dict[str, Any], back: list[dict[str, Any]]) -> None:
             f"; {r['hint']}" if r.get("hint") else "")
 
 
-def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int],
+def _take(r: dict[str, Any], each: list[tuple[dict[str, Any], int]], how: str, method: str, left: dict[Any, int], owed: _Owed, pos: dict[int, int],
           commit: bool = True) -> None:
     """Ghi kết quả "chia nhiều khoản" vào dòng: vẫn là KHỚP ĐỦ (mọi màn / bộ lọc / ``sure`` dùng chung), ``code`` = các mã cách nhau dấu phẩy,
     ``split`` = (mã, số) từng khoản; các khoản đã nhận đủ không còn "ăn" dòng sau."""
-    r.update(match="full", diff=0, how=how, code=", ".join(t["ref"] for t, _ in each), remaining=sum(a for _, a in each),
+    r.update(match="full", diff=0, how=how, match_method=method, code=", ".join(t["ref"] for t, _ in each), remaining=sum(a for _, a in each),
              split=[{"code": t["ref"], "amount_vnd": a} for t, a in each],
              hint=f"Một lần chuyển cho {len(each)} khoản — mỗi khoản nhận đúng số còn phải thu")
     _back(r, [t for t, _ in each if t["id"] in r.get("reversed_from", ())])
@@ -204,7 +204,8 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
         for ln in sorted(batch, key=lambda x: (x["received_on"], str(x["id"]))):
             key = name_key(f"{ln['memo']} {ln['payer']}")
             r: dict[str, Any] = {**ln, "match": "unmatched", "code": "", "remaining": None, "diff": None, "hint": "", "how": ""}
-            t, how = None, ""
+            t, how, method = None, "", ""
+            r["match_method"] = ""
             if hit := exact.hits(key):
                 # Nhiều mã khoản cùng nằm trong nội dung. Chỉ nhận chắc chắn khi có MỘT mã bao trùm mọi mã còn lại ("…-11" chứa trọn "…-1": đợt 11 và đợt 1
                 # của cùng một giao dịch — mã ngắn chỉ là một phần của mã dài, trước đây khoản đứng trước thắng nên tiền đợt 11 vào nhầm đợt 1) VÀ mã đó thuộc
@@ -215,11 +216,11 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                     by_code[targets[i]["exact"][j][0]].append(i)
                 top = max(by_code, key=len)
                 if len(by_code[top]) == 1 and all(k in top for k in by_code):
-                    t, how = targets[by_code[top][0]], "mã khoản"
+                    t, how, method = targets[by_code[top][0]], "mã khoản", "code"
                 elif all(len(ix) == 1 for ix in by_code.values()) and not any(a != b and a in b for a in by_code for b in by_code) \
                         and (each := _split(ln, [targets[ix[0]] for ix in by_code.values()], left)) is not None:   # mã độc lập (không đợt 1 / đợt 11), mỗi mã một khoản
                     # lượt chắc: chia có khoản tiền từng đảo khỏi (``_back``) không chắc ⇒ không giữ chỗ trước (như chia theo số hoá đơn)
-                    _take(r, each, "mã khoản", left, owed, pos, commit=not firm_only or not any(t["id"] in ln.get("reversed_from", ()) for t, _ in each))
+                    _take(r, each, "mã khoản", "code", left, owed, pos, commit=not firm_only or not any(t["id"] in ln.get("reversed_from", ()) for t, _ in each))
                     out.append(r)
                     continue
                 else:
@@ -231,13 +232,13 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                 hits = {i: j for i, j in unique.hits(key)}
                 if len(hits) == 1:
                     i, j = next(iter(hits.items()))
-                    t, how = targets[i], targets[i]["unique"][j][1]
+                    t, how, method = targets[i], targets[i]["unique"][j][1], "unique"
             if t is None and by_invoice:   # số hoá đơn SAU mã riêng; chỉ nhận khi đúng một khoản và số tiền không vượt phần còn phải thu
                 cand = {i for no in invoice_numbers_in(key) | invoice_numbers_loose(ln["memo"]) for i in by_invoice.get(no, [])}
                 if len(cand) == 1 and 0 < ln["amount_vnd"] <= left[targets[(c := next(iter(cand)))]["id"]]:
-                    t, how = targets[c], "số hoá đơn"
+                    t, how, method = targets[c], "số hoá đơn", "invoice"
                 elif len(cand) > 1 and (each := _split(ln, [targets[i] for i in sorted(cand)], left)) is not None:   # một hoá đơn cho nhiều khoản (nhiều căn)
-                    _take(r, each, "số hoá đơn", left, owed, pos, commit=not firm_only)
+                    _take(r, each, "số hoá đơn", "invoice", left, owed, pos, commit=not firm_only)
                     out.append(r)
                     continue
             if t is None:
@@ -245,11 +246,12 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                 if hits_h and len({targets[i]["group"] for i, _ in hits_h}) == 1:
                     last = {i: j for i, j in hits_h}   # một khoản trúng nhiều mã gợi ý ⇒ nhãn của mã sau cùng (như dict cũ)
                     ordered = sorted(((targets[i], targets[i]["hints"][j][1]) for i, j in last.items()), key=lambda h: h[0]["due_on"])
+                    method = "hint"
                     t, how = next((h for h in ordered if left[h[0]["id"]] > 0), ordered[0])
             if t is None:
                 same = owed.equal(ln["amount_vnd"])
                 if len(same) == 1:
-                    t, how = targets[next(iter(same))], "số tiền"
+                    t, how, method = targets[next(iter(same))], "số tiền", "amount"
             if t is None:
                 near = [targets[i] for i in owed.nearest(ln["amount_vnd"])]
                 r["hint"] = "Không thấy mã khoản / mã riêng / mã gợi ý trong nội dung" + (
@@ -257,10 +259,10 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
                 out.append(r)
                 continue
             rem = left[t["id"]]
-            r.update(code=t["ref"], remaining=rem, how=how)
+            r.update(code=t["ref"], remaining=rem, how=how, match_method=method)
             if rem <= 0:
                 r.update(match="settled", hint=f"{t['ref']} đã thu đủ — có thể trả trùng, hỏi lại {t['payer']}")
-            elif how == "số tiền":
+            elif method == "amount":
                 r.update(match="amount_only", diff=0, hint="Không có mã trong nội dung — chỉ khớp theo số tiền, kiểm trước khi ghi")
             elif ln["amount_vnd"] == rem:
                 r.update(match="full", diff=0)
@@ -461,7 +463,7 @@ def sure(r: dict[str, Any]) -> bool:
     nội dung chuyển khoản (mã khoản / mã riêng / mã gợi ý cùng một bên trả). Khớp chỉ nhờ số hoá đơn (số ngắn, có thể trùng ngẫu nhiên) hay chỉ theo số tiền
     (``amount_only``) là GỢI Ý — người xác nhận từng dòng (acct.apply_line / sửa dòng trong lô). ``tentative`` = khớp đủ nhờ dòng khác chưa ghi (lượt hai
     của ``match_lines``) ⇒ cũng là gợi ý. ``reversed`` = tiền từng đảo khỏi chính khoản đó (``_back``) ⇒ người quyết."""
-    return r["match"] == "full" and r["how"] != "số hoá đơn" and not r.get("tentative") and not r.get("reversed")
+    return r.get("match") == "full" and r.get("match_method") in ("code", "unique", "hint") and not r.get("tentative") and not r.get("reversed")
 
 
 @m.command("apply_statement",

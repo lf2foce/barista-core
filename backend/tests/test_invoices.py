@@ -133,6 +133,11 @@ async def test_document_tax_on_one_invoice_of_two_receivables_posts_per_receivab
     facts = {r["source_ref"]: r for r in await money_source.internal(kt, "acct.receipt_facts", source="testpay.fee", refs=[f"{tag}#01", f"{tag}#02"])}
     assert (facts[f"{tag}#01"]["vat_vnd"], facts[f"{tag}#01"]["paid_net_vnd"]) == (3_000_000, 15_000_000)
     assert (facts[f"{tag}#02"]["vat_vnd"], facts[f"{tag}#02"]["paid_net_vnd"]) == (1_000_000, 10_000_000)
+    monthly = await money_source.internal(kt, "acct.receipt_months", source="testpay.fee", since=today(), until=today() + timedelta(days=1))
+    assert {r["source_ref"]: r["paid_net_vnd"] for r in monthly if r["source_ref"] in facts} == {
+        ref: r["paid_net_vnd"] for ref, r in facts.items()}
+    prior = await money_source.internal(kt, "acct.receipt_months", source="testpay.fee", since=today() - timedelta(days=1), until=today())
+    assert all(r["source_ref"] not in facts for r in prior)
     rows = {r["code"]: r for r in await money_source.internal(kt, "acct.receivables_for", source_prefix="testpay.fee", ref_prefixes=[tag])}
     assert (rows[a]["invoice_no"], rows[a]["vat_vnd"], rows[a]["paid_net_vnd"]) == (no, 3_000_000, 15_000_000)
     assert rows[a]["invoice_on"] == today()
