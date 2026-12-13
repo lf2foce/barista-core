@@ -253,3 +253,19 @@ async def test_whole_desk_deadline_and_the_rail_count(who: Who, monkeypatch: pyt
     monkeypatch.setattr(executor, "query", query)
     page = await desk.desk(sale1)
     assert page["morning_unchecked"] and page["morning"] == 0 and page["unchecked"] >= 1
+
+
+async def test_incoming_money_needs_accounting_only_and_opens_the_regular_screen(who: Who) -> None:
+    import uuid
+    kt = await who("ketoan")
+    await ok(kt, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=123_456_789,
+             memo="Chưa rõ khoản", bank_ref=uuid.uuid4().hex)
+    page = _sections(await desk.desk(kt))
+    item = page["reconcile"]
+    assert item["group"] == "do" and not item["unchecked"]
+    assert item["lines"][0]["tone"] == "warn" and item["lines"][0]["query"] == "acct.reconcile"
+    assert not any(f["key"] == "desk_only" for f in item["screen"]["filters"])
+    assert "desk_only" not in item["screen"].get("input", {})
+    assert "reconcile" not in _sections(await desk.desk(await who("sale1")))
+    watcher = _sections(await desk.desk(await who("giamdoc")))["reconcile"]
+    assert watcher["group"] == "watch" and watcher["oversight"] and watcher["lines"][0]["tone"] == "accent"

@@ -14,7 +14,7 @@ thu, phí thu hộ) · ``reconcile`` (đối soát sao kê) · ``payouts`` (lệ
 from uuid import UUID
 
 from barista.api import Action as A
-from barista.api import Desk, EventPayload, Hints, Module, OnboardStep, Open, Pack, Role, Screen, Workspace, field
+from barista.api import Desk, EventPayload, Hints, Line, Module, OnboardStep, Open, Pack, Role, Screen, Workspace, field, line
 from barista.kernel import ledger
 
 # Gói 'finance' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
@@ -148,17 +148,32 @@ m.event("acct.payout_transferred", "Lệnh chi đã chuyển khoản", PayoutTra
 from barista.modules.acct import cash_in, integrity, payouts, receivables, reconcile, reports  # noqa: E402, F401 — đăng ký thao tác
 from barista.modules.acct.reports import _say_cashflow  # noqa: E402
 
+
+def _say_reconcile(o: dict[str, int]) -> Line | None:
+    ready, review = o["ready"], o["review"]
+    if review:
+        return line("warn", f"{review} dòng tiền về cần đối chiếu",
+                    f"Còn {ready} dòng khớp đủ có thể ghi theo lô." if ready else "Xem gợi ý và chọn khoản phải thu phù hợp.")
+    return line("accent", f"{ready} dòng tiền về khớp đủ", "Kiểm tra rồi ghi phiếu thu theo lô.") if ready else None
+
+
+def _say_missing(o: dict[str, int]) -> Line | None:
+    n = o["missing"]
+    return line("warn", f"{n} hoá đơn đầu ra thiếu số", "Đối chiếu bản gốc rồi bổ sung số hoá đơn.") if n else None
+
+
 STATEMENT = "acct.add_statement_line"   # lệnh nhận dòng của tệp sao kê thả vào lô (ADR 0285)
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
     Screen("reconcile", "Đối soát sao kê", "arrow.left.arrow.right.square.fill", "acct.reconcile", tint="purple", min_scope="all", group=G_IN,
+           desk=Desk("do", say=_say_reconcile, input={"desk_only": True}, menu=True, doers_only=True, rank=31, slow=True),
            about="Ghép từng khoản tiền về trong sao kê ngân hàng với khoản phải thu: dòng khớp đủ ghi một lần, dòng lệch có gợi ý để bạn quyết.",
            # "Ghi các dòng khớp đủ" không còn trên thanh công cụ: màn tự đưa nút vào khối đầu bảng khi có dòng khớp đủ (reconcile.py).
            # ADR 0285: MỘT cửa thả sao kê (Excel, PDF có chữ, Word) ⇒ lô — thẻ đối soát chung của lõi, lịch sử lô ở tab "Lô sao kê"
            actions=(A("core.import_drop", "Thả sao kê", preset={"command": STATEMENT}, style="primary"), A("acct.record_unapplied", "Tiền về chưa có khoản")),
            row_actions=(A("acct.apply_line", "Ghi phiếu thu", bind={"line_id": "id"}, prefill={"code": "code"},
-                          when={"state": ["full", "short", "over", "amount_only", "unmatched"]}, style="primary"),
+                          when={"state": ["full", "suggested", "short", "over", "amount_only", "unmatched"]}, style="primary"),
                         # ADR 0192: tiền một pháp nhân khác của công ty chuyển trả công nợ nội bộ ⇒ ghép với dòng tiền ra của bên trả
                         A("acct.intercompany_settle", "Thanh toán nội bộ", bind={"in_line_id": "id"}, when={"state": ["unmatched", "amount_only", "parked"]}),
                         A("acct.ignore_line", "Bỏ qua", bind={"line_id": "id"}))),
@@ -220,6 +235,7 @@ m.screens("settings", (
 # 0286: hoá đơn đã xuất — MỘT nguồn cho mọi công ty (chưa bật thuế: chỉ có số để đối soát; bật acct.vat_enabled: ghi sổ thuế đầu ra — 0165)
 m.screens("accounting", (
     Screen("invoices", "Hoá đơn", "doc.text", "acct.invoices", min_scope="all", pinnable=False, group=G_BOOK, tab="Hoá đơn",
+           desk=Desk("do", say=_say_missing, input={"desk_only": True}, menu=True, doers_only=True, rank=34),
            actions=(A("acct.record_invoice", "Ghi hoá đơn", style="primary"),),
            row_actions=(A("acct.set_invoice_number", "Điền / sửa số", bind={"invoice": "id"}, when={"state": ["missing"]}, style="primary"),
                         A("acct.adjust_invoice", "Điều chỉnh giảm", bind={"invoice": "id"}, when={"state": ["active"], "taxed": [True]}),

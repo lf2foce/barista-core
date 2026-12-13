@@ -153,7 +153,18 @@ async def test_bulk_apply_skips_money_reversed_off_the_receivable_it_names(who: 
     await approved(ketoan, "acct.reverse_receipt", code=fee["code"], amount_vnd=7_000_000, reason="Ghi nhầm khoản")
     row = next(r for r in (await q(ketoan, "acct.reconcile"))["rows"] if r.get("bank_ref") == ref)
     assert row["state"] == "suggested" and "đã đảo khỏi" in row["hint"]
-    from barista.kernel import executor
+    from barista.kernel import executor, screens
+    screen = next(s for c in screens.assemble() for s in c.screens if s.query == "acct.reconcile")
+    action = next(a for a in screen.row_actions if a.command == "acct.apply_line")
+    assert action.when and row["state"] in action.when["state"]
+    another = await money_source.revenue(who, 8_000_000)
+    await ok(ketoan, "acct.add_statement_line", received_on=_today().isoformat(), amount_vnd=8_000_000, memo=f"Thu {another['code']}", bank_ref=ref + "B")
+    review = await q(ketoan, "acct.reconcile", view="attention")
+    assert "acct.apply_statement" not in str(review) and any(r["bank_ref"] == ref for r in review["rows"])
+    assert screen.desk and screen.desk.say
+    counts = await q(ketoan, "acct.reconcile", **screen.desk.input)
+    assert counts["ready"] > 0
+    assert counts["review"] == len(review["rows"]) and screen.desk.say(counts)
     await executor.run(ketoan, "acct.apply_statement", {})   # có thể "không còn dòng khớp đủ nào" — điều cần là dòng này không bị ghi lại
     line = "SELECT status || ':' || allocated_vnd FROM acct.bank_lines WHERE tenant_id = %s AND bank_ref = %s AND direction = 'in'"
     assert await owner_val(line, (ketoan.tenant_id, ref)) == "open:0"
@@ -170,3 +181,13 @@ def test_bulk_match_uses_only_methods_produced_by_the_matcher() -> None:
         assert not sure({**row, "tentative": True}) and not sure({**row, "reversed": True})
     row = match_lines([{**_ln("TT", 100_000), "match_method": "code"}], [inv])[0]
     assert row["match_method"] == "amount" and not sure(row)
+
+
+async def test_no_statement_lines_skips_receivable_scan() -> None:
+    from unittest.mock import AsyncMock
+
+    from barista.modules.acct.reconcile import _matched
+    ctx = AsyncMock()
+    ctx.all.return_value = []
+    assert await _matched(ctx) == []
+    ctx.all.assert_awaited_once()

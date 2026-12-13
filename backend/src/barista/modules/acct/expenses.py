@@ -246,6 +246,130 @@ async def _supplier(ctx: Ctx, inp: RecordExpense) -> dict[str, Any] | None:
     return {**party, "key": f"{name_key(party['display_name'])}:{party['kind']}"}
 
 
+class InvoiceMatch(Input):
+    seller_tax_code: str = Field(min_length=1, max_length=20)
+    buyer_tax_code: str = Field(min_length=1, max_length=20)
+    base_vnd: Money = Field(gt=0)
+    doc_no: str = Field(min_length=1, max_length=80)
+
+
+@m.query("match_payable_invoice", resource="acct", title="Đối chiếu hoá đơn với nghĩa vụ của gói nguồn",
+         internal=True, family="settlement", agent="deny",
+         why="Gói nguồn đã kiểm quyền kế toán toàn công ty. Chỉ trả nghĩa vụ đơn của chính nguồn trùng hai mã số thuế và tiền gốc. "
+             "Không trả hồ sơ bên bán, số dư hay nghĩa vụ của nguồn khác.")
+async def match_payable_invoice(ctx: Ctx, inp: InvoiceMatch) -> dict[str, Any] | None:
+    if not ctx.caller:
+        return None
+    buyers = await ctx.all("""SELECT id, code FROM core.legal_entities
+                              WHERE active AND regexp_replace(tax_code, '[[:space:]]', '', 'g') = %s""", ("".join(inp.buyer_tax_code.split()),))
+    if len(buyers) != 1:
+        return None
+    entity = buyers[0]
+    pid = await ctx.call_system("parties.invoice_seller", tax_code=inp.seller_tax_code)
+    if not pid:
+        return None
+    rows = await _balances(ctx, """p.entity_id=%s AND p.party_id=%s AND p.amount_vnd=%s AND p.kind='payable'
+                                  AND split_part(p.source,'.',1)=%s AND p.source<>'acct.bill'
+                                  AND p.owner_id IS NULL AND p.confidential=''""",
+                           (entity["id"], pid, inp.base_vnd, ctx.caller))
+    if not rows:
+        return None
+    if await ctx.val("""SELECT 1 FROM acct.bills WHERE entity_id=%s AND supplier_id=%s AND doc_no=%s LIMIT 1""",
+                     (entity["id"], pid, inp.doc_no.strip().upper())):
+        return {"duplicate": True, "reason": "Số hoá đơn đã có trong sổ. Kiểm tra phiếu cũ và trạng thái huỷ trước khi xử lý."}
+    pending = [r for r in rows if r["left_vnd"] > 0 and not r["invoice_vnd"]]
+    if len(pending) > 1:
+        return {"reason": f"Có {len(pending)} khoản cùng số tiền. Đối chiếu mã giao dịch và đợt chi trên bảng kê."}
+    if not pending:
+        return {"reason": "Khoản cùng số tiền đã có hoá đơn, đã tất toán hoặc đang chờ chuyển tiền."}
+    r = pending[0]
+    if r["tax_vnd"] or r["liability_account"] or r["left_vnd"] != inp.base_vnd or await ctx.val(
+            "SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (r["id"],)):
+        return {"reason": "Khoản đã thay đổi số dư, có khấu trừ hoặc gồm nhiều dòng. Kiểm tra trên bảng kê."}
+    return {"payable_id": str(r["id"]), "entity": entity["code"], "source": r["source"]}
+
+
+class PayableInvoice(Input):
+    payable_id: UUID
+    doc_no: str = Field(max_length=80)
+    bill_on: Day
+    total_vnd: Money = Field(ge=1)
+    vat_rate: Literal["5", "8", "10"]
+
+
+async def _lock_doc(ctx: Ctx, entity: UUID, party: UUID, doc: str) -> None:
+    """Cùng một chứng từ dù đường nhập phiếu chi phí dùng mã ref riêng."""
+    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"bill:{ctx.p.tenant_id}:{entity}:{party}:{doc}",))
+
+
+async def _guard_doc(ctx: Ctx, entity: UUID, party: UUID, doc: str, *, attaching: bool) -> None:
+    if await ctx.val("""SELECT 1 FROM acct.bills b LEFT JOIN acct.payables p ON p.id=b.payable_id
+                        WHERE b.entity_id=%s AND b.supplier_id=%s AND b.doc_no=%s AND b.cancelled_on IS NULL
+                          AND (%s OR p.source <> 'acct.bill') LIMIT 1""", (entity, party, doc, attaching)):
+        raise Conflict("Hoá đơn của bên bán đã ghi cho pháp nhân này. Kiểm tra phiếu chi phí trước khi ghi thêm.")
+
+
+@m.command("attach_payable_invoice", resource="acct", title="Gắn hoá đơn vào khoản phải trả", internal=True, agent="deny",
+           family="settlement", risk="money",
+           why="Gói nguồn gắn hoá đơn của tổ chức vào đúng nghĩa vụ còn nguyên do chính gói ghi. Kế toán toàn công ty kiểm số, ngày, "
+               "tổng và thuế suất. Sổ chỉ tăng phần thuế. Không nhận tài khoản, bên bán hay pháp nhân từ người gọi. "
+               "[id: module gọi tự có — payable_id từ quyết định mở nghĩa vụ của gói nguồn]")
+async def attach_payable_invoice(ctx: Ctx, inp: PayableInvoice) -> dict[str, Any]:
+    """Hoá đơn một thuế suất cho một khoản chưa chi. Phiếu lưu cả căn cứ, bút toán chỉ ghi phần tăng thêm."""
+    _need_books(ctx)
+    p = await ctx.one("SELECT * FROM acct.payables WHERE id=%s AND kind='payable'", (inp.payable_id,))
+    if not p or not ctx.caller or p["source"].split(".")[0] != ctx.caller or p["source"] == "acct.bill":
+        raise NotFound("Không thấy khoản phải trả của nguồn này")
+    if p["owner_id"] or p["tax_vnd"] or p["liability_account"] or p["confidential"] or await ctx.val(
+            "SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (p["id"],)):
+        raise Invalid("Chỉ gắn hoá đơn cho nghĩa vụ đơn, không khấu trừ")
+    party = await ctx.call_system("parties.resolve_for_payment", party_id=p["party_id"])
+    if party["kind"] != "organization" or not party["active"]:
+        raise Invalid("Bên bán phải là tổ chức đang hoạt động")
+    eid, pid, base = p["entity_id"], p["party_id"], int(p["amount_vnd"])
+    doc, on = inp.doc_no.strip().upper(), inp.bill_on
+    if not doc or on > today():
+        raise Invalid("Cần số hoá đơn và ngày hoá đơn không sau hôm nay")
+    bps = int(inp.vat_rate) * 100
+    _, vat, total = split(base, bps, "exclusive")
+    if vat <= 0 or total != inp.total_vnd:
+        raise Invalid(f"Tổng hoá đơn phải khớp {_vnd(base)} tiền gốc + {_vnd(vat)} thuế. Kiểm tra lại số tiền hoặc thuế suất.")
+    await _lock_doc(ctx, eid, pid, doc)
+    await _lock(ctx, pid, eid)
+    natural = f"doc:{eid}:{pid}:{doc}"
+    fp = f"payable:{p['id']}:{on}:{total}:{bps}"
+    old = await ctx.one("SELECT id,fingerprint,cancelled_on FROM acct.bills WHERE natural_key=%s", (natural,))
+    if old:
+        if old["fingerprint"] != fp or old["cancelled_on"]:
+            raise Conflict("Số hoá đơn đã dùng cho phiếu khác hoặc đã huỷ. Kiểm tra chứng từ thay thế.")
+        return {"bill_id": old["id"], "created": False, "summary": f"Đã gắn hoá đơn {doc}"}
+    await _guard_doc(ctx, eid, pid, doc, attaching=True)
+    if msg := await locked_message(ctx, eid, on):
+        raise Invalid(msg)
+    bal = (await _balances(ctx, "p.id=%s", (p["id"],)))[0]
+    if bal["invoice_vnd"] or bal["left_vnd"] != base:
+        raise Invalid("Khoản đã có hoá đơn, đã điều chỉnh, cấn trừ hoặc có lệnh chi. Kiểm tra trước khi gắn.")
+    enabled = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, VAT_ON)
+    treatment, note, refs = credit_decision(enabled=enabled, version=regulations.version_on(LAW, on), doc_no=doc,
+                                            vat=vat, total=total, pay_account="")
+    deductible = vat if treatment == "input" else 0
+    bid, expense = uuid4(), p["expense_account"]
+    label = f"Hoá đơn {doc} · {p['label']}"[:300]
+    liability, _, _ = await _accounts(ctx, party)
+    jid = (await ledger.post(ctx, key=f"acct.bill:{bid}", memo=f"Thuế trên {label}"[:300], source="acct.bill", ref=doc, entity=eid, on=on,
+                             lines=[(INPUT if deductible else expense, vat), (liability, -vat)])).journal_id
+    await ctx.exec("""INSERT INTO acct.bills (id,entity_id,supplier_id,supplier_name,supplier_key,doc_no,natural_key,fingerprint,bill_on,
+                          mode,memo,total_vnd,vat_vnd,input_vnd,vat_treatment,vat_note,rule_refs,payable_id,journal_id,created_by)
+                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'payable',%s,%s,%s,%s,%s,%s,%s,%s,%s,core.me())""",
+                   (bid, eid, pid, party["display_name"], f"{name_key(party['display_name'])}:organization", doc, natural, fp, on,
+                    label, total, vat, deductible, treatment, note, refs, p["id"], jid))
+    await ctx.exec("""INSERT INTO acct.bill_lines (bill_id,line_no,category,account,amount_vnd,vat_rate_bps,vat_vnd,input_vnd,expense_vnd)
+                      VALUES (%s,1,%s,%s,%s,%s,%s,%s,%s)""",
+                   (bid, expense.split(":")[-1], expense, total, bps, vat, deductible, total - deductible))
+    return {"bill_id": bid, "created": True, "total_vnd": total, "vat_vnd": vat, "input_vnd": deductible, "vat_note": note,
+            "summary": f"Đã gắn hoá đơn {doc} · phải trả {_vnd(total)} gồm {_vnd(vat)} thuế. {note or VAT_TREATMENT[treatment]}"}
+
+
 @m.command("record_expense",
            purpose="Ghi nhận một chi phí vận hành để sổ chi phí, thuế đầu vào và công nợ nhà cung cấp đúng chứng từ.", reversible="Huỷ phiếu chi phí — bút toán đảo, cần duyệt",
            resource="acct", title="Ghi phiếu chi phí / hoá đơn mua vào", importable=True, agent="propose", risk="money")
@@ -295,6 +419,9 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
     fingerprint = json.dumps({"entity": str(eid), "supplier": str(party["id"]) if party else "", "on": on.isoformat(), "mode": inp.mode, "pay": pay_account,
                               "doc": doc_no, "lines": [[x["category"], x["amount"], x["vat"], x["bps"], x["offering"], x["team"], x["cost_object"]] for x in lines]},
                              sort_keys=True, ensure_ascii=False)
+    if doc_no and party:
+        await _lock_doc(ctx, eid, party["id"], doc_no)
+        await _guard_doc(ctx, eid, party["id"], doc_no, attaching=False)
     if natural and (old := await ctx.one("SELECT id, fingerprint, journal_id, total_vnd, cancelled_on FROM acct.bills WHERE natural_key = %s", (natural,))):
         if old["fingerprint"] != fingerprint:
             raise Conflict(f"IDEMPOTENCY_CONFLICT: phiếu {'mã ' + ref if ref else 'số ' + doc_no} đã ghi với nội dung khác — huỷ phiếu cũ rồi ghi lại bằng mã khác")
@@ -378,9 +505,11 @@ async def cancel_expense(ctx: Ctx, inp: CancelExpense) -> dict[str, Any]:
     on = _day(inp.cancelled_on, b["bill_on"], "huỷ")
     if msg := await locked_message(ctx, b["entity_id"], on):
         raise Invalid(msg)
+    attached = False
     if b["payable_id"] is not None:
         p = await ctx.one("SELECT * FROM acct.payables WHERE id = %s", (b["payable_id"],))
         assert p is not None
+        attached = p["source"] != "acct.bill"
         await _lock(ctx, p["party_id"], p["entity_id"])
         if await ctx.val("""SELECT 1 FROM acct.payout_allocations a JOIN acct.payouts x ON x.id = a.payout_id
                             WHERE a.payable_id = %s AND x.status <> 'cancelled' LIMIT 1""", (p["id"],)):
@@ -390,13 +519,15 @@ async def cancel_expense(ctx: Ctx, inp: CancelExpense) -> dict[str, Any]:
     if undo is None:
         raise NotFound("Không thấy bút toán của phiếu")
     cj = undo.journal_id
-    if b["payable_id"] is not None:
+    if b["payable_id"] is not None and not attached:
         await ctx.exec("INSERT INTO acct.payable_adjustments (payable_id, amount_vnd, action_key, reason, journal_id) VALUES (%s, %s, %s, %s, %s)",
                        (b["payable_id"], b["total_vnd"], f"cancel:{b['id']}", inp.reason.strip(), cj))
     await ctx.exec("UPDATE acct.bills SET cancelled_on = %s, cancelled_by = core.me(), cancel_reason = %s, cancel_journal_id = %s WHERE id = %s",
                    (on, inp.reason.strip(), cj, b["id"]))
+    summary = (f"Đã huỷ hoá đơn {b['doc_no']} và đảo {_vnd(b['vat_vnd'])} thuế. Khoản phải trả gốc giữ nguyên."
+               if attached else f"Huỷ phiếu chi phí {_vnd(b['total_vnd'])}: {b['memo']}")
     return {"bill_id": b["id"], "journal_id": cj, "created": True, "subject": {"label": b["memo"] or f"Phiếu chi phí {_vnd(b['total_vnd'])}", "open": None},
-            "summary": f"Huỷ phiếu chi phí {_vnd(b['total_vnd'])}: {b['memo']}"}
+            "summary": summary}
 
 
 _RATE_OF: dict[int, Literal["", "0", "5", "8", "10"]] = {0: "0", 500: "5", 800: "8", 1000: "10"}
@@ -427,6 +558,8 @@ async def transfer_expense_entity(ctx: Ctx, inp: TransferExpense) -> dict[str, A
     b = await ctx.one("SELECT * FROM acct.bills WHERE id = %s FOR UPDATE", (inp.bill_id,))
     if b is None:
         raise NotFound("Không thấy phiếu chi phí")
+    if b["payable_id"] and await ctx.val("SELECT 1 FROM acct.payables WHERE id=%s AND source <> 'acct.bill'", (b["payable_id"],)):
+        raise Invalid("Hoá đơn gắn với nghĩa vụ gốc. Huỷ hoá đơn và xử lý ở giao dịch gốc trước khi chuyển pháp nhân.")
     if done := await ctx.one("SELECT id FROM acct.bills WHERE transferred_from_id = %s AND cancelled_on IS NULL", (b["id"],)):
         return {"bill_id": done["id"], "from_bill_id": b["id"], "created": False, "summary": "Phiếu đã chuyển pháp nhân trước đó"}
     if b["cancelled_on"] is not None:
@@ -483,7 +616,7 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
     left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id = ANY(%s)", ([r["payable_id"] for r in rows if r["payable_id"]],))} \
         if any(r["payable_id"] for r in rows) else {}
     for r in rows:
-        r["owed_vnd"] = left.get(r["payable_id"]) if r["payable_id"] else None
+        r["owed_vnd"] = left.get(r["payable_id"]) if r["payable_id"] and not r["cancelled_on"] else None
     live = [r for r in rows if r["state"] == "active"]
     many = await entities.many(ctx)
     return ui.table(rows, [

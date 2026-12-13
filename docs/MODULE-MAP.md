@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1191 thao tác (336 nội bộ) · 24 bên nghe sự kiện.
+17 gói · 31 module · 1195 thao tác (339 nội bộ) · 24 bên nghe sự kiện.
 
 ## Gói
 
@@ -31,7 +31,7 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (26 file) | 82 | 106 | 65 |
+| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (26 file) | 83 | 108 | 67 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 46 | 61 | 14 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -54,7 +54,7 @@
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 8 | 7 | 8 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 30 | 24 | 30 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 30 | 25 | 31 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
@@ -82,6 +82,7 @@
   - `acct.recognize_payable` ← `pay`
   - `acct.take_pay_proof` ← `acct`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
+  - `acct.attach_payable_invoice` → `settlement`
   - `acct.balances_for` → `remittance`
   - `acct.category` → `ledger_ref`
   - `acct.collections` → `company_figures`
@@ -90,6 +91,7 @@
   - `acct.ledger_balances` → `ledger_read`
   - `acct.ledger_lines` → `ledger_read`
   - `acct.ledger_month_totals` → `company_figures`
+  - `acct.match_payable_invoice` → `settlement`
   - `acct.my_settlements` → `settlement`
   - `acct.owner_positions` → `settlement`
   - `acct.payable_states` → `settlement`
@@ -448,6 +450,7 @@
   - `parties.ensure_person` ← `crm`
   - `parties.ensure_supplier` ← `acct`
   - `parties.identity_facts` ← `papers`
+  - `parties.invoice_seller` ← `acct`
   - `parties.learn_bank_account` ← `acct`
   - `parties.logins` ← `hr`
   - `parties.match_contacts` ← `crm`
@@ -467,6 +470,7 @@
   - `parties.ensure_member` → `identity`
   - `parties.ensure_person` → `identity`
   - `parties.identity_facts` → `identity`
+  - `parties.invoice_seller` → `identity`
   - `parties.names` → `identity`
   - `parties.note_birth_date` → `identity`
   - `parties.note_identity` → `identity`

@@ -61,6 +61,7 @@ async def _accounts(ctx: Ctx, party: dict[str, Any]) -> tuple[str, str, str]:
     return out[0], out[1], out[2]
 
 
+# Phiếu chi phí thông thường đã bao gồm thuế trong gốc. Chỉ cộng thuế khi gắn hoá đơn vào nghĩa vụ có sẵn.
 _BALANCES: LiteralString = """WITH base AS (SELECT p.* FROM acct.payables p WHERE {where}),
  adj AS (SELECT a.payable_id,sum(a.amount_vnd) v FROM acct.payable_adjustments a JOIN base b ON b.id=a.payable_id GROUP BY 1),
  paid AS (SELECT a.payable_id,sum(a.amount_vnd) v FROM acct.payout_allocations a JOIN base b ON b.id=a.payable_id
@@ -68,10 +69,11 @@ _BALANCES: LiteralString = """WITH base AS (SELECT p.* FROM acct.payables p WHER
  offset_on AS (SELECT o.payable_id,sum(o.amount_vnd) v FROM acct.advance_offsets o JOIN base b ON b.id=o.payable_id GROUP BY 1),
  offset_of AS (SELECT o.advance_id AS payable_id,sum(o.amount_vnd) v FROM acct.advance_offsets o JOIN base b ON b.id=o.advance_id GROUP BY 1),
  back AS (SELECT r.payable_id,sum(r.amount_vnd) v FROM acct.recovery_receipts r JOIN base b ON b.id=r.payable_id GROUP BY 1)
-SELECT b.*,(CASE WHEN b.kind='payable'
-                 THEN b.amount_vnd-b.tax_vnd-coalesce(adj.v,0)-coalesce(paid.v,0)-coalesce(offset_on.v,0)
+SELECT b.*,coalesce(inv.vat_vnd,0) AS invoice_vnd,(CASE WHEN b.kind='payable'
+                 THEN b.amount_vnd+coalesce(inv.vat_vnd,0)-b.tax_vnd-coalesce(adj.v,0)-coalesce(paid.v,0)-coalesce(offset_on.v,0)
                  ELSE b.amount_vnd+b.fee_vnd-coalesce(offset_of.v,0)-coalesce(adj.v,0)-coalesce(back.v,0) END)::bigint AS left_vnd
-FROM base b LEFT JOIN adj ON adj.payable_id=b.id LEFT JOIN paid ON paid.payable_id=b.id LEFT JOIN offset_on ON offset_on.payable_id=b.id
+FROM base b LEFT JOIN acct.bills inv ON b.source <> 'acct.bill' AND inv.payable_id=b.id AND inv.cancelled_on IS NULL
+LEFT JOIN adj ON adj.payable_id=b.id LEFT JOIN paid ON paid.payable_id=b.id LEFT JOIN offset_on ON offset_on.payable_id=b.id
      LEFT JOIN offset_of ON offset_of.payable_id=b.id LEFT JOIN back ON back.payable_id=b.id"""
 
 
@@ -672,6 +674,8 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             "SELECT id FROM acct.payable_adjustments WHERE payable_id=%s AND action_key=%s", (p["id"], inp.action_key)
         ):
             continue
+        if await ctx.val("SELECT 1 FROM acct.bills WHERE payable_id=%s AND cancelled_on IS NULL", (p["id"],)):
+            raise Invalid("Khoản đã gắn hoá đơn. Cần kế toán xử lý hoá đơn trước khi giảm nghĩa vụ.")
         if p["tax_vnd"] or p["liability_account"] or await ctx.val("SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (p["id"],)):
             raise Invalid("Nghĩa vụ có thuế / nhiều dòng chi phí cần phương án điều chỉnh riêng được kế toán xác nhận")
         prior = int(
@@ -974,7 +978,7 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
     flags = await source_flags(ctx, [r["id"] for r in rows if r["kind"] == "payable" and r["left_vnd"] > 0])
     out = [
         {
-            **{k: r[k] for k in ("id", "party_id", "entity_id", "label", "kind", "amount_vnd", "tax_vnd", "left_vnd", "created_at")},
+            **{k: r[k] for k in ("id", "party_id", "entity_id", "label", "kind", "amount_vnd", "tax_vnd", "invoice_vnd", "left_vnd", "created_at")},
             "party_name": names.get(str(r["party_id"]), {}).get("name", ""),
             "entity_name": ents.get(str(r["entity_id"]), {}).get("name", ""),
             "open": "yes" if r["left_vnd"] > 0 else "no",
@@ -995,6 +999,7 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
             ui.col("warning", "Cảnh báo", width=260),
             ui.col("kind", "Loại", "badge", labels=PAYABLE_KIND, tones={"payable": "blue", "advance": "orange", "recovery": "red"}),
             ui.col("amount_vnd", "Số tiền", "money"),
+            *([ui.col("invoice_vnd", "GTGT cộng thêm", "money")] if any(r["invoice_vnd"] for r in rows) else []),
             ui.col("tax_vnd", "Thuế giữ lại", "money"),
             ui.col("left_vnd", "Còn lại", "money"),
             ui.col("created_at", "Ghi nhận lúc", "datetime"),
@@ -1241,11 +1246,17 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
            WHERE p.id=ANY(%s) AND split_part(p.source,'.',1)=%s GROUP BY p.id""",
         (inp.payable_ids, ctx.caller or ctx.module),
     )
-    left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id=ANY(%s)", (inp.payable_ids,))}
+    balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}
     parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
     ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
-    return {str(r["id"]): {"left_vnd": left.get(r["id"], 0), "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
-                           "complex": int(r["complex"]), "no_account": int(str(r["party_id"]) not in ready)} for r in rows}
+    # Khi trả từng phần, hiển thị số đã chuyển vào gốc trước, phần vượt gốc thuộc thuế cộng thêm.
+    return {str(r["id"]): {"left_vnd": int(balances[r["id"]]["left_vnd"]), "invoice_vnd": int(balances[r["id"]]["invoice_vnd"]),
+                           "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
+                           "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(balances[r["id"]]["amount_vnd"]))
+                           if balances[r["id"]]["invoice_vnd"] else 0,
+                           "can_invoice": int(not r["complex"] and not balances[r["id"]]["invoice_vnd"]
+                                              and balances[r["id"]]["left_vnd"] == balances[r["id"]]["amount_vnd"]),
+                           "complex": int(r["complex"] or balances[r["id"]]["invoice_vnd"] > 0), "no_account": int(str(r["party_id"]) not in ready)} for r in rows}
 
 
 class AdvancesIn(Input):

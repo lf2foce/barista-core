@@ -220,6 +220,10 @@ async def test_exclusive_invoice_posts_balanced_entries_then_adjustment_reduces_
     page = await q(ketoan, "acct.vat_summary", period=f"{today():%m/%Y}", entity_code=f["entity"])
     row = next(x for x in page["rows"] if x["id"] == "standard:1000")
     assert row["line"] == "32/33" and row["base_vnd"] >= fee - 10_000_000 and row["tax_vnd"] >= tax - 1_000_000
+    monthly = await q(ketoan, "acct.vat_sales_monthly")
+    totals = next(x for x in monthly["rows"] if x["entity"] == f["entity"] and x["month"] == f"{today():%Y-%m}")
+    for key in ("base_vnd", "tax_vnd"):
+        assert totals[key] == sum(x[key] or 0 for x in page["rows"] if x["id"] != "input")
     inp = next(x for x in page["rows"] if x["id"] == "input")                             # đầu vào: từ phiếu chi phí đã khấu trừ (0170)
     assert inp["line"] == "25" and inp["tax_vnd"] >= 0 and "phiếu chi phí" in inp["note"]
     books = next(k for k in page["kpis"] if k["label"] == "Sổ cái thuế đầu ra")
@@ -232,6 +236,12 @@ async def test_inclusive_reduced_rate_cancel_is_reversal_and_replacement_gets_ne
     code, fee = f["code"], f["fee"]
     await _category(who, "dv_giam_t", treatment="standard", reducible=True, price_mode="inclusive")
     sym, num = _sym(), _num()
+    async def this_month() -> tuple[int, int]:
+        totals = await q(ketoan, "acct.vat_sales_monthly")
+        row = next((x for x in totals["rows"] if x["entity"] == f["entity"] and x["month"] == f"{today():%Y-%m}"), {})
+        return row.get("base_vnd", 0), row.get("tax_vnd", 0)
+
+    before = await this_month()
     out = await ok(ketoan, "acct.record_invoice", code=code, category="dv_giam_t", invoice_no=f"{sym}-{num}", invoice_on=today().isoformat())
     base, tax, _ = split(fee, 800, "inclusive")
     assert (out["rate_bps"], out["base_vnd"], out["tax_vnd"]) == (800, base, tax)          # hôm nay trong khoảng giảm (tới 31/12/2026)
@@ -243,7 +253,9 @@ async def test_inclusive_reduced_rate_cancel_is_reversal_and_replacement_gets_ne
     # huỷ = phiếu duyệt rồi bút toán ĐẢO đúng bút toán thuế; bản ghi giữ nguyên (chỉ điền cột huỷ)
     r = await executor.run(ketoan, "acct.cancel_invoice", {"invoice": f"{sym}-{num}", "reason": "Sai tên bên mua"})
     assert r.status == "pending_approval"
+    assert await this_month() == (before[0] + base, before[1] + tax)
     gone = await approved(ketoan, "acct.cancel_invoice", invoice=f"{sym}-{num}", reason="Sai tên bên mua")
+    assert await this_month() == before
     assert gone["reversed_tax_vnd"] == tax
     assert await _bal(code, "tax:vat_output") == 0 and await _bal(code, money_source.REVENUE) == -fee
     assert await owner_val("""SELECT count(*) FROM ledger.journals r JOIN ledger.journals o ON o.id = r.reverses
@@ -284,6 +296,7 @@ async def test_permissions_sale_cannot_accountant_can_agent_only_proposes(who: W
     assert (await executor.run(await who("salesadmin"), "acct.record_invoice", inp)).status in ("denied", "not_found")
     assert (await executor.run(f["sale"], "acct.set_tax_category", {"code": "sale_t", "label": "x", "treatment": "exempt"})).status == "denied"
     assert (await executor.query(f["sale"], "acct.vat_summary", {})).status == "denied"
+    assert (await executor.query(f["sale"], "acct.vat_sales_monthly", {})).status == "denied"
     # trợ lý của kế toán: chỉ thành thẻ đề xuất, sổ không đổi
     r = await executor.run(ketoan.as_agent(), "acct.record_invoice", inp)
     assert r.status == "proposed" and r.output["command"] == "acct.record_invoice"
@@ -299,8 +312,10 @@ async def test_permissions_sale_cannot_accountant_can_agent_only_proposes(who: W
 async def test_other_company_sees_no_invoices_or_categories(who: Who, verified_law: None, vat_on: None) -> None:
     ketoan = await who("ketoan")
     f = await _fee(who)
+    other = await who("admin", other=True)
     await _category(who, "rls_t", treatment="standard", price_mode="exclusive")
     out = await ok(ketoan, "acct.record_invoice", code=f["code"], category="rls_t", invoice_no=f"{_sym()}-{_num()}")
+    assert (await executor.query(other, "acct.vat_sales_monthly", {})).status == "denied"
     # RLS (lưới cuối, không qua lệnh): kế toán thấy; công ty khác và sale (phạm vi own, khoản không phải của mình) không thấy dòng nào
     for p, n in ((ketoan, 1), (await who("admin", other=True), 0), (f["sale"], 0)):
         async with db.tenant_tx(p, read_only=True) as conn:

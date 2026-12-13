@@ -51,7 +51,8 @@ def test_runbook_12_names_no_plug_point_that_no_longer_exists() -> None:
 
 # Điểm cắm thuộc hợp đồng công bố (barista.api.*) nhưng module chủ nằm ở gói ngoài repo — khi gói đó chưa cài, module khác cắm vào vẫn hợp lệ
 # (chỉ kiểm ``ctx.plugs`` khi module chủ đang nạp); gõ sai tên module vẫn bị chặn ở vòng kiểm dưới.
-EXTERNAL_PLUG_POINTS = {"compose.brochure"}
+# Lõi cũng góp công thức ấn phẩm (findings), cả khi chưa cài bất kỳ gói ngoài nào.
+EXTERNAL_PLUG_POINTS = {"compose.brochure", *declared("external_plug_points")}
 
 
 def test_every_plug_point_is_actually_asked_by_its_owner_module() -> None:

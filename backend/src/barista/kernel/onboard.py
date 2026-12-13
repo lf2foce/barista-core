@@ -58,6 +58,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import groupby
 from typing import Any, Literal
 from uuid import UUID
 
@@ -187,6 +188,8 @@ class Entity:
     version: str = ""                                                                            # phiên bản ánh xạ riêng; trống = của bộ chuyển
     adjust: Callable[[dict[str, Any], dict[str, Any], UUID | None], list[Step]] | None = None    # (new, prev, mã đích) ⇒ bước điều chỉnh
     retire: Callable[[dict[str, Any], UUID | None], list[Step]] | None = None                    # (prev, mã đích) ⇒ bước gỡ khi nguồn đã xoá
+    # Các thực thể liền nhau cùng nhóm được trộn theo ngày ISO, cùng ngày giữ thứ tự khai báo.
+    timeline: tuple[str, str] | None = None   # (tên nhóm, trường ngày)
 
 
 @dataclass(frozen=True)
@@ -243,6 +246,8 @@ def _check(conv: Converter, actors: Mapping[str, str]) -> None:
     if not names or len(set(names)) != len(names) or not all(KEY.fullmatch(n) for n in names):
         raise ValueError("thực thể: ít nhất một, khoá chữ thường_gạch_dưới, không trùng")
     for e in conv.entities:
+        if e.timeline is not None and (not e.settle or not all(e.timeline)):
+            raise ValueError(f"thực thể {e.name}: cần tên nhóm, trường ngày và settle=True để xếp theo thời gian")
         if not e.create or (e.update_input is not None and not e.update):
             raise ValueError(f"thực thể {e.name}: cần create (update_input chỉ đi cùng update)")
         if e.update and e.adjust is not None:
@@ -658,37 +663,62 @@ async def _retire(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, hav
     await run.put(e, sid, old[0], RETIRED, version, {})
 
 
-async def _entity(run: _Run, e: Entity, ids: Ids, maps: dict[str, dict[str, Loaded]], waits: dict[str, dict[str, _Waiting]],
-                  extracted: dict[str, set[str]]) -> None:
-    p = run.people[e.actor]
-    reader = Reader(p, run.conv.source)
-    seen = extracted.setdefault(e.name, set())
-    have = maps.setdefault(e.name, {})
-    waiting = waits.setdefault(e.name, {})
-    states = await run.states(w.approval_id for w in waiting.values())
-    for rec in e.extract():
+def _ordered(group: Sequence[Entity]) -> Iterable[tuple[Entity, dict[str, Any]]]:
+    rows = ((e, rec) for e in group for rec in e.extract())
+    if not group[0].timeline:
+        return rows   # giữ cách đọc tuần tự cho thực thể độc lập
+
+    def day(item: tuple[Entity, dict[str, Any]]) -> tuple[bool, str]:
+        e, rec = item
+        assert e.timeline
+        value = rec.get(e.timeline[1])
+        return not value, str(value or "")
+
+    return sorted(rows, key=day)
+
+
+async def _load_group(run: _Run, group: Sequence[Entity], ids: Ids, maps: dict[str, dict[str, Loaded]], waits: dict[str, dict[str, _Waiting]],
+                      extracted: dict[str, set[str]], seconds: dict[str, float]) -> None:
+    readers = {e.name: Reader(run.people[e.actor], run.conv.source) for e in group}
+    states = {}
+    for e in group:
+        extracted[e.name] = set()
+        seconds[e.name] = 0.0
+        waiting = waits.setdefault(e.name, {})
+        states[e.name] = await run.states(w.approval_id for w in waiting.values())
+    start = time.perf_counter()
+    for e, rec in _ordered(group):
+        seen = extracted[e.name]
         sid = str(rec.get("source_id") or "").strip()
         if not sid:
             await run.problem(e.name, "", "bad_source", "bản ghi không có source_id")
-            continue
-        if sid in seen:
+        elif sid in seen:
             await run.problem(e.name, sid, "duplicate", "mã nguồn xuất hiện hai lần trong cùng bản trích")
-            continue
-        seen.add(sid)
-        try:
-            await _record(run, e, p, ids, reader, rec, sid, have, waiting, states)
-        except _Stop as x:
-            await run.problem(e.name, sid, x.reason, x.detail)
-    for sid in sorted(set(have) - seen):   # đã nạp ở lượt trước nhưng bản trích TOÀN BỘ lần này không còn ⇒ bước gỡ của bộ chuyển, hoặc ngoại lệ cho người
-        if have[sid][1] == RETIRED:
-            continue
-        try:
-            await _retire(run, e, p, sid, have[sid], have)
-        except _Stop as x:
-            await run.problem(e.name, sid, x.reason, x.detail)
-    await run.flush()
-    # sự kiện các lệnh của thực thể này phát (bên nghe lập bản ghi mà thực thể SAU cần) — đúng hàm giao của lõi, cùng chế độ nạp lịch sử theo dấu của sự kiện
-    run.delivered += await _deliver()
+        else:
+            seen.add(sid)
+            try:
+                await _record(run, e, run.people[e.actor], ids, readers[e.name], rec, sid, maps[e.name], waits[e.name], states[e.name])
+            except _Stop as x:
+                await run.problem(e.name, sid, x.reason, x.detail)
+        now = time.perf_counter()
+        seconds[e.name] += now - start
+        start = now
+    # Chỉ tìm dòng bị gỡ sau khi đã đọc đủ mọi ngày của từng thực thể.
+    for e in group:
+        have = maps[e.name]
+        for sid in sorted(set(have) - extracted[e.name]):
+            if have[sid][1] == RETIRED:
+                continue
+            try:
+                await _retire(run, e, run.people[e.actor], sid, have[sid], have)
+            except _Stop as x:
+                await run.problem(e.name, sid, x.reason, x.detail)
+        await run.flush()
+        run.delivered += await _deliver()
+        now = time.perf_counter()
+        seconds[e.name] += now - start
+        run.counts[f"{e.name}:ms"] = int(seconds[e.name] * 1000)
+        start = now
 
 
 def _report(run: _Run, report: Report, extracted: dict[str, set[str]], seconds: dict[str, float]) -> None:
@@ -734,13 +764,8 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
         for r in (await _sys(tenant_id, "onboard.pending_map", {"source": converter.source}))["rows"]:
             waits.setdefault(r["entity"], {})[r["source_id"]] = _Waiting(UUID(str(r["approval_id"])), r["fingerprint"], int(r["version"]), int(r["attempt"]))
         ids = Ids(maps, frozenset(e.name for e in converter.entities if e.keyless), frozenset(e.name for e in converter.entities))
-        for e in converter.entities:
-            t0 = time.perf_counter()
-            try:
-                await _entity(run, e, ids, maps, waits, extracted)
-            finally:
-                seconds[e.name] = time.perf_counter() - t0
-                run.counts[f"{e.name}:ms"] = int(seconds[e.name] * 1000)
+        for _, group in groupby(converter.entities, key=lambda e: (True, e.timeline[0]) if e.timeline else (False, e.name)):
+            await _load_group(run, list(group), ids, maps, waits, extracted, seconds)
         recon: list[dict[str, Any]] = []
         for e in converter.entities:
             recon += compare(f"count.{e.name}", f"Số bản ghi: {e.label or e.name}", {"": float(len(extracted.get(e.name, ())))},

@@ -2,7 +2,7 @@
 
 * Giấy báo có (``credit_receivable``): giảm số phải thu của MỘT khoản (bên trả giảm / thu hồi phí, lập sai số). Nợ doanh thu / Có phải thu. Khoản đã thu
   nhiều hơn số mới ⇒ phần thu thừa tự đảo về "tiền về chưa phân bổ" (không biến mất, phân bổ được vào khoản khác của cùng bên trả).
-* Đảo phiếu thu (``reverse_receipt``): ghi nhầm khoản / nhầm số ⇒ đảo một phần hoặc toàn bộ, phiếu mới nhất trước; tiền quay về "chưa phân bổ" của đúng
+* Đảo phiếu thu (``reverse_receipt``): ghi nhầm khoản / nhầm số ⇒ đảo một phần hoặc toàn bộ, ưu tiên phiếu mới nhất đến ngày đảo; tiền quay về "chưa phân bổ" của đúng
   dòng sao kê gốc. Nợ phải thu / Có tiền về chưa phân bổ.
 * Tiền về chưa có khoản phải thu (``record_unapplied``): tiền đã vào tài khoản (vd bên trả chuyển khi giao dịch mới đặt cọc) — vào sổ ngay ở "tiền về
   chưa phân bổ", hiện ở Đối soát sao kê, tự khớp khi khoản phải thu mang mã ghi trong nội dung được lập.
@@ -15,7 +15,7 @@ Chỉ khoản bản chất DOANH THU: tiền thu hộ / cọc trả lại ngư�
 import re
 from datetime import date
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from barista.api import (
     Conflict,
@@ -161,7 +161,7 @@ async def category(ctx: Ctx, inp: CategoryIn) -> dict[str, Any]:
     return await category_of(ctx, inp.value, inp.direction)
 
 
-# ── Đảo phiếu thu: phiếu mới nhất trước, tiền về lại "chưa phân bổ" của đúng dòng sao kê ──
+# ── Đảo phiếu thu: ưu tiên phiếu mới nhất đến ngày đảo, tiền về lại "chưa phân bổ" của đúng dòng sao kê ──
 
 def _need_books(ctx: Ctx) -> None:
     if not ctx.p.has_scope("acct", "all"):
@@ -194,8 +194,22 @@ async def _guard(ctx: Ctx, t: dict[str, Any], amount: int) -> None:
         raise Invalid("Chưa đảo được — " + "; ".join(got[:3]))
 
 
+async def _reversible_payments(ctx: Ctx, receivable_id: UUID, on: date, amount: int) -> list[dict[str, Any]]:
+    """Kiểm cả khi đề nghị và khi ghi dưới khóa khoản phải thu. Không dùng phiếu sau ngày đảo để bù phần thiếu."""
+    payments = await ctx.all(
+        """SELECT p.id, p.line_id, p.received_on, ic.pair_key, ic.debtor_entity_id AS line_entity,
+                  p.amount_vnd - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.payment_id = p.id) AS left_vnd
+           FROM acct.payments p LEFT JOIN acct.intercompany_pairs ic ON ic.payment_id = p.id
+           WHERE p.receivable_id = %s AND p.received_on <= %s
+           ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (receivable_id, on))
+    available = sum(int(p["left_vnd"]) for p in payments)
+    if amount > available:
+        raise Invalid(f"Đến ngày {on:%d/%m/%Y} chỉ còn {_vnd(available)} có thể đảo từ các phiếu thu của khoản này")
+    return payments
+
+
 async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corrects: str, on: date, guard: bool = False) -> int:
-    """Đảo ``amount`` trên các phiếu thu còn hiệu lực của khoản ``t`` (đã khoá), phiếu mới nhất trước. Mỗi phần: một dòng ``acct.corrections`` loại ``payment_reversal`` +
+    """Đảo ``amount`` trên các phiếu thu còn hiệu lực của khoản ``t`` (đã khoá), ưu tiên phiếu mới nhất đến ngày đảo. Mỗi phần: một dòng ``acct.corrections`` loại ``payment_reversal`` +
     bút toán Nợ phải thu / Có tiền về chưa phân bổ, dòng sao kê gốc giảm phần đã phân bổ (mở lại). Phát ``acct.receipt_reversed`` — gói nguồn tính lại
     (vd hoa hồng mở theo phí đã thu). Trả số đã đảo."""
     if t["nature"] not in ("revenue", "deferred"):   # deferred (0147): phiếu thu cùng một bút toán Nợ chưa phân bổ / Có phải thu — đảo được như doanh thu
@@ -207,17 +221,11 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
     if guard:   # lệnh có người bấm: nguồn chặn được; chuyển giao dịch (hệ thống) tự xử lý theo đường huỷ giao dịch của nguồn
         await _guard(ctx, t, amount)
     left = amount
-    payments = await ctx.all(
-        """SELECT p.id, p.line_id, p.received_on, ic.pair_key, ic.debtor_entity_id AS line_entity,
-                  p.amount_vnd - (SELECT coalesce(sum(x.amount_vnd), 0) FROM acct.corrections x WHERE x.payment_id = p.id) AS left_vnd
-           FROM acct.payments p LEFT JOIN acct.intercompany_pairs ic ON ic.payment_id = p.id
-           WHERE p.receivable_id = %s ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (t["id"],))
+    payments = await _reversible_payments(ctx, t["id"], on, amount)
     for p in payments:
         part = min(left, int(p["left_vnd"]))
         if part <= 0:
             continue
-        if on < p["received_on"]:
-            raise Invalid(f"Ngày đảo không được trước ngày thu {p['received_on']:%d/%m/%Y}")
         await ctx.one("SELECT id FROM acct.bank_lines WHERE direction = 'in' AND id = %s FOR UPDATE", (p["line_id"],))
         rid = uuid4()
         memo = f"Đảo phiếu thu {t['code']}: {reason}"
@@ -263,7 +271,7 @@ async def _reverse_basis(ctx: Ctx, inp: ReverseReceipt) -> dict[str, str]:
     phiếu qua duyệt rồi mới lỗi. Chứng từ đã đảo trước đó (``corrects``) là lần gọi lại hợp lệ ⇒ không kiểm. Căn cứ trả ra KHÔNG phụ thuộc số đã thu —
     nhiều phiếu đảo cùng một khoản duyệt lần lượt thì số đã thu đổi giữa hai lần duyệt, không được coi là "căn cứ đã đổi"."""
     no = inp.code.strip().upper()
-    t = await ctx.one("SELECT id, code, paid_vnd FROM acct.receivables WHERE code = %s", (no,))
+    t = await ctx.one("SELECT id, code, paid_vnd, issued_on FROM acct.receivables WHERE code = %s", (no,))
     if t is None:
         raise NotFound(f"Không có khoản phải thu mã {no}")
     again = inp.corrects.strip() and await ctx.val(
@@ -271,6 +279,8 @@ async def _reverse_basis(ctx: Ctx, inp: ReverseReceipt) -> dict[str, str]:
         (t["id"], inp.corrects.strip()))
     if not again and inp.amount_vnd > t["paid_vnd"]:
         raise Invalid(f"Số đảo {_vnd(inp.amount_vnd)} vượt số đã thu của {t['code']} ({_vnd(t['paid_vnd'])})")
+    if not again and inp.reversed_on is not None:
+        await _reversible_payments(ctx, t["id"], _day(inp.reversed_on, t["issued_on"], "đảo"), inp.amount_vnd)
     return {"Khoản phải thu": t["code"]}
 
 

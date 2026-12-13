@@ -353,6 +353,23 @@ async def month_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return month_choices(today())
 
 
+@m.query("vat_sales_monthly", resource="acct", title="Đối chiếu hóa đơn đầu ra theo tháng và pháp nhân", min_scope="all", agent="deny")
+async def vat_sales_monthly(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Tổng đầu ra giống vat_summary, kể cả kỳ chỉ có ở sổ đích. Không trả số hóa đơn hay thông tin người mua."""
+    rows = await ctx.all(
+        """SELECT e.code AS entity, to_char(x.on_day, 'YYYY-MM') AS month,
+                  sum(x.sign * l.base_vnd)::bigint AS base_vnd, sum(x.sign * l.tax_vnd)::bigint AS tax_vnd
+           FROM acct.invoices i JOIN acct.invoice_lines l ON l.invoice_id = i.id
+           JOIN core.legal_entities e ON e.id = i.entity_id
+           CROSS JOIN LATERAL (VALUES
+               (i.issued_on, CASE WHEN i.kind = 'invoice' THEN 1 ELSE -1 END),
+               (CASE WHEN i.kind = 'invoice' THEN i.cancelled_on END, -1)
+           ) x(on_day, sign)
+           WHERE i.taxed AND i.kind IN ('invoice', 'adjustment') AND x.on_day IS NOT NULL
+           GROUP BY 1, 2 ORDER BY 1, 2""")
+    return {"rows": rows}
+
+
 @m.query("vat_summary", resource="acct", title="Tổng hợp thuế GTGT theo kỳ", min_scope="all")
 async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
     """Doanh thu (giá tính thuế) và thuế GTGT ĐẦU RA của một pháp nhân trong kỳ, theo mức — số cho phần bán ra của tờ khai 01/GTGT. Hoá đơn tính vào kỳ

@@ -168,7 +168,7 @@ async def test_extracted_values_need_the_caller_to_read_the_document(who: Who, m
 
 SETTLEMENT = {"acct.recognize_payable", "acct.recognize_recovery", "acct.release_recovery", "acct.prepare_payout", "acct.void_payables", "acct.position",
               "acct.owner_positions", "acct.my_settlements", "acct.payable_states", "acct.payout_states", "acct.payout_payables", "acct.payouts_open",
-              "acct.source_settlement_blockers",
+              "acct.source_settlement_blockers", "acct.match_payable_invoice", "acct.attach_payable_invoice",
               "acct.payout_trail"}   # ADR 0280: lệnh chi + chứng từ của nghĩa vụ nguồn mình — chỉ ĐỌC, cho khối "đã chi cho ai" trên hồ sơ của gói
 PLACEMENT = {"acct.place", "acct.place_refund", "acct.place_reverse", "acct.place_balances"}
 
@@ -285,6 +285,9 @@ async def test_settlement_family_is_scoped_to_the_callers_own_source_and_basic_f
         for module in ("", "crm", "kpi"):   # module không khai consumes("settlement") không qua
             with pytest.raises(Denied, match="họ thao tác"):
                 await core_ctx(conn, gd, module=module).call_system("acct.position", user_id=str(gd.user_id))
+            for op in ("acct.match_payable_invoice", "acct.attach_payable_invoice"):
+                with pytest.raises(Denied, match="họ thao tác"):
+                    await core_ctx(conn, gd, module=module).call_system(op)
 
 
 async def test_newly_opened_reads_stay_inside_the_callers_own_objects(who: Who, monkeypatch: pytest.MonkeyPatch):

@@ -298,3 +298,28 @@ async def test_receipt_reversal_and_credit_note_are_one_append_only_book_and_pay
     adj = await _rows("SELECT amount_vnd, action_key FROM acct.payable_adjustments WHERE payable_id = %s", (obligation["payable_id"],))
     assert [(a["amount_vnd"], a["action_key"]) for a in adj] == [(8_000_000, "huy-1")]
     assert await owner_val("SELECT count(*) FROM acct.corrections") == before
+
+
+async def test_backdated_reversal_uses_only_available_receipts_at_that_date(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    from barista.config import settings
+
+    kt = await who("ketoan")
+    start = today()
+    code = (await money_source.revenue(who, amount=50_000_000))["code"]
+    days = [(start + timedelta(days=i)).isoformat() for i in range(3)]
+    monkeypatch.setattr(settings, "demo_today", days[2])
+    for day, amount in zip(days, (5_000_000, 12_000_000, 20_000_000), strict=True):
+        await ok(kt, "acct.record_payment", code=code, amount_vnd=amount, received_on=day)
+    args = dict(code=code, reversed_on=days[1], reason="Ghi nhầm khoản")
+    await approved(kt, "acct.reverse_receipt", **args, amount_vnd=2_000_000, corrects="A")
+    bad = await executor.run(kt, "acct.reverse_receipt", {**args, "amount_vnd": 15_000_001})
+    assert bad.status == "invalid" and not bad.approval_id
+    for _ in range(2):
+        await approved(kt, "acct.reverse_receipt", **args, amount_vnd=11_000_000, corrects="B")
+    rows = await _rows("""SELECT p.amount_vnd,b.allocated_vnd FROM acct.payments p
+                          JOIN acct.receivables r ON r.id=p.receivable_id JOIN acct.bank_lines b ON b.id=p.line_id
+                          WHERE r.code=%s ORDER BY p.received_on""", (code,))
+    assert [(r["amount_vnd"], r["allocated_vnd"]) for r in rows] == [(5_000_000, 4_000_000), (12_000_000, 0), (20_000_000, 20_000_000)]
+    await _money_ok()
