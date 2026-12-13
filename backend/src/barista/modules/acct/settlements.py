@@ -94,7 +94,7 @@ async def _advance_left(ctx: Ctx, pid: UUID) -> int:
 
 
 async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, sources: tuple[str, ...] = (), exact: int = 0,
-                  on: date | None = None) -> None:
+                  on: date | None = None, recovery_refs: tuple[str, ...] = ()) -> None:
     """Cấn tiền ứng vào nghĩa vụ vừa ghi. Mặc định (đường cũ): chỉ ứng CÙNG nguồn với nghĩa vụ + neo ví đầu kỳ, khi payload cho phép. ``sources``
     (0150): bên gọi nêu đúng các nguồn ứng được cấn và số ``exact`` đã tính trên phiếu — cấn đúng số đó hoặc từ chối (số ứng đã đổi ⇒ tính lại)."""
     if not sources and not payable["allow_offset"]:
@@ -117,18 +117,25 @@ async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, s
                AND (split_part(source,'.',1)=%s OR source='acct.opening') ORDER BY id FOR UPDATE""",
             (payable["party_id"], payable["entity_id"], payable["source"].split(".")[0]),
         )
+    if recovery_refs:
+        advances.extend(await ctx.all(
+            """SELECT * FROM acct.payables WHERE kind='recovery' AND party_id=%s AND entity_id=%s AND source=%s
+               AND source_ref=ANY(%s) ORDER BY created_at,id FOR UPDATE""",
+            (payable["party_id"], payable["entity_id"], payable["source"], list(recovery_refs))))
     for a in advances:
+        if not remaining:
+            break
         amount = min(remaining, await _advance_left(ctx, a["id"]))
         if amount <= 0:
             continue
         jid = (await ledger.post(
             ctx,
             key=f"acct.offset:{payable['id']}:{a['id']}",
-            memo="Cấn tiền ứng",
+            memo="Cấn khoản thu hồi" if a["kind"] == "recovery" else "Cấn tiền ứng",
             source="acct.offset",
             entity=payable["entity_id"],
             on=on or today(),
-            lines=[(liability, amount), (advance_code, -amount)],
+            lines=[(liability, amount), (f"recovery:{party['id']}" if a["kind"] == "recovery" else advance_code, -amount)],
         )).journal_id
         await ctx.exec(
             "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id) VALUES(%s,%s,%s,%s)",
@@ -152,7 +159,7 @@ class Deduction(Input):
 
 # Tham số thêm của 0150 (ngày hạch toán, nhiều dòng chi phí / khấu trừ, cấn ứng theo nguồn nêu rõ): để mặc định thì KHÔNG vào payload so chống lặp —
 # nghĩa vụ ghi trước khi có các tham số này gọi lại vẫn khớp (bản cài đang chạy, sự kiện giao lại sau nâng cấp).
-_NEW_DEFAULTS: dict[str, Any] = {"on": None, "expenses": [], "deductions": [], "allow_offset_from": [], "offset_vnd": 0, "liability_account": "",
+_NEW_DEFAULTS: dict[str, Any] = {"recovery_refs": [], "on": None, "expenses": [], "deductions": [], "allow_offset_from": [], "offset_vnd": 0, "liability_account": "",
                                   "confidential": "", "due_on": None}
 
 
@@ -167,6 +174,7 @@ class Recognize(Input):
     expense_account: str
     label: str
     basis: str
+    recovery_refs: list[str] = Field(default_factory=list)
     allow_offset: bool = False
     on: date | None = None   # ngày hạch toán (0119); trống = hôm nay
     expenses: list[ExpenseLine] = Field(default_factory=list)   # nhiều dòng chi phí; trống = một dòng expense_account
@@ -217,6 +225,8 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     withheld = inp.tax_vnd + sum(d.amount_vnd for d in inp.deductions)
     if withheld > inp.amount_vnd:
         raise Invalid("Khấu trừ vượt số nghĩa vụ")
+    if inp.recovery_refs and (not inp.allow_offset or inp.allow_offset_from or inp.liability_account):
+        raise Invalid("Chỉ cấn khoản thu hồi trên nghĩa vụ cho phép cấn cùng nguồn")
     if (inp.offset_vnd != 0) != bool(inp.allow_offset_from) or inp.offset_vnd < 0 or inp.offset_vnd > inp.amount_vnd - withheld \
             or any(not re.fullmatch(r"[a-z_]+", s) for s in inp.allow_offset_from):
         raise Invalid("Cấn ứng cần nguồn ứng và số cấn trong phần còn phải trả")
@@ -279,7 +289,7 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     await ctx.exec("UPDATE acct.payables SET journal_id=%s WHERE id=%s", (jid, pid))
     payable = await ctx.one("SELECT * FROM acct.payables WHERE id=%s", (pid,))
     assert payable
-    await _offset(ctx, payable, party, sources=tuple(inp.allow_offset_from), exact=inp.offset_vnd, on=inp.on)
+    await _offset(ctx, payable, party, sources=tuple(inp.allow_offset_from), exact=inp.offset_vnd, on=inp.on, recovery_refs=tuple(inp.recovery_refs))
     return {"payable_id": pid, "journal_id": jid}
 
 
@@ -748,15 +758,26 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             await _cancel(ctx, payout, inp.reason)
         remaining = min(amount, max(0, await _left(ctx, p["id"])))
         offsets = await ctx.all(
-            "SELECT o.*,o.amount_vnd+coalesce((SELECT sum(r.amount_vnd) FROM acct.advance_offsets r WHERE r.reverses=o.id),0) AS remaining "
-            "FROM acct.advance_offsets o WHERE o.payable_id=%s AND o.amount_vnd>0 ORDER BY o.id",
+            "SELECT o.*,a.kind,o.amount_vnd+coalesce((SELECT sum(r.amount_vnd) FROM acct.advance_offsets r WHERE r.reverses=o.id),0) AS remaining "
+            "FROM acct.advance_offsets o JOIN acct.payables a ON a.id=o.advance_id WHERE o.payable_id=%s AND o.amount_vnd>0 ORDER BY o.id",
             (p["id"],),
         )
         offset_amount = min(amount - remaining, sum(o["remaining"] for o in offsets))
         spent = amount - remaining - offset_amount
         party = await ctx.call_system("parties.resolve_for_payment", party_id=p["party_id"])
         liability, advance_code, recovery = await _accounts(ctx, party)
-        lines = [(liability, remaining), (advance_code, offset_amount), (recovery, spent), (p["expense_account"], -amount)]
+        to_reverse = offset_amount
+        reversals = []
+        recovery_part = 0
+        for o in offsets:
+            reversal = min(to_reverse, o["remaining"])
+            if reversal > 0:
+                reversals.append((o, reversal))
+                if o["kind"] == "recovery":
+                    recovery_part += reversal
+                to_reverse -= reversal
+        lines = [(liability, remaining), (advance_code, offset_amount - recovery_part),
+                 (recovery, spent + recovery_part), (p["expense_account"], -amount)]
         jid = (await ledger.post(
             ctx,
             key=f"acct.adjust:{p['id']}:{inp.action_key}",
@@ -770,15 +791,11 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             "INSERT INTO acct.payable_adjustments(payable_id,amount_vnd,action_key,reason,journal_id) VALUES(%s,%s,%s,%s,%s)",
             (p["id"], amount, inp.action_key, inp.reason, jid),
         )
-        to_reverse = offset_amount
-        for o in offsets:
-            reversal = min(to_reverse, o["remaining"])
-            if reversal:
-                await ctx.exec(
-                    "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id,reverses) VALUES(%s,%s,%s,%s,%s)",
-                    (p["id"], o["advance_id"], -reversal, jid, o["id"]),
-                )
-                to_reverse -= reversal
+        for o, reversal in reversals:
+            await ctx.exec(
+                "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id,reverses) VALUES(%s,%s,%s,%s,%s)",
+                (p["id"], o["advance_id"], -reversal, jid, o["id"]),
+            )
         if spent:
             await ctx.exec(
                 """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,journal_id,expense_account)
@@ -959,6 +976,7 @@ async def receipt_months(ctx: Ctx, inp: ReceiptWindow) -> list[dict[str, Any]]:
 
 
 class ReceiptRefs(SourceRefs):
+    lock_basis: bool = False
     before: date | None = None   # đã thu tính tới TRƯỚC ngày này (mốc cắt kỳ chi); trống = hiện tại
 
 
@@ -979,6 +997,8 @@ async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
     (phiếu thu và bản ghi đảo đều chỉ thêm ⇒ số của một mốc đã qua không đổi khi có thu / đảo sau mốc). ``last_received_on``: ngày thu gần nhất còn hiệu lực
     trong cùng phạm vi; ``last_reversed_on``: ngày đảo phiếu thu gần nhất trong cùng phạm vi; ``category``: mục khoản thu của khoản ("" = không phân loại)."""
     _source(ctx, inp.source)
+    if inp.lock_basis:
+        await ctx.all("SELECT id FROM acct.receivables WHERE source=%s AND source_ref=ANY(%s) ORDER BY id FOR UPDATE", (inp.source, inp.refs))
     rows = await ctx.all(
         # 0156: số GỐC (trước giấy báo có) — mở quyền theo phí đã thu / phí gốc, giảm phí không làm hoa hồng mở nhanh hơn
         # 0286: vat_vnd = thuế GTGT GỐC trên hoá đơn đã ghi thuế (trước điều chỉnh giảm — cùng gốc với amount_vnd); paid_net_vnd = phần đã thu chưa thuế

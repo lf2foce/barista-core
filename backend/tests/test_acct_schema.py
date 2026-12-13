@@ -345,3 +345,27 @@ async def test_backdated_reversal_uses_only_available_receipts_at_that_date(who:
                           WHERE r.code=%s ORDER BY p.received_on""", (code,))
     assert [(r["amount_vnd"], r["allocated_vnd"]) for r in rows] == [(5_000_000, 4_000_000), (12_000_000, 0), (20_000_000, 20_000_000)]
     await _money_ok()
+
+
+async def test_scoped_recovery_offsets_restore_the_recovery_account_on_void(who: Who) -> None:
+    admin = await who("admin")
+    party = await money_source.party(who)
+    other = await money_source.party(who)
+    source = f"{money_source.MODULE}.payee"
+    ref = uuid4().hex
+    args = dict(source=source, party_id=party, amount_vnd=30_000_000, expense_account=money_source.EXPENSE, basis=ref, label="Thu hồi thử")
+    call = money_source.internal
+    await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    await call(admin, "acct.recognize_recovery", **args, source_ref=ref+"-other")
+    acct = f"recovery:{party}"
+    original = await money_source.account(who, acct)
+    assert abs(original) == 60_000_000
+    await call(admin, "acct.recognize_payable", **dict(args, party_id=other), source_ref=ref+"-outside",
+               allow_offset=True, recovery_refs=[ref])
+    assert await money_source.account(who, acct) == original
+    pay = dict(args, amount_vnd=45_000_000, source_ref=ref+"-next", allow_offset=True, recovery_refs=[ref])
+    due = await call(admin, "acct.recognize_payable", **pay)
+    assert (await call(admin, "acct.recognize_payable", **pay))["payable_id"] == due["payable_id"]
+    assert await money_source.account(who, acct) * 2 == original
+    await call(admin, "acct.void_payables", source=source, refs=[pay["source_ref"]], reason="Đảo nghĩa vụ thử", action_key=ref)
+    assert await money_source.account(who, acct) == original
