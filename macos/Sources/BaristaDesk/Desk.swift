@@ -101,6 +101,8 @@ final class Desk {
     var section: RailSection = .assistant
     var messagesPane: MessagesPane = .list
     var talk: TalkInbox?
+    /// iPhone: việc của màn đang mở (theo khoá màn) cho nút "…" ở đầu khung.
+    var screenMenus: [String: [RowAction]] = [:]
     var showSearch = false
     var showSettings = false   // Cài đặt (Mac, ⌘,) — SettingsView.swift
     var chatInspector = false   // ngăn phụ cạnh cuộc chat (thẻ phòng / hồ sơ / thẻ mở từ tin)
@@ -648,6 +650,17 @@ final class Desk {
         Task {
             try? await Task.sleep(for: .seconds(3.5))
             withAnimation { if toast?.text == text { toast = nil } }
+        }
+    }
+}
+
+extension Desk {
+    /// Việc của màn đang xem (thẻ kết quả cùng truy vấn với một màn cũng tính).
+    var activeScreenMenu: [RowAction] {
+        switch active {
+        case .screen(let s)?: screenMenus[s.key] ?? []
+        case .card(let c)?: c.isProposal ? [] : screen(for: c.op).flatMap { screenMenus[$0.key] } ?? []
+        case nil: []
         }
     }
 }

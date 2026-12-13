@@ -391,22 +391,12 @@ struct PhoneScreenRow: View {
 struct PhoneAllItems: View {
     @Environment(Desk.self) private var desk
     @Environment(\.phoneBarInset) private var barInset
-    @State private var q = ""
-
-    private var hits: [(ws: Workspace, screen: ScreenSpec)] {
-        let t = q.trimmingCharacters(in: .whitespaces)
-        return (desk.manifest?.workspaces ?? []).flatMap { w in w.screens.map { (w, $0) } }
-            .filter { $0.screen.title.localizedStandardContains(t) || $0.ws.title.localizedStandardContains(t) }
-    }
+    @State private var searching = false
 
     var body: some View {
         let layout = desk.rail
         NavigationStack {
             List {
-                if !q.trimmingCharacters(in: .whitespaces).isEmpty {
-                    if hits.isEmpty { Text("Không có màn nào khớp").foregroundStyle(.secondary) }
-                    ForEach(hits, id: \.screen.key) { h in PhoneScreenRow(screen: h.screen, workspace: h.ws.key, caption: h.ws.title) }
-                } else {
                     // rà 25/11: "Tất cả" chỉ còn MỘT danh sách — Tin nhắn + mọi phân hệ (gấp / mở xem màn, ghim / bỏ ghim). Màn theo vai đã ở
                     // thanh dưới / Khung làm việc, phiếu duyệt ở ô nhanh của Khung làm việc ⇒ không lặp ở đây.
                     Section("Tất cả mục") {
@@ -440,7 +430,6 @@ struct PhoneAllItems: View {
                             }
                         }
                     }
-                }
             }
             .navigationTitle("Tất cả")
             .navigationBarTitleDisplayMode(.inline)
@@ -450,17 +439,17 @@ struct PhoneAllItems: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Tìm màn…", text: $q).submitLabel(.search).autocorrectionDisabled()
-            if !q.isEmpty {
-                Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .buttonStyle(.plain).accessibilityLabel("Xoá ô tìm")
+        Button { searching = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                Text("Tìm màn, khách, giao dịch…").font(.t14).lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 46).contentShape(Capsule())
         }
-        .padding(.horizontal, 16).frame(height: 46)
-        .modifier(PhoneGlass(shape: Capsule()))
+        .buttonStyle(.plain).modifier(PhoneGlass(shape: Capsule()))
         .padding(.horizontal, 16).padding(.bottom, 6)
+        .sheet(isPresented: $searching) { PhoneSearch() }
     }
 }
 
@@ -602,7 +591,11 @@ struct PhoneCanvas: View {
                 .accessibilityHint("Chọn màn khác")
                 Spacer(minLength: 4)
                 SwiftUI.Menu {
-                    Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
+                    if desk.activeScreenMenu.isEmpty {
+                        Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
+                    } else {
+                        ForEach(desk.activeScreenMenu) { a in Button(a.title, role: a.destructive ? .destructive : nil) { a.run() } }
+                    }
                     if desk.canvas.count > 1 {
                         Button("Đóng các thẻ khác", systemImage: "xmark.square", role: .destructive) {
                             withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }

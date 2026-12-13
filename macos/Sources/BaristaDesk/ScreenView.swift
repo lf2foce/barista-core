@@ -78,6 +78,7 @@ struct ScreenView: View {
     @State private var opening: OpenRequest?
     @State private var toast: Toast?
     @State private var panelOpen = false   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
+    @State private var term = ""          // chữ đang gõ ở thanh tìm (iPhone)
     @State private var mode = "table"   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
     @State private var width: CGFloat = 0
 
@@ -139,6 +140,14 @@ struct ScreenView: View {
             }
         }
         .padding(embedded ? 0 : 20)
+        #if os(iOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let f = searchFilter { ScreenSearchBar(prompt: Self.searchPrompt(f), text: $term) }
+        }
+        .task(id: term) { await search() }
+        .onAppear { term = searchFilter.flatMap { filters[$0.key]?.text } ?? ""; publishMenu() }
+        .onChange(of: table != nil) { publishMenu() }
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in if abs(w - width) > 1 { width = w } }
         .overlay(alignment: .bottom) { toastView }
         .environment(\.screenPick, ScreenPick(get: { k in filters[k].flatMap { $0.isNull ? nil : $0.text } },
@@ -347,13 +356,14 @@ struct ScreenView: View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(split.inline) { f in compactFilter(f) }
-                    if !split.more.isEmpty { panelButton }
+                    ForEach(split.inline.filter { Self.isChip($0) && $0.key != searchFilter?.key }) { f in compactFilter(f) }
+                    if !moreFields.isEmpty { panelButton }
                     ForEach(spec.actions.filter { $0.upload != nil }) { a in if let exts = a.upload { uploadButton(a, exts) } }
                 }
             }
             .controlSize(.small)
-            Menu {
+            // đầu khung đã có "…" (thẻ không vẽ đầu riêng) ⇒ không thêm nút thứ hai ở đây
+            if !(head == nil && embedded) { Menu {
                 if spec.actions.contains(where: { $0.command == "kb.add_document" }) {
                     Button { uploading = true } label: { Label("Tải file (PDF / Word)", systemImage: "doc.badge.arrow.up") }
                 }
@@ -371,7 +381,7 @@ struct ScreenView: View {
                 Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 36, height: 32)
             }
             .buttonStyle(ToolChipStyle())
-            .accessibilityLabel("Thao tác khác")
+            .accessibilityLabel("Thao tác khác") }
         }
         .font(.t12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -436,7 +446,19 @@ struct ScreenView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 
-    private var activeMore: Int { split.more.filter { FilterSplit.isActive($0, filters[$0.key]) }.count }
+    private var activeMore: Int { moreFields.filter { FilterSplit.isActive($0, filters[$0.key]) }.count }
+
+    /// Ô lọc vẽ được thành chip một chạm (chọn từ danh sách, bật / tắt); ô ngày, ô gõ chữ bị cắt cụt trên hàng chip.
+    private static func isChip(_ f: FieldSpec) -> Bool { f.options != nil || f.options_query != nil || f.kind == "bool" }
+
+    /// Ô "tìm" của màn: trên iPhone là thanh tìm ở đáy, không nằm trong hàng lọc.
+    private var searchFilter: FieldSpec? {
+        Self.phone ? spec.filters.first { ($0.key == "q" || $0.label.hasPrefix("Tìm")) && !Self.isChip($0) } : nil
+    }
+
+    private var moreFields: [FieldSpec] {
+        Self.phone ? (split.inline.filter { !Self.isChip($0) } + split.more).filter { $0.key != searchFilter?.key } : split.more
+    }
 
     private var panelButton: some View {
         Button { panelOpen = true } label: {
@@ -452,7 +474,7 @@ struct ScreenView: View {
         .buttonStyle(.bordered)
         .fixedSize()
         .popover(isPresented: $panelOpen, arrowEdge: .bottom) {
-            FilterPanel(fields: split.more, values: filters, options: filterOptions) { next in
+            FilterPanel(fields: moreFields, values: filters, options: filterOptions) { next in
                 for (k, v) in next { filters[k] = v }
                 panelOpen = false
                 Task { await reload() }
@@ -658,6 +680,38 @@ struct ScreenView: View {
             Button(o.title.isEmpty ? "Mở" : o.title) { open(row) }
         }
     }
+
+    #if os(iOS)
+    private static func searchPrompt(_ f: FieldSpec) -> String {
+        guard f.label.hasPrefix("Tìm ("), f.label.hasSuffix(")") else { return f.label }
+        return "Tìm theo " + f.label.dropFirst(5).dropLast()
+    }
+
+    /// Gõ xong một nhịp ⇒ máy chủ lọc trên TOÀN BỘ danh sách (không chỉ dòng đã tải).
+    private func search() async {
+        guard let f = searchFilter, term != (filters[f.key]?.text ?? "") else { return }
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled else { return }
+        filters[f.key] = term.isEmpty ? nil : .string(term)
+        await reload()
+    }
+
+    /// Việc của màn cho nút "…" ở đầu khung (thẻ không vẽ đầu riêng).
+    private func publishMenu() {
+        guard head == nil && embedded, let deskEnv else { return }
+        var out: [RowAction] = []
+        for a in spec.actions where a.upload == nil {
+            out.append(RowAction(title: a.title, destructive: a.style == "destructive") { form = FormRequest(action: a, row: nil) })
+            if a.importable { out.append(RowAction(title: "\(a.title) từ Excel…", destructive: false) { importing = a }) }
+        }
+        if spec.actions.contains(where: { $0.command == "kb.add_document" }) {
+            out.append(RowAction(title: "Tải file (PDF / Word)", destructive: false) { uploading = true })
+        }
+        if table != nil { out.append(RowAction(title: "Xuất Excel", destructive: false) { Task { await export() } }) }
+        out.append(RowAction(title: "Tải lại", destructive: false) { Task { await reload() } })
+        deskEnv.screenMenus[spec.key] = out
+    }
+    #endif
 
     private func rowActions(_ row: Row) -> [RowAction] {
         var out = spec.row_actions.filter { $0.applies(to: row) }
@@ -1154,7 +1208,7 @@ private struct RowSheet: View {
                 Section {
                     ForEach(columns) { c in
                         let v = Fmt.cell(row.values[c.key], c.format, labels: c.labels)
-                        if !v.isEmpty { LabeledContent { Text(v).font(.t14).multilineTextAlignment(.trailing) } label: { Text(c.label).font(.t12) } }
+                        if !v.isEmpty { LabeledContent { Text(v).font(.t14).multilineTextAlignment(.trailing) } label: { Text(c.label.isEmpty ? "Tình trạng" : c.label).font(.t12) } }
                     }
                 }
             }
@@ -1517,3 +1571,25 @@ struct AgendaView: View {
         }
     }
 }
+
+#if os(iOS)
+/// Thanh tìm của MỘT màn danh sách: nổi ở đáy, chữ gợi ý nói rõ tìm gì (duyệt 13/12).
+private struct ScreenSearchBar: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(prompt, text: $text).font(.t14).submitLabel(.search).autocorrectionDisabled()
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain).accessibilityLabel("Xoá ô tìm")
+            }
+        }
+        .padding(.horizontal, 16).frame(height: 46)
+        .modifier(PhoneGlass(shape: Capsule()))
+        .padding(.top, 6)
+    }
+}
+#endif

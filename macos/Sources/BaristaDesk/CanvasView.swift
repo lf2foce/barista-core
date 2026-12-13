@@ -132,6 +132,17 @@ private struct CanvasHeader: View {
                 }
                 .buttonStyle(ToolChipStyle(fill: .ok))
             }
+            #if os(iOS)
+            if !desk.activeScreenMenu.isEmpty {
+                Menu {
+                    ForEach(desk.activeScreenMenu) { a in Button(a.title, role: a.destructive ? .destructive : nil) { a.run() } }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .accessibilityLabel("Thêm")
+            }
+            #endif
             if let active = desk.active {
                 Button { withAnimation(.snappy) { desk.close(active.id) } } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
