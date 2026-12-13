@@ -170,8 +170,9 @@ class InvoiceSeller(Input):
 
 
 @m.query("invoice_seller", resource="parties", title="Tìm tổ chức theo mã số thuế trên hoá đơn",
-         internal=True, agent="deny", callers=("acct",),
-         why="Kế toán đối chiếu bên bán với nghĩa vụ đã ghi. Chỉ trả mã tổ chức đang hoạt động khớp chính xác MST, không tạo hay sửa hồ sơ.")
+         internal=True, agent="deny", callers=("acct",), family="identity",
+         why="Kế toán đối chiếu bên bán và gói khai identity nhận diện tổ chức hưởng khi nhập lịch sử. "
+             "Chỉ trả mã tổ chức đang hoạt động khớp chính xác MST, không tạo hay sửa hồ sơ.")
 async def invoice_seller(ctx: Ctx, inp: InvoiceSeller) -> UUID | None:
     return await ctx.val("""SELECT p.id FROM parties.identifiers i JOIN parties.parties p ON p.id=i.party_id
                             WHERE i.kind='tax_code' AND i.value=%s AND p.kind='organization' AND """ + ACTIVE,
