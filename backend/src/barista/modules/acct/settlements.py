@@ -1226,18 +1226,22 @@ async def execute_payment_batch(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, A
 
 class PayableIds(Input):
     payable_ids: list[UUID]
+    settled_only: bool = False  # Căn cứ duyệt chỉ đọc số đã ghi, không cần tra tài khoản bên nhận.
 
 
 @m.query(
     "payable_states", resource="acct", title="Tình trạng chi của nghĩa vụ", internal=True, agent="deny", callers=("pay",), family="settlement",
     why="pay.run hiện 'đã chi chưa' của phiếu đã chốt; gói khai consumes(\"settlement\") (bộ kiểm 'đã chi đủ' của hồ sơ, cảnh báo chi vượt quyền đã mở — "
         "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
-        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
+        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
         "tài khoản ngân hàng.",
 )
 async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]:
     rows = await ctx.all(
-        """SELECT p.id,p.party_id,coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
+        """SELECT p.id,p.party_id,p.amount_vnd,p.tax_vnd,
+                  (p.source <> 'acct.bill' AND EXISTS (SELECT 1 FROM acct.bills b WHERE b.payable_id=p.id AND b.cancelled_on IS NULL)) AS has_invoice,
+                  coalesce((SELECT sum(o.amount_vnd) FROM acct.advance_offsets o WHERE o.payable_id=p.id),0)::bigint AS offset_vnd,
+                  coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status IN ('pending_transfer','unknown')),0)::bigint AS pending_vnd,
                   -- 0156: nghĩa vụ có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
                   (p.tax_vnd > 0 OR p.liability_account <> ''
@@ -1246,14 +1250,18 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
            WHERE p.id=ANY(%s) AND split_part(p.source,'.',1)=%s GROUP BY p.id""",
         (inp.payable_ids, ctx.caller or ctx.module),
     )
+    # Dùng cho căn cứ duyệt chỉ đọc. Chỉ phần đã trả vượt gốc là VAT, kể cả trả nhiều lần.
+    facts = {str(r["id"]): {"withheld_vnd": int(r["tax_vnd"]), "offset_vnd": int(r["offset_vnd"]),
+                            "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
+                            "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(r["amount_vnd"])) if r["has_invoice"] else 0} for r in rows}
+    if inp.settled_only:
+        return facts
     balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}
     parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
     ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
     # Khi trả từng phần, hiển thị số đã chuyển vào gốc trước, phần vượt gốc thuộc thuế cộng thêm.
     return {str(r["id"]): {"left_vnd": int(balances[r["id"]]["left_vnd"]), "invoice_vnd": int(balances[r["id"]]["invoice_vnd"]),
-                           "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
-                           "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(balances[r["id"]]["amount_vnd"]))
-                           if balances[r["id"]]["invoice_vnd"] else 0,
+                           **facts[str(r["id"])],
                            "can_invoice": int(not r["complex"] and not balances[r["id"]]["invoice_vnd"]
                                               and balances[r["id"]]["left_vnd"] == balances[r["id"]]["amount_vnd"]),
                            "complex": int(r["complex"] or balances[r["id"]]["invoice_vnd"] > 0), "no_account": int(str(r["party_id"]) not in ready)} for r in rows}

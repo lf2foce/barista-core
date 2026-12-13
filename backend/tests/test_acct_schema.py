@@ -126,6 +126,20 @@ async def recognize_states(p: Principal, ids: list[Any]) -> Any:
         return await core_ctx(conn, p, module="pay").call_system("acct.payable_states", payable_ids=ids)
 
 
+async def test_settled_amounts_are_source_scoped(who: Who) -> None:
+    admin = await who("admin")
+    _, bill, _ = await money_source.payable(who, amount=20_000_000, tax=2_000_000)
+    key = str(bill["payable_id"])
+    async with db.tenant_tx(admin) as conn:
+        own = core_ctx(conn, admin, module=money_source.MODULE)
+        facts = await own.call_system("acct.payable_states", payable_ids=[key], settled_only=True)
+        state = await own.call_system("acct.payable_states", payable_ids=[key])
+        other = await core_ctx(conn, admin, module="pay").call_system("acct.payable_states", payable_ids=[key], settled_only=True)
+    assert other == {}
+    assert facts[key] == {"paid_vnd": 0, "pending_vnd": 0, "paid_invoice_vnd": 0, "offset_vnd": 0, "withheld_vnd": 2_000_000}
+    assert state[key]["left_vnd"] == 18_000_000 and facts[key].items() <= state[key].items()
+
+
 async def _held(who: Who, amount: int = 20_000_000) -> tuple[str, str]:
     """Một khoản thu hộ đã thu đủ của nguồn giả ⇒ (tài khoản giữ hộ, tên người nhận)."""
     ketoan = await who("ketoan")
