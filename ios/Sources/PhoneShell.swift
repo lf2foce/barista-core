@@ -645,10 +645,29 @@ struct PhoneCanvas: View {
             if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
                 Button("\(desk.inboxCount) chờ duyệt", systemImage: "checkmark.seal.fill") { desk.open(.screen(inbox), show: true) }
             }
+            let all = ws?.screens ?? desk.contextPins
+            let open: ScreenSpec? = { if case .screen(let s)? = desk.active { return s }; return nil }()
+            // các góc nhìn của màn đang xem (máy chủ đã gộp thành tab của một mục)
+            if let open, let group = open.tab_group {
+                let tabs = group.compactMap { t in all.first { $0.key == t.key }.map { (title: t.title, screen: $0) } }
+                if tabs.count > 1 {
+                    Section("Trong màn này") {
+                        ForEach(tabs, id: \.screen.key) { tab in
+                            Button {
+                                if tab.screen.key != open.key { withAnimation(.snappy) { desk.switchScreen(from: open, to: tab.screen) } }
+                            } label: {
+                                if tab.screen.key == open.key { Label(tab.title, systemImage: "checkmark") } else { Text(tab.title) }
+                            }
+                        }
+                    }
+                }
+            }
             Section(ws?.title ?? "Đang ghim") {
-                ForEach(ws?.screens ?? desk.contextPins) { s in
+                // màn là tab của mục khác không đứng riêng; mục gốc không có trong quyền của người này thì vẫn hiện
+                ForEach(all.filter { s in s.tab_of == nil || !all.contains { $0.key == s.tab_of } }) { s in
                     Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
-                        Label(s.title, systemImage: desk.activeId == CanvasItem.screen(s).id ? "checkmark" : SymbolMap.name(s.icon))
+                        let here = open.map { $0.key == s.key || $0.tab_of == s.key } ?? false
+                        Label(s.title, systemImage: here ? "checkmark" : SymbolMap.name(s.icon))
                     }
                 }
             }

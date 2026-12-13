@@ -161,6 +161,7 @@ struct ChartCard: View, Equatable {
     @State private var angle: Double?         // biểu đồ tròn: góc đang rê
     @State private var grown = false          // cột mọc lên khi mở
     @State private var plotWidth: Double = 0  // bề rộng thật ⇒ chọn cách đặt nhãn trục X
+    @State private var allRows = false        // iPhone: biểu đồ theo nhóm vẽ thành dòng — đã mở hết chưa
 
     private struct Point: Identifiable { let id: String; let index: Int; let label: String; let series: String; let segment: String; let value: Double; let color: Color }
 
@@ -208,6 +209,8 @@ struct ChartCard: View, Equatable {
                 Label("Chưa đo được — chưa có dữ liệu đủ tin cậy", systemImage: "chart.bar.xaxis")
                     .font(.t12).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
+            } else if asRows {
+                rankRows
             } else {
                 chart
             }
@@ -248,6 +251,52 @@ struct ChartCard: View, Equatable {
         case "scatter": scatter.frame(height: 240)
         case "treemap": TreemapView(block: block, sel: pickSel, onPick: clickable ? { pickAt($0) } : nil).frame(height: 260)
         default: bars.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
+        }
+    }
+
+    // MARK: iPhone — cột theo nhóm có tên dài
+
+    /// Tên nhóm dài (chi nhánh, dự án) mà nghiêng nhãn thì đè lên chú giải, không đọc được ⇒ mỗi nhóm một dòng.
+    private var asRows: Bool {
+        #if os(iOS)
+        ["bar", "combo"].contains(block.kind) && !block.series.isEmpty && xFit.angled
+        #else
+        false
+        #endif
+    }
+
+    private var rankRows: some View {
+        let lead = block.series.firstIndex { !$0.right && $0.mark != "line" } ?? 0
+        let bar = block.series[lead]
+        let top = bar.values.compactMap { $0.map(abs) }.max() ?? 0
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(block.labels.prefix(allRows ? block.labels.count : 8).enumerated()), id: \.offset) { i, label in
+                let v = i < bar.values.count ? bar.values[i] : nil
+                let rest = block.series.enumerated().compactMap { n, s -> String? in
+                    guard n != lead, i < s.values.count, let x = s.values[i] else { return nil }
+                    return "\(s.name) \(ChartFmt.value(x, unit: block.unit(of: s)))"
+                }.joined(separator: " · ")
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(label).font(.t14).lineLimit(2)
+                        Spacer(minLength: 8)
+                        Text(v.map { ChartFmt.value($0, unit: block.unit(of: bar)) } ?? "—").font(.t14m).monospacedDigit()
+                    }
+                    GeometryReader { g in
+                        Capsule().fill(Color.chart(bar.tone, index: lead))
+                            .frame(width: top > 0 ? max(2, g.size.width * abs(v ?? 0) / top) : 2)
+                    }
+                    .frame(height: 6)
+                    if !rest.isEmpty { Text(rest).font(.t12).foregroundStyle(.secondary).monospacedDigit() }
+                }
+                .opacity(picked(i))
+                .contentShape(Rectangle())
+                .onTapGesture { pickAt(i) }
+            }
+            if !allRows && block.labels.count > 8 {
+                Button("Xem tất cả \(block.labels.count)") { withAnimation(.snappy) { allRows = true } }
+                    .font(.t14m).foregroundStyle(Color.accent).buttonStyle(.plain)
+            }
         }
     }
 

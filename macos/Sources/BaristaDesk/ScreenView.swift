@@ -78,6 +78,7 @@ struct ScreenView: View {
     @State private var opening: OpenRequest?
     @State private var toast: Toast?
     @State private var panelOpen = false   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
+    @State private var picking: FieldSpec?   // ô lọc nhiều lựa chọn đang mở tờ chọn
     @State private var term = ""          // chữ đang gõ ở thanh tìm (iPhone)
     @State private var mode = "table"   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
     @State private var width: CGFloat = 0
@@ -145,6 +146,12 @@ struct ScreenView: View {
             if let f = searchFilter { ScreenSearchBar(prompt: searchPrompt(f), text: $term) }
         }
         .task(id: term) { await search() }
+        .sheet(item: $picking) { f in
+            OptionSheet(title: f.label, options: f.options ?? filterOptions[f.key] ?? [], current: filters[f.key]?.text ?? f.default?.text ?? "") { v in
+                filters[f.key] = .string(v)
+                Task { await reload() }
+            }
+        }
         .onAppear { term = searchFilter.flatMap { filters[$0.key]?.text } ?? ""; publishMenu() }
         .onChange(of: table != nil) { publishMenu() }
         #endif
@@ -153,8 +160,11 @@ struct ScreenView: View {
         .environment(\.screenPick, ScreenPick(get: { k in filters[k].flatMap { $0.isNull ? nil : $0.text } },
                                                set: { k, v in filters[k] = v.map { .string($0) }; Task { await reload() } }))
         .task {
-            await prepareFilters()
+            // dữ liệu trước, danh sách lựa chọn của ô lọc sau: danh sách dài (hàng trăm người) không được giữ cả màn ở vòng quay
+            applyFilterDefaults()
+            async let options: Void = loadFilterOptions()
             if !hasInitialPage { await reload() }
+            await options
         }
         .onChange(of: refresh) { Task { await reload() } }   // trình tạo app vừa sửa ⇒ tải lại tại chỗ, không dựng lại khung (không nháy)
         .onChange(of: mode) { _, m in   // Kanban / lịch / dòng thời gian cần ĐỦ dòng; bảng đang chỉ có một trang ⇒ xin lại đủ
@@ -392,22 +402,21 @@ struct ScreenView: View {
         if let opts = f.options ?? filterOptions[f.key], f.kind != "bool" {
             let cur = filters[f.key]?.text ?? f.default?.text ?? ""
             let shown = opts.first { $0.value == cur }?.label ?? "Tất cả"
-            Menu {
-                Picker(f.label, selection: Binding(get: { cur }, set: { filters[f.key] = .string($0); Task { await reload() } })) {
-                    if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
-                    ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
+            if opts.count > 25 {   // hàng trăm lựa chọn trong một menu thả thì không dùng được ⇒ tờ có ô tìm
+                Button { picking = f } label: { filterChip(f, shown) }.buttonStyle(.plain)
+            } else {
+                Menu {
+                    Picker(f.label, selection: Binding(get: { cur }, set: { filters[f.key] = .string($0); Task { await reload() } })) {
+                        if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
+                        ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
+                    }
+                } label: {
+                    filterChip(f, shown)
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(f.label + ":").foregroundStyle(.secondary)
-                    Text(shown).foregroundStyle(Color.primary).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                }
-                .font(.t12m)
-                .padding(.horizontal, 10).frame(height: 32)
-                .background(Capsule().fill(Color.surface2))
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+        } else if f.kind != "bool" && f.options_query != nil {
+            filterChip(f, "…").opacity(0.5)   // danh sách lựa chọn chưa về
         } else if f.kind == "bool" {
             let on = filters[f.key]?.bool ?? f.default?.bool ?? false
             Button {
@@ -427,6 +436,16 @@ struct ScreenView: View {
         } else {
             filterControl(f)
         }
+    }
+    private func filterChip(_ f: FieldSpec, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(f.label + ":").foregroundStyle(.secondary)
+            Text(value).foregroundStyle(Color.primary).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .font(.t12m)
+        .padding(.horizontal, 10).frame(height: 32)
+        .background(Capsule().fill(Color.surface2))
     }
     #else
     /// Hàng lọc khi đầu thẻ không cầm được: ô chính + "Bộ lọc" bên trái, nút lệnh bên phải (tự xuống dòng — không đè nội dung).
@@ -833,9 +852,14 @@ struct ScreenView: View {
         opening = OpenRequest(title: o.title, query: o.query, input: input)
     }
 
-    private func prepareFilters() async {
+    private func applyFilterDefaults() {
+        for f in spec.filters where filters[f.key] == nil {
+            if let d = f.default, !d.isNull { filters[f.key] = d }
+        }
+    }
+
+    private func loadFilterOptions() async {
         for f in spec.filters {
-            if filters[f.key] == nil, let d = f.default, !d.isNull { filters[f.key] = d }
             if f.options == nil, let q = f.options_query, let opts = try? await api.options(q) {
                 filterOptions[f.key] = opts
             }
@@ -1167,6 +1191,17 @@ struct DataTable<Menu: View>: View {
         guard distinct(first) < 0.5 else { return first }
         return texts.dropFirst().first { c in distinct(c) >= 0.9 && rows.allSatisfy { (1...24).contains(text($0, c).count) } } ?? first
     }
+    /// Mã máy (``cash:bank``, ``B52A79D0``) không làm tên dòng được: dòng nào gặp thì lấy ô chữ kế tiếp đọc được.
+    private static func isCode(_ s: String) -> Bool {
+        !s.contains(" ") && (s.contains(":") || s.range(of: "^[0-9A-F]{8}$", options: .regularExpression) != nil)
+    }
+    private func heading(_ row: Row, _ title: Column?) -> Column? {
+        guard let title, Self.isCode(text(row, title)) else { return title }
+        return others(title).first { c in
+            let v = text(row, c)
+            return c.format == "text" && !v.isEmpty && !Self.isCode(v)
+        } ?? title
+    }
     private var badges: [Column] { page.shownColumns.filter { $0.format == "badge" } }
     private var money: Column? { page.shownColumns.first { $0.format == "money" } }
     private var date: Column? { page.shownColumns.first { ["date", "datetime"].contains($0.format) } }
@@ -1182,7 +1217,7 @@ struct DataTable<Menu: View>: View {
             if scrolls { ScrollView { rows } } else { rows }
         }
         .sheet(item: $picked) { row in
-            RowSheet(title: title.map { text(row, $0) } ?? "", columns: page.shownColumns, row: row, actions: actions?(row) ?? [])
+            RowSheet(title: heading(row, title).map { text(row, $0) } ?? "", columns: page.shownColumns, row: row, actions: actions?(row) ?? [])
         }
     }
 
@@ -1212,26 +1247,30 @@ struct DataTable<Menu: View>: View {
 
     private func line(_ row: Row, title: Column?) -> some View {
         let tags = badges.prefix(money == nil ? 2 : 1).filter { !text(row, $0).isEmpty }
-        let details = others(title).compactMap { c -> String? in
+        let head = heading(row, title)
+        var parts = others(title).filter { $0.key != head?.key }.compactMap { c -> String? in
             let v = text(row, c)
-            if v.isEmpty { return nil }
+            if v.isEmpty || v == "Không" { return nil }
+            if v == "Có" { return c.label.isEmpty ? nil : c.label }   // ô có / không: chữ "Có" trơ trọi không nói được gì
             return ["money", "number", "percent"].contains(c.format) ? "\(c.label) \(v)" : v
-        }.prefix(3).joined(separator: " · ")
+        }.prefix(3).map { $0 }
+        if let t = title, t.key != head?.key { parts.append(text(row, t)) }   // mã bị đổi khỏi tên dòng vẫn còn ở dòng phụ
+        let details = parts.joined(separator: " · ")
         let call = phone.map { text(row, $0) } ?? ""
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let t = title { Text(text(row, t)).font(.t14m).lineLimit(1).layoutPriority(1) }
+                if let t = head { Text(text(row, t)).font(.t14m).lineLimit(1).layoutPriority(1) }
                 ForEach(tags) { b in Badge(text: text(row, b), tone: b.tones?[row.values[b.key]?.text ?? ""]) }
                 Spacer(minLength: 4)
                 if let m = money { Text(text(row, m)).font(.t14m).monospacedDigit().lineLimit(1).layoutPriority(2) }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if !details.isEmpty || !call.isEmpty || date != nil { HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(details).font(.t12).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 if !call.isEmpty, !call.contains("•"), let url = URL(string: "tel:" + call.filter { $0.isNumber || $0 == "+" }) {
                     Link(destination: url) { Image(systemName: "phone.fill").font(.t14m).frame(width: 32, height: 24) }.accessibilityLabel("Gọi \(call)")
                 } else if let d = date { Text(text(row, d)).font(.t12).foregroundStyle(.secondary) }
-            }
+            } }
         }
         .padding(.vertical, 10).padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1245,6 +1284,42 @@ struct DataTable<Menu: View>: View {
             }
         }
         .contextMenu { menu(row) }
+    }
+}
+
+/// Chọn một giá trị lọc trong danh sách dài: gõ để tìm, chạm là chọn.
+private struct OptionSheet: View {
+    let title: String
+    let options: [Option]
+    let current: String
+    let pick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var q = ""
+
+    private var found: [Option] { q.isEmpty ? options : options.filter { $0.label.localizedStandardContains(q) } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if q.isEmpty && !options.contains(where: { $0.value.isEmpty }) { row("", "Tất cả") }
+                ForEach(found, id: \.value) { row($0.value, $0.label) }
+            }
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm \(title.lowercased())")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ value: String, _ label: String) -> some View {
+        Button { pick(value); dismiss() } label: {
+            HStack {
+                Text(label).font(.t14).foregroundStyle(Color.primary)
+                Spacer()
+                if value == current { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
+            }
+        }
     }
 }
 
