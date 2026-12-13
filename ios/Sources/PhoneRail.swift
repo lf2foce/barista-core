@@ -222,6 +222,7 @@ struct PhoneModuleColumn: View {
 /// Cột menu mép phải. Bốn mục đầu đứng yên, phân hệ cuộn (như web).
 struct PhoneRail: View {
     @Environment(Desk.self) private var desk
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let narrow: Bool
     let statusBottom: CGFloat?
     @State private var searching = false
@@ -287,7 +288,8 @@ struct PhoneRail: View {
             }
             .padding(4)
             .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: 30, style: .continuous)))
-            PersonaMenu().padding(.top, 2)
+            // iPhone xoay ngang: cột thấp, không đặt ảnh người dùng ở đây (đổi công ty / đăng xuất làm khi cầm dọc)
+            if verticalSizeClass != .compact { PersonaMenu().padding(.top, 2) }
         }
         .padding(.bottom, 12)
         // neo TRÊN: máy cao hơn cột (iPhone lớn nằm ngang) thì cột không trôi xuống giữa — nút tìm thẳng hàng đầu các ngăn (rà 03/12)
@@ -316,10 +318,10 @@ struct PhoneRail: View {
     private func item(_ symbol: String, _ title: String, on: Bool, badge: Int = 0, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.snappy(duration: 0.2)) { action() } } label: {
             VStack(spacing: 2) {
-                Image(systemName: SymbolMap.name(symbol)).font(.system(size: 18, weight: on ? .semibold : .regular)).frame(height: 22)
+                Image(systemName: SymbolMap.name(symbol)).font(.system(size: 16, weight: on ? .semibold : .regular)).frame(height: 19)
                 Text(title).font(.system(size: 11, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.75)
             }
-            .frame(width: 62, height: 50)
+            .frame(width: 62, height: 44)
             .foregroundStyle(on ? Color.accent : Color.primary.opacity(0.8))
             .background(on ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 26, style: .continuous))   // viên chọn như thanh tab iOS 26
             .overlay(alignment: .topTrailing) {

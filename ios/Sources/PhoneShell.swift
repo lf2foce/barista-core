@@ -153,6 +153,7 @@ private struct PhoneTabs: View {
     @Environment(Desk.self) private var desk
     @AppStorage(phoneMessagesPinnedKey) private var messagesPinned = true
     @State private var local: PhoneTab?   // tab không phải ``RailSection`` (Mac không có): phân hệ ghim / "Tất cả"
+    @State private var keyboardUp = false   // bàn phím lên ⇒ cất thanh dưới, ô nhập nằm sát bàn phím
     @AppStorage(phoneRailHiddenKey) private var menuHidden = false   // ☰ ở đầu khung chat ẩn thanh tab (như web ẩn thanh bên)
 
     /// Tin nhắn hiện ở thanh dưới khi được ghim, hoặc khi đang mở nó (từ "Tất cả" / thông báo đẩy) — lúc đó nó tạm lấy một chỗ ghim.
@@ -183,45 +184,102 @@ private struct PhoneTabs: View {
 
     /// Trợ lý · Việc · Tin nhắn: nút ☰ ở đầu ẩn / hiện thanh tab (một trạng thái chung cho cả ba — rà 03/12).
     private func menuHideable(_ content: some View) -> some View {
-        content
-            .environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
-            .toolbarVisibility(menuHidden ? .hidden : .visible, for: .tabBar)
+        content.environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
     }
 
-    /// Nhãn tab: biểu tượng NÉT (rà 03/12: iOS tự đổi sang bản đặc trong thanh tab — nét trông nhẹ, cùng kiểu cột menu của iPhone gập / web).
-    static func label(_ title: String, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol).environment(\.symbolVariants, .none)
+    /// Thanh hệ thống luôn ẩn — thanh dưới là ``PhoneBar`` (không khung kính, không thu nhỏ khi cuộn).
+    private func page(_ content: some View) -> some View {
+        content.toolbarVisibility(.hidden, for: .tabBar)
+    }
+
+    private var items: [PhoneBarItem] {
+        let unread = desk.unread + (desk.talk?.unread ?? 0)
+        var r = [PhoneBarItem(tab: .rail(.assistant), title: "Trợ lý", symbol: "sparkles", badge: 0),
+                 PhoneBarItem(tab: .rail(.desk), title: "Việc", symbol: "checklist", badge: desk.deskPage?.count ?? 0)]
+        if showsMessages { r.append(PhoneBarItem(tab: .rail(.messages), title: "Tin nhắn", symbol: "bubble.left.and.bubble.right", badge: unread)) }
+        r += pinnedSpaces.map { PhoneBarItem(tab: .pinned($0.key), title: $0.title, symbol: SymbolMap.name($0.icon), badge: 0) }
+        r.append(PhoneBarItem(tab: .all, title: "Tất cả", symbol: "square.grid.2x2", badge: showsMessages ? 0 : unread))   // Tin nhắn bỏ ghim ⇒ số dồn về đây
+        return r
+    }
+
+    private var barHidden: Bool {
+        if keyboardUp { return true }
+        if case .rail = selection.wrappedValue { return menuHidden }
+        return false
     }
 
     var body: some View {
-        TabView(selection: selection) {
-            Tab(value: PhoneTab.rail(.assistant)) { menuHideable(ChatColumn()) } label: { Self.label("Trợ lý", "sparkles") }
-            Tab(value: PhoneTab.rail(.desk)) { menuHideable(DeskColumn()) } label: { Self.label("Việc", "checklist") }
-                .badge(desk.deskPage?.count ?? 0)
-            if showsMessages {
-                Tab(value: PhoneTab.rail(.messages)) { menuHideable(PhoneMessages()) } label: { Self.label("Tin nhắn", "bubble.left.and.bubble.right") }
-                    .badge(desk.unread + (desk.talk?.unread ?? 0))
+        VStack(spacing: 0) {
+            TabView(selection: selection) {
+                Tab(value: PhoneTab.rail(.assistant)) { page(menuHideable(ChatColumn())) }
+                Tab(value: PhoneTab.rail(.desk)) { page(menuHideable(DeskColumn())) }
+                if showsMessages {
+                    Tab(value: PhoneTab.rail(.messages)) { page(menuHideable(PhoneMessages())) }
+                }
+                ForEach(pinnedSpaces, id: \.key) { w in
+                    Tab(value: PhoneTab.pinned(w.key)) { page(PhoneWorkspaceTab(ws: w)) }
+                }
+                Tab(value: PhoneTab.all) { page(PhoneAllItems()) }
             }
-            ForEach(pinnedSpaces, id: \.key) { w in
-                Tab(value: PhoneTab.pinned(w.key)) { PhoneWorkspaceTab(ws: w) } label: { Self.label(w.title, SymbolMap.name(w.icon)) }
-            }
-            Tab(value: PhoneTab.all) { PhoneAllItems() } label: { Self.label("Tất cả", "square.grid.2x2") }
-                .badge(showsMessages ? 0 : desk.unread + (desk.talk?.unread ?? 0))   // Tin nhắn đã bỏ ghim ⇒ số chưa đọc dồn về "Tất cả"
+            if !barHidden { PhoneBar(items: items, selection: selection) }
         }
-        .modifier(TabBarMinimizes())
+        .background(Color.canvas.ignoresSafeArea())
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .onChange(of: desk.section) { local = nil }
         .task { if ProcessInfo.processInfo.environment["BARISTA_SECTION"] == "all" { local = .all } }   // dev: chụp trình giả lập
     }
 }
 
-/// iOS 26+: cuộn nội dung xuống ⇒ thanh tab thu nhỏ, cuộn lên ⇒ hiện đủ (cách iOS ẩn thanh tab — không có tay nắm sọc như bảng kéo).
-private struct TabBarMinimizes: ViewModifier {
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) { content.tabBarMinimizeBehavior(.onScrollDown) } else { content }
-        #else
-        content
-        #endif
+private struct PhoneBarItem: Identifiable {
+    let tab: PhoneTab
+    let title: String
+    let symbol: String
+    let badge: Int
+    var id: PhoneTab { tab }
+}
+
+/// Thanh dưới gọn: không khung kính, không thu nhỏ; biểu tượng + chữ (chữ giữ cho dễ hiểu), mục đang chọn đặc + nền xám.
+private struct PhoneBar: View {
+    let items: [PhoneBarItem]
+    @Binding var selection: PhoneTab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { item in
+                let on = selection == item.tab
+                Button { selection = item.tab } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: item.symbol)
+                            .symbolVariant(on ? .fill : .none)
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(height: 21)
+                        Text(item.title).font(.system(size: 12, weight: on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 4)
+                        .frame(width: 76, height: 48)
+                        .background(Capsule().fill(Color.primary.opacity(on ? 0.11 : 0)))
+                        .overlay(alignment: .topTrailing) {
+                            if item.badge > 0 {
+                                Text(item.badge > 99 ? "99+" : "\(item.badge)")
+                                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
+                                    .background(Capsule().fill(Color.bad))
+                                    .offset(x: -8, y: 1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityValue(item.badge > 0 ? "\(item.badge) mới" : "")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 20).padding(.top, 4)
+        .padding(.bottom, -10)   // hạ sát đáy như ChatGPT: lấn một phần vùng an toàn, vẫn trên vạch home
     }
 }
 
@@ -344,8 +402,23 @@ struct PhoneAllItems: View {
             }
             .navigationTitle("Tất cả")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm màn…")
+            // ô tìm ở ĐÁY, ngay trên thanh menu (vừa tầm ngón cái). Tự vẽ: thanh tab hệ thống ẩn thì ``searchable`` vẫn đứng ở đầu trang
+            .safeAreaInset(edge: .bottom) { searchField }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Tìm màn…", text: $q).submitLabel(.search).autocorrectionDisabled()
+            if !q.isEmpty {
+                Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain).accessibilityLabel("Xoá ô tìm")
+            }
+        }
+        .padding(.horizontal, 16).frame(height: 46)
+        .modifier(PhoneGlass(shape: Capsule()))
+        .padding(.horizontal, 16).padding(.bottom, 6)
     }
 }
 
