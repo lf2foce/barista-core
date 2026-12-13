@@ -496,6 +496,28 @@ struct ScreenView: View {
     }
 
     private var panelButton: some View {
+        Group {
+            #if os(iOS)
+            if moreFields.count == 1, let f = moreFields.first {   // một ô: chip nói luôn đang lọc gì, không giấu sau chữ "Bộ lọc"
+                Button { panelOpen = true } label: { filterChip(f, shownValue(f)) }.buttonStyle(.plain)
+            } else {
+                panelToggle
+            }
+            #else
+            panelToggle
+            #endif
+        }
+        .fixedSize()
+        .popover(isPresented: $panelOpen, arrowEdge: .bottom) {
+            FilterPanel(fields: moreFields, values: filters, options: filterOptions) { next in
+                for (k, v) in next { filters[k] = v }
+                panelOpen = false
+                Task { await reload() }
+            }
+        }
+    }
+
+    private var panelToggle: some View {
         Button { panelOpen = true } label: {
             HStack(spacing: 5) {
                 Image(systemName: "line.3.horizontal.decrease")
@@ -507,15 +529,17 @@ struct ScreenView: View {
             }
         }
         .buttonStyle(.bordered)
-        .fixedSize()
-        .popover(isPresented: $panelOpen, arrowEdge: .bottom) {
-            FilterPanel(fields: moreFields, values: filters, options: filterOptions) { next in
-                for (k, v) in next { filters[k] = v }
-                panelOpen = false
-                Task { await reload() }
-            }
-        }
     }
+
+    #if os(iOS)
+    private func shownValue(_ f: FieldSpec) -> String {
+        let v = filters[f.key] ?? f.default
+        let text = v?.text ?? ""
+        if let o = (f.options ?? filterOptions[f.key])?.first(where: { $0.value == text }) { return o.label }
+        if text.isEmpty { return f.placeholder ?? "Tất cả" }
+        return f.kind == "date" ? Fmt.date(text) : text
+    }
+    #endif
 
     /// Ô phụ đang bật hiện thành chip "Nhãn: giá trị ×" dưới hàng đầu — bấm chip mở "Bộ lọc", × bỏ lọc (về mặc định).
     @ViewBuilder private var chips: some View {
@@ -938,6 +962,60 @@ struct FilterPanel: View {
         _draft = State(initialValue: values)
     }
 
+    private func reset() {
+        var next: [String: JSON?] = [:]
+        for f in fields { next[f.key] = f.default.flatMap { $0.isNull ? nil : $0 } }
+        apply(next)
+    }
+
+    private func commit() {
+        var next: [String: JSON?] = [:]
+        for f in fields { next[f.key] = draft[f.key] }
+        apply(next)
+    }
+
+    #if os(iOS)
+    /// iPhone: tấm trượt cao vừa số ô, mỗi ô một dòng (nhãn trái, giá trị phải) như Cài đặt của iOS.
+    var body: some View {
+        NavigationStack {
+            Form {
+                ForEach(fields) { f in phoneRow(f) }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Bộ lọc")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Xoá lọc", action: reset) }
+                ToolbarItem(placement: .topBarTrailing) { Button("Áp dụng", action: commit).fontWeight(.semibold) }
+            }
+        }
+        .presentationDetents(fields.count > 7 ? [.large] : [.height(150 + 52 * CGFloat(fields.count))])
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private func phoneRow(_ f: FieldSpec) -> some View {
+        if f.kind == "bool" {
+            Toggle(f.label, isOn: Binding(get: { draft[f.key]?.bool ?? false }, set: { draft[f.key] = $0 ? .bool(true) : nil }))
+        } else if let opts = f.options ?? options[f.key] {
+            let picker = Picker(f.label, selection: Binding(get: { draft[f.key]?.text ?? f.default?.text ?? "" }, set: { draft[f.key] = .string($0) })) {
+                if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
+                ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            if opts.count > 8 { picker.pickerStyle(.navigationLink) } else { picker.pickerStyle(.menu) }
+        } else if f.kind == "date" {
+            LabeledContent(f.label) {
+                DayField(value: draft[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày", plain: true) { v in draft[f.key] = v.map(JSON.string) }
+            }
+        } else {
+            LabeledContent(f.label) {
+                TextField(f.label, text: textValue(f), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : "Tất cả")))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(f.kind == "number" ? .numberPad : .default)
+            }
+        }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Bộ lọc").font(.t14m)
@@ -949,27 +1027,16 @@ struct FilterPanel: View {
             }
             .frame(maxHeight: 420)
             HStack {
-                Button("Xoá lọc") {
-                    var next: [String: JSON?] = [:]
-                    for f in fields { next[f.key] = f.default.flatMap { $0.isNull ? nil : $0 } }
-                    apply(next)
-                }
+                Button("Xoá lọc", action: reset)
                 Spacer()
-                Button("Áp dụng") {
-                    var next: [String: JSON?] = [:]
-                    for f in fields { next[f.key] = draft[f.key] }
-                    apply(next)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                Button("Áp dụng", action: commit)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .font(.t12)
         .padding(16)
         .frame(width: 320)
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #endif
     }
 
     @ViewBuilder private func row(_ f: FieldSpec) -> some View {
@@ -989,18 +1056,24 @@ struct FilterPanel: View {
                 } else if f.kind == "date" {
                     DayField(value: draft[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày") { v in draft[f.key] = v.map(JSON.string) }
                 } else {
-                    TextField(f.label, text: Binding(
-                        get: { f.kind == "money" ? (draft[f.key]?.double.map(Fmt.number) ?? draft[f.key]?.text ?? "") : (draft[f.key]?.text ?? "") },
-                        set: { v in
-                            if v.isEmpty { draft[f.key] = nil }
-                            else if f.kind == "number", let n = Double(v) { draft[f.key] = .number(n) }
-                            else { draft[f.key] = .string(v) }
-                        }), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : "Tất cả")))
+                    TextField(f.label, text: textValue(f), prompt: Text(f.placeholder ?? (f.kind == "money" ? "VD 4,5 tỷ" : "Tất cả")))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                 }
             }
         }
+    }
+    #endif
+
+    /// Ô gõ: tiền hiện kiểu Việt, số giữ kiểu số, trống = bỏ lọc.
+    private func textValue(_ f: FieldSpec) -> Binding<String> {
+        Binding(
+            get: { f.kind == "money" ? (draft[f.key]?.double.map(Fmt.number) ?? draft[f.key]?.text ?? "") : (draft[f.key]?.text ?? "") },
+            set: { v in
+                if v.isEmpty { draft[f.key] = nil }
+                else if f.kind == "number", let n = Double(v) { draft[f.key] = .number(n) }
+                else { draft[f.key] = .string(v) }
+            })
     }
 }
 

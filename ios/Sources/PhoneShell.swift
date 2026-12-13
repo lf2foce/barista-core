@@ -575,20 +575,9 @@ struct PhoneCanvas: View {
     var body: some View {
         let ws = module
         VStack(spacing: 10) {
-            // MỘT đầu khung (duyệt 13/12): phân hệ chữ nhỏ, tên màn ▾ để đổi màn, "…" và một nút đóng — thẻ bên dưới không vẽ đầu riêng
+            // Đầu khung: tên phân hệ, "…" và nút THU XUỐNG (thẻ vẫn còn đó ⇒ "v", không phải "✕"); ngay dưới là hàng màn cuộn ngang
             HStack(spacing: 8) {
-                SwiftUI.Menu { switcher(ws) } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if let ws { Text(ws.title).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
-                        HStack(spacing: 5) {
-                            Text(heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
-                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(Color.primary).contentShape(Rectangle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .accessibilityHint("Chọn màn khác")
+                Text(ws?.title ?? heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 SwiftUI.Menu {
                     if desk.activeScreenMenu.isEmpty {
@@ -597,6 +586,13 @@ struct PhoneCanvas: View {
                         ForEach(desk.activeScreenMenu) { a in Button(a.title, role: a.destructive ? .destructive : nil) { a.run() } }
                     }
                     if desk.canvas.count > 1 {
+                        Section("Đã mở") {
+                            ForEach(desk.canvas) { c in
+                                Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
+                                    Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
+                                }
+                            }
+                        }
                         Button("Đóng các thẻ khác", systemImage: "xmark.square", role: .destructive) {
                             withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }
                         }
@@ -608,12 +604,14 @@ struct PhoneCanvas: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 .modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Thêm")
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary)
+                    Image(systemName: "chevron.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
                         .frame(width: 40, height: 40).contentShape(Circle())
                 }
                 .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Về trò chuyện")
             }
             .padding(.leading, 16).padding(.trailing, 12).padding(.top, 14)
+
+            if desk.builder == nil { screenStrip(ws) }
 
             if let hero = desk.active {
                 CardFrame(item: hero, headless: true)
@@ -622,7 +620,7 @@ struct PhoneCanvas: View {
                     .transition(.opacity)
             } else {
                 Spacer()
-                Text("Hỏi trợ lý hoặc chọn một màn ở tiêu đề — thông tin sẽ hiện ở đây.")
+                Text("Hỏi trợ lý hoặc bấm một mục ở trên — thông tin sẽ hiện ở đây.")
                     .font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(32)
                 Spacer()
             }
@@ -639,48 +637,80 @@ struct PhoneCanvas: View {
         return "Khung làm việc"
     }
 
-    /// Menu đổi màn: phiếu chờ duyệt, các màn của phân hệ (không thuộc phân hệ nào ⇒ màn ghim), rồi các thẻ đã mở.
-    @ViewBuilder private func switcher(_ ws: Workspace?) -> some View {
-        if desk.builder == nil {
-            if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
-                Button("\(desk.inboxCount) chờ duyệt", systemImage: "checkmark.seal.fill") { desk.open(.screen(inbox), show: true) }
-            }
-            let all = ws?.screens ?? desk.contextPins
-            let open: ScreenSpec? = { if case .screen(let s)? = desk.active { return s }; return nil }()
-            // các góc nhìn của màn đang xem (máy chủ đã gộp thành tab của một mục)
-            if let open, let group = open.tab_group {
-                let tabs = group.compactMap { t in all.first { $0.key == t.key }.map { (title: t.title, screen: $0) } }
-                if tabs.count > 1 {
-                    Section("Trong màn này") {
-                        ForEach(tabs, id: \.screen.key) { tab in
-                            Button {
-                                if tab.screen.key != open.key { withAnimation(.snappy) { desk.switchScreen(from: open, to: tab.screen) } }
-                            } label: {
-                                if tab.screen.key == open.key { Label(tab.title, systemImage: "checkmark") } else { Text(tab.title) }
+    /// Hàng màn của phân hệ, cuộn ngang. Màn đã được máy chủ gộp thành tab chỉ đứng MỘT viên; đang xem mục đó thì các tab bung ra ngay sau nó.
+    @ViewBuilder private func screenStrip(_ ws: Workspace?) -> some View {
+        let all = ws?.screens ?? desk.contextPins
+        let current: ScreenSpec? = { if case .screen(let s)? = desk.active { return s }; return nil }()
+        // màn là tab của mục khác không đứng riêng; mục gốc không có trong quyền của người này thì vẫn hiện
+        let entries = all.filter { s in s.tab_of == nil || !all.contains { $0.key == s.tab_of } }
+        let waiting = desk.inboxCount > 0 ? desk.manifest?.inbox : nil
+        if !entries.isEmpty || waiting != nil {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let inbox = waiting {
+                            chip("checkmark.seal.fill", "\(desk.inboxCount) chờ duyệt", .white, fill: .ok, on: desk.activeId == CanvasItem.screen(inbox).id) {
+                                desk.open(.screen(inbox), show: true)
+                            }
+                        }
+                        ForEach(entries) { s in
+                            let here = current.map { $0.key == s.key || $0.tab_of == s.key } ?? false
+                            chip(s.icon, s.title, s.tintColor, on: current?.key == s.key) { show(s, from: current) }.id(s.key)
+                            if here, let group = current?.tab_group {
+                                ForEach(group.filter { $0.key != s.key }) { t in
+                                    if let screen = all.first(where: { $0.key == t.key }) {
+                                        tabChip(t.title, on: current?.key == t.key) { show(screen, from: current) }.id(t.key)
+                                    }
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, 12)
                 }
-            }
-            Section(ws?.title ?? "Đang ghim") {
-                // màn là tab của mục khác không đứng riêng; mục gốc không có trong quyền của người này thì vẫn hiện
-                ForEach(all.filter { s in s.tab_of == nil || !all.contains { $0.key == s.tab_of } }) { s in
-                    Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
-                        let here = open.map { $0.key == s.key || $0.tab_of == s.key } ?? false
-                        Label(s.title, systemImage: here ? "checkmark" : SymbolMap.name(s.icon))
-                    }
-                }
+                .onAppear { proxy.scrollTo(current?.key, anchor: .center) }
+                .onChange(of: current?.key) { withAnimation(.snappy) { proxy.scrollTo(current?.key, anchor: .center) } }
             }
         }
-        if desk.canvas.count > 1 {
-            Section("Đã mở") {
-                ForEach(desk.canvas) { c in
-                    Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
-                        Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
-                    }
-                }
-            }
+    }
+
+    /// Cùng nhóm tab ⇒ đổi tại chỗ (thẻ giữ chỗ trên khung); khác ⇒ mở màn.
+    private func show(_ screen: ScreenSpec, from current: ScreenSpec?) {
+        if screen.key == current?.key { return }
+        if let current, current.tab_group?.contains(where: { $0.key == screen.key }) == true {
+            desk.switchScreen(from: current, to: screen)
+        } else {
+            desk.open(.screen(screen), show: true)
         }
+    }
+
+    /// Một mục: biểu tượng tô màu + đủ tên; mục đang mở tô nền + viền.
+    private func chip(_ icon: String, _ label: String, _ tint: Color, fill: Color? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: SymbolMap.name(icon)).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+                Text(label).font(.t14m).lineLimit(1)
+                    .foregroundStyle(fill != nil ? Color.white : on ? Color.primary : Color.secondary)
+            }
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(Capsule().fill(fill ?? (on ? Color.surface : Color.primary.opacity(0.05))))
+            .overlay(Capsule().strokeBorder(on ? Color.accent : Color.clear, lineWidth: 1.2))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Tab của mục đang xem: chữ không biểu tượng, nền màu nhấn — nhìn ra là thuộc mục đứng trước.
+    private func tabChip(_ label: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            Text(label).font(.t12m).lineLimit(1)
+                .foregroundStyle(on ? Color.white : Color.accent)
+                .padding(.horizontal, 11).frame(height: 30)
+                .background(Capsule().fill(on ? Color.accent : Color.accent.opacity(0.12)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
