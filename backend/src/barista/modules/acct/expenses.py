@@ -246,6 +246,49 @@ async def _supplier(ctx: Ctx, inp: RecordExpense) -> dict[str, Any] | None:
     return {**party, "key": f"{name_key(party['display_name'])}:{party['kind']}"}
 
 
+class InvoiceMatch(Input):
+    seller_tax_code: str = Field(min_length=1, max_length=20)
+    buyer_tax_code: str = Field(min_length=1, max_length=20)
+    base_vnd: Money = Field(gt=0)
+    doc_no: str = Field(min_length=1, max_length=80)
+
+
+@m.query("match_payable_invoice", resource="acct", title="Đối chiếu hoá đơn với nghĩa vụ của gói nguồn",
+         internal=True, family="settlement", agent="deny",
+         why="Gói nguồn đã kiểm quyền kế toán toàn công ty. Chỉ trả nghĩa vụ đơn của chính nguồn trùng hai mã số thuế và tiền gốc. "
+             "Không trả hồ sơ bên bán, số dư hay nghĩa vụ của nguồn khác.")
+async def match_payable_invoice(ctx: Ctx, inp: InvoiceMatch) -> dict[str, Any] | None:
+    if not ctx.caller:
+        return None
+    buyers = await ctx.all("""SELECT id, code FROM core.legal_entities
+                              WHERE active AND replace(tax_code, ' ', '') = %s""", (inp.buyer_tax_code,))
+    if len(buyers) != 1:
+        return None
+    entity = buyers[0]
+    pid = await ctx.call_system("parties.invoice_seller", tax_code=inp.seller_tax_code)
+    if not pid:
+        return None
+    rows = await _balances(ctx, """p.entity_id=%s AND p.party_id=%s AND p.amount_vnd=%s AND p.kind='payable'
+                                  AND split_part(p.source,'.',1)=%s AND p.source<>'acct.bill'
+                                  AND p.owner_id IS NULL AND p.confidential=''""",
+                           (entity["id"], pid, inp.base_vnd, ctx.caller))
+    if not rows:
+        return None
+    if await ctx.val("""SELECT 1 FROM acct.bills WHERE entity_id=%s AND supplier_id=%s AND doc_no=%s LIMIT 1""",
+                     (entity["id"], pid, inp.doc_no.strip().upper())):
+        return {"duplicate": True, "reason": "Số hoá đơn đã có trong sổ. Kiểm tra phiếu cũ và trạng thái huỷ trước khi xử lý."}
+    pending = [r for r in rows if r["left_vnd"] > 0 and not r["invoice_vnd"]]
+    if len(pending) > 1:
+        return {"reason": f"Có {len(pending)} khoản cùng số tiền. Đối chiếu mã giao dịch và đợt chi trên bảng kê."}
+    if not pending:
+        return {"reason": "Khoản cùng số tiền đã có hoá đơn, đã tất toán hoặc đang chờ chuyển tiền."}
+    r = pending[0]
+    if r["tax_vnd"] or r["liability_account"] or r["left_vnd"] != inp.base_vnd or await ctx.val(
+            "SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (r["id"],)):
+        return {"reason": "Khoản đã thay đổi số dư, có khấu trừ hoặc gồm nhiều dòng. Kiểm tra trên bảng kê."}
+    return {"payable_id": str(r["id"]), "entity": entity["code"], "source": r["source"]}
+
+
 class PayableInvoice(Input):
     payable_id: UUID
     doc_no: str = Field(max_length=80)

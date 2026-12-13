@@ -165,6 +165,19 @@ async def resolve_for_payment(ctx: Ctx, inp: PartyRef) -> dict[str, Any]:
     return row
 
 
+class InvoiceSeller(Input):
+    tax_code: str = field("Mã số thuế", max_length=20)
+
+
+@m.query("invoice_seller", resource="parties", title="Tìm tổ chức theo mã số thuế trên hoá đơn",
+         internal=True, agent="deny", callers=("acct",),
+         why="Kế toán đối chiếu bên bán với nghĩa vụ đã ghi. Chỉ trả mã tổ chức đang hoạt động khớp chính xác MST, không tạo hay sửa hồ sơ.")
+async def invoice_seller(ctx: Ctx, inp: InvoiceSeller) -> UUID | None:
+    return await ctx.val("""SELECT p.id FROM parties.identifiers i JOIN parties.parties p ON p.id=i.party_id
+                            WHERE i.kind='tax_code' AND i.value=%s AND p.kind='organization' AND """ + ACTIVE,
+                         ("".join(inp.tax_code.split()),))
+
+
 class SupplierIn(Input):
     name: str
     kind: Literal["person", "organization"] = "organization"
