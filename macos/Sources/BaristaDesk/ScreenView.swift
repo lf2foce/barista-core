@@ -142,7 +142,7 @@ struct ScreenView: View {
         .padding(embedded ? 0 : 20)
         #if os(iOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let f = searchFilter { ScreenSearchBar(prompt: Self.searchPrompt(f), text: $term) }
+            if let f = searchFilter { ScreenSearchBar(prompt: searchPrompt(f), text: $term) }
         }
         .task(id: term) { await search() }
         .onAppear { term = searchFilter.flatMap { filters[$0.key]?.text } ?? ""; publishMenu() }
@@ -356,8 +356,8 @@ struct ScreenView: View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if !moreFields.isEmpty { panelButton }   // đứng đầu hàng: chip dài không đẩy nó ra ngoài mép
                     ForEach(split.inline.filter { Self.isChip($0) && $0.key != searchFilter?.key }) { f in compactFilter(f) }
-                    if !moreFields.isEmpty { panelButton }
                     ForEach(spec.actions.filter { $0.upload != nil }) { a in if let exts = a.upload { uploadButton(a, exts) } }
                 }
             }
@@ -408,6 +408,22 @@ struct ScreenView: View {
                 .background(Capsule().fill(Color.surface2))
             }
             .buttonStyle(.plain)
+        } else if f.kind == "bool" {
+            let on = filters[f.key]?.bool ?? f.default?.bool ?? false
+            Button {
+                filters[f.key] = on ? (f.default?.bool == true ? .bool(false) : nil) : .bool(true)
+                Task { await reload() }
+            } label: {
+                HStack(spacing: 4) {
+                    if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                    Text(f.label).lineLimit(1)
+                }
+                .font(.t12m).foregroundStyle(on ? Color.accent : Color.primary)
+                .padding(.horizontal, 10).frame(height: 32)
+                .background(Capsule().fill(on ? Color.accent.opacity(0.18) : Color.surface2))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
         } else {
             filterControl(f)
         }
@@ -619,9 +635,7 @@ struct ScreenView: View {
                 .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
             if t.rows.isEmpty {
-                ContentUnavailableView {
-                    Label(t.empty, systemImage: "tray")
-                } actions: {
+                EmptyState(text: t.empty) {
                     ForEach(t.emptyActions, id: \.title) { a in
                         Button(a.title) { run(a) }.buttonStyle(.borderedProminent)
                     }
@@ -651,7 +665,7 @@ struct ScreenView: View {
                           actions: { row in rowActions(row) },
                           more: Self.phone && moreLabel(t) != nil ? { if !loadingMore { Task { await loadMore() } } } : nil)
                     .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
-                    .frame(minHeight: 240)
+                    .frame(minHeight: Self.phone ? nil : 240)   // iPhone: ép cao thì vài dòng trôi giữa khoảng trống
                 if !Self.phone, let more = moreLabel(t) {
                     // trang phía server: "Hiện thêm" xin trang kế, nối vào bảng đang thấy (ô số vẫn tính trên cả tập)
                     Button { Task { await loadMore() } } label: {
@@ -682,9 +696,9 @@ struct ScreenView: View {
     }
 
     #if os(iOS)
-    private static func searchPrompt(_ f: FieldSpec) -> String {
-        guard f.label.hasPrefix("Tìm ("), f.label.hasSuffix(")") else { return f.label }
-        return "Tìm theo " + f.label.dropFirst(5).dropLast()
+    private func searchPrompt(_ f: FieldSpec) -> String {
+        if f.label.hasPrefix("Tìm ("), f.label.hasSuffix(")") { return "Tìm theo " + f.label.dropFirst(5).dropLast() }
+        return f.label.count > 8 ? f.label : "Tìm trong \(spec.title)"   // nhãn chỉ có "Tìm" ⇒ nói đang tìm ở đâu
     }
 
     /// Gõ xong một nhịp ⇒ máy chủ lọc trên TOÀN BỘ danh sách (không chỉ dòng đã tải).
@@ -966,17 +980,57 @@ struct FilterPanel: View {
     }
 }
 
+/// Chưa có dòng nào. iPhone: câu của máy chủ thường dài (nói cách để có dữ liệu) ⇒ chữ thường, không dùng tiêu đề cỡ lớn của hệ thống.
+struct EmptyState<Actions: View>: View {
+    let text: String
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        #if os(iOS)
+        VStack(spacing: 10) {
+            Image(systemName: "tray").font(.system(size: 26)).foregroundStyle(.tertiary)
+            Text(text).font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            actions
+        }
+        .padding(.horizontal, 16).padding(.vertical, 32)
+        .frame(maxWidth: .infinity)
+        #else
+        ContentUnavailableView { Label(text, systemImage: "tray") } actions: { actions }
+        #endif
+    }
+}
+
+extension EmptyState where Actions == EmptyView {
+    init(_ text: String) { self.init(text: text) { EmptyView() } }
+}
+
 struct KPIRow: View {
     let kpis: [KPI]
     var inset = false  // nằm trên mặt thẻ trắng ⇒ ô xám nhạt, không viền
     var onEdit: ((ActionSpec) -> Void)? = nil   // app tự ghép (0098): ô số có nút sửa ⇒ menu chuột phải
+    @State private var all = false
+    #if os(iOS)
+    private static let fold = 6   // iPhone: nhiều hơn chừng này ⇒ hiện 4 ô, danh sách không bị đẩy khỏi màn (6 ô = 3 hàng vẫn xem đủ)
+    #else
+    private static let fold = Int.max
+    #endif
     var body: some View {
         // ≤ 6 ô giãn đều cùng một hàng khi đủ rộng; hẹp vẫn ít nhất hai cột; dòng cuối ít ô ⇒ ô giãn hết dòng (web KpiRow)
         // chưa có gì thì ẩn (23/11/2026): ô 0 / trống không vẽ, cả hàng 0 thì không có hàng (cùng web `shownKpis`)
         let shown = kpis.filter(\.shown)
         if !shown.isEmpty {
-            KPIFlow(spacing: 10) {
-                ForEach(shown, id: \.label) { k in KPITile(k: k, inset: inset, onEdit: onEdit) }
+            let folded = !all && shown.count > Self.fold
+            VStack(alignment: .leading, spacing: 8) {
+                KPIFlow(spacing: 10) {
+                    ForEach(folded ? Array(shown.prefix(4)) : shown, id: \.label) { k in KPITile(k: k, inset: inset, onEdit: onEdit) }
+                }
+                if folded {
+                    Button { withAnimation(.snappy) { all = true } } label: {
+                        HStack(spacing: 4) { Text("Xem thêm \(shown.count - 4) chỉ số"); Image(systemName: "chevron.down") }
+                            .font(.t12m).foregroundStyle(Color.accent).padding(.vertical, 4).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
@@ -1103,12 +1157,21 @@ struct DataTable<Menu: View>: View {
     @State private var picked: Row?
     @State private var all = false
 
-    private var title: Column? { page.shownColumns.first { $0.format == "text" } ?? page.shownColumns.first { $0.format != "badge" } }
+    /// Tên dòng: cột chữ đầu tiên. Cột ấy lặp gần hết (mã dự án ở bảng hàng) thì lấy cột chữ NGẮN phân biệt được các dòng (mã căn).
+    private var title: Column? {
+        let texts = page.shownColumns.filter { $0.format == "text" }
+        guard let first = texts.first else { return page.shownColumns.first { $0.format != "badge" } }
+        let rows = page.rows.prefix(30)
+        guard rows.count >= 4 else { return first }
+        func distinct(_ c: Column) -> Double { Double(Set(rows.map { text($0, c) }).count) / Double(rows.count) }
+        guard distinct(first) < 0.5 else { return first }
+        return texts.dropFirst().first { c in distinct(c) >= 0.9 && rows.allSatisfy { (1...24).contains(text($0, c).count) } } ?? first
+    }
     private var badges: [Column] { page.shownColumns.filter { $0.format == "badge" } }
     private var money: Column? { page.shownColumns.first { $0.format == "money" } }
     private var date: Column? { page.shownColumns.first { ["date", "datetime"].contains($0.format) } }
     private var phone: Column? { page.shownColumns.first { $0.format == "phone" } }
-    private var others: [Column] {
+    private func others(_ title: Column?) -> [Column] {
         let used = Set([title?.key, money?.key, date?.key, phone?.key].compactMap { $0 })
         return page.shownColumns.filter { !used.contains($0.key) && $0.format != "badge" }
     }
@@ -1124,9 +1187,10 @@ struct DataTable<Menu: View>: View {
     }
 
     private var rows: some View {
-        LazyVStack(spacing: 0) {
+        let title = self.title   // tính một lần cho cả danh sách, không tính lại mỗi dòng
+        return LazyVStack(spacing: 0) {
             ForEach(shown) { row in
-                line(row)
+                line(row, title: title)
                 if row.id != shown.last?.id { Divider() }
             }
             if let limit, !all, page.rows.count > limit {
@@ -1146,9 +1210,9 @@ struct DataTable<Menu: View>: View {
 
     private func text(_ row: Row, _ c: Column) -> String { Fmt.cell(row.values[c.key], c.format, labels: c.labels) }
 
-    private func line(_ row: Row) -> some View {
+    private func line(_ row: Row, title: Column?) -> some View {
         let tags = badges.prefix(money == nil ? 2 : 1).filter { !text(row, $0).isEmpty }
-        let details = others.compactMap { c -> String? in
+        let details = others(title).compactMap { c -> String? in
             let v = text(row, c)
             if v.isEmpty { return nil }
             return ["money", "number", "percent"].contains(c.format) ? "\(c.label) \(v)" : v
@@ -1494,7 +1558,7 @@ struct OpenSheet: View {
             case .card(let c)?: CardView(page: c, onClose: { dismiss() }, onChanged: { Task { await load() } }, onOpen: { go($0) })
             case .table(let t)?:
                 if !t.note.isEmpty { Text(t.note).font(.t12).foregroundStyle(.secondary) }
-                if t.rows.isEmpty { ContentUnavailableView(t.empty, systemImage: "tray") }
+                if t.rows.isEmpty { EmptyState(t.empty) }
                 else { DataTable(page: t, selection: .constant([]), menu: { _ in EmptyView() }, open: { _ in }) }
             case nil: if error == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }

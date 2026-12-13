@@ -438,12 +438,7 @@ struct CardView: View {
             Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { action = $0 }
         case .list(let title, let items):
             section(title) {
-                VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                        if i > 0 { Divider() }
-                        ListRow(item: it) { o in open(OpenRequest(title: o.query, query: o.query, input: o.input)) }
-                    }
-                }
+                CappedList(items: items) { o in open(OpenRequest(title: o.query, query: o.query, input: o.input)) }
                 .padding(.horizontal, 12)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface2))
             }
@@ -743,6 +738,36 @@ struct TileView: View {
     }
 }
 
+/// Danh sách trong thẻ chỉ vẽ một đợt, "Xem thêm" mở đợt kế: máy chủ có khối trả hàng nghìn dòng,
+/// vẽ hết một lượt thì máy đứng và không ai đọc.
+private struct CappedList: View {
+    let items: [CardPage.ListItem]
+    let open: (CardPage.Open) -> Void
+    @State private var shown = Self.first
+    #if os(iOS)
+    static let first = 10, step = 30
+    #else
+    static let first = 30, step = 100
+    #endif
+
+    var body: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(items.prefix(shown).enumerated()), id: \.offset) { i, it in
+                if i > 0 { Divider() }
+                ListRow(item: it, open: open)
+            }
+            if items.count > shown {
+                Divider()
+                Button { withAnimation(.snappy) { shown += Self.step } } label: {
+                    HStack { Text("Xem thêm · còn \(Fmt.number(Double(items.count - shown))) dòng"); Spacer(); Image(systemName: "chevron.down") }
+                        .font(.t14m).foregroundStyle(Color.accent).padding(.vertical, 12).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 struct ListRow: View {
     let item: CardPage.ListItem
     let open: (CardPage.Open) -> Void
@@ -754,6 +779,7 @@ struct ListRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.t14)
                 if let s = item.subtitle, !s.isEmpty { Text(s).font(.t12).foregroundStyle(.secondary) }
+                if badgeBelow, let b = item.badge { Text(b).font(.t12m).foregroundStyle(Color.card(item.tone)) }
             }
             Spacer(minLength: 8)
             trailing
@@ -762,8 +788,17 @@ struct ListRow: View {
         .contentShape(Rectangle())
     }
 
+    /// iPhone: nhãn dài ("Chưa nên chi") đứng cột phải thì bóp tiêu đề thành ba dòng ⇒ xuống dưới tiêu đề.
+    private var badgeBelow: Bool {
+        #if os(iOS)
+        (item.badge?.count ?? 0) > 9
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder private var trailing: some View {
-        if let b = item.badge, !b.isEmpty { Text(b).font(.t12).foregroundStyle(.secondary).monospacedDigit() }
+        if !badgeBelow, let b = item.badge, !b.isEmpty { Text(b).font(.t12).foregroundStyle(.secondary).monospacedDigit() }
         if item.open != nil || item.ask != nil {
             Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
         }
@@ -787,6 +822,8 @@ struct BoardView: View {
     let onMove: (CardPage.Board.Card, String) async -> Bool
     let onOpen: (CardPage.Open) -> Void
     @State private var moved: [String: String] = [:]      // thẻ → cột mới (chờ trang tải lại)
+    @State private var opened: [String: Int] = [:]        // cột → số thẻ đang vẽ (cột dữ liệu thật có hàng trăm thẻ)
+    private static let columnStep = 20
     @State private var target: String?
 
     private var canMove: Bool { board.move != nil }
@@ -826,8 +863,15 @@ struct BoardView: View {
                 Spacer(minLength: 0)
             }
             if let sub = col.subtitle, !sub.isEmpty { Text(sub).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
-            VStack(spacing: 8) {
-                ForEach(cards) { card in cardView(card, in: col) }
+            LazyVStack(spacing: 8) {
+                ForEach(cards.prefix(opened[col.key] ?? Self.columnStep)) { card in cardView(card, in: col) }
+                if cards.count > (opened[col.key] ?? Self.columnStep) {
+                    Button { withAnimation(.snappy) { opened[col.key] = (opened[col.key] ?? Self.columnStep) + Self.columnStep } } label: {
+                        Text("Xem thêm · còn \(cards.count - (opened[col.key] ?? Self.columnStep))")
+                            .font(.t12m).foregroundStyle(Color.accent).frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
                 if cards.isEmpty {
                     Text(canMove ? "Kéo thẻ vào đây" : "Trống").font(.t12).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, minHeight: 44)

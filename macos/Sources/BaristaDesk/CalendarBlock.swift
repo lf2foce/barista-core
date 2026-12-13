@@ -109,12 +109,25 @@ struct CalendarBlockView: View {
     private var canNav: Bool { pick != nil && block.nav != nil }
     private var creators: [CalendarData.Creator] { block.create?.creators ?? [] }
     private var grid: Bool { block.view != "agenda" && width >= BlockLayout.wide }
+    /// iPhone: đầu lịch riêng (dải ngày trong tuần + hai chip + nút "+") thay cho sáu hàng điều khiển của thanh công cụ.
+    private var narrow: Bool {
+        #if os(iOS)
+        width < BlockLayout.wide
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            toolbar
-            if !block.note.isEmpty || !usedKinds.isEmpty { legend }
-            if grid { CalendarGrid(block: block, columns: columns, tap: tap) } else { CalendarList(block: block, tap: tap) }
+            if narrow {
+                phoneHeader
+            } else {
+                toolbar
+                if !block.note.isEmpty || !usedKinds.isEmpty { legend }
+            }
+            if grid { CalendarGrid(block: block, columns: columns, tap: tap) } else { CalendarList(block: block, narrow: narrow, tap: tap) }
+            if narrow && !block.note.isEmpty { Text(block.note).font(.t12).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -163,6 +176,102 @@ struct CalendarBlockView: View {
         .controlSize(.regular)
     }
 
+    // MARK: đầu lịch trên iPhone
+
+    private var phoneHeader: some View {
+        let nav = canNav ? block.nav : nil
+        let isToday = block.today >= block.start && block.today <= block.end
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                Text(CalendarDates.month(block.start)).font(.t16).lineLimit(1)
+                Spacer(minLength: 8)
+                if let nav {
+                    if !isToday { Button("Hôm nay") { pick?.set(nav.param_on, nil) }.font(.t14m).padding(.trailing, 6) }
+                    stepButton("chevron.left", "Trước") { pick?.set(nav.param_on, nav.prev) }
+                    stepButton("chevron.right", "Sau") { pick?.set(nav.param_on, nav.next) }
+                }
+                if !creators.isEmpty {
+                    Button { adding = true } label: {
+                        Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 34, height: 34).background(Circle().fill(Color.accent))
+                    }
+                    .buttonStyle(.plain).padding(.leading, 4).accessibilityLabel("Thêm lịch")
+                }
+            }
+            if let nav {
+                weekStrip(nav)
+                HStack(spacing: 6) {
+                    if let who = nav.who {
+                        Menu {
+                            Picker("Lịch của", selection: Binding(get: { who.current }, set: { pick?.set(who.param, $0) })) {
+                                ForEach(who.options, id: \.key) { Text($0.title).tag($0.key) }
+                            }
+                            if who.current != "me", let unit = nav.unit {
+                                Picker("Đơn vị", selection: Binding(get: { unit.current }, set: { pick?.set(unit.param, $0.isEmpty ? nil : $0) })) {
+                                    ForEach(unit.options, id: \.key) { Text($0.title).tag($0.key) }
+                                }
+                                .pickerStyle(.menu)
+                            }
+                        } label: {
+                            chipLabel(who.current != "me" ? nav.unit.flatMap { u in u.options.first { $0.key == u.current }?.title } ?? title(who) : title(who))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Menu {
+                        Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
+                            ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
+                        }
+                    } label: {
+                        chipLabel(nav.views.first { $0.key == block.view }?.title ?? "Xem theo")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func title(_ p: CalendarData.Pick) -> String { p.options.first { $0.key == p.current }?.title ?? "" }
+
+    private func chipLabel(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .font(.t12m).foregroundStyle(Color.primary).padding(.horizontal, 12).frame(height: 32)
+        .background(Capsule().fill(Color.surface2))
+    }
+
+    private func stepButton(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    /// Bảy ngày của tuần đang xem: chạm một ngày ⇒ xem ngày đó; chấm dưới ngày = có lịch (chỉ biết với ngày máy chủ vừa gửi).
+    private func weekStrip(_ nav: CalendarData.Nav) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(CalendarDates.week(of: block.start).enumerated()), id: \.element) { n, day in
+                let selected = block.view == "day" && day == block.start
+                let busy = block.items.contains { $0.day <= day && String($0.end.prefix(10)) >= day }
+                Button {
+                    if block.view != "day" { pick?.set(nav.param_view, "day") }
+                    pick?.set(nav.param_on, day)
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(CalendarDates.weekdays[n]).font(.t12).foregroundStyle(.secondary)
+                        Text("\(CalendarDates.dayNumber(day))").font(.t14m).monospacedDigit()
+                            .foregroundStyle(selected ? Color.white : (day == block.today ? Color.accent : Color.primary))
+                            .frame(width: 32, height: 32).background(Circle().fill(selected ? Color.accent : Color.clear))
+                        Circle().fill(busy ? Color.secondary : Color.clear).frame(width: 4, height: 4)
+                    }
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ngày \(CalendarDates.dayNumber(day))")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
     private var usedKinds: [CalendarData.Kind] {
         let used = Set(block.items.compactMap(\.kind))
         return block.kinds.filter { used.contains($0.key) }
@@ -184,6 +293,35 @@ struct CalendarBlockView: View {
             return block.lanes.map { .init(id: $0.key, title: $0.title, subtitle: $0.subtitle ?? "", day: block.start, lane: $0.key) }   // tên / phụ đề do server đặt (vd "Tôi" · tên)
         }
         return block.days.map { .init(id: $0.on, title: $0.label, subtitle: $0.on == block.today ? "Hôm nay" : "", day: $0.on, lane: nil) }
+    }
+}
+
+/// Phép tính ngày của lịch trên chuỗi "yyyy-mm-dd" máy chủ gửi (giờ công ty) — không đọc đồng hồ / múi máy; tuần bắt đầu thứ Hai.
+enum CalendarDates {
+    static let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+    private static let cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+    private static func parts(_ s: String) -> [Int] { s.prefix(10).split(separator: "-").compactMap { Int($0) } }
+    private static func date(_ s: String) -> Date? {
+        let p = parts(s)
+        return p.count == 3 ? cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) : nil
+    }
+    static func dayNumber(_ s: String) -> Int { parts(s).last ?? 0 }
+    static func month(_ s: String) -> String {
+        let p = parts(s)
+        return p.count == 3 ? "Tháng \(p[1]), \(p[0])" : s
+    }
+    static func week(of s: String) -> [String] {
+        guard let d = date(s), let monday = cal.date(byAdding: .day, value: -((cal.component(.weekday, from: d) + 5) % 7), to: d) else { return [] }
+        return (0..<7).compactMap { n in
+            cal.date(byAdding: .day, value: n, to: monday).map { x in
+                let c = cal.dateComponents([.year, .month, .day], from: x)
+                return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+            }
+        }
     }
 }
 
@@ -334,6 +472,7 @@ struct CalendarGrid: View {
 
 struct CalendarList: View {
     let block: CalendarData
+    var narrow = false
     let tap: (CalendarData.Item) -> Void
 
     static func color(_ i: CalendarData.Item) -> Color { i.busy == true ? .gray : (Color.named(i.tone) ?? .accentColor) }
@@ -348,7 +487,8 @@ struct CalendarList: View {
 
     var body: some View {
         if block.items.isEmpty {
-            Text(block.empty).font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
+            // câu trống của máy chủ nói thao tác trên lưới giờ (bấm đúp, kéo) — iPhone không có lưới
+            Text(narrow ? "Chưa có lịch." : block.empty).font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
         } else {
             VStack(alignment: .leading, spacing: 14) {
@@ -382,7 +522,8 @@ struct CalendarList: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(i.busy == true ? "Bận" : i.title).font(.t14m).lineLimit(2)
                 let lane = block.lanes.count > 1 ? block.lanes.first { $0.key == i.lane }?.title : nil
-                let sub = [i.subtitle, lane].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let kind = narrow ? block.kinds.first { $0.key == i.kind }?.label : nil
+                let sub = [kind, i.subtitle, lane].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !sub.isEmpty { Text(sub).font(.t12).foregroundStyle(.secondary).lineLimit(2) }
             }
             Spacer(minLength: 0)

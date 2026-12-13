@@ -535,7 +535,7 @@ private struct StaticPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 if !t.kpis.isEmpty { KPIRow(kpis: t.kpis, inset: true) }
                 if !t.note.isEmpty { ClampNote(text: t.note) }
-                if t.rows.isEmpty { ContentUnavailableView(t.empty, systemImage: "tray") }
+                if t.rows.isEmpty { EmptyState(t.empty) }
                 else { DataTable(page: t, selection: .constant([]), menu: { _ in EmptyView() }, open: { _ in }).cardSurface(radius: 12) }
             }
         }

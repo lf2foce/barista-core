@@ -232,11 +232,19 @@ struct ChartCard: View, Equatable {
 
     @ViewBuilder private var chart: some View {
         switch block.kind {
-        case "line", "area": lineChart.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
+        case "line", "area":
+            VStack(alignment: .leading, spacing: 8) {
+                lineChart.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
+                if multi { legend }
+            }
         case "hbar": hbar
         case "donut": donut
         case "funnel": funnel
-        case "combo": combo.frame(height: 220 + xFit.extra).padding(.leading, slantPad)
+        case "combo":
+            VStack(alignment: .leading, spacing: 8) {   // chú giải đứng NGOÀI khung hình: chèn bên trong thì hai dòng tràn khỏi thẻ
+                combo.frame(height: 220 + xFit.extra).padding(.leading, slantPad)
+                if multi { legend }
+            }
         case "scatter": scatter.frame(height: 240)
         case "treemap": TreemapView(block: block, sel: pickSel, onPick: clickable ? { pickAt($0) } : nil).frame(height: 260)
         default: bars.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
@@ -354,7 +362,6 @@ struct ChartCard: View, Equatable {
         .chartXAxis { xAxis }
         .chartLegend(.hidden)
         .modifier(ChartInspection(block: block, onPick: clickable ? { pickAt($0) } : nil))
-        .safeAreaInset(edge: .bottom, spacing: 8) { if multi { legend } }
     }
 
     /// Chú giải tự xuống dòng (chuỗi nhiều tên dài không chồng nhau).
@@ -394,7 +401,6 @@ struct ChartCard: View, Equatable {
         .chartYAxis { yAxis }
         .chartXAxis { xAxis }
         .modifier(ChartInspection(block: block, onPick: nil))
-        .safeAreaInset(edge: .bottom, spacing: 8) { if multi { legend } }
     }
 
     // MARK: scatter (0173) — mỗi nhãn một điểm: hoành độ series[0].x (đơn vị unit_right), tung độ values

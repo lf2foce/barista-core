@@ -266,7 +266,7 @@ struct FlowRow: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
         for v in subviews {
             let s = v.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > width { y += row + spacing; x = 0; row = 0 }
+            if x > 0 && x + s.width > width + 0.5 { y += row + spacing; x = 0; row = 0 }
             x += s.width + spacing
             row = max(row, s.height)
             widest = max(widest, x - spacing)
@@ -280,7 +280,7 @@ struct FlowRow: Layout {
         var x: CGFloat = 0
         for v in subviews {
             let s = v.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > bounds.width { rows.append([]); x = 0 }
+            if x > 0 && x + s.width > bounds.width + 0.5 { rows.append([]); x = 0 }   // +0.5: bề ngang vừa khít bị làm tròn hụt ⇒ mục cuối rớt hàng, tràn khỏi thẻ
             rows[rows.count - 1].append((v, s))
             x += s.width + spacing
         }
