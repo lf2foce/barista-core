@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -12,6 +12,12 @@ from barista.api import Conflict, Ctx, Denied, Event, Input, Invalid, NoInput, N
 from barista.kernel import registry
 from barista.kernel.text import snake_from_name
 from barista.modules.flow import ITEM_STATUS, TASKS_OPEN, _case_open, _task_item, _team_id, m
+
+# Older imports created stage tasks. Keep them on the case for audit, never in live queues.
+# A person may still explicitly assign a new task on an imported case.
+LIVE_TASK: LiteralString = """(t.origin <> 'stage' OR NOT EXISTS (
+    SELECT 1 FROM flow.cases h WHERE h.tenant_id=t.tenant_id AND h.id=t.case_id AND h.historical))"""
+
 
 # ── Mẫu quy trình: cú pháp chữ ──
 #
@@ -243,7 +249,7 @@ def _starter_block(has_any: bool) -> dict[str, Any]:
 async def templates(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all(
         """SELECT t.id, t.key, t.version, t.name, t.subject_kind, t.auto_open, t.follow, t.stages, t.created_at, u.name AS by_name,
-                  (SELECT count(*) FROM flow.cases c WHERE c.template_id = t.id AND c.status = 'open') AS open_cases
+                  (SELECT count(*) FROM flow.cases c WHERE c.template_id = t.id AND c.status = 'open' AND NOT c.historical) AS open_cases
            FROM flow.templates t LEFT JOIN core.users u ON u.id = t.created_by WHERE t.is_active ORDER BY t.name""")
     for r in rows:
         r["summary"] = summary(r.pop("stages"))
@@ -437,6 +443,8 @@ async def sync(ctx: Ctx, inp: SyncIn) -> dict[str, Any]:
 async def _stage_tasks(ctx: Ctx, case: dict[str, Any], stage: dict[str, Any]) -> None:
     """Việc tự sinh của một chặng — không trùng khi vào lại chặng. Việc giao "người phụ trách hồ sơ" mà hồ sơ CHƯA có người lẫn đội (người phụ trách
     nghỉ…) ⇒ CHỜ, không sinh việc vô chủ; ``sync`` gọi lại khi đối tượng có người phụ trách."""
+    if case["historical"]:
+        return
     for t in stage["tasks"]:
         if await ctx.val("SELECT 1 FROM flow.tasks WHERE case_id = %s AND stage_key = %s AND title = %s", (case["id"], stage["key"], t["title"])):
             continue   # vào lại chặng (sau khi bị trả về rồi đạt): không sinh việc trùng
@@ -522,8 +530,8 @@ async def open_case(ctx: Ctx, inp: OpenCase) -> dict[str, Any]:
         if owner is None:
             raise NotFound(f"Không có người {inp.owner_email}")
     team = await ctx.home_team(owner)
-    cid = await ctx.val("INSERT INTO flow.cases (template_id, title, owner_id, team_id) VALUES (%s, %s, %s, %s) RETURNING id",
-                        (tpl["id"], inp.title, owner, team))
+    cid = await ctx.val("INSERT INTO flow.cases (template_id, title, owner_id, team_id, historical) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                        (tpl["id"], inp.title, owner, team, ctx.historical))
     await _event(ctx, cid, "opened", {"template": tpl["key"], "version": tpl["version"]})
     await ctx.call_system("flow.sync", case_id=cid)
     await _follow_case(ctx, {"id": cid, "title": inp.title, "owner_id": owner, "status": "open"}, tpl)
@@ -598,6 +606,8 @@ async def case_view(ctx: Ctx, inp: CaseView) -> dict[str, Any]:
     blocks: list[dict[str, Any]] = []
     if case["status"] == "cancelled":
         blocks.append(ui.b_callout("bad", "Hồ sơ đã huỷ", "Đối tượng của hồ sơ đã bị huỷ."))
+    elif case["historical"]:
+        blocks.append(ui.b_callout("muted", "Hồ sơ tham chiếu", "Các việc tự sinh theo chặng khi nhập dữ liệu cũ không vào danh sách cần làm."))
     elif cur is None:
         blocks.append(ui.b_callout("ok", "Hồ sơ đã đủ", "Mọi chặng đã đạt."))
     else:
@@ -609,6 +619,11 @@ async def case_view(ctx: Ctx, inp: CaseView) -> dict[str, Any]:
     blocks.append(ui.b_stages(ev["stages"]))
     tasks = await ctx.all("SELECT t.*, u.name AS who FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id"
                           " WHERE t.case_id = %s AND t.status NOT IN ('cancelled') ORDER BY t.status = 'done', t.due_on NULLS LAST", (case["id"],))
+    if case["historical"]:
+        archived = [{"title": t["title"], "badge": "Tham chiếu", "tone": "muted"} for t in tasks if t["origin"] == "stage"]
+        if archived:
+            blocks.append(ui.b_list(archived, "Việc tự sinh khi nhập dữ liệu"))
+        tasks = [t for t in tasks if t["origin"] != "stage"]
     if tasks:
         blocks.append(ui.b_list([_task_item(t) for t in tasks], "Việc của hồ sơ"))
     # MỘT luồng trao đổi cho một hồ sơ (ADR 0270 mục E): hồ sơ theo chặng BÁM một đối tượng (đơn, giao dịch…) trao đổi ở luồng của CHÍNH đối tượng đó —
@@ -698,7 +713,7 @@ async def needs_action(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     tasks = await ctx.all(
         """SELECT t.id, t.title, t.status, t.due_on, t.notes, t.case_id, t.origin, u.name AS who, tm.name AS team
            FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id LEFT JOIN core.teams tm ON tm.id = t.team_id
-           WHERE t.status IN ('todo', 'doing', 'blocked') AND (t.status = 'blocked' OR t.due_on < core.today())
+           WHERE """ + LIVE_TASK + """ AND t.status IN ('todo', 'doing', 'blocked') AND (t.status = 'blocked' OR t.due_on < core.today())
            ORDER BY t.due_on NULLS LAST LIMIT 100""")
     task_items = [{"title": r["title"],
                    "subtitle": " · ".join(x for x in [
@@ -780,7 +795,7 @@ CASE_RULES = ("Hãy: (1) xem hồ sơ (flow.case) và việc đang mở; (2) so�
 async def _follow_case(ctx: Ctx, case: dict[str, Any], tpl: dict[str, Any], *, handoff: bool = False) -> None:
     """Mẫu có ``follow`` và hồ sơ đang mở có người phụ trách ⇒ trợ lý của người đó cầm hồ sơ: một việc theo dõi loại ``case`` (``work.open``); đổi
     người phụ trách ⇒ ``work.handoff`` (việc cũ dừng, việc mới cho người mới — không việc nào chạy bằng quyền người không còn giữ hồ sơ)."""
-    if not tpl.get("follow") or not case.get("owner_id") or case.get("status") != "open":
+    if ctx.historical or case.get("historical") or not tpl.get("follow") or not case.get("owner_id") or case.get("status") != "open":
         return
     title = f"Hồ sơ: {case['title']}"[:300]
     if handoff:
