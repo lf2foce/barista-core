@@ -585,57 +585,51 @@ struct PhoneCanvas: View {
 
     var body: some View {
         let ws = module
-        let chips: [ScreenSpec] = desk.builder != nil ? [] : (ws?.screens ?? desk.contextPins)
         VStack(spacing: 10) {
-            HStack(spacing: 4) {
-                Text(desk.builder != nil ? "Xem trước app" : ws?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
-                Spacer(minLength: 8)
-                // 03/12: cùng dáng đầu khung chat — "thẻ đã mở" + "tải lại" chung một viên kính, "thu xuống" là viên tròn riêng
-                HStack(spacing: 0) {
-                    if desk.canvas.count > 1 { opened }
-                    Button { desk.canvasRev += 1 } label: { PhoneHeaderGlyph(symbol: "arrow.clockwise") }
-                        .buttonStyle(.plain).accessibilityLabel("Tải lại")
+            // MỘT đầu khung (duyệt 13/12): phân hệ chữ nhỏ, tên màn ▾ để đổi màn, "…" và một nút đóng — thẻ bên dưới không vẽ đầu riêng
+            HStack(spacing: 8) {
+                SwiftUI.Menu { switcher(ws) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let ws { Text(ws.title).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
+                        HStack(spacing: 5) {
+                            Text(heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
+                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(Color.primary).contentShape(Rectangle())
                 }
-                .padding(.horizontal, 2)
-                .modifier(PhoneGlass(shape: Capsule()))
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .accessibilityHint("Chọn màn khác")
+                Spacer(minLength: 4)
+                SwiftUI.Menu {
+                    Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
+                    if desk.canvas.count > 1 {
+                        Button("Đóng các thẻ khác", systemImage: "xmark.square", role: .destructive) {
+                            withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+                        .frame(width: 40, height: 40).contentShape(Circle())
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Thêm")
                 Button { dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+                    Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary)
                         .frame(width: 40, height: 40).contentShape(Circle())
                 }
                 .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Về trò chuyện")
-                    .padding(.leading, 6)
             }
-            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 10)
-
-            if desk.builder == nil && (!chips.isEmpty || desk.inboxCount > 0) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
-                                chip("checkmark.seal.fill", "\(desk.inboxCount) chờ duyệt", .white, fill: .ok, on: desk.activeId == CanvasItem.screen(inbox).id) {
-                                    desk.open(.screen(inbox), show: true)
-                                }
-                            }
-                            ForEach(chips) { s in
-                                chip(s.icon, s.title, s.tintColor, on: desk.activeId == CanvasItem.screen(s).id) { desk.open(.screen(s), show: true) }
-                                    .id(CanvasItem.screen(s).id)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                    .onAppear { proxy.scrollTo(desk.activeId, anchor: .center) }
-                    .onChange(of: desk.activeId) { withAnimation(.snappy) { proxy.scrollTo(desk.activeId, anchor: .center) } }
-                }
-            }
+            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 14)
 
             if let hero = desk.active {
-                CardFrame(item: hero)
+                CardFrame(item: hero, headless: true)
                     .id(hero.id)
                     .padding(.horizontal, 12).padding(.bottom, 8)
                     .transition(.opacity)
             } else {
                 Spacer()
-                Text("Hỏi trợ lý hoặc bấm một mục ở trên — thông tin sẽ hiện ở đây.")
+                Text("Hỏi trợ lý hoặc chọn một màn ở tiêu đề — thông tin sẽ hiện ở đây.")
                     .font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(32)
                 Spacer()
             }
@@ -645,44 +639,36 @@ struct PhoneCanvas: View {
         .animation(.snappy, value: desk.activeId)
     }
 
-    /// Thẻ đã mở (nhiều hơn một): menu chuyển thẻ / đóng thẻ khác — thay hàng chip thứ hai.
-    private var opened: some View {
-        Menu {
-            ForEach(desk.canvas) { c in
-                Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
-                    Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
-                }
-            }
-            Divider()
-            Button(role: .destructive) { withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } } } label: {
-                Label("Đóng các thẻ khác", systemImage: "xmark")
-            }
-        } label: {
-            // biểu tượng chồng thẻ + số đứng cạnh (như nút "Khung làm việc" ở khung chat) — thay ô vuông có số
-            HStack(spacing: 5) {
-                Image(systemName: "rectangle.stack").font(.system(size: 16, weight: .medium))
-                Text("\(desk.canvas.count)").font(.t16).monospacedDigit()
-            }
-            .foregroundStyle(Color.primary).padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel("\(desk.canvas.count) thẻ đã mở")
+    /// Đầu khung nói tên MÀN đang xem; thẻ đề xuất / kết quả tự có đầu riêng bên trong ⇒ giữ tên chung.
+    private var heading: String {
+        if desk.builder != nil { return "Xem trước app" }
+        if case .screen(let s)? = desk.active { return s.title }
+        return "Khung làm việc"
     }
 
-    /// Một mục menu con: biểu tượng tô màu + ĐỦ tên, viên bằng chiều cao; mục đang mở tô nền + viền.
-    private func chip(_ icon: String, _ label: String, _ tint: Color, fill: Color? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy) { action() } } label: {
-            HStack(spacing: 6) {
-                Image(systemName: SymbolMap.name(icon)).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
-                Text(label).font(.t14m).lineLimit(1)
-                    .foregroundStyle(fill != nil ? Color.white : on ? Color.primary : Color.secondary)
+    /// Menu đổi màn: phiếu chờ duyệt, các màn của phân hệ (không thuộc phân hệ nào ⇒ màn ghim), rồi các thẻ đã mở.
+    @ViewBuilder private func switcher(_ ws: Workspace?) -> some View {
+        if desk.builder == nil {
+            if let inbox = desk.manifest?.inbox, desk.inboxCount > 0 {
+                Button("\(desk.inboxCount) chờ duyệt", systemImage: "checkmark.seal.fill") { desk.open(.screen(inbox), show: true) }
             }
-            .padding(.horizontal, 12).frame(height: 34)
-            .background(Capsule().fill(fill ?? (on ? Color.surface : Color.primary.opacity(0.05))))
-            .overlay(Capsule().strokeBorder(on ? Color.accent : Color.clear, lineWidth: 1.2))
-            .contentShape(Capsule())
+            Section(ws?.title ?? "Đang ghim") {
+                ForEach(ws?.screens ?? desk.contextPins) { s in
+                    Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
+                        Label(s.title, systemImage: desk.activeId == CanvasItem.screen(s).id ? "checkmark" : SymbolMap.name(s.icon))
+                    }
+                }
+            }
         }
-        .buttonStyle(.plain)
+        if desk.canvas.count > 1 {
+            Section("Đã mở") {
+                ForEach(desk.canvas) { c in
+                    Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
+                        Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
+                    }
+                }
+            }
+        }
     }
 }
 

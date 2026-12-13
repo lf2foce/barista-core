@@ -105,7 +105,8 @@ struct ScreenView: View {
 
     /// NHÓM TAB (rà màn 06/12/2026): màn có ``tab_group`` ⇒ thanh tab của cả nhóm; chọn tab = mở màn đó tại chỗ (mỗi tab là màn riêng).
     @ViewBuilder private var tabStrip: some View {
-        if let group = spec.tab_group, group.count > 1, let desk = deskEnv,
+        // iPhone, đầu khung đã có tên màn ▾ (liệt kê cả nhóm) ⇒ không vẽ thêm hàng tab
+        if let group = spec.tab_group, group.count > 1, !(Self.phone && head == nil && embedded), let desk = deskEnv,
            let ws = desk.manifest?.workspaces.first(where: { $0.screens.contains { $0.key == spec.key && $0.query == spec.query } }) {
             let tabs = group.compactMap { t in ws.screens.first { $0.key == t.key }.map { (t.title, $0) } }
             if tabs.count > 1 {
@@ -624,10 +625,12 @@ struct ScreenView: View {
                 DataTable(page: t, selection: $selection, scrolls: scrolls,
                           menu: { row in rowMenu(row) },
                           open: { row in open(row) },
-                          activate: spec.row_click == nil ? nil : { row in activate(row) })
+                          activate: spec.row_click == nil ? nil : { row in activate(row) },
+                          actions: { row in rowActions(row) },
+                          more: Self.phone && moreLabel(t) != nil ? { if !loadingMore { Task { await loadMore() } } } : nil)
                     .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
                     .frame(minHeight: 240)
-                if let more = moreLabel(t) {
+                if !Self.phone, let more = moreLabel(t) {
                     // trang phía server: "Hiện thêm" xin trang kế, nối vào bảng đang thấy (ô số vẫn tính trên cả tập)
                     Button { Task { await loadMore() } } label: {
                         HStack(spacing: 6) { if loadingMore { ProgressView().controlSize(.small) }; Text(more) }
@@ -654,6 +657,13 @@ struct ScreenView: View {
             Divider()
             Button(o.title.isEmpty ? "Mở" : o.title) { open(row) }
         }
+    }
+
+    private func rowActions(_ row: Row) -> [RowAction] {
+        var out = spec.row_actions.filter { $0.applies(to: row) }
+            .map { a in RowAction(title: a.title, destructive: a.style == "destructive") { form = FormRequest(action: a, row: row) } }
+        if let o = spec.open { out.append(RowAction(title: o.title.isEmpty ? "Mở" : o.title, destructive: false) { open(row) }) }
+        return out
     }
 
     private func rowBar(_ row: Row) -> some View {
@@ -952,6 +962,14 @@ struct KPITile: View {
     }
 }
 
+/// Một thao tác trên một dòng (tờ đáy của iPhone).
+struct RowAction: Identifiable {
+    let title: String
+    let destructive: Bool
+    let run: () -> Void
+    var id: String { title }
+}
+
 #if os(macOS)
 struct DataTable<Menu: View>: View {
     let page: TablePage
@@ -961,6 +979,9 @@ struct DataTable<Menu: View>: View {
     let open: (Row) -> Void
     /// Bấm MỘT lần (màn khai ``row_click``): chọn dòng bằng chuột ⇒ mở luôn. ⌘ / ⇧-bấm, phím mũi tên: chỉ chọn như cũ.
     var activate: ((Row) -> Void)? = nil
+    var actions: ((Row) -> [RowAction])? = nil   // iPhone dùng; Mac: menu chuột phải
+    var limit: Int? = nil
+    var more: (() -> Void)? = nil
     @State private var activatedAt = Date.distantPast   // bấm đúp ngay sau bấm-mở: không mở lần hai
 
     var body: some View {
@@ -1010,81 +1031,138 @@ struct DataTable<Menu: View>: View {
     }
 }
 #else
-/// iPhone: bảng nhiều cột không vừa màn hình (``Table`` của SwiftUI chỉ hiện cột đầu) ⇒ mỗi dòng là MỘT THẺ: tên + nhãn ở đầu, các cột
-/// còn lại thành cặp "nhãn: giá trị". Chạm = chọn dòng (hiện thanh thao tác của màn), giữ = menu thao tác, SĐT chạm để gọi.
+/// iPhone: bảng nhiều cột không vừa màn hình ⇒ mỗi dòng HAI hàng gọn (tên · nhãn · số tiền; người / dự án · ngày hoặc nút gọi), ngăn bằng vạch mảnh.
+/// Chạm ⇒ tờ đáy có ĐỦ các cột và thao tác của dòng (màn khai ``row_click`` thì mở thẳng như cũ); giữ = menu thao tác; SĐT chạm để gọi.
 struct DataTable<Menu: View>: View {
     let page: TablePage
     @Binding var selection: Set<Row.ID>
     var scrolls = true   // iPhone: false khi cả màn đã nằm trong một vùng cuộn (ScreenView.tableArea) — tránh cuộn lồng cuộn
     @ViewBuilder let menu: (Row) -> Menu
     let open: (Row) -> Void
-    /// Chạm MỘT lần (màn khai ``row_click``): chọn thẻ rồi mở luôn; giữ = menu thao tác như cũ.
+    /// Chạm MỘT lần (màn khai ``row_click``): mở luôn; giữ = menu thao tác như cũ.
     var activate: ((Row) -> Void)? = nil
+    var actions: ((Row) -> [RowAction])? = nil
+    /// Bảng còn nội dung khác đứng sau ⇒ chỉ vài dòng đầu + "Xem tất cả".
+    var limit: Int? = nil
+    /// Phía máy chủ còn trang ⇒ cuộn tới cuối là xin tiếp.
+    var more: (() -> Void)? = nil
+    @State private var picked: Row?
+    @State private var all = false
 
     private var title: Column? { page.shownColumns.first { $0.format == "text" } ?? page.shownColumns.first { $0.format != "badge" } }
     private var badges: [Column] { page.shownColumns.filter { $0.format == "badge" } }
-    private var rest: [Column] { page.shownColumns.filter { $0.key != title?.key && $0.format != "badge" } }
+    private var money: Column? { page.shownColumns.first { $0.format == "money" } }
+    private var date: Column? { page.shownColumns.first { ["date", "datetime"].contains($0.format) } }
+    private var phone: Column? { page.shownColumns.first { $0.format == "phone" } }
+    private var others: [Column] {
+        let used = Set([title?.key, money?.key, date?.key, phone?.key].compactMap { $0 })
+        return page.shownColumns.filter { !used.contains($0.key) && $0.format != "badge" }
+    }
+    private var shown: [Row] { if let limit, !all { Array(page.rows.prefix(limit)) } else { page.rows } }
 
     var body: some View {
-        if scrolls {
-            ScrollView { rows }
-        } else {
-            rows
+        Group {
+            if scrolls { ScrollView { rows } } else { rows }
+        }
+        .sheet(item: $picked) { row in
+            RowSheet(title: title.map { text(row, $0) } ?? "", columns: page.shownColumns, row: row, actions: actions?(row) ?? [])
         }
     }
 
     private var rows: some View {
         LazyVStack(spacing: 0) {
-            ForEach(page.rows) { row in
-                card(row)
-                if row.id != page.rows.last?.id { Divider() }   // dòng ngăn bằng vạch mảnh, không hộp — thẻ ngoài là viền duy nhất
+            ForEach(shown) { row in
+                line(row)
+                if row.id != shown.last?.id { Divider() }
+            }
+            if let limit, !all, page.rows.count > limit {
+                Divider()
+                Button { withAnimation(.snappy) { all = true } } label: {
+                    HStack { Text("Xem tất cả \(Fmt.number(Double(page.paging?.total ?? page.rows.count))) dòng"); Spacer(); Image(systemName: "chevron.down") }
+                        .font(.t14m).foregroundStyle(Color.accent).padding(.vertical, 12).padding(.horizontal, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if let more {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .id(page.rows.count)   // trang mới về ⇒ dấu cuối mới, cuộn tới lại xin tiếp
+                    .onAppear(perform: more)
             }
         }
     }
 
-    @ViewBuilder
-    private func card(_ row: Row) -> some View {
-        let picked = selection.contains(row.id)
-        VStack(alignment: .leading, spacing: 8) {
+    private func text(_ row: Row, _ c: Column) -> String { Fmt.cell(row.values[c.key], c.format, labels: c.labels) }
+
+    private func line(_ row: Row) -> some View {
+        let tags = badges.prefix(money == nil ? 2 : 1).filter { !text(row, $0).isEmpty }
+        let details = others.compactMap { c -> String? in
+            let v = text(row, c)
+            if v.isEmpty { return nil }
+            return ["money", "number", "percent"].contains(c.format) ? "\(c.label) \(v)" : v
+        }.prefix(3).joined(separator: " · ")
+        let call = phone.map { text(row, $0) } ?? ""
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let t = title {
-                    Text(Fmt.cell(row.values[t.key], t.format, labels: t.labels)).font(.t14m).lineLimit(2)
-                }
+                if let t = title { Text(text(row, t)).font(.t14m).lineLimit(1).layoutPriority(1) }
+                ForEach(tags) { b in Badge(text: text(row, b), tone: b.tones?[row.values[b.key]?.text ?? ""]) }
                 Spacer(minLength: 4)
-                ForEach(badges) { b in
-                    let text = Fmt.cell(row.values[b.key], b.format, labels: b.labels)
-                    if !text.isEmpty { Badge(text: text, tone: b.tones?[row.values[b.key]?.text ?? ""]) }
-                }
+                if let m = money { Text(text(row, m)).font(.t14m).monospacedDigit().lineLimit(1).layoutPriority(2) }
             }
-            ForEach(rest) { c in
-                let text = Fmt.cell(row.values[c.key], c.format, labels: c.labels)
-                if !text.isEmpty {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(c.label).font(.t12).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
-                        if c.format == "phone", !text.contains("•"), let url = URL(string: "tel:" + text.filter { $0.isNumber || $0 == "+" }) {   // số đã che (0214): không thành link
-                            Link(destination: url) { Label(text, systemImage: "phone.fill").font(.t12m) }
-                        } else {
-                            Text(text).font(.t12).foregroundStyle((row.values[c.key]?.double ?? 0) < 0 && ["money", "number", "percent"].contains(c.format) ? Color.red : Color.primary)
-                                .multilineTextAlignment(.leading)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(details).font(.t12).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if !call.isEmpty, !call.contains("•"), let url = URL(string: "tel:" + call.filter { $0.isNumber || $0 == "+" }) {
+                    Link(destination: url) { Image(systemName: "phone.fill").font(.t14m).frame(width: 32, height: 24) }.accessibilityLabel("Gọi \(call)")
+                } else if let d = date { Text(text(row, d)).font(.t12).foregroundStyle(.secondary) }
             }
         }
-        .padding(.vertical, 12).padding(.horizontal, 4)
+        .padding(.vertical, 10).padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(picked ? Color.accent.opacity(0.14) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture {
             if let activate {
-                selection = [row.id]   // vẫn chọn: thanh thao tác của dòng còn đó sau khi đóng chi tiết
+                selection = [row.id]
                 activate(row)
             } else {
-                selection = picked ? [] : [row.id]
+                picked = row
             }
         }
-        .contextMenu { menu(row); Button("Mở") { open(row) } }
+        .contextMenu { menu(row) }
+    }
+}
+
+/// Một dòng mở ra ở đáy: đủ các cột, rồi thao tác của dòng. Đóng tờ trước rồi mới chạy (hai tờ chồng nhau iOS không mở được).
+private struct RowSheet: View {
+    let title: String
+    let columns: [Column]
+    let row: Row
+    let actions: [RowAction]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !actions.isEmpty {
+                    Section {
+                        ForEach(actions) { a in
+                            Button(role: a.destructive ? .destructive : nil) {
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { a.run() }
+                            } label: { Text(a.title).font(.t16) }
+                        }
+                    }
+                }
+                Section {
+                    ForEach(columns) { c in
+                        let v = Fmt.cell(row.values[c.key], c.format, labels: c.labels)
+                        if !v.isEmpty { LabeledContent { Text(v).font(.t14).multilineTextAlignment(.trailing) } label: { Text(c.label).font(.t12) } }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 #endif

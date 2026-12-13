@@ -378,7 +378,14 @@ struct CardView: View {
             DataTable(page: t, selection: .constant([]), menu: { row in
                 ForEach(t.rowActions.filter { $0.applies(to: row) }) { a in Button(a.title) { rowForm = FormRequest(action: a, row: row) } }
                 if let o = t.openRow { Divider(); Button(o.title.isEmpty ? "Mở" : o.title) { openRow(o, row) } }
-            }, open: { row in if let o = t.openRow { openRow(o, row) } })
+            }, open: { row in if let o = t.openRow { openRow(o, row) } },
+                      actions: { row in
+                          var out = t.rowActions.filter { $0.applies(to: row) }
+                              .map { a in RowAction(title: a.title, destructive: a.style == "destructive") { rowForm = FormRequest(action: a, row: row) } }
+                          if let o = t.openRow { out.append(RowAction(title: o.title.isEmpty ? "Mở" : o.title, destructive: false) { openRow(o, row) }) }
+                          return out
+                      },
+                      limit: page.blocks.count > 1 ? 5 : nil)
             #if os(macOS)
             .frame(height: min(420, max(minHeight, CGFloat(t.rows.count) * 26 + 34)))
             .cardSurface(radius: 10)
