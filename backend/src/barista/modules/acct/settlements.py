@@ -1294,11 +1294,22 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]
                             "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
                             "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(r["amount_vnd"])) if r["has_invoice"] else 0} for r in rows}
     if inp.settled_only:
+        # Khoản thu hồi khi giảm nghĩa vụ dùng cùng bút toán với dòng điều chỉnh.
+        # Chỉ đọc nghĩa vụ đã lọc theo nguồn ở trên. Không nhân số tiền theo các lần chuyển.
+        recoveries = {r["payable_id"]: int(r["total"]) for r in await ctx.all(
+            """SELECT a.payable_id, sum(r.amount_vnd) AS total
+               FROM acct.payable_adjustments a
+               JOIN acct.payables p ON p.id=a.payable_id AND p.tenant_id=a.tenant_id
+               JOIN acct.payables r ON r.tenant_id=p.tenant_id AND r.journal_id=a.journal_id AND r.kind='recovery'
+                   AND r.source=p.source AND r.entity_id=p.entity_id AND r.party_id=p.party_id
+                   AND r.source_ref='recovery:' || p.id::text || ':' || a.action_key
+               WHERE a.payable_id=ANY(%s) GROUP BY a.payable_id""", ([r["id"] for r in rows],))}
         # Lưu mã hóa đơn cả khi thuế bằng 0 hoặc chưa chuyển. Đổi hóa đơn phải làm mất hiệu lực căn cứ cũ.
         bills = {b["payable_id"]: b for b in await ctx.all(
             """SELECT id,payable_id,vat_vnd FROM acct.bills
                WHERE payable_id=ANY(%s) AND cancelled_on IS NULL""", ([r["id"] for r in rows if r["has_invoice"]],))}
         return {str(r["id"]): {**facts[str(r["id"])], "principal_vnd": int(r["amount_vnd"]),
+                "adjustment_recovery_vnd": recoveries.get(r["id"], 0),
                 "bill_id": str(bills[r["id"]]["id"]) if r["id"] in bills else "",
                 "bill_vat_vnd": int(bills[r["id"]]["vat_vnd"]) if r["id"] in bills else 0} for r in rows}
     balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}

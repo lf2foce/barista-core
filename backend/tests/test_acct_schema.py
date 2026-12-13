@@ -144,7 +144,7 @@ async def test_settled_amounts_are_source_scoped(who: Who) -> None:
             await core_ctx(conn, admin, module="pay").call_system(check, source=src, payable_ids=[key])
     assert other == {}
     assert facts[key] == {"paid_vnd": 0, "pending_vnd": 0, "paid_invoice_vnd": 0, "offset_vnd": 0, "withheld_vnd": 2_000_000,
-                          "bill_id": "", "principal_vnd": 20_000_000, "bill_vat_vnd": 0}
+                          "bill_id": "", "adjustment_recovery_vnd": 0, "principal_vnd": 20_000_000, "bill_vat_vnd": 0}
     assert state[key]["left_vnd"] == 18_000_000 and all(state[key][k] == facts[key][k] for k in ("paid_vnd", "pending_vnd", "paid_invoice_vnd", "offset_vnd", "withheld_vnd"))
 
 
