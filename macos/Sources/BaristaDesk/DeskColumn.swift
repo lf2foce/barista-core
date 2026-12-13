@@ -23,8 +23,8 @@ struct DeskColumn: View {
                                   unknown > 0 ? "\(unknown) mục chưa kiểm được" : "", "đúng quyền của bạn"].filter { !$0.isEmpty }.joined(separator: " · ")) {
                 #if os(iOS)
                 // cùng dáng nút đầu khung chat (viên kính 40 điểm) — rà 03/12
-                Button { Task { loading = true; await desk.refreshDesk(); loading = false } } label: { PhoneHeaderGlyph(symbol: "arrow.clockwise").frame(width: 40) }
-                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).disabled(loading).accessibilityLabel("Tải lại")
+                Button { Task { loading = true; await desk.refreshDesk(); loading = false } } label: { PhoneHeaderGlyph(symbol: "arrow.clockwise") }
+                    .buttonStyle(.plain).disabled(loading).accessibilityLabel("Tải lại")
                 #else
                 Button { Task { loading = true; await desk.refreshDesk(); loading = false } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(ToolChipStyle()).disabled(loading).help("Tải lại")
@@ -149,18 +149,12 @@ private struct DeskRow: View {
 private struct DeskHeader<Trailing: View>: View {
     let subtitle: String
     @ViewBuilder var trailing: Trailing
-    #if os(iOS)
-    @Environment(\.phoneMenuToggle) private var menuToggle
-    #endif
 
     var body: some View {
+        #if os(iOS)
+        PhoneTabHeader(title: "Việc", subtitle: subtitle) { trailing }
+        #else
         HStack(spacing: 10) {
-            #if os(iOS)
-            if let menuToggle {   // ☰ ẩn / hiện menu chính — cùng chỗ, cùng dáng đầu khung chat (rà 03/12)
-                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
-                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Ẩn / hiện menu")
-            }
-            #endif
             VStack(alignment: .leading, spacing: 2) {
                 Text("Việc").font(.t16).lineLimit(1)
                 Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)
@@ -173,5 +167,6 @@ private struct DeskHeader<Trailing: View>: View {
         .padding(.top, titlebarInset)
         .padding(.bottom, 10)
         // đầu ngăn NỔI trên nền của chính ngăn (cùng PANE_HEADER của web): không dải nền, không đường kẻ dưới — nút viên nổi như ChatGPT
+        #endif
     }
 }

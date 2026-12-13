@@ -953,6 +953,9 @@ struct FilterPanel: View {
     let options: [String: [Option]]
     let apply: ([String: JSON?]) -> Void
     @State private var draft: Input = [:]
+    #if os(iOS)
+    @State private var detent: PresentationDetent = .large
+    #endif
 
     init(fields: [FieldSpec], values: Input, options: [String: [Option]], apply: @escaping ([String: JSON?]) -> Void) {
         self.fields = fields
@@ -989,13 +992,27 @@ struct FilterPanel: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Áp dụng", action: commit).fontWeight(.semibold) }
             }
         }
-        .presentationDetents(fields.count > 7 ? [.large] : [.height(150 + 52 * CGFloat(fields.count))])
+        .presentationDetents(fields.count > 7 ? [.large] : [fitted, .large], selection: $detent)
         .presentationDragIndicator(.visible)
+        .onAppear { detent = fields.count > 7 ? .large : fitted }
     }
+
+    private var fitted: PresentationDetent { .height(150 + 52 * CGFloat(fields.count)) }
 
     @ViewBuilder private func phoneRow(_ f: FieldSpec) -> some View {
         if f.kind == "bool" {
             Toggle(f.label, isOn: Binding(get: { draft[f.key]?.bool ?? false }, set: { draft[f.key] = $0 ? .bool(true) : nil }))
+        } else if let opts = f.options ?? options[f.key], opts.count > 25 {
+            // hàng trăm lựa chọn (dự án, người): mở trang có ô tìm, tấm lọc kéo cao lên cho đủ chỗ
+            let cur = draft[f.key]?.text ?? f.default?.text ?? ""
+            NavigationLink {
+                OptionList(title: f.label, options: opts, current: cur) { draft[f.key] = .string($0) }
+                    .onAppear { detent = .large }
+            } label: {
+                LabeledContent(f.label) { Text(opts.first { $0.value == cur }?.label ?? "Tất cả").lineLimit(1) }
+            }
+        } else if f.options_query != nil && options[f.key] == nil {
+            LabeledContent(f.label) { ProgressView() }
         } else if let opts = f.options ?? options[f.key] {
             let picker = Picker(f.label, selection: Binding(get: { draft[f.key]?.text ?? f.default?.text ?? "" }, set: { draft[f.key] = .string($0) })) {
                 if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
@@ -1360,8 +1377,8 @@ struct DataTable<Menu: View>: View {
     }
 }
 
-/// Chọn một giá trị lọc trong danh sách dài: gõ để tìm, chạm là chọn.
-private struct OptionSheet: View {
+/// Chọn một giá trị lọc trong danh sách dài: gõ để tìm, chạm là chọn (rồi quay lại / đóng).
+private struct OptionList: View {
     let title: String
     let options: [Option]
     let current: String
@@ -1372,17 +1389,13 @@ private struct OptionSheet: View {
     private var found: [Option] { q.isEmpty ? options : options.filter { $0.label.localizedStandardContains(q) } }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if q.isEmpty && !options.contains(where: { $0.value.isEmpty }) { row("", "Tất cả") }
-                ForEach(found, id: \.value) { row($0.value, $0.label) }
-            }
-            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm \(title.lowercased())")
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+        List {
+            if q.isEmpty && !options.contains(where: { $0.value.isEmpty }) { row("", "Tất cả") }
+            ForEach(found, id: \.value) { row($0.value, $0.label) }
         }
-        .presentationDetents([.medium, .large])
+        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm \(title.lowercased())")
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(_ value: String, _ label: String) -> some View {
@@ -1393,6 +1406,22 @@ private struct OptionSheet: View {
                 if value == current { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
             }
         }
+    }
+}
+
+private struct OptionSheet: View {
+    let title: String
+    let options: [Option]
+    let current: String
+    let pick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            OptionList(title: title, options: options, current: current, pick: pick)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

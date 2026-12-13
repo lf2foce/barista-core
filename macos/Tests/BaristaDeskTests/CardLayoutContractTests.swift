@@ -114,6 +114,16 @@ final class CardGridTests: XCTestCase {
         XCTAssertLessThanOrEqual(neg.lo, -30)
     }
 
+    func testNiceAxisPairUsesTheHeightOfBothScales() {
+        let (l, r, n) = NiceAxis.pair([2040, 730, 30], [330, 180, 1])
+        XCTAssertEqual(l.n, n)
+        XCTAssertEqual(r.n, n)
+        XCTAssertGreaterThanOrEqual(l.hi, 2040)
+        XCTAssertGreaterThanOrEqual(r.hi, 330)
+        XCTAssertGreaterThan(2040 / l.hi, 0.6)
+        XCTAssertGreaterThan(330 / r.hi, 0.6)
+    }
+
     func testSquarifyCoversTheAreaWithoutOverlap() {
         let rects = Squarify.layout([6, 6, 4, 3, 2, 2, 1], in: CGRect(x: 0, y: 0, width: 600, height: 400))
         let area = rects.reduce(0) { $0 + $1.width * $1.height }

@@ -183,7 +183,7 @@ private struct PhoneTabs: View {
         })
     }
 
-    /// Trợ lý · Việc · Tin nhắn: nút ☰ ở đầu ẩn / hiện thanh tab (một trạng thái chung cho cả ba — rà 03/12).
+    /// Mọi tab: nút ☰ ở đầu ẩn / hiện thanh tab (một trạng thái chung — rà 03/12).
     private func menuHideable(_ content: some View) -> some View {
         content.environment(\.phoneMenuToggle, { withAnimation(.snappy(duration: 0.25)) { menuHidden.toggle() } })
     }
@@ -214,9 +214,7 @@ private struct PhoneTabs: View {
     }
 
     private var barHidden: Bool {
-        if keyboardUp || inThread { return true }
-        if case .rail = selection.wrappedValue { return menuHidden }
-        return false
+        keyboardUp || inThread || menuHidden
     }
 
     var body: some View {
@@ -227,9 +225,9 @@ private struct PhoneTabs: View {
                 Tab(value: PhoneTab.rail(.messages)) { stackPage(menuHideable(PhoneMessages())) }
             }
             ForEach(pinnedSpaces, id: \.key) { w in
-                Tab(value: PhoneTab.pinned(w.key)) { stackPage(PhoneWorkspaceTab(ws: w)) }
+                Tab(value: PhoneTab.pinned(w.key)) { stackPage(menuHideable(PhoneWorkspaceTab(ws: w))) }
             }
-            Tab(value: PhoneTab.all) { stackPage(PhoneAllItems()) }
+            Tab(value: PhoneTab.all) { stackPage(menuHideable(PhoneAllItems(tabHeader: true))) }
         }
         .background(Color.canvas.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -331,18 +329,18 @@ struct PhoneWorkspaceTab: View {
 
     var body: some View {
         NavigationStack {
-            List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
-                .navigationTitle(ws.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    // nút thanh đầu để HỆ THỐNG vẽ (iOS 26 tự bọc viên kính) — tự vẽ thêm viên ⇒ hai lớp viền lồng nhau (rà 01/12)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if let item = desk.rail.all.first(where: { $0.ws.key == ws.key }) {
-                            Button { Task { await desk.togglePin(item) } } label: { Image(systemName: item.pinned ? "pin.slash" : "pin") }
-                                .accessibilityLabel(item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ")
-                        }
+            VStack(spacing: 0) {
+                let item = desk.rail.all.first { $0.ws.key == ws.key }
+                PhoneTabHeader(title: ws.title, subtitle: "\(ws.screens.count) màn", hasActions: item != nil) {
+                    if let item {
+                        Button { Task { await desk.togglePin(item) } } label: { PhoneHeaderGlyph(symbol: item.pinned ? "pin.slash" : "pin") }
+                            .buttonStyle(.plain).accessibilityLabel(item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ")
                     }
                 }
+                List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
+            }
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .toolbarVisibility(.hidden, for: .navigationBar)
         }
     }
 }
@@ -392,10 +390,15 @@ struct PhoneAllItems: View {
     @Environment(Desk.self) private var desk
     @Environment(\.phoneBarInset) private var barInset
     @State private var searching = false
+    var tabHeader = false   // là tab dưới ⇒ đầu khung chung; trong tờ / cột bên khi cầm ngang ⇒ thanh tiêu đề hệ thống như cũ
 
     var body: some View {
         let layout = desk.rail
         NavigationStack {
+            VStack(spacing: 0) {
+            if tabHeader {
+                PhoneTabHeader(title: "Tất cả", subtitle: "Mọi phân hệ bạn được xem", hasActions: false) { EmptyView() }
+            }
             List {
                     // rà 25/11: "Tất cả" chỉ còn MỘT danh sách — Tin nhắn + mọi phân hệ (gấp / mở xem màn, ghim / bỏ ghim). Màn theo vai đã ở
                     // thanh dưới / Khung làm việc, phiếu duyệt ở ô nhanh của Khung làm việc ⇒ không lặp ở đây.
@@ -431,8 +434,11 @@ struct PhoneAllItems: View {
                         }
                     }
             }
+            }
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("Tất cả")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(tabHeader ? .hidden : .automatic, for: .navigationBar)
             // ô tìm ở ĐÁY, ngay trên thanh menu (vừa tầm ngón cái). Tự vẽ: thanh tab hệ thống ẩn thì ``searchable`` vẫn đứng ở đầu trang
             .modifier(FloatingBottom { searchField.padding(.bottom, barInset) })
         }
@@ -730,7 +736,6 @@ struct PhoneMessages: View {
     /// Cầm ngang / màn mở (03/12, như app Tin nhắn): cột này CHỈ là danh sách, cuộc đang mở hiện ở ngăn phải (``PhoneRailShell``).
     /// Không nil ⇒ chế độ chia đôi; nhận cuộc mở từ kết quả tìm kèm số tin cần cuộn tới.
     var splitOpen: ((TalkInbox.Item, Int?) -> Void)? = nil
-    @Environment(\.phoneMenuToggle) private var menuToggle
     @Environment(\.columnTopPadding) private var columnTop
     @State private var path: [PhoneRoute] = []
     @State private var newDirect = false
@@ -787,35 +792,16 @@ struct PhoneMessages: View {
 
     /// ``Desk.messagesPane`` (ai cũng đặt được: bấm thông báo, đẩy, form "Nhắn riêng") ⇒ đường đi của tab.
     private var header: some View {
-        HStack(spacing: 10) {
-            if let menuToggle {   // ☰ ẩn / hiện menu chính (như Trợ lý, Việc)
-                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
-                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Ẩn / hiện menu")
+        let unread = desk.unread + (desk.talk?.unread ?? 0)
+        return PhoneTabHeader(title: "Tin nhắn", subtitle: unread > 0 ? "\(unread) chưa đọc" : "Riêng · phòng · hồ sơ", top: columnTop, hasActions: desk.talk != nil) {
+            // hai nút cùng nét, cùng cỡ: bút = nhắn riêng, hai ô vuông + dấu cộng = lập phòng
+            if desk.talk?.can_start_direct == true {
+                Button { newDirect = true } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
+                    .buttonStyle(.plain).accessibilityLabel("Nhắn riêng")
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tin nhắn").font(.t16).lineLimit(1)
-                let unread = desk.unread + (desk.talk?.unread ?? 0)
-                Text(unread > 0 ? "\(unread) chưa đọc" : "Tin riêng · phòng · trao đổi trên hồ sơ").font(.t12).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if desk.talk != nil {
-                // hai nút cùng nét, cùng cỡ: bút = nhắn riêng, hai ô vuông + dấu cộng = lập phòng
-                HStack(spacing: 0) {
-                    if desk.talk?.can_start_direct == true {
-                        Button { newDirect = true } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
-                            .buttonStyle(.plain).accessibilityLabel("Nhắn riêng")
-                    }
-                    Button { newRoom = true } label: { PhoneHeaderGlyph(symbol: "plus.square.on.square") }
-                        .buttonStyle(.plain).accessibilityLabel("Tạo phòng nhắn tin")
-                }
-                .padding(.horizontal, 2)
-                .modifier(PhoneGlass(shape: Capsule()))
-            }
+            Button { newRoom = true } label: { PhoneHeaderGlyph(symbol: "plus.square.on.square") }
+                .buttonStyle(.plain).accessibilityLabel("Tạo phòng nhắn tin")
         }
-        .frame(height: 40)
-        .padding(.horizontal, 14)
-        .padding(.top, columnTop)
-        .padding(.bottom, 10)
     }
 
     private var searchField: some View {

@@ -150,6 +150,30 @@ enum NiceAxis {
         let n = raw.isFinite ? max(1, min(50, Int(raw))) : ticks
         return (lo, lo + Double(n) * st, st, n)
     }
+
+    typealias Span = (lo: Double, hi: Double, step: Double, n: Int)
+
+    /// Hai trục của combo chung số khoảng: chọn số khoảng (2…6) để chuỗi nào cũng dùng được nhiều chiều cao nhất — ghép hai thang chia riêng
+    /// thì một bên chỉ cao nửa hình (dữ liệu tới 2.000 mà trục kéo tới 4.000).
+    static func pair(_ a: [Double], _ b: [Double]) -> (Span, Span, Int) {
+        func fit(_ values: [Double], _ n: Int) -> (Span, Double) {
+            let lo0 = min(0, values.min() ?? 0), hi0 = max(0, values.max() ?? 0)
+            var st = step(max(hi0 - lo0, 1e-9) / Double(n))
+            var lo = (lo0 / st).rounded(.down) * st
+            while lo + Double(n) * st < hi0 && st.isFinite {
+                st = step(st * 1.01)
+                lo = (lo0 / st).rounded(.down) * st
+            }
+            return ((lo, lo + Double(n) * st, st, n), hi0 > lo0 ? (hi0 - lo0) / (Double(n) * st) : 1)
+        }
+        var best = 4
+        var score = -1.0
+        for n in [4, 5, 3, 6, 2] {
+            let s = min(fit(a, n).1, b.isEmpty ? 1 : fit(b, n).1)
+            if s > score + 1e-9 { best = n; score = s }
+        }
+        return (fit(a, best).0, fit(b, best).0, best)
+    }
 }
 
 struct ChartCard: View, Equatable {
@@ -162,6 +186,13 @@ struct ChartCard: View, Equatable {
     @State private var grown = false          // cột mọc lên khi mở
     @State private var plotWidth: Double = 0  // bề rộng thật ⇒ chọn cách đặt nhãn trục X
     @State private var allRows = false        // iPhone: biểu đồ theo nhóm vẽ thành dòng — đã mở hết chưa
+    #if os(iOS)
+    private static let sidePadding = 0.0
+    private static let axisFont: Font? = .system(size: 10)   // chữ trục nhỏ: nhường bề ngang cho hình
+    #else
+    private static let sidePadding = 32.0
+    private static let axisFont: Font? = nil
+    #endif
 
     private struct Point: Identifiable { let id: String; let index: Int; let label: String; let series: String; let segment: String; let value: Double; let color: Color }
 
@@ -216,11 +247,18 @@ struct ChartCard: View, Equatable {
             }
             if let n = block.note, !n.isEmpty { ClampNote(text: n) }
         }
+        #if os(iOS)
+        // trong thẻ ngoài rồi: không thẻ lồng thẻ — vẽ hết bề ngang, các khối ngăn nhau bằng vạch mảnh
+        .padding(.top, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
+        #else
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .onGeometryChange(for: Double.self) { $0.size.width - 32 } action: { w in if abs(w - plotWidth) > 1 { plotWidth = w } }
+        #endif
+        .onGeometryChange(for: Double.self) { $0.size.width - Self.sidePadding } action: { w in if abs(w - plotWidth) > 1 { plotWidth = w } }
         .onAppear {
             guard !grown else { return }
             #if os(macOS)
@@ -250,7 +288,11 @@ struct ChartCard: View, Equatable {
             }
         case "scatter": scatter.frame(height: 240)
         case "treemap": TreemapView(block: block, sel: pickSel, onPick: clickable ? { pickAt($0) } : nil).frame(height: 260)
-        default: bars.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
+        default:
+            VStack(alignment: .leading, spacing: 8) {
+                bars.frame(height: 200 + xFit.extra).padding(.leading, slantPad)
+                if multi { legend }
+            }
         }
     }
 
@@ -314,7 +356,7 @@ struct ChartCard: View, Equatable {
     private var yAxis: some AxisContent {
         AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { v in
             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.1))
-            AxisValueLabel { if let d = v.as(Double.self) { Text(ChartFmt.axis(d, unit: block.unit)) } }
+            AxisValueLabel { if let d = v.as(Double.self) { Text(ChartFmt.axis(d, unit: block.unit)).font(Self.axisFont) } }
         }
     }
 
@@ -352,7 +394,7 @@ struct ChartCard: View, Equatable {
             }
         }
         .chartForegroundStyleScale(domain: seriesNames, range: seriesColors.map { AnyShapeStyle($0.gradient) })
-        .chartLegend(multi ? .visible : .hidden)
+        .chartLegend(.hidden)
         .chartYAxis { yAxis }
         .chartXAxis { xAxis }
         .modifier(ChartInspection(block: block, onPick: clickable ? { pickAt($0) } : nil))
@@ -364,10 +406,7 @@ struct ChartCard: View, Equatable {
         let left = block.series.filter { !$0.right }.flatMap(\.values).compactMap { $0 }
         let right = block.series.filter(\.right).flatMap(\.values).compactMap { $0 }
         let hasRight = !right.isEmpty
-        var l = NiceAxis.span(left), r = NiceAxis.span(right)
-        let n = max(l.n, hasRight ? r.n : 0)   // cùng số khoảng ⇒ vạch trái / phải trùng nhau
-        l = (l.lo, l.lo + Double(n) * l.step, l.step, n)
-        r = (r.lo, r.lo + Double(n) * r.step, r.step, n)
+        let (l, r, n) = NiceAxis.pair(left, right)   // cùng số khoảng ⇒ vạch trái / phải trùng nhau
         let toLeft = { (v: Double) in l.lo + (v - r.lo) * (l.hi - l.lo) / max(r.hi - r.lo, 1e-9) }
         let ticks = (0...n).map { l.lo + Double($0) * l.step }
         let unitRight = (block.unit_right ?? "").isEmpty ? block.unit : block.unit_right!
@@ -395,14 +434,14 @@ struct ChartCard: View, Equatable {
         .chartYAxis {
             AxisMarks(position: hasRight ? .leading : .trailing, values: ticks) { v in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.1))
-                AxisValueLabel { if let d = v.as(Double.self) { Text(ChartFmt.axis(d, unit: block.unit)) } }
+                AxisValueLabel { if let d = v.as(Double.self) { Text(ChartFmt.axis(d, unit: block.unit)).font(Self.axisFont) } }
             }
             if hasRight {
                 AxisMarks(position: .trailing, values: ticks) { v in
                     AxisValueLabel {
                         if let d = v.as(Double.self) {
                             let i = Int(((d - l.lo) / l.step).rounded())
-                            Text(ChartFmt.axis(r.lo + Double(i) * r.step, unit: unitRight))
+                            Text(ChartFmt.axis(r.lo + Double(i) * r.step, unit: unitRight)).font(Self.axisFont)
                         }
                     }
                 }
@@ -504,7 +543,7 @@ struct ChartCard: View, Equatable {
             ForEach(points) { p in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        Text(multi ? "\(p.label) · \(p.series)" : p.label).font(selected == p.label ? .t12m : .t12).lineLimit(1).truncationMode(.tail)
+                        Text(multi ? "\(p.label) · \(p.series)" : p.label).font(selected == p.label ? .t12m : .t12).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             .help(p.label)
                         Spacer(minLength: 8)
                         Text(ChartFmt.value(p.value, unit: block.unit)).font(.t12m).monospacedDigit().lineLimit(1).fixedSize()
@@ -573,11 +612,38 @@ struct ChartCard: View, Equatable {
                 .onTapGesture { if clickable { pickAt(it.0) } }
             }
         }
+        #if os(iOS)
+        // một phần duy nhất (100%) không cần bánh; nhiều phần ⇒ bánh nhỏ, chú giải đứng cạnh cho kín bề ngang
+        let rows = VStack(alignment: .leading, spacing: 10) {
+            ForEach(items, id: \.0) { it in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(Color.chart(nil, index: it.0)).frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(it.1).font(.t14).lineLimit(2)
+                        Text(ChartFmt.value(it.2, unit: block.unit) + (total > 0 ? " · \(Int((it.2 / total * 100).rounded()))%" : ""))
+                            .font(.t12).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .opacity(sel >= 0 ? fade(it.0) : 1)
+                .contentShape(Rectangle())
+                .onTapGesture { if clickable { pickAt(it.0) } }
+            }
+        }
+        return Group {
+            if items.count == 1 {
+                rows
+            } else {
+                HStack(alignment: .center, spacing: 16) { pie.scaleEffect(132.0 / 168.0).frame(width: 132, height: 132); rows }
+            }
+        }
+        #else
         // rộng: bánh + chú giải cạnh nhau; hẹp: chú giải xuống dưới (không ép chữ chồng lên nhau)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 24) { pie; legend.fixedSize(); Spacer(minLength: 0) }
             VStack(alignment: .leading, spacing: 14) { pie; legend }
         }
+        #endif
     }
 
     // MARK: phễu — một số đo ⇒ một màu, nhạt dần theo bước; nhãn trái cố định, số + % so bước trước bên phải
@@ -589,7 +655,7 @@ struct ChartCard: View, Equatable {
         return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
             ForEach(Array(vals.enumerated()), id: \.offset) { i, v in
                 GridRow(alignment: .center) {
-                    Text(v.0).font(.t12).lineLimit(1).truncationMode(.tail).frame(maxWidth: 170, alignment: .trailing).help(v.0)
+                    Text(v.0).font(.t12).lineLimit(2).multilineTextAlignment(.trailing).frame(maxWidth: 170, alignment: .trailing).help(v.0)
                         .gridColumnAlignment(.trailing)
                     Track(fraction: grown ? v.1 / top : 0, color: base.opacity(1 - Double(i) * 0.16), height: 18)
                     HStack(spacing: 6) {
