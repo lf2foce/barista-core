@@ -166,7 +166,7 @@ async def test_extracted_values_need_the_caller_to_read_the_document(who: Who, m
         assert await core_ctx(conn, ketoan, module="mkt").call_system("kb.extracted", document_id=str(doc), doc_type="x.statement") is None
 
 
-SETTLEMENT = {"acct.recognize_payable", "acct.recognize_recovery", "acct.release_recovery", "acct.prepare_payout", "acct.void_payables", "acct.position",
+SETTLEMENT = {"acct.recognize_payable", "acct.recognize_recovery", "acct.release_recovery", "acct.prepare_payout", "acct.void_payables", "acct.defer_complex_void", "acct.position",
               "acct.owner_positions", "acct.my_settlements", "acct.payable_states", "acct.payout_states", "acct.payout_payables", "acct.payouts_open",
               "acct.source_settlement_blockers", "acct.match_payable_invoice", "acct.attach_payable_invoice",
               "acct.payout_trail"}   # ADR 0280: lệnh chi + chứng từ của nghĩa vụ nguồn mình — chỉ ĐỌC, cho khối "đã chi cho ai" trên hồ sơ của gói
@@ -269,6 +269,7 @@ async def test_settlement_family_is_scoped_to_the_callers_own_source_and_basic_f
         for op, inp in (("acct.recognize_payable", {**base, "source": "pay.slip"}),
                         ("acct.recognize_recovery", {**base, "source": "pay.slip"}),
                         ("acct.prepare_payout", {"source": "pay.slip", "source_ref": "x", "party_id": base["party_id"], "amount_vnd": 1, "label": "Thử"}),
+                        ("acct.defer_complex_void", {"source": "pay.slip", "payable_ids": []}),
                         ("acct.void_payables", {"source": "pay.slip", "refs": ["x"], "action_key": "k", "reason": "thử"}),
                         ("acct.payouts_open", {"source": "pay.slip"}),
                         ("acct.payout_states", {"source": "pay.slip", "refs": ["x"]})):

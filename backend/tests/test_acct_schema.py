@@ -13,7 +13,7 @@ import pytest
 from barista.db import db
 from barista.kernel import executor, ledger
 from barista.kernel.clock import today
-from barista.kernel.errors import Conflict
+from barista.kernel.errors import Conflict, Denied, Invalid
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import Principal, elevate
 from tests import money_source
@@ -135,9 +135,17 @@ async def test_settled_amounts_are_source_scoped(who: Who) -> None:
         facts = await own.call_system("acct.payable_states", payable_ids=[key], settled_only=True)
         state = await own.call_system("acct.payable_states", payable_ids=[key])
         other = await core_ctx(conn, admin, module="pay").call_system("acct.payable_states", payable_ids=[key], settled_only=True)
+        check = "acct.defer_complex_void"
+        src = f"{money_source.MODULE}.payee"
+        assert await own.call_system(check, source=src, payable_ids=[key]) == ["withholding"]
+        with pytest.raises(Invalid):
+            await own.call_system(check, source=f"{money_source.MODULE}.other", payable_ids=[key])
+        with pytest.raises(Denied):
+            await core_ctx(conn, admin, module="pay").call_system(check, source=src, payable_ids=[key])
     assert other == {}
-    assert facts[key] == {"paid_vnd": 0, "pending_vnd": 0, "paid_invoice_vnd": 0, "offset_vnd": 0, "withheld_vnd": 2_000_000}
-    assert state[key]["left_vnd"] == 18_000_000 and facts[key].items() <= state[key].items()
+    assert facts[key] == {"paid_vnd": 0, "pending_vnd": 0, "paid_invoice_vnd": 0, "offset_vnd": 0, "withheld_vnd": 2_000_000,
+                          "bill_id": "", "principal_vnd": 20_000_000, "bill_vat_vnd": 0}
+    assert state[key]["left_vnd"] == 18_000_000 and all(state[key][k] == facts[key][k] for k in ("paid_vnd", "pending_vnd", "paid_invoice_vnd", "offset_vnd", "withheld_vnd"))
 
 
 async def _held(who: Who, amount: int = 20_000_000) -> tuple[str, str]:

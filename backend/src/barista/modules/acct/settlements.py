@@ -626,6 +626,45 @@ async def cancel_payout(ctx: Ctx, inp: CancelPayout) -> dict[str, Any]:
     return {"payout_id": p["id"], "status": "cancelled"}
 
 
+class VoidCheck(Input):
+    source: str
+    payable_ids: list[UUID]
+
+
+@m.command("defer_complex_void", resource="acct", title="Tra soát trước khi hủy nghĩa vụ", internal=True, agent="deny",
+           family="settlement", why="Nguồn hủy cả hồ sơ. Kiểm tra toàn bộ nghĩa vụ của chính nguồn trước khi đảo. "
+           "Có thuế, hóa đơn hoặc lệnh chưa rõ thì đưa lệnh chờ liên quan sang tra soát, không tự điều chỉnh sổ.")
+async def defer_complex_void(ctx: Ctx, inp: VoidCheck) -> list[str]:
+    _source(ctx, inp.source)
+    ids = sorted(set(inp.payable_ids))
+    if not ids:
+        return []
+    rows = await ctx.all("""SELECT id,party_id,entity_id FROM acct.payables
+                            WHERE source=%s AND kind='payable' AND id=ANY(%s) ORDER BY party_id,entity_id,id""", (inp.source, ids))
+    if len(rows) != len(ids):
+        raise Invalid("Không xác minh được đủ nghĩa vụ của nguồn hủy")
+    for party, entity in dict.fromkeys((r["party_id"], r["entity_id"]) for r in rows):
+        await _lock(ctx, party, entity)
+    flags = await ctx.one("""SELECT bool_or(p.tax_vnd>0) AS withholding,
+        bool_or(EXISTS (SELECT 1 FROM acct.bills b WHERE b.payable_id=p.id AND b.cancelled_on IS NULL)) AS invoice,
+        bool_or(p.liability_account<>'' OR EXISTS (SELECT 1 FROM acct.payable_lines l WHERE l.payable_id=p.id)) AS composite
+        FROM acct.payables p WHERE p.id=ANY(%s)""", (ids,))
+    assert flags
+    reasons = [k for k in ("withholding", "invoice", "composite") if flags[k]]
+    # Lệnh gộp chỉ có một trạng thái ở ngân hàng. Không chia hoặc tự hủy phần của hồ sơ khác.
+    pending = await ctx.all("""SELECT x.id,x.status FROM acct.payouts x WHERE x.kind='payout'
+        AND x.status IN ('pending_transfer','unknown') AND EXISTS (
+          SELECT 1 FROM acct.payout_allocations a WHERE a.payout_id=x.id AND a.payable_id=ANY(%s))
+        ORDER BY x.id FOR UPDATE""", (ids,))
+    if any(x["status"] == "unknown" for x in pending):
+        reasons.append("investigation")
+    if reasons and pending:
+        await ctx.exec("""UPDATE acct.payouts SET status='unknown',status_note=%s
+                          WHERE id=ANY(%s) AND status='pending_transfer'""",
+                       ("Nguồn đã hủy. Kiểm tra cả lệnh với ngân hàng trước khi xác nhận hoặc hủy.", [x["id"] for x in pending]))
+    return reasons
+
+
 class VoidSource(Input):
     source: str
     refs: list[str]
@@ -1236,7 +1275,7 @@ class PayableIds(Input):
         "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
         "tài khoản ngân hàng.",
 )
-async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]:
+async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]:
     rows = await ctx.all(
         """SELECT p.id,p.party_id,p.amount_vnd,p.tax_vnd,
                   (p.source <> 'acct.bill' AND EXISTS (SELECT 1 FROM acct.bills b WHERE b.payable_id=p.id AND b.cancelled_on IS NULL)) AS has_invoice,
@@ -1255,7 +1294,13 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
                             "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
                             "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(r["amount_vnd"])) if r["has_invoice"] else 0} for r in rows}
     if inp.settled_only:
-        return facts
+        # Lưu mã hóa đơn cả khi thuế bằng 0 hoặc chưa chuyển. Đổi hóa đơn phải làm mất hiệu lực căn cứ cũ.
+        bills = {b["payable_id"]: b for b in await ctx.all(
+            """SELECT id,payable_id,vat_vnd FROM acct.bills
+               WHERE payable_id=ANY(%s) AND cancelled_on IS NULL""", ([r["id"] for r in rows if r["has_invoice"]],))}
+        return {str(r["id"]): {**facts[str(r["id"])], "principal_vnd": int(r["amount_vnd"]),
+                "bill_id": str(bills[r["id"]]["id"]) if r["id"] in bills else "",
+                "bill_vat_vnd": int(bills[r["id"]]["vat_vnd"]) if r["id"] in bills else 0} for r in rows}
     balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}
     parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
     ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
