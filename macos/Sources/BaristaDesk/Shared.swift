@@ -257,6 +257,18 @@ struct MarkdownText: View {
     }
 }
 
+/// Nút đóng một tờ chỉ để xem: iPhone là dấu ✕ (vuốt xuống không phải lúc nào cũng được, vd cầm ngang), Mac giữ chữ.
+struct CloseButton: View {
+    let action: () -> Void
+    var body: some View {
+        #if os(iOS)
+        Button(action: action) { Image(systemName: "xmark") }.accessibilityLabel("Đóng")
+        #else
+        Button("Đóng", action: action)
+        #endif
+    }
+}
+
 /// Xếp con theo hàng, hết chỗ thì xuống dòng (chép FlowRow của Barista Desk) — bộ lọc, nút thao tác khi cửa sổ hẹp.
 struct FlowRow: Layout {
     var spacing: CGFloat = 8

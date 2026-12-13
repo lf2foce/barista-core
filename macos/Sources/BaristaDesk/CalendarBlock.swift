@@ -573,7 +573,7 @@ private struct CalendarAddSheet: View {
             }
             .formStyle(.grouped)
             .navigationTitle("Thêm lịch")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Đóng") { done(nil) } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { done(nil) } } }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 340)

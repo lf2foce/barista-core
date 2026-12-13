@@ -57,7 +57,7 @@ struct ImportSheet: View {
             Spacer(minLength: 0)
             HStack {
                 Spacer()
-                Button("Đóng") { dismiss() }.keyboardShortcut(.cancelAction)
+                CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Chạy thử") { Task { await run(dryRun: true) } }
                     .disabled(!hasInput || busy)
                 Button(report.map { "Nhập thật \($0.ok) dòng hợp lệ" } ?? "Nhập thật") { Task { await run(dryRun: false) } }

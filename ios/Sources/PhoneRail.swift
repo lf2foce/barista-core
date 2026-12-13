@@ -461,7 +461,7 @@ struct PhoneSearch: View {
             }
             .navigationTitle("Tìm")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .searchable(text: $q, isPresented: $active, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm màn, khách, giao dịch…")
         }
         .task(id: q) { await search() }

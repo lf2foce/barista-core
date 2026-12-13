@@ -144,6 +144,7 @@ struct ScreenView: View {
         #if os(iOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let f = searchFilter { ScreenSearchBar(prompt: searchPrompt(f), text: $term) }
+            else if localSearch { ScreenSearchBar(prompt: "Tìm trong \(spec.title)", text: $term) }
         }
         .task(id: term) { await search() }
         .sheet(item: $picking) { f in
@@ -658,6 +659,24 @@ struct ScreenView: View {
         }
     }
 
+    /// Các dòng khớp chữ đang gõ ở thanh tìm (chỉ khi app tự lọc): so trên chữ đang hiện và giá trị gốc, không phân biệt hoa / dấu.
+    private func matching(_ t: TablePage) -> TablePage {
+        #if os(iOS)
+        let needle = term.trimmingCharacters(in: .whitespaces)
+        guard localSearch, !needle.isEmpty else { return t }
+        var out = t
+        out.rows = t.rows.filter { row in
+            t.shownColumns.contains { c in
+                Fmt.cell(row.values[c.key], c.format, labels: c.labels).localizedStandardContains(needle)
+                    || (row.values[c.key]?.text.localizedStandardContains(needle) ?? false)
+            }
+        }
+        return out
+        #else
+        return t
+        #endif
+    }
+
     /// Phần BẢNG của màn: lời nhắc đầu bảng, ô số, ghi chú, góc nhìn, các dòng. ``scrolls`` = danh sách dòng tự cuộn (Mac; iPhone đã bọc cả khối).
     @ViewBuilder
     private func tableArea(_ t: TablePage, scrolls: Bool) -> some View {
@@ -700,13 +719,16 @@ struct ScreenView: View {
             } else if mode == "calendar", let cal = t.views?.calendar {
                 AgendaView(rows: t.rows, spec: cal, open: { open($0) })
                     .modifier(SurfaceIf(on: !(Self.phone && embedded), radius: embedded ? 12 : 16))
+            } else if matching(t).rows.isEmpty {
+                Text(loadingMore ? "Đang tải đủ để tìm…" : "Không thấy dòng nào khớp “\(term)”.")
+                    .font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
             } else {
-                DataTable(page: t, selection: $selection, scrolls: scrolls,
+                DataTable(page: matching(t), selection: $selection, scrolls: scrolls,
                           menu: { row in rowMenu(row) },
                           open: { row in open(row) },
                           activate: spec.row_click == nil ? nil : { row in activate(row) },
                           actions: { row in rowActions(row) },
-                          more: Self.phone && moreLabel(t) != nil ? { if !loadingMore { Task { await loadMore() } } } : nil)
+                          more: Self.phone && moreLabel(t) != nil && term.isEmpty ? { if !loadingMore { Task { await loadMore() } } } : nil)
                     .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
                     .frame(minHeight: Self.phone ? nil : 240)   // iPhone: ép cao thì vài dòng trôi giữa khoảng trống
                 if !Self.phone, let more = moreLabel(t) {
@@ -746,11 +768,28 @@ struct ScreenView: View {
 
     /// Gõ xong một nhịp ⇒ máy chủ lọc trên TOÀN BỘ danh sách (không chỉ dòng đã tải).
     private func search() async {
-        guard let f = searchFilter, term != (filters[f.key]?.text ?? "") else { return }
+        guard let f = searchFilter else {
+            // máy chủ không nhận ô tìm ⇒ lọc trên app; còn trang chưa tải thì tải đủ MỘT lần trước, không tìm thiếu
+            if localSearch, !term.isEmpty, !loadingMore, let t = table, (t.paging?.total ?? 0) > t.rows.count { Task { await loadAll() } }
+            return
+        }
+        guard term != (filters[f.key]?.text ?? "") else { return }
         try? await Task.sleep(for: .milliseconds(450))
         guard !Task.isCancelled else { return }
         filters[f.key] = term.isEmpty ? nil : .string(term)
         await reload()
+    }
+
+    /// Bảng đáng tìm (hơn 8 dòng) mà máy chủ không có ô tìm.
+    private var localSearch: Bool {
+        guard searchFilter == nil, let t = table else { return false }
+        return max(t.rows.count, t.paging?.total ?? 0) > 8
+    }
+
+    private func loadAll() async {
+        loadingMore = true
+        defer { loadingMore = false }
+        if let p = try? await api.page(spec.query, queryInput) { page = p }
     }
 
     /// Việc của màn cho nút "…" ở đầu khung (thẻ không vẽ đầu riêng).
@@ -1349,8 +1388,10 @@ struct DataTable<Menu: View>: View {
         let call = phone.map { text(row, $0) } ?? ""
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let t = head { Text(text(row, t)).font(.t14m).lineLimit(1).layoutPriority(1) }
-                ForEach(tags) { b in Badge(text: text(row, b), tone: b.tones?[row.values[b.key]?.text ?? ""]) }
+                if let t = head { Text(text(row, t)).font(.t14m).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1) }
+                if !tags.isEmpty {
+                    StatusTags(tags: tags.map { (text(row, $0), $0.tones?[row.values[$0.key]?.text ?? ""]) }).layoutPriority(0.5)
+                }
                 Spacer(minLength: 4)
                 if let m = money { Text(text(row, m)).font(.t14m).monospacedDigit().lineLimit(1).layoutPriority(2) }
             }
@@ -1422,6 +1463,25 @@ private struct OptionSheet: View {
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// Nhãn trạng thái của một dòng: đủ chỗ thì chữ, không đủ thì chỉ chấm màu — chữ bị bóp còn "Đã c…" hay "…" không nói được gì.
+/// Chạm vào dòng vẫn đọc được đủ chữ. Nhãn không có màu thì chấm vô nghĩa ⇒ bỏ.
+private struct StatusTags: View {
+    let tags: [(text: String, tone: String?)]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                ForEach(Array(tags.enumerated()), id: \.offset) { _, t in Badge(text: t.text, tone: t.tone).fixedSize() }
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(tags.enumerated()), id: \.offset) { _, t in
+                    if t.tone != nil { Circle().fill(Color.tone(t.tone)).frame(width: 8, height: 8).accessibilityLabel(t.text) }
+                }
+            }
+        }
     }
 }
 
@@ -1727,7 +1787,7 @@ struct OpenSheet: View {
                 }
                 Text(page?.title ?? current.title).font(.t20)
                 Spacer()
-                Button("Đóng") { dismiss() }.keyboardShortcut(.cancelAction)
+                CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             switch page {
