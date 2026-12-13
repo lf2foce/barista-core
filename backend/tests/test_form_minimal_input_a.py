@@ -173,3 +173,16 @@ async def test_old_field_names_still_import_after_relabel(who: Who) -> None:
     assert "Tài khoản sổ cái" in aliases("acct.set_category", "account") and "Tài khoản MISA" in aliases("acct.set_account_map", "misa_account")
     assert "Mã" in aliases("admin.upsert_entity", "code") and "Áp mặc định cho" in aliases("acct.set_tax_category", "applies_to")
 
+
+
+async def test_partial_entity_update_preserves_invoice_identifiers(who: Who) -> None:
+    admin = await who("admin")
+    code = "THU" + _tag().upper()
+    await ok(admin, "admin.upsert_entity", code=code, name="Bên mua thử", tax_code="0123456789", address="Địa chỉ thử")
+    result = await ok(admin, "admin.upsert_entity", code=code, name="Tên mới")
+    assert [x["label"] for x in result["changes"]] == ["Tên pháp nhân"]
+    row = next(r for r in (await q(admin, "admin.legal_entities"))["rows"] if r["code"] == code)
+    assert (row["tax_code"], row["address"]) == ("0123456789", "Địa chỉ thử")
+    await ok(admin, "admin.upsert_entity", code=code, name="Tên mới", address="")
+    row = next(r for r in (await q(admin, "admin.legal_entities"))["rows"] if r["code"] == code)
+    assert (row["tax_code"], row["address"]) == ("0123456789", "")

@@ -649,8 +649,9 @@ class UpsertEntity(Input):
     code: str = field("Mã in trên chứng từ", "", example="RBS", max_length=20, aliases=("Mã", "Mã pháp nhân"), group="Thêm chi tiết", placeholder="Máy đặt từ tên",
                       help="Chữ in hoa / số. Để trống khi thêm pháp nhân mới; sửa pháp nhân có sẵn thì mã đã điền sẵn")
     name: str = field("Tên pháp nhân", example="Công ty CP Mẫu Một", max_length=200)
-    tax_code: str = field("Mã số thuế", "", max_length=20, aliases=("MST",))
-    address: str = field("Địa chỉ", "", max_length=300)
+    # None phân biệt trường không gửi kể cả khi phiếu duyệt được lưu rồi chạy lại. Chuỗi rỗng là xoá rõ ràng.
+    tax_code: str | None = field("Mã số thuế", None, max_length=20, aliases=("MST",))
+    address: str | None = field("Địa chỉ", None, max_length=300)
     is_default: bool = field("Pháp nhân mặc định", False, group="Thêm chi tiết",
                              help="Chứng từ không chọn pháp nhân ⇒ ghi vào pháp nhân này (chỉ một)")
     active: bool = field("Đang dùng", True, group="Thêm chi tiết", help="Ngừng ⇒ không nhận chứng từ mới; sổ cũ giữ nguyên")
@@ -670,15 +671,21 @@ async def upsert_entity(ctx: Ctx, inp: UpsertEntity) -> dict[str, Any]:
     was = await ctx.one("SELECT name, tax_code, address FROM core.legal_entities WHERE code = %s", (code,))
     if inp.is_default:   # chỉ một mặc định — đổi mặc định là quyết định có nhật ký (lệnh này), không phải sửa tay
         await ctx.exec("UPDATE core.legal_entities SET is_default = false WHERE is_default AND code <> %s", (code,))
-    eid = await ctx.val(
-        """INSERT INTO core.legal_entities (code, name, tax_code, address, is_default, active) VALUES (%s, %s, %s, %s, %s, %s)
-           ON CONFLICT (tenant_id, code) DO UPDATE SET name = EXCLUDED.name, tax_code = EXCLUDED.tax_code, address = EXCLUDED.address,
-               is_default = EXCLUDED.is_default, active = EXCLUDED.active RETURNING id""",
-        (code, inp.name.strip(), inp.tax_code.strip(), inp.address.strip(), inp.is_default, inp.active))
+    tax = inp.tax_code.strip() if inp.tax_code is not None else None
+    address = inp.address.strip() if inp.address is not None else None
+    saved = await ctx.one(
+        """INSERT INTO core.legal_entities AS e (code, name, tax_code, address, is_default, active)
+           VALUES (%s, %s, coalesce(%s, ''), coalesce(%s, ''), %s, %s)
+           ON CONFLICT (tenant_id, code) DO UPDATE SET name = EXCLUDED.name,
+               tax_code = coalesce(%s, e.tax_code), address = coalesce(%s, e.address),
+               is_default = EXCLUDED.is_default, active = EXCLUDED.active RETURNING id, tax_code, address""",
+        (code, inp.name.strip(), tax, address, inp.is_default, inp.active, tax, address))
+    assert saved is not None
+    eid = saved["id"]
     if not await ctx.val("SELECT 1 FROM core.legal_entities WHERE is_default"):
         raise Invalid("Công ty phải có một pháp nhân mặc định")
     changes = [{"label": label, "before": was[key], "after": now} for label, key, now in
-               (("Tên pháp nhân", "name", inp.name.strip()), ("Mã số thuế", "tax_code", inp.tax_code.strip()), ("Địa chỉ", "address", inp.address.strip()))
+               (("Tên pháp nhân", "name", inp.name.strip()), ("Mã số thuế", "tax_code", saved["tax_code"]), ("Địa chỉ", "address", saved["address"]))
                if was and was[key] != now]
     return {"entity_id": eid, "summary": f"Pháp nhân {code} — {inp.name.strip()}", "subject": {"label": f"{inp.name.strip()} ({code})", "open": None}, "changes": changes}
 
