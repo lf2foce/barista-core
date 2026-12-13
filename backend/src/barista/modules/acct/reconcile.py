@@ -86,14 +86,21 @@ class _Keys:
         for i, keys in enumerate(entries):
             for j, k in enumerate(keys):
                 self.by_key.setdefault(k, []).append((i, j))
-        self.lengths = sorted({len(k) for k in self.by_key})
+        # Chỉ thử độ dài của những mã cùng tiền tố. Mã ngắn hoặc rỗng vẫn dùng đúng phép "in".
+        self.short: list[str] = []
+        self.lengths: dict[str, set[int]] = defaultdict(set)
+        for code in self.by_key:
+            if len(code) < 3:
+                self.short.append(code)
+            else:
+                self.lengths[code[:3]].add(len(code))
 
     def hits(self, key: str) -> list[tuple[int, int]]:
-        found: set[str] = set()
-        for n in self.lengths:
-            if n > len(key):
-                break
-            found.update(s for s in (key[p:p + n] for p in range(len(key) - n + 1)) if s in self.by_key)
+        found = {k for k in self.short if k in key}
+        for pos in range(len(key) - 2):
+            for size in self.lengths.get(key[pos:pos + 3], ()):
+                if pos + size <= len(key) and (candidate := key[pos:pos + size]) in self.by_key:
+                    found.add(candidate)
         return sorted(h for k in found for h in self.by_key[k])
 
 
@@ -291,7 +298,7 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
     return [firm.get(str(r["id"])) or rest[str(r["id"])] for r in first]
 
 
-async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[str, Any]]:
+async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None, *, hints: bool = True) -> list[dict[str, Any]]:
     # dòng đã ghi một phần (tiền thừa sau lần phân bổ trước) chỉ khớp tiếp phần CHƯA phân bổ
     # ``reversed_from``: khoản mà tiền của dòng từng bị ĐẢO KHỎI (phiếu thu của dòng → dòng đảo) — khớp lại đúng khoản đó không bao giờ là khớp chắc (``_back``)
     lines = await ctx.all(f"""SELECT id, received_on, {LINE_LEFT} AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
@@ -310,7 +317,8 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[st
         for r in match_lines([ln for ln in lines if ln["entity_id"] == eid], [t for t in receivables if t["entity_id"] == eid],
                              today() + timedelta(days=DUE_SOON_DAYS)):
             out[r["id"]] = r
-    await _other_entity_hints(ctx, [r for r in out.values() if r["match"] == "unmatched"], receivables)
+    if hints:  # chỉ bổ sung lời giải thích, không thay đổi trạng thái khớp
+        await _other_entity_hints(ctx, [r for r in out.values() if r["match"] == "unmatched"], receivables)
     return [out[ln["id"]] for ln in lines if ln["id"] in out]
 
 
@@ -353,7 +361,7 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
     """Dòng sao kê chưa đối soát, mỗi dòng code đã khớp với khoản phải thu nào (theo mã trong nội dung chuyển khoản + số tiền): khớp đủ / trả thiếu /
     trả thừa / chỉ khớp theo số tiền / chưa khớp, kèm gợi ý nguyên nhân chênh. Ghi hàng loạt = acct.apply_statement (chỉ dòng khớp đủ);
     từng dòng = acct.apply_line."""
-    rows = await _matched(ctx)
+    rows = await _matched(ctx, hints=not inp.desk_only)
     for r in rows:
         # MỘT dòng một trạng thái trên mọi màn (rà 23/11/2026): dòng đã ghi vào sổ (tiền về chưa phân bổ — ``accepted_at``) mà chưa khớp khoản nào không
         # phải "chưa ghi" — nó ĐÃ ở sổ cái, chỉ chờ phân bổ vào khoản; màn "Tiền về chưa phân bổ" nói đúng điều này.

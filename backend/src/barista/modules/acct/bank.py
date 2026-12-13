@@ -700,19 +700,36 @@ async def flags_for_request(ctx: Ctx, payable_ids: list[UUID]) -> list[str]:
 STALE_PAYOUT_DAYS = 7
 
 
+class PayoutChecksInput(Input):
+    desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
+
+
 @m.query("payout_checks", resource="acct", title="Cảnh báo chi", min_scope="all")
-async def payout_checks(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
     """Chặn chi sai trước khi tiền đi: (1) nghĩa vụ / lệnh chi mà gói nguồn cảnh báo (vd giao dịch chưa xác nhận, đã huỷ, chi vượt quyền đã mở);
     (2) tiền ra trên sao kê mà không có lệnh chi nào (chi ngoài hệ thống); (3) lệnh chi đã chuyển mà sao kê đã nạp tới ngày đó vẫn không thấy;
     (4) lệnh chi chờ chuyển quá lâu / đang tra soát. Mỗi dòng mở đúng chỗ xử lý."""
     t = today()
-    from barista.modules.acct.settlements import _balances
-    recent = await _balances(ctx, "p.kind='payable' AND (p.created_at > now() - interval '180 days')")
+    from barista.modules.acct.settlements import _BALANCES
+    balances = _BALANCES.replace("{where}", "p.kind='payable' AND p.created_at > now() - interval '180 days'")
+    recent = await ctx.all("SELECT id, party_id, label, left_vnd FROM (" + balances + ") balances")
     paid_ids = {r["payable_id"] for r in await ctx.all(
         "SELECT DISTINCT a.payable_id FROM acct.payout_allocations a JOIN acct.payouts x ON x.id = a.payout_id WHERE x.status <> 'cancelled'"
         " AND x.created_at > now() - interval '180 days'")}
     watch = [r["id"] for r in recent if r["left_vnd"] > 0 or r["id"] in paid_ids]
     flagged = {k: v for k, v in (await source_flags(ctx, watch)).items() if v["flags"]}
+    lines, _payouts, pairs = await _out_state(ctx, t - timedelta(days=90), t)
+    no_order = [ln for ln in lines if ln["status"] == "open" and ln["id"] not in pairs]
+    covered = {r["entity_id"]: r["through"] for r in await ctx.all(
+        "SELECT entity_id, max(received_on) AS through FROM acct.bank_lines WHERE direction = 'out' AND source = 'excel' GROUP BY entity_id")}
+    # "đã thấy trên sao kê" chỉ tính dòng từ FILE sao kê — dòng gõ tay / ảnh không đóng được cảnh báo (review 10/11)
+    matched = {pid for lid, pid in pairs.items() if next((ln for ln in lines if ln["id"] == lid), {}).get("source") == "excel"}
+    missing = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, transferred_on, bank_ref, entity_id FROM acct.payouts
+                               WHERE kind = 'payout' AND status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
+    unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
+    if inp.desk_only:
+        # Cùng ba nhóm cảnh báo đỏ với _say_checks. Không dựng thẻ hoặc tra tên từng người.
+        return {"alerts": len(flagged) + len(no_order) + len(unseen)}
     by_pid = {str(r["id"]): r for r in recent}
     # người nhận đứng trong câu: hai dòng cùng giao dịch là hai người khác nhau — kế toán cần biết chặn chi CHO AI (rà vai kế toán 18/11/2026)
     pids = sorted({str(by_pid[k]["party_id"]) for k in flagged if k in by_pid})
@@ -726,18 +743,9 @@ async def payout_checks(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                   "subtitle": f"{_payee(k)}{by_pid[k]['label']} · còn phải chi {_vnd(int(by_pid[k]['left_vnd']))}" if k in by_pid else "",
                   "badge": "Chưa nên chi" if by_pid.get(k, {}).get("left_vnd", 0) > 0 else "Đã chi", "tone": "bad",
                   "open": {"query": "acct.payables", "input": {}}} for k, v in flagged.items()]
-    lines, _payouts, pairs = await _out_state(ctx, t - timedelta(days=90), t)
-    no_order = [ln for ln in lines if ln["status"] == "open" and ln["id"] not in pairs]
     bank_items = [{"title": f"{ln['payee'] or ln['memo'][:60] or 'Không rõ bên nhận'} — {_vnd(ln['amount_vnd'])}",
                    "subtitle": f"{ln['paid_on']:%d/%m/%Y} · {ln['account'] or 'chưa gắn tài khoản'} · {ln['memo'][:100]}", "tone": "bad",
                    "badge": "Chi ngoài hệ thống", "open": {"query": "acct.out_lines", "input": {}}} for ln in no_order[:30]]
-    covered = {r["entity_id"]: r["through"] for r in await ctx.all(
-        "SELECT entity_id, max(received_on) AS through FROM acct.bank_lines WHERE direction = 'out' AND source = 'excel' GROUP BY entity_id")}
-    # "đã thấy trên sao kê" chỉ tính dòng từ FILE sao kê — dòng gõ tay / ảnh không đóng được cảnh báo (review 10/11)
-    matched = {pid for lid, pid in pairs.items() if next((ln for ln in lines if ln["id"] == lid), {}).get("source") == "excel"}
-    missing = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, transferred_on, bank_ref, entity_id FROM acct.payouts
-                               WHERE kind = 'payout' AND status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
-    unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
     unseen_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
                      "subtitle": f"Chuyển {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']} — sao kê đã nạp tới ngày đó nhưng không thấy", "tone": "warn",
                      "badge": "Chưa thấy trên sao kê", "open": {"query": "acct.payouts", "input": {}}} for p in unseen]
@@ -764,7 +772,7 @@ async def payout_checks(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 def _say_checks(o: Any) -> Line | None:
-    n = sum(int(kpi(o, k) or 0) for k in ("Nghĩa vụ bị cảnh báo", "Chi ngoài hệ thống", "Lệnh chi chưa thấy trên sao kê"))
+    n = o["alerts"] if o and "alerts" in o else sum(int(kpi(o, k) or 0) for k in ("Nghĩa vụ bị cảnh báo", "Chi ngoài hệ thống", "Lệnh chi chưa thấy trên sao kê"))
     return line("bad", f"{n} cảnh báo chi chưa xử lý", "Nghĩa vụ chưa nên chi, tiền ra không có lệnh chi, lệnh chi chưa thấy trên sao kê",
                 "Có khoản chi nào đáng ngờ không?") if n else None
 
@@ -789,7 +797,7 @@ m.screens("accounting", (
 ), rank=12)
 m.screens("accounting", (
     Screen("payout_checks", "Cảnh báo chi", "exclamationmark.shield", "acct.payout_checks", tint="red", group=G_OUT,
-           desk=Desk("decide", say=_say_checks, menu=True, rank=40, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
+           desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
            tab_of="payouts", tab="Cảnh báo chi"),
     Screen("out_lines", "Tiền ra theo sao kê", "arrow.up.forward.square", "acct.out_lines", group=G_OUT, tab_of="cash_moves", tab="Tiền ra",
            row_actions=(A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}),)),

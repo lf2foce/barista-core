@@ -350,7 +350,12 @@ async def test_misa_export_maps_the_new_accounts_and_paid_bills_count_as_payment
     mine = [r for r in page["rows"] if r["memo"].startswith("Chi phí: Chi tiền mặt thử MISA")]
     assert mine and all((r["debit"], r["credit"]) == ("642", "1111") for r in mine)
     assert (await q(kt, "acct.out_lines", state=""))["kind"] == "table"           # đối chiếu tiền ra đọc cả phiếu đã trả bằng chuyển khoản
-    assert (await q(kt, "acct.payout_checks"))["kind"]
+    from barista.modules.acct.bank import _say_checks
+    checks = await q(kt, "acct.payout_checks")
+    assert checks["kind"]
+    counts = await q(kt, "acct.payout_checks", desk_only=True)
+    assert set(counts) == {"alerts"}
+    assert _say_checks(counts) == _say_checks(checks)
 
 
 async def test_empty_month_points_to_previous_bills_without_changing_period(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
