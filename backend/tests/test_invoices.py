@@ -191,11 +191,28 @@ async def test_history_without_number_keeps_document_tax_and_number_is_filled_on
     kpi = next(k for k in page["kpis"] if k["label"] == "Thiếu số")
     drilled = await q(kt, kpi["drill"]["query"], **kpi["drill"]["input"])
     assert len(drilled["rows"]) == kpi["value"] and {r["state"] for r in drilled["rows"]} == {"missing"}
+    assert await q(kt, "acct.invoices", desk_only=True) == {"missing": kpi["value"]}
     no = _no()
     await ok(kt, "acct.set_invoice_number", invoice=str(row["id"]), invoice_no=no)
+    assert await q(kt, "acct.invoices", desk_only=True) == {"missing": kpi["value"] - 1}
     assert (await _ar(a))["invoice_no"] == no
     again = await executor.run(kt, "acct.set_invoice_number", {"invoice": str(row["id"]), "invoice_no": _no()})
     assert again.status == "invalid" and "đã ghi thuế" in str(again.error)                         # số đã có trên hoá đơn ghi thuế ⇒ huỷ rồi lập thay thế
+
+
+async def test_desk_and_totals_include_invoices_beyond_visible_rows(who: Who, monkeypatch: pytest.MonkeyPatch, vat_on: None) -> None:
+    from barista.modules.acct import invoices
+    kt = await who("ketoan")
+    _, codes = await _recs(who, 20_000_000, 30_000_000)
+    for code, tax in zip(codes, ("2tr", "3tr"), strict=True):
+        result = await executor.run(kt, "acct.record_invoice", {"code": code, "tax_vnd": tax, "invoice_on": "2025-03-15"}, historical=True)
+        assert result.status == "ok", result.error
+    all_rows = (await q(kt, "acct.invoices", state="missing"))["rows"]
+    monkeypatch.setattr(invoices, "_INVOICE_LIMIT", 1)
+    page = await q(kt, "acct.invoices", state="missing")
+    assert len(page["rows"]) == 1 < len(all_rows)
+    assert [k["value"] for k in page["kpis"]] == [len(all_rows), sum(r["tax_vnd"] for r in all_rows if r["taxed"]), len(all_rows)]
+    assert await q(kt, "acct.invoices", desk_only=True) == {"missing": len(all_rows)}
 
 
 async def test_one_adjustment_reduces_several_lines_and_history_without_symbol_only_on_import(who: Who, vat_on: None) -> None:

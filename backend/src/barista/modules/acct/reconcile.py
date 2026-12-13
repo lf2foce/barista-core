@@ -300,6 +300,8 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None) -> list[dict[st
                                           WHERE x.kind = 'payment_reversal' AND p.line_id = acct.bank_lines.id) AS reversed_from
                              FROM acct.bank_lines
                              WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
+    if not lines:
+        return []
     receivables = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.match_hints, r.match_keys, r.entity_id,
                                           """ + INVOICE_NOS + """ AS invoice_nos FROM acct.receivables r WHERE r.status <> 'void'""")
     # 0099: tiền về tài khoản của pháp nhân nào chỉ TỰ khớp khoản phải thu CỦA pháp nhân đó — thu hộ giữa pháp nhân (ADR 0192) do người chọn khoản, không tự đề xuất
@@ -334,7 +336,7 @@ async def _other_entity_hints(ctx: Ctx, unmatched: list[dict[str, Any]], receiva
                      f"{other.get('code', '?')}, cùng mã cặp); không thì hỏi {hit['party'] or 'bên trả'} chuyển lại đúng tài khoản")
 
 
-RECONCILE_VIEW = {"": "Tất cả", "full": "Khớp đủ — ghi được ngay", "diff": "Lệch số tiền", "review": "Cần người xem"}
+RECONCILE_VIEW = {"": "Tất cả", "attention": "Tất cả dòng chưa khớp đủ", "full": "Khớp đủ — ghi được ngay", "diff": "Lệch số tiền", "review": "Cần người xem"}
 # lọc / đếm theo TRẠNG THÁI hiện trên màn (``state``), không theo ``match`` thô: "khớp đủ" = đúng tập lệnh ghi hàng loạt nhận (``sure``)
 _VIEW_MATCH = {"full": ("full",), "diff": ("short", "over"), "review": ("suggested", "amount_only", "unmatched", "settled", "parked")}
 # thứ tự việc của kế toán: ghi dòng khớp đủ → xử lý lệch → xem dòng chưa rõ (rà vai kế toán 18/11/2026: "trả thiếu" từng chìm giữa dòng lẻ)
@@ -342,6 +344,7 @@ _MATCH_ORDER = {"full": 0, "short": 1, "over": 2, "suggested": 3, "amount_only":
 
 
 class ReconcileIn(Input):
+    desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
     view: str = field("Xem", "", options=RECONCILE_VIEW)
 
 
@@ -359,9 +362,13 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
         r["state"] = ("parked" if r.get("accepted_at") is not None and r["match"] in ("unmatched", "amount_only")
                       else "suggested" if r["match"] == "full" and not sure(r) else r["match"])
     full = [r for r in rows if r["state"] == "full"]
+    if inp.desk_only:
+        return {"ready": len(full), "review": len(rows) - len(full)}
     full_vnd = sum(r["amount_vnd"] for r in full)
     kpi_rows = rows   # ô số luôn tính trên mọi dòng chờ đối soát, không theo bộ lọc xem
-    if inp.view in _VIEW_MATCH:
+    if inp.view == "attention":
+        rows = [r for r in rows if r["state"] != "full"]
+    elif inp.view in _VIEW_MATCH:
         rows = [r for r in rows if r["state"] in _VIEW_MATCH[inp.view]]
     rows.sort(key=lambda r: (_MATCH_ORDER.get(r["state"], 9), str(r.get("received_on") or "")))
     return ui.table(rows, [
@@ -373,12 +380,13 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
         ui.col("allocated_vnd", "Đã ghi trước đó", "money"),
     ], title="Đối soát sao kê",
         # màn trống TỰ NÓI mình để làm gì + MỘT lối vào là tải file (không gõ tay từng dòng) — rà 23/11/2026, kế hoạch mục 3
-        empty="Khớp từng khoản tiền về với khoản phải thu bằng mã trong nội dung chuyển khoản. Bắt đầu: bấm “Thả sao kê” (Excel, PDF có chữ hoặc Word) — "
-              "máy đọc, tự khớp, ngoại lệ lên trước; dòng chắc ghi một lần cả lô (ADR 0285).",
+        empty="Không có dòng nào trong nhóm này." if kpi_rows else (
+            "Chọn “Thả sao kê” để tải tệp Excel, PDF có chữ hoặc Word. Barista đề xuất khoản phải thu cho từng dòng tiền về. "
+            "Bạn có thể kiểm tra và ghi các dòng khớp đủ theo lô."),
         # "Ghi các dòng khớp đủ" chỉ có khi CHẠY ĐƯỢC (trước là nút cố định trên thanh công cụ, bấm mới báo "không có dòng nào") — khối đầu bảng mang nút
         header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {_vnd(full_vnd)}",
-                             "Mỗi dòng có mã khoản trong nội dung chuyển khoản và đúng số còn phải thu (một hoặc nhiều khoản): ghi phiếu thu một lần cho cả nhóm.",
-                             actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ", style="primary")])] if full else None,
+                             "Kiểm tra các khoản đã khớp trước khi ghi phiếu thu cho cả nhóm. Các dòng chỉ khớp theo số hoá đơn cần xác nhận riêng.",
+                             actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ", style="primary")])] if full and inp.view in ("", "full") else None,
         kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=_vnd(full_vnd) if full else ""),
               ui.kpi("Lệch số tiền", sum(1 for r in kpi_rows if r["match"] in ("short", "over")), tone="orange"),
               ui.kpi("Cần người xem", sum(1 for r in kpi_rows if r["state"] in ("suggested", "amount_only", "unmatched", "settled")), tone="red",
@@ -387,8 +395,7 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
                         hint=_vnd(sum(r["amount_vnd"] for r in kpi_rows if r["state"] == "parked")) + " — đã ghi vào Tiền về chưa phân bổ")]
                 if any(r["state"] == "parked" for r in kpi_rows) else []),
               ui.kpi("Tổng tiền chưa phân bổ", sum(r["amount_vnd"] for r in kpi_rows), "money", hint="Gồm cả tiền đã vào sổ, chờ phân bổ")],
-        note="Khớp bằng mã trong nội dung chuyển khoản + số tiền (code tính, không phải AI đoán). Chênh lệch không tự xoá nợ: ghi phần đã nhận + "
-             "giao việc cho kế toán.")
+        note="Barista đối chiếu mã chuyển khoản và số tiền. Nếu có chênh lệch, kế toán kiểm tra phần còn thiếu hoặc thừa sau khi ghi nhận số thực thu.")
 
 
 def refs_of(text: str) -> list[str]:
