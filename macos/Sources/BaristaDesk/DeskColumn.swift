@@ -32,6 +32,12 @@ struct DeskColumn: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if desk.deskPage == nil && !desk.deskFailed {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("Đang kiểm tra việc cần xử lý…").font(.t14).foregroundStyle(.secondary)
+                        }.padding(12)
+                    }
                     if desk.deskFailed { Text("Chưa tải được bàn việc — bấm tải lại.").font(.t14).foregroundStyle(.secondary).padding(12) }
                     ForEach(groups) { g in
                         let hot = g.sections.filter { !$0.lines.isEmpty || $0.unchecked }.count + (g.key == "decide" ? desk.morning.count : 0)
