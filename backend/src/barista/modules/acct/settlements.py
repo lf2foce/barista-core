@@ -69,7 +69,8 @@ _BALANCES: LiteralString = """WITH base AS (SELECT p.* FROM acct.payables p WHER
  offset_on AS (SELECT o.payable_id,sum(o.amount_vnd) v FROM acct.advance_offsets o JOIN base b ON b.id=o.payable_id GROUP BY 1),
  offset_of AS (SELECT o.advance_id AS payable_id,sum(o.amount_vnd) v FROM acct.advance_offsets o JOIN base b ON b.id=o.advance_id GROUP BY 1),
  back AS (SELECT r.payable_id,sum(r.amount_vnd) v FROM acct.recovery_receipts r JOIN base b ON b.id=r.payable_id GROUP BY 1)
-SELECT b.*,coalesce(inv.vat_vnd,0) AS invoice_vnd,(CASE WHEN b.kind='payable'
+SELECT b.*,coalesce(adj.v,0)::bigint AS reduced_vnd,coalesce(offset_of.v,0)::bigint AS collected_offset_vnd,
+       coalesce(back.v,0)::bigint AS collected_cash_vnd,coalesce(inv.vat_vnd,0) AS invoice_vnd,(CASE WHEN b.kind='payable'
                  THEN b.amount_vnd+coalesce(inv.vat_vnd,0)-b.tax_vnd-coalesce(adj.v,0)-coalesce(paid.v,0)-coalesce(offset_on.v,0)
                  ELSE b.amount_vnd+b.fee_vnd-coalesce(offset_of.v,0)-coalesce(adj.v,0)-coalesce(back.v,0) END)::bigint AS left_vnd
 FROM base b LEFT JOIN acct.bills inv ON b.source <> 'acct.bill' AND inv.payable_id=b.id AND inv.cancelled_on IS NULL
@@ -79,7 +80,7 @@ LEFT JOIN adj ON adj.payable_id=b.id LEFT JOIN paid ON paid.payable_id=b.id LEFT
 
 async def _balances(ctx: Ctx, where: LiteralString, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
     """The one formula for what is left on an obligation/advance/recovery: pending transfers already removed, cancelled ones restored."""
-    return await ctx.all(_BALANCES.replace("{where}", where), params)
+    return await ctx.all("SELECT * FROM (" + _BALANCES.replace("{where}", where) + ") balances", params)
 
 
 async def _left(ctx: Ctx, pid: UUID) -> int:
@@ -93,7 +94,7 @@ async def _advance_left(ctx: Ctx, pid: UUID) -> int:
 
 
 async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, sources: tuple[str, ...] = (), exact: int = 0,
-                  on: date | None = None) -> None:
+                  on: date | None = None, recovery_refs: tuple[str, ...] = ()) -> None:
     """Cấn tiền ứng vào nghĩa vụ vừa ghi. Mặc định (đường cũ): chỉ ứng CÙNG nguồn với nghĩa vụ + neo ví đầu kỳ, khi payload cho phép. ``sources``
     (0150): bên gọi nêu đúng các nguồn ứng được cấn và số ``exact`` đã tính trên phiếu — cấn đúng số đó hoặc từ chối (số ứng đã đổi ⇒ tính lại)."""
     if not sources and not payable["allow_offset"]:
@@ -116,18 +117,25 @@ async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, s
                AND (split_part(source,'.',1)=%s OR source='acct.opening') ORDER BY id FOR UPDATE""",
             (payable["party_id"], payable["entity_id"], payable["source"].split(".")[0]),
         )
+    if recovery_refs:
+        advances.extend(await ctx.all(
+            """SELECT * FROM acct.payables WHERE kind='recovery' AND party_id=%s AND entity_id=%s AND source=%s
+               AND source_ref=ANY(%s) ORDER BY created_at,id FOR UPDATE""",
+            (payable["party_id"], payable["entity_id"], payable["source"], list(recovery_refs))))
     for a in advances:
+        if not remaining:
+            break
         amount = min(remaining, await _advance_left(ctx, a["id"]))
         if amount <= 0:
             continue
         jid = (await ledger.post(
             ctx,
             key=f"acct.offset:{payable['id']}:{a['id']}",
-            memo="Cấn tiền ứng",
+            memo="Cấn khoản thu hồi" if a["kind"] == "recovery" else "Cấn tiền ứng",
             source="acct.offset",
             entity=payable["entity_id"],
             on=on or today(),
-            lines=[(liability, amount), (advance_code, -amount)],
+            lines=[(liability, amount), (f"recovery:{party['id']}" if a["kind"] == "recovery" else advance_code, -amount)],
         )).journal_id
         await ctx.exec(
             "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id) VALUES(%s,%s,%s,%s)",
@@ -151,7 +159,7 @@ class Deduction(Input):
 
 # Tham số thêm của 0150 (ngày hạch toán, nhiều dòng chi phí / khấu trừ, cấn ứng theo nguồn nêu rõ): để mặc định thì KHÔNG vào payload so chống lặp —
 # nghĩa vụ ghi trước khi có các tham số này gọi lại vẫn khớp (bản cài đang chạy, sự kiện giao lại sau nâng cấp).
-_NEW_DEFAULTS: dict[str, Any] = {"on": None, "expenses": [], "deductions": [], "allow_offset_from": [], "offset_vnd": 0, "liability_account": "",
+_NEW_DEFAULTS: dict[str, Any] = {"recovery_refs": [], "on": None, "expenses": [], "deductions": [], "allow_offset_from": [], "offset_vnd": 0, "liability_account": "",
                                   "confidential": "", "due_on": None}
 
 
@@ -166,6 +174,7 @@ class Recognize(Input):
     expense_account: str
     label: str
     basis: str
+    recovery_refs: list[str] = Field(default_factory=list)
     allow_offset: bool = False
     on: date | None = None   # ngày hạch toán (0119); trống = hôm nay
     expenses: list[ExpenseLine] = Field(default_factory=list)   # nhiều dòng chi phí; trống = một dòng expense_account
@@ -216,6 +225,8 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     withheld = inp.tax_vnd + sum(d.amount_vnd for d in inp.deductions)
     if withheld > inp.amount_vnd:
         raise Invalid("Khấu trừ vượt số nghĩa vụ")
+    if inp.recovery_refs and (not inp.allow_offset or inp.allow_offset_from or inp.liability_account):
+        raise Invalid("Chỉ cấn khoản thu hồi trên nghĩa vụ cho phép cấn cùng nguồn")
     if (inp.offset_vnd != 0) != bool(inp.allow_offset_from) or inp.offset_vnd < 0 or inp.offset_vnd > inp.amount_vnd - withheld \
             or any(not re.fullmatch(r"[a-z_]+", s) for s in inp.allow_offset_from):
         raise Invalid("Cấn ứng cần nguồn ứng và số cấn trong phần còn phải trả")
@@ -278,7 +289,7 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     await ctx.exec("UPDATE acct.payables SET journal_id=%s WHERE id=%s", (jid, pid))
     payable = await ctx.one("SELECT * FROM acct.payables WHERE id=%s", (pid,))
     assert payable
-    await _offset(ctx, payable, party, sources=tuple(inp.allow_offset_from), exact=inp.offset_vnd, on=inp.on)
+    await _offset(ctx, payable, party, sources=tuple(inp.allow_offset_from), exact=inp.offset_vnd, on=inp.on, recovery_refs=tuple(inp.recovery_refs))
     return {"payable_id": pid, "journal_id": jid}
 
 
@@ -316,7 +327,7 @@ def _on(on: date | None) -> date:
 )
 async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
     """Khoản phải thu hồi (``kind='recovery'``) — chỉ thêm, đúng một chỗ trong sổ: tài khoản ``recovery:<người>`` ghi Nợ, chi phí ghi Có (chi phí hoa hồng
-    đã ghi nhận ở hệ cũ nay giảm). Gọi lại cùng ``source_ref`` ⇒ trả khoản cũ (lệch số ⇒ xung đột)."""
+    đã ghi nhận ở hệ cũ nay giảm). Gọi lại cùng ``source_ref`` ⇒ trả khoản cũ khi khớp số tiền, người, pháp nhân, tài khoản chi phí và căn cứ."""
     _source(ctx, inp.source)
     if inp.amount_vnd <= 0 or not inp.basis or not inp.label.strip():
         raise Invalid("Cần số tiền dương và căn cứ khoản phải thu hồi")
@@ -326,9 +337,14 @@ async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
     entity = inp.entity_id or await entities.default(ctx)
     party = await ctx.call_system("parties.resolve_for_payment", party_id=inp.party_id)
     await _lock(ctx, inp.party_id, entity)
-    old = await ctx.one("SELECT id,journal_id,amount_vnd,kind FROM acct.payables WHERE source=%s AND source_ref=%s", (inp.source, inp.source_ref))
+    old = await ctx.one(
+        "SELECT id,journal_id,amount_vnd,kind,party_id,entity_id,expense_account,basis FROM acct.payables WHERE source=%s AND source_ref=%s",
+        (inp.source, inp.source_ref),
+    )
     if old:
-        if old["kind"] != "recovery" or old["amount_vnd"] != inp.amount_vnd:
+        # Same amount alone does not prove this is the same claim.
+        if (old["kind"] != "recovery" or old["amount_vnd"] != inp.amount_vnd or old["party_id"] != inp.party_id
+                or old["entity_id"] != entity or old["expense_account"] != inp.expense_account or old["basis"] != inp.basis):
             raise Conflict("IDEMPOTENCY_CONFLICT: khoản phải thu hồi đã đổi")
         return {"payable_id": old["id"], "journal_id": old["journal_id"], "created": False}
     _, _, recovery = await _accounts(ctx, party)
@@ -344,6 +360,7 @@ async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
 
 
 class ReleaseClaim(Input):
+    exact: bool = False
     source: str
     ref_prefix: str
     party_id: UUID
@@ -373,11 +390,13 @@ async def release_recovery(ctx: Ctx, inp: ReleaseClaim) -> dict[str, Any]:
     if inp.max_vnd <= 0 or not inp.action_key or not inp.reason.strip() or not inp.ref_prefix:
         raise Invalid("Cần số dương, khoá và lý do")
     claims = await ctx.all(
-        "SELECT * FROM acct.payables WHERE source=%s AND kind='recovery' AND party_id=%s AND starts_with(source_ref,%s) ORDER BY created_at,id",
-        (inp.source, inp.party_id, inp.ref_prefix))
+        "SELECT * FROM acct.payables WHERE source=%s AND kind='recovery' AND party_id=%s AND "
+        "CASE WHEN %s THEN source_ref=%s ELSE starts_with(source_ref,%s) END ORDER BY created_at,id",
+        (inp.source, inp.party_id, inp.exact, inp.ref_prefix, inp.ref_prefix))
     if not claims:
         return {"released_vnd": 0}
-    await _lock(ctx, inp.party_id, claims[0]["entity_id"])
+    for entity in sorted({c["entity_id"] for c in claims}):
+        await _lock(ctx, inp.party_id, entity)
     done = await ctx.val("SELECT sum(a.amount_vnd)::bigint FROM acct.payable_adjustments a WHERE a.payable_id=ANY(%s) AND a.action_key=%s",
                          ([c["id"] for c in claims], inp.action_key))
     if done is not None:
@@ -389,8 +408,17 @@ async def release_recovery(ctx: Ctx, inp: ReleaseClaim) -> dict[str, Any]:
         take = min(inp.max_vnd - total, await _advance_left(ctx, c["id"]))
         if take <= 0:
             continue
+        # Old adjustment claims have no expense profile. Resolve only the exact original entry.
+        expense = c["expense_account"] or await ctx.val(
+            """SELECT p.expense_account FROM acct.payables p JOIN acct.payable_adjustments a ON a.payable_id=p.id
+               WHERE a.journal_id=%s AND p.source=%s AND p.party_id=%s AND p.entity_id=%s
+               AND 'recovery:' || p.id::text || ':' || a.action_key=%s""",
+            (c["journal_id"], c["source"], c["party_id"], c["entity_id"], c["source_ref"]))
+        if not expense:
+            raise Invalid("Thiếu tài khoản chi phí của khoản thu hồi gốc")
+        _own_account(ctx, "acct.recognize_recovery", expense)
         jid = (await ledger.post(ctx, key=f"acct.recovery_release:{c['id']}:{inp.action_key}", memo=inp.reason, source="acct.recovery_release",
-                                ref=str(c["id"]), entity=c["entity_id"], lines=[(c["expense_account"], take), (recovery, -take)], on=_on(inp.on))).journal_id
+                                ref=str(c["id"]), entity=c["entity_id"], lines=[(expense, take), (recovery, -take)], on=_on(inp.on))).journal_id
         await ctx.exec("INSERT INTO acct.payable_adjustments(payable_id,amount_vnd,action_key,reason,journal_id) VALUES(%s,%s,%s,%s,%s)",
                        (c["id"], take, inp.action_key, inp.reason, jid))
         total += take
@@ -626,6 +654,46 @@ async def cancel_payout(ctx: Ctx, inp: CancelPayout) -> dict[str, Any]:
     return {"payout_id": p["id"], "status": "cancelled"}
 
 
+class VoidCheck(Input):
+    review_required: bool = False
+    source: str
+    payable_ids: list[UUID]
+
+
+@m.command("defer_complex_void", resource="acct", title="Tra soát trước khi hủy nghĩa vụ", internal=True, agent="deny",
+           family="settlement", why="Nguồn hủy cả hồ sơ. Kiểm tra toàn bộ nghĩa vụ của chính nguồn trước khi đảo. "
+           "Có thuế, hóa đơn hoặc lệnh chưa rõ thì đưa lệnh chờ liên quan sang tra soát, không tự điều chỉnh sổ.")
+async def defer_complex_void(ctx: Ctx, inp: VoidCheck) -> list[str]:
+    _source(ctx, inp.source)
+    ids = sorted(set(inp.payable_ids))
+    if not ids:
+        return []
+    rows = await ctx.all("""SELECT id,party_id,entity_id FROM acct.payables
+                            WHERE source=%s AND kind='payable' AND id=ANY(%s) ORDER BY party_id,entity_id,id""", (inp.source, ids))
+    if len(rows) != len(ids):
+        raise Invalid("Không xác minh được đủ nghĩa vụ của nguồn hủy")
+    for party, entity in dict.fromkeys((r["party_id"], r["entity_id"]) for r in rows):
+        await _lock(ctx, party, entity)
+    flags = await ctx.one("""SELECT bool_or(p.tax_vnd>0) AS withholding,
+        bool_or(EXISTS (SELECT 1 FROM acct.bills b WHERE b.payable_id=p.id AND b.cancelled_on IS NULL)) AS invoice,
+        bool_or(p.liability_account<>'' OR EXISTS (SELECT 1 FROM acct.payable_lines l WHERE l.payable_id=p.id)) AS composite
+        FROM acct.payables p WHERE p.id=ANY(%s)""", (ids,))
+    assert flags
+    reasons = [k for k in ("withholding", "invoice", "composite") if flags[k]]
+    # Lệnh gộp chỉ có một trạng thái ở ngân hàng. Không chia hoặc tự hủy phần của hồ sơ khác.
+    pending = await ctx.all("""SELECT x.id,x.status FROM acct.payouts x WHERE x.kind='payout'
+        AND x.status IN ('pending_transfer','unknown') AND EXISTS (
+          SELECT 1 FROM acct.payout_allocations a WHERE a.payout_id=x.id AND a.payable_id=ANY(%s))
+        ORDER BY x.id FOR UPDATE""", (ids,))
+    if any(x["status"] == "unknown" for x in pending):
+        reasons.append("investigation")
+    if (reasons or inp.review_required) and pending:
+        await ctx.exec("""UPDATE acct.payouts SET status='unknown',status_note=%s
+                          WHERE id=ANY(%s) AND status='pending_transfer'""",
+                       ("Nguồn đã hủy. Kiểm tra cả lệnh với ngân hàng trước khi xác nhận hoặc hủy.", [x["id"] for x in pending]))
+    return reasons
+
+
 class VoidSource(Input):
     source: str
     refs: list[str]
@@ -695,15 +763,26 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             await _cancel(ctx, payout, inp.reason)
         remaining = min(amount, max(0, await _left(ctx, p["id"])))
         offsets = await ctx.all(
-            "SELECT o.*,o.amount_vnd+coalesce((SELECT sum(r.amount_vnd) FROM acct.advance_offsets r WHERE r.reverses=o.id),0) AS remaining "
-            "FROM acct.advance_offsets o WHERE o.payable_id=%s AND o.amount_vnd>0 ORDER BY o.id",
+            "SELECT o.*,a.kind,o.amount_vnd+coalesce((SELECT sum(r.amount_vnd) FROM acct.advance_offsets r WHERE r.reverses=o.id),0) AS remaining "
+            "FROM acct.advance_offsets o JOIN acct.payables a ON a.id=o.advance_id WHERE o.payable_id=%s AND o.amount_vnd>0 ORDER BY o.id",
             (p["id"],),
         )
         offset_amount = min(amount - remaining, sum(o["remaining"] for o in offsets))
         spent = amount - remaining - offset_amount
         party = await ctx.call_system("parties.resolve_for_payment", party_id=p["party_id"])
         liability, advance_code, recovery = await _accounts(ctx, party)
-        lines = [(liability, remaining), (advance_code, offset_amount), (recovery, spent), (p["expense_account"], -amount)]
+        to_reverse = offset_amount
+        reversals = []
+        recovery_part = 0
+        for o in offsets:
+            reversal = min(to_reverse, o["remaining"])
+            if reversal > 0:
+                reversals.append((o, reversal))
+                if o["kind"] == "recovery":
+                    recovery_part += reversal
+                to_reverse -= reversal
+        lines = [(liability, remaining), (advance_code, offset_amount - recovery_part),
+                 (recovery, spent + recovery_part), (p["expense_account"], -amount)]
         jid = (await ledger.post(
             ctx,
             key=f"acct.adjust:{p['id']}:{inp.action_key}",
@@ -717,19 +796,15 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             "INSERT INTO acct.payable_adjustments(payable_id,amount_vnd,action_key,reason,journal_id) VALUES(%s,%s,%s,%s,%s)",
             (p["id"], amount, inp.action_key, inp.reason, jid),
         )
-        to_reverse = offset_amount
-        for o in offsets:
-            reversal = min(to_reverse, o["remaining"])
-            if reversal:
-                await ctx.exec(
-                    "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id,reverses) VALUES(%s,%s,%s,%s,%s)",
-                    (p["id"], o["advance_id"], -reversal, jid, o["id"]),
-                )
-                to_reverse -= reversal
+        for o, reversal in reversals:
+            await ctx.exec(
+                "INSERT INTO acct.advance_offsets(payable_id,advance_id,amount_vnd,journal_id,reverses) VALUES(%s,%s,%s,%s,%s)",
+                (p["id"], o["advance_id"], -reversal, jid, o["id"]),
+            )
         if spent:
             await ctx.exec(
-                """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,journal_id)
-                   VALUES(%s,%s,%s,%s,%s,'recovery',%s,%s,%s)""",
+                """INSERT INTO acct.payables(party_id,owner_id,entity_id,source,source_ref,kind,label,amount_vnd,journal_id,expense_account)
+                   VALUES(%s,%s,%s,%s,%s,'recovery',%s,%s,%s,%s)""",
                 (
                     p["party_id"],
                     p["owner_id"],
@@ -739,6 +814,7 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
                     inp.reason,
                     spent,
                     jid,
+                    p["expense_account"],
                 ),
             )
         total += amount
@@ -905,6 +981,7 @@ async def receipt_months(ctx: Ctx, inp: ReceiptWindow) -> list[dict[str, Any]]:
 
 
 class ReceiptRefs(SourceRefs):
+    lock_basis: bool = False
     before: date | None = None   # đã thu tính tới TRƯỚC ngày này (mốc cắt kỳ chi); trống = hiện tại
 
 
@@ -925,6 +1002,8 @@ async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
     (phiếu thu và bản ghi đảo đều chỉ thêm ⇒ số của một mốc đã qua không đổi khi có thu / đảo sau mốc). ``last_received_on``: ngày thu gần nhất còn hiệu lực
     trong cùng phạm vi; ``last_reversed_on``: ngày đảo phiếu thu gần nhất trong cùng phạm vi; ``category``: mục khoản thu của khoản ("" = không phân loại)."""
     _source(ctx, inp.source)
+    if inp.lock_basis:
+        await ctx.all("SELECT id FROM acct.receivables WHERE source=%s AND source_ref=ANY(%s) ORDER BY id FOR UPDATE", (inp.source, inp.refs))
     rows = await ctx.all(
         # 0156: số GỐC (trước giấy báo có) — mở quyền theo phí đã thu / phí gốc, giảm phí không làm hoa hồng mở nhanh hơn
         # 0286: vat_vnd = thuế GTGT GỐC trên hoá đơn đã ghi thuế (trước điều chỉnh giảm — cùng gốc với amount_vnd); paid_net_vnd = phần đã thu chưa thuế
@@ -1225,19 +1304,24 @@ async def execute_payment_batch(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, A
 
 
 class PayableIds(Input):
+    reconciliation: bool = False
     payable_ids: list[UUID]
+    settled_only: bool = False  # Căn cứ duyệt chỉ đọc số đã ghi, không cần tra tài khoản bên nhận.
 
 
 @m.query(
     "payable_states", resource="acct", title="Tình trạng chi của nghĩa vụ", internal=True, agent="deny", callers=("pay",), family="settlement",
     why="pay.run hiện 'đã chi chưa' của phiếu đã chốt; gói khai consumes(\"settlement\") (bộ kiểm 'đã chi đủ' của hồ sơ, cảnh báo chi vượt quyền đã mở — "
         "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
-        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
+        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
         "tài khoản ngân hàng.",
 )
-async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]:
+async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]:
     rows = await ctx.all(
-        """SELECT p.id,p.party_id,coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
+        """SELECT p.id,p.party_id,p.amount_vnd,p.tax_vnd,
+                  (p.source <> 'acct.bill' AND EXISTS (SELECT 1 FROM acct.bills b WHERE b.payable_id=p.id AND b.cancelled_on IS NULL)) AS has_invoice,
+                  coalesce((SELECT sum(o.amount_vnd) FROM acct.advance_offsets o WHERE o.payable_id=p.id),0)::bigint AS offset_vnd,
+                  coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status IN ('pending_transfer','unknown')),0)::bigint AS pending_vnd,
                   -- 0156: nghĩa vụ có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
                   (p.tax_vnd > 0 OR p.liability_account <> ''
@@ -1246,14 +1330,51 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, int]]
            WHERE p.id=ANY(%s) AND split_part(p.source,'.',1)=%s GROUP BY p.id""",
         (inp.payable_ids, ctx.caller or ctx.module),
     )
+    # Dùng cho căn cứ duyệt chỉ đọc. Chỉ phần đã trả vượt gốc là VAT, kể cả trả nhiều lần.
+    facts = {str(r["id"]): {"withheld_vnd": int(r["tax_vnd"]), "offset_vnd": int(r["offset_vnd"]),
+                            "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
+                            "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(r["amount_vnd"])) if r["has_invoice"] else 0} for r in rows}
+    if inp.settled_only:
+        # Khoản thu hồi khi giảm nghĩa vụ dùng cùng bút toán với dòng điều chỉnh.
+        # Chỉ đọc nghĩa vụ đã lọc theo nguồn ở trên. Không nhân số tiền theo các lần chuyển.
+        links = await ctx.all(
+            """SELECT a.payable_id,r.id,r.amount_vnd
+               FROM acct.payable_adjustments a
+               JOIN acct.payables p ON p.id=a.payable_id AND p.tenant_id=a.tenant_id
+               JOIN acct.payables r ON r.tenant_id=p.tenant_id AND r.journal_id=a.journal_id AND r.kind='recovery'
+                   AND r.source=p.source AND r.entity_id=p.entity_id AND r.party_id=p.party_id
+                   AND r.source_ref='recovery:' || p.id::text || ':' || a.action_key
+               WHERE a.payable_id=ANY(%s) ORDER BY a.payable_id,r.id""", ([r["id"] for r in rows],))
+        recoveries: dict[UUID, int] = {}
+        details: dict[UUID, dict[str, Any]] = {}
+        balances: dict[UUID, dict[str, Any]] = {}
+        if inp.reconciliation:
+            balances = {b["id"]: b for b in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows + links],))}
+            for row in rows:
+                b = balances[row["id"]]
+                details[b["id"]] = dict(source_ref=b["source_ref"], source=b["source"], entity_id=str(b["entity_id"]),
+                                        party_id=str(b["party_id"]), left_vnd=int(b["left_vnd"]), claims=[])
+        for link in links:
+            pid = link["payable_id"]
+            recoveries[pid] = recoveries.get(pid, 0) + int(link["amount_vnd"])
+            if inp.reconciliation:
+                b = balances[link["id"]]
+                details[pid]["claims"].append({k: b[k] for k in ("source_ref", "amount_vnd", "left_vnd", "reduced_vnd",
+                                                                  "collected_cash_vnd", "collected_offset_vnd")})
+        # Lưu mã hóa đơn cả khi thuế bằng 0 hoặc chưa chuyển. Đổi hóa đơn phải làm mất hiệu lực căn cứ cũ.
+        bills = {b["payable_id"]: b for b in await ctx.all(
+            """SELECT id,payable_id,vat_vnd FROM acct.bills
+               WHERE payable_id=ANY(%s) AND cancelled_on IS NULL""", ([r["id"] for r in rows if r["has_invoice"]],))}
+        return {str(r["id"]): {**facts[str(r["id"])], "principal_vnd": int(r["amount_vnd"]),
+                "adjustment_recovery_vnd": recoveries.get(r["id"], 0), **details.get(r["id"], {}),
+                "bill_id": str(bills[r["id"]]["id"]) if r["id"] in bills else "",
+                "bill_vat_vnd": int(bills[r["id"]]["vat_vnd"]) if r["id"] in bills else 0} for r in rows}
     balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}
     parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
     ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
     # Khi trả từng phần, hiển thị số đã chuyển vào gốc trước, phần vượt gốc thuộc thuế cộng thêm.
     return {str(r["id"]): {"left_vnd": int(balances[r["id"]]["left_vnd"]), "invoice_vnd": int(balances[r["id"]]["invoice_vnd"]),
-                           "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
-                           "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(balances[r["id"]]["amount_vnd"]))
-                           if balances[r["id"]]["invoice_vnd"] else 0,
+                           **facts[str(r["id"])],
                            "can_invoice": int(not r["complex"] and not balances[r["id"]]["invoice_vnd"]
                                               and balances[r["id"]]["left_vnd"] == balances[r["id"]]["amount_vnd"]),
                            "complex": int(r["complex"] or balances[r["id"]]["invoice_vnd"] > 0), "no_account": int(str(r["party_id"]) not in ready)} for r in rows}

@@ -14,6 +14,8 @@ export type Row = { id: string; values: Record<string, Json> };
 export type Option = { value: string; label: string; hint?: string };
 
 export type FieldSpec = {
+  /** A read-only row heading identifies a fixed list of prefilled rows. */
+  read_only?: boolean;
   key: string;
   label: string;
   kind: string;

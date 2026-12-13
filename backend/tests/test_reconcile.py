@@ -191,3 +191,16 @@ async def test_no_statement_lines_skips_receivable_scan() -> None:
     ctx.all.return_value = []
     assert await _matched(ctx) == []
     ctx.all.assert_awaited_once()
+
+
+def test_key_index_matches_literal_substrings_in_original_order() -> None:
+    from random import Random
+
+    from barista.modules.acct.reconcile import _Keys
+
+    rng = Random(1412)
+    entries = [["", "1", "11", "111", "1111"], ["ABC1", "ABC11", "ABC1", "ABC123"], ["ABC1", "ĐƠN"]]
+    entries += [["".join(rng.choices("ABC123", k=rng.randrange(1, 15))) for _ in range(4)] for _ in range(100)]
+    index = _Keys(entries)
+    for text in ["", "1", "11111", "ABC11ABC1", "ĐƠN123", *("".join(rng.choices("ABC123", k=90)) for _ in range(100))]:
+        assert index.hits(text) == [(i, j) for i, codes in enumerate(entries) for j, code in enumerate(codes) if code in text]

@@ -13,7 +13,7 @@ import pytest
 from barista.db import db
 from barista.kernel import executor, ledger
 from barista.kernel.clock import today
-from barista.kernel.errors import Conflict
+from barista.kernel.errors import Conflict, Denied, Invalid
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import Principal, elevate
 from tests import money_source
@@ -124,6 +124,28 @@ async def test_multi_line_obligation_keeps_its_expense_lines_as_rows_and_replays
 async def recognize_states(p: Principal, ids: list[Any]) -> Any:
     async with db.tenant_tx(p) as conn:
         return await core_ctx(conn, p, module="pay").call_system("acct.payable_states", payable_ids=ids)
+
+
+async def test_settled_amounts_are_source_scoped(who: Who) -> None:
+    admin = await who("admin")
+    _, bill, _ = await money_source.payable(who, amount=20_000_000, tax=2_000_000)
+    key = str(bill["payable_id"])
+    async with db.tenant_tx(admin) as conn:
+        own = core_ctx(conn, admin, module=money_source.MODULE)
+        facts = await own.call_system("acct.payable_states", payable_ids=[key], settled_only=True)
+        state = await own.call_system("acct.payable_states", payable_ids=[key])
+        other = await core_ctx(conn, admin, module="pay").call_system("acct.payable_states", payable_ids=[key], settled_only=True)
+        check = "acct.defer_complex_void"
+        src = f"{money_source.MODULE}.payee"
+        assert await own.call_system(check, source=src, payable_ids=[key]) == ["withholding"]
+        with pytest.raises(Invalid):
+            await own.call_system(check, source=f"{money_source.MODULE}.other", payable_ids=[key])
+        with pytest.raises(Denied):
+            await core_ctx(conn, admin, module="pay").call_system(check, source=src, payable_ids=[key])
+    assert other == {}
+    assert facts[key] == {"paid_vnd": 0, "pending_vnd": 0, "paid_invoice_vnd": 0, "offset_vnd": 0, "withheld_vnd": 2_000_000,
+                          "bill_id": "", "adjustment_recovery_vnd": 0, "principal_vnd": 20_000_000, "bill_vat_vnd": 0}
+    assert state[key]["left_vnd"] == 18_000_000 and all(state[key][k] == facts[key][k] for k in ("paid_vnd", "pending_vnd", "paid_invoice_vnd", "offset_vnd", "withheld_vnd"))
 
 
 async def _held(who: Who, amount: int = 20_000_000) -> tuple[str, str]:
@@ -323,3 +345,32 @@ async def test_backdated_reversal_uses_only_available_receipts_at_that_date(who:
                           WHERE r.code=%s ORDER BY p.received_on""", (code,))
     assert [(r["amount_vnd"], r["allocated_vnd"]) for r in rows] == [(5_000_000, 4_000_000), (12_000_000, 0), (20_000_000, 20_000_000)]
     await _money_ok()
+
+
+async def test_scoped_recovery_offsets_restore_the_recovery_account_on_void(who: Who) -> None:
+    admin = await who("admin")
+    party = await money_source.party(who)
+    other = await money_source.party(who)
+    source = f"{money_source.MODULE}.payee"
+    ref = uuid4().hex
+    args = dict(source=source, party_id=party, amount_vnd=30_000_000, expense_account=money_source.EXPENSE, basis=ref, label="Thu hồi thử")
+    call = money_source.internal
+    initial = await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    replay = await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    assert not replay["created"] and replay["payable_id"] == initial["payable_id"]
+    for edit in (dict(party_id=other), dict(entity_id=uuid4()), dict(basis="different")):
+        with pytest.raises(Conflict, match="IDEMPOTENCY_CONFLICT"):
+            await call(admin, "acct.recognize_recovery", **(args | edit), source_ref=ref)
+    await call(admin, "acct.recognize_recovery", **args, source_ref=ref+"-other")
+    acct = f"recovery:{party}"
+    original = await money_source.account(who, acct)
+    assert abs(original) == 60_000_000
+    await call(admin, "acct.recognize_payable", **dict(args, party_id=other), source_ref=ref+"-outside",
+               allow_offset=True, recovery_refs=[ref])
+    assert await money_source.account(who, acct) == original
+    pay = dict(args, amount_vnd=45_000_000, source_ref=ref+"-next", allow_offset=True, recovery_refs=[ref])
+    due = await call(admin, "acct.recognize_payable", **pay)
+    assert (await call(admin, "acct.recognize_payable", **pay))["payable_id"] == due["payable_id"]
+    assert await money_source.account(who, acct) * 2 == original
+    await call(admin, "acct.void_payables", source=source, refs=[pay["source_ref"]], reason="Đảo nghĩa vụ thử", action_key=ref)
+    assert await money_source.account(who, acct) == original

@@ -5,6 +5,7 @@ from typing import Any
 from barista.api import Action as A
 from barista.api import Ctx, Desk, Open, Screen, SearchIn, SearchTerms, Workspace
 from barista.modules.flow import TASK_STATUS, m
+from barista.modules.flow.cases import LIVE_TASK
 from barista.modules.flow.plans import PLAN_STATUS, _attn_plans
 from barista.modules.flow.requests import _attn_requests
 from barista.modules.flow.tasks import _attn_needs_action, _attn_tasks, _attn_tasks_2
@@ -62,7 +63,7 @@ async def search_plans(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
 async def search_tasks(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
     """Tên việc — việc chưa xong lên trước, rồi tên khớp hơn; trong phạm vi người tìm xem được (RLS); có dấu hay không, từng từ."""
     t = SearchTerms(inp.q)
-    rows = await ctx.all(f"""SELECT id, title, status, due_on FROM flow.tasks WHERE {t.match("title")}
+    rows = await ctx.all(f"""SELECT id, title, status, due_on FROM flow.tasks t WHERE {LIVE_TASK} AND {t.match("title")}
                              ORDER BY (status = 'done'), {t.rank("title")}, due_on NULLS LAST LIMIT %(_n)s""", t.params)
     return [{"title": r["title"], "subtitle": f"Hạn {r['due_on']:%d/%m/%Y}" if r["due_on"] else "", "badge": TASK_STATUS.get(r["status"], r["status"]),
              "tone": "muted" if r["status"] == "done" else "accent", "open": {"query": "flow.task", "input": {"task_id": str(r["id"])}}}

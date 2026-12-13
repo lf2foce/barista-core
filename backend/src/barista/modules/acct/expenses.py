@@ -618,6 +618,14 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
     for r in rows:
         r["owed_vnd"] = left.get(r["payable_id"]) if r["payable_id"] and not r["cancelled_on"] else None
     live = [r for r in rows if r["state"] == "active"]
+    empty = "Không có phiếu chi phí khớp với bộ lọc trong kỳ này."
+    if not rows and not inp.date_from and not inp.date_to and not inp.q.strip() and inp.state == "active":
+        previous = await ctx.val(
+            """SELECT max(bill_on) FROM acct.bills WHERE cancelled_on IS NULL AND bill_on < %s
+               AND (%s::uuid IS NULL OR entity_id = %s)""", (a, eid, eid))
+        empty = (f"Tháng này chưa có phiếu chi phí. Tháng gần nhất có phiếu là {previous:%m/%Y}. "
+                 "Chọn Từ ngày và Đến ngày để xem lại." if previous else
+                 "Chưa có phiếu chi phí. Chọn ghi phiếu hoặc nhập Excel để bắt đầu.")
     many = await entities.many(ctx)
     return ui.table(rows, [
         ui.col("bill_on", "Ngày", "date"), ui.col("supplier_name", "Bên bán"), ui.col("memo", "Diễn giải", width=260),
@@ -631,7 +639,7 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
         ui.kpi("Tổng chi phí (gồm thuế)", sum(r["total_vnd"] for r in live), "money"), ui.kpi("Số phiếu", len(live)),
         ui.kpi("Thuế đầu vào được khấu trừ", sum(r["input_vnd"] for r in live), "money"),
         ui.kpi("Còn phải trả bên bán", sum(r["owed_vnd"] or 0 for r in live), "money")],
-        empty="Chưa có phiếu chi phí trong kỳ — ghi phiếu hoặc nhập Excel (ngày, số tiền, khoản mục, bộ phận, đối tượng chi phí)",
+        empty=empty,
         note="Mỗi phiếu là một bút toán sổ cái (ngày chứng từ). Huỷ = bút toán đảo qua phiếu duyệt. Ghi nợ nhà cung cấp ⇒ chi ở Phải trả & ứng › Đề nghị chi.")
 
 

@@ -670,6 +670,8 @@ function RowsField({ f, value, dyn, bad, guessed = false, onChange }: {
   const rows = rowsOf(value);
   const subs = (f.fields ?? []).filter((c) => !c.hidden);
   const [head, ...rest] = subs;
+  // These rows belong to an existing document. Only their values can be edited.
+  const fixed = head?.read_only === true;
   const tail = rest.filter((c) => c.kind !== "textarea");
   const cell = (i: number, c: FieldSpec) => {
     const opts = c.options ?? dyn[`${f.key}.${c.key}`] ?? [];
@@ -720,17 +722,17 @@ function RowsField({ f, value, dyn, bad, guessed = false, onChange }: {
         <div key={i} className="flex flex-col gap-1.5 rounded-lg bg-accent/60 p-2">
           <div className="flex items-center gap-2">
             <span className="t12m w-5 shrink-0 text-right text-muted-foreground">{i + 1}</span>
-            {head ? cell(i, head) : null}
-            <button type="button" aria-label="Bỏ dòng này" className="t12m shrink-0 rounded-md px-1.5 text-bad hover:bg-bad/10" onClick={() => onChange(rows.filter((__, j) => j !== i))}>
+            {fixed ? <span className="t14m min-w-0 break-words">{text(rows[i]?.[head.key])}</span> : head ? cell(i, head) : null}
+            {!fixed && <button type="button" aria-label="Bỏ dòng này" className="t12m shrink-0 rounded-md px-1.5 text-bad hover:bg-bad/10" onClick={() => onChange(rows.filter((__, j) => j !== i))}>
               Bỏ
-            </button>
+            </button>}
           </div>
           {tail.length ? <div className="flex gap-2 pl-7">{tail.map((c) => cell(i, c))}</div> : null}
         </div>
       ))}
-      <button type="button" className="t14m self-start rounded-md px-1 text-primary hover:underline" onClick={() => onChange([...rows, {}])}>
+      {!fixed && <button type="button" className="t14m self-start rounded-md px-1 text-primary hover:underline" onClick={() => onChange([...rows, {}])}>
         + Thêm dòng
-      </button>
+      </button>}
       {f.help ? <p className="t12 text-muted-foreground">{f.help}</p> : null}
     </div>
   );

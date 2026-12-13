@@ -180,8 +180,8 @@ function Record({ s, copy, onChanged }: { s: DetailSection; copy?: string; onCha
     <section className="flex flex-col gap-2">
       {s.title ? (
         <div className="flex items-center justify-between">
-          <h3 className="t16">{s.title}</h3>
-          {copy ? <CopyButton text={copy} label="Sao chép" /> : null}
+          <h3 className="t16 min-w-0 break-words">{s.title}</h3>
+          {copy ? <CopyButton text={copy} label={`Sao chép ${s.title}`} compact className="ml-2 size-8 shrink-0 justify-center border-0 bg-transparent p-0 text-muted-foreground" /> : null}
         </div>
       ) : null}
       {fields.length ? (

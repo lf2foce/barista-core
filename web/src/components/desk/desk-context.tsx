@@ -210,7 +210,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const noticesRef = useRef<Notice[]>([]);
   const talkRef = useRef<TalkInbox | null>(null);
   const manifestRef = useRef<Manifest | null>(null);
-  const lastNotice = useRef(0);
+  const lastNotice = useRef(-1); // empty inbox (0) still has a baseline
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const show = useCallback((text: string, isError = false, undo?: UndoSpec) => {
@@ -306,7 +306,14 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     try {
       const inbox = await api.notices();
       const fresh = inbox.items.filter((n) => n.id > lastNotice.current && !n.read);
-      if (lastNotice.current > 0 && fresh[0]) show(fresh.length > 1 ? `${fresh[0].title} (+${fresh.length - 1})` : fresh[0].title);
+      if (lastNotice.current >= 0 && fresh[0]) {
+        show(fresh.length > 1 ? `${fresh[0].title} (+${fresh.length - 1})` : fresh[0].title);
+        // Another account decided a request. Refresh the mounted screen in place, without closing its form.
+        if (fresh.some((n) => n.kind === "approval_done")) {
+          setCanvas((cur) => cur.map((item) => item.kind === "screen" ? { ...item, rev: (item.rev ?? 0) + 1 } : item));
+          void refreshInbox();
+        }
+      }
       lastNotice.current = Math.max(lastNotice.current, ...inbox.items.map((n) => n.id), 0);
       noticesRef.current = inbox.items;
       setNotices(inbox.items);
@@ -314,7 +321,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* giữ hộp cũ */
     }
-  }, [show]);
+  }, [refreshInbox, show]);
 
   const openTarget = useCallback(
     async (query: string, input: Input, title = "", reveal = true) => {

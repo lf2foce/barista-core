@@ -350,4 +350,21 @@ async def test_misa_export_maps_the_new_accounts_and_paid_bills_count_as_payment
     mine = [r for r in page["rows"] if r["memo"].startswith("Chi phí: Chi tiền mặt thử MISA")]
     assert mine and all((r["debit"], r["credit"]) == ("642", "1111") for r in mine)
     assert (await q(kt, "acct.out_lines", state=""))["kind"] == "table"           # đối chiếu tiền ra đọc cả phiếu đã trả bằng chuyển khoản
-    assert (await q(kt, "acct.payout_checks"))["kind"]
+    from barista.modules.acct.bank import _say_checks
+    checks = await q(kt, "acct.payout_checks")
+    assert checks["kind"]
+    counts = await q(kt, "acct.payout_checks", desk_only=True)
+    assert set(counts) == {"alerts"}
+    assert _say_checks(counts) == _say_checks(checks)
+
+
+async def test_empty_month_points_to_previous_bills_without_changing_period(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kt = await who(co, "ketoan")
+    now = today()
+    await ok(kt, "acct.record_expense", category="dien_nuoc", amount_vnd="700.000", ref=_ref())
+    later = now.replace(day=1) + timedelta(days=70)
+    monkeypatch.setattr("barista.modules.acct.expenses.today", lambda: later)
+    page = await q(kt, "acct.expenses")
+    assert not page["rows"] and f"{now:%m/%Y}" in page["empty"]
+    explicit = await q(kt, "acct.expenses", date_from=later.isoformat(), date_to=later.isoformat())
+    assert not explicit["rows"] and f"{now:%m/%Y}" not in explicit["empty"]

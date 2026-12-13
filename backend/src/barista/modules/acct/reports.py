@@ -80,14 +80,17 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     out_payout[months[0]] += int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE kind = 'remittance' AND status = 'pending_transfer'") or 0)
     hidden = await ctx.call_system("acct.confidential_open")
     out_payout[months[0]] += max(0, int(hidden["pending_payouts"]) - int(payouts["conf"]))   # lệnh chi MẬT người xem không thấy (vd lương) — số gộp
-    from barista.modules.acct.settlements import _balances
+    from barista.modules.acct.settlements import _BALANCES
     # nghĩa vụ còn phải trả theo ngày đến hạn (0211). _balances đã trừ phần nằm trong lệnh chi chưa huỷ ⇒ không đếm hai lần với dòng trên
     seen_conf: dict[str, int] = defaultdict(int)
-    for r in await _balances(ctx, "p.kind='payable'"):
-        if r["left_vnd"] > 0 and (b := bucket(r["due_on"] or t)):
-            out_payout[b] += int(r["left_vnd"])
+    # Chỉ trả tổng theo ngày và mức bảo mật. Lọc số dư dương từng nghĩa vụ trước khi cộng.
+    balances = _BALANCES.replace("{where}", "p.kind='payable'")
+    for r in await ctx.all("SELECT due_on, confidential, sum(left_vnd)::bigint AS total FROM (" + balances +
+                           ") balances WHERE left_vnd > 0 GROUP BY due_on, confidential"):
+        if b := bucket(r["due_on"] or t):
+            out_payout[b] += int(r["total"])
             if r["confidential"]:
-                seen_conf[b] += int(r["left_vnd"])
+                seen_conf[b] += int(r["total"])
     # nghĩa vụ MẬT người xem không thấy dòng (RLS) ⇒ cộng phần tổng còn thiếu theo tháng đến hạn — số gộp, không người
     conf: dict[str, int] = defaultdict(int)
     for due, v in hidden["by_due"].items():
@@ -255,13 +258,14 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
     unmapped = sum(1 for r in rows if "????" in (r["debit"], r["credit"]))
     return ui.table(rows, [
         ui.col("day", "Ngày hạch toán", "date"), ui.col("voucher", "Số chứng từ"), ui.col("memo", "Diễn giải", width=280),
-        ui.col("debit", "TK Nợ"), ui.col("credit", "TK Có"), ui.col("amount_vnd", "Số tiền", "money"),
+        ui.col("debit", "TK Nợ", labels={"????": "Chưa ánh xạ"}), ui.col("credit", "TK Có", labels={"????": "Chưa ánh xạ"}),
+        ui.col("amount_vnd", "Số tiền", "money"),
         ui.col("object", "Đối tượng"), ui.col("ref", "Tham chiếu"), *([ui.col("entity", "Pháp nhân")] if eid is None and len(ents) > 1 else []),
     ], title=f"Bút toán {d_from:%d/%m/%Y} – {d_to:%d/%m/%Y}" + (f" · {inp.entity_code.strip().upper()}" if eid else ""), kpis=[
         ui.kpi("Số dòng", len(rows)), ui.kpi("Tài khoản chưa ánh xạ", unmapped, tone="red" if unmapped else "green"),
         ui.kpi("Sổ khoá tới", lock, "date", tone="green" if lock is not None and lock >= d_to else "orange",
                hint="kỳ này đã khoá" if lock is not None and lock >= d_to else "kỳ này chưa khoá — số còn đổi được"),
-    ], note="Bấm Xuất Excel để tải file nhập MISA của kỳ. Tài khoản “????” = chưa ánh xạ — sửa ở Cài đặt › Kế toán › Ánh xạ tài khoản. Nên khoá kỳ trước khi "
+    ], note="Kiểm tra tài khoản chưa ánh xạ ở Cài đặt › Kế toán › Ánh xạ tài khoản trước khi xuất Excel. Nên khóa kỳ trước khi "
             "nhập để số đã nộp không đổi.")
 
 

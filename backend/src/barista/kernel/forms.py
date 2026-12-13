@@ -90,6 +90,8 @@ def _model_specs(model: type[BaseModel]) -> list[dict[str, Any]]:
             # ô mã (id) thường ẩn — điền từ dòng / thẻ; có danh sách chọn (options_query) thì HIỆN để người chọn khi mở form trống (vd "Mở hồ sơ")
             "hidden": bool(ui.get("hidden")) or (kind == "id" and not ui.get("options_query")),
         }
+        if f.frozen:
+            spec["read_only"] = True  # Prefilled display label. Commands still verify the ID and label on submit.
         if f.default is not PydanticUndefined and f.default is not None:
             spec["default"] = to_jsonable_python(f.default)
         if options:

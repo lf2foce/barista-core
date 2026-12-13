@@ -76,9 +76,33 @@ final class Desk {
     var deskPage: DeskPage?
     var deskFailed = false
 
-    func refreshDesk() async {
-        do { deskPage = try await api.desk(); deskFailed = false } catch { deskFailed = true }
+    @ObservationIgnored private var deskRequest: Task<Void, Never>?
+    @ObservationIgnored private let fetchDesk: @MainActor () async throws -> DeskPage
+
+    // Mở cột khi app đang tải dùng chung lượt đọc. Sau một lệnh ghi cần dữ liệu mới,
+    // kể cả khi lượt cũ chưa trả về hoặc máy chủ vẫn trả kết quả sau khi huỷ.
+    @discardableResult
+    func startDeskRefresh(afterWrite: Bool = false) -> Task<Void, Never> {
+        if let deskRequest {
+            if !afterWrite { return deskRequest }
+            deskRequest.cancel()
+        }
+        let request = Task {
+            defer { if !Task.isCancelled { deskRequest = nil } }
+            do {
+                let page = try await fetchDesk()
+                guard !Task.isCancelled else { return }
+                deskPage = page
+                deskFailed = false
+            } catch {
+                if !Task.isCancelled { deskFailed = true }
+            }
+        }
+        deskRequest = request
+        return request
     }
+
+    func refreshDesk() async { await startDeskRefresh().value }
     var toast: Toast?
     var narrowShowsCanvas = false  // cửa sổ hẹp: đang xem khung làm việc thay vì trợ lý
     var isNarrow = false           // cửa sổ hẹp / iPhone: một ngăn (MainView đặt theo bề ngang)
@@ -134,7 +158,10 @@ final class Desk {
         return [m.user.role_label, team, m.tenant.name].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    init(api: API) { self.api = api }
+    init(api: API, fetchDesk: (@MainActor () async throws -> DeskPage)? = nil) {
+        self.api = api
+        self.fetchDesk = fetchDesk ?? { try await api.desk() }
+    }
 
     var firstName: String { manifest?.user.name.split(separator: " ").last.map(String.init) ?? "bạn" }
     var active: CanvasItem? { canvas.first { $0.id == activeId } }
@@ -232,6 +259,8 @@ final class Desk {
             loadError = error.localizedDescription
             return
         }
+        // Gợi ý và lời chào cũng đọc bàn việc. Gọi cùng lúc để máy chủ dùng chung các truy vấn đang chạy.
+        startDeskRefresh()
         async let s = try? api.suggestions()
         async let t = try? api.threads()
         async let a = try? api.attention()
@@ -240,7 +269,7 @@ final class Desk {
         threads = await t ?? []
         attention = await a ?? []
         morning = await mo ?? []
-        await refreshInbox()
+        await loadInboxCount()
         await refreshTalk()
         // Mở app là thấy việc của mình ngay (màn ghim đầu của vai) — không để khung làm việc trống chờ người hỏi.
         if canvas.isEmpty, let home = quickScreens.first { open(.screen(home)) }
@@ -253,8 +282,12 @@ final class Desk {
     }
 
     func refreshInbox() async {
-        changes += 1   // mọi đường chạy lệnh xong đều gọi đây ⇒ bàn việc + số trên nút "Việc" tải lại (0094)
-        Task { await refreshDesk() }
+        startDeskRefresh(afterWrite: true)
+        await loadInboxCount()
+    }
+
+    private func loadInboxCount() async {
+        changes += 1
         guard let inbox = manifest?.inbox, case .table(let t)? = try? await api.query(inbox.query) else { return }
         inboxCount = Int(t.kpis.first?.value.double ?? 0)
     }

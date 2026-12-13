@@ -95,6 +95,10 @@ async def test_misa_export_has_no_unmapped_settlement_lines_and_still_reports_a_
     try:
         page = await q(ketoan, "acct.misa_export", month=clock_today().strftime("%m/%Y"))
         kpi = next(k for k in page["kpis"] if k["label"] == "Tài khoản chưa ánh xạ")
+        columns = {c["key"]: c for c in page["columns"]}
+        for side in ("debit", "credit"):
+            assert columns[side]["labels"]["????"] == "Chưa ánh xạ"
+        assert any("????" in (r["debit"], r["credit"]) for r in page["rows"])
         assert kpi["value"] > 0 and kpi["tone"] == "red"
     finally:
         await ok(ketoan, "acct.set_account_map", ledger_prefix="payable", misa_account="3388", label="Khôi phục")

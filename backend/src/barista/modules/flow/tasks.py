@@ -46,7 +46,7 @@ from barista.modules.flow import (
     _team_id,
     m,
 )
-from barista.modules.flow.cases import _active_template, check_args, check_fits
+from barista.modules.flow.cases import LIVE_TASK, _active_template, check_args, check_fits
 from barista.modules.flow.schedule_rules import check_schedule, fit_start
 
 REMIND_FROM_HOUR = 8   # nhắc việc đến hạn từ 8 giờ sáng (giờ công ty)
@@ -141,13 +141,14 @@ async def _check_subject(ctx: Ctx, kind: str, sid: UUID | None) -> dict[str, Any
 @m.query("task", resource="flow", title="Việc")
 async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     """Một việc: trạng thái, hạn, người làm, ghi chú; nút đổi trạng thái / giao lại theo quyền người xem; dẫn về hồ sơ / kế hoạch chứa nó."""
-    t = await ctx.one("""SELECT t.*, u.name AS who, tm.name AS team, c.title AS case_title, pl.title AS plan_title, cb.name AS by_name
+    t = await ctx.one("""SELECT t.*, u.name AS who, tm.name AS team, c.title AS case_title, c.historical, pl.title AS plan_title, cb.name AS by_name
                          FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id LEFT JOIN core.teams tm ON tm.id = t.team_id
                          LEFT JOIN flow.cases c ON c.id = t.case_id LEFT JOIN flow.plans pl ON pl.id = t.plan_id
                          LEFT JOIN core.users cb ON cb.id = t.created_by WHERE t.id = %s""", (inp.task_id,))
     if t is None:
         raise NotFound("Không thấy việc (hoặc bạn không được xem)")
-    late = t["due_on"] is not None and t["due_on"] < today() and t["status"] not in ("done", "cancelled")
+    reference = t["historical"] and t["origin"] == "stage"
+    late = not reference and t["due_on"] is not None and t["due_on"] < today() and t["status"] not in ("done", "cancelled")
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Trạng thái", TASK_STATUS[t["status"]], "text", tone="red" if late or t["status"] == "blocked" else None),
         ui.kpi("Hạn", f"{t['due_on']:%d/%m/%Y}" if t["due_on"] else "—", "text", tone="red" if late else None),
@@ -197,6 +198,9 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     if changes := await history.block(ctx, TASK_SUBJECT, t["id"]):   # lịch sử thay đổi theo trường (ADR 0246)
         blocks.append(changes)
     by = f"Giao bởi {t['by_name']} · " if t["by_name"] else ""
+    if reference:
+        blocks.insert(0, ui.b_callout("muted", "Việc tham chiếu", "Việc tự sinh khi nhập hồ sơ cũ. Không cần xử lý."))
+        acts = []
     return ui.card(t["title"], blocks, subtitle=f"{by}tạo {t['created_at'].astimezone(zone()):%d/%m/%Y}", icon="checklist", actions=acts, open=opens,
                    ask={"title": "Hỏi trợ lý về việc này", "prompt": f"Việc “{t['title']}”: "})
 
@@ -263,7 +267,7 @@ async def board(ctx: Ctx, inp: BoardIn) -> dict[str, Any]:
     # để trống ⇒ quy trình người xem đang có NHIỀU hồ sơ mở nhất (RLS: đúng phạm vi người đó) — trước đây lấy quy trình đầu theo TÊN, nên người làm
     # quy trình khác mở ra thấy bảng của việc không phải mình (rà 23/11/2026); chưa có hồ sơ nào ⇒ quy trình đầu theo tên như cũ
     key = inp.key or await ctx.val(
-        """SELECT t.key FROM flow.templates t LEFT JOIN flow.cases c ON c.template_id = t.id AND c.status = 'open'
+        """SELECT t.key FROM flow.templates t LEFT JOIN flow.cases c ON c.template_id = t.id AND c.status = 'open' AND NOT c.historical
            WHERE t.is_active GROUP BY t.key, t.name ORDER BY count(c.id) DESC, t.name LIMIT 1""")
     if key is None:
         # màn trống tự nói + MỘT lối vào ngay tại chỗ: người dựng được quy trình thấy luôn các mẫu có sẵn (mở form điền sẵn), người khác biết nhờ ai —
@@ -277,7 +281,7 @@ async def board(ctx: Ctx, inp: BoardIn) -> dict[str, Any]:
     cases = await ctx.all(
         """SELECT c.*, u.name AS owner, t.stages, t.version FROM flow.cases c JOIN flow.templates t ON t.id = c.template_id
            LEFT JOIN core.users u ON u.id = c.owner_id
-           WHERE t.key = %s AND (c.status = 'open' OR (c.status = 'done' AND c.closed_at > now() - interval '14 days'))
+           WHERE t.key = %s AND NOT c.historical AND (c.status = 'open' OR (c.status = 'done' AND c.closed_at > now() - interval '14 days'))
            ORDER BY c.stage_since LIMIT 500""", (key,))
     now = datetime.now(zone())
     cols: list[dict[str, Any]] = []
@@ -298,13 +302,16 @@ async def board(ctx: Ctx, inp: BoardIn) -> dict[str, Any]:
     cols.append({"key": "_done", "title": "Xong (14 ngày)", "subtitle": "", "tone": "ok",
                  "items": [_case_item(c, now) for c in cases if c["status"] == "done"]})
     # Ô đếm trên CẢ tập hồ sơ (cùng RLS), không phải 500 thẻ hiển thị — bảng chỉ vẽ 500 hồ sơ cũ nhất theo thời gian ở chặng
-    n = await ctx.one("""SELECT count(*) FILTER (WHERE c.status = 'open') AS open_n,
-                                count(*) FILTER (WHERE c.status = 'open' AND c.stage_since <= now() - interval '7 days') AS stuck,
-                                count(*) FILTER (WHERE c.status = 'done' AND c.closed_at > now() - interval '14 days') AS done_n
+    n = await ctx.one("""SELECT count(*) FILTER (WHERE c.historical AND c.status = 'open') AS historical_n,
+                                count(*) FILTER (WHERE NOT c.historical AND c.status = 'open') AS open_n,
+                                count(*) FILTER (WHERE NOT c.historical AND c.status = 'open' AND c.stage_since <= now() - interval '7 days') AS stuck,
+                                count(*) FILTER (WHERE NOT c.historical AND c.status = 'done' AND c.closed_at > now() - interval '14 days') AS done_n
                          FROM flow.cases c JOIN flow.templates t ON t.id = c.template_id WHERE t.key = %s""", (key,))
     open_n, stuck, done_n = int((n or {}).get("open_n") or 0), int((n or {}).get("stuck") or 0), int((n or {}).get("done_n") or 0)
+    old_n = int((n or {}).get("historical_n") or 0)
+    hidden = f"{num(old_n)} hồ sơ nhập từ hệ cũ chỉ dùng để tra cứu." if old_n else ""
     return ui.card(tpl["name"], [
-        ui.b_kpis([ui.kpi("Đang mở", open_n), ui.kpi("Đứng một chặng ≥ 7 ngày", stuck, tone="orange" if stuck else None),
+        ui.b_kpis([ui.kpi("Đang mở", open_n, hint=hidden), ui.kpi("Đứng một chặng ≥ 7 ngày", stuck, tone="orange" if stuck else None),
                    ui.kpi("Xong 14 ngày", done_n)]),
         {"type": "board", "title": "", "columns": cols, "move": None},
     ], subtitle=f"Phiên bản {tpl['version']} · thẻ chuyển cột khi đủ mục của chặng", icon="rectangle.split.3x1",
@@ -585,7 +592,7 @@ async def tasks(ctx: Ctx, inp: TasksIn) -> dict[str, Any]:
     rows = await ctx.all(
         """SELECT t.*, u.name AS who, c.title AS case_title, pl.title AS plan_title FROM flow.tasks t
            LEFT JOIN core.users u ON u.id = t.assignee_id LEFT JOIN flow.cases c ON c.id = t.case_id LEFT JOIN flow.plans pl ON pl.id = t.plan_id
-           WHERE (t.status IN ('todo', 'doing', 'blocked') OR (t.status = 'done' AND t.done_at > now() - interval '7 days'))
+           WHERE """ + LIVE_TASK + """ AND (t.status IN ('todo', 'doing', 'blocked') OR (t.status = 'done' AND t.done_at > now() - interval '7 days'))
              AND (NOT %(mine)s OR t.assignee_id = core.me()
                   OR (t.assignee_id IS NULL AND t.team_id = ANY(%(member)s)))
            ORDER BY t.due_on NULLS LAST, t.created_at LIMIT 400""", {"mine": mine, "member": list(ctx.p.member_teams)})
@@ -615,7 +622,7 @@ async def tasks(ctx: Ctx, inp: TasksIn) -> dict[str, Any]:
 
 
 @m.command("remind_due", resource="flow", title="Nhắc việc đến hạn", internal=True,
-           background="flow.reminders", sweep="""SELECT DISTINCT tenant_id FROM flow.tasks WHERE status IN ('todo', 'doing', 'blocked')
+           background="flow.reminders", sweep="""SELECT DISTINCT tenant_id FROM flow.tasks t WHERE """ + LIVE_TASK + """ AND status IN ('todo', 'doing', 'blocked')
                     AND assignee_id IS NOT NULL AND due_on <= core.today_of(tenant_id)""")
 async def remind_due(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét (mỗi phút, quyền hệ thống): từ 8 giờ sáng, MỖI NGƯỜI MỘT thông báo / ngày gộp việc hạn hôm nay + quá hạn — không báo
@@ -623,7 +630,7 @@ async def remind_due(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     if datetime.now(zone()).hour < REMIND_FROM_HOUR:
         return {"sent": 0}
     rows = await ctx.all(
-        """SELECT assignee_id, title, due_on FROM flow.tasks WHERE status IN ('todo', 'doing', 'blocked') AND assignee_id IS NOT NULL
+        """SELECT assignee_id, title, due_on FROM flow.tasks t WHERE """ + LIVE_TASK + """ AND status IN ('todo', 'doing', 'blocked') AND assignee_id IS NOT NULL
              AND due_on <= core.today() ORDER BY assignee_id, due_on, created_at""")
     by: dict[UUID, list[dict[str, Any]]] = {}
     for r in rows:
@@ -650,7 +657,7 @@ async def due_between(ctx: Ctx, inp: DueBetween) -> list[dict[str, Any]]:
     """Cho lịch gộp (crm.agenda): việc chưa xong có hạn trong [since, until) — của tôi, hoặc mọi việc tôi được xem."""
     return await ctx.all(
         """SELECT t.id, t.title, t.due_on, t.case_id, u.name AS who FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
-           WHERE t.status IN ('todo', 'doing', 'blocked') AND t.due_on >= %s::date AND t.due_on < %s::date
+           WHERE """ + LIVE_TASK + """ AND t.status IN ('todo', 'doing', 'blocked') AND t.due_on >= %s::date AND t.due_on < %s::date
              AND (NOT %s OR t.assignee_id = core.me()) ORDER BY t.due_on LIMIT 300""", (inp.since, inp.until, inp.mine))
 
 
@@ -811,7 +818,7 @@ async def workload(ctx: Ctx, inp: WorkloadIn) -> dict[str, dict[str, int]]:
                   count(*) FILTER (WHERE status = 'done' AND done_by = 'evidence' AND due_on IS NOT NULL AND done_at > now() - interval '28 days') AS done28,
                   count(*) FILTER (WHERE status = 'done' AND done_by = 'evidence' AND due_on IS NOT NULL AND done_at > now() - interval '28 days'
                                    AND (done_at AT TIME ZONE core.tz())::date <= due_on) AS ontime28
-           FROM flow.tasks WHERE assignee_id = ANY(%s) GROUP BY assignee_id""", (inp.user_ids,))
+           FROM flow.tasks t WHERE """ + LIVE_TASK + """ AND assignee_id = ANY(%s) GROUP BY assignee_id""", (inp.user_ids,))
     return {r["uid"]: {k: int(r[k]) for k in ("open", "overdue", "due_week", "done28", "ontime28")} for r in rows}
 
 
@@ -956,7 +963,7 @@ async def plug_markers(ctx: Ctx, inp: MarkersIn) -> list[dict[str, Any]]:
     return [{"on": r["due_on"], "kind": "task", "label": "Hạn việc", "title": r["title"], "ref": str(r["id"]), "detail": r["who"] or "đội",
              "open": {"query": "flow.case", "input": {"case_id": str(r["case_id"])}} if r["case_id"] else {"query": "flow.tasks", "input": {}}}
             for r in await ctx.all("""SELECT t.id, t.title, t.due_on, t.case_id, u.name AS who FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
-                                      WHERE t.status IN ('todo', 'doing', 'blocked') AND t.due_on >= %s AND t.due_on < %s
+                                      WHERE """ + LIVE_TASK + """ AND t.status IN ('todo', 'doing', 'blocked') AND t.due_on >= %s AND t.due_on < %s
                                         AND (NOT %s OR t.assignee_id = core.me()) ORDER BY t.due_on LIMIT 1000""", (inp.since, inp.until, inp.mine))]
 
 
@@ -970,4 +977,4 @@ async def task_due(ctx: Ctx, inp: DateIn) -> list[dict[str, Any]]:
     return await ctx.all(
         """SELECT t.id::text AS ref, t.id AS task_id, t.due_on AS "on", t.assignee_id AS owner_id, u.name AS owner, t.status, t.origin, tm.name AS team
            FROM flow.tasks t LEFT JOIN core.teams tm ON tm.id = t.team_id LEFT JOIN core.users u ON u.id = t.assignee_id
-           WHERE t.status IN ('todo', 'doing', 'blocked') AND t.due_on BETWEEN %s AND %s ORDER BY t.due_on, t.id LIMIT 2000""", (inp.since, inp.until))
+           WHERE """ + LIVE_TASK + """ AND t.status IN ('todo', 'doing', 'blocked') AND t.due_on BETWEEN %s AND %s ORDER BY t.due_on, t.id LIMIT 2000""", (inp.since, inp.until))

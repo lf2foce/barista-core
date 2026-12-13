@@ -189,3 +189,42 @@ async def test_free_case_moves_by_items_spawns_stage_tasks_and_closes(who: Who) 
     assert r.status == "invalid"                                                    # hồ sơ đã đóng
     kinds = [r["kind"] for r in await _free_rows("SELECT kind FROM flow.case_events WHERE case_id = %s ORDER BY at, id", (cid,))]
     assert kinds == ["opened", "stage", "item", "stage", "item", "closed"]          # nhật ký chỉ thêm
+
+
+async def test_historical_cases_do_not_spawn_live_stage_work(who: Who) -> None:
+    admin, owner = await who("admin"), await who("truonga")
+    key = _key()
+    await ok(admin, "flow.set_template", key=key, name="Tham chiếu", source=FREE)
+    result = await executor.run(owner, "flow.open_case", {"key": key, "title": "Hồ sơ đã nhập"}, historical=True)
+    assert result.ok, result.error
+    cid = result.output["case_id"]
+    assert await owner_val("SELECT historical FROM flow.cases WHERE id=%s", (cid,))
+    assert await owner_val("SELECT count(*) FROM flow.tasks WHERE case_id=%s", (cid,)) == 0
+    await ok(owner, "flow.mark_item", case_id=cid, item_key="co_danh_sach_khach_moi", status="verified")
+    assert await owner_val("SELECT count(*) FROM flow.tasks WHERE case_id=%s", (cid,)) == 0
+
+
+async def test_existing_imported_stage_tasks_stay_in_history_but_out_of_the_queue(who: Who) -> None:
+    admin, owner = await who("admin"), await who("truonga")
+    key = _key()
+    await ok(admin, "flow.set_template", key=key, name="Đối chiếu", source=FREE)
+    old = (await ok(owner, "flow.open_case", key=key, title="Hồ sơ nhập cũ"))["case_id"]
+    live = (await ok(owner, "flow.open_case", key=key, title="Hồ sơ hiện hành"))["case_id"]
+    async with db.owner.connection() as conn:
+        await conn.execute("UPDATE flow.cases SET historical=true WHERE id=%s", (old,))
+        await conn.execute("UPDATE flow.tasks SET title='Việc sinh ở lần nhập cũ' WHERE case_id=%s", (old,))
+    await ok(owner, "flow.create_task", title="Đối chiếu bổ sung", case_id=old, due_on=str(today()))
+    board = await q(owner, "flow.board", key=key)
+    assert "Hồ sơ nhập cũ" not in str(_board(board)) and "Hồ sơ hiện hành" in str(_board(board))
+    assert _blocks(board, "kpis")[0]["items"][0]["value"] == 1
+    tasks = _board(await q(owner, "flow.tasks"))["todo"]
+    assert "Việc sinh ở lần nhập cũ" not in tasks and "Đối chiếu bổ sung" in tasks
+    calendar = await q(owner, "flow.due_between", since=str(today()), until=str(today()+timedelta(days=4)), mine=False)
+    ids = {str(t["case_id"]) for t in calendar if t["title"] in ("Gửi lời mời", "Việc sinh ở lần nhập cũ")}
+    assert str(live) in ids and str(old) not in ids
+    case = str(await q(owner, "flow.case", case_id=old))
+    assert "Việc sinh ở lần nhập cũ" in case and "Hồ sơ tham chiếu" in case
+    assert "hồ sơ nhập từ hệ cũ" in str(board)
+    task_id = await owner_val("SELECT id FROM flow.tasks WHERE case_id=%s AND origin='stage'", (old,))
+    item = await q(owner, "flow.task", task_id=task_id)
+    assert "Việc tham chiếu" in str(item) and not item.get("actions")
