@@ -261,7 +261,7 @@ async def match_payable_invoice(ctx: Ctx, inp: InvoiceMatch) -> dict[str, Any] |
     if not ctx.caller:
         return None
     buyers = await ctx.all("""SELECT id, code FROM core.legal_entities
-                              WHERE active AND replace(tax_code, ' ', '') = %s""", (inp.buyer_tax_code,))
+                              WHERE active AND regexp_replace(tax_code, '[[:space:]]', '', 'g') = %s""", ("".join(inp.buyer_tax_code.split()),))
     if len(buyers) != 1:
         return None
     entity = buyers[0]

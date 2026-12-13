@@ -17,6 +17,7 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "barista"
 GUARDS_FILE = "core_guards.json"
 # Danh sách cho phép một gói ngoài được khai (khoá ⇒ test đọc + dạng): thêm khoá mới ở đây khi một test cấu trúc mở danh sách cho gói.
 GUARD_LISTS = {
+    "external_plug_points": "tests/test_guards.py — điểm mở rộng do gói khác cung cấp, có thể vắng khi cài riêng",
     "resolved_first": "tests/test_internal_person_ids.py — {'<module>|<hàm>|<thao tác>': lý do}: call_system truyền inp.<mã người> đã kiểm bằng quyền người gọi",
     "write_verb_queries": "tests/test_guards.py — {'<thao tác>': lý do}: truy vấn mở đầu bằng động từ ghi",
     "read_verb_commands": "tests/test_guards.py — {'<thao tác>': lý do}: lệnh mở đầu bằng động từ đọc",
