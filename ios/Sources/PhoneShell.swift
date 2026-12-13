@@ -153,6 +153,7 @@ private struct PhoneTabs: View {
     @Environment(Desk.self) private var desk
     @AppStorage(phoneMessagesPinnedKey) private var messagesPinned = true
     @State private var local: PhoneTab?   // tab không phải ``RailSection`` (Mac không có): phân hệ ghim / "Tất cả"
+    @State private var inThread = false     // đang mở một cuộc trò chuyện ⇒ cất thanh, ô soạn nằm ở đáy (như thanh tab hệ thống trước đây)
     @State private var keyboardUp = false   // bàn phím lên ⇒ cất thanh dưới, ô nhập nằm sát bàn phím
     @AppStorage(phoneRailHiddenKey) private var menuHidden = false   // ☰ ở đầu khung chat ẩn thanh tab (như web ẩn thanh bên)
 
@@ -189,7 +190,17 @@ private struct PhoneTabs: View {
 
     /// Thanh hệ thống luôn ẩn — thanh dưới là ``PhoneBar`` (không khung kính, không thu nhỏ khi cuộn).
     private func page(_ content: some View) -> some View {
-        content.toolbarVisibility(.hidden, for: .tabBar)
+        content
+            .modifier(FloatingBottom { if !barHidden { PhoneBar(items: items, selection: selection) } })
+            .environment(\.phoneBarInset, barHidden ? 0 : PhoneBar.height)
+            .environment(\.phoneHideBar, { inThread = $0 })
+            .toolbarVisibility(.hidden, for: .tabBar)
+    }
+
+    /// Trang nằm trong ``NavigationStack`` (Tin nhắn, phân hệ ghim, Tất cả): vùng an toàn của thanh dưới không lọt vào trong ⇒ chừa đáy cho
+    /// phần cuộn, để dòng cuối cuộn lên được khỏi thanh.
+    private func stackPage(_ content: some View) -> some View {
+        page(content.contentMargins(.bottom, barHidden ? 0 : PhoneBar.height, for: .scrollContent))
     }
 
     private var items: [PhoneBarItem] {
@@ -203,25 +214,22 @@ private struct PhoneTabs: View {
     }
 
     private var barHidden: Bool {
-        if keyboardUp { return true }
+        if keyboardUp || inThread { return true }
         if case .rail = selection.wrappedValue { return menuHidden }
         return false
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabView(selection: selection) {
-                Tab(value: PhoneTab.rail(.assistant)) { page(menuHideable(ChatColumn())) }
-                Tab(value: PhoneTab.rail(.desk)) { page(menuHideable(DeskColumn())) }
-                if showsMessages {
-                    Tab(value: PhoneTab.rail(.messages)) { page(menuHideable(PhoneMessages())) }
-                }
-                ForEach(pinnedSpaces, id: \.key) { w in
-                    Tab(value: PhoneTab.pinned(w.key)) { page(PhoneWorkspaceTab(ws: w)) }
-                }
-                Tab(value: PhoneTab.all) { page(PhoneAllItems()) }
+        TabView(selection: selection) {
+            Tab(value: PhoneTab.rail(.assistant)) { page(menuHideable(ChatColumn())) }
+            Tab(value: PhoneTab.rail(.desk)) { page(menuHideable(DeskColumn())) }
+            if showsMessages {
+                Tab(value: PhoneTab.rail(.messages)) { stackPage(menuHideable(PhoneMessages())) }
             }
-            if !barHidden { PhoneBar(items: items, selection: selection) }
+            ForEach(pinnedSpaces, id: \.key) { w in
+                Tab(value: PhoneTab.pinned(w.key)) { stackPage(PhoneWorkspaceTab(ws: w)) }
+            }
+            Tab(value: PhoneTab.all) { stackPage(PhoneAllItems()) }
         }
         .background(Color.canvas.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -229,6 +237,37 @@ private struct PhoneTabs: View {
         .onChange(of: desk.section) { local = nil }
         .task { if ProcessInfo.processInfo.environment["BARISTA_SECTION"] == "all" { local = .all } }   // dev: chụp trình giả lập
     }
+}
+
+/// Phần đáy NỔI trên nội dung (menu, ô tìm): nội dung cuộn chạy xuống dưới nó và mờ dần — không còn dải nền riêng cắt ngang danh sách.
+/// iOS 26 có sẵn hiệu ứng mép cuộn; bản cũ phủ một lớp chuyển sắc.
+struct FloatingBottom<Bar: View>: ViewModifier {
+    @ViewBuilder var bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.safeAreaBar(edge: .bottom, spacing: 0) { faded }.scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else { content.safeAreaInset(edge: .bottom, spacing: 0) { faded } }
+        #else
+        content.safeAreaInset(edge: .bottom, spacing: 0) { faded }
+        #endif
+    }
+
+    /// Mép cuộn của hệ thống mờ nhẹ quá, chữ phía sau vẫn đọc được ⇒ thêm lớp chuyển sang màu nền.
+    private var faded: some View {
+        bar().background(LinearGradient(stops: [.init(color: Color.canvas.opacity(0), location: 0),
+                                                .init(color: Color.canvas.opacity(0.85), location: 0.45),
+                                                .init(color: Color.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea(edges: .bottom))
+    }
+}
+
+extension EnvironmentValues {
+    /// Chiều cao thanh dưới đang hiện (0 = ẩn / không có) — cho phần đáy vẽ bên trong ``NavigationStack``.
+    @Entry var phoneBarInset: CGFloat = 0
+    /// Màn đẩy vào (cuộc trò chuyện) xin cất thanh dưới.
+    @Entry var phoneHideBar: (Bool) -> Void = { _ in }
 }
 
 private struct PhoneBarItem: Identifiable {
@@ -243,6 +282,8 @@ private struct PhoneBarItem: Identifiable {
 private struct PhoneBar: View {
     let items: [PhoneBarItem]
     @Binding var selection: PhoneTab
+
+    static let height: CGFloat = 42   // mục 48 + đệm trên 4 − lấn đáy 10
 
     var body: some View {
         HStack(spacing: 0) {
@@ -349,6 +390,7 @@ struct PhoneScreenRow: View {
 /// + đã ghim lên đầu, mọi phân hệ khác gấp trong "Tất cả mục" có nút ghim / bỏ ghim. Bấm một màn ⇒ khung làm việc trượt lên.
 struct PhoneAllItems: View {
     @Environment(Desk.self) private var desk
+    @Environment(\.phoneBarInset) private var barInset
     @State private var q = ""
 
     private var hits: [(ws: Workspace, screen: ScreenSpec)] {
@@ -403,7 +445,7 @@ struct PhoneAllItems: View {
             .navigationTitle("Tất cả")
             .navigationBarTitleDisplayMode(.inline)
             // ô tìm ở ĐÁY, ngay trên thanh menu (vừa tầm ngón cái). Tự vẽ: thanh tab hệ thống ẩn thì ``searchable`` vẫn đứng ở đầu trang
-            .safeAreaInset(edge: .bottom) { searchField }
+            .modifier(FloatingBottom { searchField.padding(.bottom, barInset) })
         }
     }
 
@@ -1236,6 +1278,7 @@ struct PhoneNewRoom: View {
 
 struct PhoneThread: View {
     @Environment(Desk.self) private var desk
+    @Environment(\.phoneHideBar) private var hideBar
     let item: TalkInbox.Item
     let around: Int?
     @State private var block: ThreadBlock?
@@ -1281,6 +1324,8 @@ struct PhoneThread: View {
             }
         }
         .toolbar(.hidden, for: .tabBar)
+        .onAppear { hideBar(true) }
+        .onDisappear { hideBar(false) }
         .task { await load() }
     }
 

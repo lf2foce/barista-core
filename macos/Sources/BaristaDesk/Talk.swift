@@ -463,9 +463,11 @@ struct ThreadView: View {
                 if let n = t.notice, !n.isEmpty { Text(n).font(.t12).foregroundStyle(.secondary) }
                 if t.can_post { composer } else if (t.notice ?? "").isEmpty { Text("Bạn chỉ xem được trao đổi này.").font(.t12).foregroundStyle(.secondary) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background { WA.bar.ignoresSafeArea() }   // iPhone: nền ô nhắn kéo xuống tận mép dưới (vạch Home)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            #if os(macOS)   // iPhone: viên kính nổi thẳng trên nền chat, không dải nền riêng (như ô nhập của trợ lý)
+            .background { WA.bar.ignoresSafeArea() }
             .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
+            #endif
         }
     }
 
@@ -624,51 +626,91 @@ struct ThreadView: View {
                     }
                 }
             }
-            // cùng kiểu ô nhập của trợ lý: ô bo tròn, nút tròn — một ngôn ngữ cho mọi chỗ gõ tin
-            HStack(alignment: .bottom, spacing: 8) {
-                if !t.isDirect && editing == nil {
-                    Menu {
-                        ForEach(t.people.filter { p in !mentions.contains { $0.value == p.value } }, id: \.value) { p in
-                            Button(p.label) { mentions.append(p) }
-                        }
-                    } label: { circleIcon("at") }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .help(t.isRoom ? "Nhắc tên — người trong phòng" : "Nhắc tên — chỉ nhắc được người xem được hồ sơ này")
-                }
-                if t.can_attach == true && editing == nil {
-                    AttachButton(types: Talk.pickable, onPick: { data, name in Task { await sendFile(data, filename: name) } },
-                                 onError: { error = $0 }) { circleIcon("paperclip") }
-                        .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(sending)
-                        .help("Gửi tệp — \(t.file_kinds ?? "ảnh, PDF, Word, Excel")\(t.file_max.map { ", tối đa \($0 / 1_048_576) MB" } ?? ""). Chữ đang gõ thành chú thích.")
-                }
-                TextField(editing != nil ? "Sửa tin…" : t.isRoom ? "Nhắn vào phòng…" : t.isDirect ? "Nhắn cho \(t.subject_title)…" : "Nhắn trên hồ sơ này…",
-                          text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain).font(.t14).lineLimit(1...5)
-                    .onSubmit { Task { await send() } }
-                    .onKeyPress(.escape) { if editing != nil || replyTo != nil { cancelContext(); return .handled }; return .ignored }
-                    .padding(.vertical, 8).padding(.horizontal, 12)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(WA.field))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-                let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button { Task { await send() } } label: {
-                    Image(systemName: editing != nil ? "checkmark" : "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32).background(Circle().fill(empty ? Color.secondary.opacity(0.3) : Color.accent))
-                }
-                .buttonStyle(.plain)
-                .disabled(sending || empty)
-                .help(editing != nil ? "Lưu tin đã sửa (↩)" : "Gửi (↩)")
-                if desk != nil {
-                    Button { askPrivately(nil) } label: { circleIcon("sparkles") }
-                        .buttonStyle(.plain)
-                        .help("Hỏi trợ lý riêng — muốn mọi người cùng thấy thì bấm chia sẻ dưới câu trả lời")
-                }
-            }
+            inputRow
         }
     }
 
+    private var draftEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Cùng kiểu ô nhập của trợ lý — một ngôn ngữ cho mọi chỗ gõ tin. iPhone: MỘT viên kính chứa đính kèm, nhắc tên, ô gõ và nút gửi
+    /// (nút gửi chỉ hiện khi có chữ); Mac: ô bo tròn cùng các nút tròn.
+    private var inputRow: some View {
+        #if os(iOS)
+        HStack(alignment: .bottom, spacing: 0) {
+            attachButton
+            mentionMenu
+            textField
+                .padding(.vertical, 11).padding(.horizontal, 8)
+                .frame(minHeight: ComposerMetrics.control)
+            if !draftEmpty || editing != nil { sendButton(size: ComposerMetrics.control) }
+        }
+        .padding(4)
+        .modifier(PhoneGlass(shape: RoundedRectangle(cornerRadius: (ComposerMetrics.control + 8) / 2, style: .continuous)))
+        #else
+        HStack(alignment: .bottom, spacing: 8) {
+            mentionMenu
+            attachButton
+            textField
+                .padding(.vertical, 8).padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(WA.field))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+            sendButton(size: 32)
+            if desk != nil {
+                Button { askPrivately(nil) } label: { circleIcon("sparkles") }
+                    .buttonStyle(.plain)
+                    .help("Hỏi trợ lý riêng — muốn mọi người cùng thấy thì bấm chia sẻ dưới câu trả lời")
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var mentionMenu: some View {
+        if !t.isDirect && editing == nil {
+            Menu {
+                ForEach(t.people.filter { p in !mentions.contains { $0.value == p.value } }, id: \.value) { p in
+                    Button(p.label) { mentions.append(p) }
+                }
+            } label: { circleIcon("at") }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help(t.isRoom ? "Nhắc tên — người trong phòng" : "Nhắc tên — chỉ nhắc được người xem được hồ sơ này")
+        }
+    }
+
+    @ViewBuilder private var attachButton: some View {
+        if t.can_attach == true && editing == nil {
+            AttachButton(types: Talk.pickable, onPick: { data, name in Task { await sendFile(data, filename: name) } },
+                         onError: { error = $0 }) { circleIcon("paperclip") }
+                .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(sending)
+                .help("Gửi tệp — \(t.file_kinds ?? "ảnh, PDF, Word, Excel")\(t.file_max.map { ", tối đa \($0 / 1_048_576) MB" } ?? ""). Chữ đang gõ thành chú thích.")
+        }
+    }
+
+    private var textField: some View {
+        TextField(editing != nil ? "Sửa tin…" : t.isRoom ? "Nhắn vào phòng…" : t.isDirect ? "Nhắn cho \(t.subject_title)…" : "Nhắn trên hồ sơ này…",
+                  text: $draft, axis: .vertical)
+            .textFieldStyle(.plain).font(.t14).lineLimit(1...5)
+            .onSubmit { Task { await send() } }
+            .onKeyPress(.escape) { if editing != nil || replyTo != nil { cancelContext(); return .handled }; return .ignored }
+    }
+
+    private func sendButton(size: CGFloat) -> some View {
+        Button { Task { await send() } } label: {
+            Image(systemName: editing != nil ? "checkmark" : "arrow.up").font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(.white)
+                .frame(width: size, height: size).background(Circle().fill(draftEmpty ? Color.secondary.opacity(0.3) : Color.accent))
+        }
+        .buttonStyle(.plain)
+        .disabled(sending || draftEmpty)
+        .help(editing != nil ? "Lưu tin đã sửa (↩)" : "Gửi (↩)")
+    }
+
     private func circleIcon(_ symbol: String) -> some View {
+        #if os(iOS)   // trong viên kính: biểu tượng trần, vùng bấm cao bằng ô
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(.secondary)
+            .frame(width: 40, height: ComposerMetrics.control).contentShape(Rectangle())
+        #else
         Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
             .frame(width: 32, height: 32).background(Circle().fill(Color.primary.opacity(0.06)))
+        #endif
     }
 
     private func cancelContext() {
