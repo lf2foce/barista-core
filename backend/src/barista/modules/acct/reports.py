@@ -255,13 +255,14 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
     unmapped = sum(1 for r in rows if "????" in (r["debit"], r["credit"]))
     return ui.table(rows, [
         ui.col("day", "Ngày hạch toán", "date"), ui.col("voucher", "Số chứng từ"), ui.col("memo", "Diễn giải", width=280),
-        ui.col("debit", "TK Nợ"), ui.col("credit", "TK Có"), ui.col("amount_vnd", "Số tiền", "money"),
+        ui.col("debit", "TK Nợ", labels={"????": "Chưa ánh xạ"}), ui.col("credit", "TK Có", labels={"????": "Chưa ánh xạ"}),
+        ui.col("amount_vnd", "Số tiền", "money"),
         ui.col("object", "Đối tượng"), ui.col("ref", "Tham chiếu"), *([ui.col("entity", "Pháp nhân")] if eid is None and len(ents) > 1 else []),
     ], title=f"Bút toán {d_from:%d/%m/%Y} – {d_to:%d/%m/%Y}" + (f" · {inp.entity_code.strip().upper()}" if eid else ""), kpis=[
         ui.kpi("Số dòng", len(rows)), ui.kpi("Tài khoản chưa ánh xạ", unmapped, tone="red" if unmapped else "green"),
         ui.kpi("Sổ khoá tới", lock, "date", tone="green" if lock is not None and lock >= d_to else "orange",
                hint="kỳ này đã khoá" if lock is not None and lock >= d_to else "kỳ này chưa khoá — số còn đổi được"),
-    ], note="Bấm Xuất Excel để tải file nhập MISA của kỳ. Tài khoản “????” = chưa ánh xạ — sửa ở Cài đặt › Kế toán › Ánh xạ tài khoản. Nên khoá kỳ trước khi "
+    ], note="Kiểm tra tài khoản chưa ánh xạ ở Cài đặt › Kế toán › Ánh xạ tài khoản trước khi xuất Excel. Nên khóa kỳ trước khi "
             "nhập để số đã nộp không đổi.")
 
 
