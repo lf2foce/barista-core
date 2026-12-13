@@ -41,7 +41,7 @@ struct PDFSheet: View {
                 Spacer()
                 Button { _ = saveFile(file.data, suggestedName: file.filename) } label: { Label("Lưu", systemImage: "arrow.down.doc") }
                     .buttonStyle(.bordered)
-                Button("Đóng") { dismiss() }.keyboardShortcut(.cancelAction)
+                CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
             Divider()

@@ -73,61 +73,51 @@ struct ChatColumn: View {
 
 private struct ChatHeader: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.personaElsewhere) private var personaElsewhere
-    #if os(iOS)
-    private let orbSize: CGFloat = 30, orbSpacing: CGFloat = 9   // rà 01/12: quả cầu 40 to quá trên điện thoại, lấn chỗ tên trợ lý
-    #else
-    private let orbSize: CGFloat = 40, orbSpacing: CGFloat = 12
-    #endif
 
-    #if os(iOS)
-    @Environment(\.phoneMenuToggle) private var menuToggle
-    #endif
+    private var title: String {
+        desk.builder.map { b in
+            let name = b.appId.flatMap { id in desk.manifest?.workspaces.flatMap(\.screens).first { $0.key == "app-\(id)" }?.title }
+            return "Trình tạo app" + (name.map { " · \($0)" } ?? "")
+        } ?? "Trợ lý"   // 03/12: chỉ "Trợ lý" — app của chính người dùng, không cần "của <tên>"
+    }
+    private var status: String {
+        desk.live != nil ? "đang làm…" : desk.builder.map { $0.appId == nil ? "App mới — em hỏi vài câu rồi dựng" : "Đang sửa app — xem bên cạnh" } ?? desk.subtitle
+    }
+    private var statusColor: Color { desk.loadError == nil ? (desk.builder != nil ? Color.accent : Color.ok) : Color.secondary.opacity(0.5) }
 
     var body: some View {
-        HStack(spacing: orbSpacing) {
-            #if os(iOS)
-            // ☰ ẩn / hiện menu chính (thanh tab dưới, hoặc cột phải khi cầm ngang) — cạnh tên trợ lý như web; viên kính tròn kiểu ChatGPT
-            if let menuToggle {
-                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
-                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle()))
-                    .accessibilityLabel("Ẩn / hiện menu")
+        #if os(iOS)
+        // không chuông ở đây: thông báo là dòng đầu tab "Tin nhắn". Quả cầu (nói chuyện) đứng chung viên nút ⇒ tên tab thẳng hàng các tab khác
+        PhoneTabHeader(title: title, subtitle: status, dot: statusColor) {
+            Button { desk.startVoiceMode() } label: {
+                Orb(mood: desk.live != nil ? .thinking : .idle, size: 24).frame(width: 44, height: 40).contentShape(Rectangle())
             }
-            #endif
-            Button { desk.startVoiceMode() } label: { Orb(mood: desk.live != nil ? .thinking : .idle, size: orbSize) }
+            .buttonStyle(.plain).accessibilityLabel("Nói chuyện với trợ lý")
+            Button { desk.newThread() } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
+                .buttonStyle(.plain).accessibilityLabel("Cuộc trò chuyện mới")
+            Menu {
+                if desk.threads.isEmpty { Text("Chưa có cuộc trò chuyện nào") }
+                ForEach(desk.threads.prefix(20)) { t in
+                    Button(t.title.isEmpty ? "(không tên)" : t.title) { Task { await desk.openThread(t.id) } }
+                }
+            } label: { PhoneHeaderGlyph(symbol: "clock.arrow.circlepath") }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel("Cuộc trò chuyện trước")
+        }
+        #else
+        HStack(spacing: 12) {
+            Button { desk.startVoiceMode() } label: { Orb(mood: desk.live != nil ? .thinking : .idle, size: 40) }
                 .buttonStyle(.plain)
                 .help("Nói chuyện với trợ lý (⌥⌘V)")
             VStack(alignment: .leading, spacing: 1) {
-                Text(desk.builder.map { b in
-                    let name = b.appId.flatMap { id in desk.manifest?.workspaces.flatMap(\.screens).first { $0.key == "app-\(id)" }?.title }
-                    return "Trình tạo app" + (name.map { " · \($0)" } ?? "")
-                } ?? "Trợ lý").font(.t16).lineLimit(1)   // 03/12: chỉ "Trợ lý" — app của chính người dùng, không cần "của <tên>"
+                Text(title).font(.t16).lineLimit(1)
                 HStack(spacing: 5) {
-                    Circle().fill(desk.loadError == nil ? (desk.builder != nil ? Color.accent : Color.ok) : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
-                    Text(desk.live != nil ? "đang làm…" : desk.builder.map { $0.appId == nil ? "App mới — em hỏi vài câu rồi dựng" : "Đang sửa app — xem bên cạnh" }
-                         ?? desk.subtitle).font(.t12).foregroundStyle(WA.meta).lineLimit(1)
+                    Circle().fill(statusColor).frame(width: 7, height: 7)
+                    Text(status).font(.t12).foregroundStyle(WA.meta).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            // không chuông ở đây (cả iPhone): thông báo là dòng đầu tab "Tin nhắn" — số chưa đọc đã cộng vào huy hiệu của tab đó (Mac: cột Tin nhắn)
-            #if os(iOS)
-            // iPhone (rà 25/11): hai nút cùng việc chung MỘT viên như Mac, nhưng giữ cỡ to của nút "Tải lại" tab Việc (chữ theo cỡ máy).
-            // 03/12: viên kính iOS (như ChatGPT), không vạch ngăn giữa hai nút
-            HStack(spacing: 0) {
-                Button { desk.newThread() } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
-                    .buttonStyle(.plain).accessibilityLabel("Cuộc trò chuyện mới")
-                Menu {
-                    if desk.threads.isEmpty { Text("Chưa có cuộc trò chuyện nào") }
-                    ForEach(desk.threads.prefix(20)) { t in
-                        Button(t.title.isEmpty ? "(không tên)" : t.title) { Task { await desk.openThread(t.id) } }
-                    }
-                } label: { PhoneHeaderGlyph(symbol: "clock.arrow.circlepath") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .accessibilityLabel("Cuộc trò chuyện trước")
-            }
-            .padding(.horizontal, 2)
-            .modifier(PhoneGlass(shape: Capsule()))
-            #else
+            // không chuông ở đây: thông báo là dòng đầu cột Tin nhắn
             HeaderPill {
                 HeaderIcon(symbol: "square.and.pencil", help: "Cuộc trò chuyện mới") { desk.newThread() }
                 Menu {
@@ -142,15 +132,12 @@ private struct ChatHeader: View {
                 .fixedSize()
                 .help("Cuộc trò chuyện trước")
             }
-            #endif
-            #if os(iOS)
-            if !personaElsewhere { PersonaMenu() }   // Mac + iPhone gập (cột mép phải): ở đáy thanh menu
-            #endif
         }
         .padding(.horizontal, 14)
         .padding(.top, titlebarInset)
         .padding(.bottom, 10)
         // đầu ngăn NỔI trên nền của chính ngăn (cùng PANE_HEADER của web): không dải nền, không đường kẻ dưới — nút viên nổi như ChatGPT
+        #endif
     }
 }
 
@@ -270,6 +257,45 @@ struct PhoneHeaderGlyph: View {
             .contentShape(Rectangle())
     }
 }
+
+#if os(iOS)
+/// Đầu khung của MỌI tab iPhone: ☰ · tên + dòng phụ · viên nút của tab · người đang dùng. Cùng một khung ⇒ đổi tab không gì nhảy chỗ.
+struct PhoneTabHeader<Actions: View>: View {
+    let title: String
+    var subtitle = ""
+    var dot: Color? = nil
+    var top: CGFloat = 0
+    var hasActions = true
+    @ViewBuilder var actions: Actions
+    @Environment(\.phoneMenuToggle) private var menuToggle
+    @Environment(\.personaElsewhere) private var personaElsewhere
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let menuToggle {   // ☰ ẩn / hiện menu chính
+                Button(action: menuToggle) { MenuGlyph().frame(width: 40, height: 40).contentShape(Circle()) }
+                    .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Ẩn / hiện menu")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.t16).lineLimit(1)
+                HStack(spacing: 5) {
+                    if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
+                    Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if hasActions {
+                HStack(spacing: 0) { actions }.padding(.horizontal, 2).modifier(PhoneGlass(shape: Capsule()))
+            }
+            if !personaElsewhere { PersonaMenu() }
+        }
+        .frame(height: 40)
+        .padding(.horizontal, 14)
+        .padding(.top, top)
+        .padding(.bottom, 10)
+    }
+}
+#endif
 
 /// Nền kính của iOS (Liquid Glass, iOS 26+) cho viên nút / ô nhập nổi trên nền chat — như app hệ thống, ChatGPT.
 /// Máy cũ hơn: nền mặt + viền mảnh như trước.
