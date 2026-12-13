@@ -45,7 +45,7 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function CopyButton({ text, label = "Sao chép", className }: { text: string; label?: string; className?: string }) {
+export function CopyButton({ text, label = "Sao chép", className, compact = false }: { text: string; label?: string; className?: string; compact?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <button
@@ -57,10 +57,11 @@ export function CopyButton({ text, label = "Sao chép", className }: { text: str
         }
       }}
       className={cn("t12m inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", className)}
-      aria-label={label}
+      aria-label={done ? "Đã chép" : label}
+      title={compact ? label : undefined}
     >
       {done ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-      {done ? "Đã chép" : label}
+      {compact ? null : done ? "Đã chép" : label}
     </button>
   );
 }
