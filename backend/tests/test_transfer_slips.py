@@ -221,8 +221,11 @@ async def test_the_recipient_account_is_recorded_once_on_the_person_and_snapshot
     assert not kt.can("parties.identity", "read") and kt.can("parties.bank", "manage")
     bad = await executor.run(kt, "parties.save_bank_account", {"party_id": party, "bank": "NH Mẫu", "account_no": "12ab", "holder": "X"})
     assert bad.status == "invalid"
-    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0101-000 999", holder=name.upper())
+    await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu", account_no="0101-000 999", holder=name.upper(), only_if_missing=True)
     await ok(kt, "parties.save_bank_account", party_id=party, bank="Ngân hàng Mẫu — chi nhánh Hà Nội", account_no="0101 000 777", holder=name.upper())   # thay
+    stale = await executor.run(kt, "parties.save_bank_account", {"party_id": str(party), "only_if_missing": True,
+                                                                 "bank": "Ngân hàng cũ", "account_no": "0101000999", "holder": name.upper()})
+    assert "đã có tài khoản" in str(stale.error)  # thao tác bổ sung từ màn cũ không được sửa số vừa được cập nhật
     assert await owner_val("SELECT count(*) FROM parties.bank_accounts WHERE party_id = %s", (party,)) == 1
     res = await approved(kt, "acct.request_payment", payable_id=payable, amount_vnd="3300000", reason="Trả tiền")
     assert await owner_val("SELECT recipient_instruction FROM acct.payouts WHERE id = %s", (res["payout_id"],)) == \

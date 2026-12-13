@@ -1300,6 +1300,7 @@ async def set_tax_code(ctx: Ctx, inp: TaxCodeIn) -> dict[str, Any]:
 
 
 class BankAccountIn(Input):
+    only_if_missing: bool = field("Chỉ bổ sung khi chưa có tài khoản", False, hidden=True)
     party_id: UUID = field("Người", hidden=True)
     bank: str = field("Ngân hàng", max_length=120, example="Ngân hàng Mẫu — chi nhánh Hà Nội")
     account_no: str = field("Số tài khoản", max_length=30, audit=False, example="0101000300")
@@ -1320,10 +1321,19 @@ async def save_bank_account(ctx: Ctx, inp: BankAccountIn) -> dict[str, Any]:
         raise Invalid("Cần ngân hàng và chủ tài khoản")
     if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (inp.party_id,)) is None:
         raise NotFound("Không thấy cá nhân / tổ chức")
-    await ctx.exec("""INSERT INTO parties.bank_accounts (party_id, bank, account_no, holder, source, recorded_by) VALUES (%s, %s, %s, %s, 'danh mục', %s)
+    # Mở từ danh sách thiếu tài khoản. Nếu hồ sơ vừa được bổ sung thì giữ nguyên số đã lưu.
+    if inp.only_if_missing:
+        ids = await _cluster(ctx, inp.party_id)
+        await ctx.all("SELECT id FROM parties.parties WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (ids,))
+        if await _bank_account(ctx, ids):
+            raise Conflict("Người nhận đã có tài khoản. Tải lại danh sách để kiểm tra.")
+    saved = await ctx.val("""INSERT INTO parties.bank_accounts (party_id, bank, account_no, holder, source, recorded_by) VALUES (%s, %s, %s, %s, 'danh mục', %s)
                       ON CONFLICT (tenant_id, party_id) DO UPDATE SET bank = EXCLUDED.bank, account_no = EXCLUDED.account_no, holder = EXCLUDED.holder,
-                          source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now()""",
-                   (inp.party_id, " ".join(inp.bank.split()), no, " ".join(inp.holder.split()), ctx.p.user_id))
+                          source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now()
+                      WHERE NOT %s RETURNING party_id""",
+                        (inp.party_id, " ".join(inp.bank.split()), no, " ".join(inp.holder.split()), ctx.p.user_id, inp.only_if_missing))
+    if not saved:
+        raise Conflict("Người nhận vừa được bổ sung tài khoản. Tải lại danh sách để kiểm tra.")
     return {"party_id": inp.party_id}
 
 
