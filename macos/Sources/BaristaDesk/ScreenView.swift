@@ -55,6 +55,12 @@ struct ScreenView: View {
     /// Số dòng một trang của bảng (server cắt — ô số vẫn tính trên cả tập, Excel xuất cả tập). Cùng web ``PAGE_ROWS``.
     static let pageRows = 300
 
+    #if os(iOS)
+    static let phone = true
+    #else
+    static let phone = false
+    #endif
+
     @State private var page: Page?
     @State private var error: String?
     @State private var errorAt: Date?
@@ -610,16 +616,16 @@ struct ScreenView: View {
                         TimelineList(data: tl) { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) }.padding(12)
                     }
                 }
-                    .cardSurface(radius: embedded ? 12 : 16)
+                    .modifier(SurfaceIf(on: !(Self.phone && embedded), radius: embedded ? 12 : 16))
             } else if mode == "calendar", let cal = t.views?.calendar {
                 AgendaView(rows: t.rows, spec: cal, open: { open($0) })
-                    .cardSurface(radius: embedded ? 12 : 16)
+                    .modifier(SurfaceIf(on: !(Self.phone && embedded), radius: embedded ? 12 : 16))
             } else {
                 DataTable(page: t, selection: $selection, scrolls: scrolls,
                           menu: { row in rowMenu(row) },
                           open: { row in open(row) },
                           activate: spec.row_click == nil ? nil : { row in activate(row) })
-                    .cardSurface(radius: embedded ? 12 : 16)
+                    .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
                     .frame(minHeight: 240)
                 if let more = moreLabel(t) {
                     // trang phía server: "Hiện thêm" xin trang kế, nối vào bảng đang thấy (ô số vẫn tính trên cả tập)
@@ -1028,10 +1034,12 @@ struct DataTable<Menu: View>: View {
     }
 
     private var rows: some View {
-        LazyVStack(spacing: 8) {
-            ForEach(page.rows) { row in card(row) }
+        LazyVStack(spacing: 0) {
+            ForEach(page.rows) { row in
+                card(row)
+                if row.id != page.rows.last?.id { Divider() }   // dòng ngăn bằng vạch mảnh, không hộp — thẻ ngoài là viền duy nhất
+            }
         }
-        .padding(10)
     }
 
     @ViewBuilder
@@ -1064,11 +1072,10 @@ struct DataTable<Menu: View>: View {
                 }
             }
         }
-        .padding(12)
+        .padding(.vertical, 12).padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(picked ? Color.accent : Color.primary.opacity(0.08), lineWidth: picked ? 2 : 1))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(picked ? Color.accent.opacity(0.14) : Color.clear))
+        .contentShape(Rectangle())
         .onTapGesture {
             if let activate {
                 selection = [row.id]   // vẫn chọn: thanh thao tác của dòng còn đó sau khi đóng chi tiết
@@ -1380,8 +1387,9 @@ struct OpenSheet: View {
 
 private struct SurfaceIf: ViewModifier {
     let on: Bool
+    var radius: CGFloat = 14
     func body(content: Content) -> some View {
-        if on { content.cardSurface(radius: 14) } else { content }
+        if on { content.cardSurface(radius: radius) } else { content }
     }
 }
 

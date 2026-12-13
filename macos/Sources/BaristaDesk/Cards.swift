@@ -357,8 +357,12 @@ struct CardView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            #if os(iOS)   // nằm trong thẻ ngoài: chỉ tô nền, không kẻ viền thứ hai
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+            #else
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            #endif
         case .kpis(let k): KPIRow(kpis: k, inset: true, onEdit: { action = $0 })
         default: block(b).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -865,7 +869,9 @@ struct BoardView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface))
+        #if os(macOS)
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        #endif
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { if let o = card.open { onOpen(o) } }
         if canMove {

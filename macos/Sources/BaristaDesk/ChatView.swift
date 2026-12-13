@@ -30,22 +30,31 @@ struct ChatColumn: View {
                     DocumentDropSheet(urls: droppedDocuments)
                 }
                 #endif
-                #if os(macOS)
-                // nút nổi neo theo vùng hội thoại ⇒ luôn nằm TRÊN ô nhập / khối Siri dù khối đó cao bao nhiêu (iPhone: nút nằm trong ô nhập — ``CanvasPill``)
+                // nút nổi neo theo vùng hội thoại ⇒ luôn nằm TRÊN ô nhập / khối Siri dù khối đó cao bao nhiêu
                 .overlay(alignment: .bottomTrailing) {
                     if desk.isNarrow && !desk.canvas.isEmpty {
                         Button { withAnimation(.snappy) { desk.narrowShowsCanvas = true } } label: {
+                            #if os(iOS)
+                            // màn điện thoại hẹp: chỉ biểu tượng + số thẻ, không chữ — đỡ che nội dung chat
+                            HStack(spacing: 6) {
+                                Image(systemName: "rectangle.stack.fill").font(.system(size: 17, weight: .semibold))
+                                Text("\(desk.canvas.count)").font(.t16).monospacedDigit()
+                            }
+                            .foregroundStyle(.white).padding(.horizontal, 16).frame(height: 44)
+                            .background(Capsule().fill(Color.accent))
+                            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                            #else
                             Label("Khung làm việc · \(desk.canvas.count)", systemImage: "rectangle.stack.fill")
                                 .font(.t14m).padding(.horizontal, 14).padding(.vertical, 10)
                                 .foregroundStyle(.white).background(Capsule().fill(Color.accent))
                                 .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                            #endif
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Khung làm việc, \(desk.canvas.count) thẻ")
                         .padding(.trailing, 16).padding(.bottom, 12)
                     }
                 }
-                #endif
                 .clipped()
                 #if os(iOS)
                 // chạm vùng hội thoại ⇒ cất bàn phím (kéo đã cất sẵn — scrollDismissesKeyboard); cử chỉ song song nên nút / thẻ trong hội thoại vẫn bấm được
@@ -536,46 +545,6 @@ private struct DictateMic: View {
     }
 }
 
-#if os(iOS)
-/// iPhone (03/12): lối vào Khung làm việc nằm TRONG ô nhập, ngoài cùng bên phải (trước: nút xanh nổi trên vùng chat, che nội dung).
-/// Viên xanh nhạt biểu tượng + số thẻ — nhẹ hơn nút tím / nút gửi bên cạnh.
-struct CanvasPill: View {
-    @Environment(Desk.self) private var desk
-
-    var body: some View {
-        Button { withAnimation(.snappy) { desk.narrowShowsCanvas = true } } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "rectangle.stack").font(.system(size: 15, weight: .semibold))
-                Text("\(desk.canvas.count)").font(.t14m).monospacedDigit()
-            }
-            .foregroundStyle(Color.accent)
-            .padding(.horizontal, 11).frame(height: ComposerMetrics.control)
-            .background(Capsule().fill(Color.accent.opacity(0.12)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Khung làm việc, \(desk.canvas.count) thẻ")
-    }
-}
-
-/// Mic vẽ tay 20×22 điểm: thân viên con nhộng rộng 10, vòng chữ U, chân ngắn — nét 2 điểm đầu tròn (như mic của app ChatGPT / Claude).
-struct MicGlyph: View {
-    var body: some View {
-        ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(lineWidth: 2).frame(width: 10, height: 13).padding(.top, 1)
-            Path { p in
-                p.move(to: CGPoint(x: 3, y: 10))
-                p.addCurve(to: CGPoint(x: 17, y: 10), control1: CGPoint(x: 3, y: 19.3), control2: CGPoint(x: 17, y: 19.3))
-                p.move(to: CGPoint(x: 10, y: 17))
-                p.addLine(to: CGPoint(x: 10, y: 21))
-            }
-            .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
-        }
-        .frame(width: 20, height: 22)
-    }
-}
-#endif
-
 /// Một đề xuất soạn sẵn (0074 A): việc nên làm + vì sao (code tính); bấm ⇒ mở thẻ đề xuất ở khung làm việc (sửa được, Xác nhận / Bỏ).
 struct MorningRow: View {
     @Environment(Desk.self) private var desk
@@ -886,6 +855,25 @@ private struct LiveBubble: View {
     }
 }
 
+#if os(iOS)
+/// Mic vẽ tay 20×22 điểm: thân viên con nhộng rộng 10, vòng chữ U, chân ngắn — nét 2 điểm đầu tròn (như mic của app ChatGPT / Claude).
+struct MicGlyph: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(lineWidth: 2).frame(width: 10, height: 13).padding(.top, 1)
+            Path { p in
+                p.move(to: CGPoint(x: 3, y: 10))
+                p.addCurve(to: CGPoint(x: 17, y: 10), control1: CGPoint(x: 3, y: 19.3), control2: CGPoint(x: 17, y: 19.3))
+                p.move(to: CGPoint(x: 10, y: 17))
+                p.addLine(to: CGPoint(x: 10, y: 21))
+            }
+            .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
+        .frame(width: 20, height: 22)
+    }
+}
+#endif
+
 /// Một chiều cao cho cả hàng nhập: ô chat một dòng, nút gửi / dừng / giọng nói bằng nhau ⇒ thẳng hàng (rà 25/11: nút giọng lệch ô nhập
 /// khi cỡ chữ máy lớn — ô cao theo chữ, nút cố định 36). iPhone 44 = cỡ chạm tối thiểu của Apple.
 enum ComposerMetrics {
@@ -992,9 +980,6 @@ private struct ComposerBar: View {
                         .buttonStyle(.plain)
                         .help("Nói chuyện với trợ lý")
                 }
-                #if os(iOS)
-                if desk.isNarrow && !desk.canvas.isEmpty { CanvasPill() }
-                #endif
             }
             #if os(iOS)
             // iPhone (03/12): một viên kính trong nổi trên nền chat chứa cả ô gõ, mic và nút gửi / giọng nói — kiểu ô nhập của app iOS (ChatGPT).

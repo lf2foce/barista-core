@@ -219,6 +219,17 @@ struct PhoneModuleColumn: View {
     }
 }
 
+extension Desk {
+    /// Mở một phân hệ từ cột. Hai ngăn (danh sách + Khung làm việc cạnh nhau) ⇒ mở luôn màn đầu của phân hệ, trừ khi đang xem sẵn một màn
+    /// của nó; một ngăn thì chỉ hiện danh sách — tự bật khung sẽ che mất danh sách vừa mở.
+    func openModule(_ ws: Workspace, showingFirst: Bool) {
+        section = .workspace(ws.key)
+        guard showingFirst, let first = ws.screens.first else { return }
+        if case .screen(let a)? = active, ws.screens.contains(where: { $0.key == a.key && $0.query == a.query }) { return }
+        open(.screen(first))
+    }
+}
+
 /// Cột menu mép phải. Bốn mục đầu đứng yên, phân hệ cuộn (như web).
 struct PhoneRail: View {
     @Environment(Desk.self) private var desk
@@ -267,7 +278,7 @@ struct PhoneRail: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 3) {
                         ForEach(modules, id: \.key) { w in
-                            item(w.icon, Self.short(w.title), on: openModule == w.key) { desk.section = .workspace(w.key) }.id(w.key)
+                            item(w.icon, Self.short(w.title), on: openModule == w.key) { desk.openModule(w, showingFirst: !narrow) }.id(w.key)
                         }
                         // phân hệ đang mở từ "Tất cả" mà cột không hiện sẵn ⇒ vẫn có một mục sáng
                         if let k = openModule, !modules.contains(where: { $0.key == k }), let w = desk.manifest?.workspaces.first(where: { $0.key == k }) {
@@ -374,7 +385,7 @@ struct RailAllModules: View {
         let on: Bool = { if case .workspace(let k) = desk.section { k == i.ws.key } else { false } }()
         return HStack(spacing: 10) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { desk.section = .workspace(i.ws.key) }
+                withAnimation(.snappy(duration: 0.2)) { desk.openModule(i.ws, showingFirst: true) }
                 done()
             } label: {
                 HStack(spacing: 10) {

@@ -26,6 +26,14 @@ struct CanvasView: View {
     private let edge: CGFloat = 16
     #endif
 
+    private func heroCard(_ hero: CanvasItem) -> CardFrame {
+        #if os(iOS)
+        CardFrame(item: hero, headless: verticalSizeClass == .compact && onBack == nil)
+        #else
+        CardFrame(item: hero)
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             CanvasHeader(onBack: onBack)
@@ -34,7 +42,7 @@ struct CanvasView: View {
                 .padding(.bottom, 8)   // không đường kẻ dưới: đầu khung nổi trên nền khung (cùng web)
             if let hero = desk.active {
                 VStack(alignment: .leading, spacing: 12) {
-                    CardFrame(item: hero)
+                    heroCard(hero)
                         .id(hero.id)
                         .transition(.asymmetric(
                             insertion: .scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity).combined(with: .offset(x: -40)),
@@ -96,13 +104,20 @@ private struct CanvasHeader: View {
         if verticalSizeClass == .compact && onBack == nil { compactBody } else { regularBody }
     }
 
+    /// Nằm ngang, mục phân hệ ở menu đã sáng ⇒ đầu khung nói tên MÀN đang xem; thẻ đề xuất / kết quả tự có đầu riêng ⇒ giữ tên chung.
+    private var compactTitle: String {
+        if desk.builder != nil { return "Xem trước app" }
+        if case .screen(let s)? = desk.active { return s.title }
+        return module?.title ?? "Khung làm việc"
+    }
+
     private var compactBody: some View {
         HStack(spacing: 10) {
             Menu {
                 screenMenuItems
             } label: {
                 HStack(spacing: 6) {
-                    Text(desk.builder != nil ? "Xem trước app" : module?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
+                    Text(compactTitle).font(.t20).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 .foregroundStyle(Color.primary)
@@ -117,12 +132,12 @@ private struct CanvasHeader: View {
                 }
                 .buttonStyle(ToolChipStyle(fill: .ok))
             }
-            if !desk.canvas.isEmpty {
-                Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
+            if let active = desk.active {
+                Button { withAnimation(.snappy) { desk.close(active.id) } } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Dọn khung")
+                .accessibilityLabel("Đóng thẻ")
             }
         }
         .frame(height: 40)   // cao bằng đầu các cột bên trái (Trợ lý / Việc / Tin nhắn) ⇒ thẳng hàng khi nằm ngang
@@ -343,6 +358,8 @@ struct CardFrame: View {
     @Environment(Desk.self) private var desk
     let item: CanvasItem
     var onClose: (() -> Void)? = nil
+    /// iPhone nằm ngang: tên màn đã ở đầu khung (menu ▾) ⇒ thẻ không vẽ lại đầu riêng.
+    var headless = false
     #if os(iOS)
     static let pad: CGFloat = 14   // iPhone: thẻ trong sheet — gọn như app Phê Nâu (rà 25/11)
     #else
@@ -409,13 +426,13 @@ struct CardFrame: View {
     private var content: some View {
         switch item {
         case .screen(let spec):
-            ScreenView(spec: spec, api: desk.api, embedded: true, refresh: desk.canvasRev, head: head) { Task { await desk.refreshInbox() } }
+            ScreenView(spec: spec, api: desk.api, embedded: true, refresh: desk.canvasRev, head: headless ? nil : head) { Task { await desk.refreshInbox() } }
         case .card(let card):
             if card.isProposal {
                 ProposalBody(card: card)
             } else if let spec = desk.screen(for: card.op) {
                 // cùng truy vấn với một màn ghim ⇒ có luôn bộ lọc, nút thao tác dòng, xuất Excel của màn đó
-                ScreenView(spec: spec, api: desk.api, initialFilters: card.input ?? [:], initialPage: card.page, embedded: true, head: head) {
+                ScreenView(spec: spec, api: desk.api, initialFilters: card.input ?? [:], initialPage: card.page, embedded: true, head: headless ? nil : head) {
                     Task { await desk.refreshInbox() }
                 }
             } else if let page = card.page {
