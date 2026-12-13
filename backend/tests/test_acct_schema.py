@@ -355,7 +355,12 @@ async def test_scoped_recovery_offsets_restore_the_recovery_account_on_void(who:
     ref = uuid4().hex
     args = dict(source=source, party_id=party, amount_vnd=30_000_000, expense_account=money_source.EXPENSE, basis=ref, label="Thu hồi thử")
     call = money_source.internal
-    await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    initial = await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    replay = await call(admin, "acct.recognize_recovery", **args, source_ref=ref)
+    assert not replay["created"] and replay["payable_id"] == initial["payable_id"]
+    for edit in (dict(party_id=other), dict(entity_id=uuid4()), dict(basis="different")):
+        with pytest.raises(Conflict, match="IDEMPOTENCY_CONFLICT"):
+            await call(admin, "acct.recognize_recovery", **(args | edit), source_ref=ref)
     await call(admin, "acct.recognize_recovery", **args, source_ref=ref+"-other")
     acct = f"recovery:{party}"
     original = await money_source.account(who, acct)

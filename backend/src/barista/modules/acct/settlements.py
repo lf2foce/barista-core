@@ -327,7 +327,7 @@ def _on(on: date | None) -> date:
 )
 async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
     """Khoản phải thu hồi (``kind='recovery'``) — chỉ thêm, đúng một chỗ trong sổ: tài khoản ``recovery:<người>`` ghi Nợ, chi phí ghi Có (chi phí hoa hồng
-    đã ghi nhận ở hệ cũ nay giảm). Gọi lại cùng ``source_ref`` ⇒ trả khoản cũ (lệch số ⇒ xung đột)."""
+    đã ghi nhận ở hệ cũ nay giảm). Gọi lại cùng ``source_ref`` ⇒ trả khoản cũ khi khớp số tiền, người, pháp nhân, tài khoản chi phí và căn cứ."""
     _source(ctx, inp.source)
     if inp.amount_vnd <= 0 or not inp.basis or not inp.label.strip():
         raise Invalid("Cần số tiền dương và căn cứ khoản phải thu hồi")
@@ -337,9 +337,14 @@ async def recognize_recovery(ctx: Ctx, inp: Claim) -> dict[str, Any]:
     entity = inp.entity_id or await entities.default(ctx)
     party = await ctx.call_system("parties.resolve_for_payment", party_id=inp.party_id)
     await _lock(ctx, inp.party_id, entity)
-    old = await ctx.one("SELECT id,journal_id,amount_vnd,kind FROM acct.payables WHERE source=%s AND source_ref=%s", (inp.source, inp.source_ref))
+    old = await ctx.one(
+        "SELECT id,journal_id,amount_vnd,kind,party_id,entity_id,expense_account,basis FROM acct.payables WHERE source=%s AND source_ref=%s",
+        (inp.source, inp.source_ref),
+    )
     if old:
-        if old["kind"] != "recovery" or old["amount_vnd"] != inp.amount_vnd:
+        # Same amount alone does not prove this is the same claim.
+        if (old["kind"] != "recovery" or old["amount_vnd"] != inp.amount_vnd or old["party_id"] != inp.party_id
+                or old["entity_id"] != entity or old["expense_account"] != inp.expense_account or old["basis"] != inp.basis):
             raise Conflict("IDEMPOTENCY_CONFLICT: khoản phải thu hồi đã đổi")
         return {"payable_id": old["id"], "journal_id": old["journal_id"], "created": False}
     _, _, recovery = await _accounts(ctx, party)
