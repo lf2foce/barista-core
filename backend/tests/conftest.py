@@ -37,6 +37,7 @@ from barista.kernel import executor, files, principal
 from barista.kernel.migrate import migrate
 from barista.kernel.principal import Principal
 
+os.environ.setdefault("BARISTA_RETIRE_SCREENS", "0")   # test kiểm mọi màn đã khai, kể cả màn tạm bỏ khỏi menu
 WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")   # gw0, gw1… khi chạy song song
 ADMIN_URL = os.environ.get("BARISTA_TEST_ADMIN_URL", "postgresql://localhost:5432/postgres")
 # mã lần chạy: đặt ở tiến trình chính khi nạp file này (trước khi xdist dựng tiến trình con) ⇒ tiến trình con thừa hưởng cùng mã

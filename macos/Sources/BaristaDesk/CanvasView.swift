@@ -85,6 +85,9 @@ struct CanvasView: View {
 private struct CanvasHeader: View {
     @Environment(Desk.self) private var desk
     let onBack: (() -> Void)?
+    #if os(macOS)
+    @AppStorage("mac.canvasWide") private var canvasWide = false
+    #endif
 
     /// Phân hệ chứa màn đang xem; không phải màn của phân hệ nào ⇒ phân hệ đang chọn ở menu.
     private var module: Workspace? {
@@ -246,6 +249,15 @@ private struct CanvasHeader: View {
                     actions(labels: true)
                     actions(labels: false)
                 }
+            }
+            if !desk.isNarrow {
+                Button { withAnimation(.snappy) { canvasWide.toggle() } } label: {
+                    Image(systemName: canvasWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .help(canvasWide ? "Thu khung làm việc (⇧⌘E)" : "Mở rộng khung làm việc (⇧⌘E)")
             }
             if !desk.canvas.isEmpty {
                 Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {

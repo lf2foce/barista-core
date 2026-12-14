@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     allow_app_temp: bool = False   # CHỈ dev/test nối app bằng owner: bỏ chốt "role app không có TEMP" (khi đó claims phiên 057 giả được)
     # Đăng nhập dev bằng header X-Dev-User (email) + X-Tenant-Id — MẶC ĐỊNH TẮT, bật bằng BARISTA_DEV_AUTH=1, và kể cả khi
     # bật cũng chỉ nhận request từ chính máy này. Bản thật thay bằng OIDC — xem ARCHITECTURE §7.
+    retire_screens: bool = True   # menu không liệt kê các màn ở ``retired_screens.RETIRED``
     dev_auth: bool = False
     # Bản demo trên VPS (dữ liệu giả): đăng nhập dev từ máy khác chỉ khi gửi đúng header X-Demo-Key. Trống ⇒ dev chỉ nhận từ máy chạy core.
     demo_key: str = ""

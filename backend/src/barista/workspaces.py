@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+from barista.config import settings
 from barista.kernel import clock, company_settings, executor, needs, packs, rail, registry, screens, ui, vocab
 from barista.kernel.executor import can_run
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
@@ -21,6 +22,7 @@ from barista.kernel.preview import action_rule
 from barista.kernel.principal import Principal, system_principal
 from barista.kernel.screens import Action, Open, Screen, Workspace
 from barista.kernel.text import fold
+from barista.retired_screens import RETIRED
 
 A = Action
 
@@ -222,7 +224,8 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
         if p.packs is not None and w.pack and w.pack not in p.packs:
             continue   # gói của phân hệ chưa bật ở công ty này ⇒ không có phân hệ (màn góp từ gói nền không kéo nó lên menu)
         own = mine.screens.get(w.key, [])
-        shown = [(s, x) for s in (*own, *w.screens) if s.in_menu and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
+        retired = RETIRED if settings.retire_screens else frozenset()
+        shown = [(s, x) for s in (*own, *w.screens) if s.in_menu and s.query not in retired and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
         screens_ = _tabbed(shown)
         if w.key == ACCOUNT:   # màn CÁ NHÂN (trí nhớ của trợ lý…): không lên menu phân hệ — app vẽ trong menu tài khoản
             account = screens_

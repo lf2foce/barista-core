@@ -115,7 +115,8 @@ struct ScreenView: View {
         if let group = spec.tab_group, group.count > 1, let desk = deskEnv,
            let ws = desk.manifest?.workspaces.first(where: { $0.screens.contains { $0.key == spec.key && $0.query == spec.query } }) {
             let tabs = group.compactMap { t in ws.screens.first { $0.key == t.key }.map { (t.title, $0) } }
-            if tabs.count > 1 {
+            // Mac cửa sổ rộng, cột trái đang mở đúng phân hệ ⇒ cột đã liệt kê các mục con, không lặp hàng tab trong màn
+            if tabs.count > 1, !(!Self.phone && !desk.isNarrow && desk.section == .workspace(ws.key)) {
                 Picker(spec.title, selection: Binding(get: { spec.key }, set: { k in
                     if k != spec.key, let to = tabs.first(where: { $0.1.key == k })?.1 { desk.switchScreen(from: spec, to: to) }
                 })) {
@@ -1336,7 +1337,10 @@ struct DataTable<Menu: View>: View {
         case "date": return 95
         case "datetime": return 130
         case "phone": return 120
-        case "badge": return 110
+        case "badge":
+            // rộng theo NHÃN dài nhất đang hiện (không cụt "Quá hạn 1963…"), trần 220
+            let chips = page.rows.prefix(200).map { Fmt.cell($0.values[c.key], c.format, labels: c.labels).count }.max() ?? 0
+            return max(110, min(220, chips * 8 + 34))
         default:
             // cột chữ: vừa ĐỦ giá trị dài nhất (≤ 240) và tiêu đề — mã / tên ngắn không bị bẻ thành 2 dòng, cột thừa không phình ra
             let longest = page.rows.prefix(200).map { ($0.values[c.key]?.text ?? "").count }.max() ?? 0

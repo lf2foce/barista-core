@@ -42,6 +42,7 @@ extension Desk {
             narrowShowsCanvas = false
         }
         #if os(macOS)
+        UserDefaults.standard.set(false, forKey: "mac.canvasWide")
         // hai ngăn: chọn phân hệ là mở luôn màn đầu, trừ khi đang xem sẵn một màn của nó (một ngăn thì chỉ hiện danh sách)
         guard !isNarrow, case .workspace(let key) = s,
               let ws = manifest?.workspaces.first(where: { $0.key == key }), let first = ws.menu.first else { return }
@@ -58,6 +59,7 @@ struct DeskShell: View {
     var alwaysRail = false   // chụp nghiệm thu: luôn hiện thanh, không đụng lựa chọn ẩn / hiện của người dùng
     // cột giữa kéo được; nhớ riêng hai mức vì danh sách màn chỉ cần hẹp, khung trò chuyện cần rộng hơn
     @AppStorage("mac.listWidth") private var listWidth = ColumnWidth.list
+    @AppStorage("mac.canvasWide") private var canvasWide = false   // mở rộng khung làm việc: ẩn cột giữa cho bảng nhiều cột
     @AppStorage("mac.chatWidth") private var chatWidth = ColumnWidth.chat
     private var railHidden: Bool { hiddenPref && !alwaysRail }
 
@@ -70,7 +72,9 @@ struct DeskShell: View {
                     Rail().transition(.move(edge: .leading))
                     Rectangle().fill(Color.hairline).frame(width: 1)
                 }
-                if !narrow {
+                if !narrow && canvasWide && !showsConversation {
+                    CanvasView().frame(maxWidth: .infinity).columnHeight()
+                } else if !narrow {
                     let list = showsScreenList
                     let width = ColumnWidth.clamp(list ? listWidth : chatWidth, list: list, room: g.size.width - (railHidden ? 0 : 81))
                     SectionColumn().frame(width: width).columnHeight()
