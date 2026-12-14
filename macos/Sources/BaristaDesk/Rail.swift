@@ -780,12 +780,14 @@ private struct SearchPalette: View {
     /// Gõ dừng 200 ms mới hỏi server; gõ tiếp thì lượt cũ huỷ (task theo q).
     private func search() async {
         let term = q.trimmingCharacters(in: .whitespaces)
-        guard term.count >= 2 else { found = []; return }
+        guard term.count >= 2 else { searching = false; found = []; return }
         try? await Task.sleep(for: .milliseconds(200))
         guard !Task.isCancelled else { return }
         searching = true
-        defer { searching = false }
-        guard case .card(let c)? = try? await desk.api.query("core.find", ["q": .string(term)]), !Task.isCancelled else { found = []; return }
+        let result = try? await desk.api.query("core.find", ["q": .string(term)])
+        guard !Task.isCancelled else { return }
+        searching = false
+        guard case .card(let c)? = result else { found = []; return }
         var out: [Hit] = []
         for case .list(let title, let items) in c.blocks {
             for (i, it) in items.enumerated() {

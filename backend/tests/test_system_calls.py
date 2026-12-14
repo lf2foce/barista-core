@@ -309,3 +309,13 @@ async def test_newly_opened_reads_stay_inside_the_callers_own_objects(who: Who, 
     with pytest.raises(Invalid, match="vùng tên"):
         _accounts(f"{pack}.move", "x-1")
     assert _accounts(f"{pack}_x.move", "1")[0] == f"placed:{pack}-x-1"   # chủ thật của vùng tên vẫn ghi được
+
+
+async def test_historical_subject_lookup_requires_system_and_registered_listener(who: Who) -> None:
+    from barista.kernel.principal import system_principal
+
+    actor = await who("giamdoc")
+    async with db.tenant_tx(actor, rollback=True) as conn:
+        for principal in (actor, system_principal(actor.tenant_id)):
+            with pytest.raises(Denied):
+                await core_ctx(conn, principal, module="flow").historical_subjects("unrelated.event", "unrelated.record")

@@ -558,6 +558,7 @@ _INVOICE_LIMIT = 2000
 
 
 class InvoiceFilter(Input):
+    invoice_id: UUID | None = field("Hoá đơn", None, hidden=True)
     desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
     state: str = field("Trạng thái", "", options={"": "Tất cả", **STATE})
     q: str = field("Tìm", "", max_length=80, help="Ký hiệu / số hoá đơn, mã khoản, bên mua")
@@ -582,14 +583,15 @@ async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
            JOIN core.legal_entities e ON e.id = i.entity_id LEFT JOIN core.users u ON u.id = i.issued_by LEFT JOIN acct.invoices a ON a.id = i.adjusts
            CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'adjustment' THEN 'adjustment' WHEN i.cancelled_on IS NOT NULL THEN 'cancelled'
                                            WHEN coalesce(i.number, '') = '' THEN 'missing' ELSE 'active' END AS state) st
-           WHERE (%(q)s = '' OR concat_ws(' ', i.symbol || '-' || i.number, i.number, i.party) ILIKE '%%' || %(q)s || '%%'
+           WHERE (%(invoice_id)s::uuid IS NULL OR i.id = %(invoice_id)s)
+             AND (%(q)s = '' OR concat_ws(' ', i.symbol || '-' || i.number, i.number, i.party) ILIKE '%%' || %(q)s || '%%'
                   -- tìm theo mã khoản chọn HOÁ ĐƠN, không lọc dòng: hoá đơn gom nhiều khoản vẫn hiện đủ các dòng và tổng của cả hoá đơn
                   OR EXISTS (SELECT 1 FROM acct.invoice_lines fl JOIN acct.receivables fr ON fr.id = fl.receivable_id
                              WHERE fl.invoice_id = i.id AND fr.code ILIKE '%%' || %(q)s || '%%'))
              AND (%(state)s = '' OR st.state = %(state)s)
            GROUP BY i.id, st.state, u.name, e.code, a.symbol, a.number
            ORDER BY st.state = 'missing' DESC, i.issued_on DESC, i.created_at DESC, i.id LIMIT %(limit)s""",
-        {"q": inp.q.strip(), "state": inp.state, "limit": _INVOICE_LIMIT})
+        {"q": inp.q.strip(), "state": inp.state, "limit": _INVOICE_LIMIT, "invoice_id": inp.invoice_id})
     # Số tổng tính theo bộ lọc, trước giới hạn hiển thị. Mỗi hoá đơn có thể có nhiều dòng.
     live_count = missing_count = live_tax = 0
     for r in rows:

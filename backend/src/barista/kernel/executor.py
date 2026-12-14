@@ -319,6 +319,17 @@ class Ctx:
         chuyển người, việc theo dõi (``ctx.notify`` và ``work.open`` đã tự im); đánh dấu dòng để vòng quét về sau không coi là việc vừa tới hạn."""
         return HISTORICAL.get()
 
+    async def historical_subjects(self, event_type: str, subject_kind: str) -> list[UUID]:
+        """Mã hồ sơ chỉ phát sinh sự kiện này khi nạp lịch sử. Có sự kiện thật cùng loại thì ưu tiên việc thật.
+        Chỉ bên nghe đã khai báo, chạy bằng quyền hệ thống trong chính công ty. Không trả nội dung sự kiện.
+        """
+        if not self.p.system or not any(s.module == self.module and s.event_type == event_type for s in registry.SUBSCRIBERS.values()):
+            raise Denied("Chỉ bên nhận sự kiện chạy bằng quyền hệ thống được tra nguồn lịch sử.")
+        rows = await self.all("""SELECT subject_id FROM core.events
+                                 WHERE tenant_id = %s AND type = %s AND subject_kind = %s AND subject_id IS NOT NULL
+                                 GROUP BY subject_id HAVING bool_and(historical)""", (self.p.tenant_id, event_type, subject_kind))
+        return [r["subject_id"] for r in rows]
+
     def __post_init__(self) -> None:
         if not _MINTING.get():
             raise TypeError("Ctx chỉ do lõi dựng (executor.core_ctx) — gói nhận ctx của lõi, không tự dựng (0130)")

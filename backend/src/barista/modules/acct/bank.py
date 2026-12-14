@@ -674,6 +674,10 @@ async def source_flags(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str,
     for part in await ctx.plugs("acct.payout_flags", system=True, payable_ids=[str(x) for x in payable_ids]):
         for r in part or []:
             got = out.setdefault(str(r["payable_id"]), {"ref": r.get("ref", ""), "flags": [], "blocks": []})
+            if r.get("source_view"):
+                got["source_view"] = r["source_view"]
+            if r.get("group_key") and r.get("group_title") and "group_key" not in got:
+                got.update(group_key=r["group_key"], group_title=r["group_title"])
             got["flags"] += list(r.get("flags") or [])
             got["blocks"] += list(r.get("blocks") or [])
     return out
@@ -700,7 +704,12 @@ async def flags_for_request(ctx: Ctx, payable_ids: list[UUID]) -> list[str]:
 STALE_PAYOUT_DAYS = 7
 
 
+CHECK_PAGE_SIZE = 30
+
+
 class PayoutChecksInput(Input):
+    reason: str = field("Nhóm cảnh báo", "", hidden=True, max_length=120)
+    page_no: int = field("Trang", 1, hidden=True, ge=1)
     desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
 
 
@@ -723,16 +732,37 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
     covered = {r["entity_id"]: r["through"] for r in await ctx.all(
         "SELECT entity_id, max(received_on) AS through FROM acct.bank_lines WHERE direction = 'out' AND source = 'excel' GROUP BY entity_id")}
     # "đã thấy trên sao kê" chỉ tính dòng từ FILE sao kê — dòng gõ tay / ảnh không đóng được cảnh báo (review 10/11)
-    matched = {pid for lid, pid in pairs.items() if next((ln for ln in lines if ln["id"] == lid), {}).get("source") == "excel"}
+    matched = {pairs[ln["id"]] for ln in lines if ln["id"] in pairs and ln["source"] == "excel"}
     missing = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, transferred_on, bank_ref, entity_id FROM acct.payouts
                                WHERE kind = 'payout' AND status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
     unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
     if inp.desk_only:
         # Cùng ba nhóm cảnh báo đỏ với _say_checks. Không dựng thẻ hoặc tra tên từng người.
         return {"alerts": len(flagged) + len(no_order) + len(unseen)}
+    # Một nghĩa vụ thuộc một nhóm chính, giữ tất cả lý do ở chi tiết. Chỉ tra tên trên trang đang xem.
+    groups: dict[str, list[str]] = {}
+    for key, alert in flagged.items():
+        groups.setdefault(alert.get("group_key") or "other", []).append(key)
+    links: list[dict[str, Any]] = []
+    reason = inp.reason
+    title_src = "Nghĩa vụ chưa nên chi"
+    visible = list(flagged)
+    current = pages = 1
+    if reason or len(flagged) > CHECK_PAGE_SIZE:
+        for group, keys in sorted(groups.items(), key=lambda pair: (len(pair[1]), pair[0])):
+            title = flagged[keys[0]].get("group_title") or "Cảnh báo khác"
+            links.append({"title": title, "badge": str(len(keys)), "tone": "bad",
+                          "open": {"query": "acct.payout_checks", "input": {"reason": group}}})
+        visible = sorted(groups.get(reason, []), key=lambda k: (flagged[k]["ref"], k))
+        if reason:
+            total = len(visible)
+            pages = max(1, (total + CHECK_PAGE_SIZE - 1) // CHECK_PAGE_SIZE)
+            current = min(inp.page_no, pages)
+            visible = visible[(current - 1) * CHECK_PAGE_SIZE:current * CHECK_PAGE_SIZE]
+            title_src = f"{flagged[visible[0]].get('group_title') or 'Cảnh báo khác'} · {total} khoản · Trang {current}/{pages}" if visible else ""
     by_pid = {str(r["id"]): r for r in recent}
     # người nhận đứng trong câu: hai dòng cùng giao dịch là hai người khác nhau — kế toán cần biết chặn chi CHO AI (rà vai kế toán 18/11/2026)
-    pids = sorted({str(by_pid[k]["party_id"]) for k in flagged if k in by_pid})
+    pids = sorted({str(by_pid[k]["party_id"]) for k in visible if k in by_pid})
     who = await ctx.call_system("parties.names", party_ids=pids) if pids else {}
 
     def _payee(k: str) -> str:
@@ -742,7 +772,7 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
     src_items = [{"title": f"{v['ref'] or by_pid[k]['label']} — {'; '.join(v['flags'])}",
                   "subtitle": f"{_payee(k)}{by_pid[k]['label']} · còn phải chi {_vnd(int(by_pid[k]['left_vnd']))}" if k in by_pid else "",
                   "badge": "Chưa nên chi" if by_pid.get(k, {}).get("left_vnd", 0) > 0 else "Đã chi", "tone": "bad",
-                  "open": {"query": "acct.payables", "input": {}}} for k, v in flagged.items()]
+                  "open": {"query": "acct.payable_view", "input": {"payable_id": k}}} for k in visible for v in [flagged[k]]]
     bank_items = [{"title": f"{ln['payee'] or ln['memo'][:60] or 'Không rõ bên nhận'} — {_vnd(ln['amount_vnd'])}",
                    "subtitle": f"{ln['paid_on']:%d/%m/%Y} · {ln['account'] or 'chưa gắn tài khoản'} · {ln['memo'][:100]}", "tone": "bad",
                    "badge": "Chi ngoài hệ thống", "open": {"query": "acct.out_lines", "input": {}}} for ln in no_order[:30]]
@@ -755,15 +785,26 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
     stale_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
                     "subtitle": "Đang tra soát" if p["status"] == "unknown" else f"Chờ chuyển từ {p['created_at']:%d/%m} (quá {STALE_PAYOUT_DAYS} ngày)",
                     "tone": "warn", "badge": "Lệnh chi treo", "open": {"query": "acct.payouts", "input": {}}} for p in stale]
-    n = len(src_items) + len(no_order) + len(unseen_items) + len(stale_items)
+    n = len(flagged) + len(no_order) + len(unseen_items) + len(stale_items)
     blocks: list[dict[str, Any]] = [ui.b_kpis([
-        ui.kpi("Nghĩa vụ bị cảnh báo", len(src_items), tone="red" if src_items else "green"),
+        ui.kpi("Nghĩa vụ bị cảnh báo", len(flagged), tone="red" if flagged else "green"),
         ui.kpi("Chi ngoài hệ thống", len(no_order), tone="red" if no_order else None, hint=_vnd(sum(x["amount_vnd"] for x in no_order)) if no_order else ""),
         ui.kpi("Lệnh chi chưa thấy trên sao kê", len(unseen_items), tone="orange" if unseen_items else None),
         ui.kpi("Lệnh chi treo", len(stale_items), tone="orange" if stale_items else None)])]
     if not n:
         blocks.append(ui.b_callout("ok", "Chưa thấy khoản chi nào đáng ngờ", "Theo nghĩa vụ đang có và sao kê đã nạp."))
-    for items, title in ((src_items, "Nghĩa vụ chưa nên chi (nghiệp vụ gốc báo — vd chi vượt phần hoa hồng đã mở)"), (bank_items, "Tiền ra không có lệnh chi trong hệ thống"),
+    if links and not reason:
+        blocks.append(ui.b_list(links, "Nghĩa vụ theo lý do chính · chọn nhóm để xem"))
+    if reason and not visible:
+        blocks.append(ui.b_callout("ok", "Nhóm này không còn khoản nào", "Quay lại để xem danh sách hiện tại."))
+    if src_items:
+        blocks.append(ui.b_list(src_items, title_src))
+    if reason:
+        nav = [{"title": label, "open": {"query": "acct.payout_checks", "input": {"reason": reason, "page_no": target}}}
+               for label, target in (("Trang trước", current - 1), ("Trang sau", current + 1)) if 1 <= target <= pages]
+        nav.append({"title": "Tất cả nhóm cảnh báo", "open": {"query": "acct.payout_checks", "input": {}}})
+        blocks.append(ui.b_list(nav, "Chuyển trang"))
+    for items, title in ((bank_items, "Tiền ra không có lệnh chi trong hệ thống"),
                          (unseen_items, "Lệnh chi đã chuyển nhưng chưa thấy trên sao kê"), (stale_items, "Lệnh chi treo")):
         if items:
             blocks.append(ui.b_list(items, title))

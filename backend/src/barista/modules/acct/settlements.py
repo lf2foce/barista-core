@@ -10,7 +10,22 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from barista.api import Conflict, Ctx, Denied, Input, Invalid, Money, NoInput, NotFound, entities, field, money, today, ui
+from barista.api import (
+    Conflict,
+    Ctx,
+    Denied,
+    Input,
+    Invalid,
+    Money,
+    NoInput,
+    NotFound,
+    can_run,
+    entities,
+    field,
+    money,
+    today,
+    ui,
+)
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
 from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
@@ -1030,6 +1045,33 @@ async def receipt_facts(ctx: Ctx, inp: ReceiptRefs) -> list[dict[str, Any]]:
 
 
 PAYABLE_KIND = {"payable": "Phải trả", "advance": "Đang ứng", "recovery": "Phải thu hồi"}
+
+
+class PayableView(Input):
+    payable_id: UUID = field("Khoản phải trả", hidden=True)
+
+
+@m.query("payable_view", resource="acct", title="Chi tiết khoản phải trả", min_scope="all")
+async def payable_view(ctx: Ctx, inp: PayableView) -> dict[str, Any]:
+    """Một nghĩa vụ từ Tìm nhanh hoặc Cảnh báo chi. Không đưa tổng của công ty vào chi tiết."""
+    from barista.modules.acct.bank import source_flags
+
+    rows = await _balances(ctx, "p.id = %s AND p.kind = 'payable'", (inp.payable_id,))
+    if not rows:
+        raise NotFound("Không tìm thấy khoản phải trả.")
+    r = rows[0]
+    pid = str(r["party_id"])
+    who = (await ctx.call_system("parties.names", party_ids=[pid])).get(pid, {}).get("name", "")
+    entity = (await entities.names(ctx)).get(str(r["entity_id"]), {}).get("name", "")
+    source = (await source_flags(ctx, [inp.payable_id])).get(str(inp.payable_id), {})
+    blocks = [ui.b_kpis([ui.kpi("Số tiền", r["amount_vnd"], "money"),
+                         *([ui.kpi("GTGT cộng thêm", r["invoice_vnd"], "money")] if r["invoice_vnd"] else []),
+                         ui.kpi("Thuế giữ lại", r["tax_vnd"], "money"), ui.kpi("Còn lại", r["left_vnd"], "money")])]
+    if source.get("flags"):
+        blocks.append(ui.b_callout("bad" if source["blocks"] else "warn", "Căn cứ kiểm tra", facts=source["flags"]))
+    target = source.get("source_view")
+    links = [target] if target and can_run(ctx.p, target["query"]) else []
+    return ui.card(r["label"], blocks, subtitle=" · ".join(x for x in (who, entity, source.get("ref")) if x), open=links)
 
 
 class PayablesIn(Input):
