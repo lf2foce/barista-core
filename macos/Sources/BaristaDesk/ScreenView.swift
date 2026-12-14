@@ -79,7 +79,7 @@ struct ScreenView: View {
     @State private var toast: Toast?
     @State private var panelOpen = false   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
     @State private var picking: FieldSpec?   // ô lọc nhiều lựa chọn đang mở tờ chọn
-    @State private var term = ""          // chữ đang gõ ở thanh tìm (iPhone)
+    @State private var term = ""          // chữ đang gõ ở thanh tìm
     @State private var mode = "table"   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
     @State private var width: CGFloat = 0
 
@@ -144,7 +144,7 @@ struct ScreenView: View {
         #if os(iOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let f = searchFilter { ScreenSearchBar(prompt: searchPrompt(f), text: $term) }
-            else if localSearch { ScreenSearchBar(prompt: "Tìm trong \(spec.title)", text: $term) }
+            else if localSearch { ScreenSearchBar(prompt: "Lọc các dòng đã tải", text: $term) }
         }
         .task(id: term) { await search() }
         .sheet(item: $picking) { f in
@@ -489,7 +489,7 @@ struct ScreenView: View {
 
     /// Ô "tìm" của màn: trên iPhone là thanh tìm ở đáy, không nằm trong hàng lọc.
     private var searchFilter: FieldSpec? {
-        Self.phone ? spec.filters.first { ($0.key == "q" || $0.label.hasPrefix("Tìm")) && !Self.isChip($0) } : nil
+        spec.filters.first { ($0.key == "q" || $0.label.hasPrefix("Tìm")) && !Self.isChip($0) }
     }
 
     private var moreFields: [FieldSpec] {
@@ -660,8 +660,13 @@ struct ScreenView: View {
     }
 
     /// Các dòng khớp chữ đang gõ ở thanh tìm (chỉ khi app tự lọc): so trên chữ đang hiện và giá trị gốc, không phân biệt hoa / dấu.
+    /// Bảng đáng tìm (hơn 8 dòng) mà máy chủ không có ô tìm.
+    private var localSearch: Bool {
+        guard mode == "table", searchFilter == nil, let t = table else { return false }
+        return max(t.rows.count, t.paging?.total ?? 0) > 8
+    }
+
     private func matching(_ t: TablePage) -> TablePage {
-        #if os(iOS)
         let needle = term.trimmingCharacters(in: .whitespaces)
         guard localSearch, !needle.isEmpty else { return t }
         var out = t
@@ -672,9 +677,6 @@ struct ScreenView: View {
             }
         }
         return out
-        #else
-        return t
-        #endif
     }
 
     /// Phần BẢNG của màn: lời nhắc đầu bảng, ô số, ghi chú, góc nhìn, các dòng. ``scrolls`` = danh sách dòng tự cuộn (Mac; iPhone đã bọc cả khối).
@@ -695,6 +697,20 @@ struct ScreenView: View {
                     if v.timeline != nil { Label("Dòng thời gian", systemImage: "chart.bar.xaxis").tag("timeline") }
                 }
                 .pickerStyle(.segmented).labelsHidden().segmentedFit()
+            }
+            #if os(macOS)
+            if localSearch {
+                TextField("Lọc các dòng đã tải", text: $term)
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    .onChange(of: term) { selection.removeAll() }
+            }
+            #endif
+            let shown = matching(t)
+            if localSearch, !term.isEmpty, let more = moreLabel(t) {
+                HStack {
+                    Text("Đã lọc \(t.rows.count) / \(t.paging?.total ?? t.rows.count) dòng").foregroundStyle(.secondary)
+                    Button(more) { Task { await loadMore() } }.disabled(loadingMore)
+                }.font(.t14)
             }
             if t.rows.isEmpty {
                 EmptyState(text: t.empty) {
@@ -719,19 +735,19 @@ struct ScreenView: View {
             } else if mode == "calendar", let cal = t.views?.calendar {
                 AgendaView(rows: t.rows, spec: cal, open: { open($0) })
                     .modifier(SurfaceIf(on: !(Self.phone && embedded), radius: embedded ? 12 : 16))
-            } else if matching(t).rows.isEmpty {
-                Text(loadingMore ? "Đang tải đủ để tìm…" : "Không thấy dòng nào khớp “\(term)”.")
+            } else if shown.rows.isEmpty {
+                Text(loadingMore ? "Đang tải thêm…" : "Chưa thấy dòng nào khớp “\(term)”.")
                     .font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
             } else {
-                DataTable(page: matching(t), selection: $selection, scrolls: scrolls,
+                DataTable(page: shown, selection: $selection, scrolls: scrolls,
                           menu: { row in rowMenu(row) },
                           open: { row in open(row) },
                           activate: spec.row_click == nil ? nil : { row in activate(row) },
                           actions: { row in rowActions(row) },
-                          more: Self.phone && moreLabel(t) != nil && term.isEmpty ? { if !loadingMore { Task { await loadMore() } } } : nil)
+                          more: Self.phone && moreLabel(t) != nil && (!localSearch || term.isEmpty) ? { if !loadingMore { Task { await loadMore() } } } : nil)
                     .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
                     .frame(minHeight: Self.phone ? nil : 240)   // iPhone: ép cao thì vài dòng trôi giữa khoảng trống
-                if !Self.phone, let more = moreLabel(t) {
+                if !Self.phone, term.isEmpty, let more = moreLabel(t) {
                     // trang phía server: "Hiện thêm" xin trang kế, nối vào bảng đang thấy (ô số vẫn tính trên cả tập)
                     Button { Task { await loadMore() } } label: {
                         HStack(spacing: 6) { if loadingMore { ProgressView().controlSize(.small) }; Text(more) }
@@ -768,28 +784,12 @@ struct ScreenView: View {
 
     /// Gõ xong một nhịp ⇒ máy chủ lọc trên TOÀN BỘ danh sách (không chỉ dòng đã tải).
     private func search() async {
-        guard let f = searchFilter else {
-            // máy chủ không nhận ô tìm ⇒ lọc trên app; còn trang chưa tải thì tải đủ MỘT lần trước, không tìm thiếu
-            if localSearch, !term.isEmpty, !loadingMore, let t = table, (t.paging?.total ?? 0) > t.rows.count { Task { await loadAll() } }
-            return
-        }
+        guard let f = searchFilter else { return }
         guard term != (filters[f.key]?.text ?? "") else { return }
         try? await Task.sleep(for: .milliseconds(450))
         guard !Task.isCancelled else { return }
         filters[f.key] = term.isEmpty ? nil : .string(term)
         await reload()
-    }
-
-    /// Bảng đáng tìm (hơn 8 dòng) mà máy chủ không có ô tìm.
-    private var localSearch: Bool {
-        guard searchFilter == nil, let t = table else { return false }
-        return max(t.rows.count, t.paging?.total ?? 0) > 8
-    }
-
-    private func loadAll() async {
-        loadingMore = true
-        defer { loadingMore = false }
-        if let p = try? await api.page(spec.query, queryInput) { page = p }
     }
 
     /// Việc của màn cho nút "…" ở đầu khung (thẻ không vẽ đầu riêng).
