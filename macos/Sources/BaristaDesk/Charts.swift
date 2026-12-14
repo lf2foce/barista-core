@@ -185,7 +185,7 @@ struct ChartCard: View, Equatable {
     @State private var angle: Double?         // biểu đồ tròn: góc đang rê
     @State private var grown = false          // cột mọc lên khi mở
     @State private var plotWidth: Double = 0  // bề rộng thật ⇒ chọn cách đặt nhãn trục X
-    @State private var allRows = false        // iPhone: biểu đồ theo nhóm vẽ thành dòng — đã mở hết chưa
+    @State private var allRows = false        // biểu đồ theo nhóm vẽ thành dòng — đã mở hết chưa
     #if os(iOS)
     private static let sidePadding = 0.0
     private static let axisFont: Font? = .system(size: 10)   // chữ trục nhỏ: nhường bề ngang cho hình
@@ -296,16 +296,11 @@ struct ChartCard: View, Equatable {
         }
     }
 
-    // MARK: iPhone — cột theo nhóm có tên dài
+    // MARK: cột theo nhóm có tên dài
 
-    /// Tên nhóm dài (chi nhánh, dự án) mà nghiêng nhãn thì đè lên chú giải, không đọc được ⇒ mỗi nhóm một dòng.
-    private var asRows: Bool {
-        #if os(iOS)
-        ["bar", "combo"].contains(block.kind) && !block.series.isEmpty && xFit.angled
-        #else
-        false
-        #endif
-    }
+    /// Tên nhóm dài (chi nhánh, dự án) không đủ chỗ nằm ngang: nghiêng nhãn thì đè chú giải (iPhone), cắt đuôi và mất nhãn cột
+    /// đầu (Mac) ⇒ mỗi nhóm một dòng.
+    private var asRows: Bool { ["bar", "combo"].contains(block.kind) && !block.series.isEmpty && xFit.angled }
 
     private var rankRows: some View {
         let lead = block.series.firstIndex { !$0.right && $0.mark != "line" } ?? 0
@@ -367,7 +362,13 @@ struct ChartCard: View, Equatable {
                 // góc phải-trên của nhãn đặt ở vạch cột rồi xoay quanh góc đó ⇒ chữ chạy chéo xuống trái, đuôi chữ chạm đúng cột
                 AxisValueLabel(anchor: .topTrailing, collisionResolution: .disabled) {
                     if let s = v.as(String.self), (block.labels.firstIndex(of: s) ?? 0) % fit.every == 0 {
-                        Text(ChartFmt.cut(s, fit.chars)).fixedSize().rotationEffect(.degrees(-45), anchor: .topTrailing)
+                        let slanted = Text(ChartFmt.cut(s, fit.chars)).fixedSize().rotationEffect(.degrees(-45), anchor: .topTrailing)
+                        #if os(macOS)
+                        // phép xoay không tính vào bố cục: không chừa chiều cao thì chữ nghiêng bị cắt
+                        slanted.frame(height: fit.extra, alignment: .topTrailing)
+                        #else
+                        slanted
+                        #endif
                     }
                 }
             } else {

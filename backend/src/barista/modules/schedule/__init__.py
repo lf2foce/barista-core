@@ -89,7 +89,7 @@ m = Module("schedule", "Lịch & nguồn lực", pack="schedule",
 m.consumes("plug")   # điểm cắm của chính module: schedule.markers (mốc hạn của module sở hữu)
 
 # NGHIỆP VỤ CÔNG TY CÓ DÙNG (api 1.63): đặt lịch theo NGƯỜI / PHÒNG / THIẾT BỊ (spa, phòng học, xưởng) chỉ có nghĩa khi công ty có nhiều nguồn lực để xếp.
-# Tắt ⇒ ẩn Tìm người / phòng rảnh, Tìm giờ cho nhiều người, Người & phòng, Loại lịch (Lịch và Lịch của tôi vẫn còn). Mặc định BẬT — công ty đang chạy không đổi.
+# Tắt ⇒ ẩn Tìm giờ cho nhiều người, Người & phòng, Loại lịch (Lịch và Lịch của tôi vẫn còn). Mặc định BẬT — công ty đang chạy không đổi.
 USE_RESOURCES = m.setting("use_resources", "Đặt lịch theo người / phòng / thiết bị (spa, phòng học, xưởng)", default=True,
                           help="Tắt nếu công ty chỉ cần lịch cá nhân — các màn tìm giờ trống, người & phòng, loại lịch sẽ ẩn")
 
@@ -1338,7 +1338,7 @@ async def event(ctx: Ctx, inp: EventRef) -> dict[str, Any]:
         blocks.append(ui.b_text(rrule.describe(rrule.parse(sr["rrule"])) + (" · lần này đã sửa riêng" if ev["detached"] else ""), "Lặp lại"))
     if ev["source"]:
         blocks.append(ui.b_text(f"Lịch do **{ev['source']}** đặt — dời / huỷ ở đây thì module đó nhận tin.", ""))
-    actions, opens = [], []
+    actions = []
     eid = str(ev["id"])
     mine = next((a for a in att if a["user_id"] == ctx.p.user_id), None)
     if ev["status"] == "booked" and mine and ev["created_by"] != ctx.p.user_id:   # người tổ chức không "trả lời" lịch của chính mình
@@ -1361,14 +1361,10 @@ async def event(ctx: Ctx, inp: EventRef) -> dict[str, Any]:
                            values={"attendee_emails": [a["email"] for a in att], "party_ids": pids_s}),
                     ui.act("schedule.cancel", "Xoá lịch", {"event_id": eid}, "destructive")]
         actions += [ui.act("schedule.replace_resource", f"Đổi {h['resource_name']}", {"event_id": eid, "resource_id": str(h["resource_id"])}) for h in held]
-    if ev["status"] == "booked":
-        opens = [{"title": "Tìm người / phòng rảnh cùng giờ", "query": "schedule.find_free",
-                  "input": {"day": s.date().isoformat(), "start": f"{s:%H:%M}", "end": f"{e.astimezone(zone()):%H:%M}",
-                            "end_day": e.astimezone(zone()).date().isoformat(), "except_event_id": eid}}]
     organizer = await ctx.val("SELECT name FROM core.users WHERE id = %s", (ev["created_by"],)) if ev["created_by"] and att else None
     sub = " · ".join(x for x in (f"{s:%d/%m/%Y} {when(s, e)}", ev["kind_label"], f"tổ chức: {organizer}" if organizer else "", ev["team"] or "chưa gắn đội", STATUS[ev["status"]],
                                  "riêng tư" if ev["visibility"] == "private" else "") if x)
-    return ui.card(ev["title"], blocks, subtitle=sub, icon="calendar", actions=actions, open=opens)
+    return ui.card(ev["title"], blocks, subtitle=sub, icon="calendar", actions=actions)
 
 
 @m.query("resources", resource="schedule", title="Người & phòng")
@@ -1443,7 +1439,7 @@ async def kind_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 
 
 # Menu theo vai (không viết tên vai): màn nào hiện cho ai do QUYỀN quyết, qua nút lệnh (needs_action) — mọi người có quyền Lịch thấy "Lịch tuần" (phạm vi "của
-# mình" thì chỉ lịch có tên mình); "Tìm người / phòng rảnh" và "Tìm giờ cho nhiều người" chỉ người đặt được lịch cho người khác; "Người & phòng", "Loại lịch"
+# mình" thì chỉ lịch có tên mình); "Tìm giờ cho nhiều người" chỉ người đặt được lịch cho người khác; "Người & phòng", "Loại lịch"
 # (thiết lập) chỉ người quản lý, nằm ở Cài đặt › Lịch làm việc. Các màn đó không tự ghim cho vai nào.
 m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
     # 0240: màn chính là LỊCH kiểu app lịch (Ngày mặc định — hôm nay theo giờ, người cạnh nhau; Tuần; Lịch biểu). Khoá màn giữ "schedule_week" để màn đã
@@ -1451,9 +1447,6 @@ m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
     # MỘT cách tạo lịch (rà UI 21/11): nút "Thêm lịch" của khối lịch (ô nổi → "Thêm chi tiết…" mở form đầy đủ) + ô gõ câu máy điền hộ — bỏ nút "Đặt lịch chi tiết" trùng việc
     # TRỌN KHUNG (rà UI 22/11): vào "Lịch làm việc" là ra lịch luôn như Trợ lý — không cột danh sách màn; các màn khác ở menu tên màn đầu khung
     Screen("schedule_week", "Lịch", "calendar", "schedule.calendar", tint="orange", full_frame=True),
-    Screen("schedule_free", "Tìm người / phòng rảnh", "person.badge.clock", "schedule.find_free", tint="green", needs_action=True, feature=USE_RESOURCES, pinnable=False,
-           actions=(A("schedule.create"),),
-           open=Open("schedule.resource", {"resource_id": "id"}, "Xem lịch người / phòng")),
     Screen("schedule_time", "Tìm giờ cho nhiều người", "clock.badge.checkmark", "schedule.find_time", tint="green", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.create"),),
            row_actions=(A("schedule.create", "Đặt giờ này", prefill={"day": "day", "start": "start", "end": "end", "attendee_emails": "attendee_emails",

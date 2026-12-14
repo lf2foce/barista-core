@@ -547,7 +547,7 @@ async def dossiers(ctx: Ctx, inp: DossierFilter) -> dict[str, Any]:
         ui.col("pattern", "Dấu hiệu chính", "badge", labels=L.PATTERNS), ui.col("confidence", "Độ chắc", "badge", labels=L.CONFIDENCE, tones=CONF_TONES),
         ui.col("payer", "Bên chuyển"), ui.col("targets", "Khoản nhắm tới"), ui.col("owner", "Người phụ trách"), ui.col("due_on", "Hạn", "date"),
         ui.col("decision", "Hướng xử lý", "badge", labels=DECISION), ui.col("memo", "Nội dung chuyển khoản", width=240), ui.col("code", "Mã hồ sơ")],
-        title="Khoản lệch cần xử lý", empty="Không có khoản lệch nào cần xử lý",
+        title="Khoản lệch", empty="Không có khoản lệch nào cần xử lý",
         kpis=[ui.kpi("Đang mở", len(openn), tone="orange" if openn else "green"), ui.kpi("Quá hạn xử lý", sum(1 for r in openn if r["late"]), tone="red"),
               ui.kpi("Tiền chưa ghi", sum(r["left_vnd"] for r in openn), "money"),
               ui.kpi("Chưa rõ bên chuyển", sum(1 for r in openn if r["pattern"] == "unknown"), tone="red")],
@@ -608,7 +608,7 @@ def _fmt(v: Any) -> str:
 
 
 m.screens("accounting", (
-    Screen("discrepancies", "Khoản lệch cần xử lý", "exclamationmark.triangle", "acct.dossiers", tint="red", min_scope="all", group=G_IN,
+    Screen("discrepancies", "Khoản lệch", "exclamationmark.triangle", "acct.dossiers", tint="red", min_scope="all", group=G_IN, tab_of="reconcile", tab="Khoản lệch",
            desk=Desk("decide", say=_say_dossiers, menu=True, rank=25), open=Open("acct.dossier", {"code": "code"}, "Hồ sơ khoản lệch"), row_click="open",
            row_actions=(A("acct.refresh_dossier", "Làm mới", bind={"code": "code"}, when={"state": ["open"]}),
                         A("acct.dismiss_dossier", "Đóng hồ sơ", bind={"code": "code"}, when={"state": ["open"]}))),

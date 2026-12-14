@@ -67,10 +67,10 @@ Pack("crm", "Khách hàng",
                       suggest=(("crm.reminders", "Hôm nay tôi cần làm gì?"),
                                ("crm.leads", "Khách nào đến hạn gọi lại hôm nay?"))),
          # nhập liệu kinh doanh — KHÔNG quản trị hệ thống (sửa quyền / luật duyệt là của vai admin, 0029 / 0073)
-         # quản lý giao dịch (0151): phân hệ "Quản lý giao dịch" của gói Hoa hồng lên đầu nếu công ty bật — không có thì bỏ qua, về Nhập liệu
+         # quản lý giao dịch (0151): mở vào Sales, ghim "Chờ xác nhận" của gói Hoa hồng nếu công ty bật — không thấy Sales thì về Nhập liệu
          "sales_admin": Role("Sales admin", ai_tier="manager",
                              tools=("crm.leads", "crm.create_lead", "crm.assign", "leadflow.queue", "leadflow.assign", "leadflow.overview", "leadflow.explain"),
-                             home=(("deal_admin", "admin"), ("to_confirm", "leads_entry")),
+                             home=(("sales", "admin"), ("to_confirm", "leads_entry")),
                              picker=("Chức năng", "Quản lý giao dịch (xác nhận người bán, tỷ lệ hoa hồng) và nhập liệu kinh doanh — không sửa quyền.",
                                      "Giao dịch nào đang chờ tôi xác nhận?"),
                              grants=(("crm", "all", "read write"), ("leadflow", "all", "read write"), ("kb.common", "all", "read"),

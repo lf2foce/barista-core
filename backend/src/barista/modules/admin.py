@@ -71,7 +71,7 @@ m = Module("admin", "Quản trị", pack="base")
 
 SCOPE_LABEL = {"own": "Của mình", "unit": "Đội mình thuộc", "team": "Đội mình quản", "all": "Cả công ty"}
 ACTION_LABEL = {"read": "xem", "write": "ghi", "approve": "duyệt", "manage": "quản lý"}
-TEAM_KINDS = {"company": "Công ty", "branch": "Chi nhánh", "sales": "Kinh doanh", "marketing": "Marketing",
+TEAM_KINDS = {"company": "Công ty", "branch": "Chi nhánh", "sales": "Sales", "marketing": "Marketing",
               "accounting": "Kế toán", "admin": "Hành chính / quản trị", "department": "Phòng ban", "leasing": "Cho thuê"}   # = CHECK của core.teams.kind
 
 

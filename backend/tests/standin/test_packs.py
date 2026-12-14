@@ -164,9 +164,9 @@ async def test_the_store_lists_the_pack_under_industry_and_previews_what_turning
     assert "Tài chính" in groups["Năng lực dùng chung — ngành nào cũng dùng"]
     info = await q(admin, "admin.pack_info", pack=pack.PACK)
     lists = {b["title"]: b["items"] for b in info["blocks"] if b["type"] == "list"}
-    assert [i["title"] for i in lists["Màn hình của gói"]] == ["Kinh doanh › Đơn"]     # chưa bật: nhãn trung tính của khái niệm
+    assert [i["title"] for i in lists["Màn hình của gói"]] == ["Sales › Đơn"]     # chưa bật: nhãn trung tính của khái niệm
     on_info = await q(await who("admin"), "admin.pack_info", pack=pack.PACK)
-    assert ["Kinh doanh › Đơn dịch vụ"] == [i["title"] for b in on_info["blocks"] if b["type"] == "list" and b["title"] == "Màn hình của gói"
+    assert ["Sales › Đơn dịch vụ"] == [i["title"] for b in on_info["blocks"] if b["type"] == "list" and b["title"] == "Màn hình của gói"
                                             for i in b["items"]]                       # đã bật: từ vựng mặc định của gói (Pack.vocab)
     adds = {i["title"] for i in next(v for k, v in lists.items() if k.startswith("Khi bật sẽ thêm"))}
     assert {"Huỷ đơn dịch vụ", "Hồ sơ đơn dịch vụ (giả định)"} <= adds                # chuỗi duyệt + mẫu quy trình mặc định của gói

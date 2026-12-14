@@ -86,7 +86,6 @@ private struct CanvasHeader: View {
     @Environment(Desk.self) private var desk
     let onBack: (() -> Void)?
 
-    #if os(iOS)
     /// Phân hệ chứa màn đang xem; không phải màn của phân hệ nào ⇒ phân hệ đang chọn ở menu.
     private var module: Workspace? {
         let spaces = desk.manifest?.workspaces ?? []
@@ -95,6 +94,7 @@ private struct CanvasHeader: View {
         return nil
     }
 
+    #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// iPhone: hai hàng — (thu xuống + tên) rồi dải nút màn kéo ngang; một hàng cố định bề rộng sẽ làm cả khung tràn màn hình.
@@ -220,16 +220,32 @@ private struct CanvasHeader: View {
                 Button(action: onBack) { Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)) }
                     .buttonStyle(ToolChipStyle()).help("Về trợ lý")
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(desk.builder != nil ? "Xem trước app" : "Khung làm việc").font(.t16).lineLimit(1).fixedSize()
-                Text("Dữ liệu đọc đúng quyền của \(desk.manifest?.user.name ?? "bạn")").font(.t12).foregroundStyle(.secondary).lineLimit(1)
+            // tên phân hệ lớn (Sales, Marketing…), bấm xổ ra các màn của nó; thẻ của trợ lý ⇒ tên chung
+            Group {
+                if desk.builder == nil, let module {
+                    Menu {
+                        ForEach(module.screens) { s in
+                            Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
+                                Label(s.title, systemImage: SymbolMap.name(s.icon))
+                            }
+                        }
+                    } label: {
+                        Text(module.title).font(.t20).lineLimit(1)
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                } else {
+                    Text(desk.builder != nil ? "Xem trước app" : "Khung làm việc").font(.t20).lineLimit(1).fixedSize()
+                }
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            // Đủ chỗ thì có chữ, hẹp thì chỉ còn biểu tượng (rê chuột xem tên) — như Barista Desk
-            ViewThatFits(in: .horizontal) {
-                actions(labels: true)
-                actions(labels: false)
+            // cột trái đang liệt kê đúng phân hệ này ⇒ không lặp dải nút màn
+            if !(!desk.isNarrow && module.map { desk.section == .workspace($0.key) } == true) {
+                // Đủ chỗ thì có chữ, hẹp thì chỉ còn biểu tượng (rê chuột xem tên) — như Barista Desk
+                ViewThatFits(in: .horizontal) {
+                    actions(labels: true)
+                    actions(labels: false)
+                }
             }
             if !desk.canvas.isEmpty {
                 Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
@@ -400,6 +416,7 @@ struct CardFrame: View {
         .padding(Self.pad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.surface))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))   // nội dung cuộn tới mép không lòi khỏi góc bo
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
     }
 
@@ -423,7 +440,7 @@ struct CardFrame: View {
 
     private var subtitle: String {
         switch item {
-        case .screen: return "Màn ghim · dữ liệu đúng quyền của bạn"
+        case .screen: return ""
         case .card(let c):
             if c.isProposal { return desk.confirmed[c.id] ?? "Trợ lý soạn sẵn và đã chạy thử — chưa ghi gì cho tới khi bạn xác nhận" }
             if c.id.hasPrefix("open:") { return "Mở từ tin nhắn / thông báo · dữ liệu đúng quyền của bạn" }   // Desk.openTarget

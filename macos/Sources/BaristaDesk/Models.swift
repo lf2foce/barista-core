@@ -321,8 +321,10 @@ struct TablePage: Decodable {
     /// Trang phía server (18/11/2026): app xin ``?limit=&offset=`` ⇒ chỉ một trang + tổng của cả tập. Thiếu ⇒ bảng đủ dòng như cũ.
     struct Paging: Decodable, Hashable { let offset, limit, total: Int; var complete: Bool? = nil }
     var paging: Paging? = nil
+    /// Tab theo một tham số của truy vấn (vd tình trạng) — chọn tab = chạy lại với tham số đó.
+    var tabs: CardPage.Tabs? = nil
 
-    private enum K: String, CodingKey { case title, kpis, columns, rows, row_key, empty, note, views, compact, row_actions, open, empty_actions, paging, header }
+    private enum K: String, CodingKey { case title, kpis, columns, rows, row_key, empty, note, views, compact, row_actions, open, empty_actions, paging, header, tabs }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         title = try c.decode(String.self, forKey: .title)
@@ -337,6 +339,7 @@ struct TablePage: Decodable {
         emptyActions = (try? c.decodeIfPresent([ActionSpec].self, forKey: .empty_actions)) ?? []
         header = ((try? c.decodeIfPresent([CardPage.Block].self, forKey: .header)) ?? []).filter { if case .unknown = $0 { false } else { true } }
         paging = try? c.decodeIfPresent(Paging.self, forKey: .paging)
+        tabs = try? c.decodeIfPresent(CardPage.Tabs.self, forKey: .tabs)
         let key = (try? c.decode(String.self, forKey: .row_key)) ?? "id"
         let raw = try c.decode([[String: JSON]].self, forKey: .rows)
         rows = raw.enumerated().map { i, v in Row(id: v[key].map { $0.text.isEmpty ? "\(i)" : $0.text } ?? "\(i)", values: v) }

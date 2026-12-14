@@ -108,6 +108,15 @@ export function ScreenView({
 
   const table = page?.kind === "table" ? page : null;
   const selectedRow = table?.rows.find((r) => r.id === selected) ?? null;
+  // mở đúng tab đang có việc, một lần và chỉ khi người xem chưa tự chọn (đặt state ngay lúc vẽ — không qua effect)
+  const [landed, setLanded] = useState(false);
+  if (!landed && table) {
+    setLanded(true);
+    const t = table.tabs;
+    const chosen = t ? filters[t.param] : undefined;
+    const initial = t ? spec.filters.find((f) => f.key === t.param)?.default : undefined;
+    if (t?.landing && t.landing !== t.current && (chosen === undefined || chosen === initial)) setFilters((cur) => ({ ...cur, [t.param]: t.landing! }));
+  }
   const changed = () => {
     void reload();
     onChanged?.();
@@ -194,7 +203,8 @@ export function ScreenView({
   // BỘ LỌC (rà bố cục 18/11, kiểu Linear / Notion / Airtable): ô CHÍNH ở ngoài (server khai `primary`, thiếu ⇒ đoán 2 ô đầu); màn > 3 ô thì mọi ô còn
   // lại — kể cả nhóm gấp `group` — vào nút "Bộ lọc" (mở nguyên bộ form, Áp dụng / Xoá lọc); ô phụ đang bật hiện thành chip dưới hàng đầu.
   // Màn kiểu báo cáo BI (`filters_side`): cột lọc bên trái giữ nguyên, chỉ nhóm gấp vào nút.
-  const split = side ? { inline: [] as FieldSpec[], more: spec.filters.filter((f) => f.group) } : splitFilters(spec.filters);
+  const shownFilters = spec.filters.filter((f) => f.key !== table?.tabs?.param);   // đã là tab thì không lặp ô lọc
+  const split = side ? { inline: [] as FieldSpec[], more: shownFilters.filter((f) => f.group) } : splitFilters(shownFilters);
   const applyMany = (next: Record<string, Input[string] | undefined>) =>
     setFilters((cur) => {
       const out = { ...cur };
@@ -312,12 +322,12 @@ export function ScreenView({
       {error ? <LoadError message={error} at={errorAt} busy={loading} compact={!!page} onRetry={() => void reload()} /> : null}
       {!page && loading ? <div className="grid flex-1 place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
-      {page?.kind === "card" && page.tabs ? (
-        // thẻ nhiều trang (app tự ghép — 0098): tab = chạy lại truy vấn của màn với tham số trang
+      {(page?.kind === "card" || page?.kind === "table") && page.tabs ? (
+        // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
         <div className="flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg bg-surface2 p-0.5" role="tablist" aria-label="Trang">
           {page.tabs.items.map((t) => (
             <button key={t.key} type="button" role="tab" aria-selected={page.tabs!.current === t.key}
-                    onClick={() => setFilters((cur) => ({ ...cur, [page.tabs!.param]: t.key }))}
+                    onClick={() => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: t.key })); }}
                     className={cn("t14m whitespace-nowrap rounded-md px-3.5 py-1.5", page.tabs!.current === t.key ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
               {t.title}
             </button>
@@ -367,8 +377,8 @@ export function ScreenView({
               <Agenda rows={table.rows} spec={table.views.calendar} onOpen={spec.open ? openRow : undefined} />
             </div>
           ) : (
-            // bảng cao ít nhất ~8 dòng: ô số / bộ lọc nhiều thì THẺ cuộn, không bóp bảng còn ba bốn dòng cuộn lồng trong khung nhỏ
-            <div className="min-h-[320px] flex-1 overflow-auto rounded-xl border border-hairline">
+            // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
+            <div className="shrink-0 rounded-xl border border-hairline">
               <DataTable page={table} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || (!spec.open && spec.row_actions.length === 1) ? activateRow : undefined}
                          onMore={more} />
             </div>
@@ -377,7 +387,7 @@ export function ScreenView({
             <p className="t12 text-muted-foreground">Bấm một dòng để xem thao tác cho dòng đó.</p>
           ) : null}
           {selectedRow ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
               <span className="t12 text-muted-foreground">Dòng đang chọn:</span>
               {spec.row_actions.filter((a) => applies(a, selectedRow)).map((a) => (
                 <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => desk.openForm(a, { row: selectedRow, onDone: changed })}>{a.title}</button>
@@ -410,8 +420,14 @@ export function ScreenView({
   const body = side ? (
     <div className="flex w-full flex-col gap-3 md:flex-row md:gap-4">
       <aside className="flex shrink-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
-        <h3 className="t12m text-muted-foreground">Bộ lọc</h3>
-        {spec.filters.filter((f) => !f.group).map((f) => renderFilter(f, true))}
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="t12m text-muted-foreground">Bộ lọc</h3>
+          {spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
+            <button type="button" onClick={() => setFilters(Object.fromEntries(spec.filters.filter((f) => f.default !== undefined && f.default !== null).map((f) => [f.key, f.default!])) as Input)}
+                    className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
+          ) : null}
+        </div>
+        {shownFilters.filter((f) => !f.group).map((f) => renderFilter(f, true))}
       </aside>
       {content}
     </div>

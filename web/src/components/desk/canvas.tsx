@@ -220,17 +220,17 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
           : `Trợ lý mở${item.card.subtitle ? ` · ${item.card.subtitle}` : ""}${item.card.page?.kind === "table" ? ` → ${item.card.page.rows.length} dòng` : ""}`;
   const actions = (
     <>
-      {item.kind === "screen" ? (
-        <button type="button" onClick={() => desk.refreshItem(item.id)} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label="Tải lại" title="Tải lại">
-          <RefreshCw className="size-4" />
-        </button>
-      ) : null}
       {inCanvasView && !page ? (
         <button type="button" onClick={desk.toggleCanvasMax} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={desk.canvasMax ? "Thu nhỏ" : "Phóng to"} aria-pressed={desk.canvasMax} title={desk.canvasMax ? "Thu nhỏ (Esc)" : "Phóng to — thẻ chiếm trọn màn hình"}>
           {desk.canvasMax ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </button>
       ) : null}
       {item.kind === "screen" ? <PinButton spec={item.spec} /> : null}
+      {item.kind === "screen" ? (
+        <button type="button" onClick={() => desk.refreshItem(item.id)} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label="Tải lại" title="Tải lại">
+          <RefreshCw className="size-4" />
+        </button>
+      ) : null}
       {page ? null : (
         <button type="button" onClick={onClose ?? (() => desk.closeItem(item.id))} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={closeLabel} title={closeLabel}>
           <X className="size-4" />
@@ -268,7 +268,9 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
             <div className="col-start-3 row-start-1 flex shrink-0 items-center @min-[760px]:col-start-4">{actions}</div>
           </div>
         )}
-        <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible")}>
+        <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible",
+                         // vạch cuộn nằm sát mép thẻ (bù đúng lề của thẻ)
+                         !bare && (page ? "-mx-3 px-3 min-[980px]:-mx-6 min-[980px]:px-6" : "-mx-3 px-3 min-[980px]:-mx-4 min-[980px]:px-4"))}>
           <FrameHeadProvider value={head}>
             <FrameContent item={item} />
           </FrameHeadProvider>

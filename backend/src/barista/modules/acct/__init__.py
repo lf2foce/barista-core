@@ -222,7 +222,7 @@ m.screens("accounting", (
 ), rank=70)
 m.screens("accounting", (
     Screen("balances", "Số dư sổ cái", "books.vertical", "acct.balances", group=G_BOOK, tab="Số dư"),
-    Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK),
+    Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK, tab_of="periods", tab="Xuất MISA"),
 ), rank=40)
 m.screens("settings", (
     Screen("account_map", "Ánh xạ tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP, pinnable=False,

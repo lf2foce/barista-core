@@ -41,6 +41,13 @@ extension Desk {
             section = s
             narrowShowsCanvas = false
         }
+        #if os(macOS)
+        // hai ngăn: chọn phân hệ là mở luôn màn đầu, trừ khi đang xem sẵn một màn của nó (một ngăn thì chỉ hiện danh sách)
+        guard !isNarrow, case .workspace(let key) = s,
+              let ws = manifest?.workspaces.first(where: { $0.key == key }), let first = ws.menu.first else { return }
+        if case .screen(let now)? = active, ws.screens.contains(where: { $0.key == now.key && $0.query == now.query }) { return }
+        open(.screen(first))
+        #endif
     }
 }
 
@@ -49,6 +56,9 @@ struct DeskShell: View {
     @Environment(Desk.self) private var desk
     @AppStorage("railHidden") private var hiddenPref = false
     var alwaysRail = false   // chụp nghiệm thu: luôn hiện thanh, không đụng lựa chọn ẩn / hiện của người dùng
+    // cột giữa kéo được; nhớ riêng hai mức vì danh sách màn chỉ cần hẹp, khung trò chuyện cần rộng hơn
+    @AppStorage("mac.listWidth") private var listWidth = ColumnWidth.list
+    @AppStorage("mac.chatWidth") private var chatWidth = ColumnWidth.chat
     private var railHidden: Bool { hiddenPref && !alwaysRail }
 
     var body: some View {
@@ -61,12 +71,18 @@ struct DeskShell: View {
                     Rectangle().fill(Color.hairline).frame(width: 1)
                 }
                 if !narrow {
-                    SectionColumn().frame(width: min(440, max(330, (g.size.width - (railHidden ? 0 : 81)) * 0.36)))
-                    Rectangle().fill(Color.hairline).frame(width: 1)
+                    let list = showsScreenList
+                    let width = ColumnWidth.clamp(list ? listWidth : chatWidth, list: list, room: g.size.width - (railHidden ? 0 : 81))
+                    SectionColumn().frame(width: width).columnHeight()
+                    ColumnGrip(width: width) { new in
+                        let kept = ColumnWidth.clamp(new ?? (list ? ColumnWidth.list : ColumnWidth.chat), list: list, room: g.size.width - (railHidden ? 0 : 81))
+                        if list { listWidth = kept } else { chatWidth = kept }
+                    }
+                    .zIndex(1)
                     if showsConversation {
-                        MessagesDetail().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        MessagesDetail().frame(maxWidth: .infinity).columnHeight()
                     } else {
-                        CanvasView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        CanvasView().frame(maxWidth: .infinity).columnHeight()
                     }
                 } else if showsConversation {
                     MessagesDetail(back: { withAnimation(.snappy(duration: 0.2)) { desk.closeTalk() } })
@@ -127,8 +143,57 @@ struct DeskShell: View {
     /// Như app chat thường: cột trái là danh sách, bên phải là cuộc trò chuyện đang chọn (đầy đủ). Không chọn gì ⇒ khung làm việc.
     private var showsConversation: Bool { desk.section == .messages && desk.messagesPane != .list }
 
+    private var showsScreenList: Bool { if case .workspace = desk.section { true } else { false } }
+
     private func updateNarrow(_ narrow: Bool) {
         if desk.isNarrow != narrow { DispatchQueue.main.async { desk.isNarrow = narrow } }
+    }
+}
+
+private extension View {
+    /// Nhận đúng chiều cao được đề nghị dù nội dung muốn cao hơn (neo mép trên).
+    func columnHeight() -> some View { frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped() }
+}
+
+/// Bề rộng cột giữa: mặc định, khoảng kéo, và luôn chừa đủ chỗ cho khung làm việc.
+enum ColumnWidth {
+    static let list = 260.0
+    static let chat = 360.0
+    static let canvas = 520.0   // khung bên phải không hẹp hơn mức này
+
+    static func clamp(_ w: Double, list isList: Bool, room: Double) -> Double {
+        let (low, high) = isList ? (220.0, 400.0) : (300.0, 560.0)
+        return min(max(w, low), max(low, min(high, room - canvas)))
+    }
+}
+
+/// Vạch ngăn kéo được. ``set(nil)`` = về mặc định (bấm đúp).
+private struct ColumnGrip: View {
+    let width: Double
+    let set: (Double?) -> Void
+    @State private var from: Double?
+    @State private var hover = false
+
+    var body: some View {
+        Rectangle().fill(hover || from != nil ? Color.accent.opacity(0.5) : Color.hairline).frame(width: 1)
+            .overlay {
+                Color.clear.frame(width: 9).contentShape(Rectangle())
+                    .onHover { inside in
+                        hover = inside
+                        #if os(macOS)
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                        #endif
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { v in
+                            let start = from ?? width
+                            from = start
+                            set(start + v.translation.width)
+                        }
+                        .onEnded { _ in from = nil })
+                    .onTapGesture(count: 2) { set(nil) }
+                    .help("Kéo để rộng / hẹp · bấm đúp: về mặc định")
+            }
     }
 }
 
@@ -615,10 +680,10 @@ private struct WorkspaceColumn: View {
 
     var body: some View {
         let w = desk.manifest?.workspaces.first { $0.key == key }
-        let screens = w?.menu ?? []   // màn là tab của màn khác (rà màn 06/12) mở qua thanh tab của màn gốc
+        let screens = w?.menu ?? []   // màn là tab của màn khác (rà màn 06/12) mở qua thanh tab của màn gốc — menu chỉ nhóm → mục, một tầng
         let groups = screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
         VStack(spacing: 0) {
-            ColumnHeader(title: w?.title ?? "", subtitle: "\(screens.count) màn · dữ liệu đúng quyền của bạn")
+            ColumnHeader(title: w?.title ?? "")
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(groups, id: \.self) { g in

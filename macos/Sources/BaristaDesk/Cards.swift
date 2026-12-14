@@ -177,6 +177,7 @@ struct CardPage: Decodable {
         let param: String
         let items: [Item]
         let current: String
+        var landing: String? = nil   // bảng: tab nên mở khi người xem chưa chọn
     }
 
     /// Câu hỏi TRƯỚC khi làm (0098): chọn đáp án từng câu rồi gửi MỘT tin nhắn vào chat.
@@ -215,6 +216,7 @@ struct CardView: View {
     var inHead = false
     /// Lần tải của màn chứa thẻ (tăng mỗi lần tải lại) ⇒ khối tải sau tải lại theo bản mới.
     var rev = 0
+    var edge: CGFloat = 0   // lề khung chứa: vạch cuộn nằm sát mép
     @Environment(Desk.self) private var desk: Desk?
     @State private var action: ActionSpec?
     @State private var rowForm: FormRequest?
@@ -279,7 +281,9 @@ struct CardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.dashboardIsScrolling, dashboardScrolling)
+            .padding(.horizontal, edge)
         }
+        .padding(.horizontal, -edge)
         .onScrollPhaseChange { _, phase in
             if dashboardScrolling != phase.isScrolling { dashboardScrolling = phase.isScrolling }
         }
@@ -353,7 +357,7 @@ struct CardView: View {
         case .table(let t):
             VStack(alignment: .leading, spacing: 10) {
                 if !t.title.isEmpty { Text(t.title).font(.t14m) }
-                tableBody(t, minHeight: 240)
+                tableBody(t)
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -368,14 +372,14 @@ struct CardView: View {
         }
     }
 
-    /// Bảng trong thẻ: cao theo số dòng (≥ ``minHeight``, ≤ 420) — bảng dài cuộn bên trong; ghi chú gấp một dòng.
-    @ViewBuilder private func tableBody(_ t: TablePage, minHeight: CGFloat = 200) -> some View {
+    /// Bảng trong thẻ: cao đúng theo số dòng, cuộn cùng thẻ (không cuộn lồng cuộn); thẻ còn khối khác thì bảng dài chỉ hiện 8 dòng + "Xem tất cả".
+    @ViewBuilder private func tableBody(_ t: TablePage) -> some View {
         if !t.note.isEmpty { ClampNote(text: t.note) }
         if t.rows.isEmpty {
             Text(t.empty).font(.t14).foregroundStyle(.secondary).padding(12)
         } else {
             // bảng của app tự ghép (0098) mang nút dòng + mở chi tiết: chuột phải / nhấn giữ một dòng ⇒ nút; nhấp đúp ⇒ mở chi tiết
-            DataTable(page: t, selection: .constant([]), menu: { row in
+            DataTable(page: t, selection: .constant([]), scrolls: false, menu: { row in
                 ForEach(t.rowActions.filter { $0.applies(to: row) }) { a in Button(a.title) { rowForm = FormRequest(action: a, row: row) } }
                 if let o = t.openRow { Divider(); Button(o.title.isEmpty ? "Mở" : o.title) { openRow(o, row) } }
             }, open: { row in if let o = t.openRow { openRow(o, row) } },
@@ -385,12 +389,9 @@ struct CardView: View {
                           if let o = t.openRow { out.append(RowAction(title: o.title.isEmpty ? "Mở" : o.title, destructive: false) { openRow(o, row) }) }
                           return out
                       },
-                      limit: page.blocks.count > 1 ? 5 : nil)
+                      limit: page.blocks.count > 1 ? (ScreenView.phone ? 5 : 8) : nil)
             #if os(macOS)
-            .frame(height: min(420, max(minHeight, CGFloat(t.rows.count) * 26 + 34)))
             .cardSurface(radius: 10)
-            #else
-            .frame(minHeight: 200)
             #endif
         }
     }
@@ -844,11 +845,21 @@ struct BoardView: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(board.columns) { col in columnView(col) }
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(board.columns) { col in columnView(col) }
+                }
+                .padding(.bottom, 6)
             }
-            .padding(.bottom, 6)
+            #if os(macOS)
+            // nhiều chặng trống đứng trước: mở ra là tới cột đầu tiên CÓ thẻ (các chặng trước vẫn ở bên trái)
+            .onAppear {
+                if let first = board.columns.first(where: { !$0.items.isEmpty }), first.id != board.columns.first?.id {
+                    DispatchQueue.main.async { proxy.scrollTo(first.id, anchor: .leading) }
+                }
+            }
+            #endif
         }
         .onChange(of: board) { moved = [:] }
     }

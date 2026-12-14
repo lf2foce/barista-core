@@ -109,7 +109,7 @@ function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChan
     <div className={cn("flex flex-col gap-2", fill && "min-h-[260px] flex-1")}>
       {page.note ? <ClampNote text={page.note} /> : null}
       {/* trong ô lưới (fill): hộp cuộn KHÔNG góp chiều cao cho hàng (absolute) ⇒ hàng cao bằng ô còn lại, bảng cuộn bên trong */}
-      <div className={cn(fill ? "relative min-h-0 flex-1" : "max-h-[420px] overflow-auto rounded-xl border border-hairline")}>
+      <div className={cn(fill ? "relative min-h-0 flex-1" : "rounded-xl border border-hairline")}>
         <div className={cn(fill && "absolute inset-0 overflow-auto rounded-xl border border-hairline")}>
           {page.rows.length ? (
             interactive ? <DataTable page={page} selected={selected} onSelect={setSelected} onOpen={open} /> : <DataTable page={page} />
@@ -119,7 +119,7 @@ function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChan
         </div>
       </div>
       {row ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
           <span className="t12 text-muted-foreground">Dòng đang chọn:</span>
           {actions.filter((a) => applies(a, row)).map((a) => (
             <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => desk.openForm(a, { row, onDone: onChanged })}>{a.title}</button>

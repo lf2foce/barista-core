@@ -643,7 +643,7 @@ struct PhoneCanvas: View {
         return "Khung làm việc"
     }
 
-    /// Hàng màn của phân hệ, cuộn ngang. Màn đã được máy chủ gộp thành tab chỉ đứng MỘT viên; đang xem mục đó thì các tab bung ra ngay sau nó.
+    /// Hàng màn của phân hệ, cuộn ngang. Màn đã được máy chủ gộp thành tab chỉ đứng MỘT viên (một tầng); các tab nằm trong màn.
     @ViewBuilder private func screenStrip(_ ws: Workspace?) -> some View {
         let all = ws?.screens ?? desk.contextPins
         let current: ScreenSpec? = { if case .screen(let s)? = desk.active { return s }; return nil }()
@@ -661,20 +661,13 @@ struct PhoneCanvas: View {
                         }
                         ForEach(entries) { s in
                             let here = current.map { $0.key == s.key || $0.tab_of == s.key } ?? false
-                            chip(s.icon, s.title, s.tintColor, on: current?.key == s.key) { show(s, from: current) }.id(s.key)
-                            if here, let group = current?.tab_group {
-                                ForEach(group.filter { $0.key != s.key }) { t in
-                                    if let screen = all.first(where: { $0.key == t.key }) {
-                                        tabChip(t.title, on: current?.key == t.key) { show(screen, from: current) }.id(t.key)
-                                    }
-                                }
-                            }
+                            chip(s.icon, s.title, s.tintColor, on: here) { show(s, from: current) }.id(s.key)
                         }
                     }
                     .padding(.horizontal, 12)
                 }
-                .onAppear { proxy.scrollTo(current?.key, anchor: .center) }
-                .onChange(of: current?.key) { withAnimation(.snappy) { proxy.scrollTo(current?.key, anchor: .center) } }
+                .onAppear { proxy.scrollTo(current?.tab_of ?? current?.key, anchor: .center) }
+                .onChange(of: current?.key) { withAnimation(.snappy) { proxy.scrollTo(current?.tab_of ?? current?.key, anchor: .center) } }
             }
         }
     }
@@ -706,18 +699,6 @@ struct PhoneCanvas: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Tab của mục đang xem: chữ không biểu tượng, nền màu nhấn — nhìn ra là thuộc mục đứng trước.
-    private func tabChip(_ label: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy) { action() } } label: {
-            Text(label).font(.t12m).lineLimit(1)
-                .foregroundStyle(on ? Color.white : Color.accent)
-                .padding(.horizontal, 11).frame(height: 30)
-                .background(Capsule().fill(on ? Color.accent : Color.accent.opacity(0.12)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
 }
 
 // MARK: - Tin nhắn

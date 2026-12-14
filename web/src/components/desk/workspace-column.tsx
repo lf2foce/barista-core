@@ -16,7 +16,7 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
   const pinned = new Set(desk.quickScreens.map((s) => screenItemId(s)));
   return (
     <nav aria-label={`Màn ${w?.title ?? "phân hệ"}`} className="flex h-full min-h-0 flex-col bg-surface">
-      <ColumnHeader title={w?.title ?? ""} subtitle={`${screens.length} màn · dữ liệu đúng quyền của bạn`} />
+      <ColumnHeader title={w?.title ?? ""} />
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
         {groups.map((g, gi) => {
           // GẤP LẠI (rà menu 20/11/2026): phân hệ nhiều nhóm (> 4) chỉ mở 3 nhóm đầu; nhóm gấp tự mở khi đang đứng ở một màn của nó, luôn ghi số màn.

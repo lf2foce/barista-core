@@ -282,6 +282,8 @@ export type TablePage = {
   open?: OpenSpec | null;
   /** Khối vẽ TRÊN bảng (vd chọn mức tự chủ của trợ lý — 0144). Thiếu ⇒ không có. */
   header?: Block[];
+  /** Tab theo một tham số của truy vấn (vd tình trạng) — chọn tab = chạy lại với tham số đó; ô lọc trùng được ẩn. */
+  tabs?: Tabs;
   /** Trang phía server (ui.slice_page / ui.paging): `rows` là một trang; `total` = số dòng CẢ tập lọc; `complete` = false khi truy vấn chạm trần. */
   paging?: Paging;
 };
@@ -492,7 +494,8 @@ export type PickerData = { title: string; items: PickerItem[]; current: string; 
 /** Câu hỏi TRƯỚC khi làm (0098): người chọn rồi gửi một lần — web ghép thành một tin nhắn vào chat. */
 export type Question = { key: string; question: string; options: string[]; multi: boolean };
 /** Thẻ nhiều trang (app tự ghép — 0098): bấm tab = chạy lại truy vấn của màn với `param` = key. */
-export type Tabs = { param: string; items: { key: string; title: string }[]; current: string };
+/** `landing`: bảng — tab nên mở khi người xem chưa chọn (chỗ đang có việc). */
+export type Tabs = { param: string; items: { key: string; title: string }[]; current: string; landing?: string };
 
 export type CardPage = {
   kind: "card";

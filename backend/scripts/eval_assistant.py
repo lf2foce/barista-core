@@ -161,7 +161,7 @@ CASES = [
     Case("D2", "ketoan", "Hôm nay tiền về bao nhiêu, khớp hoá đơn nào?", {"acct.cash_brief"},
          expect={"query": "acct.cash_brief", "input": {}, "field": "kpi:Tiền về"}),
     Case("D3", "admin", "Giao dịch nào đang chờ tôi xác nhận người bán và hoa hồng?", {"commission.to_confirm"},
-         expect={"query": "commission.to_confirm", "input": {}, "field": "kpi:Chờ xác nhận"}),
+         expect={"query": "commission.to_confirm", "input": {}, "field": "waiting_total"}),
     Case("D4", "ketoan", "Có khoản chi nào đáng ngờ hay chi ngoài hệ thống không?", {"acct.payout_checks", "acct.out_lines"}),
     Case("D5", "giamdoc", "Tháng này tiền vào, tiền ra từng tài khoản ngân hàng thế nào?", {"acct.cash_moves"},
          expect={"query": "acct.cash_moves", "input": {}, "field": "kpi:Tiền vào"}),

@@ -109,7 +109,7 @@ async def test_company_changes_the_defaults_and_a_pack_upgrade_does_not_overwrit
         monkeypatch.setitem(registry.PACKS[pack.PACK].rail, "sale", ("kpi", "sales", "schedule"))
         assert (await _menu(sale))["rail"]["role"] == ["docs", "sales"]
         rows = {x["role"]: x for x in (await q(admin, "core.role_rail"))["rows"]}   # màn Quản trị: đang theo công ty đặt, kèm mặc định MỚI của gói để so
-        assert rows["sale"]["state"] == "set" and rows["sale"]["base"] == "KPI & xếp hạng, Kinh doanh, Lịch làm việc"
+        assert rows["sale"]["state"] == "set" and rows["sale"]["base"] == "KPI & xếp hạng, Sales, Lịch làm việc"
         assert rows["sale"]["workspaces_in"] == ["docs", "sales"]
     finally:
         await ok(admin, "core.clear_role_rail", role="sale")

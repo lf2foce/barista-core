@@ -22,7 +22,7 @@ struct ScreenHead {
     let title: String
     let symbol: String
     let tint: Color
-    var subtitle = "Màn ghim · dữ liệu đúng quyền của bạn"
+    var subtitle = ""
     let onClose: () -> Void
 }
 
@@ -55,6 +55,9 @@ struct ScreenView: View {
     /// Số dòng một trang của bảng (server cắt — ô số vẫn tính trên cả tập, Excel xuất cả tập). Cùng web ``PAGE_ROWS``.
     static let pageRows = 300
 
+    /// Lề của khung chứa màn (thẻ / màn đứng riêng) — vùng cuộn nới ra hết lề này.
+    private var edge: CGFloat { embedded ? CardFrame.pad : 20 }
+
     #if os(iOS)
     static let phone = true
     #else
@@ -69,6 +72,7 @@ struct ScreenView: View {
     @State private var rev = 0                 // lần tải — khối tải sau của thẻ tải lại theo bản mới
     @State private var seq = 0                 // lượt tải mới nhất (lọc nhanh liên tiếp: chỉ nhận kết quả lượt cuối)
     @State private var filters: Input = [:]
+    @State private var landed = false   // đã mở đúng tab có việc một lần — sau đó theo người bấm
     @State private var filterOptions: [String: [Option]] = [:]
     @State private var selection: Set<Row.ID> = []
     @State private var form: FormRequest?
@@ -92,7 +96,8 @@ struct ScreenView: View {
     /// Màn kiểu báo cáo BI (0166): cột lọc bên trái — hẹp (< 640) thì lọc nằm trên như màn thường.
     private var side: Bool { spec.filters_side == true && spec.filters.contains { $0.group == nil } && (width == 0 || width >= 640) }
     private var split: (inline: [FieldSpec], more: [FieldSpec]) {
-        side ? ([], spec.filters.filter { $0.group != nil }) : FilterSplit.split(spec.filters)
+        let shown = spec.filters.filter { $0.key != table?.tabs?.param }   // đã là tab thì không lặp ô lọc
+        return side ? ([], shown.filter { $0.group != nil }) : FilterSplit.split(shown)
     }
     /// Bộ lọc chính + nút lên ĐẦU THẺ khi ít (≤ 3 ô, ≤ 2 nút) — đầu thẻ không thành một bức tường ô.
     #if os(iOS)
@@ -107,8 +112,7 @@ struct ScreenView: View {
 
     /// NHÓM TAB (rà màn 06/12/2026): màn có ``tab_group`` ⇒ thanh tab của cả nhóm; chọn tab = mở màn đó tại chỗ (mỗi tab là màn riêng).
     @ViewBuilder private var tabStrip: some View {
-        // iPhone, đầu khung đã có tên màn ▾ (liệt kê cả nhóm) ⇒ không vẽ thêm hàng tab
-        if let group = spec.tab_group, group.count > 1, !(Self.phone && head == nil && embedded), let desk = deskEnv,
+        if let group = spec.tab_group, group.count > 1, let desk = deskEnv,
            let ws = desk.manifest?.workspaces.first(where: { $0.screens.contains { $0.key == spec.key && $0.query == spec.query } }) {
             let tabs = group.compactMap { t in ws.screens.first { $0.key == t.key }.map { (t.title, $0) } }
             if tabs.count > 1 {
@@ -208,13 +212,19 @@ struct ScreenView: View {
             IconTile(symbol: h.symbol, tint: h.tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(h.title).font(.t16).lineLimit(1)
-                Text(headSubtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(headSubtitle)
+                if !headSubtitle.isEmpty { Text(headSubtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(headSubtitle) }
             }
         }
     }
 
+    /// Hai nút của THẺ đứng cạnh nhau: tải lại · đóng (iPhone: "Tải lại" nằm trong nút "…" ở đầu khung).
     private func closeButton(_ h: ScreenHead) -> some View {
-        Button(action: h.onClose) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Đóng thẻ")
+        HStack(spacing: 10) {
+            #if os(macOS)
+            reloadButton.buttonStyle(.borderless)
+            #endif
+            Button(action: h.onClose) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Đóng thẻ")
+        }
     }
 
     /// Công cụ trên đầu thẻ: bộ lọc chính + "Bộ lọc" (khi đủ ít) · hỏi trợ lý · nút lệnh (khi ít) · tải lại.
@@ -226,9 +236,6 @@ struct ScreenView: View {
         askButton(secondary: true)
         if inHead { commandButtons }
         if inHead, table != nil { exportButton }
-        #if os(macOS)
-        reloadButton   // iPhone: "Tải lại" nằm trong nút "…" của hàng lọc (filterBar) — không để một nút lẻ dưới tên thẻ
-        #endif
     }
 
     /// Rộng: tên thẻ + công cụ một hàng; hẹp: tên thẻ một hàng, công cụ tự xuống dòng bên dưới (không ô nào đè lên ô khác).
@@ -355,7 +362,6 @@ struct ScreenView: View {
 
     private var reloadButton: some View {
         Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
-            .buttonStyle(.bordered)
             .help("Tải lại (⌘R)")
             .keyboardShortcut("r", modifiers: .command)
     }
@@ -470,7 +476,14 @@ struct ScreenView: View {
     /// Cột lọc bên trái của màn kiểu báo cáo BI: nhãn trên, ô dưới, rộng hết cột; cột đứng yên khi nội dung cuộn.
     private var sideColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Bộ lọc").font(.t12m).foregroundStyle(.secondary)
+            HStack {
+                Text("Bộ lọc").font(.t12m).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if filtersChanged {
+                    Button("Xoá lọc") { filters = [:]; applyFilterDefaults(); Task { await reload() } }
+                        .buttonStyle(.borderless).font(.t12m)
+                }
+            }
             ForEach(spec.filters.filter { $0.group == nil }) { f in filterControl(f, stacked: true) }
             if !split.more.isEmpty { panelButton }
         }
@@ -480,6 +493,14 @@ struct ScreenView: View {
         .frame(width: 190, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    /// Có ô nào khác mặc định không (kể cả ô do bấm vào biểu đồ) — để hiện "Xoá lọc".
+    private var filtersChanged: Bool {
+        spec.filters.contains { f in
+            let normal = f.default?.text ?? ""
+            return (filters[f.key].map { $0.isNull ? "" : $0.text } ?? normal) != normal
+        }
     }
 
     private var activeMore: Int { moreFields.filter { FilterSplit.isActive($0, filters[$0.key]) }.count }
@@ -644,18 +665,20 @@ struct ScreenView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
-            CardView(page: c, onChanged: { Task { await reload(); onChanged() } }, inHead: head != nil, rev: rev)
+            CardView(page: c, onChanged: { Task { await reload(); onChanged() } }, inHead: head != nil, rev: rev, edge: edge)
         case .table(let t):
-            #if os(iOS)
-            // iPhone (rà 25/11 — màn Giao dịch không cuộn): ô số 2 cột chiếm gần hết màn mà danh sách dòng tự cuộn trong khung riêng ⇒ không tới
-            // được phần dưới. Ô số + ghi chú + các dòng chung MỘT vùng cuộn (bộ lọc đứng yên ở trên); danh sách dòng thôi cuộn riêng.
+            // MỘT vùng cuộn dọc cho cả màn (rà 25/11 iPhone, 14/12 Mac): cảnh báo + ô số + ghi chú + các dòng cuộn cùng nhau, bộ lọc đứng yên ở trên.
+            // Để bảng tự cuộn riêng thì phần đầu cao chiếm hết chỗ, không kéo tới được các dòng.
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) { tableArea(t, scrolls: false) }
+                    .padding(.horizontal, edge)
             }
+            .padding(.horizontal, -edge)   // vạch cuộn nằm sát mép thẻ, không đè lên bảng
+            .padding(.bottom, selectedRow == nil ? -edge : 0)
+            #if os(iOS)
             .scrollDismissesKeyboard(.interactively)
-            #else
-            tableArea(t, scrolls: true)
             #endif
+            if let row = selectedRow { rowBar(row) }   // thanh nút của dòng đang chọn ghim ở đáy thẻ — không trôi theo bảng
         }
     }
 
@@ -682,6 +705,12 @@ struct ScreenView: View {
     /// Phần BẢNG của màn: lời nhắc đầu bảng, ô số, ghi chú, góc nhìn, các dòng. ``scrolls`` = danh sách dòng tự cuộn (Mac; iPhone đã bọc cả khối).
     @ViewBuilder
     private func tableArea(_ t: TablePage, scrolls: Bool) -> some View {
+            if let tabs = t.tabs {
+                Picker("Trang", selection: Binding(get: { tabs.current }, set: { k in filters[tabs.param] = .string(k); selection.removeAll(); Task { await reload() } })) {
+                    ForEach(tabs.items) { Text($0.title).tag($0.key) }
+                }
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
+            }
             ForEach(Array(t.header.enumerated()), id: \.offset) { _, b in
                 if case .callout(let tone, let title, let text, let facts, let draft, let actions) = b {
                     Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { run($0) }
@@ -720,9 +749,10 @@ struct ScreenView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else if mode == "board", let b = t.views?.board {
-                BoardView(board: board(t, b), onMove: { card, col in await move(card, to: col, spec: b, rows: t.rows) },
-                          onOpen: { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) })
-                    .frame(maxHeight: .infinity, alignment: .top)
+                let kanban = BoardView(board: board(t, b), onMove: { card, col in await move(card, to: col, spec: b, rows: t.rows) },
+                                       onOpen: { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) })
+                // cột nhiều thẻ cao hơn cửa sổ: không cuộn dọc thì cả khung bị kéo cao, cột trái tụt xuống
+                if scrolls { ScrollView { kanban }.frame(maxHeight: .infinity) } else { kanban.frame(maxHeight: .infinity, alignment: .top) }
             } else if mode == "timeline", let tl = t.views?.timeline {
                 Group {
                     if scrolls {
@@ -746,7 +776,6 @@ struct ScreenView: View {
                           actions: { row in rowActions(row) },
                           more: Self.phone && moreLabel(t) != nil && (!localSearch || term.isEmpty) ? { if !loadingMore { Task { await loadMore() } } } : nil)
                     .modifier(SurfaceIf(on: !Self.phone, radius: embedded ? 12 : 16))   // iPhone: mỗi dòng đã là một thẻ
-                    .frame(minHeight: Self.phone ? nil : 240)   // iPhone: ép cao thì vài dòng trôi giữa khoảng trống
                 if !Self.phone, term.isEmpty, let more = moreLabel(t) {
                     // trang phía server: "Hiện thêm" xin trang kế, nối vào bảng đang thấy (ô số vẫn tính trên cả tập)
                     Button { Task { await loadMore() } } label: {
@@ -755,7 +784,6 @@ struct ScreenView: View {
                     .buttonStyle(.borderless).font(.t14m).disabled(loadingMore)
                     .frame(maxWidth: .infinity)
                 }
-                if let row = selectedRow { rowBar(row) }
             }
     }
 
@@ -943,6 +971,13 @@ struct ScreenView: View {
             guard n == seq else { return }
             page = p
             rev += 1
+            if !landed, case .table(let t) = p {
+                landed = true
+                if let tabs = t.tabs, let to = tabs.landing, to != tabs.current {
+                    filters[tabs.param] = .string(to)
+                    Task { await reload() }
+                }
+            }
             error = nil
             errorAt = nil
             if let t = table { selection = selection.filter { id in t.rows.contains { $0.id == id } } }
@@ -1139,7 +1174,6 @@ struct EmptyState<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        #if os(iOS)
         VStack(spacing: 10) {
             Image(systemName: "tray").font(.system(size: 26)).foregroundStyle(.tertiary)
             Text(text).font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -1147,9 +1181,6 @@ struct EmptyState<Actions: View>: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 32)
         .frame(maxWidth: .infinity)
-        #else
-        ContentUnavailableView { Label(text, systemImage: "tray") } actions: { actions }
-        #endif
     }
 }
 
@@ -1241,12 +1272,34 @@ struct DataTable<Menu: View>: View {
     /// Bấm MỘT lần (màn khai ``row_click``): chọn dòng bằng chuột ⇒ mở luôn. ⌘ / ⇧-bấm, phím mũi tên: chỉ chọn như cũ.
     var activate: ((Row) -> Void)? = nil
     var actions: ((Row) -> [RowAction])? = nil   // iPhone dùng; Mac: menu chuột phải
+    /// Bảng còn nội dung khác đứng sau ⇒ chỉ vài dòng đầu + "Xem tất cả" (như iPhone).
     var limit: Int? = nil
     var more: (() -> Void)? = nil
     @State private var activatedAt = Date.distantPast   // bấm đúp ngay sau bấm-mở: không mở lần hai
+    @State private var fitted: CGFloat = 0
+    @State private var all = false
+
+    private var shown: [Row] { if let limit, !all { Array(page.rows.prefix(limit)) } else { page.rows } }
 
     var body: some View {
-        Table(page.rows, selection: $selection) {
+        if scrolls {
+            table
+        } else {   // nằm trong màn / thẻ đã cuộn được ⇒ cao đúng bằng số dòng, không cuộn lồng cuộn
+            VStack(alignment: .leading, spacing: 0) {
+                table
+                    .frame(height: fitted > 0 ? fitted : CGFloat(shown.count) * 28 + 32)
+                    .background(TableFit(height: $fitted))
+                if let limit, !all, page.rows.count > limit {
+                    Divider()
+                    Button("Xem tất cả \(Fmt.number(Double(page.paging?.total ?? page.rows.count))) dòng") { all = true }
+                        .buttonStyle(.borderless).font(.t14m).padding(10)
+                }
+            }
+        }
+    }
+
+    private var table: some View {
+        Table(shown, selection: $selection) {
             TableColumnForEach(page.shownColumns) { col in
                 TableColumn(col.label) { row in
                     Cell(column: col, value: row.values[col.key])

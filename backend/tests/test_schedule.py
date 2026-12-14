@@ -342,34 +342,25 @@ def _screens(p: Principal) -> dict[str, dict[str, Any]]:
 async def test_menu_follows_the_role_and_nothing_is_pinned_by_default(co: dict[str, Any]) -> None:
     who = co["who"]
     assert set(_screens(who["nv1"])) == {"schedule_week"}                                                # chỉ xem: thấy lịch của mình, không có công cụ tìm / thiết lập
-    assert set(_screens(who["dpa"])) == {"schedule_week", "schedule_free", "schedule_time"}              # đặt được lịch (phạm vi đội) nhưng không quản lý
+    assert set(_screens(who["dpa"])) == {"schedule_week", "schedule_time"}              # đặt được lịch (phạm vi đội) nhưng không quản lý
     for k in ("admin", "hc"):
         sc = _screens(who[k])
-        assert set(sc) == {"schedule_week", "schedule_free", "schedule_time"}, k
+        assert set(sc) == {"schedule_week", "schedule_time"}, k
         setup = next(w["screens"] for w in manifest(who[k], "x")["workspaces"] if w["key"] == "settings")
         assert {s["key"] for s in setup if s["group"] == "Lịch làm việc"} == {"schedule_resources", "schedule_kinds"}
-        assert sc["schedule_week"]["group"] == "" and sc["schedule_free"]["group"] == "" and sc["schedule_time"]["group"] == ""
+        assert sc["schedule_week"]["group"] == "" and sc["schedule_time"]["group"] == ""
         pinned = {x["key"] for x in manifest(who[k], "x")["pins"]}
-        assert not pinned & {"schedule_free", "schedule_time", "schedule_resources", "schedule_kinds"}, pinned   # tìm và thiết lập không tự ghim
+        assert not pinned & {"schedule_time", "schedule_resources", "schedule_kinds"}, pinned   # tìm và thiết lập không tự ghim
 
 
 async def test_the_default_pins_skip_the_finder_and_the_setup_screens(co: dict[str, Any]) -> None:
     for k in ("admin", "dpa"):                                                                           # vai công ty tự tạo (không có ghim riêng) ⇒ rơi về "hai màn đầu"
         pins = {(x["workspace"], x["key"]) for x in manifest(dataclasses.replace(co["who"][k], role="vai_tu_tao"), "x")["pins"]}
-        assert ("schedule", "schedule_week") in pins and not {x for _, x in pins} & {"schedule_free", "schedule_time", "schedule_resources", "schedule_kinds"}, \
+        assert ("schedule", "schedule_week") in pins and not {x for _, x in pins} & {"schedule_time", "schedule_resources", "schedule_kinds"}, \
             (k, pins)
 
 
-async def test_the_finder_asks_for_three_things_and_keeps_the_rest_folded(co: dict[str, Any]) -> None:
-    filters = _screens(co["who"]["admin"])["schedule_free"]["filters"]
-    assert [f["key"] for f in filters if not f.get("group")] == ["day", "start", "end"]
-    assert {f["group"] for f in filters if f.get("group")} == {"Thêm điều kiện"} and len([f for f in filters if f.get("group")]) == 6
-    assert not any(f["required"] for f in filters)                                                       # trống = mặc định ở server
-    assert all(f.get("placeholder") for f in filters if f["key"] in ("day", "start", "end"))
-    labels = {f["key"]: f["label"] for f in filters}
-    assert labels["nature"] == "Người hay phòng" and labels["team_code"] == "Cơ sở / đội" and labels["start"] == "Từ giờ"
-    nature = next(f for f in filters if f["key"] == "nature")
-    assert [o["label"] for o in nature["options"]] == ["Cả hai", "Người", "Phòng / thiết bị"]
+async def test_the_calendar_keeps_its_filters_folded(co: dict[str, Any]) -> None:
     week = _screens(co["who"]["admin"])["schedule_week"]["filters"]
     assert [f["key"] for f in week if not f.get("group")] == []   # 0240: màn Lịch tự điều hướng (Hôm nay / ‹ › / chế độ) trong khối; ô lọc phụ gấp lại
 

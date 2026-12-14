@@ -207,6 +207,7 @@ export function decodeTable(raw: unknown): TablePage {
     ...(isObj(o.open) && typeof o.open.query === "string" ? { open: { query: o.open.query, bind: stringMap(o.open.bind), title: str(o.open.title) } } : {}),
     ...(Array.isArray(o.header) && o.header.length ? { header: arr(o.header).map(decodeBlock).filter((b) => b.type !== "unknown") } : {}),
     ...decodePaging(o.paging),
+    ...decodeTabs(o.tabs),
   };
 }
 
@@ -991,7 +992,7 @@ export function decodeAsk(ask: Record<string, unknown>): AskSpec | null {
 export function decodeTabs(raw: unknown): { tabs?: Tabs } {
   if (!isObj(raw) || typeof raw.param !== "string") return {};
   const items = arr(raw.items).map((i) => ({ key: str(obj(i).key), title: str(obj(i).title) })).filter((i) => i.key);
-  return items.length > 1 ? { tabs: { param: raw.param, items, current: str(raw.current, items[0].key) } } : {};
+  return items.length > 1 ? { tabs: { param: raw.param, items, current: str(raw.current, items[0].key), ...(typeof raw.landing === "string" && raw.landing ? { landing: raw.landing } : {}) } } : {};
 }
 
 /** Trang theo `kind` (thiếu / lạ ⇒ bảng, như app Mac). */
