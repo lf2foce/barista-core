@@ -138,3 +138,25 @@ async def test_find_reaches_campaigns_without_accents(who: Who) -> None:
     hit = _groups(await q(mkt, "core.find", q=f"can ho bui ta han {tag}"))["Chiến dịch"][0]
     assert hit["title"] == f"FB-{tag.upper()} — Căn hộ Bùi Tá Hán {tag}" and hit["open"]["query"] == "mkt.ads"
     assert "Chiến dịch" not in _groups(await q(sale1, "core.find", q=f"bui ta han {tag}"))
+
+
+async def test_find_accounting_uses_exact_targets_and_respects_scope(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    from barista.kernel.clock import today
+
+    money_source.use(monkeypatch)
+    kt, sales = await who("ketoan"), await who("sale1")
+    ref = _tag()
+    pid, _, _ = await money_source.payable(who, ref=ref)
+    payout = await money_source.prepared(who, pid, 4_000_000)
+    await ok(kt, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=800_000, memo="Tiền vào", bank_ref=ref)
+    groups = _groups(await q(kt, "core.find", q=ref))
+    target = groups["Sao kê"][0]["open"]
+    rows = (await q(kt, target["query"], **target["input"]))["rows"]
+    assert len(rows) == 1 and str(rows[0]["id"]) == target["input"]["line_id"]
+    target = groups["Khoản phải trả"][0]["open"]
+    assert (await q(kt, target["query"], **target["input"]))["title"] == "Quyền fixture"
+    hits = _groups(await q(kt, "core.find", q="Chi fixture"))["Lệnh chi"]
+    item = next(h["open"] for h in hits if h["open"]["input"]["payout_id"] == str(payout["payout_id"]))
+    assert (await q(kt, item["query"], **item["input"]))["blocks"]
+    assert not {"Khoản phải trả", "Sao kê"} & _groups(await q(sales, "core.find", q=ref)).keys()
+    assert "Lệnh chi" not in _groups(await q(sales, "core.find", q="Chi fixture"))

@@ -588,6 +588,7 @@ async def transfer_expense_entity(ctx: Ctx, inp: TransferExpense) -> dict[str, A
 # ── Danh sách phiếu ──
 
 class ExpenseFilter(Input):
+    bill_id: UUID | None = field("Phiếu chi phí", None, hidden=True)
     date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng này")
     date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
     q: str = field("Tìm", "", max_length=80, help="Bên bán, số chứng từ, mã dòng, diễn giải", primary=True)
@@ -609,10 +610,11 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
                   (SELECT string_agg(DISTINCT nullif(concat_ws(' / ', nullif(l.offering_code, ''), nullif(l.cost_object, '')), ''), ', ')
                      FROM acct.bill_lines l WHERE l.bill_id = b.id) AS dims
            FROM acct.bills b JOIN core.legal_entities e ON e.id = b.entity_id
-           WHERE b.bill_on BETWEEN %(a)s AND %(b)s AND (%(e)s::uuid IS NULL OR b.entity_id = %(e)s)
+           WHERE (%(bill_id)s::uuid IS NULL OR b.id = %(bill_id)s)
+             AND b.bill_on BETWEEN %(a)s AND %(b)s AND (%(e)s::uuid IS NULL OR b.entity_id = %(e)s)
              AND (%(s)s = '' OR (%(s)s = 'active') = (b.cancelled_on IS NULL))
              AND (%(q)s = '' OR concat_ws(' ', b.supplier_name, b.doc_no, b.ref, b.memo) ILIKE '%%' || %(q)s || '%%')
-           ORDER BY b.bill_on DESC, b.created_at DESC LIMIT 2000""", {"a": a, "b": b, "e": eid, "s": inp.state, "q": inp.q.strip()})
+           ORDER BY b.bill_on DESC, b.created_at DESC LIMIT 2000""", {"bill_id": inp.bill_id, "a": a, "b": b, "e": eid, "s": inp.state, "q": inp.q.strip()})
     left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id = ANY(%s)", ([r["payable_id"] for r in rows if r["payable_id"]],))} \
         if any(r["payable_id"] for r in rows) else {}
     for r in rows:
