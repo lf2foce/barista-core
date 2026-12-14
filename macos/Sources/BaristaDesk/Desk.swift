@@ -193,9 +193,9 @@ final class Desk {
         }
     }
 
-    /// Màn (menu con) đang nằm trong bộ ghim của người xem ⇒ hiện ở hàng ô nhanh đầu Khung làm việc (``contextPins``).
+    /// CHỈ màn người này tự ghim: màn server gợi ý (theo vai / vài màn đầu khi chưa ghim gì) không mang dấu ghim — bấm vào nó là ghim thật.
     func isPinned(_ screen: ScreenSpec, in workspace: String) -> Bool {
-        manifest?.pins?.contains { $0.workspace == workspace && $0.key == screen.key } ?? false
+        manifest?.pins?.contains { $0.workspace == workspace && $0.key == screen.key && $0.mine == true } ?? false
     }
 
     /// Ghim / bỏ ghim MỘT MÀN (``core.pin`` với khoá phân hệ + màn) — màn ghim vào hàng ô nhanh của Khung làm việc; ghim CẢ phân hệ thì lên thanh bên /

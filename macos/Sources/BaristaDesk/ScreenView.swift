@@ -223,6 +223,7 @@ struct ScreenView: View {
         HStack(spacing: 10) {
             #if os(macOS)
             reloadButton.buttonStyle(.borderless)
+            WidenButton()
             #endif
             Button(action: h.onClose) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Đóng thẻ")
         }

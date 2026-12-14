@@ -73,7 +73,7 @@ struct Manifest: Decodable {
     let tenant: Tenant
     var workspaces: [Workspace]
     let inbox: ScreenSpec?
-    struct Pin: Decodable { let workspace, key: String }
+    struct Pin: Decodable { let workspace, key: String; var mine: Bool? = nil }   // mine = người này tự ghim; không ⇒ server gợi ý (theo vai / vài màn đầu)
     var pins: [Pin]?  // màn ghim: của chính người đó trước, rồi theo vai (server quyết)
     /// Màn VIỆC chỉ ở bàn việc (0094) — vẫn mở được (lời chào trợ lý, thông báo, ⌘K), không lặp ở menu.
     var desk: [ScreenSpec]? = nil

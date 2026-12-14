@@ -85,9 +85,6 @@ struct CanvasView: View {
 private struct CanvasHeader: View {
     @Environment(Desk.self) private var desk
     let onBack: (() -> Void)?
-    #if os(macOS)
-    @AppStorage("mac.canvasWide") private var canvasWide = false
-    #endif
 
     /// Phân hệ chứa màn đang xem; không phải màn của phân hệ nào ⇒ phân hệ đang chọn ở menu.
     private var module: Workspace? {
@@ -242,22 +239,18 @@ private struct CanvasHeader: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            // cột trái đang liệt kê đúng phân hệ này ⇒ không lặp dải nút màn
+            // cột trái đang liệt kê đúng phân hệ này ⇒ không lặp dải mọi nút; chỉ còn màn GHIM (bấm ghim ở cột trái là hiện ở đây, như web)
             if !(!desk.isNarrow && module.map { desk.section == .workspace($0.key) } == true) {
                 // Đủ chỗ thì có chữ, hẹp thì chỉ còn biểu tượng (rê chuột xem tên) — như Barista Desk
                 ViewThatFits(in: .horizontal) {
                     actions(labels: true)
                     actions(labels: false)
                 }
-            }
-            if !desk.isNarrow {
-                Button { withAnimation(.snappy) { canvasWide.toggle() } } label: {
-                    Image(systemName: canvasWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 24, height: 22)
+            } else if let module, case let mine = headerScreens.filter({ desk.isPinned($0, in: module.key) }), !mine.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { pinChips(mine, labels: true) }.fixedSize()
+                    HStack(spacing: 8) { pinChips(mine, labels: false) }.fixedSize()
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .help(canvasWide ? "Thu khung làm việc (⇧⌘E)" : "Mở rộng khung làm việc (⇧⌘E)")
             }
             if !desk.canvas.isEmpty {
                 Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
@@ -288,10 +281,28 @@ private struct CanvasHeader: View {
     }
 
     private func isActive(_ s: ScreenSpec) -> Bool {
-        #if os(iOS)
         if case .screen(let a)? = desk.active { return a.key == s.key && a.query == s.query }
-        #endif
         return false
+    }
+
+    private func pinButton(_ s: ScreenSpec, in module: Workspace) -> some View {
+        let on = desk.isPinned(s, in: module.key)
+        return Button { Task { await desk.togglePin(screen: s, in: module.key) } } label: {
+            Label(on ? "Bỏ ghim" : "Ghim lên đầu khung", systemImage: on ? "pin.slash" : "pin")
+        }
+    }
+
+    private func pinChips(_ screens: [ScreenSpec], labels: Bool) -> some View {
+        ForEach(screens) { s in
+            let on = isActive(s)
+            Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
+                ToolLabel(text: s.title, icon: s.icon, tint: on ? .white : s.tintColor, labels: labels)
+            }
+            .buttonStyle(ToolChipStyle(fill: on ? .accent : nil))
+            .help(s.title)
+            .id(s.id)
+            .contextMenu { if let module { pinButton(s, in: module) } }   // giữ lâu / bấm phải một nút ⇒ ghim / bỏ ghim
+        }
     }
 
     private func actions(labels: Bool) -> some View {
@@ -302,18 +313,7 @@ private struct CanvasHeader: View {
                 }
                 .buttonStyle(ToolChipStyle(fill: .ok))
             }
-            ForEach(headerScreens) { s in
-                let on = isActive(s)
-                Button { withAnimation(.snappy) { desk.open(.screen(s), show: true) } } label: {
-                    ToolLabel(text: s.title, icon: s.icon, tint: on ? .white : s.tintColor, labels: labels)
-                }
-                .buttonStyle(ToolChipStyle(fill: on ? .accent : nil))
-                .help(s.title)
-                .id(s.id)
-                #if os(iOS)
-                .contextMenu { if let module { pinButton(s, in: module) } }   // giữ lâu một nút ⇒ ghim / bỏ ghim
-                #endif
-            }
+            pinChips(headerScreens, labels: labels)
             #if os(iOS)
             if let module, desk.builder == nil {
                 // màn khác của phân hệ: mở hoặc ghim lên dải
@@ -372,13 +372,6 @@ private struct CanvasHeader: View {
                     }
                 }
             }
-        }
-    }
-
-    private func pinButton(_ s: ScreenSpec, in module: Workspace) -> some View {
-        let on = desk.isPinned(s, in: module.key)
-        return Button { Task { await desk.togglePin(screen: s, in: module.key) } } label: {
-            Label(on ? "Bỏ ghim khỏi dải" : "Ghim lên dải", systemImage: on ? "pin.slash" : "pin")
         }
     }
 
@@ -445,6 +438,9 @@ struct CardFrame: View {
                     Button { Task { await desk.pinCard(c) } } label: { Image(systemName: "pin") }
                         .buttonStyle(.borderless).help("Ghim thành màn của tôi trên thanh bên")
                 }
+                #if os(macOS)
+                WidenButton()
+                #endif
                 Button { if let onClose { onClose() } else { withAnimation(.snappy) { desk.close(item.id) } } } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless).help("Đóng thẻ")
             }
@@ -705,3 +701,22 @@ extension View {
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
+
+#if os(macOS)
+/// Nút mở rộng / thu khung làm việc, nằm trên đầu THẺ (cạnh tải lại · đóng): ẩn cột giữa cho bảng nhiều cột.
+struct WidenButton: View {
+    @Environment(Desk.self) private var desk
+    @AppStorage("mac.canvasWide") private var wide = false
+
+    var body: some View {
+        if !desk.isNarrow {
+            Button { withAnimation(.snappy) { wide.toggle() } } label: {
+                Image(systemName: wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .help(wide ? "Thu thẻ về (⇧⌘E)" : "Mở rộng thẻ (⇧⌘E)")
+        }
+    }
+}
+#endif

@@ -694,7 +694,7 @@ private struct WorkspaceColumn: View {
                         if !g.isEmpty {
                             Text(g).font(.t12m).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
                         }
-                        ForEach(screens.filter { $0.group == g }) { s in ScreenRow(spec: s) }
+                        ForEach(screens.filter { $0.group == g }) { s in ScreenRow(spec: s, workspace: key) }
                     }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 8)
@@ -707,17 +707,17 @@ private struct WorkspaceColumn: View {
 private struct ScreenRow: View {
     @Environment(Desk.self) private var desk
     let spec: ScreenSpec
+    let workspace: String
     @State private var hover = false
 
     var body: some View {
         let selected = desk.activeId == CanvasItem.screen(spec).id || spec.groupHas(desk.activeScreenKey)
-        let pinned = desk.quickScreens.contains { $0.query == spec.query && $0.key == spec.key }
+        let pinned = desk.isPinned(spec, in: workspace)
         Button { withAnimation(.snappy) { desk.open(.screen(spec), show: true) } } label: {
             HStack(spacing: 10) {
                 IconTile(symbol: spec.icon, tint: spec.tintColor, size: 28)
                 Text(spec.title).font(selected ? .t14m : .t14).lineLimit(1)
-                Spacer(minLength: 4)
-                if pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(.tertiary).help("Màn ghim của vai") }
+                Spacer(minLength: 28)   // chừa chỗ cho nút ghim
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -725,6 +725,20 @@ private struct ScreenRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // nút ghim nằm ĐÈ lên dòng (nút trong nút không bấm được): đã ghim thì luôn thấy, chưa ghim thì rê chuột mới hiện
+        .overlay(alignment: .trailing) {
+            if pinned || hover {
+                Button { Task { await desk.togglePin(screen: spec, in: workspace) } } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin").font(.system(size: 11))
+                        .foregroundStyle(pinned ? Color.accent : Color.secondary)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .help(pinned ? "Bỏ ghim" : "Ghim lên đầu khung làm việc")
+                .accessibilityLabel("\(pinned ? "Bỏ ghim" : "Ghim") \(spec.title)")
+            }
+        }
         .onHover { hover = $0 }
     }
 }
