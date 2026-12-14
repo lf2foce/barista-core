@@ -734,12 +734,13 @@ def _report(run: _Run, report: Report, extracted: dict[str, set[str]], seconds: 
 
 async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Literal["mock", "final"] = "mock",
                scope: Literal["full", "partial", "supplement"] = "partial", source_cut_at: datetime | None = None, actors: Mapping[str, str] | None = None,
-               approver_email: str | Sequence[str] = "") -> Report:
+               approver_email: str | Sequence[str] = "", before_finish: Callable[[UUID, list[dict[str, Any]]], Awaitable[None]] | None = None) -> Report:
     """Một LƯỢT chuyển trọn bộ chuyển ``converter`` vào công ty ``tenant_id``. ``by_email`` = người chạy lượt (quyền quản lý "Đưa vào dùng"; chạy các thực thể
     không khai ``actor``); ``actors`` = {khoá người chạy của bộ chuyển: email} — từng người phải có quyền chạy lệnh của thực thể mình (kiểm TRƯỚC khi mở
     lượt, thiếu ⇒ ``PermissionError`` liệt kê đủ); ``approver_email`` = người thứ hai (hoặc vài người, theo các bước của chuỗi) quyết các phiếu duyệt lượt
     này sinh ra — không trùng người chạy nào. ``scope`` = phạm vi bản trích của lượt: ``full`` (toàn bộ nguồn), ``partial`` (một phần — mặc định, KHÔNG tính
-    vào điều kiện chuyển), ``supplement`` (nạp bổ sung); lượt cuối luôn ``full``, lượt ``full`` cần ít nhất một ``Metric(required=True)``. Trả ``Report``;
+    vào điều kiện chuyển), ``supplement`` (nạp bổ sung); lượt cuối luôn ``full``, lượt ``full`` cần ít nhất một ``Metric(required=True)``. ``before_finish(run_id, recon)`` nhận bản sao
+    kết quả sau khi ghi ngoại lệ, giao sự kiện và đối chiếu, trước khi đóng lượt. Phải chạy lại an toàn, ném lỗi nếu còn điều kiện chưa đạt. Trả ``Report``;
     lỗi giữa chừng ⇒ lượt ghi ``failed`` (phần đã ghi giữ nguyên, chạy lại an toàn) rồi ném lại."""
     actors = dict(actors or {})
     _check(converter, actors)
@@ -788,6 +789,8 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
                 log.exception("onboard: chỉ số %s của nguồn %s không tính được", x.name, converter.source)
                 recon.append({"metric": x.name, "label": x.label, "period": "", "source_value": 0.0, "target_value": 0.0, "tolerance_pct": x.tolerance_pct,
                               "status": "loi", "note": f"{type(err).__name__}: {err}"[:500]})
+        if before_finish is not None:
+            await before_finish(run.run_id, [dict(row) for row in recon])
         counts = {k: run.counts.get(k, 0) for k in COUNTS} | run.counts
         await _sys(tenant_id, "onboard.finish_run", {"run_id": str(run.run_id), "status": "done", "counts": counts, "recon": recon})
     except Exception as x:

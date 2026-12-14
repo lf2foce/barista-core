@@ -195,3 +195,25 @@ async def test_the_runner_needs_a_member_who_may_run_onboarding() -> None:
         await ob.load(tid, conv, by_email="nguoi-ngoai@example.invalid")
     with pytest.raises(ValueError):
         await ob.load(tid, ob.Converter("Hệ Cũ", conv.entities), by_email=f"admin@{domain}")
+
+
+async def test_before_finish_sees_flushed_exceptions_and_failure_cannot_pass() -> None:
+    tid, domain = await company()
+    conv = ob.Converter("legacy", (people_entity([{"source_id": "1", "name": "Khách thử"}, {"source_id": "2", "name": ""}]),))
+    runs: list[UUID] = []
+
+    async def verify(run_id: UUID, recon: list[dict[str, Any]]) -> None:
+        assert recon[0]["status"] == "lech"
+        recon.clear()  # Không thể xoá chênh lệch gốc qua bước kiểm.
+        runs.append(run_id)
+        assert await owner_val("SELECT status FROM onboard.runs WHERE id=%s", (run_id,)) == "running"
+        assert await owner_val("SELECT count(*) FROM onboard.exceptions WHERE run_id=%s", (run_id,)) == 1
+        if len(runs) == 1:
+            raise ValueError("chưa hoàn tất kiểm tra")
+
+    with pytest.raises(ValueError, match="chưa hoàn tất"):
+        await ob.load(tid, conv, by_email=f"admin@{domain}", before_finish=verify)
+    assert await owner_val("SELECT status FROM onboard.runs WHERE id=%s", (runs[0],)) == "failed"
+    report = await ob.load(tid, conv, by_email=f"admin@{domain}", before_finish=verify)
+    assert len(runs) == 2 and runs[-1] == report.run_id and report.mismatches
+    assert (report.status, report.created, report.skipped, report.exceptions) == ("done", 0, 1, 1)
