@@ -1,6 +1,7 @@
 """Màn TẠM BỎ khỏi menu mọi app (14/12/2026): chưa có dữ liệu / chưa có nghiệp vụ, để giao diện gọn rồi làm lại dần.
 
 Chỉ bỏ khỏi menu — truy vấn, lệnh, dữ liệu và quyền giữ nguyên (trợ lý vẫn gọi được). Làm lại màn nào thì gỡ tên truy vấn của nó khỏi đây.
+Chỉ ghi màn của LÕI: lõi không nêu tên thao tác của gói ngành — màn của gói thì ẩn bằng công tắc / gói của công ty, hoặc gỡ ở chính gói.
 Bộ test tắt danh sách này (``BARISTA_RETIRE_SCREENS=0``) để vẫn kiểm khai báo của mọi màn."""
 
 RETIRED: frozenset[str] = frozenset({
@@ -21,15 +22,10 @@ RETIRED: frozenset[str] = frozenset({
     "admin.deliveries",   # Vận hành › Sự kiện lỗi
     "apps.list",   # App của tôi › Quản lý app
     "asks.requests",   # Văn bản & tài liệu › Yêu cầu gửi bên ngoài
-    "catalog.consignments",   # Sales › Hàng ký gửi
-    "catalog.region_list",   # Cài đặt › Vùng
-    "commission.requests",   # Kế toán › Phiếu ứng / rút
-    "commission.split_templates",   # Cài đặt › Mẫu chia theo vai
     "connect.apps",   # Cài đặt › Ứng dụng đã kết nối
     "connectors.list",   # Cài đặt › Kết nối hệ thống ngoài
     "core.import_mappings",   # Cài đặt › Cách khớp cột nhập Excel
     "core.my_skills",   # Kết nối & kỹ năng › Kỹ năng
-    "deals.transfer_rules",   # Cài đặt › Doanh số chuyển nhượng
     "flow.automations",   # Cài đặt › Luật tự động
     "flow.plans",   # Quy trình & kế hoạch › Kế hoạch
     "hr.credential_kinds",   # Cài đặt › Loại chứng chỉ
@@ -61,7 +57,5 @@ RETIRED: frozenset[str] = frozenset({
     "schedule.find_time",   # Lịch làm việc › Tìm giờ cho nhiều người
     "schedule.kinds",   # Cài đặt › Loại lịch
     "schedule.resources",   # Cài đặt › Người & phòng
-    "telephony.calls",   # Sales › Cuộc gọi tổng đài
-    "telephony.settings",   # Cài đặt › Tổng đài
     "work.outcomes",   # Quy trình & kế hoạch › Kết quả việc theo dõi
 })
