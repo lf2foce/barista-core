@@ -318,8 +318,13 @@ struct DayField: View {
         .buttonStyle(.plain)
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(spacing: 6) {
+                #if os(macOS)
+                // lịch đồ hoạ của macOS bé xíu và không phóng được ⇒ tự vẽ tháng với ô đủ lớn để bấm
+                MonthGrid(picked: picked) { onChange(FormUI.isoDay.string(from: $0)); open = false }
+                #else
                 DatePicker("", selection: Binding(get: { picked ?? Date() }, set: { onChange(FormUI.isoDay.string(from: $0)); open = false }), displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden().environment(\.locale, Locale(identifier: "vi_VN"))
+                #endif
                 HStack {
                     Button("Hôm nay") { onChange(FormUI.isoDay.string(from: Date())); open = false }
                     Spacer()
@@ -334,6 +339,67 @@ struct DayField: View {
         }
     }
 }
+
+#if os(macOS)
+/// Lịch một tháng (thứ Hai đầu tuần): ‹ › đổi tháng, bấm ngày là chọn.
+private struct MonthGrid: View {
+    let picked: Date?
+    let choose: (Date) -> Void
+    @State private var month: Date
+
+    init(picked: Date?, choose: @escaping (Date) -> Void) {
+        self.picked = picked
+        self.choose = choose
+        _month = State(initialValue: picked ?? Date())
+    }
+
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.firstWeekday = 2
+        return c
+    }
+
+    var body: some View {
+        let cal = calendar
+        let first = cal.date(from: cal.dateComponents([.year, .month], from: month)) ?? month
+        let lead = (cal.component(.weekday, from: first) - cal.firstWeekday + 7) % 7
+        let start = cal.date(byAdding: .day, value: -lead, to: first) ?? first
+        let parts = cal.dateComponents([.year, .month], from: first)
+        VStack(spacing: 8) {
+            HStack {
+                arrow("chevron.left", "Tháng trước", -1)
+                Spacer()
+                Text("Tháng \(parts.month ?? 1), \(String(parts.year ?? 2000))").font(.t14m)
+                Spacer()
+                arrow("chevron.right", "Tháng sau", 1)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 2), count: 7), spacing: 2) {
+                ForEach(["T2", "T3", "T4", "T5", "T6", "T7", "CN"], id: \.self) { Text($0).font(.t12).foregroundStyle(.secondary) }
+                ForEach(0..<42, id: \.self) { i in
+                    let day = cal.date(byAdding: .day, value: i, to: start) ?? start
+                    let inMonth = cal.isDate(day, equalTo: first, toGranularity: .month)
+                    let on = picked.map { cal.isDate($0, inSameDayAs: day) } ?? false
+                    Button { choose(day) } label: {
+                        Text("\(cal.component(.day, from: day))").font(on || cal.isDateInToday(day) ? .t14m : .t14)
+                            .foregroundStyle(on ? Color.white : cal.isDateInToday(day) ? Color.accent : inMonth ? Color.primary : Color.secondary.opacity(0.5))
+                            .frame(width: 34, height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color.accent : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ step: Int) -> some View {
+        Button { month = calendar.date(byAdding: .month, value: step, to: month) ?? month } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+}
+#endif
 
 // MARK: - Chip điền sẵn
 

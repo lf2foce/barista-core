@@ -92,7 +92,8 @@ export function ScreenView({
     void reload();
   }, [refresh, reload]);
   const [uploading, setUploading] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);   // điện thoại: cột lọc của màn báo cáo gập lại, số hiện trước   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
 
   useEffect(() => {
     let alive = true;
@@ -421,13 +422,15 @@ export function ScreenView({
     <div className="flex w-full flex-col gap-3 md:flex-row md:gap-4">
       <aside className="flex shrink-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="t12m text-muted-foreground">Bộ lọc</h3>
+          <button type="button" onClick={() => setSideOpen((v) => !v)} aria-expanded={sideOpen} className="t12m rounded px-1 text-left text-foreground md:pointer-events-none md:text-muted-foreground">
+            Bộ lọc<span className="ml-1 text-muted-foreground md:hidden" aria-hidden>{sideOpen ? "▴" : "▾"}</span>
+          </button>
           {spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
             <button type="button" onClick={() => setFilters(Object.fromEntries(spec.filters.filter((f) => f.default !== undefined && f.default !== null).map((f) => [f.key, f.default!])) as Input)}
                     className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
           ) : null}
         </div>
-        {shownFilters.filter((f) => !f.group).map((f) => renderFilter(f, true))}
+        <div className={cn("flex-col gap-3 md:flex", sideOpen ? "flex" : "hidden")}>{shownFilters.filter((f) => !f.group).map((f) => renderFilter(f, true))}</div>
       </aside>
       {content}
     </div>

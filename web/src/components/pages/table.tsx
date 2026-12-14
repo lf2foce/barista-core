@@ -160,7 +160,35 @@ export function DataTable({
           {needle ? <span className="t12 text-muted-foreground">{found.length} / {page.rows.length} dòng đã tải{total > page.rows.length ? ` (cả bảng ${total})` : ""}</span> : null}
         </div>
       ) : null}
-      <table className="t14 w-full min-w-max border-separate border-spacing-0">
+      {/* điện thoại: bảng nhiều cột chỉ thấy hai cột ⇒ mỗi dòng thành một khối gọn (như app iPhone); đủ cột xem khi mở dòng hoặc xoay ngang */}
+      <ul className="divide-y divide-border sm:hidden">
+        {rows.map((row) => {
+          const cells = columns.map((c) => ({ c, v: row.values[c.key], text: fmt.cell(row.values[c.key], c.format, c.labels) })).filter((x) => x.text !== "" && x.text !== "—");
+          const head = cells.find((x) => !["badge", "money", "number", "percent", "date", "datetime"].includes(x.c.format ?? "")) ?? cells[0];
+          const chips = cells.filter((x) => x.c.format === "badge");
+          const money = cells.find((x) => x.c.format === "money");
+          const rest = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge").slice(0, 4);
+          const on = selected === row.id;
+          return (
+            <li key={row.id}>
+              <button type="button" aria-pressed={onSelect ? on : undefined} className={cn("flex w-full flex-col gap-1 px-2 py-2.5 text-left outline-none focus-visible:bg-accent", on && "bg-primary/10")}
+                onClick={() => {
+                  if (onActivate) { onSelect?.(row.id); onActivate(row); }
+                  else if (onOpen) { onSelect?.(row.id); onOpen(row); }
+                  else onSelect?.(on ? null : row.id);
+                }}>
+                <span className="flex items-start justify-between gap-2">
+                  <span className="t14m min-w-0 break-words">{head?.text}</span>
+                  {money ? <span className="t14m shrink-0 tabular-nums">{money.text}</span> : null}
+                </span>
+                {chips.length ? <span className="flex flex-wrap gap-1">{chips.map((x) => <Cell key={x.c.key} c={x.c} v={x.v} />)}</span> : null}
+                {rest.length ? <span className="t12 text-muted-foreground">{rest.map((x) => `${x.c.label ? `${x.c.label}: ` : ""}${x.text}`).join(" · ")}</span> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <table className="t14 hidden w-full min-w-max border-separate border-spacing-0 sm:table">
         <thead className="sticky top-0 z-10 bg-surface">
           <tr>
             {columns.map((c) => (
