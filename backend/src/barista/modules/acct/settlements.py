@@ -1411,7 +1411,10 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]
                 "adjustment_recovery_vnd": recoveries.get(r["id"], 0), **details.get(r["id"], {}),
                 "bill_id": str(bills[r["id"]]["id"]) if r["id"] in bills else "",
                 "bill_vat_vnd": int(bills[r["id"]]["vat_vnd"]) if r["id"] in bills else 0} for r in rows}
-    balances = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s)", ([r["id"] for r in rows],))}
+    # Lô lớn chỉ cần bốn cột. Không giải mã lại ghi chú, thông tin thanh toán và hồ sơ của từng nghĩa vụ.
+    balance_sql = _BALANCES.replace("{where}", "p.id=ANY(%s)")
+    balances = {r["id"]: r for r in await ctx.all(
+        "SELECT id, amount_vnd, invoice_vnd, left_vnd FROM (" + balance_sql + ") balances", ([r["id"] for r in rows],))}
     parties = list({str(r["party_id"]) for r in rows if r["party_id"]})
     ready = set(await ctx.call_system("parties.payout_ready", party_ids=parties)) if parties else set()
     # Khi trả từng phần, hiển thị số đã chuyển vào gốc trước, phần vượt gốc thuộc thuế cộng thêm.
