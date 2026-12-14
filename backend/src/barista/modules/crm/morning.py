@@ -21,7 +21,7 @@ async def brief(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     tiền. Chỉ soạn, không gửi. Số do server tính, trợ lý chỉ nói lại."""
     t = today()
     leads = await ctx.all(
-        """SELECT l.id, l.stage, l.offering_code, l.interest, l.next_follow_up, l.last_activity_at, l.created_at, c.name AS customer, c.phone,
+        """SELECT l.id, l.stage, l.offering_code, l.interest, l.next_follow_up, l.last_activity_at, l.loaded_at, l.created_at, c.name AS customer, c.phone,
                   (SELECT max(a.at) FROM crm.activities a WHERE a.lead_id = l.id AND (a.outcome = 'connected' OR a.kind IN ('meet', 'visit'))) AS last_talk
            FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id
            WHERE l.stage IN ('lead', 'prospect') AND l.owner_id = core.me() LIMIT 2000""")   # khách CỦA TÔI, không phải mọi khách tôi được xem
@@ -41,7 +41,7 @@ async def brief(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         elif r["next_follow_up"] and r["next_follow_up"] < t:
             kind = "overdue"
             facts.append(f"Hẹn gọi lại {r['next_follow_up']:%d/%m} — trễ {(t - r['next_follow_up']).days} ngày")
-        elif r["last_activity_at"] is None and (t - _day(r["created_at"])).days >= 1:
+        elif r["loaded_at"] is None and r["last_activity_at"] is None and (t - _day(r["created_at"])).days >= 1:
             kind = "uncalled"
             facts.append(f"Lead về {_day(r['created_at']):%d/%m}, chưa có lần chăm sóc nào")
         elif r["next_follow_up"] == t:

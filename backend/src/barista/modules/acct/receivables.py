@@ -77,7 +77,14 @@ INVOICED: LiteralString = """(SELECT coalesce(jsonb_agg(jsonb_build_object('on',
                                     ORDER BY i.issued_on, i.created_at, l.seq), '[]'::jsonb)
                 FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
                 WHERE l.receivable_id = r.id AND i.cancelled_on IS NULL)"""
-INVOICE_TEXT: LiteralString = f"array_to_string({INVOICE_NOS}, ' ')"   # ô Tìm / ⌘K khớp cả số hoá đơn (ADR 0286 — số ở dòng hoá đơn, không ở khoản)
+# Tìm / danh sách đọc nhiều khoản. Gom một lần dưới RLS, kể cả khi một hoá đơn gộp nhiều khoản.
+SEARCH_INVOICES: LiteralString = """LEFT JOIN (
+    SELECT l.receivable_id, array_agg(DISTINCT CASE WHEN i.symbol <> '' THEN i.symbol || '-' || i.number ELSE i.number END) AS numbers
+    FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+    WHERE i.kind = 'invoice' AND i.cancelled_on IS NULL AND i.number <> ''
+    GROUP BY l.receivable_id
+) bills ON bills.receivable_id = r.id"""
+INVOICE_TEXT: LiteralString = "coalesce(array_to_string(bills.numbers, ' '), '')"   # ô Tìm / ⌘K khớp cả số hoá đơn (ADR 0286 — số ở dòng hoá đơn, không ở khoản)
 INVOICE_LIST: LiteralString = f"array_to_string({INVOICE_NOS}, ', ')"   # cột "Số hoá đơn" / trường invoice_no đọc chung
 
 
@@ -360,9 +367,10 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
     find = SearchTerms(inp.q)
     rows = await ctx.all(
         """SELECT r.id, r.code, r.label, r.party, r.nature, r.amount_vnd, r.paid_vnd, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on,
-                  r.status, r.payee_name, e.code AS entity, """ + INVOICE_LIST + """ AS invoice_no, r.category, r.credited_vnd,
+                  r.status, r.payee_name, e.code AS entity, coalesce(array_to_string(bills.numbers, ', '), '') AS invoice_no, r.category, r.credited_vnd,
                   (r.status IN ('open', 'partial') AND r.due_on < core.today()) AS overdue, core.today() - r.due_on AS late_days
            FROM acct.receivables r JOIN core.legal_entities e ON e.id = r.entity_id
+           """ + SEARCH_INVOICES + """
            WHERE (%(s)s = '' OR (%(s)s IN ('open', 'late') AND r.status IN ('open', 'partial')) OR r.status = %(s)s)
              AND (%(s)s <> 'late' OR r.due_on < core.today())
              AND (%(q)s = '' OR """ + find.match(*AR_FIND) + """)
@@ -413,9 +421,9 @@ async def search_receivables(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
     xem được (RLS: người phạm vi hẹp thấy khoản mình phụ trách). Đúng mã lên trước, rồi khoản chưa thu xong. Mở Khoản phải thu đã lọc theo mã."""
     t = SearchTerms(inp.q)
     rows = await ctx.all(
-        f"""SELECT r.code, r.label, r.party, r.status, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on FROM acct.receivables r
+        f"""SELECT r.code, r.label, r.party, r.status, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on FROM acct.receivables r {SEARCH_INVOICES}
             WHERE {t.match(*AR_FIND)}
-            ORDER BY {t.rank("r.code", INVOICE_TEXT, "r.source_ref")}, (r.status IN ('open', 'partial')) DESC, r.due_on DESC LIMIT %(_n)s""", t.params)
+            ORDER BY {t.rank("r.code", INVOICE_TEXT, "r.source_ref")}, (r.status IN ('open', 'partial')) DESC, r.due_on DESC, r.code LIMIT %(_n)s""", t.params)
     return [{"title": f"{r['code']} — {r['label']}",
              "subtitle": " · ".join(x for x in (r["party"], f"còn {dong(r['remaining_vnd'])}" if r["status"] in ("open", "partial") else "",
                                                 f"hạn {r['due_on']:%d/%m/%Y}" if r["due_on"] else "") if x),
@@ -587,13 +595,37 @@ async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
     ctx.owned_by(inp.source_prefix.split(".")[0], f"Nguồn {inp.source_prefix}")   # gói chỉ đọc khoản phải thu của nguồn CỦA MÌNH ("" / tiền tố chung ⇒ Denied)
     if not inp.ref_prefixes:
         return []
-    rows = await ctx.all(
-        """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
-                  r.status, r.created_at, """ + INVOICE_LIST + """ AS invoice_no, """ + INVOICE_ON + """ AS invoice_on, r.category,
-                  (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd,
-                  """ + INVOICED + """ AS invoiced
-           FROM acct.receivables r WHERE starts_with(r.source, %s) AND r.source_ref LIKE ANY(%s) ORDER BY r.due_on, r.source_ref""",
-        (inp.source_prefix, [r.replace("%", "").replace("_", r"\_") + "%" for r in inp.ref_prefixes]))
+    # Báo cáo toàn nguồn đọc hàng nghìn khoản. Gom chứng từ một lần, thay vì lặp truy vấn từng khoản.
+    # Hồ sơ đơn lẻ vẫn dùng chỉ mục theo khoản. So khớp thuế với acct.receivable_vat trong kiểm thử.
+    if "" in inp.ref_prefixes:
+        rows = await ctx.all(
+            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
+                      r.status, r.created_at, coalesce(b.invoice_no, '') AS invoice_no, b.invoice_on, r.category,
+                      paid.last_paid_at, coalesce(b.vat_vnd, 0) AS vat_vnd, coalesce(b.invoiced, '[]'::jsonb) AS invoiced
+               FROM acct.receivables r
+               LEFT JOIN (
+                   SELECT l.receivable_id,
+                          string_agg(DISTINCT CASE WHEN i.symbol <> '' THEN i.symbol || '-' || i.number ELSE i.number END, ', ')
+                              FILTER (WHERE i.kind = 'invoice' AND i.number <> '') AS invoice_no,
+                          min(i.issued_on) FILTER (WHERE i.kind = 'invoice') AS invoice_on,
+                          sum(CASE WHEN i.kind = 'invoice' THEN l.tax_vnd ELSE -l.tax_vnd END)
+                              FILTER (WHERE i.taxed AND i.tenant_id = l.tenant_id)::bigint AS vat_vnd,
+                          jsonb_agg(jsonb_build_object('on', i.issued_on,
+                              'base_vnd', CASE WHEN i.kind = 'invoice' THEN 1 ELSE -1 END * coalesce(l.base_vnd, l.gross_vnd))
+                              ORDER BY i.issued_on, i.created_at, l.seq) AS invoiced
+                   FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
+                   WHERE i.cancelled_on IS NULL GROUP BY l.receivable_id
+               ) b ON b.receivable_id = r.id
+               LEFT JOIN (SELECT receivable_id, max(created_at) AS last_paid_at FROM acct.payments GROUP BY receivable_id) paid ON paid.receivable_id = r.id
+               WHERE starts_with(r.source, %s) AND r.source_ref IS NOT NULL ORDER BY r.due_on, r.source_ref""", (inp.source_prefix,))
+    else:
+        rows = await ctx.all(
+            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
+                      r.status, r.created_at, """ + INVOICE_LIST + """ AS invoice_no, """ + INVOICE_ON + """ AS invoice_on, r.category,
+                      (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd,
+                      """ + INVOICED + """ AS invoiced
+               FROM acct.receivables r WHERE starts_with(r.source, %s) AND r.source_ref LIKE ANY(%s) ORDER BY r.due_on, r.source_ref""",
+            (inp.source_prefix, [r.replace("%", "").replace("_", r"\_") + "%" for r in inp.ref_prefixes]))
     for x in rows:
         x["paid_net_vnd"] = net_paid(x["paid_vnd"], x["amount_vnd"], x["vat_vnd"])
     return rows

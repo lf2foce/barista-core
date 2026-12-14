@@ -21,7 +21,7 @@ from barista.api import (
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _allocate, _payer_gate
 from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
-from barista.modules.acct.receivables import INVOICE_NOS, _rest, _target
+from barista.modules.acct.receivables import SEARCH_INVOICES, _rest, _target
 
 # ── Đối soát sao kê (họp khách 31/10 — docs/clients/<khách>, F02/F03 — quyết định 0055) ──
 #
@@ -310,7 +310,8 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None, *, hints: bool 
     if not lines:
         return []
     receivables = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.match_hints, r.match_keys, r.entity_id,
-                                          """ + INVOICE_NOS + """ AS invoice_nos FROM acct.receivables r WHERE r.status <> 'void'""")
+                                          coalesce(bills.numbers, '{}') AS invoice_nos FROM acct.receivables r
+                                   """ + SEARCH_INVOICES + " WHERE r.status <> 'void'")
     # 0099: tiền về tài khoản của pháp nhân nào chỉ TỰ khớp khoản phải thu CỦA pháp nhân đó — thu hộ giữa pháp nhân (ADR 0192) do người chọn khoản, không tự đề xuất
     out: dict[Any, dict[str, Any]] = {}
     for eid in {ln["entity_id"] for ln in lines}:
