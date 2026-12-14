@@ -43,6 +43,7 @@ from barista.api import (
     ui,
     zone,
 )
+from barista.kernel import registry
 from barista.modules.acct import G_IN, G_OUT, G_SETUP, m
 from barista.modules.acct.cash_in import STATEMENT_COLUMNS
 from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
@@ -683,6 +684,20 @@ async def source_flags(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str,
     return out
 
 
+async def _count_flagged(ctx: Ctx, payable_ids: list[UUID]) -> int:
+    """Việc chỉ đếm nghĩa vụ khác nhau. Gói cũ vẫn trả đủ cờ. Mọi cửa chi luôn gọi source_flags."""
+    if not payable_ids:
+        return 0
+    ids = [str(pid) for pid in payable_ids]
+    flagged: set[str] = set()
+    point = "acct.payout_flags"
+    for name in registry.PLUGS.get(point, ()):
+        opts = {"desk_only": True} if "desk_only" in registry.OPS[name].input.model_fields else {}
+        part = await ctx.plug(point, name, system=True, payable_ids=ids, **opts)
+        flagged.update(str(r["payable_id"]) for r in part or [] if r.get("flags"))
+    return len(flagged)
+
+
 async def refuse_blocked(ctx: Ctx, payable_ids: list[UUID]) -> None:
     """BẤT BIẾN của gói nguồn (vd chi vượt quyền hưởng đã mở, gồm phần đã chi ở hệ cũ): có ⇒ từ chối. Gọi ở MỌI cửa lập chi (``prepare_payout``)."""
     got = await source_flags(ctx, payable_ids)
@@ -726,7 +741,6 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
         "SELECT DISTINCT a.payable_id FROM acct.payout_allocations a JOIN acct.payouts x ON x.id = a.payout_id WHERE x.status <> 'cancelled'"
         " AND x.created_at > now() - interval '180 days'")}
     watch = [r["id"] for r in recent if r["left_vnd"] > 0 or r["id"] in paid_ids]
-    flagged = {k: v for k, v in (await source_flags(ctx, watch)).items() if v["flags"]}
     lines, _payouts, pairs = await _out_state(ctx, t - timedelta(days=90), t)
     no_order = [ln for ln in lines if ln["status"] == "open" and ln["id"] not in pairs]
     covered = {r["entity_id"]: r["through"] for r in await ctx.all(
@@ -738,7 +752,8 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
     unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
     if inp.desk_only:
         # Cùng ba nhóm cảnh báo đỏ với _say_checks. Không dựng thẻ hoặc tra tên từng người.
-        return {"alerts": len(flagged) + len(no_order) + len(unseen)}
+        return {"alerts": await _count_flagged(ctx, watch) + len(no_order) + len(unseen)}
+    flagged = {k: v for k, v in (await source_flags(ctx, watch)).items() if v["flags"]}
     # Một nghĩa vụ thuộc một nhóm chính, giữ tất cả lý do ở chi tiết. Chỉ tra tên trên trang đang xem.
     groups: dict[str, list[str]] = {}
     for key, alert in flagged.items():

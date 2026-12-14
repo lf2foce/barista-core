@@ -163,6 +163,8 @@ async def test_one_receivable_billed_by_two_invoices_and_capacity_holds(who: Who
 
     async def invoiced() -> list[dict[str, Any]]:
         (row,) = await money_source.internal(kt, "acct.receivables_for", source_prefix="testpay.fee", ref_prefixes=[tag])
+        all_rows = await money_source.internal(kt, "acct.receivables_for", source_prefix="testpay.fee", ref_prefixes=[""])
+        assert next(r for r in all_rows if r["id"] == row["id"]) == row
         return row["invoiced"]
     # gói đọc phần đã xuất THEO TỪNG HOÁ ĐƠN (ngày + giá trước thuế), không dồn cả khoản vào ngày hoá đơn sớm nhất
     assert await invoiced() == [{"on": earlier.isoformat(), "base_vnd": 12_000_000}, {"on": today().isoformat(), "base_vnd": 8_000_000}]

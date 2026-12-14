@@ -96,3 +96,30 @@ async def test_brief_breaks_ties_by_age_then_id_not_by_heap_order(who: Who) -> N
         titles = [c["title"] for c in _blocks(await q(sale, "crm.brief"), "callout")]
         got = [n for t in titles for n in want if n in t]
         assert got == want
+
+
+async def test_imported_lead_has_no_invented_first_call_or_age(who: Who) -> None:
+    sale = await who("sale1")
+    lid = await _new_lead(sale, "Hồ sơ lịch sử chưa có hoạt động")
+    async with db.owner.connection() as conn:
+        await conn.execute("""UPDATE crm.leads SET created_at=now()-interval '2 days', loaded_at=now(), next_follow_up=NULL,
+                              captured_at=NULL WHERE id=%s""", (lid,))
+    page = await q(sale, "crm.journey", lead_id=lid)
+    assert _blocks(page, "kpis")[0]["items"][1]["value"] == "Chưa rõ"
+    assert not any("Chưa ai gọi" in b["title"] or b.get("draft") for b in _blocks(page, "callout"))
+    assert not any("Hồ sơ lịch sử chưa có hoạt động" in b["title"] for b in _blocks(await q(sale, "crm.brief"), "callout"))
+    async with db.owner.connection() as conn:
+        await conn.execute("UPDATE crm.leads SET next_follow_up=core.today()-1 WHERE id=%s", (lid,))
+    assert any("Quá hạn gọi lại" in b["title"] for b in _blocks(await q(sale, "crm.journey", lead_id=lid), "callout"))
+
+
+def test_stop_is_its_own_event_and_reopen_is_not_interest() -> None:
+    from barista.modules.crm.journey import _journey_steps
+
+    lead = dict(created_at=today(), stage="prospect", source="self", loaded_at=today())
+    part = dict(stop="Huỷ giao dịch", stop_at=today(),
+                steps=[dict(label="Ký", at=today(), owner="", note=""), dict(label="Chi", at=None, owner="", note="")])
+    events = [dict(kind="stage", from_stage="deal", to_stage="prospect", at=today())]
+    steps = _journey_steps(lead, events, [], [part])
+    assert [(s["label"], s["state"]) for s in steps] == [("Ký", "done"), ("Huỷ giao dịch", "stopped")]
+    assert steps[-1]["at"] == today()

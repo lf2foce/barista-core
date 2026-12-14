@@ -42,12 +42,17 @@ from barista.modules.crm import (
 from barista.modules.crm.identity import _party_of_lead
 from barista.modules.crm.leads import invited, offering_names
 
-TEMP = {"hot": "Nóng", "warm": "Ấm", "new": "Mới", "cold": "Nguội"}
-TEMP_TONE = {"hot": "bad", "warm": "warn", "new": "accent", "cold": "muted"}
+TEMP = {"unknown": "Chưa rõ", "hot": "Nóng", "warm": "Ấm", "new": "Mới", "cold": "Nguội"}
+TEMP_TONE = {"unknown": "muted", "hot": "bad", "warm": "warn", "new": "accent", "cold": "muted"}
 
 
 def _day(v: Any) -> date:
     return v.astimezone(zone()).date() if isinstance(v, datetime) else v
+
+
+def _arrived(lead: dict[str, Any]) -> datetime | None:
+    """Ngày nhập lịch sử không chứng minh ngày khách đến."""
+    return lead.get("captured_at") or (None if lead.get("loaded_at") else lead["created_at"])
 
 
 def temperature(lead: dict[str, Any], acts: list[dict[str, Any]]) -> str:
@@ -58,37 +63,45 @@ def temperature(lead: dict[str, Any], acts: list[dict[str, Any]]) -> str:
         return "hot"
     if acts and (t - _day(acts[-1]["at"])).days <= 30:
         return "warm"
-    if (t - _day(lead["created_at"])).days <= 3:
+    arrived = _arrived(lead)
+    if not arrived and not acts:
+        return "unknown"
+    if arrived and (t - _day(arrived)).days <= 3:
         return "new"
     return "cold"
 
 
 def _journey_steps(lead: dict[str, Any], evs: list[dict[str, Any]], acts: list[dict[str, Any]], parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Các mốc từ dữ liệu THẬT: phần chung của mọi ngành + mốc gói ngành cắm vào (``crm.lead_story``). Mốc đầu chưa đạt = hiện tại; lead mất = dừng."""
+    """Các mốc từ dữ liệu THẬT: phần chung của mọi ngành + mốc gói ngành cắm vào (``crm.lead_story``). Dừng là một mốc riêng, không phải lỗi ở mốc chưa có dữ liệu."""
     first_touch = next((a for a in acts if a["kind"] in ("call", "zalo", "meet", "visit", "email")), None)
     talked = next((a for a in acts if a["outcome"] == "connected" or a["kind"] in ("meet", "visit")), None)
-    interest = next((e for e in evs if e["kind"] == "stage" and e["to_stage"] == "prospect"), None)
+    interest = next((e for e in evs if e["kind"] == "stage" and e["to_stage"] == "prospect" and e.get("from_stage") != "deal"), None)
+    arrived = _arrived(lead)
     steps: list[dict[str, Any]] = [
-        {"label": "Lead về", "at": lead["created_at"], "note": SOURCES.get(lead["source"], ""), "owner": ""},
-        {"label": "Gọi lần đầu", "at": first_touch and first_touch["at"], "note": "", "owner": ""},
+        {"label": "Lead về", "at": arrived, "note": SOURCES.get(lead["source"], "") if arrived else "Chưa rõ ngày", "owner": ""},
+        {"label": "Liên hệ đầu" if first_touch and first_touch["kind"] != "call" else "Gọi lần đầu", "at": first_touch and first_touch["at"], "note": "", "owner": ""},
         {"label": "Nói chuyện được", "at": talked and talked["at"], "note": "", "owner": ""},
         {"label": "Quan tâm", "at": interest and interest["at"], "note": "", "owner": ""},
         *(st for p in parts for st in p.get("steps", ())),
     ]
-    cur_set = False
-    for st in steps:
+    stopped = next((p for p in parts if p.get("stop")), None)
+    lost = lead["stage"] == "lost"
+    # Khuyết lịch sử trước một mốc đã đạt không phải bước cần làm tiếp.
+    last = max((i for i, st in enumerate(steps) if st["at"]), default=0)
+    for i, st in enumerate(steps):
         if st["at"]:
             st["state"] = "done"
-        elif not cur_set:
-            st["state"], cur_set = "current", True
+        elif i <= last:
+            st.update(state="todo", note=st["note"] or "Chưa ghi nhận", owner="")
         else:
-            st["state"] = "todo"
-    stop = _lost_text(lead.get("lost_reason_label"), lead["lost_reason"]) or "Đã mất" if lead["stage"] == "lost" else \
-        next((p["stop"] for p in parts if p.get("stop")), None)
-    if stop:
-        for st in steps:
-            if st["state"] == "current":
-                st["state"], st["note"] = "stopped", stop
+            st["state"] = "current" if i == last + 1 else "todo"
+    if stopped or lost:
+        steps = [st for st in steps if st["at"]]
+        if stopped:
+            steps.append({"label": stopped["stop"], "at": stopped.get("stop_at"), "note": "", "owner": "", "state": "stopped"})
+        if lost:
+            steps.append({"label": "Đã mất lead", "at": None, "note": _lost_text(lead.get("lost_reason_label"), lead["lost_reason"]),
+                          "owner": "", "state": "stopped"})
     return steps
 
 
@@ -108,6 +121,8 @@ def _blocker(lead: dict[str, Any], acts: list[dict[str, Any]], parts: list[dict[
     if lead["stage"] in ("lead", "prospect"):
         if lead["next_follow_up"] and lead["next_follow_up"] < t:
             return "Quá hạn gọi lại", f"Hẹn gọi từ {lead['next_follow_up']:%d/%m} ({(t - lead['next_follow_up']).days} ngày) — {lead['owner']} cần gọi."
+        if not acts and (lead.get("loaded_at") or any(p.get("stop") for p in parts)):
+            return next((tuple(p["blocker"]) for p in parts if p.get("blocker")), None)
         if not acts and (t - _day(lead["created_at"])).days >= 1:
             return "Chưa ai gọi", f"Lead về {_day(lead['created_at']):%d/%m} mà chưa có lần chăm sóc nào — {lead['owner']} cần gọi."
         if idle and idle["over"]:
@@ -228,6 +243,10 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
     idle = next(iter(await idle_mod.idle_rows(ctx, lead_ids=[lead["id"]], over_only=False)), None)
     steps = _journey_steps(lead, evs, acts, parts)
     blocker = _blocker(lead, acts, parts, idle)
+    arrived = _arrived(lead)
+    history_only = bool(lead.get("loaded_at") and not acts and not lead["next_follow_up"])
+    if history_only:
+        idle = None
     temp = temperature(lead, acts)
     t = today()
 
@@ -235,7 +254,7 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
     names = {r["key"]: r["label"] for r in await ctx.all("SELECT key, label FROM crm.stages")} if any(e["kind"] == "pipeline" for e in evs) else {}
     for e in evs:
         if e["kind"] == "created":
-            rows.append({"at": e["at"], "title": "Lead về", "subtitle": SOURCES.get((e["data"] or {}).get("source", ""), ""), "tone": "accent"})
+            rows.append({"at": arrived or e["at"], "title": "Lead về" if arrived else "Nhập hồ sơ lịch sử", "subtitle": SOURCES.get((e["data"] or {}).get("source", ""), ""), "tone": "accent"})
         elif e["kind"] == "stage":
             why = _lost_text((e["data"] or {}).get("lost_reason_label"), e["reason"]) if e["to_stage"] == "lost" else e["reason"]
             rows.append({"at": e["at"], "title": f"Chuyển chặng: {STAGES[e['from_stage']]} → {STAGES[e['to_stage']]}",
@@ -262,11 +281,11 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
                      "tone": "accent" if st == "scheduled" else ("bad" if st in ("cancelled", "missed") else "ok")})
     for p in parts:
         rows += p.get("rows", [])
-    rows.sort(key=lambda r: r["at"], reverse=True)
+    rows.sort(key=lambda r: (r.get("on") or _day(r["at"]), r["at"]), reverse=True)
 
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Độ nóng", TEMP[temp], "text", tone=TEMP_TONE[temp] if temp in ("hot", "warm") else None),
-        ui.kpi("Tuổi lead", f"{(t - _day(lead['created_at'])).days} ngày", "text"),
+        ui.kpi("Tuổi lead", f"{(t - _day(arrived)).days} ngày" if arrived else "Chưa rõ", "text"),
         ui.kpi("Hẹn gọi", lead["next_follow_up"].strftime("%d/%m") if lead["next_follow_up"] else "Chưa hẹn", "text",
                tone="bad" if lead["next_follow_up"] and lead["next_follow_up"] < t else None),
         # ADR 0246: chỉ khi chặng hiện tại có ngưỡng nằm im
@@ -282,10 +301,12 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
         blocks.append(ui.b_callout("warn", "Anh/chị được mời nhận lead này — ai nhận trước giữ",
                                    f"Bấm Nhận lead (hoặc ghi chăm sóc) trước {until.astimezone(zone()):%H:%M %d/%m}. Đồng nghiệp nhận trước thì lời mời đóng lại.",
                                    actions=[ui.act("leadflow.claim", "Nhận lead", {"lead_id": str(lead["id"])}, "primary")]))
+    if history_only:
+        blocks.append(ui.b_callout("muted", "Hồ sơ lịch sử", "Chưa có dữ liệu chăm sóc trong Barista. Chưa thể xác định khách đã được liên hệ hay chưa."))
     if blocker:
         blocks.append(ui.b_callout("bad", f"Đang kẹt: {blocker[0]}", blocker[1]))
-    blocks.append(ui.b_steps(steps, "Hành trình"))
-    if lead["stage"] in ("lead", "prospect") and lead["owner_id"] == ctx.p.user_id and not hidden:   # tin soạn sẵn chỉ cho người đang phụ trách, đã nhận
+    blocks.append(ui.b_steps(steps, next((p["steps_title"] for p in parts if p.get("steps_title")), "Hành trình")))
+    if not history_only and lead["stage"] in ("lead", "prospect") and lead["owner_id"] == ctx.p.user_id and not hidden:   # tin soạn sẵn chỉ cho người đang phụ trách, đã nhận
         sender = ctx.p.name.split()[-1] if ctx.p.name else "em"
         blocks.append(ui.b_callout("accent", "Tin nhắn gợi ý — anh/chị tự gửi", draft=_draft(sender, lead, "uncalled" if lead["last_activity_at"] is None else "follow",
                                                                                           (await offering_names(ctx, [lead["offering_code"]])).get(lead["offering_code"] or "")),
@@ -304,7 +325,7 @@ async def journey(ctx: Ctx, inp: JourneyIn) -> dict[str, Any]:
         blocks.append(ui.b_text("**Liên hệ khác:** " + " · ".join(others), ""))
     if card["consents"]:
         blocks.append(ui.b_text("**Đồng ý:** " + " · ".join(f"{CONSENT_LABEL.get(c['purpose'], c['purpose'])}: {c['state_label'].lower()}" for c in card["consents"]), ""))
-    blocks.append(ui.b_list([{"title": r["title"], "subtitle": r["subtitle"], "tone": r["tone"], "badge": f"{r['at'].astimezone(zone()):%d/%m %H:%M}"}
+    blocks.append(ui.b_list([{"title": r["title"], "subtitle": r["subtitle"], "tone": r["tone"], "badge": f"{r['on']:%d/%m/%Y}" if r.get("on") else f"{r['at'].astimezone(zone()):%d/%m %H:%M}"}
                              for r in rows[:40]], "Dòng thời gian"))
     blocks += [b for p in parts for b in p.get("blocks", ())]   # khối riêng của gói cắm vào (vd cuộc gọi tổng đài — 0149)
     if talk := await ctx.call_as_optional("talk.block", ctx.p, subject_kind="crm.lead", subject_id=lead["id"]):   # gói Trao đổi (0046)
