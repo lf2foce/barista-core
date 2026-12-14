@@ -35,12 +35,12 @@ def _money(target: dict[str, float]) -> ob.Metric:
             out[r["month"]] = out.get(r["month"], 0) + r["paid"]
         return out
 
-    return ob.Metric("money.paid", "Tiền đã thu", src, tgt, by="month", tolerance_pct=0.5)
+    return ob.Metric("money.paid", "Tiền đã thu", src, tgt, by="month", tolerance_pct=0.5, required=True)
 
 
 async def _run(tid: UUID, domain: str, kind: str, target: dict[str, float]) -> ob.Report:
     conv = ob.Converter("hecu", (people_entity(ROWS),), metrics=(_money(target),), mapping_version="v1")
-    return await ob.load(tid, conv, by_email=f"admin@{domain}", kind=kind)   # type: ignore[arg-type]
+    return await ob.load(tid, conv, by_email=f"admin@{domain}", kind=kind, scope="full")   # type: ignore[arg-type]
 
 
 async def test_a_mismatch_over_the_threshold_is_lech_and_signing_goes_through_the_chain() -> None:
@@ -143,11 +143,11 @@ async def test_exceptions_alone_block_go_live_until_signed_with_a_reason_and_eve
     admin, gd = await seed.who(tid, "admin", domain), await seed.who(tid, "gd", domain)
     await _tick_required(tid, domain)
     rows = [{"source_id": "1", "name": "Người Giả Một"}]
-    conv = ob.Converter("hecu", (people_entity(rows),))
+    conv = ob.Converter("hecu", (people_entity(rows),), metrics=(_headcount(),))
     for _ in range(2):
-        await ob.load(tid, conv, by_email=f"admin@{domain}", kind="mock")   # hai lượt thử sạch
+        await ob.load(tid, conv, by_email=f"admin@{domain}", kind="mock", scope="full")   # hai lượt thử sạch
     rows.append({"source_id": "2", "name": "  "})   # lượt cuối: dòng 2 thành ngoại lệ "dữ liệu nguồn sai" — số đếm vẫn khớp phần đã nạp
-    final = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="final")
+    final = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="final", scope="full")
     assert final.exceptions == 1
     blockers = await _blockers(gd)
     assert any("ngoại lệ chưa ký" in b for b in blockers), blockers
@@ -160,3 +160,48 @@ async def test_exceptions_alone_block_go_live_until_signed_with_a_reason_and_eve
     other = ob.Converter("hecu_ketoan", (people_entity([{"source_id": "k1", "name": "Người Giả Kế Toán"}]),))
     await ob.load(tid, other, by_email=f"admin@{domain}")
     assert any("hecu_ketoan" in b and "lượt chuyển cuối" in b for b in await _blockers(gd))
+
+
+def _headcount(value: float = 1.0) -> ob.Metric:
+    async def tgt(reader: ob.Reader) -> float:
+        return value
+
+    return ob.Metric("people.active", "Người đang làm", lambda: 1.0, tgt, required=True)
+
+
+async def test_only_full_runs_with_their_required_metrics_count_and_the_final_run_is_always_full() -> None:
+    """Claude Opus 5.5 (Anthropic) · 14/12/2026, theo rà của Codex (OpenAI): lượt đạt trên MỘT PHẦN nguồn, lượt không khai chỉ số bắt buộc, lượt có chỉ số
+    bắt buộc không tính được — kể cả đã ký — không tính vào "lượt chuyển thử đạt"; lượt cuối không chạy từng phần."""
+    tid, domain = await company()
+    admin = await seed.who(tid, "admin", domain)
+    rows = [{"source_id": "1", "name": "Người Giả Một"}]
+    plain = ob.Converter("hecu", (people_entity(rows),))
+    for _ in range(2):
+        await ob.load(tid, plain, by_email=f"admin@{domain}")                          # mặc định: từng phần
+    await ob.load(tid, plain, by_email=f"admin@{domain}", scope="supplement")
+    step = {s["id"]: s for s in (await q(admin, "onboard.checklist"))["rows"]}["base.mock_runs"]
+    assert step["status"] == "todo" and step["evidence"].startswith("0 lượt") and "thêm 3 lượt" in step["evidence"]
+    for bad in ({"kind": "final"}, {"kind": "final", "scope": "partial"}, {"scope": "full"}):   # lượt cuối từng phần; lượt toàn bộ không chỉ số bắt buộc
+        try:
+            await ob.load(tid, plain, by_email=f"admin@{domain}", **bad)   # type: ignore[arg-type]
+        except ValueError:
+            continue
+        raise AssertionError(f"phải từ chối {bad}")
+
+    async def broken(reader: ob.Reader) -> float:
+        raise RuntimeError("không đọc được")
+
+    failing = ob.Converter("hecu", (people_entity(rows),), metrics=(ob.Metric("people.active", "Người đang làm", lambda: 1.0, broken, required=True),))
+    r = await ob.load(tid, failing, by_email=f"admin@{domain}", scope="full")
+    assert [x["status"] for x in r.recon if x["metric"] == "people.active"] == ["loi"]
+    await approved(admin, "onboard.sign", run_id=str(r.run_id), note="Ký thử — chỉ số bắt buộc vẫn không tính được")
+    page = await q(admin, "onboard.run", run_id=str(r.run_id))
+    assert any(b.get("type") == "callout" and "không tính" in b["title"] for b in page["blocks"])
+    good = ob.Converter("hecu", (people_entity(rows),), metrics=(_headcount(),))
+    for _ in range(2):
+        await ob.load(tid, good, by_email=f"admin@{domain}", scope="full")
+    step = {s["id"]: s for s in (await q(admin, "onboard.checklist"))["rows"]}["base.mock_runs"]
+    assert step["status"] == "done" and step["evidence"].startswith("2 lượt"), step["evidence"]
+    runs = (await q(admin, "onboard.runs"))["rows"]
+    assert [x["scope"] for x in runs][:3] == ["full", "full", "full"] and runs[-1]["scope"] == "partial"
+    assert await owner_val("SELECT required_metrics FROM onboard.runs WHERE id = %s", (r.run_id,)) == ["people.active"]

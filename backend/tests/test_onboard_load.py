@@ -170,9 +170,12 @@ async def test_every_command_runs_historical_no_notification_and_leads_stay_park
     mp = pytest.MonkeyPatch()
     mp.setattr(executor, "run", spy)
     try:
+        async def loaded(reader: ob.Reader) -> float:
+            return float(await reader.loaded("lead"))
+
         conv = ob.Converter("hecu", (ob.Entity("lead", lambda: leads, "leadflow.intake", lambda r, ids: {"name": r["name"], "phone": r["phone"]},
-                                               "lead_id"),))
-        r = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="final")
+                                               "lead_id"),), metrics=(ob.Metric("leads.total", "Số khách", lambda: float(len(leads)), loaded, required=True),))
+        r = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="final", scope="full")
     finally:
         mp.undo()
     assert r.created == 3 and seen == [True, True, True]

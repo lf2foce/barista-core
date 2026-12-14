@@ -28,13 +28,14 @@ m = Module("onboard", "Đưa vào dùng", pack="base",
            resources={"onboard": "Đưa công ty vào dùng: lượt chuyển dữ liệu, đối chiếu, danh sách việc, ngày chuyển (số cả công ty)"})
 
 KINDS = {"mock": "Chuyển thử", "final": "Lượt cuối"}
+SCOPES = {"full": "Toàn bộ", "partial": "Từng phần", "supplement": "Bổ sung"}
 RUN_STATUS = {"running": "Đang chạy", "done": "Xong", "failed": "Lỗi"}
 RECON_STATUS = {"khop": "Khớp", "lech": "Lệch", "loi": "Không tính được"}
 REASONS = {"bad_source": "Dữ liệu nguồn sai / thiếu", "missing_ref": "Thiếu bản ghi được tham chiếu", "duplicate": "Trùng mã nguồn trong lượt",
            "rejected": "Lệnh từ chối", "needs_approval": "Lệnh đang chờ duyệt", "changed_after_load": "Nguồn đổi sau khi đã nạp",
            "missing_at_source": "Không còn ở nguồn (đã nạp trước — không tự xoá)", "retry_conflict": "Chạy lại gặp nội dung khác lần trước — kiểm tay"}
 STEP_STATUS = {"todo": "Chưa xong", "done": "Đã xong", "skipped": "Bỏ qua"}
-MIN_MOCK_RUNS = 2   # ADR 0263 chặng 3: ít nhất hai lượt chuyển thử đạt (không lệch, hoặc lệch đã ký) trước lượt cuối
+MIN_MOCK_RUNS = 2   # ADR 0263 chặng 3: ít nhất hai lượt chuyển thử TOÀN BỘ đạt (không lệch, hoặc lệch đã ký; đủ chỉ số bắt buộc) trước lượt cuối
 
 # Bộ việc MẶC ĐỊNH của lõi theo 7 chặng (ADR 0263 mục A). Việc ``auto`` do code kiểm (không người đánh dấu).
 CORE_STEPS: tuple[OnboardStep, ...] = (
@@ -46,7 +47,8 @@ CORE_STEPS: tuple[OnboardStep, ...] = (
     OnboardStep("config_imported", 2, "Nhập cấu hình đã duyệt từ bản thử (Quản trị › Tệp cấu hình đã tải lên) thay vì làm tay lại; phần chưa nhập "
                 "được (chờ mời người, không ghi đè) có lý do", required=False, evidence="Phiên bản cấu hình (config_version) đã nhập"),
     OnboardStep("people", 2,"Mời đủ người dùng thật với đúng vai và đội", evidence="Số người đã mời / còn thiếu"),
-    OnboardStep("mock_runs", 3, f"Ít nhất {MIN_MOCK_RUNS} lượt chuyển thử đạt đối chiếu (không lệch, hoặc lệch đã ký)"),
+    OnboardStep("mock_runs", 3, f"Ít nhất {MIN_MOCK_RUNS} lượt chuyển thử TOÀN BỘ nguồn đạt đối chiếu (không lệch, hoặc lệch đã ký), đủ chỉ số bắt buộc — "
+                "lượt từng phần / bổ sung không tính"),
     OnboardStep("uat", 4, "Người dùng thật chạy trọn nghiệp vụ trên dữ liệu đã chuyển — biên bản kiểm thử chấp nhận", evidence="Biên bản kiểm thử"),
     OnboardStep("training", 5, "Đào tạo theo vai: mỗi vai một buổi trên màn của vai", evidence="Danh sách người đã học"),
     OnboardStep("legacy_frozen", 6, "Khoá nhập liệu ở hệ cũ (chỉ đọc) trước lượt chuyển cuối", evidence="Lúc khoá, ai khoá"),
@@ -80,6 +82,8 @@ Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]   # k
 class OpenRun(Input):
     source: Key = field("Nguồn")
     kind: Literal["mock", "final"] = field("Loại lượt")
+    scope: Literal["full", "partial", "supplement"] = field("Phạm vi", options=SCOPES)
+    required_metrics: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,79}$")]] = field("Chỉ số bắt buộc", [], max_length=100)
     source_cut_at: AwareDatetime | None = field("Mốc dữ liệu nguồn", None)
     mapping_version: str = field("Phiên bản ánh xạ", "", max_length=80)
     by_user: UUID = field("Người chạy", hidden=True)
@@ -87,11 +91,17 @@ class OpenRun(Input):
 
 @m.command("open_run", resource="onboard", action="manage", title="Mở lượt chuyển dữ liệu", internal=True, agent="deny")
 async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
-    """Một lượt chuyển của một nguồn. Lượt đang chạy của cùng nguồn (bộ chạy chết giữa chừng) được đóng là lỗi — lượt mới thay."""
+    """Một lượt chuyển của một nguồn. Lượt đang chạy của cùng nguồn (bộ chạy chết giữa chừng) được đóng là lỗi — lượt mới thay. Lượt cuối luôn TOÀN BỘ
+    nguồn; lượt toàn bộ phải khai ít nhất một chỉ số bắt buộc (không có thì không chứng minh được gì ngoài số đếm)."""
+    if inp.kind == "final" and inp.scope != "full":
+        raise Invalid("Lượt chuyển cuối phải chạy trên toàn bộ nguồn")
+    if inp.scope == "full" and not inp.required_metrics:
+        raise Invalid("Lượt toàn bộ cần ít nhất một chỉ số đối chiếu bắt buộc")
     await ctx.exec("UPDATE onboard.runs SET status = 'failed', error = 'Bị thay bằng lượt mới (lượt cũ không chạy xong)', finished_at = now()"
                    " WHERE source = %s AND status = 'running'", (inp.source,))
-    rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, source_cut_at, mapping_version, by_user) VALUES (%s, %s, %s, %s, %s) RETURNING id""",
-                        (inp.source, inp.kind, inp.source_cut_at, inp.mapping_version, inp.by_user))
+    rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, scope, required_metrics, source_cut_at, mapping_version, by_user)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                        (inp.source, inp.kind, inp.scope, sorted(set(inp.required_metrics)), inp.source_cut_at, inp.mapping_version, inp.by_user))
     return {"run_id": rid}
 
 
@@ -249,10 +259,13 @@ async def finish_run(ctx: Ctx, inp: FinishRun) -> dict[str, Any]:
 
 # ── Đọc: lượt chuyển, đối chiếu, ngoại lệ ──
 
-RUN_ROWS = """SELECT r.id, r.source, r.kind, r.status, r.started_at, r.finished_at, r.counts, r.error, r.mapping_version, r.source_cut_at,
+RUN_ROWS = """SELECT r.id, r.source, r.kind, r.scope, r.required_metrics, r.status, r.started_at, r.finished_at, r.counts, r.error, r.mapping_version, r.source_cut_at,
                      u.name AS by_name,
                      (SELECT count(*) FROM onboard.recon c WHERE c.run_id = r.id AND c.status <> 'khop') AS mismatches,
                      (SELECT count(*) FROM onboard.exceptions e WHERE e.run_id = r.id) AS exceptions,
+                     (SELECT count(*) FROM unnest(r.required_metrics) m
+                       WHERE NOT EXISTS (SELECT 1 FROM onboard.recon c WHERE c.run_id = r.id AND c.metric = m)
+                          OR EXISTS (SELECT 1 FROM onboard.recon c WHERE c.run_id = r.id AND c.metric = m AND c.status = 'loi')) AS required_missing,
                      s.signed_at, su.name AS signed_name, au.name AS approved_name
               FROM onboard.runs r LEFT JOIN core.users u ON u.id = r.by_user
               LEFT JOIN onboard.signoffs s ON s.run_id = r.id LEFT JOIN core.users su ON su.id = s.signed_by
@@ -268,6 +281,18 @@ def _passed(r: dict[str, Any]) -> bool:
     return r["status"] == "done" and (_clean(r) or r["signed_at"] is not None)
 
 
+def _proves(r: dict[str, Any]) -> str:
+    """Vì sao lượt KHÔNG chứng minh được cả bộ chuyển (rỗng = chứng minh được): chạy trên một phần nguồn, không khai chỉ số bắt buộc, hoặc chỉ số bắt buộc
+    thiếu / không tính được. Ký biên bản chấp nhận LỆCH, không bù được các thiếu này."""
+    if r["scope"] != "full":
+        return f"lượt {SCOPES[r['scope']].lower()}"
+    if not r["required_metrics"]:
+        return "không khai chỉ số bắt buộc"
+    if r["required_missing"]:
+        return f"{r['required_missing']} chỉ số bắt buộc thiếu / không tính được"
+    return ""
+
+
 @m.query("runs", resource="onboard", title="Lượt chuyển dữ liệu", min_scope="all")
 async def runs(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Mọi lượt chuyển dữ liệu từ hệ cũ: thử / cuối, số tạo / cập nhật / bỏ qua / ngoại lệ, chỉ số lệch, ai ký."""
@@ -275,12 +300,13 @@ async def runs(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     out = []
     for r in rows:
         c = r["counts"] or {}
-        out.append({"id": r["id"], "started_at": r["started_at"], "source": r["source"], "kind": r["kind"], "status": r["status"],
+        out.append({"id": r["id"], "started_at": r["started_at"], "source": r["source"], "kind": r["kind"], "scope": r["scope"], "status": r["status"],
                     "created": c.get("created", 0), "updated": c.get("updated", 0), "skipped": c.get("skipped", 0), "exceptions": r["exceptions"],
                     "mismatches": r["mismatches"], "signed": "signed" if r["signed_at"] else ("none" if _clean(r) else "waiting"),
                     "by_name": r["by_name"] or "—", "can_sign": "yes" if r["status"] == "done" and r["signed_at"] is None else "no"})
     return ui.table(out, [ui.col("started_at", "Lúc chạy", "datetime"), ui.col("source", "Nguồn"),
                           ui.col("kind", "Loại", "badge", labels=KINDS, tones={"mock": "gray", "final": "blue"}),
+                          ui.col("scope", "Phạm vi", "badge", labels=SCOPES, tones={"full": "blue", "partial": "gray", "supplement": "gray"}),
                           ui.col("status", "Trạng thái", "badge", labels=RUN_STATUS, tones={"running": "orange", "done": "green", "failed": "red"}),
                           ui.col("created", "Tạo", "number"), ui.col("updated", "Cập nhật", "number"), ui.col("skipped", "Giữ nguyên", "number"),
                           ui.col("exceptions", "Ngoại lệ", "number"), ui.col("mismatches", "Chỉ số lệch", "number"),
@@ -321,6 +347,9 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
     elif r["status"] == "done" and not _clean(r):
         blocks.append(ui.b_callout("warn", "Còn chỉ số lệch / dòng ngoại lệ chưa ký",
                                    "Xử lý ở nguồn rồi chạy lượt mới; chấp nhận thì ký biên bản kèm lý do (qua chuỗi duyệt của công ty)."))
+    if r["status"] == "done" and (why := _proves(r)):
+        blocks.append(ui.b_callout("info", "Lượt này không tính vào điều kiện chuyển", f"Lý do: {why}.",
+                                   facts=["Chỉ lượt chạy trên toàn bộ nguồn, có đủ chỉ số đối chiếu bắt buộc, mới tính là lượt chuyển thử đạt / lượt cuối."]))
     rows = [{"id": f"{x['metric']}|{x['period']}", "label": x["label"] or x["metric"], "period": x["period"] or "Cả lượt",
              "source_value": float(x["source_value"]), "target_value": float(x["target_value"]),
              "diff": float(x["target_value"]) - float(x["source_value"]), "tolerance": f"± {float(x['tolerance_pct']):g} %", "status": x["status"],
@@ -343,7 +372,7 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
                                 "Ngoại lệ theo lý do"))
     actions = [ui.act("onboard.sign", "Ký biên bản đối chiếu", {"run_id": str(inp.run_id)}, "primary")] \
         if r["status"] == "done" and r["signed_at"] is None and ctx.p.can("onboard", "manage") else []
-    return ui.card(f"{KINDS[r['kind']]} · {r['source']}", blocks, icon="arrow.left.arrow.right",
+    return ui.card(f"{KINDS[r['kind']]} · {SCOPES[r['scope']].lower()} · {r['source']}", blocks, icon="arrow.left.arrow.right",
                    subtitle=f"Chạy lúc {r['started_at'].astimezone(zone()):%H:%M %d/%m/%Y} bởi {r['by_name'] or '—'}"
                             + (f" · ánh xạ {r['mapping_version']}" if r["mapping_version"] else "")
                             + (f" · dữ liệu nguồn tới {r['source_cut_at'].astimezone(zone()):%H:%M %d/%m/%Y}" if r["source_cut_at"] else ""),
@@ -448,8 +477,10 @@ async def _runs_state(ctx: Ctx) -> list[dict[str, Any]]:
 
 def _auto_done(key: str, runs_: list[dict[str, Any]]) -> tuple[bool, str]:
     if key == "base.mock_runs":
-        n = sum(1 for r in runs_ if r["kind"] == "mock" and _passed(r))
-        return n >= MIN_MOCK_RUNS, f"{n} lượt chuyển thử đạt"
+        mocks = [r for r in runs_ if r["kind"] == "mock" and _passed(r)]
+        n = sum(1 for r in mocks if not _proves(r))
+        return n >= MIN_MOCK_RUNS, f"{n} lượt chuyển thử toàn bộ đạt" + (f" (thêm {len(mocks) - n} lượt đạt nhưng không tính: từng phần / thiếu chỉ số bắt buộc)"
+                                                                         if len(mocks) > n else "")
     return False, ""
 
 
@@ -486,6 +517,8 @@ async def blockers(ctx: Ctx) -> list[str]:
             out.append(f"Nguồn {src}: chưa có lượt chuyển cuối (final)")
         elif final["status"] != "done":
             out.append(f"Nguồn {src}: lượt chuyển cuối mới nhất {RUN_STATUS[final['status']].lower()} — chạy lại lượt cuối")
+        elif why := _proves(final):
+            out.append(f"Nguồn {src}: lượt chuyển cuối không tính được ({why}) — chạy lại lượt cuối toàn bộ")
         elif not _clean(final) and final["signed_at"] is None:
             out.append(f"Nguồn {src}: lượt chuyển cuối còn {final['mismatches']} chỉ số lệch, {final['exceptions']} dòng ngoại lệ chưa ký")
     return out

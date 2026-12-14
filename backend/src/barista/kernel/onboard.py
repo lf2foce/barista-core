@@ -26,9 +26,10 @@ Bộ chuyển khai ``Converter(source, entities, metrics)``:
 * ``Metric`` — chỉ số ĐỐI CHIẾU (đếm, tổng tiền…): ``source()`` tính ở hệ cũ, ``target(reader)`` tính ở Barista bằng TRUY VẤN qua executor (quyền người
   chạy lượt, hoặc người khai ở ``actor``), cùng đơn vị; ``by="month"`` ⇒ cả hai trả ``{"YYYY-MM": số}``; ``tolerance_pct`` = ngưỡng lệch chấp nhận (phần
   trăm của số nguồn). Mỗi thực thể tự có chỉ số đếm ``count.<thực thể>`` (bản ghi trích ra ↔ bản ghi trong sổ mã gốc, ngưỡng 0). Một chỉ số lỗi khi tính
-  ⇒ CHỈ chỉ số đó ghi ``loi`` (không tính được — chưa đối chiếu), lượt vẫn xong.
+  ⇒ CHỈ chỉ số đó ghi ``loi`` (không tính được — chưa đối chiếu), lượt vẫn xong. ``required=True`` = chỉ số BẮT BUỘC (tiền, số hồ sơ chính…): lượt
+  toàn bộ phải khai ít nhất một; lượt chỉ tính vào điều kiện chuyển khi mọi chỉ số bắt buộc có dòng đối chiếu và không dòng nào ``loi``.
 
-Bộ chạy ``load(tenant_id, converter, by_email=…, kind="mock" | "final", actors=…, approver_email=…)`` — mã trong tiến trình (không ở HTTP, trợ lý không có):
+Bộ chạy ``load(tenant_id, converter, by_email=…, kind="mock" | "final", scope="full" | "partial" | "supplement", actors=…, approver_email=…)`` — mã trong tiến trình (không ở HTTP, trợ lý không có):
 * TRƯỚC khi chạy: kiểm quyền từng (người chạy, lệnh) của bộ chuyển ⇒ thiếu thì MỘT ``PermissionError`` liệt kê đủ, không mở lượt; lệnh nào đang có luật
   duyệt mà lượt không khai người duyệt ⇒ ghi vào ``Report.warnings``.
 * mọi lệnh nghiệp vụ chạy qua executor bằng quyền NGƯỜI CHẠY của thực thể với ``historical=True`` (dữ liệu hệ cũ là tham chiếu — không thông báo, không
@@ -201,6 +202,7 @@ class Metric:
     by: Literal["month"] | None = None
     tolerance_pct: float = 0.0
     actor: str = ""
+    required: bool = False   # chỉ số BẮT BUỘC của lượt toàn bộ (api 2.14)
 
 
 @dataclass(frozen=True)
@@ -731,14 +733,21 @@ def _report(run: _Run, report: Report, extracted: dict[str, set[str]], seconds: 
 
 
 async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Literal["mock", "final"] = "mock",
-               source_cut_at: datetime | None = None, actors: Mapping[str, str] | None = None,
+               scope: Literal["full", "partial", "supplement"] = "partial", source_cut_at: datetime | None = None, actors: Mapping[str, str] | None = None,
                approver_email: str | Sequence[str] = "") -> Report:
     """Một LƯỢT chuyển trọn bộ chuyển ``converter`` vào công ty ``tenant_id``. ``by_email`` = người chạy lượt (quyền quản lý "Đưa vào dùng"; chạy các thực thể
     không khai ``actor``); ``actors`` = {khoá người chạy của bộ chuyển: email} — từng người phải có quyền chạy lệnh của thực thể mình (kiểm TRƯỚC khi mở
     lượt, thiếu ⇒ ``PermissionError`` liệt kê đủ); ``approver_email`` = người thứ hai (hoặc vài người, theo các bước của chuỗi) quyết các phiếu duyệt lượt
-    này sinh ra — không trùng người chạy nào. Trả ``Report``; lỗi giữa chừng ⇒ lượt ghi ``failed`` (phần đã ghi giữ nguyên, chạy lại an toàn) rồi ném lại."""
+    này sinh ra — không trùng người chạy nào. ``scope`` = phạm vi bản trích của lượt: ``full`` (toàn bộ nguồn), ``partial`` (một phần — mặc định, KHÔNG tính
+    vào điều kiện chuyển), ``supplement`` (nạp bổ sung); lượt cuối luôn ``full``, lượt ``full`` cần ít nhất một ``Metric(required=True)``. Trả ``Report``;
+    lỗi giữa chừng ⇒ lượt ghi ``failed`` (phần đã ghi giữ nguyên, chạy lại an toàn) rồi ném lại."""
     actors = dict(actors or {})
     _check(converter, actors)
+    required = [x.name for x in converter.metrics if x.required]
+    if kind == "final" and scope != "full":
+        raise ValueError("lượt cuối phải chạy trên toàn bộ nguồn — load(kind='final', scope='full')")
+    if scope == "full" and not required:
+        raise ValueError("lượt toàn bộ cần ít nhất một chỉ số bắt buộc — Metric(required=True) cho tiền / số hồ sơ chính")
     runner = await _member(tenant_id, by_email, "người chạy lượt")
     if not runner.can("onboard", "manage"):
         raise PermissionError(f"{by_email}: vai không có quyền chạy chuyển dữ liệu (Đưa vào dùng · quản lý)")
@@ -748,7 +757,8 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
     if own := sorted({a.email for a in approvers if a.user_id in {p.user_id for p in people.values()}}):
         raise PermissionError(f"{', '.join(own)}: người chạy không tự duyệt — approver_email phải là NGƯỜI KHÁC mọi người chạy của lượt (bất biến 6)")
     warnings = await _preflight(converter, runner, people, bool(approvers))
-    opened = await _sys(tenant_id, "onboard.open_run", {"source": converter.source, "kind": kind, "mapping_version": converter.mapping_version,
+    opened = await _sys(tenant_id, "onboard.open_run", {"source": converter.source, "kind": kind, "scope": scope, "required_metrics": required,
+                                                        "mapping_version": converter.mapping_version,
                                                         "source_cut_at": source_cut_at.isoformat() if source_cut_at else None, "by_user": str(runner.user_id)})
     run = _Run(tenant_id, converter, UUID(str(opened["run_id"])), people, approvers)
     report = Report(run.run_id, warnings=warnings)

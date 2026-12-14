@@ -11,7 +11,7 @@ Một công ty chuyển từ hệ cũ sang Barista đi qua **7 chặng**. Mỗi 
 |---|---|---|---|
 | 1. Khảo sát theo chuẩn | Cho khách xem quy trình CÓ SẴN của gói, chỉ ghi phần lệch | Bảng fit-gap (chuẩn / cấu hình / phát triển), quy trình vận hành đã ký | Việc `base.fit_gap`, `base.process_signed` |
 | 2. Cấu hình | Lệch nào giải được bằng dữ liệu thì cấu hình (vai, quyền, chuỗi duyệt, cài đặt, từ vựng, mẫu quy trình, luật chia lead) | Cấu hình xong, người dùng thật đã mời | Việc `base.configured`, `base.config_imported`, `base.people`; màn Quản trị; gói cấu hình (xuất ở bản thử, nhập ở công ty thật — dưới đây) |
-| 3. Chuyển dữ liệu thử | Ít nhất 2 lượt chuyển thử, mỗi lượt đọc đối chiếu | 2 lượt thử ĐẠT (không lệch, hoặc lệch đã ký) | Bộ chuyển (`barista.api.onboard`) + màn Lượt chuyển dữ liệu; việc `base.mock_runs` tự kiểm |
+| 3. Chuyển dữ liệu thử | Ít nhất 2 lượt chuyển thử, mỗi lượt đọc đối chiếu | 2 lượt thử TOÀN BỘ nguồn ĐẠT (không lệch, hoặc lệch đã ký), đủ chỉ số bắt buộc | Bộ chuyển (`barista.api.onboard`) + màn Lượt chuyển dữ liệu; việc `base.mock_runs` tự kiểm |
 | 4. Kiểm thử chấp nhận | Người dùng thật chạy trọn nghiệp vụ trên dữ liệu đã chuyển | Biên bản kiểm thử | Việc `base.uat` |
 | 5. Đào tạo theo vai | Mỗi vai một buổi trên màn của vai | Danh sách người đã học | Việc `base.training` |
 | 6. Ngày chuyển | Khoá hệ cũ → lượt cuối → đối chiếu + ký → đầu kỳ → kiểm im → go / no-go → bấm chuyển | Biên bản go / no-go, ngày chuyển ghi trong Barista | `onboard.go_live` (nút "Chuyển sang Barista") |
@@ -124,7 +124,7 @@ CONVERTER = ob.Converter(
     "hecu",                                   # khoá nguồn: chữ thường_gạch_dưới
     (ob.Entity("person", extract_people, "parties.create", person_input, "party_id",
                update="parties.update", update_input=lambda rec, ids, t: {"party_id": str(t), "display_name": rec["name"]}, label="Người"),),
-    metrics=(ob.Metric("money.paid", "Tiền đã thu", lambda: {"2026-09": 1_000_000}, paid_in_barista, by="month", tolerance_pct=0.5),),
+    metrics=(ob.Metric("money.paid", "Tiền đã thu", lambda: {"2026-09": 1_000_000}, paid_in_barista, by="month", tolerance_pct=0.5, required=True),),
     mapping_version="2026-11-28",             # đổi mỗi lần sửa ánh xạ — hiện trên biên bản
 )
 ```
@@ -143,7 +143,7 @@ from barista.db import db
 async def main():
     await db.open(settings.database_url, settings.owner_database_url)
     try:
-        r = await ob.load(UUID("<mã công ty>"), CONVERTER, by_email="nguoi-lam-onboard@congty.vn", kind="mock",
+        r = await ob.load(UUID("<mã công ty>"), CONVERTER, by_email="nguoi-lam-onboard@congty.vn", kind="mock", scope="full",   # toàn bộ nguồn; bản trích một phần ⇒ "partial"
                           actors={"ke_toan": "ketoan@congty.vn"},          # người chạy của các thực thể khai actor="ke_toan"
                           approver_email="giamdoc@congty.vn")              # người THỨ HAI quyết phiếu duyệt lượt này sinh ra (tuỳ chọn)
         print(r.status, r.created, r.updated, r.skipped, r.exceptions, [x for x in r.mismatches])
@@ -236,14 +236,17 @@ chiếu**: từng chỉ số × kỳ (hệ cũ, Barista, chênh, ngưỡng, kh�
   đối chiếu** kèm ghi chú.
 - Ký đi qua chuỗi duyệt **"Ký biên bản đối chiếu dữ liệu chuyển"** (`onboard_signoff`, mặc định: chủ tài khoản). Ai ký phía khách (kế toán trưởng / giám đốc tài
   chính) là dữ liệu: sửa chuỗi ở Quản trị › Chuỗi duyệt. Biên bản ghi người xin ký và người duyệt; không gỡ chữ ký được.
-- Việc `base.mock_runs` tự đạt khi có ≥ 2 lượt thử ĐẠT (không lệch, hoặc lệch đã ký).
+- Việc `base.mock_runs` tự đạt khi có ≥ 2 lượt thử ĐẠT (không lệch, hoặc lệch đã ký) **chạy trên toàn bộ nguồn** (`scope="full"`) và **đủ chỉ số bắt buộc**
+  (`Metric(required=True)` — tiền, số hồ sơ chính): mọi chỉ số bắt buộc có dòng đối chiếu, không dòng nào "không tính được". Ký biên bản chấp nhận được
+  LỆCH, không bù được chỉ số chưa đo. Lượt trên một phần nguồn (vài hồ sơ, một dự án — `scope="partial"`, mặc định) hay nạp bổ sung (`"supplement"`) vẫn
+  đọc / ký được nhưng không tính. Lượt toàn bộ không khai chỉ số bắt buộc nào bị từ chối ngay khi mở (14/12/2026).
 - Ngưỡng do khách ký: gợi ý đếm 0 %, tiền ± 0,5 % theo tháng.
 
 ## 6. Ngày chuyển
 
 Thứ tự trong buổi:
 1. Khoá nhập liệu ở hệ cũ (chỉ đọc) — đánh dấu `base.legacy_frozen`.
-2. Chạy **lượt cuối**: `ob.load(..., kind="final", source_cut_at=<lúc khoá hệ cũ>)` — kéo lại toàn bộ, chỉ phần đổi mới chạy lệnh; chạy lại được nhiều lần
+2. Chạy **lượt cuối**: `ob.load(..., kind="final", scope="full", source_cut_at=<lúc khoá hệ cũ>)` (lượt cuối luôn toàn bộ, đủ chỉ số bắt buộc) — kéo lại toàn bộ, chỉ phần đổi mới chạy lệnh; chạy lại được nhiều lần
    trong buổi.
 3. Đọc biên bản lượt cuối; còn lệch thì ký (hoặc sửa → chạy lại lượt cuối). Lượt cuối **mới nhất** là lượt được xét.
 4. Ghi số dư đầu kỳ tại ngày cắt (gói Tài chính: Kế toán › Số dư đầu kỳ, khớp tổng kiểm) — đánh dấu việc của gói.
