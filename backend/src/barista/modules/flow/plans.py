@@ -527,11 +527,23 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
     # Nút xử lý do CODE chọn từ tín hiệu: có việc chậm ⇒ MỘT nút nhắc cả loạt. Giao lại / dời hạn TỪNG việc nằm ở thẻ của việc đó (bấm việc trong danh sách) —
     # không rải một nút / việc trễ lên đầu thẻ (27/11: càng trễ thẻ càng dài, ba giây đầu không thấy câu cần biết). Trợ lý vẫn đề xuất adjust_task như cũ.
     fixes: list[dict[str, Any]] = []
+    remind_note = ""   # nút nhắc phải nói rõ: nhắc AI, tin đi ĐÂU
     if g["risk"] in ("risk", "late") and ctx.p.can("flow", "write"):
         soon = today() + timedelta(days=3)
         # người phụ trách / quản lý kế hoạch nhắc được cả việc phòng khác (remind_plan); người khác chỉ việc mình thấy
         if any(r["status"] in ("todo", "doing", "blocked") and r["due_on"] and r["due_on"] <= soon for r in (full if p["runs"] else rows)):
             fixes.append(ui.act("flow.remind_plan", "Nhắc người đang chậm", {"plan_id": str(p["id"])}, "primary"))
+            late = [r for r in (full if p["runs"] else rows) if r["status"] in ("todo", "doing", "blocked") and r["due_on"] and r["due_on"] <= soon]
+            names: dict[str, int] = {}
+            for r in late:
+                if r["assignee_id"] and r.get("who"):
+                    names[r["who"]] = names.get(r["who"], 0) + 1
+            hidden = sum(1 for r in late if not r.get("seen", True))   # việc phòng khác: không nêu tên người
+            who = ", ".join(f"{n} ({c} việc)" for n, c in names.items())
+            if hidden:
+                who += (" và " if who else "") + f"người làm {hidden} việc của phòng khác"
+            if who:
+                remind_note = f" Bấm nhắc sẽ gửi thông báo cho {who}; họ thấy ở Tin nhắn › Thông báo, lần nhắc được ghi ở Trao đổi của kế hoạch."
     if g["risk"] == "review" and ctx.p.can("flow", "write"):
         fixes.append(ui.act("flow.set_plan", "Nghiệm thu kế hoạch", {"plan_id": str(p["id"]), "status": "done"}, "primary"))
     # trao đổi của kế hoạch = luồng trên chính kế hoạch (0117) — gói Trao đổi tắt / không có quyền ⇒ thẻ vẫn mở, không có khối
@@ -539,7 +551,7 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
     tl = await plan_timeline(ctx, p, full)
     # THỨ TỰ (27/11 — ba giây đầu là câu cần biết): trạng thái + nút xử lý → ô số → dòng thời gian → các việc → theo phòng → trao đổi
     return ui.card(p["title"], [
-        ui.b_callout(tone, RISK[g["risk"]], g["why"], actions=fixes),
+        ui.b_callout(tone, RISK[g["risk"]], g["why"].rstrip(".") + "." + remind_note if remind_note else g["why"], actions=fixes),
         ui.b_kpis([*([ui.kpi("Mục tiêu", f"{goal['value']}/{goal['target']} {goal['unit']}", "text",
                              tone="green" if goal["status"] == "met" else ("red" if goal["status"] in ("risk", "late") else None),
                              hint=f"{goal['label']} · cần khoảng {goal['expected']} tới hôm nay")] if goal else []),

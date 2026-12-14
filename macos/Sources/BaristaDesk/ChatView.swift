@@ -87,12 +87,8 @@ private struct ChatHeader: View {
 
     var body: some View {
         #if os(iOS)
-        // không chuông ở đây: thông báo là dòng đầu tab "Tin nhắn". Quả cầu (nói chuyện) đứng chung viên nút ⇒ tên tab thẳng hàng các tab khác
+        // không chuông ở đây: thông báo là dòng đầu tab "Tin nhắn". Nói chuyện bằng giọng ở nút cạnh ô chat, không lặp ở đây
         PhoneTabHeader(title: title, subtitle: status, dot: statusColor) {
-            Button { desk.startVoiceMode() } label: {
-                Orb(mood: desk.live != nil ? .thinking : .idle, size: 24).frame(width: 44, height: 40).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityLabel("Nói chuyện với trợ lý")
             Button { desk.newThread() } label: { PhoneHeaderGlyph(symbol: "square.and.pencil") }
                 .buttonStyle(.plain).accessibilityLabel("Cuộc trò chuyện mới")
             Menu {

@@ -742,6 +742,10 @@ struct PhoneMessages: View {
                 Group {
                     if q.trimmingCharacters(in: .whitespaces).isEmpty { inbox } else { results }
                 }
+                // chạm / kéo ngoài ô tìm ⇒ cất bàn phím (cử chỉ song song: dòng trong danh sách vẫn bấm được)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).contentShape(Rectangle())
+                .scrollDismissesKeyboard(.immediately)
+                .simultaneousGesture(TapGesture().onEnded { searchOn = false })
             }
             .background(WA.wall.ignoresSafeArea())
             .toolbarVisibility(.hidden, for: .navigationBar)
