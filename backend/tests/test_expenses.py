@@ -368,3 +368,23 @@ async def test_empty_month_points_to_previous_bills_without_changing_period(co: 
     assert not page["rows"] and f"{now:%m/%Y}" in page["empty"]
     explicit = await q(kt, "acct.expenses", date_from=later.isoformat(), date_to=later.isoformat())
     assert not explicit["rows"] and f"{now:%m/%Y}" not in explicit["empty"]
+
+
+async def test_percentage_allocations_preserve_tax_money_and_replay(co: dict[str, Any]) -> None:
+    kt = await who(co, "ketoan")
+    await ok(kt, "acct.set_cost_object", code="CT-02", label="Công trình thử hai")
+    shares = [{"share_pct": 33.33, "team_code": "KD-A", "cost_object": "CT-01"},
+              {"share_pct": 66.67, "team_code": "KD-A", "cost_object": "CT-02"}]
+    data = dict(category="quang_cao", amount_vnd=11_000_003, vat_rate="10", vat_vnd=1_000_001, ref=_ref(), shares=shares)
+    for bad in ({"shares": shares[:1]}, {"shares": [shares[0], dict(shares[1], cost_object="")]},
+                {"shares": [shares[0], dict(shares[1], cost_object="ct-01")]}, {"team_code": "KD-A"},
+                {"shares": [dict(shares[0], share_pct=33.333), dict(shares[1], share_pct=66.667)]},
+                {"shares": [shares[0], dict(shares[1], cost_object="UNKNOWN")]}, {"amount_vnd": 2, "vat_vnd": 1},
+                {"lines": [{"category": "quang_cao", "amount_vnd": 100}]}):
+        assert (await executor.run(kt, "acct.record_expense", data | bad)).status != "ok", bad
+    saved = await ok(kt, "acct.record_expense", **data)
+    assert (await ok(kt, "acct.record_expense", **data))["created"] is False
+    assert await _journal_sums(saved["bill_id"]) == [0]
+    result = await owner_val("""SELECT json_agg(json_build_array(cost_object,amount_vnd,vat_vnd) ORDER BY line_no)
+                                FROM acct.bill_lines WHERE bill_id=%s""", (saved["bill_id"],))
+    assert result == [["CT-01", 3_666_301, 333_300], ["CT-02", 7_333_702, 666_701]]

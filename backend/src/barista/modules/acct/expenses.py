@@ -21,6 +21,7 @@
 import json
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -164,6 +165,44 @@ class ExpenseLine(Input):
 _LINE_KEYS = ("category", "amount_vnd", "vat_rate", "vat_vnd", "offering_code", "team_code", "cost_object")
 
 
+class ExpenseShare(Input):
+    share_pct: float = field("Tỷ lệ (%)", gt=0, le=100, example=60, help="Tối đa hai chữ số sau dấu phẩy")
+    offering_code: str = field("[[offering]]", "", options_query="acct.offering_options", max_length=60)
+    team_code: str = field("Bộ phận", "", options_query="admin.team_options", max_length=30)
+    cost_object: str = field("Đối tượng chi phí", "", options_query="acct.cost_object_options", max_length=40)
+
+
+def _apportion(amount: int, weights: list[int]) -> list[int]:
+    """Phần dư lớn nhất, cùng số dư thì ưu tiên dòng đứng trước. Tổng trọng số đã kiểm bằng 10.000."""
+    parts = [divmod(amount * weight, 10_000) for weight in weights]
+    amounts = [n for n, _ in parts]
+    for i in sorted(range(len(parts)), key=lambda i: -parts[i][1])[:amount - sum(amounts)]:
+        amounts[i] += 1
+    return amounts
+
+
+def split_expense(line: ExpenseLine, shares: list[ExpenseShare]) -> list[ExpenseLine]:
+    """Mỗi dòng là một tổ hợp cụ thể. Không suy ra tỷ lệ giao nhau từ các tổng riêng của từng chiều."""
+    if line.offering_code.strip() or line.team_code.strip() or line.cost_object.strip():
+        raise Invalid("Khi chia theo tỷ lệ, chỉ điền thông tin phân bổ trên từng dòng")
+    keys = [(s.offering_code.strip().upper(), s.team_code.strip().upper(), s.cost_object.strip().upper()) for s in shares]
+    if not keys or not any(keys[0]) or any(tuple(map(bool, key)) != tuple(map(bool, keys[0])) for key in keys):
+        raise Invalid("Chọn ít nhất một chiều phân bổ và điền đủ các chiều đã chọn trên mọi dòng")
+    if len(keys) != len(set(keys)):
+        raise Invalid("Trùng tổ hợp phân bổ, cần gộp tỷ lệ của các dòng trùng")
+    percentages = [Decimal(str(s.share_pct)) * 100 for s in shares]
+    if any(v != int(v) for v in percentages) or sum(percentages) != 10_000:
+        raise Invalid("Tổng tỷ lệ phải bằng 100%, mỗi dòng có tối đa hai chữ số sau dấu phẩy")
+    weights = [int(v) for v in percentages]
+    _, tax = line_vat(line.amount_vnd, line.vat_rate, line.vat_vnd)
+    net = _apportion(line.amount_vnd - tax, weights)
+    taxes = _apportion(tax, weights)
+    if not all(net):
+        raise Invalid("Có dòng phân bổ dưới một đồng trước thuế, cần gộp lại")
+    return [ExpenseLine(category=line.category, amount_vnd=n + v, vat_rate=line.vat_rate, vat_vnd=v, offering_code=s.offering_code,
+                        team_code=s.team_code, cost_object=s.cost_object) for s, n, v in zip(shares, net, taxes, strict=True)]
+
+
 class RecordExpense(Input):
     bill_on: Day | None = field("Ngày chứng từ", None, example="05/11/2026", aliases=("Ngày", "Ngày chi", "Ngày hạch toán", "Ngày hoá đơn"),
                                 placeholder="Hôm nay", help="Là ngày hạch toán")
@@ -192,6 +231,9 @@ class RecordExpense(Input):
     bank_ref: str = field("Mã giao dịch ngân hàng", "", max_length=100, group="Cách trả")
     due_on: Day | None = field("Hạn trả", None, help="Chỉ cần khi ghi nợ nhà cung cấp", group="Cách trả")
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", aliases=("Công ty",), placeholder="Theo tài khoản ngân hàng / mặc định", group="Phân bổ chi phí")
+    shares: list[ExpenseShare] = Field(default_factory=list, max_length=100, title="Chia một khoản theo tỷ lệ",
+                                        description="Nhập khoản mục, tổng tiền và thuế ở đầu phiếu. Điền từng tổ hợp cần phân bổ, tổng tỷ lệ bằng 100%.",
+                                        json_schema_extra={"ui": {"group": "Phân bổ chi phí"}})
     lines: list[ExpenseLine] = Field(default_factory=list, title="Chia nhiều khoản mục", description="Một hoá đơn có nhiều khoản mục: mỗi dòng một khoản; để trống = một dòng theo các ô trên",
                                      json_schema_extra={"ui": {"group": "Chia nhiều khoản mục"}})
 
@@ -385,11 +427,15 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
     """Thân ``record_expense``. ``transferred_from``: phiếu cũ mà phiếu này THAY THẾ khi chuyển pháp nhân (0183) — chỉ ghi lúc tạo (phiếu chỉ thêm)."""
     _need_books(ctx)
     flat = {k: getattr(inp, k) for k in _LINE_KEYS}
+    if inp.lines and inp.shares:
+        raise Invalid("Chọn chia một khoản theo tỷ lệ hoặc nhập nhiều khoản mục")
     if inp.lines and any(v not in ("", None) for v in flat.values()):
         raise Invalid("Ghi nhiều dòng thì để trống các ô khoản mục / số tiền / thuế / chiều ở phần đầu phiếu")
     if not inp.lines and (not inp.category.strip() or not inp.amount_vnd or inp.amount_vnd <= 0):
         raise Invalid("Cần khoản mục chi phí và số tiền dương")
     raw_lines = inp.lines or [ExpenseLine(**{k: v for k, v in flat.items() if v is not None}, memo="")]
+    if inp.shares:
+        raw_lines = split_expense(raw_lines[0], inp.shares)
     on = inp.bill_on or today()
     if on > today():
         raise Invalid(f"Ngày chứng từ {on:%d/%m/%Y} sau hôm nay")
@@ -411,6 +457,8 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
         lines.append({"no": i, "category": cat["code"], "label": cat["label"], "account": cat["account"], "amount": ln.amount_vnd, "bps": bps, "vat": vat,
                       "offering": await _offering(ctx, ln.offering_code), "team_id": team["id"] if team else None, "team": team["code"] if team else "",
                       "cost_object": await _cost_object(ctx, ln.cost_object), "memo": ln.memo.strip()})
+    if inp.shares and len({(x["offering"], x["team_id"], x["cost_object"]) for x in lines}) != len(lines):
+        raise Invalid("Trùng tổ hợp phân bổ sau khi đối chiếu mã trong danh mục")
     total, vat_total = sum(x["amount"] for x in lines), sum(x["vat"] for x in lines)
     doc_no, ref = inp.doc_no.strip().upper(), inp.ref.strip()
     party = await _supplier(ctx, inp)
