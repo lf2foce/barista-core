@@ -100,6 +100,9 @@ function Cell({ c, v }: { c: Column; v: Json | undefined }) {
 }
 
 /** Bảng dữ liệu: server mô tả cột + định dạng. Chọn dòng ⇒ thanh thao tác của màn; nhấp đúp / Enter ⇒ mở chi tiết. */
+/** So chữ không phân biệt hoa / dấu (gõ "nguyen" khớp "Nguyễn"). */
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+
 export function DataTable({
   page,
   selected,
@@ -107,6 +110,7 @@ export function DataTable({
   onOpen,
   onActivate,
   onMore,
+  findable = false,
 }: {
   page: TablePage;
   selected?: string | null;
@@ -116,16 +120,23 @@ export function DataTable({
   onActivate?: (row: Row) => void;
   /** Bảng có trang phía server (`page.paging`): tải trang kế từ server. */
   onMore?: () => Promise<void>;
+  /** Màn không có ô tìm phía máy chủ: bảng dài có ô lọc các dòng ĐÃ TẢI (như app Mac / iPhone). */
+  findable?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const [term, setTerm] = useState("");
   // Vẽ dần (đo 18/11/2026: màn 1.000–2.000 dòng × 10+ cột = hàng chục nghìn ô DOM, trình duyệt khựng vài giây lúc mở). Dữ liệu vẫn đủ (ô số, xuất
   // Excel, tìm của màn dùng cả tập); chỉ phần VẼ theo từng mẻ. Trang mới (lọc lại) ⇒ về mẻ đầu.
   const [shown, setShown] = useState({ page, n: ROWS_STEP });
   const n = shown.page === page ? shown.n : ROWS_STEP;
   // Trang phía server (`paging`): mỗi lần server gửi một trang ⇒ vẽ hết dòng đã có, "Hiện thêm" xin trang kế; không có ⇒ vẽ dần dòng đã có sẵn.
   const server = page.paging && onMore ? page.paging : null;
-  const rows = server ? page.rows : page.rows.length > n ? page.rows.slice(0, n) : page.rows;
-  const rest = server ? Math.max(0, server.total - page.rows.length) : page.rows.length - rows.length;
+  const total = page.paging?.total ?? page.rows.length;
+  const canFind = findable && Math.max(page.rows.length, total) > 8;
+  const needle = canFind ? plain(term.trim()) : "";
+  const found = needle ? page.rows.filter((r) => Object.values(r.values).some((v) => plain(String(v ?? "")).includes(needle))) : page.rows;
+  const rows = server ? found : found.length > n ? found.slice(0, n) : found;
+  const rest = server ? Math.max(0, server.total - page.rows.length) : found.length - rows.length;
   const step = server ? server.limit : ROWS_STEP;
   async function showMore() {
     if (!server || !onMore) {
@@ -142,6 +153,13 @@ export function DataTable({
   const columns = fmt.shownColumns(page.columns, page.rows);   // cột trống ở mọi dòng ⇒ ẩn
   return (
     <div className="overflow-auto">
+      {canFind ? (
+        <div className="sticky left-0 flex flex-wrap items-center gap-2 px-2 py-2">
+          <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Lọc các dòng đã tải" aria-label="Lọc các dòng đã tải"
+            className="t14 h-8 w-64 max-w-full rounded-lg border border-border bg-surface px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          {needle ? <span className="t12 text-muted-foreground">{found.length} / {page.rows.length} dòng đã tải{total > page.rows.length ? ` (cả bảng ${total})` : ""}</span> : null}
+        </div>
+      ) : null}
       <table className="t14 w-full min-w-max border-separate border-spacing-0">
         <thead className="sticky top-0 z-10 bg-surface">
           <tr>

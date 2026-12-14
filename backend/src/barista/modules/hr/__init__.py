@@ -436,6 +436,11 @@ _ASSIGNMENT_ON = """SELECT manager_party_id,coalesce(edited_by,created_by) AS ed
                     WHERE party_id=%s AND valid_from<=%s AND (valid_to IS NULL OR valid_to>=%s) ORDER BY valid_from DESC LIMIT 1"""
 
 
+# nhãn loại đội (cùng chữ với Cây tổ chức ở Cài đặt) — không hiện khoá nội bộ (admin / sales / branch)
+ORG_KINDS = {"company": "Công ty", "branch": "Chi nhánh", "sales": "Sales", "marketing": "Marketing", "accounting": "Kế toán",
+             "admin": "Hành chính / quản trị", "department": "Phòng ban", "leasing": "Cho thuê"}
+
+
 @m.query("org", resource="hr", min_scope="all", title="Cơ cấu đội theo ngày")
 async def org(ctx: Ctx, inp: StaffOn) -> dict[str, Any]:
     """Cây đội kèm trưởng đội TẠI MỘT NGÀY (khuyết hiện rõ) — chính cơ cấu mà mẫu chia hoa hồng theo vai cơ cấu đọc tại ngày chốt."""
@@ -449,7 +454,7 @@ async def org(ctx: Ctx, inp: StaffOn) -> dict[str, Any]:
         r["head"] = names.get(h, "") if h else ""
         r["vacant"] = "no" if h else "yes"
     await _levels_and_suggestions(ctx, rows, day)
-    return ui.table(rows, [ui.col("code", "Mã đội"), ui.col("name", "Đội"), ui.col("level", "Cấp", "number"), ui.col("kind", "Loại"), ui.col("parent", "Thuộc"),
+    return ui.table(rows, [ui.col("code", "Mã đội"), ui.col("name", "Đội"), ui.col("level", "Cấp", "number"), ui.col("kind", "Loại", "badge", labels=ORG_KINDS), ui.col("parent", "Thuộc"),
                            ui.col("people", "Số người", "number"), ui.col("head", "Trưởng đội"),
                            ui.col("vacant", "Khuyết", "badge", labels={"yes": "Khuyết", "no": "—"}, tones={"yes": "orange"}),
                            ui.col("suggest", "Gợi ý trưởng (theo tuyến quản lý)")],

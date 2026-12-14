@@ -135,7 +135,7 @@ async def role_hints(ctx: Ctx, inp: HintsIn) -> dict[str, Any]:
                           ui.col("text", "Câu gợi ý", width=380),
                           ui.col("kind", "Loại", "badge", labels={"suggest": "Câu quen", "showcase": "Nối nhiều phân hệ"}),
                           ui.col("origin", "Nguồn", "badge", labels=ORIGIN, tones={"pack": "gray", "edited": "blue", "custom": "green", "off": "orange"}),
-                          ui.col("tools", "Công cụ trả lời", width=220), ui.col("default_text", "Chữ gốc của gói", width=300)],
+                          ui.col("default_text", "Chữ gốc của gói", width=300)],
                     title="Câu gợi ý trợ lý theo vai", limit=2000,
                     note="Câu hiện ở ô chat của người giữ vai, sau tối đa hai câu “việc hôm nay” (chỉ việc người đó làm được) và luôn chừa ít nhất hai chỗ cho câu của vai. "
                          "Câu chỉ hiện cho người chạy được công cụ của câu — sửa chữ không cấp quyền. Nâng gói không ghi đè chữ công ty đã sửa.")

@@ -1114,7 +1114,7 @@ async def chains(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         rows.append({"id": c["key"], "key": c["key"], "label": c["label"], "steps": format_steps(c["steps"], roles),
                      "rules": ", ".join(used)})
     return ui.table(rows, [
-        ui.col("label", "Chuỗi"), ui.col("key", "Mã"), ui.col("steps", "Các bước", width=320),
+        ui.col("label", "Chuỗi"), ui.col("steps", "Các bước", width=320),
         ui.col("rules", "Bắt buộc cho lệnh", width=240),
     ], title="Chuỗi duyệt", note="Chuỗi mặc định đi kèm các gói đang bật (gói tự dùng chuỗi của mình cho lệnh của gói). "
                                  "“Bắt buộc cho lệnh” = luật duyệt: lệnh đó luôn tạo phiếu thay vì chạy thẳng.")

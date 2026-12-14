@@ -115,7 +115,8 @@ function CanvasHeader() {
   const pins = useContextPins();
   const menu = useMenuScreens();
   const inbox = chat.builder ? null : desk.manifest?.inbox;
-  const title = chat.builder ? "Xem trước app" : solo ? solo.ws.title : "Khung làm việc";
+  // tên phân hệ lớn (Sales, Kế toán…) như app Mac; thẻ của trợ lý ⇒ tên chung
+  const title = chat.builder ? "Xem trước app" : solo ? solo.ws.title : desk.section.kind === "workspace" ? menu.title : "Khung làm việc";
   // mờ hai mép CHỈ khi thanh ghim thật sự tràn (cuộn ngang được) — không tràn thì nút rõ nét
   const pinsRef = useRef<HTMLElement>(null);
   const [pinsOverflow, setPinsOverflow] = useState(false);
@@ -162,9 +163,7 @@ function CanvasHeader() {
           </DropdownMenu>
         ) : null}
         <h2 className={cn("t16 whitespace-nowrap", showMenu && "max-[979px]:hidden")}>{title}</h2>
-        <p className="t12 hidden text-muted-foreground min-[1100px]:block">
-          {chat.builder ? "Cập nhật sau mỗi bước của trình tạo — dữ liệu thật, đúng quyền của bạn" : `Dữ liệu đọc đúng quyền của ${desk.manifest?.user.name ?? "bạn"}`}
-        </p>
+        {chat.builder ? <p className="t12 hidden text-muted-foreground min-[1100px]:block">Cập nhật sau mỗi bước của trình tạo — dữ liệu thật, đúng quyền của bạn</p> : null}
       </div>
       <nav ref={pinsRef} className={cn("no-scrollbar ml-auto flex min-w-0 items-center gap-2 overflow-x-auto py-1", solo && "hidden",
                                         pinsOverflow && "[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)]")} aria-label="Màn ghim">

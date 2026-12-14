@@ -58,4 +58,12 @@ RETIRED: frozenset[str] = frozenset({
     "schedule.kinds",   # Cài đặt › Loại lịch
     "schedule.resources",   # Cài đặt › Người & phòng
     "work.outcomes",   # Quy trình & kế hoạch › Kết quả việc theo dõi
+    # kỹ thuật / rỗng (rà 14/12): người dùng không đọc được hoặc chưa có gì để làm
+    "admin.agent_groups",   # Cài đặt › Nhóm công cụ của trợ lý
+    "admin.instance_update",   # Cài đặt › Bản cài
+    "core.connections",   # Kết nối & kỹ năng › Nguồn dữ liệu (toàn "Sắp có")
+    "core.idempotency_retention",   # Cài đặt › Chống ghi trùng khi gửi lại
+    "core.import_retention",   # Cài đặt › Giữ nội dung dòng nhập file
+    "core.role_tools",   # Cài đặt › Công cụ trợ lý theo vai
+    "flow.board",   # Quy trình & kế hoạch › Quy trình đang chạy (mọi cột trống)
 })

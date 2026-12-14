@@ -20,12 +20,14 @@ function useSvgId(): string {
 const AXIS_TICK = { fontSize: 12, fill: "var(--muted-foreground)" };
 
 /** Nhãn trục X khi nhiều nhãn / nhãn dài (biểu đồ hẹp cạnh nhau): nghiêng và chừa chỗ theo nhãn dài nhất, chỉ cắt đuôi khi quá 24 ký tự (tên đầy đủ vẫn ở ô số khi rê chuột). */
-export function xAxisFit(labels: string[]): { tickFormatter?: (v: string) => string; angle?: number; textAnchor?: "end"; height?: number } {
+export function xAxisFit(labels: string[]): { tickFormatter?: (v: string) => string; angle?: number; textAnchor?: "end"; height?: number; padding?: { left: number } } {
   const longest = Math.max(0, ...labels.map((l) => l.length));
   if (labels.length <= 6 && longest <= 9) return {};
   const cut = 24;
   const shown = Math.min(longest, cut);
-  return { tickFormatter: (v: string) => (v.length > cut ? `${v.slice(0, cut - 1)}…` : v), angle: -40, textAnchor: "end", height: Math.min(130, Math.round(shown * 4.6) + 18) };
+  return { tickFormatter: (v: string) => (v.length > cut ? `${v.slice(0, cut - 1)}…` : v), angle: -40, textAnchor: "end", height: Math.min(150, Math.round(shown * 5) + 26),
+    // nhãn nghiêng đầu tiên chĩa sang trái: chừa chỗ trong khung, không thì bị cắt mất đầu chữ
+    padding: { left: Math.max(0, Math.min(90, Math.round(Math.min(labels[0]?.length ?? 0, cut) * 5) - 72)) } };
 }
 
 export function ChartBody({ block }: { block: ChartData }) {

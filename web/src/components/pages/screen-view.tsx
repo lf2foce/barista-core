@@ -379,7 +379,7 @@ export function ScreenView({
           ) : (
             // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
             <div className="shrink-0 rounded-xl border border-hairline">
-              <DataTable page={table} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || (!spec.open && spec.row_actions.length === 1) ? activateRow : undefined}
+              <DataTable page={table} findable={!spec.filters.some((f) => f.key === "q" || f.label.startsWith("Tìm"))} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || (!spec.open && spec.row_actions.length === 1) ? activateRow : undefined}
                          onMore={more} />
             </div>
           )}

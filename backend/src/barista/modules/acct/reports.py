@@ -188,10 +188,10 @@ async def balances(ctx: Ctx, inp: EntityIn) -> dict[str, Any]:
         r["debit"] = r["balance"] if r["balance"] > 0 else 0
         r["credit"] = -r["balance"] if r["balance"] < 0 else 0
         pre, _, rest = r["code"].partition(":")
-        r["account"] = f"{SUBLEDGER.get(pre, pre)} — chi tiết đối tượng" if _UUID_RE.fullmatch(rest) else r["code"]
+        r["account"] = f"{SUBLEDGER.get(pre, pre)} — chi tiết đối tượng" if _UUID_RE.fullmatch(rest) else r["name"]   # không lộ mã nội bộ (cash:bank)
     live = sum(1 for r in rows if r["balance"])
     return ui.table(rows, [
-        ui.col("account", "Tài khoản"), ui.col("name", "Tên / đối tượng"), ui.col("kind", "Loại", "badge", labels=kinds),
+        ui.col("name", "Tên / đối tượng"), ui.col("account", "Tài khoản"), ui.col("kind", "Loại", "badge", labels=kinds),
         ui.col("debit", "Dư Nợ", "money"), ui.col("credit", "Dư Có", "money"),
     ], title="Số dư sổ cái" + (f" · {inp.entity_code.strip().upper()}" if eid else ""), kpis=[ui.kpi("Tổng Nợ", sum(r["debit"] for r in rows), "money"),
                                    ui.kpi("Tổng Có", sum(r["credit"] for r in rows), "money"),
