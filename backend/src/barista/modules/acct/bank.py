@@ -675,6 +675,10 @@ async def source_flags(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str,
     for part in await ctx.plugs("acct.payout_flags", system=True, payable_ids=[str(x) for x in payable_ids]):
         for r in part or []:
             got = out.setdefault(str(r["payable_id"]), {"ref": r.get("ref", ""), "flags": [], "blocks": []})
+            if "payment_limit" in r:
+                if "payment_limit" in got:
+                    raise Invalid("Có nhiều hạn mức cho cùng một nghĩa vụ")
+                got["payment_limit"] = r["payment_limit"]
             if r.get("source_view"):
                 got["source_view"] = r["source_view"]
             if r.get("group_key") and r.get("group_title") and "group_key" not in got:
@@ -698,18 +702,22 @@ async def _count_flagged(ctx: Ctx, payable_ids: list[UUID]) -> int:
     return len(flagged)
 
 
-async def refuse_blocked(ctx: Ctx, payable_ids: list[UUID]) -> None:
+async def refuse_blocked(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str, Any]]:
     """BẤT BIẾN của gói nguồn (vd chi vượt quyền hưởng đã mở, gồm phần đã chi ở hệ cũ): có ⇒ từ chối. Gọi ở MỌI cửa lập chi (``prepare_payout``)."""
     got = await source_flags(ctx, payable_ids)
     hard = [f"{v['ref']}: {f}" if v["ref"] else f for v in got.values() for f in v["blocks"]]
     if hard:
         raise Invalid("Không chi được — " + "; ".join(hard[:5]))
+    return got
 
 
-async def flags_for_request(ctx: Ctx, payable_ids: list[UUID]) -> list[str]:
-    """Cảnh báo của các nghĩa vụ sắp xin chi ⇒ câu cho phiếu duyệt; công ty bật "chặn" ⇒ từ chối luôn."""
-    await refuse_blocked(ctx, payable_ids)   # báo sớm lúc xin; lúc lập chi (prepare_payout) kiểm lại — một cửa
-    got = await source_flags(ctx, payable_ids)
+async def flags_for_request(ctx: Ctx, payable_ids: list[UUID], *, limits: dict[str, Any] | None = None) -> list[str]:
+    """Nguồn giữ khóa hạn mức trong giao dịch. Chỉ một đề nghị mở trên mỗi nhóm có hạn mức."""
+    got = await refuse_blocked(ctx, payable_ids)
+    if limits is not None:
+        limits.update({k: v["payment_limit"] for k, v in got.items() if "payment_limit" in v})
+        if any(v["reserved"] for v in limits.values()):
+            raise Invalid("Đã có đề nghị chờ duyệt cho số dư này. Xử lý phiếu trước khi trình lại.")
     words = [f"{v['ref']}: {f}" if v["ref"] else f for v in got.values() for f in v["flags"]]
     if words and await company_settings.enabled(ctx.conn, ctx.p.tenant_id, HOLD):
         raise Invalid("Chưa chi được — " + "; ".join(words[:5]))

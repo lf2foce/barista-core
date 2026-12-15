@@ -58,7 +58,10 @@ async def _lock(ctx: Ctx, party: UUID, entity: UUID) -> None:
 
 
 def _payload(inp: Input) -> dict[str, Any]:
-    return json.loads(inp.model_dump_json())
+    data: dict[str, Any] = json.loads(inp.model_dump_json())
+    if isinstance(inp, Prepare) and not inp.limit_versions:
+        data.pop("limit_versions", None)  # giữ mã băm của lệnh đã lập trước nâng cấp
+    return data
 
 
 def _liability_of(row: dict[str, Any]) -> str:
@@ -456,6 +459,7 @@ class Prepare(Input):
     payable_ids: list[UUID] = Field(default_factory=list)
     # số người duyệt đã thấy cho TỪNG nghĩa vụ (lô gộp theo người nhận — rà Codex 06/12): lúc lập chi phải còn đúng từng số đó, không phân bổ lại
     payable_amounts: dict[str, int] = Field(default_factory=dict)
+    limit_versions: dict[str, str] = Field(default_factory=dict)
 
 
 @m.command(
@@ -536,7 +540,8 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
                 raise Invalid("Nghĩa vụ của đề nghị không còn khớp (sai pháp nhân / người nhận) — lập lại đề nghị chi")
             for p in obligations:
                 want = inp.payable_amounts[str(p["id"])]
-                if await _left(ctx, p["id"]) != want:
+                balance = await _left(ctx, p["id"])
+                if want <= 0 or want > balance or (want != balance and str(p["id"]) not in inp.limit_versions):
                     raise Invalid("Số còn phải trả của một nghĩa vụ đã đổi từ lúc xin duyệt — lập lại đề nghị chi")
                 allocations.append((p["id"], want))
             left = 0
@@ -550,7 +555,16 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
         # MỘT CỬA (review 10/11): mọi lần lập chi nghĩa vụ — đề nghị chi đơn / lô sau duyệt, rút ví — kiểm BẤT BIẾN "không chi vượt quyền đã mở" của gói nguồn
         # ngay đây, dưới khoá bên nhận, không phụ thuộc đường gọi hay cài đặt công ty
         from barista.modules.acct.bank import refuse_blocked
-        await refuse_blocked(ctx, [a for a, _ in allocations])
+        checks = await refuse_blocked(ctx, [a for a, _ in allocations])
+        versions = {}
+        for pid, amount in allocations:
+            limit = checks.get(str(pid), {}).get("payment_limit")
+            if limit is not None:
+                if amount > limit["max_vnd"]:
+                    raise Invalid("Số tiền vượt mức ký còn lại. Kiểm tra và lập lại đề nghị chi.")
+                versions[str(pid)] = limit["version"]
+        if versions != inp.limit_versions:
+            raise Invalid("Số dư hoặc mức ký đã đổi. Lập lại đề nghị chi từ số dư mới.")
         used = [p for p in obligations if p["id"] in {a for a, _ in allocations}]
         accts, marks = {_liability_of(p) for p in used}, {p["confidential"] for p in used}
         if len(accts) != 1 or len(marks) != 1:
@@ -1186,8 +1200,11 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
     if not (instruction := await _instruction(ctx, p["party_id"], inp.recipient_instruction)):
         raise Invalid("Người nhận chưa có tài khoản nhận tiền: ghi ở hồ sơ người đó (Cá nhân & tổ chức) hoặc gõ vào ô “Tài khoản nhận”")
     from barista.modules.acct.bank import flags_for_request
-    warn = await flags_for_request(ctx, [p["id"]])   # 0151: gói nguồn cảnh báo (vd giao dịch chưa xác nhận) ⇒ phiếu duyệt ghi rõ, công ty bật chặn ⇒ từ chối
-    data = {
+    limits: dict[str, Any] = {}
+    warn = await flags_for_request(ctx, [p["id"]], limits=limits)   # 0151: gói nguồn cảnh báo (vd giao dịch chưa xác nhận) ⇒ phiếu duyệt ghi rõ, công ty bật chặn ⇒ từ chối
+    if limits and inp.amount_vnd > limits[str(p["id"])]["max_vnd"]:
+        raise Invalid("Số tiền vượt mức ký còn lại")
+    data: dict[str, Any] = {
         "source": p["source"].split(".")[0] + ".payment",
         "party_id": str(p["party_id"]),
         "entity_id": str(p["entity_id"]),
@@ -1196,6 +1213,8 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
         "recipient_instruction": instruction,
         "payable_ids": [str(p["id"])],
     }
+    if limits:
+        data["limit_versions"] = {k: v["version"] for k, v in limits.items()}
     rid = await ctx.val(
         "INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id", (Jsonb(data), p["confidential"])
     )
@@ -1290,6 +1309,14 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     rows = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s) AND p.kind='payable'", (ids,))}
     if missing := [str(i) for i in ids if i not in rows or rows[i]["left_vnd"] <= 0]:
         raise Invalid(f"{len(missing)} nghĩa vụ không còn gì để chi hoặc không thấy")
+    from barista.modules.acct.bank import flags_for_request
+    limits: dict[str, Any] = {}
+    warn = await flags_for_request(ctx, ids, limits=limits)
+    for pid, limit in limits.items():
+        line = rows[UUID(pid)]
+        line["left_vnd"] = min(line["left_vnd"], limit["max_vnd"])
+        if line["left_vnd"] <= 0:
+            raise Invalid("Không còn mức ký để chi")
     # MỘT lệnh chi cho mỗi người nhận trong lô (rehearsal 06/12): kế toán chuyển một lần cho mỗi người ⇒ một UNC khớp một lệnh chi. Gộp các nghĩa vụ
     # cùng người nhận, pháp nhân, nguồn, tài khoản nợ và mức mật — đúng những thứ một lệnh chi phải chung (prepare_payout kiểm lại).
     groups: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -1305,6 +1332,9 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
             g["payable_amounts"][str(i)] = int(r["left_vnd"])
     batch = list(groups.values())
     for b in batch:
+        versions = {k: limits[k]["version"] for k in b["payable_ids"] if k in limits}
+        if versions:
+            b["limit_versions"] = versions
         b["recipient_instruction"] = await _instruction(ctx, UUID(b["party_id"]), inp.recipient_instruction)
     if lacking := sorted({b["party_id"] for b in batch if not b["recipient_instruction"]}):
         names = await ctx.call_system("parties.names", party_ids=lacking)
@@ -1314,9 +1344,7 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     marks = {rows[i]["confidential"] for i in ids}
     if len(marks) != 1:
         raise Invalid("Một lô không gộp nghĩa vụ khác mức mật")
-    from barista.modules.acct.bank import flags_for_request
-    warn = await flags_for_request(ctx, ids)
-    data = {"batch": batch, "label": inp.reason}
+    data: dict[str, Any] = {"batch": batch, "label": inp.reason}
     rid = await ctx.val("INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id",
                         (Jsonb(data), marks.pop()))
     shown = await _batch_preview(ctx, batch, total, inp.reason, warn)
@@ -1346,6 +1374,7 @@ async def execute_payment_batch(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, A
 
 
 class PayableIds(Input):
+    include_requests: bool = False
     reconciliation: bool = False
     payable_ids: list[UUID]
     settled_only: bool = False  # Căn cứ duyệt chỉ đọc số đã ghi, không cần tra tài khoản bên nhận.
@@ -1355,7 +1384,7 @@ class PayableIds(Input):
     "payable_states", resource="acct", title="Tình trạng chi của nghĩa vụ", internal=True, agent="deny", callers=("pay",), family="settlement",
     why="pay.run hiện 'đã chi chưa' của phiếu đã chốt; gói khai consumes(\"settlement\") (bộ kiểm 'đã chi đủ' của hồ sơ, cảnh báo chi vượt quyền đã mở — "
         "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
-        "mở), chỉ của nguồn caller; trả còn phải chi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
+        "mở), chỉ của nguồn caller; trả còn phải chi / đề nghị chờ duyệt nếu hỏi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
         "tài khoản ngân hàng.",
 )
 async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]:
@@ -1376,6 +1405,22 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]
     facts = {str(r["id"]): {"withheld_vnd": int(r["tax_vnd"]), "offset_vnd": int(r["offset_vnd"]),
                             "pending_vnd": int(r["pending_vnd"]), "paid_vnd": int(r["paid_vnd"]),
                             "paid_invoice_vnd": max(0, int(r["paid_vnd"]) - int(r["amount_vnd"])) if r["has_invoice"] else 0} for r in rows}
+    if inp.include_requests and facts:
+        # Chỉ số tiền của nghĩa vụ thuộc gói gọi. Không trả nội dung phiếu hoặc tài khoản.
+        reservations = await ctx.all(
+            """SELECT r.approval_id,pid,sum(coalesce(e->'payable_amounts'->>pid,e->>'amount_vnd')::bigint)::bigint AS amount
+                 FROM acct.payment_requests r
+                 CROSS JOIN LATERAL jsonb_array_elements(coalesce(payload->'batch',jsonb_build_array(payload))) e
+                 CROSS JOIN LATERAL jsonb_array_elements_text(e->'payable_ids') AS keys(pid)
+                WHERE r.status='requested' AND pid=ANY(%s::text[]) GROUP BY r.approval_id,pid""", (list(facts),)
+        )
+        # Lệnh lỗi khi duyệt đã hoàn tác nhưng không chạy on_reject. Phiếu đó không còn giữ tiền.
+        aids = list({r["approval_id"] for r in reservations if r["approval_id"]})
+        failed = await ctx.failed_approvals(aids)
+        for item in reservations:
+            if item["approval_id"] not in failed:
+                fact = facts[item["pid"]]
+                fact["requested_vnd"] = fact.get("requested_vnd", 0) + int(item["amount"])
     if inp.settled_only:
         # Khoản thu hồi khi giảm nghĩa vụ dùng cùng bút toán với dòng điều chỉnh.
         # Chỉ đọc nghĩa vụ đã lọc theo nguồn ở trên. Không nhân số tiền theo các lần chuyển.

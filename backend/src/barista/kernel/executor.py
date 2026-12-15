@@ -319,6 +319,15 @@ class Ctx:
         chuyển người, việc theo dõi (``ctx.notify`` và ``work.open`` đã tự im); đánh dấu dòng để vòng quét về sau không coi là việc vừa tới hạn."""
         return HISTORICAL.get()
 
+    async def failed_approvals(self, ids: list[UUID]) -> set[UUID]:
+        """Phiếu của chính module đã chạy lỗi sau duyệt. Chỉ trả mã đã hỏi, theo quyền đọc hiện tại."""
+        _, module, _ = sealed(self)
+        if not module or not ids:
+            return set()
+        rows = await self.all("""SELECT id FROM core.approvals WHERE id=ANY(%s) AND status='failed'
+                                  AND split_part(command,'.',1)=%s""", (ids, module))
+        return {r["id"] for r in rows}
+
     async def historical_subjects(self, event_type: str, subject_kind: str) -> list[UUID]:
         """Mã hồ sơ chỉ phát sinh sự kiện này khi nạp lịch sử. Có sự kiện thật cùng loại thì ưu tiên việc thật.
         Chỉ bên nghe đã khai báo, chạy bằng quyền hệ thống trong chính công ty. Không trả nội dung sự kiện.

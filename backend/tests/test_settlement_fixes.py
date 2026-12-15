@@ -171,3 +171,22 @@ async def test_party_directory_screen_and_member_cannot_be_stopped_here(who: Who
     stopped = await ok(ketoan, "parties.update", party_id=pid, display_name="Tên mới giả", active=False)
     assert "1.000.000" in stopped["warning"]
     assert "Tên mới giả" not in {o["label"] for o in await q(ketoan, "parties.options")}
+
+
+async def test_payout_source_limit_is_mandatory_even_for_implicit_allocations(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Đường lập chi trực tiếp cũng phải mang đúng phiên bản và không vượt hạn mức của nguồn."""
+    party_id, payable_row, _ = await payable(who)
+    key = str(payable_row["payable_id"])
+
+    async def flags(ctx: Any, payable_ids: list[Any]) -> dict[str, Any]:
+        assert [str(pid) for pid in payable_ids] == [key]
+        return {key: {"blocks": [], "flags": [], "payment_limit": {"max_vnd": 2_000_000, "version": "v2", "reserved": False}}}
+
+    monkeypatch.setattr("barista.modules.acct.bank.source_flags", flags)
+    for versions in ({}, {key: "v1"}):
+        with pytest.raises(Invalid, match="đã đổi"):
+            await prepared(who, party_id, 1_000_000, limit_versions=versions)
+    with pytest.raises(Invalid, match="vượt mức"):
+        await prepared(who, party_id, 2_000_001, limit_versions={key: "v2"})
+    payout = await prepared(who, party_id, 2_000_000, limit_versions={key: "v2"})
+    assert payout["amount_vnd"] == 2_000_000
