@@ -89,7 +89,7 @@ def read_grid(data: bytes) -> list[list[Any]]:
     if not data.startswith(b"PK"):
         return csv_grid(data)
     wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    return [list(values) for values in wb.worksheets[0].iter_rows(values_only=True)]
+    return [[im.excel_value(cell) for cell in row] for row in wb.worksheets[0].iter_rows()]
 
 
 def rows_of(grid: list[list[Any]]) -> list[dict[str, Any]]:
@@ -146,7 +146,9 @@ def map_rows(op: registry.Op, rows: list[dict[str, Any]], terms: Mapping[str, st
             if value is None or (isinstance(value, str) and not value.strip()):
                 continue
             s = specs[key]
-            if s["kind"] == "select" and "options" in s:
+            if s["kind"] == "percent" and isinstance(value, im.ExcelPercent):
+                value = value.points()
+            elif s["kind"] == "select" and "options" in s:
                 by_label = {norm(o["label"]): o["value"] for o in s["options"]} | {norm(o["value"]): o["value"] for o in s["options"]}
                 value = by_label.get(norm(value), value)
             elif s["kind"] == "multiselect" and isinstance(value, str):

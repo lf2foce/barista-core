@@ -39,12 +39,39 @@ def blank(v: Any) -> bool:
     return v is None or (isinstance(v, str) and not v.strip())
 
 
+class ExcelPercent(float):
+    """Giữ số thô cho lệnh đọc lưới riêng, chỉ đổi đơn vị khi khớp vào trường phần trăm."""
+
+    def points(self) -> float:
+        # Loại đuôi nhị phân khi khôi phục số theo độ chính xác của Excel.
+        return float(format(self * 100, ".15g"))
+
+
+_FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.|\[[^\]]*\]|[_*].')
+
+
+def excel_value(cell: Any) -> Any:
+    value = cell.value
+    if type(value) not in (int, float):
+        return value
+    fmt = cell.number_format or ""
+    if "%" in fmt:
+        # Dấu % được trích dẫn hoặc thoát chỉ là chữ. Các phần sau dấu ; dành cho số âm, số 0 và chữ.
+        parts = _FORMAT_LITERAL.sub("", fmt).split(";")
+        section = 1 if value < 0 and len(parts) >= 2 else 0
+        if "%" in parts[section]:
+            return ExcelPercent(value)
+    return value
+
+
 def cell_text(v: Any) -> str:
     """Ô → chữ cho người đọc: số nguyên không đuôi .0, ngày dd/mm/yyyy."""
     if v is None:
         return ""
     if isinstance(v, bool):
         return "có" if v else "không"
+    if isinstance(v, ExcelPercent):
+        return f"{v.points():.15g}%"
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     if isinstance(v, datetime):
@@ -73,7 +100,7 @@ def read_sheets(data: bytes, read_csv: Any) -> list[Sheet]:
     for ws in wb.worksheets:
         if getattr(ws, "sheet_state", "visible") != "visible":
             continue
-        grid = _trim([list(r[:MAX_COLS]) for _, r in zip(range(MAX_ROWS), ws.iter_rows(values_only=True), strict=False)])
+        grid = _trim([[excel_value(cell) for cell in r[:MAX_COLS]] for _, r in zip(range(MAX_ROWS), ws.iter_rows(), strict=False)])
         if grid:
             out.append(Sheet(ws.title, grid))
     if not out:
@@ -127,6 +154,8 @@ def sniff(v: Any) -> set[str]:
         return {"bool"}
     if isinstance(v, datetime | date):
         return {"date"}
+    if isinstance(v, ExcelPercent):
+        return {"percent"}
     if isinstance(v, int | float):
         out = {"number"}
         if float(v).is_integer():
