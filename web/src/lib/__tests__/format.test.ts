@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import * as f from "../format";
 
 describe("format (kiểu Việt Nam)", () => {
+  it("giữ đủ tám chữ số lẻ của tỷ lệ mà không thêm số 0", () => {
+    expect(f.cell(1.804, "percent")).toBe("1,804%");
+    expect(f.cell("33.33333333", "percent")).toBe("33,33333333%");
+    expect(f.cell(2, "percent")).toBe("2%");
+  });
   it("số có dấu chấm nghìn, phẩy thập phân", () => {
     expect(f.number(4500000000)).toBe("4.500.000.000");
     expect(f.number(2.345)).toBe("2,35");

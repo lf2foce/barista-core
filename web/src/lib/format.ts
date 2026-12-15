@@ -4,6 +4,7 @@ import type { Json, Kpi } from "./types";
 // 4.500.000.000 · 4,5 tỷ · 30/10/2026 · 2,3% · 0100 000 019. App chỉ trình bày, không tính số.
 
 const NUM = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
+const PERCENT = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 8 });
 export const number = (v: number): string => NUM.format(v);
 
 /** Tiền gọn: giữ đủ số lẻ để không lệch quá ~1% (rà UI 23/11: 4.500.000 đ từng hiện "5 tr", lệch 11%) — 4,55 tr · 45,5 tr · 455 tr · 4,55 tỷ.
@@ -123,7 +124,7 @@ export function cell(v: Json | undefined, format: string, labels?: Record<string
     }
     case "percent": {
       const n = toNumber(v);
-      return n === null ? text(v) : `${number(n)}%`;
+      return n === null ? text(v) : `${PERCENT.format(n)}%`;
     }
     case "date":
       return date(text(v));

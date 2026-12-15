@@ -266,6 +266,40 @@ async def test_existing_team_is_updated_safely_never_resets_unlisted_fields_and_
     assert again == "Marketing mới/marketing"
 
 
+async def test_large_plan_warns_only_during_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imports, "PREVIEW_SHARED_LIMIT", 1)
+    _, domain, w = await _company()
+    cmd = "admin.invite_user"
+    data = _xlsx({"Nhân sự": [["Email", "Họ tên", "Vai trò", "Đội"],
+                             [f"a@{domain}", "Thử Một", "sale", "KD-A"], [f"b@{domain}", "Thử Hai", "sale", "KD-A"]]})
+    plan = _plan(await _analyze(w["admin"], cmd, data))
+    for preview in (True, False):
+        result = await imports.run_plan(w["admin"], cmd, imports.read_all(data), plan, dry_run=preview)
+        assert result.output["summary"]["create"] == 2
+        assert bool(result.output.get("preview_warning")) is preview
+
+
+async def test_replayed_rows_are_skipped_in_preview_totals_and_history() -> None:
+    tid, domain, w = await _company()
+    admin = w["admin"]
+    cmd = "admin.invite_user"
+    rows = [["Email", "Họ tên", "Vai trò", "Đội"], [f"new@{domain}", "Thử Một", "sale", "KD-A"], [f"two@{domain}", "Thử Hai", "sale", "KD-A"]]
+    data = _xlsx({"Nhân sự": rows})
+    plan = _plan(await _analyze(admin, cmd, data))
+    first = await imports.run_plan(admin, cmd, imports.read_all(_xlsx({"Nhân sự": rows[:2]})), plan, dry_run=False)
+    assert first.output["summary"]["create"] == 1
+    for dry in (True, False):
+        result = await imports.run_plan(admin, cmd, imports.read_all(data), plan, dry_run=dry, file_name="retry.xlsx")
+        assert result.status == "ok", result.error
+        assert result.output["total"] == 2 and result.output["failed"] == 0
+        assert result.output["preview"][0]["action"] == "skip"
+        assert result.output["counts"] == {"skip": 1, "create": 1}
+
+    again = await imports.run_plan(admin, cmd, imports.read_all(data), plan, dry_run=False, file_name="again.xlsx")
+    assert again.output["counts"] == {"skip": 2} and again.output["ok"] == 0 and again.output["total"] == 2
+    assert await owner_val("SELECT count(*) FROM core.import_runs WHERE tenant_id=%s AND file_name='again.xlsx' AND total=2 AND ok=0 AND failed=0", (tid,)) == 1
+
+
 async def test_options_resolve_from_options_query_labels_once_per_distinct_value_and_real_run_waits_for_the_pick() -> None:
     _tid, d, w = await _company()
     admin = w["admin"]

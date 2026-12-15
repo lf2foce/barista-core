@@ -1,8 +1,7 @@
 """Nhập liệu hàng loạt (Excel / dán từ bảng tính) — chạy ĐÚNG lệnh như nhập tay, từng dòng một.
 
 * Cột khớp theo nhãn trường hoặc tên khoá (bỏ dấu, không phân biệt hoa thường); ô "lựa chọn" nhận cả chữ hiển thị.
-* Chạy thử (``dry_run``): chạy thật từng dòng trong điểm lưu rồi bỏ hết ⇒ báo lỗi y như lúc nhập thật (trùng SĐT,
-  căn đã bán, sai quyền…) mà không ghi gì.
+* Chạy thử (``dry_run``): hoàn tác toàn bộ. Với tệp lớn, hoàn tác sau từng dòng để giới hạn thời gian giữ khóa.
 * Nhập thật: mỗi dòng một giao dịch riêng với khoá chống lặp = nội dung dòng ⇒ nhập lại cùng file không nhân đôi,
   sửa dòng lỗi rồi nhập lại cả file chỉ chạy những dòng chưa vào. Mỗi lần nhập thật ghi NHẬT KÝ NHẬP (``core.import_runs`` + từng dòng — 0168 §2):
   ai, lệnh, file (sha256), số dòng vào / lỗi, dòng nào lỗi vì sao.
@@ -204,13 +203,16 @@ async def record_run(p: Principal, command: str, mapped: list[tuple[int, dict[st
     khi các dòng đã chạy — nhật ký hỏng không làm hỏng lần nhập (đã ghi), chỉ ghi log."""
     if not results:
         return
+    # Giữ nguyên kết quả API cũ (ok bao gồm dòng đã xử lý), nhật ký chỉ đếm lượt ghi mới.
+    results = [dict(r, status="skipped", error=_replay_reason(r["status"])) if _reused(r) else r for r in results]
     ok = sum(1 for r in results if r["status"] in ("ok", "pending_approval"))
+    skipped = sum(1 for r in results if r["status"] == "skipped")
     try:
         async with db.tenant_tx(p) as conn:
             got = await (await conn.execute(
                 """INSERT INTO core.import_runs (command, file_name, file_sha256, total, ok, failed, by_user, finished_at)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, now()) RETURNING id""",
-                (command, file_name[:300], file_sha256 if re.fullmatch(r"[0-9a-f]{64}", file_sha256) else "", len(results), ok, len(results) - ok,
+                (command, file_name[:300], file_sha256 if re.fullmatch(r"[0-9a-f]{64}", file_sha256) else "", len(results), ok, len(results) - ok - skipped,
                  p.user_id))).fetchone()
             assert got is not None
             run_id = got["id"]
@@ -224,29 +226,69 @@ async def record_run(p: Principal, command: str, mapped: list[tuple[int, dict[st
         log.exception("không ghi được nhật ký nhập cho %s", command)
 
 
+def _reused(row: dict[str, Any]) -> bool:
+    return bool(row.get("replayed")) and row["status"] in ("ok", "pending_approval")
+
+
+def _replay_reason(status: str) -> str:
+    return "Đã gửi duyệt trước đó" if status == "pending_approval" else "Đã nhập trước đó"
+
+
+PREVIEW_SHARED_LIMIT = 200
+
+
+def _preview_notice(independent: bool) -> dict[str, str]:
+    if not independent:
+        return {}
+    return {"preview_warning": f"Tệp có hơn {PREVIEW_SHARED_LIMIT} dòng. Đã kiểm từng dòng riêng, chưa kiểm hết các trường hợp trùng giữa các dòng. "
+                               "Khi nhập, hệ thống vẫn kiểm tra từng dòng trước khi ghi."}
+
+
 async def _run_rows(p: Principal, op: registry.Op, command: str, mapped: list[tuple[int, dict[str, Any]]], unknown: list[str],
-                    results: list[dict[str, Any]], *, dry_run: bool) -> Result:
+                    results: list[dict[str, Any]], *, dry_run: bool, independent: bool = False) -> Result:
+    independent = dry_run and (independent or len(mapped) > PREVIEW_SHARED_LIMIT)
     if dry_run:
         try:
             async with db.tenant_tx(p, rollback=True) as conn:
-                ctx = executor.core_ctx(conn, p, module=op.module)
+                # Tệp nhỏ giữ tác động của dòng hợp lệ cho dòng sau. Tệp lớn nhả khóa sau từng dòng.
+                # Tra cùng khoá của người nhập như khi ghi, kể cả lệnh không có khoá tự nhiên.
+                keys = {line: executor.scoped_key(p, _row_key(command, inp)) for line, inp in mapped}
+                previous = {row["key"]: row for row in await (await conn.execute(
+                    "SELECT key, input_hash, status FROM core.idempotency WHERE command = %s AND key = ANY(%s)",
+                    (command, list(keys.values())))).fetchall()}
                 # lệnh công ty đặt "phải duyệt": chạy thật mỗi dòng sẽ thành phiếu ⇒ xem trước vẫn chạy thử để bắt lỗi dữ liệu, báo "chờ duyệt"
                 # lệnh khai ``sensitive`` (0029): chỉ dòng nhạy cảm (vd mời lại người đã có với vai khác) mới thành phiếu
                 chain = await executor.approval_chain(conn, p, command)
+                seen: dict[str, str] = {}
                 for line, inp in mapped:
+                    ctx = executor.core_ctx(conn, p, module=op.module)
                     out: Any = None
                     ok_status = "ok"
                     try:
-                        async with conn.transaction():
+                        async with conn.transaction(force_rollback=independent):
+                            key = keys[line]
+                            if key in seen:
+                                results.append({"line": line, "status": seen[key], "error": None, "replayed": True})
+                                continue
+                            if prev := previous.get(key):
+                                if prev["input_hash"] != executor._input_hash(op.input.model_validate(inp).model_dump(mode="json")):
+                                    results.append({"line": line, "status": "conflict", "error": "Khoá chống lặp đã dùng cho dữ liệu khác"})
+                                else:
+                                    results.append({"line": line, "status": prev["status"], "error": None, "replayed": True})
+                                continue
                             if chain and (op.sensitive is None or await op.sensitive(ctx, op.input.model_validate(inp))):
                                 ok_status = "pending_approval"
                             out = await invoke(ctx, command, inp, events=[], approval_handled=True)
-                            await check_deferred(conn)
-                            raise psycopg.Rollback()
+                            # Không để SET CONSTRAINTS ALL IMMEDIATE ảnh hưởng dòng sau.
+                            async with conn.transaction(force_rollback=True):
+                                await check_deferred(conn)
+                            if ok_status == "pending_approval":
+                                raise psycopg.Rollback()
                     except Exception as e:   # lỗi một dòng ⇒ ghi vào kết quả của DÒNG đó (map_error), các dòng khác vẫn chạy thử
                         r = map_error(e, op.input)
                         results.append({"line": line, "status": r.status, "error": r.error})
                     else:
+                        seen[keys[line]] = ok_status
                         results.append({"line": line, "status": ok_status, "output": jsonable(out)})
         except Exception as e:   # lỗi ngoài từng dòng ⇒ Result đã phân loại (map_error), giao dịch nhập quay lui
             return map_error(e, op.input)
@@ -256,7 +298,7 @@ async def _run_rows(p: Principal, op: registry.Op, command: str, mapped: list[tu
             results.append({"line": line, "status": r.status, "error": r.error, "replayed": r.replayed})
     ok = sum(1 for r in results if r["status"] in ("ok", "pending_approval"))
     return Result("ok", {"command": command, "title": op.title, "dry_run": dry_run, "total": len(results), "ok": ok,
-                         "failed": len(results) - ok, "unknown_columns": unknown, "rows": results})
+                         "failed": len(results) - ok, "unknown_columns": unknown, "rows": results, **_preview_notice(independent)})
 
 
 _THIN = Side(style="thin", color="999999")
@@ -977,11 +1019,12 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
         cls = await _classify(p, op, mapped, labels, bool(plan.get("overwrite")), fmap, country)
 
     results: list[dict[str, Any]] = []
+    independent = dry_run and len(mapped_all) > PREVIEW_SHARED_LIMIT
     token = executor.FROM_FILE.set(True)
     try:
         with executor.historical(executor.HISTORICAL.get()):
             if cls.create:
-                out = await _run_rows(p, op, command, cls.create, [], results, dry_run=dry_run)
+                out = await _run_rows(p, op, command, cls.create, [], results, dry_run=dry_run, independent=independent)
                 if out.status != "ok":
                     return out
             by_cmd: dict[str, list[tuple[int, dict[str, Any]]]] = {}
@@ -991,7 +1034,7 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
                 uop = registry.get(cmd)
                 if uop is None:
                     return Result("invalid", error=f"Lệnh cập nhật {cmd} không có")
-                out = await _run_rows(p, uop, cmd, rows_, [], results, dry_run=dry_run)
+                out = await _run_rows(p, uop, cmd, rows_, [], results, dry_run=dry_run, independent=independent)
                 if out.status != "ok":
                     return out
     finally:
@@ -1000,7 +1043,10 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
     action = {ln: "create" for ln, _ in cls.create} | {ln: "update" for ln, _, _, _ in cls.update}
     diffs = {ln: d for ln, _, _, d in cls.update} | {ln: d for ln, _, d, _, _ in cls.skip}
     for r in results:
-        r["action"] = action.get(r["line"], "create")
+        if _reused(r):
+            r.update(action="skip", status="skipped", error=_replay_reason(r["status"]))
+        else:
+            r["action"] = action.get(r["line"], "create")
         if r["line"] in diffs:
             r["diff"] = diffs[r["line"]]
         r.pop("output", None)
@@ -1017,7 +1063,7 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
                "failed": sum(1 for r in results if r["status"] not in good and r["status"] != "waiting" and r["action"] != "skip"),
                "waiting": len(waiting), "ignored": len(skipped)}
     data_by_line = dict(mapped)
-    ran = [r for r in results if r["action"] != "skip" and r["status"] != "waiting"]
+    ran = [r for r in results if (r["action"] != "skip" or r.get("replayed")) and r["status"] != "waiting"]
     if not dry_run and ran:
         await record_run(p, command, [(r["line"], data_by_line.get(r["line"], {})) for r in ran], ran, file_name=file_name, file_sha256=file_sha256)
         if plan.get("remember", True) and summary["create"] + summary["update"] > 0:
@@ -1038,6 +1084,7 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
     return Result("ok", {
         "command": command, "title": op.title, "dry_run": dry_run, "total": len(ran) + len(cls.skip) + len(waiting), "ok": summary["create"] + summary["update"],
         "failed": summary["failed"], "unknown_columns": [], "summary": summary, "rows": detail, "preview": head, "reasons": reasons, "skips": skips,
+        **_preview_notice(independent),
         "ignored": [{"line": ln, "reason": why} for ln, why in skipped[:20]], "unresolved": pending, "nothing": nothing, "overwrite": bool(plan.get("overwrite")),
         "dates": _date_report(date_infos, fmap), "key": _key_info(op), "counts": dict(Counter(r["action"] for r in results)),
     })

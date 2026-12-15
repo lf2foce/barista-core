@@ -22,7 +22,7 @@ from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.forms import field_specs
 
 ORIGIN = r"^[a-z][a-z0-9_]{1,39}$"
-ROW_STATUS = {"ok": "Vào", "pending_approval": "Chờ duyệt", "proposed": "Đề xuất", "invalid": "Sai dữ liệu", "conflict": "Xung đột",
+ROW_STATUS = {"ok": "Vào", "skipped": "Bỏ qua", "pending_approval": "Chờ duyệt", "proposed": "Đề xuất", "invalid": "Sai dữ liệu", "conflict": "Xung đột",
               "denied": "Không có quyền", "not_found": "Không thấy", "error": "Lỗi hệ thống", "failed": "Lỗi (hệ nguồn)"}
 
 
@@ -36,14 +36,14 @@ async def import_runs(ctx: Ctx, inp: RunsIn) -> dict[str, Any]:
     """Ai nhập file nào, lúc nào, bằng lệnh gì, bao nhiêu dòng vào / lỗi — gồm lô nhập của hệ cũ đã nạp."""
     rows = await ctx.all(
         """SELECT r.id, r.started_at, r.command, r.file_name, r.total, r.ok, r.failed, r.source, r.origin,
-                  coalesce(u.name, nullif(r.by_ref, '')) AS who
+                  r.total - r.ok - r.failed AS skipped, coalesce(u.name, nullif(r.by_ref, '')) AS who
            FROM core.import_runs r LEFT JOIN core.users u ON u.id = r.by_user
            WHERE (%(s)s = '' OR r.source = %(s)s) ORDER BY r.started_at DESC LIMIT %(n)s""", {"s": inp.source, "n": inp.limit})
     total = await ctx.one("SELECT count(*) AS runs, coalesce(sum(total), 0) AS lines, coalesce(sum(failed), 0) AS failed FROM core.import_runs"
                           " WHERE %(s)s = '' OR source = %(s)s", {"s": inp.source})
     return ui.table(rows, [
         ui.col("started_at", "Lúc", "datetime"), ui.col("who", "Người"), ui.col("command", "Lệnh / loại nhập"), ui.col("file_name", "File"),
-        ui.col("total", "Dòng", "number"), ui.col("ok", "Vào", "number"), ui.col("failed", "Lỗi", "number"),
+        ui.col("total", "Dòng", "number"), ui.col("ok", "Vào", "number"), ui.col("skipped", "Bỏ qua", "number"), ui.col("failed", "Lỗi", "number"),
         ui.col("source", "Nguồn", "badge", labels={"live": "Barista", "import": "Hệ khác"}, tones={"live": "blue", "import": "gray"}),
     ], title="Nhật ký nhập file", limit=inp.limit, kpis=[ui.kpi("Lần nhập", total["runs"] if total else 0), ui.kpi("Dòng", total["lines"] if total else 0),
                                                           ui.kpi("Dòng lỗi", total["failed"] if total else 0)],

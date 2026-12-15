@@ -60,13 +60,15 @@ enum WA {
 
 /// Định dạng số / ngày kiểu Việt Nam: 4.500.000.000 · 4,5 tỷ · 30/10/2026 · 2,3%.
 enum Fmt {
-    private static let grouping: NumberFormatter = {
+    private static func decimalFormatter(_ digits: Int) -> NumberFormatter {
         let f = NumberFormatter()
         f.numberStyle = .decimal
         f.locale = Locale(identifier: "vi_VN")
-        f.maximumFractionDigits = 2
+        f.maximumFractionDigits = digits
         return f
-    }()
+    }
+    private static let grouping = decimalFormatter(2)
+    private static let percent = decimalFormatter(8)
 
     static func number(_ v: Double) -> String { grouping.string(from: NSNumber(value: v)) ?? "\(v)" }
 
@@ -150,7 +152,7 @@ enum Fmt {
         if let l = labels?[v.text] { return l }
         switch format {
         case "money", "number": return v.double.map(number) ?? v.text
-        case "percent": return v.double.map { number($0) + "%" } ?? v.text
+        case "percent": return v.double.flatMap { percent.string(from: NSNumber(value: $0)) }.map { $0 + "%" } ?? v.text
         case "date": return date(v.text)
         case "datetime": return datetime(v.text)
         case "phone": return phone(v.text)

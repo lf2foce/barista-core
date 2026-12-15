@@ -33,6 +33,22 @@ async def _count_leads(tenant) -> int:
     return await owner_val("SELECT count(*) FROM crm.leads WHERE tenant_id = %s", (tenant,))
 
 
+async def test_large_preview_releases_each_row_but_actual_write_checks_duplicates(who: Who) -> None:
+    sale = await who("sale1")
+    phone = fresh_phone()
+    pair = [{"Họ tên khách": name, "SĐT": phone} for name in ("Thử A", "Thử B")]
+    rows = pair + [pair[0]] * (imports.PREVIEW_SHARED_LIMIT - 2)
+    before = await _count_leads(sale.tenant_id)
+    small = await imports.run_import(sale, "crm.create_lead", rows, dry_run=True)
+    assert "preview_warning" not in small.output and small.output["rows"][1]["status"] == "conflict"
+    large = await imports.run_import(sale, "crm.create_lead", [*rows, pair[0]], dry_run=True)
+    assert large.output["preview_warning"] and large.output["rows"][1]["status"] == "ok"
+    assert large.output["rows"][-1]["replayed"] and await _count_leads(sale.tenant_id) == before
+    actual = await imports.run_import(sale, "crm.create_lead", pair, dry_run=False)
+    assert "preview_warning" not in actual.output and actual.output["rows"][1]["status"] == "conflict"
+    assert await _count_leads(sale.tenant_id) == before + 1
+
+
 async def test_import_dry_run_reports_real_errors_and_writes_nothing(who: Who) -> None:
     sale1 = await who("sale1")
     dup = fresh_phone()
@@ -43,9 +59,11 @@ async def test_import_dry_run_reports_real_errors_and_writes_nothing(who: Who) -
         {"Họ tên khách": "Khách nhập 3 trùng", "SĐT": dup},
     ]
     before = await _count_leads(sale1.tenant_id)
+    repeated = await imports.run_import(sale1, "crm.create_lead", [rows[0], rows[0]], dry_run=True)
+    assert repeated.output["rows"][1]["replayed"] is True
     r = await imports.run_import(sale1, "crm.create_lead", rows, dry_run=True)
     out = r.output
-    assert [x["status"] for x in out["rows"]] == ["ok", "invalid", "ok", "ok"]  # chạy thử mỗi dòng độc lập (đã rollback)
+    assert [x["status"] for x in out["rows"]] == ["ok", "invalid", "ok", "conflict"]  # thấy cả SĐT trùng trong tệp
     assert "SĐT" in out["rows"][1]["error"]
     assert out["unknown_columns"] == ["Cột lạ"]
     assert await _count_leads(sale1.tenant_id) == before
@@ -56,8 +74,9 @@ async def test_import_dry_run_reports_real_errors_and_writes_nothing(who: Who) -
     src = await owner_val("SELECT l.source FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE c.name = 'Khách nhập 1'")
     assert src == "ads"  # nhãn "Quảng cáo" → giá trị
 
-    again = await imports.run_import(sale1, "crm.create_lead", rows, dry_run=False)
+    again = await imports.run_import(sale1, "crm.create_lead", rows, dry_run=False, file_name="again-leads.xlsx")
     assert again.output["rows"][0]["replayed"] is True  # nhập lại cùng file: không nhân đôi
+    assert await owner_val("SELECT count(*) FROM core.import_runs WHERE tenant_id=%s AND file_name='again-leads.xlsx' AND total=4 AND ok=0 AND failed=2", (sale1.tenant_id,)) == 1
     assert await _count_leads(sale1.tenant_id) == before + 2
 
 

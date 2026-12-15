@@ -464,6 +464,7 @@ export function ImportWizard({
             </div>
           ))}
 
+          {report.preview_warning && <p role="status" className="t14 rounded-lg border border-border bg-accent px-3 py-2">{report.preview_warning}</p>}
           {report.nothing ? <p className="t14 rounded-lg border border-border bg-accent px-3 py-2">{report.nothing}</p> : null}
           {report.plan_view ? null : (
           <div className="overflow-x-auto rounded-lg border border-border">

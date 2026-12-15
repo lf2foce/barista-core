@@ -639,6 +639,7 @@ export type ImportPlanReport = {
   rows: ImportRowResult[];
   /** một dòng để nói VÌ SAO không có gì để nhập (null khi có dòng nhập được) */
   nothing: string | null;
+  preview_warning?: string;
   preview: { line: number; action: string; status: string; error?: string | null; values: { label: string; text: string }[] }[];
   reasons: { reason: string; count: number; lines: number[] }[];
   skips: { reason: string; count: number; lines: number[]; rows: { line: number; who?: string; note?: string }[] }[];

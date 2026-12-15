@@ -3,6 +3,12 @@ import XCTest
 
 /// Hợp đồng thẻ 0166 / 0173: khối có `w` (bề rộng 1–12), biểu đồ "combo" (as / axis / unit_right), scatter (`x`), treemap, lọc chéo (`pick`).
 final class CardLayoutContractTests: XCTestCase {
+    func testPercentPrecision() {
+        XCTAssertEqual(Fmt.cell(.number(1.804), "percent"), "1,804%")
+        XCTAssertEqual(Fmt.cell(.number(33.33333333), "percent"), "33,33333333%")
+        XCTAssertEqual(Fmt.cell(.number(2), "percent"), "2%")
+    }
+
     private func card(_ blocks: String) throws -> CardPage {
         let json = """
         {"kind":"card","title":"t","subtitle":"","icon":"","actions":[],"open":[],"blocks":\(blocks)}

@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from io import BytesIO
 from typing import Any
 from uuid import UUID
@@ -728,7 +729,16 @@ def narrow_options(rows: Any, q: str = "", limit: int = 0) -> Any:
 
 _THIN = Side(style="thin", color="999999")
 _BOX = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
-_XLSX_FMT = {"money": "#,##0", "number": "#,##0", "percent": "0.00%", "date": "dd/mm/yyyy", "datetime": "dd/mm/yyyy hh:mm"}
+_XLSX_FMT = {"money": "#,##0", "number": "#,##0", "date": "dd/mm/yyyy", "datetime": "dd/mm/yyyy hh:mm"}
+
+
+def _percent_display(value: Any) -> tuple[str, int]:
+    # Đo trên phần trăm trước khi chia 100 để không lộ sai số nhị phân của phép chia.
+    shown = format(Decimal(format(float(value), ".15g")), "f")
+    digits = len(shown.partition(".")[2])
+    if digits > 15:
+        return "0.##############E+00%", 26
+    return ("0." + "0" * digits + "%" if digits else "0%"), len(shown) + 3
 
 
 def _cell_value(c: dict[str, Any], v: Any, country: str | None = None) -> Any:
@@ -783,6 +793,10 @@ def _sheet(ws: Any, page: dict[str, Any], country: str | None = None) -> None:
             cell.border = _BOX
             if f := _XLSX_FMT.get(c["format"]):
                 cell.number_format = f
+            if c["format"] == "percent" and cell.value is not None:
+                cell.number_format, width = _percent_display(r[c["key"]])
+                column = ws.column_dimensions[get_column_letter(j)]
+                column.width = max(column.width, min(40, width))
             if c["format"] == "phone":
                 cell.number_format = "@"   # định dạng Văn bản: mở file rồi sửa ô cũng không mất số 0 đầu
     ws.freeze_panes = "A2"
