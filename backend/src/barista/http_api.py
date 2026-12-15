@@ -674,7 +674,11 @@ async def query(name: str, request: Request, x_dev_user: DevUser = None, x_tenan
 async def query_xlsx(name: str, request: Request, x_dev_user: DevUser = None, x_tenant_id: TenantId = None) -> Response:
     p = await current(x_dev_user, x_tenant_id, request)
     body = await request.json() if await request.body() else {}
-    r = await executor.query(p, name, body)
+    token = ui._EXPORT_XLSX.set(True)
+    try:
+        r = await executor.query(p, name, body)
+    finally:
+        ui._EXPORT_XLSX.reset(token)
     if not r.ok:
         return _result(r)
     if not isinstance(r.output, dict) or r.output.get("kind") != "table":

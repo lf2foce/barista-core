@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Pill, ErrorLine } from "@/components/primitives";
+import { TableTools, useReloadAfterChild } from "@/components/pages/table-tools";
 import { PageContent } from "@/components/pages/page-content";
 import { usePage } from "@/hooks/use-page";
 import { undoOfOutput } from "@/lib/autonomy";
@@ -89,7 +90,8 @@ function FormDialog({ req }: { req: FormRequest }) {
 /** Mở chi tiết từ một dòng / nút (OpenSheet.swift): trang chi tiết hoặc thẻ trong hộp thoại lớn. */
 function PageDialog({ req }: { req: PageRequest }) {
   const { closePage } = useDesk();
-  const { page, error, errorAt, loading, reload } = usePage(req.query, req.input);
+  const { page, error, errorAt, loading, reload, more } = usePage(req.query, req.input);
+  useReloadAfterChild(reload, req.id);
   // Soạn với AI / văn bản mở vào màn Soạn thảo (agent bên trái + văn bản bên phải): hai cột cần chỗ
   const wide = page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || (b.type === "word" && !!b.studio && !!b.documentId));
   const guard = useOpenGuard(() => closePage(req.id));
@@ -102,7 +104,8 @@ function PageDialog({ req }: { req: PageRequest }) {
           <DialogDescription className="sr-only">Chi tiết đọc đúng quyền của bạn</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <PageContent page={page} error={error} errorAt={errorAt} loading={loading} embedded onChanged={reload} onRetry={reload} onClose={() => closePage(req.id)} />
+          {page?.kind === "table" && !error ? <TableTools page={page} query={req.query} input={req.input} onChanged={reload} /> : null}
+          <PageContent page={page} onMore={more} error={error} errorAt={errorAt} loading={loading} embedded onChanged={reload} onRetry={reload} onClose={() => closePage(req.id)} />
         </div>
       </DialogContent>
     </Dialog>

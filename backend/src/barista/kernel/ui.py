@@ -677,6 +677,7 @@ class Paging:
     limit: int = 300
 
 
+_EXPORT_XLSX: ContextVar[bool] = ContextVar("barista_export_xlsx", default=False)
 _PAGING: ContextVar[Paging | None] = ContextVar("barista_ui_paging", default=None)
 
 
@@ -790,6 +791,8 @@ def _sheet(ws: Any, page: dict[str, Any], country: str | None = None) -> None:
     for i, r in enumerate(page["rows"], 2):
         for j, c in enumerate(cols, 1):
             cell = ws.cell(row=i, column=j, value=_cell_value(c, r.get(c["key"]), country))
+            if cell.data_type == "f":   # Dữ liệu do người dùng nhập, kể cả chuỗi bắt đầu bằng dấu =.
+                cell.data_type = "s"
             cell.border = _BOX
             if f := _XLSX_FMT.get(c["format"]):
                 cell.number_format = f

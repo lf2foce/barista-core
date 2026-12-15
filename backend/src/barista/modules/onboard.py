@@ -12,6 +12,7 @@
 Module không biết gói / module nào khác: bước chuyển và việc của gói đọc từ sổ đăng ký.
 """
 
+import hashlib
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -99,6 +100,7 @@ ReviewAction = Literal["info", "verify", "pay", "collect", "book"]
 
 
 class ReviewPolicy(Input):
+    review_groups: list[Key] = field("Thực thể cho phép xác nhận theo nguyên nhân", [], max_length=200)
     required_settings: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,99}$")]] = field("Điều kiện cần bật", [], max_length=100)
     review_actions: dict[str, ReviewAction] = field("Việc bị ảnh hưởng theo thực thể", {})
 
@@ -123,10 +125,10 @@ async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
         raise Invalid("Lượt toàn bộ cần ít nhất một chỉ số đối chiếu bắt buộc")
     await ctx.exec("UPDATE onboard.runs SET status = 'failed', error = 'Bị thay bằng lượt mới (lượt cũ không chạy xong)', finished_at = now()"
                    " WHERE source = %s AND status = 'running'", (inp.source,))
-    rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, scope, required_metrics, source_cut_at, mapping_version, by_user, required_settings, review_actions)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+    rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, scope, required_metrics, source_cut_at, mapping_version, by_user, required_settings, review_actions, review_groups)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                         (inp.source, inp.kind, inp.scope, sorted(set(inp.required_metrics)), inp.source_cut_at, inp.mapping_version, inp.by_user,
-                         sorted(set(inp.required_settings)), Jsonb(inp.review_actions)))
+                         sorted(set(inp.required_settings)), Jsonb(inp.review_actions), sorted(set(inp.review_groups))))
     return {"run_id": rid}
 
 
@@ -137,10 +139,10 @@ class AttachPolicy(ReviewPolicy):
 @m.command("attach_policy", resource="onboard", action="manage", title="Bổ sung điều kiện cho lượt thử cũ", internal=True, agent="deny")
 async def attach_policy(ctx: Ctx, inp: AttachPolicy) -> dict[str, Any]:
     await _sign_state(ctx, inp.run_id)
-    changed = await ctx.exec("""UPDATE onboard.runs SET required_settings=%s, review_actions=%s
-        WHERE id=%s AND kind='mock' AND cardinality(required_settings)=0 AND review_actions='{}'
+    changed = await ctx.exec("""UPDATE onboard.runs SET required_settings=%s, review_actions=%s, review_groups=%s
+        WHERE id=%s AND kind='mock' AND cardinality(required_settings)=0 AND cardinality(review_groups)=0 AND review_actions='{}'
           AND NOT EXISTS (SELECT FROM onboard.exception_reviews WHERE run_id=%s)""",
-        (sorted(set(inp.required_settings)), Jsonb(inp.review_actions), inp.run_id, inp.run_id))
+        (sorted(set(inp.required_settings)), Jsonb(inp.review_actions), sorted(set(inp.review_groups)), inp.run_id, inp.run_id))
     if not changed:
         raise Conflict("Chỉ bổ sung cho lượt thử cũ chưa có điều kiện và chưa xử lý")
     return {"run_id": inp.run_id}
@@ -234,6 +236,7 @@ async def pending_map(ctx: Ctx, inp: SourceIn) -> dict[str, Any]:
 
 
 class ExceptionRow(BaseModel):
+    source_hash: str | None = None
     amount_vnd: int | None = None
     entity: str
     source_id: str = ""
@@ -251,8 +254,8 @@ async def add_exceptions(ctx: Ctx, inp: AddExceptions) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM onboard.runs WHERE id=%s AND status='running' FOR UPDATE", (inp.run_id,)):
         raise Conflict("Chỉ thêm ngoại lệ khi đang chạy")
     for r in inp.rows:
-        await ctx.exec("INSERT INTO onboard.exceptions (run_id, entity, source_id, reason, detail, amount_vnd) VALUES (%s, %s, %s, %s, %s, %s)",
-                       (inp.run_id, r.entity, r.source_id[:200], r.reason, r.detail[:2000], r.amount_vnd))
+        await ctx.exec("INSERT INTO onboard.exceptions (run_id, entity, source_id, reason, detail, amount_vnd, source_hash) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                       (inp.run_id, r.entity, r.source_id[:200], r.reason, r.detail[:2000], r.amount_vnd, r.source_hash))
     return {"written": len(inp.rows)}
 
 
@@ -277,6 +280,46 @@ class ReconRow(BaseModel):
     note: str = ""
 
 
+async def _inherit_reviews(ctx: Ctx, run_id: UUID) -> int:
+    """Chỉ kế thừa dòng đã xác nhận ở lượt toàn bộ liền trước. Biên bản lượt mới vẫn cần ký riêng."""
+    previous = await ctx.val("""
+        SELECT p.id FROM onboard.runs r
+        JOIN LATERAL (
+            SELECT * FROM onboard.runs a WHERE a.tenant_id=r.tenant_id AND a.source=r.source
+                AND a.started_at<r.started_at AND a.scope='full'
+            ORDER BY a.started_at DESC,a.id DESC LIMIT 1
+        ) p ON true
+        WHERE r.id=%s AND r.scope='full' AND r.status='done' AND r.mapping_version<>''
+          AND p.status='done' AND p.mapping_version=r.mapping_version AND p.review_groups=r.review_groups
+          AND p.review_actions=r.review_actions AND p.required_settings=r.required_settings
+          AND EXISTS (SELECT FROM onboard.exception_reviews v WHERE v.run_id=p.id AND v.status='accepted')
+        """, (run_id,))
+    if previous is None:
+        return 0
+    # Ghép theo khóa một lần. Hai lượt vừa ghi có thể chưa có thống kê, tự nối bảng dễ quét lại từng lượt cho mỗi dòng.
+    return await ctx.exec("""
+        WITH pairs AS (
+            SELECT tenant_id,max(id) FILTER (WHERE run_id=%s) AS new_id, max(id) FILTER (WHERE run_id=%s) AS old_id
+            FROM onboard.exceptions
+            WHERE run_id IN (%s,%s) AND source_id<>''
+            GROUP BY tenant_id,entity,source_id
+            HAVING count(*)=2 AND count(DISTINCT run_id)=2
+               AND count(source_hash)=2 AND min(source_hash)=max(source_hash)
+               AND min(reason)=max(reason) AND min(reason) NOT IN ('duplicate','needs_approval','retry_conflict')
+               AND min(detail)=max(detail)
+               AND (count(amount_vnd)=0 OR (count(amount_vnd)=2 AND min(amount_vnd)=max(amount_vnd)))
+        )
+        INSERT INTO onboard.exception_reviews
+            (run_id,exception_id,status,handler,reviewed_by,note,grouped,at,batch_hash,inherited_run_id,inherited_exception_id)
+        SELECT %s,p.new_id,'accepted',v.handler,v.reviewed_by,v.note,v.grouped,v.at,v.batch_hash,v.run_id,v.exception_id
+        FROM pairs p JOIN LATERAL (
+            SELECT * FROM onboard.exception_reviews a
+            WHERE a.tenant_id=p.tenant_id AND a.run_id=%s AND a.exception_id=p.old_id AND a.status='accepted' LIMIT 1
+        ) v ON true
+        WHERE (v.tenant_id,v.reviewed_by) IN (SELECT tenant_id,user_id FROM core.memberships WHERE active)
+        """, (run_id, previous, run_id, previous, run_id, previous))
+
+
 class FinishRun(Input):
     run_id: UUID = field("Lượt", hidden=True)
     status: Literal["done", "failed"] = field("Trạng thái")
@@ -298,7 +341,8 @@ async def finish_run(ctx: Ctx, inp: FinishRun) -> dict[str, Any]:
                        (inp.run_id, r.metric, r.label[:160], r.period, r.source_value, r.target_value, r.tolerance_pct, r.status, r.note[:500]))
     await ctx.exec("UPDATE onboard.runs SET status = %s, error = %s, counts = %s, finished_at = now() WHERE id = %s",
                    (inp.status, inp.error, Jsonb(inp.counts), inp.run_id))
-    return {"run_id": inp.run_id, "mismatches": sum(1 for r in inp.recon if r.status != "khop")}
+    inherited = await _inherit_reviews(ctx, inp.run_id) if inp.status == "done" else 0
+    return {"run_id": inp.run_id, "inherited": inherited, "mismatches": sum(1 for r in inp.recon if r.status != "khop")}
 
 
 # ── Đọc: lượt chuyển, đối chiếu, ngoại lệ ──
@@ -391,7 +435,7 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
                                    + (f", {r['approved_name']} duyệt" if r["approved_name"] else "")))
     elif r["status"] == "done" and r["exceptions"] > r["reviewed"]:
         blocks.append(ui.b_callout("warn", f"Còn {r['exceptions'] - r['reviewed']} dòng chưa xác nhận",
-                                   "Mở sổ ngoại lệ để xử lý. Chỉ xác nhận theo nhóm đối với thông tin cùng nguyên nhân, không có số tiền."))
+                                   "Mở sổ ngoại lệ để xử lý. Xem từng nguyên nhân và kiểm danh sách trước khi xác nhận."))
     elif r["status"] == "done" and not _clean(r):
         blocks.append(ui.b_callout("warn", "Còn chỉ số lệch / dòng ngoại lệ chưa ký",
                                    "Sửa ở nguồn rồi chạy lại hoặc trình biên bản kèm căn cứ cho người duyệt."))
@@ -465,10 +509,23 @@ async def run_subject(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
             "open": {"query": "onboard.run", "input": {"run_id": str(inp.subject_id)}}}
 
 
+CAUSE = "encode(sha256(convert_to(e.detail,'UTF8')),'hex')"
+GROUPABLE = "(e.entity=ANY(r.review_groups) OR (" + ACTION + "='info' AND e.amount_vnd IS NULL))"
+
+
+def _batch_hash(rows: list[dict[str, Any]]) -> str:
+    batch = ",".join(f"{r['id']}:{r['rev']}" for r in rows)
+    return hashlib.sha256(batch.encode()).hexdigest()
+
+
 class ReviewIn(RunIn):
     exception_id: int | None = field("Số dòng", None, ge=1, le=9223372036854775807)
+    line_ids: str = field("Hoặc danh sách số dòng đã kiểm", "", kind="textarea", max_length=6400,
+                          help="Dán tối đa 300 số từ cột Số dòng trong Excel, cách nhau bằng dấu phẩy hoặc xuống dòng.")
     entity: str = field("Thực thể", "", hidden=True)
     reason: str = field("Nguyên nhân", "", hidden=True)
+    cause: str = field("Chi tiết", "", hidden=True, max_length=64)
+    token: str = field("Danh sách đã xem", "", hidden=True, max_length=64)
     status: Literal["assigned", "waiting", "accepted"] = field("Xử lý", options=REVIEW)
     handler: str = field("Email người phụ trách", "", max_length=254, help="Để trống nếu anh chị trực tiếp xử lý")
     note: str = field("Căn cứ và kết luận", max_length=1000)
@@ -478,7 +535,7 @@ class ReviewIn(RunIn):
            title="Xử lý ngoại lệ", agent="deny", irreversible=True,
            effect="Xác nhận được ghi vào biên bản và không thể gỡ. Không thay đổi dữ liệu nguồn hay cho phép chi.")
 async def review_exception(ctx: Ctx, inp: ReviewIn) -> dict[str, Any]:
-    """Xác nhận một dòng hoặc nhóm thông tin cùng nguyên nhân. Chỉ người phụ trách xác nhận."""
+    """Xác nhận theo số dòng đã kiểm hoặc nhóm cùng nguyên nhân. Chỉ người phụ trách xác nhận."""
     await _sign_state(ctx, inp.run_id)
     if not ctx.p.user_id or len(inp.note.strip()) < 3:
         raise Invalid("Cần người xử lý và căn cứ cụ thể")
@@ -488,28 +545,43 @@ async def review_exception(ctx: Ctx, inp: ReviewIn) -> dict[str, Any]:
                                     WHERE m.active AND lower(u.email)=lower(%s)""", (inp.handler.strip(),))
         if handler is None:
             raise Invalid("Không tìm thấy người phụ trách trong công ty")
-    grouped = inp.exception_id is None
-    if grouped:
-        if not inp.entity or not inp.reason:
-            raise Invalid("Chọn một dòng hoặc nhóm cùng thực thể và nguyên nhân")
-        where, args = "e.entity=%s AND e.reason=%s", (inp.entity, inp.reason)
-    else:
-        where, args = "e.id=%s", (inp.exception_id,)
-    rows = await ctx.all("SELECT e.id,e.amount_vnd,v.handler," + ACTION + " AS impact" + CURRENT_REVIEW +
-                         " WHERE e.run_id=%s AND v.status IS DISTINCT FROM 'accepted' AND " + where, (inp.run_id, *args))
-    if not rows:
-        raise Conflict("Không còn dòng cần xử lý trong lượt này")
-    if grouped and any(r["impact"] != "info" or r["amount_vnd"] is not None for r in rows):
-        raise Invalid("Hồ sơ hoặc khoản tiền cần xác nhận từng dòng")
+    ids = [inp.exception_id] if inp.exception_id is not None else []
+    if inp.line_ids.strip():
+        parts = inp.line_ids.replace(",", " ").split()
+        if ids or not 1 <= len(parts) <= 300 or any(not x.isdecimal() or len(x) > 19 or not 1 <= int(x) < 2**63 for x in parts):
+            raise Invalid("Chọn một số dòng hoặc nhập danh sách tối đa 300 số hợp lệ")
+        ids = [int(x) for x in parts]
+        if len(set(ids)) != len(ids):
+            raise Invalid("Danh sách có số dòng lặp")
+    if (not ids and not (inp.token and inp.cause and inp.entity and inp.reason)) or (ids and inp.token):
+        raise Invalid("Chọn dòng đã kiểm hoặc mở đúng nhóm nguyên nhân")
+    rows = await ctx.all("SELECT e.id,coalesce(v.revision,0) AS rev,v.handler," + GROUPABLE + " AS allowed" + CURRENT_REVIEW +
+                         " WHERE e.run_id=%s AND v.status IS DISTINCT FROM 'accepted' AND (%s OR e.id=ANY(%s::bigint[]))"
+                         " AND (%s='' OR e.entity=%s) AND (%s='' OR e.reason=%s) AND (%s='' OR " + CAUSE + "=%s) ORDER BY e.id",
+                         (inp.run_id, not ids, ids, inp.entity, inp.entity, inp.reason, inp.reason, inp.cause, inp.cause))
+    if not rows or (ids and len(rows) != len(ids)) or (not ids and inp.token != _batch_hash(rows)):
+        raise Conflict("Danh sách đã thay đổi hoặc có dòng ngoài nhóm. Mở lại để kiểm tra.")
+    if not ids and not all(r["allowed"] for r in rows):
+        raise Invalid("Chỉ xác nhận từng dòng hoặc theo danh sách số dòng đã kiểm")
     if inp.status == "accepted" and (handler != ctx.p.user_id or any(r["handler"] not in (None, handler) for r in rows)):
         raise Denied("Chỉ người phụ trách được xác nhận. Giao lại trước nếu đổi người.")
-    await ctx.exec("""INSERT INTO onboard.exception_reviews(run_id,exception_id,status,handler,reviewed_by,note,grouped)
-                      SELECT %s, id, %s, %s, %s, %s, %s FROM unnest(%s::bigint[]) AS t(id)""",
-                   (inp.run_id, inp.status, handler, ctx.p.user_id, inp.note.strip(), grouped, [r["id"] for r in rows]))
+    await ctx.exec("""INSERT INTO onboard.exception_reviews(run_id,exception_id,status,handler,reviewed_by,note,grouped,batch_hash)
+                      SELECT %s, id, %s, %s, %s, %s, %s, %s FROM unnest(%s::bigint[]) AS t(id)""",
+                   (inp.run_id, inp.status, handler, ctx.p.user_id, inp.note.strip(), not ids or len(ids) > 1, _batch_hash(rows), [r["id"] for r in rows]))
     return {"run_id": inp.run_id, "count": len(rows), "summary": f"{REVIEW[inp.status]} · {len(rows)} dòng"}
 
 
+def _caption(g: dict[str, Any]) -> str:
+    return f"{IMPACT[g['impact']]} · {g['entity']} · {REASONS[g['reason']]} · {g['detail']}"
+
+
+def _totals(g: dict[str, Any]) -> str:
+    known = f"{g['known']:,} đ".replace(",", ".") if g['known'] is not None else "chưa có số tiền"
+    return f"{g['waiting']} chưa xác nhận / {g['n']} dòng · Phần chưa xác nhận có {known}, {g['unknown']} dòng chưa rõ tiền"
+
+
 class ExceptionsIn(RunIn):
+    cause: str = field("Chi tiết", "", hidden=True, max_length=64)
     reason: str = field("Lý do", "", options={"": "Mọi lý do", **REASONS})
     entity: str = field("Thực thể", "", max_length=40)
     status: str = field("Xử lý", "", options={"": "Mọi trạng thái", **STATUS})
@@ -521,39 +593,69 @@ async def exceptions(ctx: Ctx, inp: ExceptionsIn) -> dict[str, Any]:
     """Sổ ngoại lệ theo tác động, nguyên nhân, trạng thái và người phụ trách. Số tiền lấy từ dòng nguồn nếu có."""
     pg = ui.paging() or ui.Paging(0, EXCEPTION_PAGE)
     where = (" WHERE e.run_id=%s AND (%s='' OR e.reason=%s) AND (%s='' OR e.entity=%s)"
-             " AND (%s='' OR coalesce(v.status,'open')=%s) AND (%s='' OR " + ACTION + "=%s)")
-    args = (inp.run_id, inp.reason, inp.reason, inp.entity, inp.entity, inp.status, inp.status, inp.impact, inp.impact)
+             " AND (%s='' OR coalesce(v.status,'open')=%s) AND (%s='' OR " + ACTION + "=%s) AND (%s='' OR " + CAUSE + "=%s)")
+    args = (inp.run_id, inp.reason, inp.reason, inp.entity, inp.entity, inp.status, inp.status, inp.impact, inp.impact, inp.cause, inp.cause)
     total = int(await ctx.val("SELECT count(*)" + CURRENT_REVIEW + where, args) or 0)
     rows = await ctx.all("""SELECT e.id, e.entity, e.source_id, e.reason, e.detail, e.at, e.amount_vnd, u.name AS handler,
-                               v.note, coalesce(v.status,'open') AS status, """ + ACTION + " AS impact" + CURRENT_REVIEW +
-                         " LEFT JOIN core.users u ON u.id=v.handler" + where +
+                               v.note, v.inherited_run_id,v.at AS reviewed_at, reviewer.name AS reviewer, coalesce(v.status,'open') AS status, """ + ACTION + " AS impact" + CURRENT_REVIEW +
+                         " LEFT JOIN core.users u ON u.id=v.handler LEFT JOIN core.users reviewer ON reviewer.id=v.reviewed_by" + where +
                          " ORDER BY (v.status IS NOT DISTINCT FROM 'accepted'), (" + ACTION + "='info'), e.entity, e.id LIMIT %s OFFSET %s",
-                         (*args, pg.limit, pg.offset))
-    groups = await ctx.all("SELECT e.entity, e.reason, " + ACTION + """ AS impact, count(*) AS n,
-                         count(*) FILTER (WHERE v.status IS DISTINCT FROM 'accepted') AS waiting, count(e.amount_vnd) AS amounts""" +
-                         CURRENT_REVIEW + " WHERE e.run_id=%s GROUP BY 1,2,3 ORDER BY n DESC, e.entity, e.reason", (inp.run_id,))
+                         (*args, None if ui._EXPORT_XLSX.get() else pg.limit, pg.offset))
+    groups = await ctx.all(
+        "SELECT e.entity,e.reason,e.detail," + ACTION + " AS impact," + CAUSE + " AS cause,bool_and(" + GROUPABLE + """) AS allowed,
+          count(*) AS n, count(*) FILTER (WHERE v.status IS DISTINCT FROM 'accepted') AS waiting,
+          sum(e.amount_vnd) FILTER (WHERE v.status IS DISTINCT FROM 'accepted') AS known,
+          count(*) FILTER (WHERE v.status IS DISTINCT FROM 'accepted' AND e.amount_vnd IS NULL) AS unknown,
+          encode(sha256(convert_to(string_agg(e.id::text||':'||coalesce(v.revision,0)::text,',' ORDER BY e.id)
+            FILTER (WHERE v.status IS DISTINCT FROM 'accepted'),'UTF8')),'hex') AS token""" +
+        CURRENT_REVIEW + " WHERE e.run_id=%s GROUP BY 1,2,3,4,5 ORDER BY n DESC, e.entity,e.reason,e.detail", (inp.run_id,))
     groups.sort(key=lambda g: (not g["waiting"], g["impact"] == "info"))
     base = {"run_id": str(inp.run_id)}
-    header = [ui.b_list([{"title": f"{IMPACT[g['impact']]} · {g['entity']} · {REASONS[g['reason']]}",
-                          "subtitle": f"{g['waiting']} chưa xác nhận / {g['n']} dòng",
-                          "open": {"query": "onboard.exceptions", "input": {**base, "reason": g["reason"], "entity": g["entity"]}}}
-                         for g in groups], "Cả lượt theo thực thể và lý do")] if groups else []
+    selected = [g for g in groups if (not inp.entity or g["entity"] == inp.entity) and (not inp.reason or g["reason"] == inp.reason)
+                and (not inp.impact or g["impact"] == inp.impact) and (not inp.cause or g["cause"] == inp.cause)]
+    header: list[dict[str, Any]] = []
+    scope = {**base, "entity": inp.entity, "reason": inp.reason, "cause": inp.cause}
+    buttons = []
     if total and ctx.p.can("onboard", "manage") and await ctx.val(
             "SELECT 1 FROM onboard.runs WHERE id=%s AND status='done' AND NOT EXISTS (SELECT FROM onboard.signoffs WHERE run_id=%s)",
             (inp.run_id, inp.run_id)):
-        buttons = [ui.act("onboard.review_exception", "Xử lý theo số dòng", base)]
-        if not inp.status and any(g["entity"] == inp.entity and g["reason"] == inp.reason and g["impact"] == "info"
-                                  and g["waiting"] and not g["amounts"] for g in groups):
-            buttons.append(ui.act("onboard.review_exception", "Xử lý nhóm thông tin chưa xác nhận",
-                                  {**base, "entity": inp.entity, "reason": inp.reason, "exception_id": None}))
-        header.insert(0, ui.b_callout("info", "Xử lý ngoại lệ", "Xác nhận từng khoản theo căn cứ. Thao tác này không gỡ giữ chi.", actions=buttons))
+        buttons.append(ui.act("onboard.review_exception", "Xử lý theo số dòng", scope))
+        if len(selected) == 1 and not inp.status and selected[0]["waiting"] and selected[0]["allowed"]:
+            g = selected[0]
+            buttons.append(ui.act("onboard.review_exception", f"Xử lý {g['waiting']} dòng cùng nguyên nhân",
+                                  {**base, "entity": g["entity"], "reason": g["reason"], "cause": g["cause"],
+                                   "token": g["token"], "exception_id": None, "line_ids": ""}))
+    if selected:
+        if len(selected) == 1:
+            header.append(ui.b_callout("info", _caption(selected[0]), _totals(selected[0]) +
+                                       ". Xác nhận không gỡ giữ chi. Tải Excel để xem đủ các dòng.", actions=buttons))
+        else:
+            if buttons:
+                header.append(ui.b_callout("info", "Xử lý ngoại lệ", "Chọn nguyên nhân để xem danh sách. Xác nhận không gỡ giữ chi.", actions=buttons))
+            if inp.entity and inp.reason:
+                items = [{"title": _caption(g), "subtitle": _totals(g),
+                          "open": {"query": "onboard.exceptions", "input": {**scope, "cause": g["cause"]}}} for g in selected]
+            else:
+                by_reason: dict[tuple[str, str], list[int]] = {}
+                for g in selected:
+                    counts = by_reason.setdefault((g["entity"], g["reason"]), [0, 0, 0])
+                    counts[0] += g["waiting"]
+                    counts[1] += g["n"]
+                    counts[2] += 1
+                items = [{"title": f"{entity} · {REASONS[reason]}", "subtitle": f"{wait} chưa xác nhận / {n} dòng · {k} nguyên nhân",
+                          "open": {"query": "onboard.exceptions", "input": {**base, "entity": entity, "reason": reason}}}
+                         for (entity, reason), (wait, n, k) in by_reason.items()]
+            header.append(ui.b_list(items, "Chọn nguyên nhân để kiểm tra · mọi trạng thái"))
     for r in rows:
-        r["amount"] = f"{r['amount_vnd']:,} đ".replace(",", ".") if r["amount_vnd"] is not None else "Chưa rõ"
+        r["amount_note"] = "Chưa rõ" if r["amount_vnd"] is None else ""
+        r["origin"] = f"Kế thừa từ lượt {r['inherited_run_id']}" if r["inherited_run_id"] else ""
     out = ui.table(rows, [ui.col("id", "Số dòng"), ui.col("impact", "Ảnh hưởng", "badge", labels=IMPACT,
                           tones={"info": "gray", "verify": "orange", "pay": "red", "collect": "red", "book": "red"}),
-                          ui.col("entity", "Thực thể"), ui.col("source_id", "Mã ở hệ cũ"), ui.col("amount", "Tiền nguồn"),
+                          ui.col("entity", "Thực thể"), ui.col("source_id", "Mã ở hệ cũ"), ui.col("amount_vnd", "Tiền nguồn", "money"),
+                          ui.col("amount_note", "Thiếu số tiền"),
                           ui.col("reason", "Lý do", "badge", labels=REASONS), ui.col("detail", "Chi tiết", width=420),
-                          ui.col("status", "Xử lý", "badge", labels=STATUS), ui.col("handler", "Phụ trách"), ui.col("note", "Căn cứ")],
+                          ui.col("status", "Xử lý", "badge", labels=STATUS), ui.col("handler", "Phụ trách"), ui.col("note", "Căn cứ"),
+                          ui.col("origin", "Nguồn xác nhận"), ui.col("reviewer", "Người xử lý"), ui.col("reviewed_at", "Thời điểm", "datetime")],
                    title="Ngoại lệ", empty="Không có ngoại lệ nào khớp bộ lọc", header=header,
                    kpis=[ui.kpi("Dòng khớp bộ lọc", total), ui.kpi("Cả lượt", sum(g["n"] for g in groups)),
                          ui.kpi("Chưa xác nhận cả lượt", sum(g["waiting"] for g in groups))],

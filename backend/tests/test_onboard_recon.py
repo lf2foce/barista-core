@@ -3,12 +3,15 @@ buộc chưa xong / chưa có lượt cuối / lượt cuối còn lệch chưa 
 rồi ghi ngày chuyển — không bấm lần hai."""
 
 from datetime import timedelta
+from io import BytesIO
 from typing import Any
 from uuid import UUID
 
+from openpyxl import load_workbook
+
 from barista import seed
 from barista.api import onboard as ob
-from barista.kernel import executor, principal
+from barista.kernel import executor, principal, ui
 from barista.kernel.clock import today
 from barista.modules import onboard as mod
 from tests.conftest import approved, ok, owner_val, q
@@ -222,6 +225,7 @@ async def test_reviews_follow_impact_and_never_replace_financial_checks() -> Non
     group = dict(run_id=rid, entity="person", reason="bad_source")
     data = await q(admin, "onboard.exceptions", **group)
     assert data["total"] == 2 and len(data["header"][0]["actions"]) == 2
+    group = data["header"][0]["actions"][1]["preset"]
     cmd = "onboard.review_exception"
     assert (await ok(admin, cmd, **group, status="accepted", note="Đã xác minh"))["count"] == 2
     assert (await q(admin, "onboard.exceptions", run_id=rid, status="accepted"))["total"] == 2
@@ -230,7 +234,7 @@ async def test_reviews_follow_impact_and_never_replace_financial_checks() -> Non
     rows[0]["amount_vnd"] = 500
     conv = ob.Converter("old", (people_entity(rows),), review_actions={"person": "pay"}, required_settings=("missing.flag",))
     second = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="mock")
-    group["run_id"] = str(second.run_id)
+    group = dict(run_id=str(second.run_id), entity="person", reason="bad_source")
     page = await q(admin, "onboard.exceptions", **group)
     lines = page["rows"]
     assert [r["amount_vnd"] for r in lines] == [500, None] and all(r["impact"] == "pay" for r in lines)
@@ -267,3 +271,95 @@ async def test_even_an_information_group_cannot_accept_rows_with_money() -> None
     assert page["rows"][0]["amount_vnd"] == 10 and len(page["header"][0]["actions"]) == 1
     result = await executor.run(admin, "onboard.review_exception", {**group, "status": "accepted", "note": "Không ký gộp"})
     assert result.status == "invalid"
+
+
+async def test_review_snapshot_export_and_inheritance() -> None:
+    tid, domain = await company()
+    admin = await seed.who(tid, "admin", domain)
+    rows: list[dict[str, Any]] = [{"source_id": str(i), "amount_vnd": 10} for i in range(501)]
+    rows.append({"source_id": "=1+1"})
+    conv = ob.Converter("old", (people_entity(rows),), metrics=(_headcount(),), mapping_version="v1",
+                        review_actions={"person": "pay"}, review_groups=("person",))
+    first = await ob.load(tid, conv, by_email=f"admin@{domain}", scope="full")
+    rid = str(first.run_id)
+    cmd = "onboard.review_exception"
+    view = await q(admin, "onboard.exceptions", run_id=rid)
+    assert len(view["rows"]) == 500
+    box = view["header"][0]
+    assert "5.010 đ" in box["text"] and "1 dòng chưa rõ" in box["text"]
+    token = ui._EXPORT_XLSX.set(True)
+    try:
+        whole = await q(admin, "onboard.exceptions", run_id=rid)
+    finally:
+        ui._EXPORT_XLSX.reset(token)
+    book = load_workbook(BytesIO(ui.table_xlsx(whole)))
+    sheet = book.active
+    assert sheet is not None and sheet.max_row == 503
+    assert sheet["E2"].value == 10 and sheet["D503"].data_type == "s" and sheet["D503"].value == "=1+1"
+    payload = dict(status="accepted", note="Đã kiểm chứng từ")
+    preset = box["actions"][1]["preset"]
+    assert (await executor.run(admin, cmd, {**preset, **payload, "note": "   "})).status == "invalid"
+    line = view["rows"][0]["id"]
+    await ok(admin, cmd, run_id=rid, exception_id=line, status="waiting", note="Chờ kiểm lại")
+    assert (await executor.run(admin, cmd, {**preset, **payload})).status == "conflict"
+    refreshed = await q(admin, "onboard.exceptions", run_id=rid)
+    assert (await ok(admin, cmd, **refreshed["header"][0]["actions"][1]["preset"], **payload))["count"] == 502
+    await approved(admin, "onboard.sign", run_id=rid, note="Xác nhận lượt đầu")
+    rows[0]["amount_vnd"] = 11
+    rows[1]["other"] = "Đổi nội dung dù số tiền giữ nguyên"
+    rows.append({"source_id": "new"})
+    second = await ob.load(tid, conv, by_email=f"admin@{domain}", scope="full", kind="final")
+    next_id = str(second.run_id)
+    accepted = await q(admin, "onboard.exceptions", run_id=next_id, status="accepted")
+    assert accepted["total"] == 500 and all(r["origin"] == f"Kế thừa từ lượt {rid}" for r in accepted["rows"])
+    waiting = await q(admin, "onboard.exceptions", run_id=next_id, status="open")
+    assert {r["source_id"] for r in waiting["rows"]} == {"0", "1", "new"}
+    assert not await owner_val("SELECT count(*) FROM onboard.signoffs WHERE run_id=%s", (second.run_id,))
+    assert (await executor.run(admin, "onboard.sign", {"run_id": next_id, "note": "Chưa xong"})).status == "invalid"
+    other = ob.Converter("old", conv.entities, metrics=conv.metrics, mapping_version="v1", review_actions={"person": "pay"})
+    third = await ob.load(tid, other, by_email=f"admin@{domain}", scope="full")
+    assert (await q(admin, "onboard.exceptions", run_id=str(third.run_id), status="accepted"))["total"] == 0
+
+
+async def test_protected_rows_require_exact_ids_and_atomic_review() -> None:
+    tid, domain = await company()
+    admin = await seed.who(tid, "admin", domain)
+    conv = ob.Converter("old", (people_entity([{"source_id": str(i)} for i in range(3)]),), review_actions={"person": "pay"})
+    rid = str((await ob.load(tid, conv, by_email=f"admin@{domain}")).run_id)
+    page = await q(admin, "onboard.exceptions", run_id=rid)
+    assert len(page["header"][0]["actions"]) == 1
+    x, y, z = [r["id"] for r in page["rows"]]
+    cmd = "onboard.review_exception"
+    args = dict(run_id=rid, status="accepted", note="Đã kiểm theo danh sách")
+    assert (await executor.run(admin, cmd, {**args, "line_ids": f"{x},{x}"})).status == "invalid"
+    assert (await executor.run(admin, cmd, {**args, "line_ids": f"{x},{z + 1}"})).status == "conflict"
+    assert (await ok(admin, cmd, **args, line_ids=f"{x}\n{z}"))["count"] == 2
+    assert [r["id"] for r in (await q(admin, "onboard.exceptions", run_id=rid, status="open"))["rows"]] == [y]
+
+async def test_same_reason_different_accounts_reviewed_separately() -> None:
+    tid, domain = await company()
+    admin = await seed.who(tid, "admin", domain)
+    rows = [{"source_id": str(i), "account": str(111 + i % 2), "amount_vnd": 100} for i in range(8)]
+
+    def verify(rec: dict[str, Any], ids: ob.Ids) -> dict[str, Any]:
+        raise ob.Problem("bad_source", f"Thiếu tài khoản {rec['account']}")
+
+    entity = ob.Entity("person", lambda: list(rows), "parties.create", verify, "party_id")
+    conv = ob.Converter("old", (entity,), metrics=(_headcount(),), mapping_version="v1",
+                        review_actions={"person": "book"}, review_groups=("person",))
+    first = await ob.load(tid, conv, by_email=f"admin@{domain}", scope="full")
+    view = dict(run_id=str(first.run_id), entity="person", reason="bad_source")
+    main = await q(admin, "onboard.exceptions", **view)
+    assert len(main["header"][0]["actions"]) == 1
+    items = main["header"][1]["items"]
+    assert len(items) == 2
+    for item in items:
+        group = await q(admin, "onboard.exceptions", **item["open"]["input"])
+        assert group["total"] == len(rows) // 2
+        preset = group["header"][0]["actions"][1]["preset"]
+        result = await ok(admin, "onboard.review_exception", **preset, status="accepted", note="Đã đối chiếu danh sách")
+        assert result["count"] == len(rows) // 2
+    second = await ob.load(tid, conv, by_email=f"admin@{domain}", scope="full")
+    carried = await q(admin, "onboard.exceptions", run_id=str(second.run_id), status="accepted")
+    assert carried["total"] == len(rows)
+    assert not await owner_val("SELECT count(*) FROM onboard.signoffs WHERE run_id=%s", (second.run_id,))

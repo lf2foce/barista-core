@@ -16,11 +16,13 @@ export function PageContent({
   loading,
   onChanged,
   onRetry,
+  onMore,
   onClose,
 }: {
   page: Page | null;
   error?: string | null;
   errorAt?: number | null;
+  onMore?: () => Promise<void>;
   onRetry?: () => void;
   loading?: boolean;
   embedded?: boolean;
@@ -38,7 +40,7 @@ export function PageContent({
           <KpiRow kpis={page.kpis} inset />
           {page.note ? <ClampNote text={page.note} /> : null}
           {page.rows.length ? (
-            <div className="max-h-[60vh] overflow-auto rounded-xl border border-hairline"><DataTable page={page} /></div>
+            <div className="max-h-[60vh] overflow-auto rounded-xl border border-hairline"><DataTable page={page} onMore={onMore} /></div>
           ) : (
             <Empty text={page.empty} />
           )}

@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronLeft, Maximize2, Minimize2, Pin, PinOff, Ref
 import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import type { ChatCard, Input, ScreenSpec } from "@/lib/types";
+import { usePage } from "@/hooks/use-page";
 import { api } from "@/lib/api";
 import { IconTile, moduleTint, screenTint, SfIcon } from "@/components/icons";
 import { actionClass, Spinner } from "@/components/primitives";
@@ -13,6 +14,7 @@ import { FormBody } from "@/components/forms/form-body";
 import { ScreenView } from "@/components/pages/screen-view";
 import { CardView } from "@/components/pages/card";
 import { DetailView } from "@/components/pages/detail";
+import { TableTools, useReloadAfterChild } from "@/components/pages/table-tools";
 import { DataTable, KpiRow, HeaderCharts } from "@/components/pages/table";
 import { Empty } from "@/components/pages/page-content";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -345,21 +347,20 @@ function LiveSheetPage({ card }: { card: ChatCard }) {
  *  mới (vd phiếu đã duyệt thì hết nút "Duyệt") — không giữ bản cũ rồi bấm lần hai mới báo "đã xử lý". Lỗi tải lại ⇒ giữ bản đang có. */
 function LivePage({ card }: { card: ChatCard }) {
   const desk = useDesk();
-  const [page, setPage] = useState(card.page!);
-  const [rev, setRev] = useState(0);
-  useEffect(() => {
-    if (!rev) return;
-    let alive = true;
-    void api.query(card.query!, card.input ?? {}).then((p) => alive && setPage(p)).catch(() => null);
-    return () => {
-      alive = false;
-    };
-  }, [rev, card.query, card.input]);
-  return <StaticPage page={page} onChanged={() => { setRev((n) => n + 1); void desk.refreshInbox(); }} />;
+  const { page, reload, more } = usePage(card.query!, card.input ?? {}, card.page);
+  useReloadAfterChild(reload);
+  if (!page) return null;
+  const changed = () => { void reload(); void desk.refreshInbox(); };
+  return (
+    <>
+      {page.kind === "table" && card.query ? <TableTools page={page} query={card.query} input={card.input ?? {}} onChanged={changed} /> : null}
+      <StaticPage page={page} onMore={more} onChanged={changed} />
+    </>
+  );
 }
 
 /** Trang không gắn màn ghim nào (gợi ý căn, profile căn, kết quả tìm…): vẽ thẳng KPI + bảng / chi tiết / thẻ. */
-function StaticPage({ page, onChanged }: { page: NonNullable<ChatCard["page"]>; onChanged?: () => void }) {
+function StaticPage({ page, onChanged, onMore }: { onMore?: () => Promise<void>; page: NonNullable<ChatCard["page"]>; onChanged?: () => void }) {
   const head = useFrameHead();
   if (page.kind === "detail") return <DetailView page={page} onChanged={onChanged} />;
   if (page.kind === "card") return <FrameHeadProvider value={null}><CardView page={page} head={head} onChanged={onChanged} /></FrameHeadProvider>;
@@ -368,7 +369,7 @@ function StaticPage({ page, onChanged }: { page: NonNullable<ChatCard["page"]>; 
       <KpiRow kpis={page.kpis} inset />
       {page.note ? <ClampNote text={page.note} /> : null}
       <HeaderCharts page={page} />
-      {page.rows.length ? <div className="overflow-auto rounded-xl border border-hairline"><DataTable page={page} /></div> : <Empty text={page.empty} />}
+      {page.rows.length ? <div className="overflow-auto rounded-xl border border-hairline"><DataTable page={page} onMore={onMore} /></div> : <Empty text={page.empty} />}
     </div>
   );
 }
