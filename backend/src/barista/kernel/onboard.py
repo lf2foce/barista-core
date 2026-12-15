@@ -211,6 +211,8 @@ class Converter:
     entities: tuple[Entity, ...]
     metrics: tuple[Metric, ...] = ()
     mapping_version: str = ""
+    required_settings: tuple[str, ...] = ()
+    review_actions: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -363,10 +365,11 @@ class _Run:
         self.counts[what] = self.counts.get(what, 0) + 1
         self.counts[f"{entity}:{what}"] = self.counts.get(f"{entity}:{what}", 0) + 1
 
-    async def problem(self, entity: str, source_id: str, reason: str, detail: str) -> None:
+    async def problem(self, entity: str, source_id: str, reason: str, detail: str, amount: Any = None) -> None:
         self.count(entity, "exceptions")
         self.reasons[(entity, reason)] = self.reasons.get((entity, reason), 0) + 1
-        self.problems.append({"entity": entity, "source_id": source_id[:200], "reason": reason, "detail": detail[:2000]})
+        self.problems.append({"entity": entity, "source_id": source_id[:200], "reason": reason, "detail": detail[:2000],
+                              "amount_vnd": amount if type(amount) is int and -(2**63) <= amount < 2**63 else None})
         if len(self.problems) >= BATCH:
             await self.flush()
 
@@ -693,15 +696,15 @@ async def _load_group(run: _Run, group: Sequence[Entity], ids: Ids, maps: dict[s
         seen = extracted[e.name]
         sid = str(rec.get("source_id") or "").strip()
         if not sid:
-            await run.problem(e.name, "", "bad_source", "bản ghi không có source_id")
+            await run.problem(e.name, "", "bad_source", "bản ghi không có source_id", rec.get("amount_vnd"))
         elif sid in seen:
-            await run.problem(e.name, sid, "duplicate", "mã nguồn xuất hiện hai lần trong cùng bản trích")
+            await run.problem(e.name, sid, "duplicate", "mã nguồn xuất hiện hai lần trong cùng bản trích", rec.get("amount_vnd"))
         else:
             seen.add(sid)
             try:
                 await _record(run, e, run.people[e.actor], ids, readers[e.name], rec, sid, maps[e.name], waits[e.name], states[e.name])
             except _Stop as x:
-                await run.problem(e.name, sid, x.reason, x.detail)
+                await run.problem(e.name, sid, x.reason, x.detail, rec.get("amount_vnd"))
         now = time.perf_counter()
         seconds[e.name] += now - start
         start = now
@@ -760,6 +763,8 @@ async def load(tenant_id: UUID, converter: Converter, *, by_email: str, kind: Li
     warnings = await _preflight(converter, runner, people, bool(approvers))
     opened = await _sys(tenant_id, "onboard.open_run", {"source": converter.source, "kind": kind, "scope": scope, "required_metrics": required,
                                                         "mapping_version": converter.mapping_version,
+                                                        "required_settings": list(converter.required_settings),
+                                                        "review_actions": converter.review_actions,
                                                         "source_cut_at": source_cut_at.isoformat() if source_cut_at else None, "by_user": str(runner.user_id)})
     run = _Run(tenant_id, converter, UUID(str(opened["run_id"])), people, approvers)
     report = Report(run.run_id, warnings=warnings)
