@@ -72,6 +72,6 @@ if __name__ == "__main__":
     ap.add_argument("--note", default="")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--ai-budget", default="", help="trần chi AI USD / tháng (vd 50); none = bỏ trần")
-    ap.add_argument("--ai-warn", type=int, default=None, help="báo quản trị khi dùng tới % hạn mức (mặc định 80)")
+    ap.add_argument("--ai-warn", type=int, default=None, help="báo quản trị khi dùng tới %% hạn mức (mặc định 80)")
     a = ap.parse_args()
     asyncio.run(main(a.tenant, a.grant, a.by, a.note, a.ai_budget, a.ai_warn))
