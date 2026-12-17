@@ -280,7 +280,7 @@ async def test_the_customer_admin_cannot_see_or_edit_the_ai_policy_and_sees_only
             assert (await executor.query(p, name, {})).status == "denied", name
     # tự cấp quyền: không có trong danh sách, lệnh đặt quyền từ chối, DB chặn cả khi ghi thẳng bằng phiên của quản trị
     assert "core.ai_policy" not in {o["value"] for o in (await executor.query(qt, "admin.resource_options", {})).output}
-    assert "core.ai_policy" not in {r["code"] for r in (await executor.query(qt, "admin.permissions", {})).output["rows"]}
+    assert "core.ai_policy" not in {f["code"] for sec in (await executor.query(qt, "admin.permissions", {})).output["sections"] for f in sec["fields"]}
     assert (await executor.run(qt, "admin.set_grant", {"role": "admin", "resource": "core.ai_policy", "scope": "all",
                                                        "actions": ["read", "manage"]})).status == "not_found"
     with pytest.raises(Exception, match="nhà vận hành"):

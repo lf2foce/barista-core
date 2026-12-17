@@ -698,21 +698,24 @@ async def permissions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         """SELECT r.key, r.label, (SELECT count(*) FROM core.memberships mb WHERE mb.role = r.key AND mb.active) AS n
            FROM core.roles r ORDER BY r.label""")
     grants = await ctx.all("SELECT role, resource, scope, actions FROM core.grants")
-    cell = {(g["role"], g["resource"]): g for g in grants}
-    rows = []
     on = await _enabled(ctx)   # chỉ tài nguyên của gói công ty ĐANG BẬT: bản cài có nhiều gói ngành, công ty dịch vụ không cần thấy "Bảng hàng (dự án, căn)"
-    for res, label in sorted(registry.grantable().items()):   # tài nguyên của nhà vận hành (0193) không thuộc ma trận của công ty
-        if registry.MODULE_PACK.get(registry.RESOURCE_MODULE.get(res, ""), "base") not in on:
-            continue   # quyền đã cấp của gói đang tắt vẫn giữ trong DB — bật lại gói là thấy lại
-        row: dict[str, Any] = {"id": res, "resource": label, "code": res}
-        for r in roles:
-            g = cell.get((r["key"], res))
-            row[r["key"]] = (f"{SCOPE_LABEL[g['scope']]} · " + ", ".join(ACTION_LABEL[a] for a in ACTIONS if a in g["actions"])
-                             if g else "")
-        rows.append(row)
-    cols = [ui.col("resource", "Tài nguyên", width=260)] + [ui.col(r["key"], f"{r['label']} ({r['n']})", width=170) for r in roles]
-    return ui.table(rows, cols, title="Vai trò & quyền",
-                    note="Ô trống = không có quyền. Phạm vi quyết định thấy DÒNG nào (DB lọc); hành động quyết định chạy LỆNH nào.")
+    shown = {res: label for res, label in registry.grantable().items()   # tài nguyên của nhà vận hành (0193) không thuộc màn của công ty
+             if registry.MODULE_PACK.get(registry.RESOURCE_MODULE.get(res, ""), "base") in on}   # quyền của gói đang tắt vẫn giữ trong DB — bật lại là thấy
+    # Mỗi vai một mục, vai có người lên trước, chỉ kê thứ ĐƯỢC làm (17/12: ma trận 12 vai × 25 tài nguyên phải kéo ngang trên điện thoại, ô trống
+    # chiếm hết). Chạm một dòng ⇒ form Đặt quyền điền sẵn đúng vai + tài nguyên đó.
+    secs = []
+    for r in sorted(roles, key=lambda r: (-r["n"], r["label"])):
+        mine = sorted((g for g in grants if g["role"] == r["key"] and g["resource"] in shown), key=lambda g: shown[g["resource"]])
+        fields = [{**ui.field(shown[g["resource"]],
+                              f"{SCOPE_LABEL[g['scope']]} · " + ", ".join(ACTION_LABEL[a] for a in ACTIONS if a in g["actions"]),
+                              action=ui.act("admin.set_grant", "Đổi quyền", values={"role": r["key"], "resource": g["resource"],
+                                                                                     "scope": g["scope"], "actions": list(g["actions"])})),
+                   "code": g["resource"]}   # mã cho trợ lý / test — app chỉ vẽ nhãn
+                  for g in mine]
+        people = f"{r['n']} người" if r["n"] else "chưa ai"
+        secs.append(ui.section(f"{r['label']} · {people}", fields, text=None if fields else "Chưa có quyền nào."))
+    return ui.detail("Vai trò & quyền", secs,
+                     subtitle="Mỗi vai kê những gì được làm; không ghi = không có quyền. Phạm vi = thấy dòng của ai; chạm một dòng để đổi.")
 
 
 class UpsertRole(Input):

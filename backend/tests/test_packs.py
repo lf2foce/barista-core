@@ -43,7 +43,9 @@ async def test_permissions_matrix_lists_only_enabled_packs(sales_only: Any) -> N
     async with db.owner.connection() as conn:
         cur = await conn.execute("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (sales_only,))
         enabled = {r["pack"] for r in await cur.fetchall()} | registry.always_on()
-    rows = (await executor.query(admin, "admin.permissions", {})).output["rows"]
+    page = (await executor.query(admin, "admin.permissions", {})).output
+    rows = [f for sec in page["sections"] for f in sec["fields"]]
+    assert rows and page["kind"] == "detail"   # mỗi vai một mục, dòng = thứ vai đó được làm
     packs_shown = {registry.MODULE_PACK.get(registry.RESOURCE_MODULE.get(r["code"], ""), "base") for r in rows}
     assert packs_shown <= enabled
     hidden = {k for k in registry.grantable() if registry.MODULE_PACK.get(registry.RESOURCE_MODULE.get(k, ""), "base") not in enabled}
