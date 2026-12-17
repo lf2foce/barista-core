@@ -700,7 +700,10 @@ async def permissions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     grants = await ctx.all("SELECT role, resource, scope, actions FROM core.grants")
     cell = {(g["role"], g["resource"]): g for g in grants}
     rows = []
+    on = await _enabled(ctx)   # chỉ tài nguyên của gói công ty ĐANG BẬT: bản cài có nhiều gói ngành, công ty dịch vụ không cần thấy "Bảng hàng (dự án, căn)"
     for res, label in sorted(registry.grantable().items()):   # tài nguyên của nhà vận hành (0193) không thuộc ma trận của công ty
+        if registry.MODULE_PACK.get(registry.RESOURCE_MODULE.get(res, ""), "base") not in on:
+            continue   # quyền đã cấp của gói đang tắt vẫn giữ trong DB — bật lại gói là thấy lại
         row: dict[str, Any] = {"id": res, "resource": label, "code": res}
         for r in roles:
             g = cell.get((r["key"], res))
