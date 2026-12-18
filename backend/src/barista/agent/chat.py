@@ -18,6 +18,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -33,6 +34,7 @@ from pydantic_ai import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    ModelRetry,
     PartDeltaEvent,
     PartStartEvent,
     RunContext,
@@ -40,11 +42,13 @@ from pydantic_ai import (
     TextPartDelta,
     Tool,
     ToolApproved,
+    ToolCallPart,
     ToolDenied,
     UsageLimitExceeded,
     UsageLimits,
     UserPromptPart,
 )
+from pydantic_ai.capabilities import AbstractCapability, Capability
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models import Model
 from pydantic_ai.usage import RunUsage
@@ -116,6 +120,12 @@ Quy tắc:
 - Markdown đơn giản; KHÔNG LaTeX / ký hiệu $…$ (mũi tên viết →). Tiếng Việt, xưng "em", gọi "anh/chị"; tiền kiểu Việt, làm tròn tối đa 2 chữ số
   (4,5 tỷ; 1,22 tỷ; 90 triệu).
 """
+
+
+SETUP_DESC = ("công cụ THIẾT LẬP (danh mục gốc của công ty, người dùng, vai, quyền, đội, chuỗi duyệt, mẫu quy trình, kệ tài liệu, khoá học, thông số, "
+              "luật chia lead…) và APP TỰ GHÉP (tạo / sửa app, màn riêng — hỏi trước, ghép từng khối). CHỈ dùng khi người dùng muốn cấu hình / sửa thiết "
+              "lập, hoặc NÓI RÕ muốn tạo / sửa một app; câu hỏi và việc nghiệp vụ hằng ngày KHÔNG cần — trả lời bằng công cụ thường, không đề nghị dựng app "
+              "thay câu trả lời.")
 
 
 def tool_name(op_name: str) -> str:
@@ -381,12 +391,17 @@ class ToolRun:
         self.steps: list[dict[str, Any]] = []
         self.pending: dict[str, dict[str, Any]] = {}   # tool_call_id → đề xuất đang chờ người
         self.asides: dict[str, dict[str, Any]] = {}    # card_id → đề xuất BÊN LỀ (``Op.aside``): người bấm lúc nào cũng được, lượt không chờ
-        self.setup_open = False   # công cụ THIẾT LẬP (registry.tool_kind) ẩn tới khi trợ lý gọi core__open_setup trong lượt này
         # kỹ năng (0198): danh sách ĐANG DÙNG cho vai người hỏi (``load_skills`` — chỉ trợ lý cá nhân); kỹ năng đã mở trong lượt (khoá@phiên bản)
         self.skills: list[dict[str, Any]] = []
         self.skills_used: list[str] = []
         # bộ công cụ của vai người hỏi (0218, ``core.roles.tools``): None = vai chưa đặt ⇒ tự tuyển như trước (0095)
         self.role_tools: list[str] | None = None
+        # bộ của vai: nhóm ngoài bộ + công cụ thiết lập là KHẢ NĂNG NẠP KHI CẦN của thư viện (``defer_loading`` — model gọi ``load_capability``;
+        # công cụ của nhóm thêm vào CUỐI danh sách từ bước sau ⇒ giữ bộ đệm prompt). Thay ``core.open_group`` / ``core.open_setup`` + ``prepare``
+        self.capabilities: list[Capability[Any]] = []
+        self.cap_of: dict[str, str] = {}   # thao tác → khả năng chứa nó
+        self.skill_caps: dict[str, dict[str, Any]] = {}   # id khả năng → kỹ năng
+        self.loaded_ids: set[str] = set()   # khả năng đã nạp trong lượt
 
     async def load_skills(self, p: Principal) -> None:
         """Kỹ năng đang dùng cho vai người hỏi (đọc bằng giao dịch của chính họ). Chế độ riêng (trình tạo…) không mang kỹ năng."""
@@ -495,8 +510,29 @@ class ToolRun:
         self.cards.append(card)
         await self.emit({"type": "card", "card": card})
 
-    async def _when_setup_open(self, ctx: RunContext[Any], tool_def: Any) -> Any:
-        return tool_def if self.setup_open else None
+    async def loaded(self, cap_id: str, ctx: RunContext[Any]) -> None:
+        """Model vừa nạp một khả năng (``load_capability``) ⇒ một bước cho app + đo như công cụ lõi cũ (``core.open_group`` / ``core.open_setup`` /
+        ``core.use_skill`` — ``recent_modules`` mang lại nhóm ở lượt sau; ``ai_usage.skills`` ghi khoá@phiên bản). Kỹ năng: công cụ nó cần mà còn
+        nằm trong nhóm chưa nạp ⇒ nạp nhóm đó luôn (thư viện thêm vào CUỐI danh sách từ bước sau); ngoài nhóm (vai chưa có bộ) ⇒ mang thẳng."""
+        self.calls += 1
+        step: dict[str, Any] = {"n": self.calls, "status": "ok", "card_id": None}
+        if cap_id == "thiet_lap":
+            step |= {"tool": "core.open_setup", "title": "Mở công cụ thiết lập", "summary": ""}
+        elif (s := self.skill_caps.get(cap_id)) is not None:
+            self.skills_used.append(f"{s['key']}@{s['version']}")
+            step |= {"tool": "core.use_skill", "title": "Dùng kỹ năng", "summary": s["title"]}
+            if self.plan is not None:
+                more = {t for t in s["tools"] if t in self.plan.rest}
+                for cid in sorted({c for t in more if (c := self.cap_of.get(t))}):
+                    ctx.load_capability(cid)
+                self.plan.visible |= {t for t in more if t not in self.cap_of}
+                self.plan.rest -= more
+        else:
+            key = cap_id.removeprefix("nhom_")
+            step |= {"tool": "core.open_group", "title": "Mở nhóm công cụ", "summary": registry.MODULES.get(key, key),
+                     "groups": [key] if key in registry.MODULES else []}
+        self.steps.append(step)
+        await self.emit({"type": "step", **step})
 
     async def _when_visible(self, ctx: RunContext[Any], tool_def: Any) -> Any:
         return tool_def if self.plan is None or tool_def.name.replace("__", ".") in self.plan.visible else None
@@ -526,95 +562,27 @@ class ToolRun:
                                 description="CHỈ khi danh sách công cụ hiện có KHÔNG có thứ cần cho câu hỏi: tìm thêm công cụ theo việc cần làm (công cụ "
                                             "tìm được dùng từ bước sau; tối đa 2 lần một câu hỏi). Đừng nói \"không có công cụ\" trước khi tìm.")
 
-    def _open_group(self) -> Tool[Any] | None:
-        """core.open_group (0218) — bộ của vai không đủ cho câu hỏi ⇒ model mở cả NHÓM trong danh mục ngắn (một dòng / nhóm, nằm trong mô tả — như nhau
-        mọi lượt của vai ⇒ giữ bộ đệm prompt). Chỉ nhóm người hỏi có công cụ; lúc mở kiểm lại tư cách (Standing) + quyền từng công cụ — không thêm quyền."""
-        assert self.plan is not None
-        if not self.plan.index:
-            return None
-        keys = list(self.plan.index)
-
-        async def open_group(ctx: RunContext[Any], **args: Any) -> dict[str, Any]:
-            assert self.plan is not None
-            await self.standing.check()   # quyền vừa đổi giữa lượt ⇒ dừng, không mở thêm bằng quyền cũ
-            self.calls += 1
-            want = args.get("groups") or []
-            res = toolset.open_group(self.plan, want if isinstance(want, list) else [want],
-                                     lambda n: (op := registry.get(n)) is not None and executor.allowed(self.agent, op),
-                                     query=str(args.get("query") or self.question))
-            got = res.get("opened")
-            opened = [str(k) for k in got] if isinstance(got, list) else []
-            step = {"n": self.calls, "tool": "core.open_group", "title": "Mở nhóm công cụ", "status": str(res.get("status", "ok")),
-                    "summary": ", ".join(registry.MODULES.get(k, k) for k in opened) or ", ".join(map(str, want)), "card_id": None, "groups": opened}
-            self.steps.append(step)
-            await self.emit({"type": "step", **step})
-            return res
-
-        schema = {"type": "object", "additionalProperties": False, "required": ["groups"],
-                  "properties": {"groups": {"type": "array", "minItems": 1, "maxItems": toolset.GROUP_PER_CALL, "description": "Khoá nhóm cần mở",
-                                            "items": {"type": "string", "enum": keys}},
-                                 "query": {"type": "string", "description": "Việc cần làm, vài từ — nhóm lớn chỉ mở phần khớp nhất"}}}
-        desc = ("Danh sách công cụ hiện có KHÔNG đủ cho câu hỏi ⇒ mở cả NHÓM công cụ dưới đây (công cụ của nhóm dùng được từ bước sau, trong quyền người "
-                f"hỏi; câu cần hai nhóm thì mở cùng một lần; tối đa {toolset.GROUP_OPEN_MAX} lần một câu hỏi). Đừng nói \"không có công cụ\" khi việc thuộc "
-                "một nhóm dưới đây. Câu hỏi đã có công cụ đúng ⇒ KHÔNG mở.\n" + "\n".join(self.plan.index.values()))
-        return Tool.from_schema(open_group, name=tool_name("core.open_group"), json_schema=schema, takes_ctx=True, sequential=True, description=desc)
-
-    def _use_skill(self, have: set[str]) -> Tool[Any] | None:
-        """core.use_skill (0198) — mức 2 của kỹ năng: model chọn một kỹ năng trong DANH SÁCH NGẮN (tên + khi dùng — mức 1, nằm trong mô tả công cụ này,
-        cố định theo vai ⇒ giữ bộ đệm prompt) ⇒ nhận hướng dẫn + công cụ kỹ năng khai. Kỹ năng KHÔNG cấp quyền: chỉ mở công cụ người hỏi vốn chạy
-        được (``have`` — danh mục đã lọc quyền / chế độ agent); kỹ năng mà người hỏi không có công cụ nào của nó thì không liệt kê. Tối đa
-        ``skill_specs.OPEN_MAX`` kỹ năng / lượt; ghi khoá@phiên bản vào ``core.ai_usage.skills``."""
+    def _skills(self, have: set[str]) -> list[Capability[Any]]:
+        """Kỹ năng (0198) = khả năng nạp khi cần: mức 1 (tên + khi dùng) nằm trong danh mục khả năng — cố định theo vai ⇒ giữ bộ đệm prompt; mức 2
+        (hướng dẫn) thư viện đưa vào lúc nạp. Kỹ năng KHÔNG cấp quyền: chỉ mang công cụ người hỏi vốn chạy được (``have``); kỹ năng không có công
+        cụ nào người hỏi chạy được thì không liệt kê. Tối đa ``skill_specs.OPEN_MAX`` kỹ năng / lượt (``_Loads``)."""
         offer = [s for s in self.skills if not s["tools"] or any(t in have for t in s["tools"])][: skill_specs.LIST_MAX]
-        if not offer:
-            return None
-        by_key = {s["key"]: s for s in offer}
-
-        def ready(s: dict[str, Any]) -> list[str]:
-            return [t for t in s["tools"] if t in have]
-
-        async def use_skill(ctx: RunContext[Any], **args: Any) -> dict[str, Any]:
-            self.calls += 1
-            key = str(args.get("key") or "").strip()
-            s = by_key.get(key)
-            if s is None:
-                res: dict[str, Any] = {"status": "error", "error": "Không có kỹ năng này — chọn đúng khoá trong danh sách, hoặc làm bằng công cụ thường."}
-            elif f"{key}@{s['version']}" in self.skills_used:
-                res = {"status": "ok", "message": "Kỹ năng này đã mở trong lượt — làm theo hướng dẫn đã nhận."}
-            elif len(self.skills_used) >= skill_specs.OPEN_MAX:
-                res = {"status": "error", "error": f"Đã mở {skill_specs.OPEN_MAX} kỹ năng trong lượt này — làm tiếp với hướng dẫn đã có."}
-            else:
-                self.skills_used.append(f"{key}@{s['version']}")
-                tools = ready(s)
-                if self.plan is not None:   # mang công cụ của kỹ năng từ bước sau (chỉ trong danh mục người hỏi; thiết lập vẫn ẩn sau open_setup)
-                    more = {t for t in tools if t in self.plan.rest}
-                    self.plan.visible |= more
-                    self.plan.rest -= more
-                res = {"status": "ok", "skill": s["title"], "instructions": vocab.resolve(s["instructions"], self.terms),
-                       "tools": [tool_name(t) for t in tools],
-                       "message": "Làm theo hướng dẫn bằng các công cụ trên (đã có trong danh sách). Hướng dẫn là CÁCH làm, không phải số liệu: "
-                                  "số, tên, trạng thái vẫn lấy từ công cụ; luật / mức / ngưỡng đọc từ công cụ, không suy."}
-                if missing := [t for t in s["tools"] if t not in have]:
-                    res["unavailable"] = f"{len(missing)} công cụ của kỹ năng ngoài quyền của người hỏi — bỏ phần đó, nói rõ là chưa xem được."
-            step = {"n": self.calls, "tool": "core.use_skill", "title": "Dùng kỹ năng", "status": str(res.get("status", "ok")),
-                    "summary": s["title"] if s else key, "card_id": None}
-            self.steps.append(step)
-            await self.emit({"type": "step", **step})
-            return res
-
-        lines = []
+        caps: list[Capability[Any]] = []
         for s in offer:
-            tools = ", ".join(tool_name(t) for t in ready(s))
-            lines.append(f"- {s['key']}: {s['title']} — {s['when_to_use']}" + (f" [{tools}]" if tools else ""))
-        schema = {"type": "object", "additionalProperties": False, "required": ["key"],
-                  "properties": {"key": {"type": "string", "enum": [s["key"] for s in offer], "description": "Khoá kỹ năng"}}}
-        desc = vocab.resolve("Kỹ năng = cách làm công ty đã duyệt cho một việc hay gặp. Câu hỏi KHỚP một kỹ năng dưới đây ⇒ gọi công cụ này "
-                             "(CÙNG LƯỢT, song song với các công cụ ghi trong ngoặc của kỹ năng đó — đỡ một bước) rồi làm và trình bày theo hướng dẫn "
-                             "trả về. Không khớp ⇒ bỏ qua. Tối đa " + str(skill_specs.OPEN_MAX) + " kỹ năng một câu hỏi.\n" + "\n".join(lines), self.terms)
-        return Tool.from_schema(use_skill, name=tool_name("core.use_skill"), json_schema=schema, takes_ctx=True, sequential=False, description=desc)
+            ready = [t for t in s["tools"] if t in have]
+            text = vocab.resolve(s["instructions"], self.terms) + (
+                "\n\nCông cụ của kỹ năng: " + ", ".join(tool_name(t) for t in ready) if ready else "") + (
+                "\nHướng dẫn là CÁCH làm, không phải số liệu: số, tên, trạng thái vẫn lấy từ công cụ; luật / mức / ngưỡng đọc từ công cụ, không suy.")
+            if missing := len(s["tools"]) - len(ready):
+                text += f"\n{missing} công cụ của kỹ năng ngoài quyền của người hỏi — bỏ phần đó, nói rõ là chưa xem được."
+            cid = f"ky_nang_{s['key']}"
+            self.skill_caps[cid] = s
+            caps.append(Capability(id=cid, description=vocab.resolve(f"Kỹ năng: {s['title']} — {s['when_to_use']}", self.terms),
+                                   instructions=text, defer_loading=True))
+        return caps
 
     def tools(self, ops: list[tuple[registry.Op, str]]) -> list[Tool[Any]]:
         out: list[Tool[Any]] = []
-        setup: list[str] = []
         # chế độ (0098): trợ lý cá nhân KHÔNG BAO GIỜ mang công cụ loại "builder"; chế độ riêng CHỈ mang công cụ cùng loại + công cụ thêm chế độ
         # khai — bộ nhỏ, cố định, mang đủ (không tìm theo câu hỏi)
         if self.mode == "assistant":
@@ -640,6 +608,11 @@ class ToolRun:
                     self.plan.rest -= set(more)
                     self.plan.retrieved += [t for t in more if t not in self.plan.retrieved]
             self.plan_ms = round((time.perf_counter() - t0) * 1000, 1)
+        caps = self.plan is not None and self.plan.stable is not None
+        # danh mục khả năng = các nhóm ngoài bộ của VAI (``plan.index``, như nhau mọi câu hỏi) ⇒ phần danh mục trong instructions không đổi giữa các
+        # lượt (bộ đệm prompt); công cụ đã tìm theo câu hỏi thì gửi thẳng, khả năng giữ phần còn lại (có thể rỗng)
+        groups: dict[str, list[Tool[Any]]] = {k: [] for k in (self.plan.index if self.plan is not None else {})}
+        setup_tools: list[Tool[Any]] = []
         for op, mode in ops:
             async def fn(ctx: RunContext[Any], _op: registry.Op = op, **args: Any) -> dict[str, Any]:
                 return await self.call(_op, args, ctx)
@@ -647,42 +620,36 @@ class ToolRun:
             # đọc chạy song song được (mỗi lời gọi một giao dịch riêng); ghi giữ tuần tự
             t = Tool.from_schema(fn, name=tool_name(op.name), description=_describe(op, mode, self.terms),
                                  json_schema=tool_schema(op, self.terms, self.fields), takes_ctx=True, sequential=op.kind == "command")
-            if registry.tool_kind(op) == "setup":   # thiết lập: không mang theo mỗi lượt (đỡ token, đỡ chọn nhầm) — mở khi cần
-                t.prepare = self._when_setup_open
-                setup.append(t.name)
+            if registry.tool_kind(op) == "setup":   # thiết lập: không mang theo mỗi lượt (đỡ token, đỡ chọn nhầm) — khả năng nạp khi cần
+                setup_tools.append(t)
+                self.cap_of[op.name] = "thiet_lap"
+                continue
+            if caps and op.name not in self.plan.visible and op.module in self.plan.index:  # type: ignore[union-attr]
+                groups[op.module].append(t)        # 0218: nhóm ngoài bộ của vai ⇒ khả năng nạp khi cần
+                self.cap_of[op.name] = f"nhom_{op.module}"
+                continue
             elif self.plan is not None:            # 0095: công cụ thường chỉ hiện khi thuộc bộ đang mang (cố định + tìm theo câu hỏi + tìm thêm)
                 t.prepare = self._when_visible
             out.append(t)
-        if self.plan is not None and (more := self._open_group() if self.plan.stable is not None else self._open_tools()) is not None:
+        if caps:
+            assert self.plan is not None
+            self.capabilities = [Capability(id=f"nhom_{k}", description=line.removeprefix(f"- {k}: "), tools=groups[k], defer_loading=True)
+                                 for k, line in self.plan.index.items()]
+        elif self.plan is not None and (more := self._open_tools()) is not None:
             out.append(more)
-        if self.mode == "assistant" and self.skills and (skill := self._use_skill({op.name for op, _ in ops if registry.tool_kind(op) != "setup"})) is not None:
-            out.append(skill)
+        if self.mode == "assistant" and self.skills:
+            self.capabilities += self._skills({op.name for op, _ in ops if registry.tool_kind(op) != "setup"})
+        if setup_tools:
+            self.capabilities.append(Capability(id="thiet_lap", description=SETUP_DESC, tools=setup_tools, defer_loading=True))
         self.offered = set(self.plan.visible) if self.plan is not None else {op.name for op, _ in ops if registry.tool_kind(op) != "setup"}
-        if setup:
-            async def open_setup(ctx: RunContext[Any]) -> dict[str, Any]:
-                self.setup_open = True
-                self.calls += 1
-                step = {"n": self.calls, "tool": "core.open_setup", "title": "Mở công cụ thiết lập", "status": "ok",
-                        "summary": f"{len(setup)} công cụ", "card_id": None}
-                self.steps.append(step)
-                await self.emit({"type": "step", **step})
-                return {"status": "ok", "opened": setup, "message": "Đã mở công cụ thiết lập — dùng ở bước tiếp theo."}
-
-            out.append(Tool(open_setup, takes_ctx=True, name=tool_name("core.open_setup"), sequential=True,
-                            description="Mở thêm công cụ THIẾT LẬP (danh mục gốc của công ty, người dùng, vai, quyền, đội, chuỗi duyệt, mẫu quy trình, kệ "
-                                        "tài liệu, khoá học, thông số, luật chia lead…) và APP TỰ GHÉP (tạo / sửa app, màn riêng — hỏi trước, ghép từng khối). "
-                                        "CHỈ gọi khi người dùng muốn cấu hình / sửa thiết lập, hoặc NÓI RÕ muốn tạo / sửa một app; câu hỏi và việc "
-                                        "nghiệp vụ hằng ngày KHÔNG cần — trả lời bằng công cụ thường, không đề nghị dựng app thay câu trả lời."))
         if self.plan is not None:
-            # THỨ TỰ = bộ đệm prompt: phần như nhau mọi lượt của vai TRƯỚC (bộ cố định của vai / phần cố định 0095 · use_skill · open_group / open_tools ·
-            # open_setup — mô tả cố định), rồi phần đổi theo câu hỏi / cuộc trò chuyện (nhóm vừa dùng, tìm theo câu hỏi), rồi công cụ CHƯA gửi (mở giữa
-            # lượt ⇒ thêm vào CUỐI, không chen vào giữa phần đã gửi) và thiết lập (ẩn tới open_setup). Trong mỗi phần theo tên ⇒ cùng vai, cùng công ty ⇒
-            # phần đầu giống hệt từng byte (tests/test_prompt_prefix.py)
+            # THỨ TỰ = bộ đệm prompt: phần như nhau mọi lượt của vai TRƯỚC (bộ cố định của vai / phần cố định 0095 · open_tools — mô tả cố định), rồi
+            # phần đổi theo câu hỏi / cuộc trò chuyện (nhóm vừa dùng, tìm theo câu hỏi), rồi công cụ CHƯA gửi. Khả năng nạp khi cần (nhóm, thiết lập, kỹ
+            # năng) thư viện đặt ``load_capability`` + danh mục cố định theo vai, công cụ nạp giữa lượt thêm vào CUỐI. Trong mỗi phần theo tên ⇒ cùng
+            # vai, cùng công ty ⇒ phần đầu giống hệt từng byte (tests/test_prompt_prefix.py)
             sent = {tool_name(n) for n in self.plan.visible}
             fixed = {tool_name(n) for n in self.plan.stable} if self.plan.stable is not None else sent - {tool_name(n) for n in self.plan.retrieved}
-            hidden = {tool_name(op.name) for op, _ in ops if registry.tool_kind(op) == "setup"}
-            rank = {"core__use_skill": 1, "core__open_group": 2, "core__open_tools": 2, "core__open_setup": 3}
-            out.sort(key=lambda t: (6 if t.name in hidden else 0 if t.name in fixed else rank.get(t.name) or (4 if t.name in sent else 5), t.name))
+            out.sort(key=lambda t: (0 if t.name in fixed else 2 if t.name == "core__open_tools" else 4 if t.name in sent else 5, t.name))
         return out
 
 
@@ -941,6 +908,25 @@ def model_timed_out(e: BaseException) -> bool:
     return reliability.classify(e) == "timeout"
 
 
+@dataclass
+class _Loads(AbstractCapability[Any]):
+    """Lời gọi ``load_capability`` của model: chặn kỹ năng thứ ``skill_specs.OPEN_MAX + 1`` trong lượt; nạp xong ⇒ ``ToolRun.loaded``."""
+    run: Any = None
+
+    async def before_tool_execute(self, ctx: RunContext[Any], *, call: ToolCallPart, tool_def: Any, args: Any) -> Any:
+        if call.tool_name == "load_capability" and str(call.args_as_dict().get("id", "")) in self.run.skill_caps \
+                and len(self.run.skills_used) >= skill_specs.OPEN_MAX:
+            raise ModelRetry(f"Đã mở {skill_specs.OPEN_MAX} kỹ năng trong lượt này — làm tiếp với hướng dẫn đã có.")
+        return args
+
+    async def after_tool_execute(self, ctx: RunContext[Any], *, call: ToolCallPart, tool_def: Any, args: Any, result: Any) -> Any:
+        if call.tool_name == "load_capability" and (cid := str(call.args_as_dict().get("id", ""))) not in self.run.loaded_ids \
+                and any(c.id == cid for c in self.run.capabilities):
+            self.run.loaded_ids.add(cid)
+            await self.run.loaded(cid, ctx)
+        return result
+
+
 def _stream_handler(emit: Emit) -> Callable[[RunContext[Any], Any], Awaitable[None]]:
     async def stream(_ctx: RunContext[Any], events: Any) -> None:
         async for ev in events:
@@ -966,7 +952,7 @@ async def _run_agent(p: Principal, run: ToolRun, *, prompt: str | list[Any] | No
             prompt = with_facts(prompt, await turn_facts(p, run.mode_context))
         await run.load_skills(p)
         agent = Agent(m, instructions=base + (f"\n\n{style}" if style else ""),
-                      tools=run.tools(await catalog(p)), output_type=[str, DeferredToolRequests],
+                      tools=run.tools(await catalog(p)), capabilities=[*run.capabilities, _Loads(run=run)], output_type=[str, DeferredToolRequests],
                       model_settings=VOICE_SETTINGS if fast else CHAT_SETTINGS)
     except AIDisabled as e:
         await run.emit({"type": "error", "message": str(e)})

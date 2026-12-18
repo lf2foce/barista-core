@@ -12,7 +12,7 @@ from barista.agent import chat
 from barista.kernel import executor, registry, skill_specs
 from barista.kernel.principal import system_principal
 from tests.conftest import fresh_phone, owner_val
-from tests.test_assistant import Scripted, call
+from tests.test_assistant import Scripted, load
 
 PEOPLE = [("qt", "Quản trị", "admin", "QT", True), ("gd", "Giám đốc", "director", "HQ", True),
           ("lead", "Trưởng nhóm", "team_lead", "KD-A", True), ("sale1", "Sale Một", "sale", "KD-A", False)]
@@ -61,16 +61,16 @@ async def test_only_active_skills_of_the_askers_role_are_listed() -> None:
     qt, gd, lead, sale = [await seed.who(tid, u, d) for u in ("qt", "gd", "lead", "sale1")]
     await _ok(qt, "core.save_skill", _skill("goi_truoc"))
     _, model = await _turn(sale, "Hôm nay gọi ai trước?", ["Chưa có gì."])
-    assert "core__use_skill" not in model.tools_seen[0]                       # nháp: trợ lý không thấy
+    assert "ky_nang_goi_truoc" not in model.instructions_seen[0]             # nháp: trợ lý không thấy
     await _ok(qt, "core.submit_skill", {"key": "goi_truoc"})
     await _ok(gd, "core.approve_skill", {"key": "goi_truoc"})
     _, model = await _turn(sale, "Hôm nay gọi ai trước?", ["Dạ."])
-    assert "core__use_skill" in model.tools_seen[0]
+    assert "ky_nang_goi_truoc" in model.instructions_seen[0] and GUIDE not in model.instructions_seen[0]   # mức 1 trong danh mục, hướng dẫn chưa
     _, model = await _turn(lead, "Hôm nay gọi ai trước?", ["Dạ."])
-    assert "core__use_skill" not in model.tools_seen[0]                       # vai không có trong danh sách vai của kỹ năng
+    assert "ky_nang_goi_truoc" not in model.instructions_seen[0]             # vai không có trong danh sách vai của kỹ năng
     await _ok(gd, "core.retire_skill", {"key": "goi_truoc"})
     _, model = await _turn(sale, "Hôm nay gọi ai trước?", ["Dạ."])
-    assert "core__use_skill" not in model.tools_seen[0]                       # đã ngừng
+    assert "ky_nang_goi_truoc" not in model.instructions_seen[0]             # đã ngừng
 
 
 async def test_the_author_cannot_approve_and_the_assistant_cannot_manage_skills() -> None:
@@ -103,8 +103,8 @@ async def test_new_version_waits_for_approval_while_the_old_one_keeps_running() 
     await _ok(qt, "core.save_skill", _skill("goi_truoc", instructions=GUIDE + "\n3. Bản mới."))
     assert await owner_val("SELECT json_agg(json_build_array(version, status) ORDER BY version) FROM core.ai_skills WHERE tenant_id = %s AND key <> 'tim_vi_sao'",
                            (tid,)) == [[1, "active"], [2, "draft"]]
-    _, model = await _turn(sale, "Hôm nay gọi ai trước?", [[call("core.use_skill", key="goi_truoc")], "Dạ."])
-    assert "Bản mới" not in model.returns[0]["instructions"]                 # trợ lý vẫn dùng bản đã duyệt
+    _, model = await _turn(sale, "Hôm nay gọi ai trước?", [[load("ky_nang_goi_truoc")], "Dạ."])
+    assert "1. Gọi crm__brief" in model.texts[1] and "Bản mới" not in model.texts[1]   # trợ lý vẫn dùng bản đã duyệt
     await _ok(qt, "core.submit_skill", {"key": "goi_truoc"})
     await _ok(gd, "core.approve_skill", {"key": "goi_truoc"})
     assert await owner_val("SELECT json_agg(json_build_array(version, status) ORDER BY version) FROM core.ai_skills WHERE tenant_id = %s AND key <> 'tim_vi_sao'",
@@ -116,16 +116,15 @@ async def test_use_skill_returns_instructions_but_never_opens_a_tool_the_asker_l
     qt, gd, sale = [await seed.who(tid, u, d) for u in ("qt", "gd", "sale1")]
     await _activate(qt, gd, _skill("goi_truoc", tools=["crm.brief", "admin.users"]))
     await _activate(qt, gd, _skill("chi_quan_tri", title="Xem người dùng", when="Hỏi ai bị khoá", tools=["admin.users"]))
-    _, model = await _turn(sale, "Hôm nay gọi ai trước?", [[call("core.use_skill", key="goi_truoc")], "Dạ."])
-    first = model.tools_seen[0]
-    assert "core__use_skill" in first and "admin__users" not in first
-    got = model.returns[0]
-    assert got["status"] == "ok" and got["instructions"].startswith("1. Gọi crm__brief")
-    assert got["tools"] == ["crm__brief"] and "unavailable" in got                # công cụ ngoài quyền: không mở, nói rõ
+    events, model = await _turn(sale, "Hôm nay gọi ai trước?", [[load("ky_nang_goi_truoc")], "Dạ."])
+    assert "admin__users" not in model.tools_seen[0]
+    got = model.texts[1]
+    assert "1. Gọi crm__brief" in got and "Công cụ của kỹ năng: crm__brief\n" in got and "ngoài quyền" in got   # công cụ ngoài quyền: không mở, nói rõ
     assert "admin__users" not in model.tools_seen[1] and "crm__brief" in model.tools_seen[1]
-    # kỹ năng mà người hỏi không có công cụ nào của nó: không nằm trong danh sách (không có enum cho khoá đó)
-    _, model = await _turn(sale, "Ai bị khoá?", [[call("core.use_skill", key="chi_quan_tri")], "Dạ."])
-    assert model.returns[0]["status"] == "error"
+    assert any(e.get("type") == "step" and e.get("tool") == "core.use_skill" and e.get("summary") == "Ưu tiên gọi khách" for e in events)
+    # kỹ năng mà người hỏi không có công cụ nào của nó: không nằm trong danh mục ⇒ nạp không được
+    _, model = await _turn(sale, "Ai bị khoá?", [[load("ky_nang_chi_quan_tri")], "Dạ."])
+    assert "ky_nang_chi_quan_tri" not in model.instructions_seen[0] and "No capability found" in str(model.returns[0])
     # khoá + phiên bản kỹ năng ghi vào lượt dùng
     sale_id = sale.user_id
     used = await owner_val("SELECT json_agg(skills ORDER BY at) FROM core.ai_usage WHERE tenant_id = %s AND user_id = %s AND skills IS NOT NULL",
@@ -138,9 +137,8 @@ async def test_at_most_two_skills_per_turn() -> None:
     qt, gd, sale = [await seed.who(tid, u, d) for u in ("qt", "gd", "sale1")]
     for k in ("mot", "hai", "ba"):
         await _activate(qt, gd, _skill(k, title=f"Kỹ năng {k}"))
-    _, model = await _turn(sale, "Hôm nay gọi ai trước?", [[call("core.use_skill", key="mot")], [call("core.use_skill", key="hai")],
-                                                           [call("core.use_skill", key="ba")], "Dạ."])
-    assert [r["status"] for r in model.returns] == ["ok", "ok", "error"]
+    _, model = await _turn(sale, "Hôm nay gọi ai trước?", [[load("ky_nang_mot")], [load("ky_nang_hai")], [load("ky_nang_ba")], "Dạ."])
+    assert f"Đã mở {skill_specs.OPEN_MAX} kỹ năng" in str(model.returns[2]) and "ky_nang_ba" not in model.texts[3]
     assert skill_specs.OPEN_MAX == 2
 
 
@@ -171,7 +169,7 @@ async def test_pack_defaults_are_installed_once_and_company_edits_are_kept(monke
     assert await owner_val("SELECT json_build_array(version, status, source, pack, author_id) FROM core.ai_skills WHERE tenant_id = %s AND key = %s",
                            (tid, key)) == [1, "active", "pack", "crm", None]
     _, model = await _turn(sale, "Hôm nay gọi ai trước?", ["Dạ."])
-    assert "core__use_skill" in model.tools_seen[0]
+    assert f"ky_nang_{key}" in model.instructions_seen[0]
     # công ty sửa (bản 2 đang dùng) rồi ngừng ⇒ cài lại mặc định (nâng cấp bản cài) không thêm, không ghi đè, không bật lại
     await _activate(qt, gd, {**_skill(key), "instructions": GUIDE + "\n3. Cách của công ty."})
     await _ok(gd, "core.retire_skill", {"key": key})

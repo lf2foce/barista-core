@@ -108,16 +108,16 @@ async def test_two_people_of_one_role_at_different_hours_share_every_byte_before
 @pytest.mark.parametrize("local", ["sale1", "admin"])
 async def test_the_role_part_of_the_toolset_comes_first_and_the_question_only_changes_the_tail(who: Who, local: str) -> None:
     p = await who(local)
-    one = _tool_names(await _request(p, "Hôm nay em nên gọi lead nào trước?"))
-    two = _tool_names(await _request(p, "Lịch họp tuần sau của phòng họp lớn còn trống giờ nào?"))
+    first, second = await _request(p, "Hôm nay em nên gọi lead nào trước?"), await _request(p, "Lịch họp tuần sau của phòng họp lớn còn trống giờ nào?")
+    one, two = _tool_names(first), _tool_names(second)
     run = chat.ToolRun(p, chat_noop, "t", question="x")
     await run.load_skills(p)
     run.tools(await chat.catalog(p))
     assert run.plan is not None and run.plan.stable is not None                     # vai có bộ công cụ (0218)
     stable = sorted(chat.tool_name(n) for n in run.plan.stable)
-    tail = [n for n in ("core__use_skill", "core__open_group", "core__open_setup") if n in one]
-    assert "core__open_group" in tail and (local != "admin" or "core__open_setup" in tail)
-    assert one[: len(stable) + len(tail)] == two[: len(stable) + len(tail)] == stable + tail   # bộ của vai → kỹ năng → mở nhóm → mở thiết lập
+    head = ["load_capability"]                                                         # khả năng nạp khi cần (nhóm · kỹ năng · thiết lập) — danh mục ở lời dặn
+    assert one[: len(head) + len(stable)] == two[: len(head) + len(stable)] == head + stable   # nạp khả năng → bộ của vai
+    assert first["config"]["system_instruction"] == second["config"]["system_instruction"]   # danh mục khả năng không đổi theo câu hỏi
     assert one != two                                                                # phần tìm theo câu hỏi chỉ ở cuối
 
 

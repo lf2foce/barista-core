@@ -1,7 +1,7 @@
 """Bàn đo bộ công cụ trợ lý theo VAI (ADR 0218) — model GIẢ có chủ đích, không gọi nhà cung cấp, chạy trên công ty mẫu của test.
 
 Mỗi câu khai các công cụ ĐÚNG (gọi một trong số đó là đúng). Model giả làm như một model đọc đúng danh sách: công cụ đúng đang có ⇒ gọi luôn; chưa có
-⇒ dùng đường mở thêm của trợ lý (``core.open_group`` nếu có, không thì ``core.open_tools`` với chính câu hỏi) rồi gọi; vẫn không có ⇒ trả lời
+⇒ dùng đường mở thêm của trợ lý (``load_capability`` nhóm / thiết lập nếu có trong danh mục, không thì ``core.open_tools`` với chính câu hỏi) rồi gọi; vẫn không có ⇒ trả lời
 "không có công cụ" (= câu TRƯỢT: ngõ cụt). Số token là ƯỚC TÍNH xác định: bộ mã ``o200k_base`` của tiktoken trên đúng thứ mỗi lần gọi model gửi đi
 (lời dặn + định nghĩa công cụ dạng JSON + tin nhắn, kể cả kết quả công cụ thật của dữ liệu mẫu) — không phải bộ mã của DeepSeek / Gemini, không trừ
 phần đọc bộ đệm. Dùng để SO hai cách chọn công cụ trên cùng đề, không phải để tính tiền.
@@ -178,9 +178,10 @@ class Bench(FunctionModel):
             return [ToolCallPart(tool_name=chat.tool_name(hit), args=dict(self.case.args), tool_call_id=f"b-{len(self.requests)}")]
         if self.opened == 0:
             self.opened = 1
-            if "core__open_group" in names:
-                group = registry.OPS[self.case.want[0]].module
-                return [ToolCallPart(tool_name="core__open_group", args={"groups": [group]}, tool_call_id="b-open")]
+            want = registry.OPS[self.case.want[0]]
+            cap = "thiet_lap" if registry.tool_kind(want) == "setup" else f"nhom_{want.module}"
+            if "load_capability" in names and f"- {cap}:" in (info.instructions or ""):   # nhóm / thiết lập nạp khi cần (danh mục trong lời dặn)
+                return [ToolCallPart(tool_name="load_capability", args={"id": cap}, tool_call_id="b-open")]
             if "core__open_tools" in names:
                 return [ToolCallPart(tool_name="core__open_tools", args={"query": self.case.ask}, tool_call_id="b-open")]
         self.dead_end = True

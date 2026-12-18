@@ -18,7 +18,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import pairwise
@@ -29,10 +29,7 @@ from barista.kernel import ai_tools, registry, vocab
 
 OPEN_MAX = 2      # số lần core.open_tools mỗi lượt — đủ cho một lần tìm sót, không để model đi vòng (eval 05/11: gọi 4 lần)
 OPEN_K = 6        # số công cụ mỗi lần tìm thêm
-GROUP_OPEN_MAX = 2    # số lần core.open_group mỗi lượt (0218)
-GROUP_PER_CALL = 2    # số nhóm tối đa một lần mở — câu xuyên hai nhóm mở MỘT lần (không thêm lượt gọi model)
 INDEX_TITLES = 5      # số tên công cụ nêu trong một dòng danh mục nhóm
-GROUP_TOOLS_MAX = 12  # nhóm lớn hơn thế chỉ mở phần khớp từ khoá nhất (``open_group``)
 
 
 def _screen_ops(s: object) -> list[str]:
@@ -57,7 +54,6 @@ class Plan:
     # bộ của vai (0218): phần cố định (gửi trước, như nhau mọi lượt của vai) + danh mục nhóm khác (khoá → dòng mô tả) + nhóm đã mở trong lượt
     stable: set[str] | None = None
     index: dict[str, str] = field(default_factory=dict)
-    groups_opened: list[str] = field(default_factory=list)
     group_opens: int = 0
 
 
@@ -197,33 +193,3 @@ def role_plan(entries: Iterable[str], catalog: Iterable[str], *, recent_modules:
     index = {k: _index_line(k, outside[k], terms) for k in registry.MODULES if k in outside}
     return Plan(visible, normal - visible, found, terms=tk, stable=stable, index=index)
 
-
-def open_group(p: Plan, keys: Iterable[str], allowed: Callable[[str], bool], query: str = "") -> dict[str, object]:
-    """Mở nhóm (trong danh mục người hỏi; ``allowed`` kiểm lại quyền lúc mở) cho phần còn lại của lượt — tối đa ``GROUP_OPEN_MAX`` lần / lượt. Nhóm
-    LỚN (quá ``GROUP_TOOLS_MAX`` công cụ chưa mang) chỉ mở phần khớp ``query`` nhất (BM25; không khớp gì ⇒ XEM trước, theo tên) — phần còn lại vẫn
-    mở được bằng lần gọi sau với từ khoá khác (mở nguyên nhóm kế toán 51 công cụ ≈ 16k token mỗi lần gọi model — đo 14/11)."""
-    want = list(dict.fromkeys(str(k).strip() for k in keys if str(k).strip()))[:GROUP_PER_CALL]
-    if p.group_opens >= GROUP_OPEN_MAX:
-        return {"status": "error", "error": f"Đã mở nhóm {GROUP_OPEN_MAX} lần trong lượt này — trả lời với công cụ đang có, hoặc hỏi lại người dùng."}
-    if not want:
-        return {"status": "error", "error": "Chọn khoá nhóm trong danh sách."}
-    p.group_opens += 1
-    if bad := [k for k in want if k not in p.index]:
-        return {"status": "error", "error": f"Không có nhóm {', '.join(bad)} trong danh sách — chọn đúng khoá, hoặc việc này nằm ngoài quyền của bạn."}
-    got: set[str] = set()
-    left = 0
-    for k in want:
-        pool = sorted(n for n in p.rest if registry.OPS[n].module == k and allowed(n))
-        if len(pool) > GROUP_TOOLS_MAX:
-            best = search(query, pool, GROUP_TOOLS_MAX, p.terms) if query.strip() else []
-            best += [n for n in sorted(pool, key=lambda n: (registry.OPS[n].kind != "query", n)) if n not in best]
-            left += len(pool) - GROUP_TOOLS_MAX
-            pool = best[:GROUP_TOOLS_MAX]
-        got |= set(pool)
-        if k not in p.groups_opened:
-            p.groups_opened.append(k)
-    p.visible |= got
-    p.rest -= got
-    more = f" Nhóm còn {left} công cụ chưa mở — thiếu thì gọi lại kèm từ khoá việc cần làm (query)." if left else ""
-    return {"status": "ok", "opened": want, "tools": sorted(n.replace(".", "__") for n in got),
-            "message": f"Đã mở nhóm {', '.join(registry.MODULES[k] for k in want)} — dùng các công cụ này ở bước tiếp theo.{more}"}

@@ -1,5 +1,6 @@
 """Trợ lý: bộ công cụ theo quyền người hỏi, thẻ dữ liệu, thẻ đề xuất, lưu cuộc trò chuyện. Model giả theo kịch bản."""
 
+import itertools
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -20,11 +21,15 @@ class Scripted(FunctionModel):
         self.tools_seen: list[set[str]] = []
         self.returns: list[Any] = []
         self.history_len: list[int] = []
+        self.instructions_seen: list[str] = []   # lời dặn mỗi lần gọi (có danh mục khả năng nạp khi cần)
+        self.texts: list[str] = []               # chữ của tin cuối mỗi lần gọi (kết quả công cụ, lời thư viện báo, hướng dẫn kỹ năng vừa nạp)
         super().__init__(self._respond, stream_function=self._stream, model_name="scripted")
 
     def _next(self, messages: list[ModelMessage], info: AgentInfo) -> Any:
         self.tools_seen.append({t.name for t in info.function_tools})
         self.history_len.append(len(messages))
+        self.instructions_seen.append(info.instructions or "")
+        self.texts.append("\n".join(str(getattr(p, "content", "")) for p in getattr(messages[-1], "parts", [])))
         for part in getattr(messages[-1], "parts", []):
             if isinstance(part, ToolReturnPart):
                 self.returns.append(part.content)
@@ -46,6 +51,14 @@ class Scripted(FunctionModel):
 
 def call(name: str, /, **args: Any) -> ToolCallPart:
     return ToolCallPart(tool_name=chat.tool_name(name), args=args, tool_call_id=f"c-{name}")
+
+
+_LOADS = itertools.count()
+
+
+def load(cap_id: str) -> ToolCallPart:
+    """Model nạp một khả năng nạp khi cần (nhóm ``nhom_<khoá>``, ``thiet_lap``, kỹ năng ``ky_nang_<khoá>``)."""
+    return ToolCallPart(tool_name="load_capability", args={"id": cap_id}, tool_call_id=f"c-load-{cap_id}-{next(_LOADS)}")
 
 
 async def _turn(p, message: str, script: list[Any], thread_id=None) -> tuple[dict[str, Any], list[dict[str, Any]], Scripted]:

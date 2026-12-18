@@ -8,15 +8,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai import Tool
 
 from barista import presets, seed
-from barista.agent import chat, toolset
+from barista.agent import chat
 from barista.config import settings
 from barista.kernel import ai_tools, executor, registry
 from barista.kernel.principal import system_principal
 from tests import toolset_bench as tb
 from tests.conftest import Who
-from tests.test_assistant import _turn, call
+from tests.test_assistant import _turn, call, load
 from tests.toolset_bench import role_tools
 
 
@@ -61,12 +62,13 @@ async def test_a_toolset_never_adds_rights(who: Who) -> None:
     have = {chat.tool_name(op.name) for op, _ in await chat.catalog(mkt)}
     async with role_tools(admin, "marketer", ["acct", "crm.leads", "mkt.overview"]):
         _, _, model = await _turn(mkt, "Khoản phải thu nào quá hạn?", ["Dạ."])
-        assert model.tools_seen[0] - {"core__open_group", "core__use_skill", "core__open_setup"} <= have
+        assert model.tools_seen[0] - {"load_capability"} <= have
         assert not any(t.startswith(("acct__", "crm__")) for t in model.tools_seen[0])
         run = await _run(mkt)
         assert run.plan is not None and "acct" not in run.plan.index and "crm" not in run.plan.index   # danh mục chỉ có nhóm người hỏi dùng được
-        res = toolset.open_group(run.plan, ["acct"], lambda n: True)
-        assert res["status"] == "error" and not any(registry.OPS[n].module == "acct" for n in run.plan.visible)
+        assert not {"nhom_acct", "nhom_crm"} & {c.id for c in run.capabilities}
+        _, _, model = await _turn(mkt, "Khoản phải thu nào quá hạn?", [[load("nhom_acct")], "Dạ."])
+        assert "No capability found" in str(model.returns[0]) and not any(t.startswith("acct__") for t in model.tools_seen[1])
 
 
 async def test_stable_part_first_and_identical_across_questions(who: Who) -> None:
@@ -75,13 +77,12 @@ async def test_stable_part_first_and_identical_across_questions(who: Who) -> Non
     for q in ("Xuất dữ liệu MISA tháng này", "Hôm nay em nên gọi lead nào trước?", "Có ai nhắn gì cho em không?"):
         run = await _run(sale, q)
         assert run.plan is not None and run.plan.stable is not None
-        tools = run.tools(await chat.catalog(sale))
-        names = [t.name for t in tools if t.name != "core__open_setup"]
-        fixed = {chat.tool_name(n) for n in run.plan.stable} | {"core__use_skill"}
-        cut = names.index("core__open_group")
-        assert set(names[:cut]) <= fixed and not set(names[cut + 1:]) & fixed        # cố định · open_group · phần theo câu hỏi
-        g = next(t for t in tools if t.name == "core__open_group")
-        seen.append((names[:cut + 1], g.description, json.dumps(g.function_schema.json_schema, sort_keys=True)))
+        names = [t.name for t in run.tools(await chat.catalog(sale))]
+        fixed = {chat.tool_name(n) for n in run.plan.stable}
+        cut = len(fixed & set(names))
+        assert set(names[:cut]) == fixed & set(names) and not set(names[cut:]) & fixed        # cố định · phần theo câu hỏi
+        # danh mục khả năng nạp khi cần (nhóm, kỹ năng, thiết lập — thư viện đặt vào lời dặn) cố định theo vai
+        seen.append((names[:cut], [(c.id, c.description, c.defer_loading) for c in run.capabilities]))
         assert len(run.plan.retrieved) <= settings.agent_tool_k_toolset
     assert seen[0] == seen[1] == seen[2]                                           # phần đầu giống hệt ⇒ đọc bộ đệm
 
@@ -90,33 +91,24 @@ async def test_open_group_brings_the_group_next_step_and_the_thread_keeps_it(who
     sale = await who("sale1")
     run = await _run(sale, "Chào em")
     assert run.plan is not None and "talk.mine" not in run.plan.visible and "talk" in run.plan.index
-    out, _, model = await _turn(sale, "Chào em", [[call("core.open_group", groups=["talk"])], [call("talk.mine")], "Dạ."])
+    out, _, model = await _turn(sale, "Chào em", [[load("nhom_talk")], [call("talk.mine")], "Dạ."])
     assert "talk__mine" not in model.tools_seen[0] and "talk__mine" in model.tools_seen[1]
     assert out["steps"][0]["tool"] == "core.open_group" and out["steps"][0]["groups"] == ["talk"]
     _, _, again = await _turn(sale, "Còn gì nữa không?", ["Dạ hết rồi ạ."], thread_id=out["thread_id"])
     assert "talk__mine" in again.tools_seen[0]                                     # nhóm vừa mở / vừa dùng còn ở lượt sau
 
 
-async def test_open_group_is_capped_per_turn_and_big_groups_open_by_keyword(who: Who) -> None:
+async def test_a_group_loads_once_per_turn_and_only_what_the_asker_may_run(who: Who) -> None:
     ketoan = await who("ketoan")
     run = await _run(ketoan, "Chào em")
     assert run.plan is not None
-    big = sum(1 for n in run.plan.rest if registry.OPS[n].module == "acct")
-    assert big > toolset.GROUP_TOOLS_MAX
-    res = toolset.open_group(run.plan, ["acct"], lambda n: True, query="hoá đơn GTGT")
-    assert res["status"] == "ok" and "acct.invoices" in run.plan.visible and "Nhóm còn" in str(res["message"])
-    stable = run.plan.stable or set()
-    assert sum(1 for n in run.plan.visible if registry.OPS[n].module == "acct" and n not in stable) <= toolset.GROUP_TOOLS_MAX
-    toolset.open_group(run.plan, ["talk"], lambda n: True)
-    assert toolset.open_group(run.plan, ["kb"], lambda n: True)["status"] == "error"   # lần thứ ba trong lượt ⇒ từ chối
-
-
-async def test_open_group_rechecks_rights_at_open(who: Who) -> None:
-    sale = await who("sale1")
-    run = await _run(sale)
-    assert run.plan is not None
-    toolset.open_group(run.plan, ["talk"], lambda n: n != "talk.mine")              # quyền đổi giữa lượt ⇒ công cụ không còn quyền không được mở
-    assert "talk.mine" not in run.plan.visible and "talk.room" in run.plan.visible
+    allowed = {op.name for op, _ in await chat.catalog(ketoan)}
+    for c in run.capabilities:   # khả năng chỉ chứa công cụ người hỏi vốn chạy được
+        names = {t.name.replace("__", ".") for t in c.tools or [] if isinstance(t, Tool)}
+        assert len(names) == len(c.tools or []) and names <= allowed, c.id
+    g = f"nhom_{next(iter(run.plan.index))}"
+    out, _, _ = await _turn(ketoan, "Chào em", [[load(g), load(g)], [load(g)], "Dạ."])
+    assert [st["tool"] for st in out["steps"]] == ["core.open_group"]               # nạp trùng ⇒ một bước
 
 
 async def test_role_without_toolset_keeps_the_automatic_choice(who: Who) -> None:
@@ -125,7 +117,7 @@ async def test_role_without_toolset_keeps_the_automatic_choice(who: Who) -> None
         run = await _run(sale, "Hồ Sen còn căn nào?")
         assert run.plan is not None and run.plan.stable is None
         _, _, model = await _turn(sale, "Chào", ["Chào anh."])
-        assert "core__open_tools" in model.tools_seen[0] and "core__open_group" not in model.tools_seen[0]
+        assert "core__open_tools" in model.tools_seen[0] and "nhom_" not in model.instructions_seen[0]
 
 
 async def test_only_toolset_admins_change_it_and_never_the_assistant(who: Who) -> None:
