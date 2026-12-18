@@ -360,6 +360,27 @@ class AttachIn(Input):
     subject_id: UUID | None = field("Hồ sơ", None, hidden=True)
 
 
+class ParseIn(Input):
+    filename: str = field("Tên file", max_length=300)
+    data_b64: str = field("Nội dung (base64)", max_length=28_000_000, audit=False)
+
+
+@m.query("parse", resource=None, title="Đọc file Word (không lưu)", agent="deny")
+async def parse(ctx: Ctx, inp: ParseIn) -> dict[str, Any]:
+    """Đọc một file .docx thành đúng mô hình trang ``word.view`` vẽ (cùng mã đoạn ``b…`` mà ``word.add`` của CÙNG nội dung sẽ có) — KHÔNG lưu gì.
+    Cho bước chuẩn bị của lệnh nhận tệp ở gói (vd rà soát hợp đồng ngay lúc tải lên): đọc chữ trước, rồi handler mới ``word.add`` lưu."""
+    name = inp.filename.strip()
+    if not name.lower().endswith(".docx"):
+        raise Invalid("Chỉ nhận file Word .docx (file .doc cũ: mở bằng Word rồi lưu lại dạng .docx)")
+    try:
+        data = base64.b64decode(inp.data_b64, validate=True)
+    except ValueError as e:
+        raise Invalid("File gửi lên không hợp lệ") from e
+    model = _model(data)
+    return {"title": (name[:-5].strip() or "Văn bản")[:200], "page": model["page"], "blocks": model["blocks"], "stats": model["stats"],
+            "revisions": model["revisions"], "comments": model["comments"]}
+
+
 @m.query("options", resource=None, title="Chọn văn bản Word", agent="deny")
 async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     rows = await ctx.all("SELECT id, title FROM word.documents WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 300")

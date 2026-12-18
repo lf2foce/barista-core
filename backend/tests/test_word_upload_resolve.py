@@ -112,3 +112,19 @@ async def test_a_partner_name_with_control_characters_is_cleaned_not_a_crash() -
                    data_b64=base64.b64encode(_docx(["Điều 5. Phạt 9%.", "Điều 7."])).decode())
     assert out["version"] == 2
     assert {r["author"] for r in _word(await q(an, "word.view", document_id=did))["revisions"]} == {"Bên B"}
+
+
+async def test_parse_reads_a_file_like_view_without_storing_it() -> None:
+    """``word.parse``: cùng nội dung ⇒ cùng mã đoạn với văn bản ``word.add`` lưu (gói rà ngay lúc tải lên rồi mới lưu); không lưu gì; không phải .docx ⇒ từ chối."""
+    who = await _company()
+    an = who["an"]
+    raw = _docx(["Điều 1. Lãi suất 3%/tháng", "Điều 2. Trả nợ"])
+    b64 = base64.b64encode(raw).decode()
+    got = await q(an, "word.parse", filename="Hợp đồng.docx", data_b64=b64)
+    assert got["title"] == "Hợp đồng" and [x["id"] for x in got["blocks"]] == ["b0", "b1"]
+    assert "".join(r["text"] for r in got["blocks"][0]["runs"]) == "Điều 1. Lãi suất 3%/tháng"
+    assert await q(an, "word.options") == []   # chưa lưu gì
+    added = await ok(an, "word.add", filename="Hợp đồng.docx", data_b64=b64)
+    assert [x["id"] for x in _word(await q(an, "word.view", document_id=str(added["document_id"])))["blocks"]] == [x["id"] for x in got["blocks"]]
+    r = await executor.query(an, "word.parse", {"filename": "a.pdf", "data_b64": b64})
+    assert r.status == "invalid"
