@@ -115,7 +115,7 @@ def test_reading_gives_runs_with_effective_format_lists_tables_and_locks_what_it
         ["Hạng mục", "Số tiền"], ["Phí", "100.000.000"]]
     assert table["rows"][1]["cells"][1]["blocks"][0]["id"] == "b4.r1.c1.b0"
     assert link["locked"] == "có liên kết" and "".join(r["text"] for r in link["runs"]) == "Xem thêm tại trang web"   # khoá nhưng vẫn hiện đủ chữ
-    assert m["stats"] == {"blocks": 10, "locked": 1, "images_skipped": 0, "header_footer": True} and m["page"]["w"] > 500
+    assert m["stats"] == {"blocks": 10, "locked": 1, "images_skipped": 0, "header_footer": True, "revisions": 0, "comments": 0, "comments_open": 0} and m["page"]["w"] > 500
     assert "Phí | 100.000.000" in dm.plain_text(m)
 
 
@@ -246,7 +246,7 @@ def test_the_pack_is_optional_and_every_write_is_closed_to_the_assistant() -> No
     assert pack.kind == "capability" and not pack.always_on and registry.MODULE_PACK["word"] == "word"
     writes = [o for o in registry.OPS.values() if o.module == "word" and o.kind == "command"]
     assert {o.name for o in writes} == {"word.add", "word.save", "word.restore", "word.rename", "word.archive", "word.assist",
-                                         "word.create", "word.send", "word.attach"}
+                                         "word.create", "word.send", "word.attach", "word.resolve", "word.upload_version"}   # ADR 0292
     assert all(o.agent == "deny" for o in writes)
 
 

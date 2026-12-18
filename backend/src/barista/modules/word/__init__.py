@@ -6,6 +6,8 @@ phiên bản mới, tải lại đúng file Word / xem bản in PDF.
 * MỖI LẦN LƯU = MỘT PHIÊN BẢN (chỉ thêm). Lưu gửi kèm phiên bản đã mở; lệch ⇒ ``Conflict`` (mở ở hai nơi) — không ghi đè im lặng. Khôi phục = thêm phiên
   bản mới chép từ bản cũ.
 * Bản đầu: văn bản của RIÊNG người tạo (RLS theo chủ — như Soạn với AI / app tự ghép); chưa chia sẻ, chưa sửa cùng lúc. Gói khác đưa file sang là bước sau.
+* THEO DÕI THAY ĐỔI + GHI CHÚ (ADR 0292, ``revisions.py``): đọc / nhận / bỏ thay đổi của file Word, sửa có theo dõi (mặc định khi văn bản đang có thay đổi
+  chưa xử lý), tải lên phiên bản mới — bản sạch thì so với phiên bản trước ra thay đổi có theo dõi.
 * Thân file ở kho tệp (0122), bảng chỉ giữ tham chiếu. File người dùng là dữ liệu không tin được: chỉ .docx không macro, có trần cỡ, chặn bom nén.
 * Trợ lý: đọc được văn bản (bản chữ trên thẻ); KHÔNG tải lên / sửa / cất thay người ở bản đầu (``agent="deny"``).
 """
@@ -50,6 +52,7 @@ from barista.api import (
 )
 from barista.modules.word import docx_model as dm
 from barista.modules.word import forms
+from barista.modules.word import revisions as rv
 
 log = logging.getLogger("barista.word")
 
@@ -67,6 +70,29 @@ async def _doc(ctx: Ctx, document_id: UUID, *, lock: bool = False) -> dict[str, 
     if d is None:
         raise NotFound("Không thấy văn bản")
     return d
+
+
+def _need_edit(ctx: Ctx, d: dict[str, Any]) -> None:
+    """Lên phiên bản mới: văn bản chưa cất."""
+    if d["archived_at"] is not None:
+        raise Invalid("Văn bản đã cất — bỏ cất rồi sửa")
+
+
+async def _my_name(ctx: Ctx) -> str:
+    """Tên người sửa ghi vào dấu thay đổi của file Word (người mở bằng Word thấy đúng tên này)."""
+    return str(await ctx.val("SELECT name FROM core.users WHERE id = core.me()") or "Người sửa")
+
+
+async def _bump(ctx: Ctx, d: dict[str, Any], data: bytes, note: str) -> int:
+    """File mới đọc lại được ⇒ thành phiên bản kế tiếp của văn bản (khoá dòng văn bản do nơi gọi giữ)."""
+    try:
+        dm.read(data)   # không lưu thứ mình không mở lại được
+    except dm.BadDocx as e:
+        raise Invalid(str(e)) from e
+    n = d["version"] + 1
+    await _add_version(ctx, d["id"], n, data, _filename(d["title"]), note)
+    await ctx.exec("UPDATE word.documents SET version = %s, updated_at = now() WHERE id = %s", (n, d["id"]))
+    return n
 
 
 async def _bytes(ctx: Ctx, document_id: UUID, version: int) -> bytes:
@@ -202,8 +228,8 @@ class DocIn(Input):
 
 
 # App chỉ vẽ (bất biến 7): khối `word` mang sẵn tên thao tác + đường tải lên — mã web không viết cứng tên thao tác của gói
-CLIENT_OPS: dict[str, Any] = {"upload_url": "/v1/word/upload", "ops": {k: f"word.{k}" for k in (
-    "home", "view", "save", "versions", "restore", "archive", "rename", "assist", "create", "send", "attach")}}
+CLIENT_OPS: dict[str, Any] = {"upload_url": "/v1/word/upload", "version_upload_url": "/v1/word/{document_id}/upload", "ops": {k: f"word.{k}" for k in (
+    "home", "view", "save", "versions", "restore", "archive", "rename", "assist", "create", "send", "attach", "resolve", "upload_version")}}
 
 
 @m.query("view", resource=None, title="Mở văn bản Word")
@@ -217,8 +243,13 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
         notes.append(f"{stats['locked']} đoạn có nội dung đặc biệt (liên kết, hình, trường tự động…) chỉ xem, không sửa ở đây.")
     if stats["header_footer"]:
         notes.append("Đầu / chân trang không hiện khi sửa — xem ở Bản in.")
-    block = {"type": "word", "document_id": str(d["id"]), "title": d["title"], "version": d["version"], "editable": d["archived_at"] is None,
+    if stats.get("revisions"):
+        notes.append(f"{stats['revisions']} thay đổi có theo dõi chưa nhận / bỏ — đoạn còn thay đổi phải nhận hoặc bỏ trước khi sửa chữ.")
+    block = {"type": "word", "document_id": str(d["id"]), "title": d["title"], "version": d["version"],
+             "editable": d["archived_at"] is None,
              "chat": d.get("chat") or [],   # cuộc trò chuyện với agent của văn bản này (màn Soạn thảo) — chỉ chủ văn bản đọc được (RLS)
+             # ADR 0292 (chỉ THÊM trường): thay đổi có theo dõi + ghi chú; sửa có theo dõi bật sẵn khi văn bản còn thay đổi chưa xử lý
+             "revisions": model["revisions"], "comments": model["comments"], "track": bool(stats.get("revisions")),
              "page": model["page"], "blocks": model["blocks"], "notes": notes,
              "docx_url": f"/v1/word/{d['id']}/docx", "pdf_url": f"/v1/word/{d['id']}/pdf", **CLIENT_OPS}
     # Gửi vào phòng (§2.11): nơi gửi do gói Trao đổi liệt kê bằng quyền người xem; công ty chưa bật Trao đổi / người này không dùng được ⇒ không có mục
@@ -236,7 +267,40 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
     spec = _studio_spec()
     block["studio"] = {"title": "Bạn cần soạn gì?", "subtitle": "Mô tả bằng lời tự nhiên — agent viết thẳng vào văn bản bên phải.", "examples": [],
                        "doc": {k: v for k, v in spec.items() if isinstance(v, str) and k not in ("title", "module")}, "forms": spec["forms"], "kinds": []}
-    return ui.card(d["title"], [block, ui.b_text(dm.plain_text(model))], subtitle=f"Văn bản Word · phiên bản {d['version']}", icon="doc.richtext")
+    blocks: list[dict[str, Any]] = [block, ui.b_text(dm.plain_text(model))]
+    if extra := _review_text(model):
+        blocks.append(ui.b_text(extra))   # trợ lý / app chưa vẽ trình sửa đọc được thay đổi + ghi chú
+    return ui.card(d["title"], blocks, subtitle=f"Văn bản Word · phiên bản {d['version']}", icon="doc.richtext")
+
+
+REVIEW_LINES = 60
+
+
+def _review_text(model: dict[str, Any]) -> str:
+    """Bản chữ của thay đổi chưa xử lý (gộp theo nhóm "thay A bằng B") và ghi chú còn mở — cho trợ lý đọc / app chưa vẽ được."""
+    lines: list[str] = []
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in model["revisions"]:
+        if r["kind"] in ("ins", "del", "move_from", "move_to", "mark_ins", "mark_del", "row_ins", "row_del"):
+            groups.setdefault(r["group"], []).append(r)
+    for g in list(groups.values())[:REVIEW_LINES]:
+        dels = " ".join(x["text"] for x in g if x["kind"] in ("del", "move_from", "row_del")).strip()
+        ins = " ".join(x["text"] for x in g if x["kind"] in ("ins", "move_to", "row_ins")).strip()
+        what = f"thay “{dels}” bằng “{ins}”" if dels and ins else f"thêm “{ins}”" if ins else f"xoá “{dels}”" if dels else g[0]["label"]
+        lines.append(f"- {g[0]['author'] or 'Không rõ người sửa'}: {what}")
+    if len(groups) > REVIEW_LINES:
+        lines.append(f"- … và {len(groups) - REVIEW_LINES} chỗ khác")
+    fmt = sum(1 for r in model["revisions"] if r["kind"] in ("format", "para_format", "other"))
+    if fmt:
+        lines.append(f"- {fmt} chỗ đổi định dạng")
+    out = ["Thay đổi chưa nhận / bỏ:", *lines] if lines else []
+    open_notes = [c for c in model["comments"] if not c["done"]]
+    if open_notes:
+        out.append("Ghi chú còn mở:")
+        for c in open_notes[:REVIEW_LINES]:
+            out.append(f"- {c['author']}" + (f" (về “{c['quote'][:80]}”)" if c["quote"] else "") + f": {c['text'][:300]}"
+                       + "".join(f"\n  ↳ {r['author']}: {r['text'][:200]}" for r in c["replies"][:5]))
+    return "\n".join(out)
 
 
 @m.query("home", resource=None, title="Văn bản Word")
@@ -343,22 +407,27 @@ class SaveIn(Input):
     base_version: int = field("Phiên bản đã mở", ge=1)
     ops_json: str = field("Thay đổi (JSON)", max_length=6_000_000, audit=False)
     note: str = field("Ghi chú", "", max_length=200)
+    track: bool | None = field("Sửa có theo dõi", None, help="Ghi thay đổi thành thay đổi có theo dõi mang tên người sửa; trống = theo văn bản "
+                                                            "(đang có thay đổi chưa xử lý ⇒ có theo dõi)")
 
 
 @m.command("save", resource=None, title="Lưu thay đổi văn bản Word", agent="deny", subject=(DOC, "document_id"))
 async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
     """Áp các thay đổi của người sửa vào ĐÚNG file của phiên bản đã mở, lưu thành phiên bản kế tiếp. Văn bản đã có bản mới hơn ⇒ ``Conflict``."""
     d = await _doc(ctx, inp.document_id, lock=True)
-    if d["archived_at"] is not None:
-        raise Invalid("Văn bản đã cất — bỏ cất rồi sửa")
+    _need_edit(ctx, d)
     if d["version"] != inp.base_version:
         raise Conflict("Văn bản đã có phiên bản mới hơn (mở ở nơi khác?) — tải lại rồi sửa tiếp")
     try:
         ops = json.loads(inp.ops_json)
     except ValueError as e:
         raise Invalid("Thay đổi không hợp lệ") from e
+    base = await _bytes(ctx, d["id"], d["version"])
+    track = inp.track
+    if track is None:
+        track = bool(_model(base)["revisions"])
     try:
-        data = dm.apply(await _bytes(ctx, d["id"], d["version"]), ops)
+        data = dm.apply(base, ops, track=rv.Tracker(await _my_name(ctx)) if track else None)
         dm.read(data)   # file vừa ghi phải đọc lại được — không lưu thứ mình không mở lại được
     except dm.BadDocx as e:
         raise Invalid(str(e)) from e
@@ -366,10 +435,80 @@ async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
     kinds = [o.get("op") for o in ops if isinstance(o, dict)]
     parts = [f"{label} {c} đoạn" for label, c in (("sửa", kinds.count("set")), ("thêm", kinds.count("insert")), ("xoá", kinds.count("delete")),
                                                     ("định dạng", kinds.count("para"))) if c]
-    note = inp.note.strip() or (", ".join(parts).capitalize() if parts else "Sửa")
+    note = inp.note.strip() or (", ".join(parts).capitalize() if parts else "Sửa") + (" (có theo dõi)" if track else "")
     await _add_version(ctx, d["id"], n, data, _filename(d["title"]), note)
     await ctx.exec("UPDATE word.documents SET version = %s, updated_at = now() WHERE id = %s", (n, d["id"]))
-    return {"document_id": d["id"], "version": n, "summary": f"Đã lưu phiên bản {n}"}
+    return {"document_id": d["id"], "version": n, "tracked": track, "summary": f"Đã lưu phiên bản {n}" + (" — sửa có theo dõi" if track else "")}
+
+
+# ── Thay đổi có theo dõi: nhận / bỏ, tải phiên bản mới lên (ADR 0292) ──
+
+class ResolveIn(Input):
+    document_id: UUID = field("Văn bản", hidden=True)
+    base_version: int = field("Phiên bản đã mở", ge=1)
+    ids: list[str] = field("Thay đổi", [], help="Mã thay đổi (v…) của phiên bản đã mở; trống = mọi thay đổi")
+    accept: bool = field("Nhận", True, help="Nhận (giữ chỗ sửa) hay bỏ (trả về như trước khi sửa)")
+
+
+@m.command("resolve", resource=None, title="Nhận / bỏ thay đổi có theo dõi", agent="deny", subject=(DOC, "document_id"))
+async def resolve(ctx: Ctx, inp: ResolveIn) -> dict[str, Any]:
+    """Như Accept / Reject của Word: áp lên ĐÚNG file của phiên bản đã mở, lưu thành phiên bản kế tiếp. Lệch phiên bản ⇒ ``Conflict`` (mã thay đổi theo file)."""
+    d = await _doc(ctx, inp.document_id, lock=True)
+    _need_edit(ctx, d)
+    if d["version"] != inp.base_version:
+        raise Conflict("Văn bản đã có phiên bản mới hơn — tải lại rồi làm tiếp")
+    if len(inp.ids) > 5000:
+        raise Invalid("Chọn ít thay đổi hơn, hoặc để trống để xử lý tất cả")
+    base = await _bytes(ctx, d["id"], d["version"])
+    total = len(_model(base)["revisions"])
+    if not total:
+        raise Invalid("Văn bản không còn thay đổi nào chờ nhận / bỏ")
+    try:
+        data = dm.resolve(base, inp.ids or None, inp.accept)
+    except dm.BadDocx as e:
+        raise Invalid(str(e)) from e
+    k = len(inp.ids) or total
+    verb = "Nhận" if inp.accept else "Bỏ"
+    n = await _bump(ctx, d, data, f"{verb} {'tất cả ' if not inp.ids else ''}{k} thay đổi")
+    return {"document_id": d["id"], "version": n, "summary": f"{verb} {k} thay đổi · phiên bản {n}"}
+
+
+class UploadVersionIn(Input):
+    document_id: UUID = field("Văn bản", hidden=True)
+    base_version: int = field("Phiên bản đang mở", ge=1)
+    filename: str = field("Tên file", max_length=300)
+    data_b64: str = field("Nội dung (base64)", max_length=28_000_000, audit=False)
+    compare: bool = field("So với phiên bản trước", True, help="File tải lên không có theo dõi thay đổi (bản sạch) ⇒ lưu kèm mọi chỗ khác thành thay đổi có theo dõi")
+    changes_by: str = field("Ghi chỗ sửa là của", "", max_length=120, help="Trống = tên file — vd “Bên B” khi file do đối tác gửi lại")
+
+
+@m.command("upload_version", resource=None, title="Tải lên phiên bản mới của văn bản", agent="deny", subject=(DOC, "document_id"))
+async def upload_version(ctx: Ctx, inp: UploadVersionIn) -> dict[str, Any]:
+    """Người tải về sửa bằng Word (hoặc đối tác gửi lại) ⇒ tải lên thành phiên bản kế tiếp. File đã có theo dõi thay đổi ⇒ lưu nguyên. File SẠCH + ``compare``
+    ⇒ so với phiên bản trước, lưu bản = phiên bản trước + mọi chỗ khác thành thay đổi có theo dõi mang tên ``changes_by`` — người nhận thấy đúng chỗ bị sửa."""
+    d = await _doc(ctx, inp.document_id, lock=True)
+    _need_edit(ctx, d)
+    if d["version"] != inp.base_version:
+        raise Conflict("Văn bản đã có phiên bản mới hơn — tải lại rồi tải file lên")
+    name = inp.filename.strip()
+    if not name.lower().endswith(".docx"):
+        raise Invalid("Chỉ nhận file Word .docx")
+    try:
+        data = base64.b64decode(inp.data_b64, validate=True)
+    except ValueError as e:
+        raise Invalid("File gửi lên không hợp lệ") from e
+    model = _model(data)
+    notes: list[str] = []
+    note = f"Tải lên “{name[:120]}”"
+    if inp.compare and not model["revisions"]:
+        try:
+            data, notes = dm.compare(await _bytes(ctx, d["id"], d["version"]), data, inp.changes_by.strip() or name[:-5][:120])
+        except dm.BadDocx as e:
+            raise Invalid(str(e)) from e
+        changed = len(_model(data)["revisions"])
+        note += f" · so với bản {d['version']}: {changed} thay đổi" if changed else f" · giống bản {d['version']}"
+    n = await _bump(ctx, d, data, note)
+    return {"document_id": d["id"], "version": n, "notes": notes, "summary": f"Đã lưu phiên bản {n}" + (f" — {'; '.join(notes)}" if notes else "")}
 
 
 # ── Trợ lý soạn thảo trong trình sửa (0227 §2.8) ──
@@ -711,6 +850,18 @@ async def http_upload(request: web.Request, title: str = "") -> web.JSONResponse
         raise web.HTTPException(413, f"File quá {docx_fill.MAX_BYTES // (1024 * 1024)} MB")
     filename = unquote(request.headers.get("x-filename") or "")
     return web.result(await web.run(p, "word.add", {"filename": filename, "title": title, "data_b64": base64.b64encode(data).decode()}))
+
+
+@m.route("POST", "/v1/word/{document_id}/upload")
+async def http_upload_version(document_id: UUID, request: web.Request, base_version: int = 0, compare: bool = True, changes_by: str = "") -> web.JSONResponse:
+    """Tải file .docx lên thành PHIÊN BẢN MỚI của văn bản đang có (ADR 0292; thân request = file, tên file ở ``x-filename``) — như ``word.upload_version``."""
+    p = await web.caller(request)
+    data = await request.body()
+    if len(data) > docx_fill.MAX_BYTES:
+        raise web.HTTPException(413, f"File quá {docx_fill.MAX_BYTES // (1024 * 1024)} MB")
+    filename = unquote(request.headers.get("x-filename") or "")
+    return web.result(await web.run(p, "word.upload_version", {"document_id": str(document_id), "base_version": base_version, "filename": filename,
+                                                               "data_b64": base64.b64encode(data).decode(), "compare": compare, "changes_by": changes_by}))
 
 
 @m.route("GET", "/v1/word/{document_id}/docx")

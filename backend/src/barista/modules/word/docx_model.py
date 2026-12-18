@@ -26,6 +26,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from barista.api.docx_fill import BadDocx, check  # MỘT cửa kiểm file Word (cỡ, bom nén, macro) cho Văn bản Word lẫn mẫu giấy tờ
+from barista.modules.word import revisions as rv
 
 MAX_BLOCKS = 6000                     # số đoạn + ô bảng tối đa dựng mô hình
 IMG_MAX = 1024 * 1024                 # mỗi ảnh nhúng vào mô hình
@@ -38,15 +39,20 @@ R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}
 WP_EXTENT = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
 
 P, R, T, TAB, BR, TBL, TR, TC, SDT, SDT_CONTENT = (qn(f"w:{x}") for x in ("p", "r", "t", "tab", "br", "tbl", "tr", "tc", "sdt", "sdtContent"))
+DEL_TEXT = qn("w:delText")
+REV_TAGS = {qn(f"w:{x}"): x for x in ("ins", "del", "moveFrom", "moveTo")}
 PPR, RPR, SECT = qn("w:pPr"), qn("w:rPr"), qn("w:sectPr")
 VAL = qn("w:val")
 # con của ĐOẠN không làm đoạn bị khoá (giữ nguyên chỗ khi sửa)
-P_PASSIVE = {qn(f"w:{x}") for x in ("pPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd")}
+P_PASSIVE = {qn(f"w:{x}") for x in ("pPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd", "commentRangeStart", "commentRangeEnd")}
 # con của LƯỢT CHỮ đơn giản
-R_SIMPLE = {RPR, T, TAB, BR, qn("w:lastRenderedPageBreak"), qn("w:noBreakHyphen"), qn("w:softHyphen")}
+C_REF = qn("w:commentReference")
+C_MARKS = {qn("w:commentRangeStart"), qn("w:commentRangeEnd")}
+R_SIMPLE = {RPR, T, TAB, BR, qn("w:lastRenderedPageBreak"), qn("w:noBreakHyphen"), qn("w:softHyphen"), C_REF}   # dấu ghi chú: lượt giữ nguyên khi sửa (ADR 0292)
+REV_WHY = "có thay đổi chưa nhận / bỏ — nhận hoặc bỏ trước khi sửa đoạn này"
 LOCK_WHY = {"hyperlink": "có liên kết", "fldSimple": "có trường tự động", "fldChar": "có trường tự động (mục lục, số trang…)",
-            "instrText": "có trường tự động", "drawing": "có hình", "pict": "có hình", "object": "có đối tượng nhúng", "ins": "có theo dõi thay đổi",
-            "del": "có theo dõi thay đổi", "footnoteReference": "có chú thích", "endnoteReference": "có chú thích", "commentReference": "có ghi chú",
+            "instrText": "có trường tự động", "drawing": "có hình", "pict": "có hình", "object": "có đối tượng nhúng",
+            "ins": REV_WHY, "del": REV_WHY, "moveFrom": REV_WHY, "moveTo": REV_WHY, "footnoteReference": "có chú thích", "endnoteReference": "có chú thích", "commentReference": "có ghi chú",
             "sdt": "có ô nhập liệu", "smartTag": "có thẻ thông minh", "sym": "có ký hiệu đặc biệt", "AlternateContent": "có hình", "br_page": "có ngắt trang"}
 
 
@@ -150,15 +156,18 @@ def _lock_reason(p: Any) -> str:
             if g.tag == BR and g.get(qn("w:type")) in ("page", "column"):
                 return LOCK_WHY["br_page"]
     ppr = p.find(PPR)
-    if ppr is not None and ppr.find(qn("w:rPr")) is not None and ppr.find(qn("w:rPr")).find(qn("w:ins")) is not None:
-        return LOCK_WHY["ins"]
+    if ppr is not None and (ppr.find(qn("w:pPrChange")) is not None or (ppr.find(RPR) is not None and (ppr.find(RPR).find(qn("w:ins")) is not None
+                                                                                                    or ppr.find(RPR).find(qn("w:del")) is not None))):
+        return REV_WHY
+    if any(r.find(RPR) is not None and r.find(RPR).find(qn("w:rPrChange")) is not None for r in p.iterchildren(R)):
+        return REV_WHY
     return ""
 
 
 def _run_text(r: Any) -> str:
     out: list[str] = []
     for g in r.iterchildren():
-        if g.tag == T:
+        if g.tag in (T, DEL_TEXT):
             out.append(g.text or "")
         elif g.tag == TAB:
             out.append("\t")
@@ -381,8 +390,9 @@ class _Numbering:
 # ── Đọc thành mô hình ──
 
 class _Reader:
-    def __init__(self, doc: Any) -> None:
+    def __init__(self, doc: Any, rev_of: dict[Any, tuple[str, str]] | None = None) -> None:
         self.doc, self.st, self.num = doc, _Styles(doc), _Numbering(doc)
+        self.rev_of = rev_of or {}   # phần tử thay đổi → (mã, loại) — ADR 0292
         self.count, self.img_bytes = 0, 0
         self.locked, self.images_skipped = 0, 0
 
@@ -422,7 +432,12 @@ class _Reader:
                     out["runs"].append(img)
                 text = _run_text(r)
                 if text:
-                    out["runs"].append({"text": text, **run_format(self.st, r, p)})
+                    out["runs"].append({"text": text, **run_format(self.st, r, p), **self._rev(r)})
+            ppr = p.find(PPR)
+            mark = ppr.find(RPR) if ppr is not None else None
+            for m in (mark.iterchildren(qn("w:ins"), qn("w:del")) if mark is not None else ()):
+                if m in self.rev_of:
+                    out["mark"] = {"rev": self.rev_of[m][0], "kind": self.rev_of[m][1]}
         else:
             for i, r in enumerate(_simple_runs(p)):
                 text = _run_text(r)
@@ -430,6 +445,19 @@ class _Reader:
                     out["runs"].append({"src": i, "text": text, **run_format(self.st, r, p)})
         if not out["runs"]:
             out["base"] = run_format(self.st, None, p)   # đoạn trống: cỡ / phông để ô gõ chữ đúng chiều cao
+        return out
+
+    def _rev(self, r: Any) -> dict[str, Any]:
+        """Lượt chữ nằm trong một thay đổi (gần nhất) ⇒ ``rev`` (mã) + ``rev_kind`` (ins / del / move_from / move_to); đổi định dạng lượt ⇒ ``rev_fmt``."""
+        out: dict[str, Any] = {}
+        for a in r.iterancestors(*REV_TAGS):
+            if a in self.rev_of:
+                out = {"rev": self.rev_of[a][0], "rev_kind": self.rev_of[a][1]}
+                break
+        rpr = r.find(RPR)
+        change = rpr.find(qn("w:rPrChange")) if rpr is not None else None
+        if change is not None and change in self.rev_of:
+            out["rev_fmt"] = self.rev_of[change][0]
         return out
 
     def table(self, tbl: Any, bid: str) -> dict[str, Any]:
@@ -503,8 +531,12 @@ class _Reader:
 def read(data: bytes) -> dict[str, Any]:
     """Mô hình để vẽ: ``{page, blocks, stats}``. ``page``: khổ giấy + lề (pt). Đầu / chân trang không nằm trong mô hình (giữ nguyên trong file)."""
     doc = load(data)
-    rd = _Reader(doc)
+    index: dict[str, Any] = {}
+    _index(doc.element.body, "", index)
+    revs = rv.revisions(doc.element.body, index)
+    rd = _Reader(doc, {x.el: (x.id, x.kind) for x in revs})
     blocks = rd.container(doc.element.body, "")
+    notes = rv.comments(doc, index)
     sect = doc.element.body.find(SECT)
     page = {"w": 595.3, "h": 841.9, "ml": 72.0, "mr": 72.0, "mt": 72.0, "mb": 72.0}
     if sect is not None:
@@ -514,8 +546,9 @@ def read(data: bytes) -> dict[str, Any]:
             if v:
                 page[key] = v
     has_hf = bool(doc.element.body.findall(f".//{qn('w:headerReference')}") or doc.element.body.findall(f".//{qn('w:footerReference')}"))
-    return {"page": page, "blocks": blocks,
-            "stats": {"blocks": rd.count, "locked": rd.locked, "images_skipped": rd.images_skipped, "header_footer": has_hf}}
+    return {"page": page, "blocks": blocks, "revisions": rv.public(revs), "comments": notes,
+            "stats": {"blocks": rd.count, "locked": rd.locked, "images_skipped": rd.images_skipped, "header_footer": has_hf,
+                      "revisions": len(revs), "comments": len(notes), "comments_open": sum(1 for c in notes if not c["done"])}}
 
 
 def plain_text(model: dict[str, Any], limit: int = 4000) -> str:
@@ -660,24 +693,65 @@ def _fill(st: _Styles, p: Any, source: Any, runs: list[dict[str, Any]]) -> None:
     originals = _simple_runs(source)
     fallback = originals[0] if originals else None
     new = [_new_run(st, source, originals[s["src"]] if 0 <= s["src"] < len(originals) else fallback, s) for s in runs]
+    _replace_runs(p, new)
+
+
+def _replace_runs(p: Any, new: list[Any]) -> None:
+    """Thay các lượt chữ của đoạn bằng ``new``; lượt mang dấu ghi chú và mốc khoảng ghi chú giữ lại, dời về cuối đoạn (ghi chú vẫn neo đúng đoạn)."""
+    keep = [ch for ch in p if ch.tag == R and ch.find(C_REF) is not None]
+    ends = [ch for ch in p if ch.tag == qn("w:commentRangeEnd")]
     for ch in list(p):
-        if ch.tag == R or ch.tag == qn("w:proofErr"):
+        if ch.tag == R or ch.tag == qn("w:proofErr") or ch in ends:
             p.remove(ch)
     for r in new:
         p.append(r)
+    for x in ends + keep:
+        p.append(x)
 
 
-def apply(data: bytes, ops: list[dict[str, Any]]) -> bytes:
+def _tracked_fill(st: _Styles, p: Any, runs: list[dict[str, Any]], tr: rv.Tracker) -> None:
+    """Đặt lại chữ đoạn ``p`` CÓ THEO DÕI: so chữ cũ / mới theo từ — phần bỏ thành chữ xoá, phần mới thành chữ thêm (ADR 0292)."""
+    originals = _simple_runs(p)   # cùng dãy với bộ đọc ⇒ ``src`` trỏ đúng lượt
+    texts = [r for r in originals if r.find(C_REF) is None]
+    fallback = texts[0] if texts else None
+    built = [_new_run(st, p, originals[s["src"]] if 0 <= s["src"] < len(originals) else fallback, s) for s in runs]
+    old = [(r.find(RPR), _run_text(r)) for r in texts]
+    new = [(r.find(RPR), s["text"]) for r, s in zip(built, runs, strict=True)]
+    _replace_runs(p, rv.tracked_content(tr, old, new))
+
+
+def _move_comment_marks(p: Any) -> None:
+    """Đoạn sắp bị xoá hẳn: mốc / dấu ghi chú trong đoạn dời sang đoạn kề (sau, không có thì trước) — ghi chú không mất neo."""
+    marks = [ch for ch in p if ch.tag in C_MARKS or (ch.tag == R and ch.find(C_REF) is not None)]
+    if not marks:
+        return
+    nxt, prev = p.getnext(), p.getprevious()
+    host = nxt if nxt is not None and nxt.tag == P else prev if prev is not None and prev.tag == P else None
+    if host is None:
+        return
+    if host is nxt:
+        at = 1 if host.find(PPR) is not None else 0
+        for k, m in enumerate(marks):
+            host.insert(at + k, m)
+    else:
+        for m in marks:
+            host.append(m)
+
+
+def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = None) -> bytes:
     """Áp ``ops`` vào file gốc, trả file mới. ``ops`` (theo thứ tự người sửa): ``{"op": "set", "id", "runs"}`` · ``{"op": "insert", "after" | "before": id,
     "runs"}`` (đoạn mới chép định dạng đoạn của đoạn mốc) · ``{"op": "delete", "id"}`` ·
     ``{"op": "para", "id", "align"?: left | center | right | justify, "line"?: bội số giãn dòng, "indent"?: thụt lề trái (pt)}`` (``insert`` cũng nhận ba khoá này).
-    Lượt chữ nhận thêm ``sz`` (pt) / ``color`` (hex) / ``font`` — thiếu = giữ như lượt gốc. Mã trỏ theo file GỐC; sai / trỏ đoạn khoá ⇒ ``BadDocx``."""
+    Lượt chữ nhận thêm ``sz`` (pt) / ``color`` (hex) / ``font`` — thiếu = giữ như lượt gốc. Mã trỏ theo file GỐC; sai / trỏ đoạn khoá ⇒ ``BadDocx``.
+    ``track`` (ADR 0292): ghi MỌI thay đổi thành thay đổi có theo dõi mang tên người sửa (Word "Track Changes") thay vì sửa thẳng."""
     if not isinstance(ops, list) or not ops or len(ops) > 5000:
         raise BadDocx("Không có thay đổi nào để lưu" if not ops else "Thay đổi không hợp lệ")
     doc = load(data)
     st = _Styles(doc)
     index: dict[str, Any] = {}
     _index(doc.element.body, "", index)
+    if track is not None:
+        track.start(doc.element.body)
 
     def para(bid: Any) -> Any:
         el = index.get(bid) if isinstance(bid, str) else None
@@ -717,8 +791,13 @@ def apply(data: bytes, ops: list[dict[str, Any]]) -> bytes:
     tail: dict[Any, Any] = {}   # đoạn mốc → đoạn mới thêm sau cùng (nhiều đoạn thêm sau cùng một mốc giữ đúng thứ tự)
     for kind, el, runs in plan:
         if kind == "set":
-            _fill(st, el, el, runs)
+            if track is not None:
+                _tracked_fill(st, el, runs, track)
+            else:
+                _fill(st, el, el, runs)
         elif kind == "para":
+            if track is not None:
+                track.para_format(el)
             _set_para(el, runs)
         elif kind in ("after", "before"):
             runs, props = runs
@@ -731,8 +810,13 @@ def apply(data: bytes, ops: list[dict[str, Any]]) -> bytes:
                         ppr.remove(x)   # ngắt phần / dấu theo dõi thay đổi thuộc về đoạn mốc, không chép
                 new.append(ppr)
             _fill(st, new, el, runs)
+            for x in [x for x in new if x.tag in C_MARKS or (x.tag == R and x.find(C_REF) is not None)]:
+                new.remove(x)   # dấu ghi chú thuộc đoạn mốc, không chép sang đoạn mới
             if props:
                 _set_para(new, props)
+            if track is not None:
+                track.mark_all(new, "ins")
+                track.mark_para(new, "ins")
             if kind == "after":
                 tail.get(el, el).addnext(new)
                 tail[el] = new
@@ -742,11 +826,47 @@ def apply(data: bytes, ops: list[dict[str, Any]]) -> bytes:
             ppr = el.find(PPR)
             parent = el.getparent()
             last_in_cell = parent.tag == TC and len([x for x in parent.iterchildren(P)]) <= 1
-            if last_in_cell or (ppr is not None and ppr.find(SECT) is not None):
+            keep_para = last_in_cell or (ppr is not None and ppr.find(SECT) is not None)
+            if track is not None:
+                track.mark_all(el, "del")
+                if not keep_para:
+                    track.mark_para(el, "del")
+            elif keep_para:
                 _fill(st, el, el, [])   # ô bảng phải còn một đoạn; đoạn mang ngắt phần giữ lại — chỉ bỏ chữ
             else:
+                _move_comment_marks(el)
                 parent.remove(el)
     return _repack(data, doc.part.partname.lstrip("/"), doc.part.blob)
+
+
+def resolve(data: bytes, ids: list[str] | None, accept: bool) -> bytes:
+    """Nhận / bỏ các thay đổi có theo dõi ``ids`` (mã ``v…`` của ``read`` trên CHÍNH file này) — ADR 0292. ``None`` = MỌI thay đổi (Word "Accept All" —
+    file thật hay có hàng nghìn dấu đổi định dạng). Mã lạ ⇒ ``BadDocx``."""
+    if ids is not None and (not isinstance(ids, list) or not ids or len(ids) > 5000 or not all(isinstance(i, str) for i in ids)):
+        raise BadDocx("Chọn thay đổi để nhận / bỏ")
+    doc = load(data)
+    index: dict[str, Any] = {}
+    _index(doc.element.body, "", index)
+    if ids is None:
+        ids = [r.id for r in rv.revisions(doc.element.body, index)]
+        if not ids:
+            return data
+    try:
+        rv.resolve(doc.element.body, index, ids, accept)
+    except rv.BadRevision as e:
+        raise BadDocx(str(e)) from e
+    return _repack(data, doc.part.partname.lstrip("/"), doc.part.blob)
+
+
+def compare(old: bytes, new: bytes, author: str) -> tuple[bytes, list[str]]:
+    """So ``new`` với ``old`` ⇒ (file = ``old`` + mọi khác biệt thành thay đổi có theo dõi mang tên ``author``, ghi chú giới hạn) — ADR 0292.
+    Dùng khi bên kia gửi lại bản SẠCH (không bật theo dõi): người nhận thấy đúng chỗ bị sửa."""
+    a, b = load(old), load(new)
+    try:
+        notes = rv.compare(a, b, author)
+    except rv.TooBig as e:
+        raise BadDocx("Hai bản khác nhau quá nhiều để so từng chỗ — tải lên không so với bản trước") from e
+    return _repack(old, a.part.partname.lstrip("/"), a.part.blob), notes
 
 
 ALIGN = {"left": "left", "center": "center", "right": "right", "justify": "both"}
