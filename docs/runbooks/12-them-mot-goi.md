@@ -153,3 +153,28 @@ chạy; bảng và dòng sổ migration của gói còn nguyên (cài lại khô
 (`tests/test_meta.py` cho mã module; `tests/test_pack_surface.py::test_pack_samples_and_tests_write_no_sql_against_other_modules` cho `sample/` + `tests/` —
 chỗ đang có do gói khai ở `core_guards.json` › `foreign_sql`: `"<sample|tests>|<schema>": "<số>: lý do"`, số chỉ được giảm). Kiểm mọi gói với lõi đang sửa:
 `bash scripts/all_packs.sh [--worktree] [--pack <gói>]` (lõi = commit HEAD; gọi `scripts/check_packs.sh` của repo gói — lần lượt cài từng gói + gói nó cần).
+
+## Gói cần gói khác — chọn mức nào (18/12/2026, Claude Opus 5.5)
+
+| Mức | Khai ở đâu | Bật gói A thì | Dùng khi |
+|---|---|---|---|
+| **Bắt buộc** | `Pack(..., requires=("crm",))` | gói B bật theo; migration của B chạy trước A | A không chạy nổi khi thiếu B (bảng, dữ liệu, quyền của B) |
+| **Tuỳ chọn** | nút trên màn của A gọi lệnh của B, ví dụ `A("compose.brochure", …)`; B cắm vào A qua điểm cắm (`@m.plug(...)`), A không import B | B KHÔNG bật theo; công ty chưa bật B ⇒ nút tự ẩn (`executor.can_run`) | B chỉ là tiện ích thêm, nhất là gói thử nghiệm hay có AI tự viết |
+| **Công ty muốn cả hai** | dữ liệu của công ty (bật thêm gói cho công ty đó) | — | không sửa `requires` chỉ vì một công ty cần |
+
+Gói thử nghiệm hoặc gói có AI tự chạy không bao giờ là `requires` của gói ngành, vì bật gói ngành sẽ kéo theo một thứ tự chạy mà công ty chưa chọn (luật "không gì tự chạy mặc định").
+
+Gói dùng mức tuỳ chọn phải khai `[tool.barista] test-requires = ["<B>"]`. Test cấu trúc của lõi (`test_menu_points_at_real_ops`) kiểm mọi nút trỏ tới lệnh có
+thật. Chạy test tay mà chưa cài B vào môi trường lõi thì ra `KeyError: '<lệnh của B>'`. Đó là thiếu gói, không phải lỗi sản phẩm (18/12: `compose.brochure`).
+
+## Lõi đổi thứ gói đang dùng — làm theo thứ tự
+
+1. **Tìm chỗ dùng ở mọi gói**, cả ở main của repo gói lẫn ở commit mỗi bản cài đang ghim (`git grep <mẫu> <commit ghim> -- <gói>`). Lúc phát hành, test của
+   bản GHIM chạy cùng lõi mới, nên test cũ gọi thứ đã bỏ sẽ chặn phát hành.
+2. Sửa gói. Gói dựng model phải qua `barista.agent.llm.make_agent` (thử lại và chuyển nhà dự phòng nằm ở Agent; `test_meta` chặn `Agent(` dựng tay, cả trong gói).
+3. Nâng `barista.api.__version__` **và** `tests/api_surface.json`; gói khai `requires-core` mới.
+4. Nâng thư viện trong `backend/pyproject.toml` thì chạy luôn `uv lock --upgrade-package <tên>`. Premerge và phát hành dựng môi trường theo `uv.lock`, không theo pyproject.
+5. `bash scripts/all_packs.sh --worktree --pack <gói> …` (lõi phải commit trước). Xong thì tag gói, đổi ghim ở file bản cài.
+6. **Đổi ghim kéo theo MỌI thay đổi chưa phát hành trên main của gói**, kể cả migration của phiên khác. Đọc bảng điều phối và hỏi người duyệt trước khi tag.
+7. Migration đổi kiểu cột ⇒ phát hành phải chạy `RELEASE_MODE=maintenance` (dịch vụ dừng vài phút). Kiểm trước để báo người duyệt cùng lúc với việc đổi ghim.
+8. Thứ tự với khoá phát hành: premerge → đẩy main → ghi khoá → `release.sh`. Khoá có dòng thì premerge và hook đẩy main từ chối chạy.
