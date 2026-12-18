@@ -2,19 +2,21 @@
 model, không tự ghi hạn mức. Công ty tắt AI / hết hạn mức ⇒ ``Denied`` (lý do người đọc được), không gửi gì ra nhà cung cấp model."""
 
 import math
-from typing import Any
+from typing import Any, Literal
 
 from barista.kernel.errors import Denied
 from barista.kernel.executor import Ctx, Prep
 
 
 async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type: type[T], category: str, modules: list[str],
-                 model: Any = None, usage: Any = None) -> T:
+                 model: Any = None, usage: Any = None, thinking: Literal["low", "medium", "high"] | None = None) -> T:
     """``ctx``: ngữ cảnh handler, hoặc — tốt hơn cho lệnh ghi — bước chuẩn bị ``Prep`` của ``Module.command(prepare=…)`` (ADR 0200): model chạy khi KHÔNG
     giữ giao dịch / khoá dòng nào. Gọi trong handler vẫn được (lượt dùng ghi sau khi handler trả kết nối, không mượn thêm kết nối).
     ``usage``: ``RunUsage`` do bên gọi đưa vào để ĐỌC số token của lượt (vd đo chi phí của một bước) — không đưa thì lõi tự dựng.
     ``prompt``: chữ hoặc danh sách phần nội dung của Pydantic AI (chữ + ``BinaryContent`` ảnh / âm thanh). ``model``: chỉ cho test / chạy thử
     (vẫn qua công tắc AI). ``category``: loại việc trên màn lượt dùng AI (vd ``<module>:summary``).
+    ``thinking`` (api 2.20): mức "nghĩ" của model cho lượt này (low / medium / high); trống = mặc định của nhà cung cấp (Gemini 3.x mặc định nghĩ sâu —
+    chậm hơn nhiều). Việc đọc / chấm có khuôn rõ nên đặt ``"low"`` như trợ lý chat (``agent_thinking``).
 
     Chỉ trong lượt có NGƯỜI (review 09/11): quyền hệ thống (vòng quét, bên nghe sự kiện, ``call_system``) mang ``ai=True`` mặc định, không có hạn
     mức của công ty và không ghi được lượt dùng theo người ⇒ từ chối, không để gói đi vòng công tắc AI / hạn mức. Chạy thử (thẻ đề xuất) ⇒ từ chối:
@@ -30,6 +32,7 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
         raise Denied("Chạy thử không gửi gì cho model")
     if p.seat_id is not None and not isinstance(ctx, Prep):
         raise Denied("Ghế agent gọi model ở bước chuẩn bị (prep.for_seat) — ngoài giao dịch, không trong handler (ADR 0284)")
+    from pydantic_ai import ModelSettings
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
@@ -47,7 +50,8 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     used, ok, msgs = usage if usage is not None else RunUsage(), False, []
     failure: BaseException | None = None
     try:
-        result = await make_agent(m, instructions=instructions, output_type=output_type).run(prompt, usage=used)
+        result = await make_agent(m, instructions=instructions, output_type=output_type).run(
+            prompt, usage=used, model_settings=ModelSettings(thinking=thinking) if thinking else None)  # type: ignore[typeddict-item]
         ok, msgs = True, result.new_messages()
         return result.output
     except Exception as e:   # loại lỗi nhà cung cấp vào lượt đo (agent/reliability); ngoại lệ vẫn đi ra như cũ cho gói xử lý

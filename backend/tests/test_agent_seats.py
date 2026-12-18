@@ -281,6 +281,33 @@ async def test_unknown_outcome_counts_as_spent_until_reconciled(who: Who, demo: 
     assert (await prep.run("core.lab_spend", amount_vnd=400_000))["status"] == "ok"
 
 
+async def test_ai_run_passes_the_thinking_level_only_when_the_pack_asks(who: Who, demo: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """api 2.20: ``ai.run(thinking="low")`` gửi đúng mức đó cho lượt model; không nêu ⇒ không gửi thiết lập nào (như trước 2.20)."""
+    from barista.agent import llm
+
+    seen: list[Any] = []
+    real = llm.make_agent
+
+    def spy(*a: Any, **kw: Any) -> Any:
+        agent = real(*a, **kw)
+        run = agent.run
+
+        async def wrapped(*ra: Any, **rk: Any) -> Any:
+            seen.append(rk.get("model_settings"))
+            return await run(*ra, **rk)
+
+        agent.run = wrapped  # type: ignore[method-assign]
+        return agent
+
+    monkeypatch.setattr(llm, "make_agent", spy)
+    gd = await who("giamdoc")
+    prep = await _prep(demo["tenant"], await _seat(gd, model_budget_vnd=4_000, model_per_call_vnd=2_000))
+    for level in ("low", None):
+        assert await ai.run(prep, "x", instructions="x", output_type=str, category="core:lab", modules=["core"],
+                            model=TestModel(custom_output_text="ok"), thinking=level) == "ok"
+    assert seen == [{"thinking": "low"}, None]
+
+
 async def test_ai_run_from_a_seat_prep_bills_the_delegator_and_the_seat_budget(who: Who, demo: dict[str, Any],
                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
     gd = await who("giamdoc")
