@@ -10,11 +10,11 @@ import time
 from typing import Any
 from uuid import UUID
 
-from pydantic_ai import Agent, BinaryContent
+from pydantic_ai import BinaryContent
 
 from barista.agent import chat
 from barista.agent import usage as metering
-from barista.agent.llm import AIDisabled, model_for
+from barista.agent.llm import AIDisabled, make_agent, model_for
 from barista.kernel.principal import Principal
 from barista.kernel.standing import Standing
 
@@ -33,7 +33,7 @@ async def transcribe(p: Principal, audio: bytes, media_type: str) -> str:
     """Model chép lời (qua công tắc AI của công ty — tắt ⇒ ``AIDisabled``); tốn token ghi như mọi lượt (mục "voice")."""
     m = model_for(p, media=True)   # âm thanh: model mặc định của bản cài (model của hạng có thể chỉ đọc chữ)
     started = time.monotonic()
-    run = await Agent(m, instructions=TRANSCRIBE, output_type=str).run(["Chép lời trong đoạn ghi âm này.",
+    run = await make_agent(m, instructions=TRANSCRIBE, output_type=str).run(["Chép lời trong đoạn ghi âm này.",
                                                                         BinaryContent(data=audio, media_type=media_type)])
     await metering.record(p, surface="voice", category="transcribe", modules=[], usage=run.usage, model=getattr(m, "model_name", ""),
                           messages=run.new_messages(), started=started)

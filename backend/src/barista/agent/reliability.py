@@ -4,10 +4,10 @@
   không có quyền / sai tên model · ``quota`` tài khoản hết tín dụng · ``safety`` bộ lọc an toàn chặn · ``bad_request`` yêu cầu sai / quá dài);
   không phải lỗi nhà cung cấp ⇒ None (bên gọi xử lý như lỗi thường). ``message`` = câu tiếng Việt cho người dùng theo loại; metering ghi loại.
 * THỬ LẠI chỉ loại tạm (``RETRYABLE``), lùi cấp số nhân + nhiễu, theo Retry-After, có trần số lần + trần thời gian (``settings.llm_retry_*``).
-  Thử lại ở MỨC MỘT LẦN GỌI MODEL (``Resilient.request`` / ``request_stream``) — không bao giờ chạy lại cả lượt: công cụ (lệnh ghi) chạy GIỮA hai lần
+  Thử lại ở MỨC MỘT LẦN GỌI MODEL (``retrying()`` — ``RetryOnModelErrors`` của Pydantic AI, gắn mọi Agent qua ``llm.agent``) — không bao giờ chạy lại cả lượt: công cụ (lệnh ghi) chạy GIỮA hai lần
   gọi model, nên lần gọi được thử lại không chạy lại công cụ nào. Lượt stream chỉ thử lại khi lỗi xảy ra TRƯỚC mẩu đầu tiên (chưa có chữ nào tới
   người dùng); lỗi giữa dòng đi ra như cũ. SDK của nhà cung cấp tắt thử lại riêng (``max_retries=0``) để không nhân đôi số lần.
-* DỰ PHÒNG (``settings.llm_fallback_models``): ``FallbackModel`` của Pydantic AI chuyển sang mục kế khi lỗi thuộc ``FALLBACK`` (tạm / sập / khoá
+* DỰ PHÒNG (``settings.llm_fallback_models``): ``ModelFallback`` của Pydantic AI (``llm.agent`` dựng từ chuỗi ``build_model``) chuyển sang mục kế khi lỗi thuộc ``FALLBACK`` (tạm / sập / khoá
   hỏng / hết tín dụng) — không chuyển khi nội dung bị chặn hay yêu cầu sai (nhà khác cũng sẽ từ chối, hoặc chính sách nội dung khác nhau).
   CẦU DAO: N lần gọi hỏng liên tiếp trong cửa sổ ⇒ bỏ qua nhà đó M giây (mục cuối chuỗi không bao giờ bị bỏ qua). Trạng thái cầu dao theo tiến trình.
 * Embedding KHÔNG có dự phòng: vector của model khác không so được với vector đã lưu (0141) — chỉ thử lại.
@@ -18,14 +18,12 @@ import logging
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
-
-# cùng cách FallbackModel chờ mẩu stream đầu tiên rồi mới giao (hàm nội bộ của thư viện — bản ghim <2.67; nâng bản thì test_ai_reliability bắt)
-from pydantic_ai._fallback import request_stream_until_first_event
+from pydantic_ai.capabilities import RetryOnModelErrors
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
@@ -44,7 +42,6 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
-from pydantic_ai.models._request_timeout import RequestDeadline, start_request_deadline
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings, merge_model_settings
 
@@ -270,8 +267,8 @@ class ProviderSkipped(ModelUnavailableError):
 
 
 class Resilient(WrapperModel):
-    """MỘT nhà cung cấp: thử lại lỗi tạm theo chính sách chung + cầu dao (khi còn dự phòng phía sau). Thời hạn ``request_timeout`` của Pydantic AI vẫn
-    bọc ngoài mọi lần thử của một lần gọi (không kéo dài lượt quá trần cũ)."""
+    """MỘT nhà cung cấp: đánh dấu lỗi ra từ đường gọi model (``tag``), cầu dao (khi còn dự phòng phía sau), tắt thử lại riêng của SDK (``extra``).
+    THỬ LẠI không nằm ở đây: ``retrying()`` — capability ``RetryOnModelErrors`` của thư viện, gắn vào MỌI Agent qua ``llm.agent``."""
 
     def __init__(self, wrapped: Model, *, spec: str = "", breaker: Breaker | None = None, extra: ModelSettings | None = None) -> None:
         super().__init__(wrapped)
@@ -281,12 +278,6 @@ class Resilient(WrapperModel):
 
     def _with_extra(self, s: ModelSettings | None) -> ModelSettings | None:
         return merge_model_settings(s, self.extra) if self.extra else s
-
-    def _start_request_deadline(self, model_settings: ModelSettings | None, *, stream: bool) -> RequestDeadline | None:
-        """Lần gọi STREAM: hạn giờ do chính ``Resilient`` đặt (mỗi lần thử một hạn, ngay lúc mở luồng) — nếu để bên ngoài (``FallbackModel`` / lượt chạy)
-        đặt thì luồng đã được "nhìn trước" mẩu đầu (``request_stream_until_first_event``) khi hạn mới tới ⇒ thư viện từ chối. Lần gọi thường: hạn của
-        thư viện bọc ngoài MỌI lần thử như cũ."""
-        return None if stream else super()._start_request_deadline(model_settings, stream=stream)
 
     def _gate(self) -> None:
         if self.breaker is not None and not self.breaker.allow():
@@ -300,58 +291,39 @@ class Resilient(WrapperModel):
         elif provider_failed(e):   # chỉ lỗi nhà cung cấp TRẢ VỀ — không tính lỗi cấu hình phía code, timeout cục bộ, lỗi công cụ
             self.breaker.failure()
 
-    def _wait(self, pol: Policy, attempt: int, e: BaseException, started: float) -> float | None:
-        delay = backoff(pol, attempt, e, elapsed=_clock() - started)
-        cls = classify(e)
-        if delay is None:
-            log.warning("model %s lỗi (%s) sau %d lần thử", self.spec, cls, attempt + 1)
-        else:
-            log.info("model %s lỗi tạm (%s, lần %d) — thử lại sau %.1f giây", self.spec, cls, attempt + 1, delay)
-        return delay
-
     async def request(self, messages: list[ModelMessage], model_settings: ModelSettings | None,
                       model_request_parameters: ModelRequestParameters) -> ModelResponse:
         self._gate()
-        pol, started, attempt = policy(), _clock(), 0
-        while True:
-            try:
-                r = await self.wrapped.request(messages, self._with_extra(model_settings), model_request_parameters)
-            except Exception as e:   # mọi thứ ra từ ĐÂY là của đường gọi model ⇒ đánh dấu (classify nhận cả kiểu lỏng + nguyên nhân)
-                tag(e)
-                if (delay := self._wait(pol, attempt, e, started)) is None:
-                    self._done(e)
-                    raise
-                await _sleep(delay)
-                attempt += 1
-                continue
-            self._done(None)
-            return r
+        try:
+            r = await self.wrapped.request(messages, self._with_extra(model_settings), model_request_parameters)
+        except Exception as e:   # mọi thứ ra từ ĐÂY là của đường gọi model ⇒ đánh dấu (classify nhận cả kiểu lỏng + nguyên nhân)
+            tag(e)
+            log.info("model %s lỗi (%s)", self.spec, classify(e))
+            self._done(e)
+            raise
+        self._done(None)
+        return r
 
     @asynccontextmanager
     async def request_stream(self, messages: list[ModelMessage], model_settings: ModelSettings | None,
                              model_request_parameters: ModelRequestParameters, run_context: Any = None) -> AsyncIterator[StreamedResponse]:
         self._gate()
-        pol, started, attempt = policy(), _clock(), 0
-        while True:
-            stack = AsyncExitStack()
-            try:
-                merged = self._with_extra(model_settings)
-                response = await stack.enter_async_context(request_stream_until_first_event(
-                    self.wrapped, start_request_deadline(self.wrapped, merged, stream=True), messages, merged, model_request_parameters, run_context))
-            except Exception as e:   # chưa có mẩu nào tới người dùng ⇒ thử lại an toàn
-                await stack.aclose()
-                tag(e)
-                if (delay := self._wait(pol, attempt, e, started)) is None:
-                    self._done(e)
-                    raise
-                await _sleep(delay)
-                attempt += 1
-                continue
-            break
-        async with stack:
-            try:
+        opened = False
+        try:
+            async with self.wrapped.request_stream(messages, self._with_extra(model_settings), model_request_parameters, run_context) as response:
+                opened = True
                 yield response
-            except Exception as e:   # lỗi GIỮA dòng: chữ đã tới người dùng ⇒ không thử lại. Ngoại lệ ném vào đây có thể là của bên tiêu thụ (công cụ,
-                self._done(e)    # asyncio.timeout của lượt) — KHÔNG đánh dấu, và cầu dao chỉ tính lỗi mang kiểu nhà cung cấp (``provider_failed``)
-                raise
+        except Exception as e:
+            if not opened:   # mở luồng hỏng ⇒ lỗi của đường gọi model; lỗi GIỮA dòng có thể là của bên tiêu thụ (công cụ, asyncio.timeout
+                tag(e)       # của lượt) — KHÔNG đánh dấu; cầu dao chỉ tính lỗi mang kiểu nhà cung cấp (``provider_failed``)
+            self._done(e)
+            raise
         self._done(None)
+
+
+def retrying() -> RetryOnModelErrors[Any]:
+    """Thử lại lỗi TẠM (``RETRYABLE``) ở mức MỘT lần gọi model — capability của thư viện: theo Retry-After, lùi cấp số nhân có nhiễu, trong hạn giờ của
+    lượt, luồng chỉ thử lại trước mẩu đầu, mỗi model trong chuỗi dự phòng có số lần riêng. Không bao giờ chạy lại cả lượt: công cụ (lệnh ghi) chạy GIỮA
+    hai lần gọi model. Retry-After dài hơn ``llm_retry_after_max_s`` ⇒ không chờ (chuyển dự phòng / báo lỗi ngay)."""
+    return RetryOnModelErrors(retry_on=lambda e: classify(e) in RETRYABLE, max_attempts=max(1, settings.llm_retry_attempts),
+                              initial_delay=settings.llm_retry_base_s, max_delay=settings.llm_retry_after_max_s)

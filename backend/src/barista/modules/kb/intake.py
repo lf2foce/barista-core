@@ -125,11 +125,10 @@ class Guess:
 async def guess_intake(p: Principal, filename: str, body: str, *, kinds: dict[str, str], contexts: list[str],
                        current: dict[str, str], country: str = "VN", now: date | None = None) -> Guess:
     """Một lượt model (có đo token). Chưa cấu hình / công ty tắt AI / lỗi ⇒ ``Guess()`` rỗng — tải file KHÔNG bao giờ bị chặn vì bước đoán."""
-    from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import model_for, resolve_api_key
+    from barista.agent.llm import make_agent, model_for, resolve_api_key
 
     if INTAKE_MODEL is None and not (settings.llm_model and resolve_api_key()):
         return Guess()
@@ -143,7 +142,7 @@ async def guess_intake(p: Principal, filename: str, body: str, *, kinds: dict[st
             + f"\nPhạm vi có sẵn: {', '.join(contexts) or '(chưa có)'}\nVăn bản đang dùng (mã: tên):\n{listing}\n\nNội dung (phần đầu):\n{body[:8000]}")
     used, ok, msgs = RunUsage(), False, []
     try:
-        result = await Agent(m_, instructions=INTAKE_RULES, output_type=IntakeGuess).run(task, usage=used)
+        result = await make_agent(m_, instructions=INTAKE_RULES, output_type=IntakeGuess).run(task, usage=used)
         ok, msgs, g = True, result.new_messages(), result.output
     except Exception:   # đoán chỉ là phụ — model lỗi / quá hạn ⇒ bỏ đoán, để lại dấu trong log
         _log.warning("kb: đoán thông tin tài liệu lỗi — bỏ đoán", exc_info=True)

@@ -69,11 +69,10 @@ def _result(g: Guess, options: dict[str, str]) -> dict[str, Any]:
 
 async def classify(p: Any, *, text: str, options: dict[str, str], category: str, modules: list[str], surface: str = "chat") -> dict[str, Any]:
     """Trả ``{value, label, confidence, decided, reason, applicable, chip, tone, prompt}``. ``decided`` false = phải hỏi người."""
-    from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import model_for
+    from barista.agent.llm import make_agent, model_for
 
     if not options or not getattr(p, "ai", False):
         return blank()
@@ -91,7 +90,7 @@ async def classify(p: Any, *, text: str, options: dict[str, str], category: str,
     used, ok, msgs = RunUsage(), False, []
     failure: BaseException | None = None
     try:
-        res = await asyncio.wait_for(Agent(m, instructions=RULES, output_type=Guess).run(task, usage=used), TIMEOUT_S)
+        res = await asyncio.wait_for(make_agent(m, instructions=RULES, output_type=Guess).run(task, usage=used), TIMEOUT_S)
         ok, msgs = True, res.new_messages()
         out = _result(res.output, options)
     except Exception as e:                # gồm cả quá thời hạn

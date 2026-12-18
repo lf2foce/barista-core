@@ -854,12 +854,12 @@ async def _agent_draft(rp: Principal, rule: Mapping[str, Any], job: Mapping[str,
     """Một lần soạn cho MỘT người (mẫu ``work._agent_exception``): quyền của chính người đó (trợ lý = người gọi thứ hai), chỉ công cụ luật khai ∩ công cụ
     người đó dùng được, lượt KHÔNG NGƯỜI ⇒ lệnh ghi thành thẻ đề xuất (``agent_policy.decide``; lệnh trợ lý vốn tự làm không vào bộ — ``draft_tool_ok``).
     Trần số lượt gọi model + token mỗi lần; đo token (kể cả khi lỗi) vào lượt dùng AI của người đó."""
-    from pydantic_ai import Agent, UsageLimits
+    from pydantic_ai import UsageLimits
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import chat
     from barista.agent import usage as metering
-    from barista.agent.llm import CHAT_SETTINGS, model_for
+    from barista.agent.llm import CHAT_SETTINGS, make_agent, model_for
 
     async def emit(_: dict[str, Any]) -> None:
         return None
@@ -873,7 +873,7 @@ async def _agent_draft(rp: Principal, rule: Mapping[str, Any], job: Mapping[str,
     if run.plan is not None:   # bộ HẸP của luật mang đủ ngay từ đầu — không để lớp "tìm công cụ theo câu hỏi" cắt bớt (lượt này không có câu hỏi)
         run.plan.visible |= {op.name for op, _ in ops}
     model = model_for(rp, DRAFT_MODEL)
-    agent = Agent(model, instructions=await chat.instructions(rp), tools=tools, model_settings=CHAT_SETTINGS)
+    agent = make_agent(model, instructions=await chat.instructions(rp), tools=tools, model_settings=CHAT_SETTINGS)
     task = f"[Luật tự động “{rule['name']}” chạy theo lịch — không có ai đang chat] {job['text']} {DRAFT_STYLE}"
     used, ok, msgs = RunUsage(), False, []
     try:

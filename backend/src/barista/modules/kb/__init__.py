@@ -779,11 +779,10 @@ class ValidityGuess(BaseModel):
 async def guess_validity(p: Principal, title: str, body: str, *, model: Any = None) -> dict[str, Any] | None:
     """Model đoán ngày hiệu lực + bản bị thay; CODE kiểm: câu làm bằng phải có nguyên văn trong tài liệu (không ⇒ bỏ ngày), ngày hợp lý,
     bản bị thay phải nằm trong các bản ĐANG DÙNG người tải đọc được. Lỗi / không có gì ⇒ None — không bao giờ chặn việc tải lên."""
-    from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import model_for, resolve_api_key
+    from barista.agent.llm import make_agent, model_for, resolve_api_key
     from barista.kernel import executor
 
     if model is None and not (settings.llm_model and resolve_api_key()):
@@ -799,7 +798,7 @@ async def guess_validity(p: Principal, title: str, body: str, *, model: Any = No
         return None
     used, ok, msgs = RunUsage(), False, []
     try:
-        result = await Agent(m_, instructions=VALIDITY_RULES, output_type=ValidityGuess).run(task, usage=used)
+        result = await make_agent(m_, instructions=VALIDITY_RULES, output_type=ValidityGuess).run(task, usage=used)
         ok, msgs, g = True, result.new_messages(), result.output
     except Exception:   # gợi ý chỉ là phụ: model lỗi / quá hạn ⇒ không gợi ý (tải lên vẫn chạy), log để quản trị thấy
         _log.warning("kb: gợi ý hiệu lực của văn bản lỗi — bỏ gợi ý", exc_info=True)
@@ -1237,11 +1236,10 @@ async def suggest_type(ctx: Ctx, inp: SuggestTypeIn) -> dict[str, Any]:
 async def extract_fields(ctx: Ctx, inp: DocTypeIn) -> dict[str, Any]:
     """Model điền các ô theo khuôn của loại chứng từ (gói khai); CODE kiểm từng ô (câu nguyên văn trên trang + đọc lại ra đúng giá trị). Chỉ ghi
     dữ liệu trích (không đổi nghiệp vụ) ⇒ trợ lý làm thẳng được. Trích lại = lần mới, lần cũ giữ nguyên."""
-    from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import AIDisabled, model_for
+    from barista.agent.llm import AIDisabled, make_agent, model_for
 
     dt = await _doc_type(ctx, inp.doc_type)
     doc = await ctx.one("SELECT id, title FROM kb.documents WHERE id = %s", (inp.document_id,))
@@ -1266,7 +1264,7 @@ async def extract_fields(ctx: Ctx, inp: DocTypeIn) -> dict[str, Any]:
         raise Denied(str(e)) from None
     used, ok, msgs = RunUsage(), False, []
     try:
-        result = await Agent(model, instructions=EXTRACT_RULES, output_type=_Cells).run(
+        result = await make_agent(model, instructions=EXTRACT_RULES, output_type=_Cells).run(
             f"Loại chứng từ: {dt.label}. {dt.help}\nCác ô:\n{spec}\n\n=== Chứng từ: {doc['title']} ===\n{text}", usage=used)
         ok, msgs, got = True, result.new_messages(), result.output.cells
     finally:

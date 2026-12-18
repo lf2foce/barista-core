@@ -7,7 +7,8 @@ import os
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import ModelSettings
+from pydantic_ai import Agent, ModelSettings
+from pydantic_ai.capabilities import AbstractCapability, ModelFallback
 from pydantic_ai.embeddings import EmbeddingModel, infer_embedding_model
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.models.fallback import FallbackModel
@@ -261,3 +262,15 @@ def build_model(spec: str | None = None, *, fallback: bool = False) -> Model:
     if len(models) == 1:
         return models[0]
     return FallbackModel(*models, fallback_on=reliability.falls_back)
+
+
+def make_agent(model: Model, *, capabilities: list[AbstractCapability[Any]] | None = None, **kw: Any) -> Agent[Any, Any]:
+    """CỬA DUY NHẤT dựng ``Agent`` (``tests/test_meta.py`` chặn ``Agent(`` ngoài file này): mọi lượt gọi model mang cùng chính sách độ bền —
+    thử lại lỗi tạm (``reliability.retrying``) và, khi ``model`` là chuỗi dự phòng ``build_model`` dựng, chuyển nhà theo ``reliability.falls_back``
+    (``ModelFallback`` — mỗi nhà được thử lại riêng trước khi chuyển; cầu dao nằm trong ``reliability.Resilient`` của từng nhà)."""
+    caps: list[AbstractCapability[Any]] = [reliability.retrying(), *(capabilities or [])]
+    if isinstance(model, FallbackModel):
+        first, *rest = model.models
+        caps.append(ModelFallback(*rest, fallback_on=reliability.falls_back))
+        model = first
+    return Agent(model, capabilities=caps, **kw)

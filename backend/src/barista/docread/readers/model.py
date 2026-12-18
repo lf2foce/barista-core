@@ -123,15 +123,15 @@ class ModelReader:
         return model_for(req.p, req.model, media=True, spec=req.policy.model or None) if req.p is not None else req.model
 
     async def _run(self, req: Request, m_: Any, instructions: str, content: list[Any], output_type: Any = None) -> tuple[Any, Usage]:
-        from pydantic_ai import Agent
         from pydantic_ai.usage import RunUsage
 
         from barista.agent import usage as metering
+        from barista.agent.llm import make_agent
 
         used, ok, msgs, err = RunUsage(), False, [], None
         t0 = time.perf_counter()
         try:
-            agent = Agent(m_, instructions=instructions, output_type=output_type) if output_type else Agent(m_, instructions=instructions)
+            agent = make_agent(m_, instructions=instructions, output_type=output_type) if output_type else make_agent(m_, instructions=instructions)
             result = await agent.run(content, usage=used)
             ok, msgs = True, result.new_messages()
             out = result.output

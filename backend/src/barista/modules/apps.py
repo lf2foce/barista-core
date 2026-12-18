@@ -1213,11 +1213,11 @@ async def revise_block(ctx: Ctx, inp: ReviseIn) -> dict[str, Any]:
     """Người dùng bấm "Sửa khối này" trên app và nói muốn đổi gì. Model CHỈ được trả MỘT khối thay cho khối đó — không chạm khối / trang /
     tham số khác (bảo đảm bằng cấu trúc, không bằng lời dặn); khối mới chạy thử với nguồn thật bằng quyền người dùng, lỗi ⇒ model sửa lại một
     lần rồi mới báo. Trợ lý trong chat không gọi lệnh này (đã có update_block)."""
-    from pydantic_ai import Agent, PromptedOutput
+    from pydantic_ai import PromptedOutput
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import AIDisabled, model_for
+    from barista.agent.llm import AIDisabled, make_agent, model_for
 
     r = await _load(ctx, inp.app_id)
     spec = _spec(r)
@@ -1241,7 +1241,7 @@ async def revise_block(ctx: Ctx, inp: ReviseIn) -> dict[str, Any]:
         raise Invalid(str(e)) from None
     # Khối có ô lọc dạng từ điển tự do — lược đồ gọi hàm của Gemini xử lý kém (thử thật 05/11: bịa khoá "kind_val_arr" hai lần) ⇒ model trả
     # JSON theo lược đồ ghi trong lời dặn, Pydantic kiểm (PromptedOutput); model giả trong test vẫn trả được
-    agent = Agent(model, instructions=REVISE_RULES, output_type=PromptedOutput(Block))
+    agent = make_agent(model, instructions=REVISE_RULES, output_type=PromptedOutput(Block))
     used, ok, msgs, history, error = RunUsage(), False, [], None, ""
     try:
         for _ in range(3):   # khối mới lỗi (cột lạ, nguồn không quyền…) ⇒ đưa lỗi cho model sửa MỘT lần nữa
@@ -1375,11 +1375,11 @@ async def compose_block(ctx: Ctx, inp: ComposeIn) -> dict[str, Any]:
     """Ô "nói muốn xem gì" trong chế độ Sửa dashboard (0220 lát 4): model CHỈ được trả MỘT khối, ghép từ tập dữ liệu người này xem được (số chuẩn
     của module — không SQL, không công thức tự chế); khối chạy thử với nguồn thật bằng quyền người dùng rồi mới thêm vào cuối trang, lỗi ⇒ model
     sửa lại. Trợ lý trong chat không gọi lệnh này (đã có add_block)."""
-    from pydantic_ai import Agent, PromptedOutput
+    from pydantic_ai import PromptedOutput
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import AIDisabled, model_for
+    from barista.agent.llm import AIDisabled, make_agent, model_for
 
     r = await _load(ctx, inp.app_id)
     spec = _spec(r)
@@ -1396,7 +1396,7 @@ async def compose_block(ctx: Ctx, inp: ComposeIn) -> dict[str, Any]:
         model = model_for(ctx.p, REVISE_MODEL)
     except AIDisabled as e:
         raise Invalid(str(e)) from None
-    agent = Agent(model, instructions=COMPOSE_RULES, output_type=PromptedOutput(Block))
+    agent = make_agent(model, instructions=COMPOSE_RULES, output_type=PromptedOutput(Block))
     used, ok, msgs, history, error = RunUsage(), False, [], None, ""
     pos = len(page.blocks) + 1
     try:

@@ -6,11 +6,13 @@ import uuid
 from typing import Any
 
 import httpx
+import pytest
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo
 
 from barista import seed
 from barista.agent import chat
+from barista.config import settings
 from barista.kernel import executor
 from barista.kernel.clock import today
 from tests.conftest import Who, approved, owner_val
@@ -102,7 +104,8 @@ def test_timeouts_are_recognised_only_when_they_come_from_the_model() -> None:
     assert not chat.model_timed_out(ValueError("khác"))
 
 
-async def test_model_timeout_mid_turn_says_the_model_is_slow(who: Who) -> None:
+async def test_model_timeout_mid_turn_says_the_model_is_slow(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "llm_retry_attempts", 1)   # đã hết lần thử lại (thử lại: test_ai_reliability) — ở đây chỉ đo câu báo
     sale1 = await who("sale1")
     events: list[dict[str, Any]] = []
 

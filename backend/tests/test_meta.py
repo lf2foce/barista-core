@@ -254,6 +254,14 @@ def test_every_model_goes_through_the_ai_switch() -> None:
     assert not bad, bad
 
 
+def test_every_agent_carries_the_reliability_policy() -> None:
+    """Thử lại lỗi tạm + chuyển nhà dự phòng là capability của Agent (``reliability.retrying``, ``ModelFallback``) ⇒ chỉ ``agent/llm.py`` dựng
+    ``Agent(``; mọi nơi khác qua ``llm.make_agent`` — Agent dựng tay sẽ âm thầm mất thử lại."""
+    own = SRC / "agent" / "llm.py"
+    bad = [rel(p) for p in py_files() if p != own and re.search(r"(?<![\w.])Agent\(", p.read_text())]
+    assert not bad, bad
+
+
 LINK_READABLE = {"core.tenants", "core.tenant_packs", "core.events", "core.deliveries"}   # cửa executor cần khi người qua link chạy thao tác
 
 

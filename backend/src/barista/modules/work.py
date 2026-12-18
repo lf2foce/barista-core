@@ -261,12 +261,12 @@ def _keep(card: dict[str, Any]) -> dict[str, Any]:
 
 async def _agent_exception(owner: Principal, item: dict[str, Any], res: dict[str, Any], model: Any) -> tuple[str, list[dict[str, Any]]]:
     """Trợ lý CỦA NGƯỜI PHỤ TRÁCH xử lý ngoại lệ: quyền người đó, bộ công cụ hẹp, tối đa vài bước. Trả (lời báo, thẻ)."""
-    from pydantic_ai import Agent, UsageLimits
+    from pydantic_ai import UsageLimits
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import chat
     from barista.agent import usage as metering
-    from barista.agent.llm import CHAT_SETTINGS, model_for
+    from barista.agent.llm import CHAT_SETTINGS, make_agent, model_for
 
     async def emit(_: dict[str, Any]) -> None:
         return None
@@ -278,7 +278,7 @@ async def _agent_exception(owner: Principal, item: dict[str, Any], res: dict[str
     ops = [(op, mode) for op, mode in await chat.catalog(owner) if op.name in tools]
     task = f"[Việc theo dõi tự chạy — không có ai đang chat] {res['task']} {NOTE_STYLE}"
     m = model_for(owner, model)
-    agent = Agent(m, instructions=await chat.instructions(owner), tools=run.tools(ops), model_settings=CHAT_SETTINGS)
+    agent = make_agent(m, instructions=await chat.instructions(owner), tools=run.tools(ops), model_settings=CHAT_SETTINGS)
     used = RunUsage()   # đo token (0049) — kể cả khi lỗi / hết hạn mức (lời báo mẫu thay thế, nhưng token đã tốn)
     ok, msgs = False, []
     try:

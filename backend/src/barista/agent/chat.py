@@ -25,7 +25,6 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 from pydantic_ai import (
-    Agent,
     ApprovalRequired,
     BinaryContent,
     DeferredToolRequests,
@@ -56,7 +55,7 @@ from pydantic_ai.usage import RunUsage
 from barista.agent import reliability, toolset
 from barista.agent import turns as live_turns
 from barista.agent import usage as metering
-from barista.agent.llm import CHAT_SETTINGS, VOICE_SETTINGS, AIDisabled, model_for
+from barista.agent.llm import CHAT_SETTINGS, VOICE_SETTINGS, AIDisabled, make_agent, model_for
 from barista.config import settings
 from barista.db import Conn, db
 from barista.kernel import (
@@ -951,7 +950,7 @@ async def _run_agent(p: Principal, run: ToolRun, *, prompt: str | list[Any] | No
         if prompt is not None:   # lượt mới: người hỏi / giờ / nơi hỏi vào ĐẦU tin nhắn (sau phần cố định); chạy tiếp sau khi quyết ⇒ tin cũ đã có
             prompt = with_facts(prompt, await turn_facts(p, run.mode_context))
         await run.load_skills(p)
-        agent = Agent(m, instructions=base + (f"\n\n{style}" if style else ""),
+        agent = make_agent(m, instructions=base + (f"\n\n{style}" if style else ""),
                       tools=run.tools(await catalog(p)), capabilities=[*run.capabilities, _Loads(run=run)], output_type=[str, DeferredToolRequests],
                       model_settings=VOICE_SETTINGS if fast else CHAT_SETTINGS)
     except AIDisabled as e:

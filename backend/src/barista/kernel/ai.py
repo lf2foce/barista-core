@@ -30,11 +30,10 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
         raise Denied("Chạy thử không gửi gì cho model")
     if p.seat_id is not None and not isinstance(ctx, Prep):
         raise Denied("Ghế agent gọi model ở bước chuẩn bị (prep.for_seat) — ngoài giao dịch, không trong handler (ADR 0284)")
-    from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
     from barista.agent import usage as metering
-    from barista.agent.llm import AIDisabled, model_for
+    from barista.agent.llm import AIDisabled, make_agent, model_for
     from barista.config import settings
     from barista.kernel import seat_gate
 
@@ -48,7 +47,7 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     used, ok, msgs = usage if usage is not None else RunUsage(), False, []
     failure: BaseException | None = None
     try:
-        result = await Agent(m, instructions=instructions, output_type=output_type).run(prompt, usage=used)
+        result = await make_agent(m, instructions=instructions, output_type=output_type).run(prompt, usage=used)
         ok, msgs = True, result.new_messages()
         return result.output
     except Exception as e:   # loại lỗi nhà cung cấp vào lượt đo (agent/reliability); ngoại lệ vẫn đi ra như cũ cho gói xử lý

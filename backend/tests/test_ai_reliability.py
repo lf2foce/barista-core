@@ -7,7 +7,8 @@ from typing import Any
 
 import httpx
 import pytest
-from pydantic_ai import Agent, ModelMessage, ModelResponse, TextPart, Tool, ToolCallPart
+from pydantic_ai import ModelMessage, ModelResponse, TextPart, Tool, ToolCallPart
+from pydantic_ai.capabilities import retry_on_model_errors
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAuthenticationError,
@@ -38,7 +39,8 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     async def fake(s: float) -> None:
         got.append(s)
 
-    monkeypatch.setattr(reliability, "_sleep", fake)
+    monkeypatch.setattr(reliability, "_sleep", fake)   # thử lại của embedding (``call_with_retry``)
+    monkeypatch.setattr(retry_on_model_errors, "_agent_graph_sleep", fake)   # thử lại của Agent (``RetryOnModelErrors``)
     reliability.reset_breakers()
     return got
 
@@ -121,7 +123,7 @@ async def test_a_tool_that_times_out_is_not_labelled_a_provider_error(sleeps: li
         return ModelResponse(parts=[ToolCallPart("slow_tool", {}, tool_call_id="t1")])
 
     with pytest.raises(TimeoutError) as info:
-        await Agent(Resilient(FunctionModel(fn)), tools=[Tool(slow_tool)]).run("làm")
+        await llm.make_agent(Resilient(FunctionModel(fn)), tools=[Tool(slow_tool)]).run("làm")
     assert classify(info.value) is None and not chat.model_timed_out(info.value) and sleeps == [] and n["calls"] == 1
 
 
@@ -143,7 +145,7 @@ def test_backoff_grows_with_jitter_respects_retry_after_and_stops() -> None:
 
 async def test_transient_errors_are_retried_then_answer(sleeps: list[float]) -> None:
     m, n = flaky(ModelHTTPError(503, "m"), ModelRateLimitError("m", "x", retry_after=2))
-    r = await Agent(Resilient(m)).run("chào")
+    r = await llm.make_agent(Resilient(m)).run("chào")
     assert r.output == "xong" and n["calls"] == 3 and len(sleeps) == 2 and sleeps[1] >= 2
 
 
@@ -151,7 +153,7 @@ async def test_transient_errors_are_retried_then_answer(sleeps: list[float]) -> 
 async def test_non_transient_errors_are_not_retried(sleeps: list[float], err: BaseException) -> None:
     m, n = flaky(err)
     with pytest.raises(type(err)):
-        await Agent(Resilient(m)).run("chào")
+        await llm.make_agent(Resilient(m)).run("chào")
     assert n["calls"] == 1 and sleeps == []
 
 
@@ -159,7 +161,7 @@ async def test_attempts_are_bounded(sleeps: list[float], monkeypatch: pytest.Mon
     monkeypatch.setattr(settings, "llm_retry_attempts", 2)
     m, n = flaky(*[ModelHTTPError(503, "m")] * 5)
     with pytest.raises(ModelHTTPError):
-        await Agent(Resilient(m)).run("chào")
+        await llm.make_agent(Resilient(m)).run("chào")
     assert n["calls"] == 2 and len(sleeps) == 1
 
 
@@ -180,7 +182,7 @@ async def test_retry_never_reruns_a_tool_that_already_ran(sleeps: list[float]) -
             raise ModelHTTPError(503, "m")
         return ModelResponse(parts=[TextPart("xong")])
 
-    r = await Agent(Resilient(FunctionModel(fn)), tools=[Tool(write)]).run("ghi")
+    r = await llm.make_agent(Resilient(FunctionModel(fn)), tools=[Tool(write)]).run("ghi")
     assert r.output == "xong" and effects == [1] and n["calls"] == 3 and len(sleeps) == 1
 
 
@@ -202,11 +204,11 @@ async def test_stream_is_retried_only_before_its_first_piece(sleeps: list[float]
             pass
 
     model = Resilient(FunctionModel(stream_function=stream))
-    r = await Agent(model).run("chào", event_stream_handler=sink)
+    r = await llm.make_agent(model).run("chào", event_stream_handler=sink)
     assert r.output == "Chào anh." and n["calls"] == 2 and len(sleeps) == 1
     n["calls"], mid_stream["on"] = 0, True
     with pytest.raises(ModelOverloadedError):   # chữ đã tới người dùng ⇒ không thử lại (không lặp chữ)
-        await Agent(model).run("chào", event_stream_handler=sink)
+        await llm.make_agent(model).run("chào", event_stream_handler=sink)
     assert n["calls"] == 1
 
 
@@ -221,12 +223,12 @@ async def test_fallback_only_for_provider_down_not_for_refusals(sleeps: list[flo
     for err in (ModelHTTPError(503, "m"), ModelRateLimitError("m", "x"), ModelAuthenticationError("m", "khoá hỏng"), ModelQuotaExceededError("m", "x")):
         p, pn = flaky(err, text="chính")
         b, bn = flaky(text="dự phòng")
-        assert (await Agent(chain(p, b)).run("chào")).output == "dự phòng" and pn["calls"] == 1 and bn["calls"] == 1
+        assert (await llm.make_agent(chain(p, b)).run("chào")).output == "dự phòng" and pn["calls"] == 1 and bn["calls"] == 1
     for err in (ModelHTTPError(400, "m"), ContentFilterError("bị chặn")):
         p, pn = flaky(err, text="chính")
         b, bn = flaky(text="dự phòng")
         with pytest.raises(type(err)):
-            await Agent(chain(p, b)).run("chào")
+            await llm.make_agent(chain(p, b)).run("chào")
         assert bn["calls"] == 0   # nhà khác không được hỏi: nội dung bị chặn / yêu cầu sai không phải "nhà cung cấp sập"
 
 
@@ -239,19 +241,19 @@ async def test_breaker_skips_a_failing_provider_for_a_while(sleeps: list[float],
     b, bn = flaky(text="dự phòng")
     model = chain(p, b, br)
     for _ in range(2):
-        assert (await Agent(model).run("chào")).output == "dự phòng"
+        assert (await llm.make_agent(model).run("chào")).output == "dự phòng"
     assert pn["calls"] == 2
-    await Agent(model).run("chào")
+    await llm.make_agent(model).run("chào")
     assert pn["calls"] == 2 and bn["calls"] == 3      # cầu dao mở: không gửi gì cho nhà đang hỏng
     now[0] += 31
-    await Agent(model).run("chào")
+    await llm.make_agent(model).run("chào")
     assert pn["calls"] == 3                            # hết giờ nghỉ ⇒ thử lại một lần, hỏng ⇒ mở lại ngay
-    await Agent(model).run("chào")
+    await llm.make_agent(model).run("chào")
     assert pn["calls"] == 3
     now[0] += 31
     p2, _ = flaky(text="chính")                        # nhà chính hồi ⇒ dùng lại, cầu dao đóng
     model = chain(p2, b, br)
-    assert (await Agent(model).run("chào")).output == "chính" and not br.open_until and not br.recent
+    assert (await llm.make_agent(model).run("chào")).output == "chính" and not br.open_until and not br.recent
 
 
 def test_only_provider_errors_count_for_the_breaker() -> None:
@@ -272,7 +274,7 @@ async def test_non_provider_failures_never_open_the_breaker(sleeps: list[float],
         primary, _ = flaky(*[err] * 5, text="chính")
         for _ in range(4):
             try:
-                await Agent(FallbackModel(Resilient(primary, spec="a:p", breaker=br), Resilient(backup, spec="b:q"), fallback_on=reliability.falls_back)).run("chào")
+                await llm.make_agent(FallbackModel(Resilient(primary, spec="a:p", breaker=br), Resilient(backup, spec="b:q"), fallback_on=reliability.falls_back)).run("chào")
             except Exception:   # UserError không chuyển dự phòng ⇒ lỗi đi ra; TimeoutError trần ra từ model ⇒ chuyển dự phòng
                 pass
         assert br.allow() and not br.recent, err
@@ -288,12 +290,12 @@ async def test_non_provider_failures_never_open_the_breaker(sleeps: list[float],
     model = Resilient(FunctionModel(stream_function=stream), spec="a:p", breaker=br)
     for _ in range(4):
         with pytest.raises(TimeoutError):
-            await Agent(model).run("chào", event_stream_handler=tool_side_failure)
+            await llm.make_agent(model).run("chào", event_stream_handler=tool_side_failure)
     assert br.allow() and not br.recent
     # nhà cung cấp THẬT SỰ trả lỗi ⇒ vẫn mở cầu dao
     down, _ = flaky(*[ModelHTTPError(503, "m")] * 5)
     for _ in range(2):
-        assert (await Agent(FallbackModel(Resilient(down, spec="a:p", breaker=br), Resilient(backup, spec="b:q"),
+        assert (await llm.make_agent(FallbackModel(Resilient(down, spec="a:p", breaker=br), Resilient(backup, spec="b:q"),
                                           fallback_on=reliability.falls_back)).run("chào")).output == "dự phòng"
     assert not br.allow()
 
