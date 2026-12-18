@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAGE, buildOps, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
+import { PAGE, buildOps, changeGroups, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
 
 const RAW = {
   type: "word", document_id: "d1", title: "Hợp đồng", version: 2, editable: true, page: { w: 612, ml: 90 },
@@ -165,5 +165,35 @@ describe("writtenSummary", () => {
     expect(writtenSummary({ edits: [{ id: "b1", before: "a", text: "b", why: "" }], additions: [{ after: "b1", text: "x\ny" }] })).toBe("Sửa 1 đoạn, thêm 2 đoạn");
     expect(writtenSummary({ edits: [], additions: [{ after: "b1", text: "x" }] })).toBe("Thêm 1 đoạn");
     expect(writtenSummary({ edits: [], additions: [] })).toBe("");
+  });
+});
+
+
+describe("thay đổi có theo dõi (ADR 0292)", () => {
+  const doc = decodeWord({
+    type: "word", document_id: "d1", version: 3, editable: true, ops: { resolve: "word.resolve" },
+    blocks: [{ id: "b0", t: "p", locked: "có thay đổi theo dõi", style: {}, mark: { rev: "v3", kind: "mark_ins" },
+      runs: [{ text: "Lãi " }, { text: "3%", rev: "v1", rev_kind: "del" }, { text: "1,67%", rev: "v2", rev_kind: "ins" }, { text: "/tháng" }] }],
+    revisions: [
+      { id: "v1", group: "g1", kind: "del", label: "Xoá", block: "b0", author: "Lê Hoài An", date: "2026-12-18T03:00:00Z", text: "3%" },
+      { id: "v2", group: "g1", kind: "ins", label: "Thêm", block: "b0", author: "Lê Hoài An", date: "2026-12-18T03:00:00Z", text: "1,67%" },
+      { id: "v3", group: "g2", kind: "mark_ins", label: "Tách đoạn", block: "b0", author: "Bên B", date: "", text: "" },
+      { group: "thiếu mã" },
+    ],
+    comments: [{ id: "0", author: "Bên B", text: "Xem lại lãi", block: "b0", quote: "3%", done: false, replies: [{ author: "An", text: "Đã sửa" }] }],
+  });
+
+  it("giải mã lượt chữ có thay đổi, dấu đoạn, danh sách thay đổi và ghi chú", () => {
+    const p = doc.blocks[0];
+    expect(p.t === "p" && p.runs.map((r) => [r.text, r.rev, r.revKind])).toEqual([["Lãi ", "", ""], ["3%", "v1", "del"], ["1,67%", "v2", "ins"], ["/tháng", "", ""]]);
+    expect(p.t === "p" && p.mark).toEqual({ rev: "v3", kind: "mark_ins" });
+    expect(doc.revisions.map((r) => r.id)).toEqual(["v1", "v2", "v3"]);
+    expect(doc.comments[0]).toMatchObject({ author: "Bên B", quote: "3%", done: false, replies: [{ author: "An", text: "Đã sửa" }] });
+    expect(doc.ops.resolve).toBe("word.resolve");
+    expect(decodeWord({}).revisions).toEqual([]);
+  });
+
+  it("gom một lần sửa (xoá + thêm) thành một chỗ để nhận / bỏ một lần", () => {
+    expect(changeGroups(doc.revisions).map((g) => [g.ids, g.del, g.ins, g.author])).toEqual([[["v1", "v2"], "3%", "1,67%", "Lê Hoài An"], [["v3"], "", "", "Bên B"]]);
   });
 });

@@ -4,20 +4,25 @@
 import type { StudioData } from "./types";
 
 export type WordFormat = { b: boolean; i: boolean; u: boolean; s: boolean; sz: number | null; color: string; font: string; hl: string; va: string };
-export type WordRun = WordFormat & { src: number; text: string; img: string | null; w: number; h: number };
+/** `rev` / `revKind`: lượt chữ nằm trong một thay đổi có theo dõi (ADR 0292) — mã thay đổi + loại (ins / del / move_from / move_to); `revFmt` = đổi định dạng. */
+export type WordRun = WordFormat & { src: number; text: string; img: string | null; w: number; h: number; rev: string; revKind: string; revFmt: string };
 export type WordParaStyle = {
   align: string; indL: number; indR: number; indFirst: number; spBefore: number; spAfter: number; line: number | null; linePt: number | null; heading: number;
   /** Đường kẻ ngang dưới đoạn (vd dưới tiêu ngữ — Nghị định 30): chỉ hiện. */
   rule?: boolean;
 };
 export type WordList = { label: string; level: number; indL: number; hang: number };
-export type WordPara = { t: "p"; id: string; locked: string; style: WordParaStyle; list: WordList | null; runs: WordRun[]; base: WordFormat };
+/** `mark`: dấu xuống dòng của đoạn bị thêm / xoá có theo dõi (Word gộp / tách đoạn). */
+export type WordPara = { t: "p"; id: string; locked: string; style: WordParaStyle; list: WordList | null; runs: WordRun[]; base: WordFormat; mark: { rev: string; kind: string } | null };
+/** Một thay đổi có theo dõi chưa nhận / bỏ (ADR 0292). `group` gom các mảnh của MỘT lần sửa (vd xoá "3%" + thêm "1,67%"). */
+export type WordRevision = { id: string; group: string; kind: string; label: string; block: string; author: string; date: string; text: string };
+export type WordComment = { id: string; author: string; date: string; text: string; block: string; quote: string; done: boolean; replies: { author: string; date: string; text: string }[] };
 export type WordCell = { blocks: WordBlock[]; span: number; rowspan: number; fill: string; valign: string; borders: boolean | null };
 export type WordTable = { t: "table"; id: string; cols: number[]; rows: { cells: WordCell[] }[]; borders: boolean; wPct: number | null };
 export type WordBlock = WordPara | WordTable;
 export type WordPage = { w: number; h: number; ml: number; mr: number; mt: number; mb: number };
 export type WordDocRef = { id: string; title: string; version: number; updatedAt: string };
-export type WordOps = { home: string; view: string; save: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string; attach: string };
+export type WordOps = { home: string; view: string; save: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string; attach: string; resolve: string };
 export type WordData = {
   documentId: string; title: string; version: number; editable: boolean; page: WordPage; blocks: WordBlock[]; notes: string[];
   docxUrl: string; pdfUrl: string; documents: WordDocRef[];
@@ -31,6 +36,8 @@ export type WordData = {
   chat: { role: "user" | "agent"; text: string; note?: string; sources?: AssistSource[] }[];
   /** Mô tả màn Soạn thảo gửi kèm văn bản (``word.view``): có ⇒ mở văn bản là vào màn Soạn thảo (agent bên trái) — một giao diện soạn. */
   studio?: StudioData | null;
+  /** Thay đổi có theo dõi + ghi chú của phiên bản đang mở (ADR 0292); máy chủ cũ không gửi ⇒ rỗng. */
+  revisions: WordRevision[]; comments: WordComment[];
 };
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
@@ -81,9 +88,13 @@ function block(x: unknown, depth: number): WordBlock | null {
     runs: arr(o.runs).map((r) => {
       const ro = obj(r);
       const img = typeof ro.img === "string" ? (ro.img.startsWith("data:image/") ? ro.img : "") : null;
-      return { ...format(ro), src: typeof ro.src === "number" ? Math.trunc(ro.src) : -1, text: str(ro.text), img, w: num(ro.w), h: num(ro.h) };
+      return {
+        ...format(ro), src: typeof ro.src === "number" ? Math.trunc(ro.src) : -1, text: str(ro.text), img, w: num(ro.w), h: num(ro.h),
+        rev: str(ro.rev).slice(0, 40), revKind: str(ro.rev_kind).replace(/[^a-z_]/g, ""), revFmt: str(ro.rev_fmt).slice(0, 40),
+      };
     }),
     base: format(obj(o.base)),
+    mark: o.mark && typeof o.mark === "object" && str(obj(o.mark).rev) ? { rev: str(obj(o.mark).rev).slice(0, 40), kind: str(obj(o.mark).kind).replace(/[^a-z_]/g, "") } : null,
   };
 }
 
@@ -103,7 +114,7 @@ export function decodeWord(x: unknown): WordData {
         const sources = decodeSources(t.sources);
         return { role: t.role as "user" | "agent", text: str(t.text), ...(str(t.note) ? { note: str(t.note) } : {}), ...(sources.length ? { sources } : {}) };
       }),
-    ops: { home: op(ops.home), view: op(ops.view), save: op(ops.save), versions: op(ops.versions), restore: op(ops.restore), archive: op(ops.archive), rename: op(ops.rename), assist: op(ops.assist), create: op(ops.create), send: op(ops.send), attach: op(ops.attach) },
+    ops: { home: op(ops.home), view: op(ops.view), save: op(ops.save), versions: op(ops.versions), restore: op(ops.restore), archive: op(ops.archive), rename: op(ops.rename), assist: op(ops.assist), create: op(ops.create), send: op(ops.send), attach: op(ops.attach), resolve: op(ops.resolve) },
     uploadUrl: /^\/v1\/[a-z0-9_/-]+$/.test(str(o.upload_url)) ? str(o.upload_url) : "",
     record: o.record && typeof o.record === "object" ? (() => {
       const r = obj(o.record), go = obj(r.open);
@@ -114,11 +125,38 @@ export function decodeWord(x: unknown): WordData {
     share: o.share && typeof o.share === "object" ? {
       targets: arr(obj(o.share).targets).map((t) => ({ value: str(obj(t).value), label: str(obj(t).label) })).filter((t) => t.value && t.label),
     } : null,
+    revisions: arr(o.revisions).map(obj).filter((r) => str(r.id)).map((r) => ({
+      id: str(r.id).slice(0, 40), group: str(r.group).slice(0, 40) || str(r.id).slice(0, 40), kind: str(r.kind), label: str(r.label), block: str(r.block),
+      author: str(r.author).slice(0, 120), date: str(r.date), text: str(r.text).slice(0, 2000),
+    })),
+    comments: arr(o.comments).map(obj).filter((c) => str(c.id)).map((c) => ({
+      id: str(c.id), author: str(c.author).slice(0, 120), date: str(c.date), text: str(c.text).slice(0, 4000), block: str(c.block), quote: str(c.quote).slice(0, 400),
+      done: c.done === true, replies: arr(c.replies).map(obj).map((r) => ({ author: str(r.author).slice(0, 120), date: str(r.date), text: str(r.text).slice(0, 2000) })),
+    })),
     documents: arr(o.documents).map((d) => {
       const dd = obj(d);
       return { id: str(dd.id), title: str(dd.title), version: Math.trunc(num(dd.version)), updatedAt: str(dd.updated_at) };
     }).filter((d) => d.id),
   };
+}
+
+// ── Thay đổi có theo dõi (ADR 0292) ──
+
+export const DELETED = new Set(["del", "move_from", "row_del", "mark_del"]);
+export const INSERTED = new Set(["ins", "move_to", "row_ins", "mark_ins"]);
+export type ChangeGroup = { key: string; ids: string[]; author: string; date: string; block: string; del: string; ins: string; label: string };
+
+/** Gom các mảnh thay đổi theo ``group`` (một lần sửa = xoá + thêm) để nhận / bỏ một lần, theo thứ tự trong văn bản. */
+export function changeGroups(revisions: WordRevision[]): ChangeGroup[] {
+  const out = new Map<string, ChangeGroup>();
+  for (const r of revisions) {
+    const g = out.get(r.group) ?? { key: r.group, ids: [], author: r.author, date: r.date, block: r.block, del: "", ins: "", label: r.label };
+    g.ids.push(r.id);
+    if (DELETED.has(r.kind)) g.del += r.text;
+    else if (INSERTED.has(r.kind)) g.ins += r.text;
+    out.set(r.group, g);
+  }
+  return [...out.values()];
 }
 
 // ── Từ bản đã sửa trên màn ⇒ danh sách thay đổi ──

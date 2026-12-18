@@ -1,9 +1,9 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, BookOpen, Download, FileText, FilePlus, History, IndentDecrease, IndentIncrease, Italic, Maximize2, Minimize2,
-  ListChecks, Printer, Redo2, RefreshCw, Save, Send, Underline, Undo2, Upload,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, BookOpen, Check, Download, FileDiff, FileText, FilePlus, History, IndentDecrease, IndentIncrease, Italic, Maximize2, Minimize2,
+  ListChecks, Printer, Redo2, RefreshCw, Save, Send, Underline, Undo2, Upload, X,
 } from "lucide-react";
 import { StudioBlock } from "@/components/blocks/studio";
 import { api } from "@/lib/api";
@@ -12,7 +12,7 @@ import { datetime } from "@/lib/format";
 import { newKey } from "@/lib/idempotency";
 import {
   buildOps, indexParas, type EditedPara, type WordAlign, type EditedRun, type Segment, type WordBlock, type WordCell, type WordData, type WordFormat, type WordPara,
-  type WordOps, type WordRun, type WordTable,
+  type WordComment, type WordOps, type WordRevision, type WordRun, type WordTable, changeGroups, DELETED, INSERTED,
 } from "@/lib/word";
 import { actionClass } from "@/components/primitives";
 import { cn } from "@/lib/utils";
@@ -397,6 +397,10 @@ export function WordEditor({ initial, notify, handleRef, lead, onReview, reviewR
               <Save className="size-4" />{saving ? "Đang lưu…" : "Lưu"}
             </button>
           ) : null}
+          {data.revisions.length || data.comments.some((c) => !c.done) ? (
+            <ChangesButton data={data} dirty={dirty} notify={notify} onResolved={reload}
+              onFocusBlock={(id) => focusBlock(sheet.current, id)} />
+          ) : null}
           <span className="t12 min-w-0 flex-1 truncate text-muted-foreground"><span className="@max-md:hidden">{status} · {words.toLocaleString("vi-VN")} từ</span></span>
           {/* "Rà soát" = nút chính của ngăn (kể cả màn hẹp chỉ thấy "Bản xem"); một nút đặc mỗi lúc: đang sửa ⇒ "Lưu" đặc, "Rà soát" nhạt.
               Đang tích tài liệu tham chiếu ⇒ kèm số tài liệu sẽ đối chiếu (cùng tông nút, không thêm màu) */}
@@ -630,11 +634,54 @@ function paraStyle(p: WordPara): React.CSSProperties {
   };
 }
 
+// ── Thay đổi có theo dõi (ADR 0292): vẽ như Word — chữ thêm gạch chân, chữ xoá gạch ngang, mỗi người sửa một màu; di chuột thấy ai sửa, lúc nào ──
+
+const REV_COLORS = ["#B3261E", "#1B5FAA", "#7A3E9D", "#18794E", "#A15C07", "#B0306A"];
+type RevInfo = { byId: Map<string, WordRevision>; color: (author: string) => string };
+const RevContext = createContext<RevInfo>({ byId: new Map(), color: () => REV_COLORS[0] });
+
+function revInfo(revisions: WordRevision[]): RevInfo {
+  const byId = new Map(revisions.map((r) => [r.id, r]));
+  const authors = [...new Set(revisions.map((r) => r.author))];
+  return { byId, color: (a) => REV_COLORS[Math.max(0, authors.indexOf(a)) % REV_COLORS.length] };
+}
+
+function when(iso: string): string {
+  return iso && !Number.isNaN(Date.parse(iso)) ? datetime(iso) : "";
+}
+
+function revTitle(r: WordRevision | undefined, fallback: string): string {
+  if (!r) return fallback;
+  const label = r.label || fallback;
+  return [label.charAt(0).toUpperCase() + label.slice(1), r.author || "Không rõ người sửa", when(r.date)].filter(Boolean).join(" · ");
+}
+
+function revStyle(kind: string, color: string): React.CSSProperties {
+  if (DELETED.has(kind)) return { color, textDecoration: "line-through", textDecorationColor: color };
+  if (INSERTED.has(kind)) return { color, textDecoration: "underline", textDecorationColor: color };
+  return {};
+}
+
 function Runs({ p }: { p: WordPara }) {
-  if (!p.runs.length) return <span data-pid={p.id} data-src={0} style={runStyle(p.base)}><br /></span>;   // đoạn trống: giữ chiều cao + cỡ chữ để gõ
+  const info = useContext(RevContext);
+  if (!p.runs.length && !p.mark) return <span data-pid={p.id} data-src={0} style={runStyle(p.base)}><br /></span>;   // đoạn trống: giữ chiều cao + cỡ chữ để gõ
+  const mark = p.mark ? info.byId.get(p.mark.rev) : undefined;
   return (
     <>
-      {p.runs.map((r, i) => (r.img !== null ? <Img key={i} r={r} /> : <span key={i} data-pid={p.id} data-src={r.src} style={runStyle(r)}>{r.text}</span>))}
+      {p.runs.map((r, i) => {
+        if (r.img !== null) return <Img key={i} r={r} />;
+        const rev = r.rev ? info.byId.get(r.rev) : undefined;
+        const fmt = !r.rev && r.revFmt ? info.byId.get(r.revFmt) : undefined;
+        const color = info.color((rev ?? fmt)?.author ?? "");
+        return (
+          <span key={i} data-pid={p.id} data-src={r.src} data-rev={r.rev || r.revFmt || undefined}
+            title={r.rev ? revTitle(rev, "Thay đổi") : fmt ? revTitle(fmt, "Đổi định dạng") : undefined}
+            style={{ ...runStyle(r), ...(r.rev ? revStyle(r.revKind, color) : {}), ...(fmt ? { outline: `1px dotted ${color}`, outlineOffset: "1px" } : {}) }}>
+            {r.text}
+          </span>
+        );
+      })}
+      {p.mark ? <span title={revTitle(mark, "Đổi dấu xuống dòng")} style={{ color: info.color(mark?.author ?? ""), fontFamily: "Arial, sans-serif" }}>¶</span> : null}
     </>
   );
 }
@@ -672,7 +719,14 @@ function Blocks({ blocks, editable }: { blocks: WordBlock[]; editable: boolean }
       {groups(blocks).map((g, i) => {
         if (g.kind === "table") return <Table key={i} t={g.t} editable={editable} />;
         if (g.kind === "locked") {
-          return <div key={i} title={`Chỉ xem: ${g.p.locked}`} style={{ boxShadow: "-3px 0 0 #e4e4e7" }}><Para p={g.p} /></div>;
+          const changed = Boolean(g.p.mark) || g.p.runs.some((r) => r.rev || r.revFmt);   // vạch đậm bên lề như Word đánh dấu dòng có thay đổi
+          return (
+            <div key={i} title={changed ? "Có thay đổi theo dõi — nhận hoặc bỏ ở nút “Thay đổi” rồi mới sửa chữ đoạn này" : `Chỉ xem: ${g.p.locked}`}
+              style={changed ? { position: "relative" } : { boxShadow: "-3px 0 0 #e4e4e7" }}>
+              {changed ? <span aria-hidden style={{ position: "absolute", left: "-14pt", top: 2, bottom: 2, width: 2, background: "#52525b" }} /> : null}
+              <Para p={g.p} />
+            </div>
+          );
         }
         return (
           <div key={i} data-seg={g.paras.map((p) => p.id).join(",")} contentEditable={editable} suppressContentEditableWarning spellCheck={false}
@@ -711,6 +765,7 @@ const Sheet = memo(function Sheet({ data, sheetRef, onDirty, onSave }: {
   data: WordData; sheetRef: React.RefObject<HTMLDivElement | null>; onDirty: () => void; onSave: () => void;
 }) {
   const pg = data.page;
+  const info = useMemo(() => revInfo(data.revisions), [data.revisions]);
   useEffect(() => {
     try {
       document.execCommand("defaultParagraphSeparator", false, "p");   // Enter tạo <p> mới (không phải <div>)
@@ -735,10 +790,122 @@ const Sheet = memo(function Sheet({ data, sheetRef, onDirty, onSave }: {
         }
       }}>
       <style>{`.word-sheet p.word-li::before{content:attr(data-label) "\\00a0\\00a0";} .word-sheet [contenteditable="true"]:focus-within{background:#fafafa}`}</style>
-      <Blocks blocks={data.blocks} editable={data.editable} />
+      <style>{`.word-sheet [data-id].word-flash{animation:word-flash 1.6s ease-out} @keyframes word-flash{0%{background:#fde68a}100%{background:transparent}}`}</style>
+      <RevContext.Provider value={info}><Blocks blocks={data.blocks} editable={data.editable} /></RevContext.Provider>
     </div>
   );
 });
+
+/** Cuộn tới đoạn / bảng mang mã ``id`` và nháy nền một lần (bấm một thay đổi / ghi chú trong danh sách). */
+function focusBlock(sheet: HTMLElement | null, id: string) {
+  if (!sheet || !id) return;
+  const el = sheet.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) ?? sheet.querySelector<HTMLElement>(`[data-id^="${CSS.escape(id)}."]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.remove("word-flash");
+  void el.offsetWidth;
+  el.classList.add("word-flash");
+}
+
+// ── Danh sách thay đổi + ghi chú: nhận / bỏ từng chỗ hoặc tất cả (như Review › Accept / Reject của Word) ──
+
+function ChangesButton({ data, dirty, notify, onResolved, onFocusBlock }: {
+  data: WordData; dirty: boolean; notify: Notify; onResolved: () => Promise<void>; onFocusBlock: (block: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const info = useMemo(() => revInfo(data.revisions), [data.revisions]);
+  const groups = useMemo(() => changeGroups(data.revisions), [data.revisions]);
+  const notes = data.comments;
+  const open = notes.filter((c) => !c.done).length;
+  const can = data.editable && Boolean(data.ops.resolve) && !dirty && !busy;
+  const why = dirty ? "Lưu thay đổi trước khi nhận / bỏ" : !data.editable ? "Văn bản đã cất, chỉ xem" : "";
+
+  async function resolve(ids: string[], accept: boolean) {
+    if (!can) return;
+    setBusy(true);
+    try {
+      const r = await api.command(data.ops.resolve, { document_id: data.documentId, base_version: data.version, ids, accept }, newKey());
+      if (r.status !== "ok") {
+        notify(r.error || "Không xử lý được thay đổi", true);
+        return;
+      }
+      const out = (r.output ?? {}) as { summary?: unknown };
+      await onResolved();
+      notify(typeof out.summary === "string" ? out.summary : accept ? "Đã nhận thay đổi" : "Đã bỏ thay đổi");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Không xử lý được thay đổi", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const label = [groups.length ? `${groups.length} thay đổi` : "", open ? `${open} ghi chú` : ""].filter(Boolean).join(" · ");
+  return (
+    <Popover>
+      <PopoverTrigger className="t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+        title="Thay đổi có theo dõi và ghi chú chưa xử lý">
+        <FileDiff className="size-4" /><span className="@max-md:sr-only">{label}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[26rem] max-w-[92vw] gap-0 p-0">
+        {groups.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
+            <span className="t14m min-w-0 flex-1">{groups.length} chỗ sửa chưa nhận / bỏ</span>
+            <button type="button" className="t12m inline-flex items-center gap-1 rounded-md px-2 py-1 text-primary hover:bg-primary/10 disabled:opacity-40" disabled={!can}
+              title={why || "Nhận mọi chỗ sửa"} onClick={() => void resolve([], true)}><Check className="size-3.5" />Nhận tất cả</button>
+            <button type="button" className="t12m inline-flex items-center gap-1 rounded-md px-2 py-1 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40" disabled={!can}
+              title={why || "Bỏ mọi chỗ sửa, trả về như trước"} onClick={() => void resolve([], false)}><X className="size-3.5" />Bỏ tất cả</button>
+          </div>
+        )}
+        <ul className="max-h-[60vh] divide-y divide-hairline overflow-y-auto">
+          {groups.map((g) => (
+            <li key={g.key} className="flex items-start gap-2 px-3 py-2">
+              <button type="button" className="min-w-0 flex-1 text-left outline-none" onClick={() => onFocusBlock(g.block)} title="Xem chỗ này trong văn bản">
+                <span className="t12 flex items-center gap-1.5 text-muted-foreground">
+                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: info.color(g.author) }} />
+                  <span className="truncate">{g.author || "Không rõ người sửa"}{when(g.date) ? ` · ${when(g.date)}` : ""}</span>
+                </span>
+                <span className="t14 mt-0.5 block break-words">
+                  {g.del || g.ins ? (
+                    <>
+                      {g.del && <span style={revStyle("del", info.color(g.author))}>{g.del}</span>}
+                      {g.del && g.ins ? " → " : ""}
+                      {g.ins && <span style={revStyle("ins", info.color(g.author))}>{g.ins}</span>}
+                    </>
+                  ) : <span className="text-muted-foreground">{g.label || "Đổi định dạng"}</span>}
+                </span>
+              </button>
+              <button type="button" className="t12m shrink-0 rounded-md px-2 py-1 text-primary hover:bg-primary/10 disabled:opacity-40" disabled={!can} title={why || "Nhận chỗ sửa này"}
+                onClick={() => void resolve(g.ids, true)}>Nhận</button>
+              <button type="button" className="t12m shrink-0 rounded-md px-2 py-1 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40" disabled={!can} title={why || "Bỏ chỗ sửa này"}
+                onClick={() => void resolve(g.ids, false)}>Bỏ</button>
+            </li>
+          ))}
+        </ul>
+        {notes.length > 0 && <CommentList notes={notes} onFocusBlock={onFocusBlock} />}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function CommentList({ notes, onFocusBlock }: { notes: WordComment[]; onFocusBlock: (block: string) => void }) {
+  return (
+    <div className="border-t border-hairline">
+      <p className="t14m px-3 pt-2">Ghi chú</p>
+      <ul className="max-h-[40vh] overflow-y-auto pb-1">
+        {notes.map((c) => (
+          <li key={c.id}>
+            <button type="button" className={cn("w-full px-3 py-1.5 text-left outline-none hover:bg-foreground/5", c.done && "opacity-60")}
+              onClick={() => onFocusBlock(c.block)} title={c.block ? "Xem chỗ này trong văn bản" : "Ghi chú ở đầu / chân trang"}>
+              {c.quote && <span className="t12 block truncate text-muted-foreground italic">“{c.quote}”</span>}
+              <span className="t14 block break-words"><span className="t14m">{c.author || "Không rõ"}:</span> {c.text}{c.done ? " · đã xong" : ""}</span>
+              {c.replies.map((r, i) => <span key={i} className="t12 block break-words pl-3 text-muted-foreground">↳ {r.author}: {r.text}</span>)}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** Vùng sửa bị xoá sạch ⇒ trả lại một đoạn trống để còn chỗ gõ. */
 function keepParagraph(target: EventTarget) {
