@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1214 thao tác (347 nội bộ) · 24 bên nghe sự kiện.
+17 gói · 31 module · 1220 thao tác (348 nội bộ) · 24 bên nghe sự kiện.
 
 ## Gói
 
@@ -51,10 +51,10 @@
 | `memory` | Trí nhớ | `base` | `memory` | `modules/memory.py` | 4 | 4 | 1 |
 | `mgmt` | Báo cáo quản trị | `mgmt` | `mgmt` | `modules/mgmt.py` | 2 | 3 | 0 |
 | `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 15 | 32 | 16 |
-| `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 10 | 8 | 10 |
+| `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 30 | 25 | 31 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 25 | 31 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
@@ -411,7 +411,7 @@
 ### `onboard` — Đưa vào dùng
 
 - **Tài nguyên quyền:** `onboard`
-- **Đối tượng:** `onboard.run`
+- **Đối tượng:** `onboard.address`, `onboard.run`
 
 ### `outbound` — Hộp thư đi
 

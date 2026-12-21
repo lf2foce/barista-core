@@ -13,7 +13,7 @@ Module không biết gói / module nào khác: bước chuyển và việc của
 """
 
 import hashlib
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -891,6 +891,195 @@ async def go_live(ctx: Ctx, inp: GoLive) -> dict[str, Any]:
     return {"cut_date": inp.cut_date, "steps": done, "summary": f"Đã chuyển sang Barista từ ngày {inp.cut_date:%d/%m/%Y} ({len(done)} bước chuyển)"}
 
 
+# Địa chỉ đầu vào độc lập với lượt chuyển hồ sơ. Không dùng tên người hay phần đường để nối hồ sơ.
+ADDRESS_LAYOUT = {"unknown": "Chưa rõ / chỉ có địa chỉ chữ", "legacy": "Trước sắp xếp", "current": "Danh mục hiện hành", "dated": "Theo ngày của mã"}
+ADDRESS_STATE = {"matched": "Chờ xác nhận", "needs_detail": "Cần đối chiếu", "confirmed": "Đã xác nhận"}
+
+
+@m.subject("onboard.address", "Địa chỉ chuyển vào")
+async def address_subject(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
+    if not ctx.p.has_scope("onboard", "all") or not ctx.p.can("onboard", "manage"):
+        raise Denied("Cần quyền quản lý chuyển dữ liệu toàn công ty")
+    row = await ctx.one("SELECT source, staged_by FROM onboard.address_sources WHERE id=%s", (inp.subject_id,))
+    if not row:
+        raise NotFound("Không thấy địa chỉ nguồn")
+    return {"title": "Địa chỉ chuyển vào", "owner_id": row["staged_by"], "team_id": None,
+            "open": {"query": "onboard.addresses", "input": {"source": row["source"], "pending": False, "address_id": str(inp.subject_id)}}}
+
+
+class StageAddress(Input):
+    source: Key = field("Hệ thống nguồn", example="erp")
+    entity: Key = field("Loại hồ sơ", example="party")
+    source_id: str = field("Mã hồ sơ nguồn", max_length=200, audit=False)
+    kind: Key = field("Loại địa chỉ", example="contact")
+    original_address: Annotated[str, StringConstraints(strip_whitespace=False)] = field("Địa chỉ nguyên văn", max_length=1500, audit=False)
+    address_detail: str = field("Số nhà, đường, thôn, xóm", "", max_length=400, audit=False)
+    layout: Literal["unknown", "legacy", "current", "dated"] = field("Danh mục nguồn", "unknown", options=ADDRESS_LAYOUT)
+    ward_code: str = field("Mã xã nguồn (giữ số 0 đầu)", "", max_length=5, audit=False)
+    province_code: str = field("Mã tỉnh của danh mục hai cấp", "", max_length=2, audit=False)
+    from_date: Day | None = field("Ngày của mã nếu chọn theo ngày", None, audit=False)
+    ward_name: str = field("Tên xã, phường cũ", "", max_length=100, audit=False)
+    district: str = field("Tên quận, huyện cũ", "", max_length=100, audit=False)
+    province: str = field("Tên tỉnh, thành cũ", "", max_length=100, audit=False)
+
+
+async def _address_edition(ctx: Ctx) -> date:
+    result = await ctx.call("core.locations", limit=1)
+    if not result.get("edition"):
+        raise Invalid("Chưa có danh mục địa giới Việt Nam")
+    return result["edition"]["as_of"]
+
+
+async def _address_match(ctx: Ctx, data: dict[str, Any], staged_on: date) -> dict[str, Any]:
+    # Mã hiện hành lúc nhận tệp phải giữ mốc đó cả khi đọc lại sau lần sắp xếp tiếp theo.
+    layout, code = data["layout"], data["ward_code"]
+    missing: dict[str, Any] = {"status": "needs_detail", "items": []}
+    if layout == "unknown" or (code and (len(code) != 5 or not code.isascii() or not code.isdigit())):
+        return missing
+    if layout == "legacy":
+        if not code and not data["ward_name"]:
+            return missing
+        return await ctx.call("core.location_changes", old_code=code, old_name=data["ward_name"],
+                              old_district=data["district"], old_province=data["province"])
+    origin = data["from_date"] if layout == "dated" else staged_on
+    province = data["province_code"]
+    if not origin or not code or len(province) != 2 or not province.isascii() or not province.isdigit():
+        return missing
+    found = await ctx.call("core.locations", level="ward", as_of=origin, province_code=province, code=code)
+    if not found["items"]:
+        return missing
+    return await ctx.call("core.location_changes", from_date=origin, old_code=code)
+
+
+@m.command("stage_address", resource="onboard", action="manage", min_scope="all", title="Nhập địa chỉ nguồn", agent="deny",
+           importable=True, subject=("onboard.address", "address_id"), irreversible=True, effect="Lưu nguyên văn địa chỉ vào sổ nguồn của công ty.")
+async def stage_address(ctx: Ctx, inp: StageAddress) -> dict[str, Any]:
+    """Nhận một địa chỉ để đối chiếu. Chỉ dùng mã hiện hành nếu đã biết danh mục của nguồn."""
+    if not inp.source_id or not inp.original_address.strip():
+        raise Invalid("Cần mã hồ sơ và địa chỉ gốc")
+    if (inp.layout == "dated") != bool(inp.from_date):
+        raise Invalid("Chỉ chọn theo ngày khi có ngày của mã nguồn")
+    if inp.layout in ("current", "dated") and (inp.district or inp.ward_name or inp.province):
+        raise Invalid("Mã hai cấp dùng cặp mã tỉnh và xã, không kèm tên cũ")
+    if inp.layout == "legacy" and inp.province_code:
+        raise Invalid("Địa chỉ trước sắp xếp dùng tên tỉnh cũ")
+    edition = await _address_edition(ctx)
+    if inp.from_date and inp.from_date > today():
+        raise Invalid("Ngày của mã nguồn không được ở tương lai")
+    key = (inp.source, inp.entity, inp.source_id, inp.kind)
+    data = inp.model_dump(mode="json", exclude={"source", "entity", "source_id", "kind", "original_address"})
+    saved = await ctx.val("""INSERT INTO onboard.address_sources
+        (source, entity, source_id, kind, original_address, lookup, staged_on, staged_by)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (tenant_id,source,entity,source_id,kind) DO NOTHING RETURNING id""",
+                          (*key, inp.original_address, Jsonb(data), edition, ctx.p.user_id))
+    if not saved:
+        existing = await ctx.val("""SELECT id FROM onboard.address_sources WHERE source=%s AND entity=%s AND source_id=%s AND kind=%s
+                                    AND original_address=%s AND lookup=%s""", (*key, inp.original_address, Jsonb(data)))
+        if not existing:
+            raise Conflict("Địa chỉ cùng mã nguồn đã có nội dung khác. Kiểm tra lại trước khi nạp.")
+        return {"address_id": existing, "skipped": "Đã nhận địa chỉ này"}
+    match = await _address_match(ctx, data, edition)
+    return {"address_id": saved, "state": "matched" if match["status"] == "matched" else "needs_detail"}
+
+
+class AddressList(Input):
+    address_id: UUID | None = field("Địa chỉ nguồn", None, hidden=True)
+    source: str = field("Hệ thống nguồn", "", max_length=40)
+    pending: bool = field("Chỉ hiện dòng chưa xác nhận", True)
+
+
+@m.query("addresses", resource="onboard", action="manage", min_scope="all", title="Địa chỉ chuyển vào", agent="deny")
+async def addresses(ctx: Ctx, inp: AddressList) -> dict[str, Any]:
+    """Đối chiếu theo danh mục hiện hành. Dòng đã xác nhận ở bản cũ quay lại hàng chờ khi đổi danh mục."""
+    pg = ui.paging() or ui.Paging(0, 50)
+    base = """ FROM onboard.address_sources s LEFT JOIN onboard.address_confirmations c
+        ON (c.tenant_id,c.address_id,c.location_as_of)=(s.tenant_id,s.id,%s)
+        WHERE (%s='' OR s.source=%s) AND (NOT %s OR c.address_id IS NULL)
+          AND (%s::uuid IS NULL OR s.id=%s)"""
+    args = (await _address_edition(ctx), inp.source, inp.source, inp.pending, inp.address_id, inp.address_id)
+    total = await ctx.val("SELECT count(*)" + base, args)
+    rows = await ctx.all("""SELECT s.id,s.source,s.entity,s.source_id,s.kind,s.original_address,s.lookup,s.staged_on,
+        c.normalized_address,c.confirmed_by,c.at AS confirmed_at""" + base + " ORDER BY s.at,s.id LIMIT %s OFFSET %s", (*args, pg.limit, pg.offset))
+    cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in rows:
+        data = row.pop("lookup")
+        row["source_location"] = " · ".join(str(data[k]) for k in ("province_code", "ward_code", "ward_name", "district", "province", "from_date")
+                                             if data[k])
+        row["layout"] = ADDRESS_LAYOUT[data["layout"]]
+        row["state"] = "confirmed"
+        if row["normalized_address"]:
+            continue
+        row["address_detail"] = data.pop("address_detail")
+        key = (row["staged_on"], *sorted(data.items()))
+        if key not in cache:
+            cache[key] = await _address_match(ctx, data, row["staged_on"])
+        match = cache[key]
+        row["state"] = "needs_detail"
+        items = match["items"]
+        row["normalized_address"] = " / ".join(f"{i['name']}, {i['province']} ({i['code']})" for i in items) or "Chưa xác định"
+        if match["status"] == "matched":
+            row.update(state="matched", province_code=items[0]["province_code"], ward_ref=items[0]["ref"])
+    return ui.table(rows, [ui.col("state", "Trạng thái", "badge", labels=ADDRESS_STATE), ui.col("source", "Nguồn"), ui.col("entity", "Hồ sơ"),
+                           ui.col("source_id", "Mã gốc"), ui.col("kind", "Loại"), ui.col("layout", "Danh mục nguồn"),
+                           ui.col("source_location", "Địa bàn nguồn"), ui.col("original_address", "Nguyên văn"),
+                           ui.col("normalized_address", "Đề xuất / đã xác nhận")],
+                    paged_total=total, note="Đối chiếu số nhà, đường và địa giới trước khi xác nhận. Danh mục Địa Chỉ Việt · CC BY 4.0")
+
+
+class AddressId(Input):
+    address_id: UUID = field("Địa chỉ nguồn", hidden=True)
+
+
+class ConfirmAddress(AddressId):
+    province_code: str = field("Tỉnh, thành phố", options_query="core.province_options", max_length=2, audit=False)
+    ward_ref: str = field("Xã, phường, đặc khu", options_query="core.ward_options", options_with=("province_code",), max_length=16, audit=False)
+    address_detail: str = field("Số nhà, đường, thôn, xóm", max_length=400, audit=False)
+    evidence: str = field("Căn cứ xác nhận khi cần đối chiếu", "", max_length=500, audit=False)
+
+
+@m.command("confirm_address", resource="onboard", action="manage", min_scope="all", title="Xác nhận địa chỉ hiện hành", agent="deny",
+           subject=("onboard.address", "address_id"), irreversible=True, effect="Lưu xác nhận cho phiên bản địa giới hiện hành.")
+async def confirm_address(ctx: Ctx, inp: ConfirmAddress) -> dict[str, Any]:
+    """Người quản lý xác nhận địa chỉ của đúng hồ sơ nguồn, chưa ghi đè hồ sơ đích."""
+    row = await ctx.one("SELECT lookup,staged_on FROM onboard.address_sources WHERE id=%s", (inp.address_id,))
+    if not row:
+        raise NotFound("Không thấy địa chỉ nguồn")
+    match = await _address_match(ctx, row["lookup"], row["staged_on"])
+    ward = await ctx.call("core.current_ward", province_code=inp.province_code, ward_ref=inp.ward_ref)
+    if match.get("has_more"):
+        raise Invalid("Quá nhiều kết quả. Cần xác minh lại mã địa bàn nguồn trước khi xác nhận.")
+    if match["items"] and not any(item["ref"] == inp.ward_ref for item in match["items"]):
+        raise Invalid("Địa bàn đã chọn nằm ngoài kết quả đối chiếu")
+    if match["status"] != "matched" and len(inp.evidence) < 5:
+        raise Invalid("Ghi căn cứ xác nhận địa bàn sau khi kiểm tra địa chỉ cụ thể")
+    detail = " ".join(inp.address_detail.split())
+    if not detail:
+        raise Invalid("Cần số nhà, đường, thôn hoặc xóm")
+    rendered = f"{detail}, {ward['name']}, {ward['province']}"
+    params = (inp.address_id, ward["as_of"], inp.province_code, ward["code"], detail, rendered, inp.evidence)
+    saved = await ctx.val("""INSERT INTO onboard.address_confirmations
+        (address_id,location_as_of,province_code,ward_code,address_detail,normalized_address,evidence,confirmed_by)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING address_id""", (*params, ctx.p.user_id))
+    if not saved and not await ctx.val("""SELECT 1 FROM onboard.address_confirmations WHERE
+        (address_id,location_as_of,province_code,ward_code,address_detail,normalized_address,evidence)=(%s,%s,%s,%s,%s,%s,%s)""", params):
+        raise Conflict("Địa chỉ đã được xác nhận khác. Vui lòng kiểm tra lại.")
+    return {"address_id": inp.address_id, "state": "confirmed"}
+
+
+@m.query("confirmed_address", resource="onboard", action="manage", min_scope="all", title="Đọc địa chỉ đã xác nhận", agent="deny")
+async def confirmed_address(ctx: Ctx, inp: AddressId) -> dict[str, Any]:
+    """Hợp đồng chung cho bộ chuyển đổi. Chỉ trả bản đã xác nhận theo danh mục hiện hành và mã đích từ sổ mã nguồn."""
+    row = await ctx.one("""SELECT s.source,s.entity,s.source_id,s.kind,s.original_address,c.address_detail,c.normalized_address,
+        c.province_code,c.location_as_of,c.ward_code,m.target_id FROM onboard.address_sources s
+        JOIN onboard.address_confirmations c ON (c.tenant_id,c.address_id)=(s.tenant_id,s.id)
+        LEFT JOIN onboard.source_ids m ON (m.tenant_id,m.source,m.entity,m.source_id)=(s.tenant_id,s.source,s.entity,s.source_id)
+        WHERE s.id=%s AND c.location_as_of=%s""", (inp.address_id, await _address_edition(ctx)))
+    if not row:
+        raise NotFound("Chưa có địa chỉ được xác nhận theo danh mục hiện hành")
+    row["ward_ref"] = f"{row['location_as_of']}/{row['ward_code']}"
+    return row
+
+
 m.screens("admin", (
     Screen("onboard", "Đưa công ty vào dùng", "checklist", "onboard.checklist", group="Đưa vào dùng", tint="blue", min_scope="all", pinnable=False,
            about="Danh sách việc 7 chặng từ khảo sát tới trực sau chuyển, và nút chuyển sang Barista khi đủ điều kiện",
@@ -904,4 +1093,10 @@ m.screens("admin", (
            pinnable=False, about="Mỗi lần nạp dữ liệu từ hệ cũ: số tạo / cập nhật / ngoại lệ, đối chiếu với hệ cũ, ai ký",
            open=Open("onboard.run", {"run_id": "id"}, "Biên bản đối chiếu"), row_click="open",
            row_actions=(A("onboard.sign", "Ký đối chiếu", bind={"run_id": "id"}, when={"can_sign": ["yes"]}, style="primary"),)),
+    Screen("onboard_addresses", "Địa chỉ chuyển vào", "mappin.circle", "onboard.addresses", group="Đưa vào dùng", tint="blue", min_scope="all",
+           pinnable=False, about="Giữ địa chỉ gốc, đối chiếu và xác nhận tỉnh, xã hiện hành trước khi chuyển hồ sơ",
+           actions=(A("onboard.stage_address", "Nhập địa chỉ", style="primary"),),
+           row_actions=(A("onboard.confirm_address", "Xác nhận", bind={"address_id": "id"},
+                          prefill={"province_code": "province_code", "ward_ref": "ward_ref", "address_detail": "address_detail"},
+                          when={"state": ["matched", "needs_detail"]}, style="primary"),)),
 ), rank=30)

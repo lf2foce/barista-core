@@ -14,6 +14,25 @@ Dùng hai cấp hiện hành. Chọn tỉnh, thành phố qua `core.province_opt
 - Với địa chỉ từ giấy tờ, `parties.note_identity` vẫn nhận dòng gốc. Chưa đối chiếu thì để trống cả nhóm mã. Khi ghi chuẩn lần đầu, giữ địa chỉ cũ trong `original_address`. Nội dung chép từ giấy tờ về sau không ghi đè địa chỉ đã xác nhận. Không gán mã hàng loạt cho dòng chữ tự do.
 - Khi nhập dữ liệu cũ, chỉ đưa đề xuất `matched` sang bước xác nhận. Dùng `province_code` và `ref` của đích để kiểm lại lúc lưu. Khi đã có mã kèm ngày danh mục, luôn truyền `from_date` khi đối chiếu.
 
+## Địa chỉ khi đưa công ty vào dùng
+
+Codex (OpenAI) · 21/12/2026
+
+Dùng **Đưa vào dùng → Địa chỉ chuyển vào** với quyền quản lý onboard toàn công ty. Mỗi dòng thuộc một công ty và một bộ khóa `source`, `entity`, `source_id`, `kind`. Ví dụ một người có địa chỉ liên hệ và thường trú là hai dòng. Mọi công ty cùng tra danh mục công khai của lõi. Địa chỉ gốc, căn cứ và kết quả xác nhận chỉ thuộc công ty nhập.
+
+1. Nhận tệp qua `onboard.stage_address`. Dùng mã hệ thống, loại hồ sơ và loại địa chỉ ổn định. Để mã hồ sơ, tỉnh và xã ở kiểu văn bản trong Excel để giữ số 0 đầu. Cất dòng nguyên văn vào `original_address`, tách số nhà, đường, thôn, xóm vào `address_detail` nếu biết. Nhập lại cùng dữ liệu được bỏ qua. Cùng bộ khóa mà nội dung khác sẽ báo xung đột.
+2. Chọn đúng danh mục nguồn theo từng dòng. Trường hợp chỉ có dòng chữ hoặc chưa biết thời kỳ, để `unknown`. Tránh suy ra thời kỳ từ việc có hay thiếu tên huyện.
+3. Xem `onboard.addresses`. Mặc định chỉ hiện dòng chờ, lọc được theo hệ thống nguồn. `matched` chỉ điền sẵn đề xuất. Với `needs_detail`, đối chiếu số nhà, đường và ranh giới rồi ghi căn cứ. Nếu một xã cũ tách thành nhiều xã thì phải chọn trong các đích đã đối chiếu. Thiếu căn cứ thì giữ dòng chờ.
+4. `onboard.confirm_address` kiểm lại tỉnh, mã xã kèm ngày danh mục và phần chi tiết. Khi có danh mục mới, các xác nhận cũ được lưu làm lịch sử. Hàng chờ tính lại từ mốc gốc, kể cả khi mã đã được dùng lại. Cần xác nhận lại trước khi bộ chuyển đổi lấy địa chỉ.
+5. Bộ chuyển đổi gọi `onboard.confirmed_address` bằng `address_id` để lấy cặp `province_code` và `ward_ref`, `address_detail` và mã đích từ sổ mã nguồn. Chỉ ghi vào hồ sơ khi khớp đúng thực thể và mã đích, qua lệnh của gói quản lý hồ sơ. Gói danh bạ có `parties.adopt_address(party_id, address_id)` cho `person`, `party`, `organization` và các loại `permanent`, `contact`, `other`. Lệnh cần cả quyền quản lý giấy tờ và địa chỉ, giữ nguyên bản gốc và từ chối ghi đè khi hồ sơ đã có địa chỉ khác. Xác nhận trong hàng chờ không tự cập nhật hồ sơ đang sử dụng.
+
+| Danh mục nguồn | Dữ liệu để đối chiếu |
+| --- | --- |
+| `legacy` | Mã xã cũ 5 chữ số hoặc bộ tên xã, huyện và tỉnh cũ. |
+| `current` | Cặp mã tỉnh và xã của bản hiện hành tại lần nhận đầu tiên. |
+| `dated` | Cặp mã của danh mục hai cấp và ngày nguồn `from_date`. Nếu ngày trước bản đầu tiên thì phải đối chiếu thêm. |
+| `unknown` | Giữ địa chỉ gốc để kiểm tra thủ công, kể cả khi mã trùng một địa bàn đang tồn tại. |
+
 ## Tra địa chỉ
 
 Ứng dụng đã đăng nhập gọi `POST /v1/queries/core.locations` hoặc `POST /v1/queries/core.location_changes` với tham số JSON như bên dưới. Đọc kết quả trong `output`. Ví dụ trong một gói Barista

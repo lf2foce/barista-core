@@ -1250,7 +1250,8 @@ class SaveAddress(Input):
     source: str = field("Nguồn", "", hidden=True)
 
 
-async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, source: str, *, location: dict[str, Any] | None = None) -> dict[str, Any]:
+async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, source: str, *,
+                        location: dict[str, Any] | None = None, original: str | None = None) -> dict[str, Any]:
     if not address.strip():
         raise Invalid("Cần địa chỉ")
     if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (party_id,)) is None:
@@ -1259,18 +1260,27 @@ async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, sourc
     loc = location or {}
     rendered = f"{detail}, {loc['name']}, {loc['province']}" if location else detail
     # Khi chuẩn hoá lần đầu, giữ dòng gốc của hồ sơ. Chép chữ từ giấy tờ về sau không được thay địa chỉ đã xác nhận.
-    await ctx.exec("""INSERT INTO parties.addresses AS a
-                       (party_id, kind, address, source, recorded_by, country, location_as_of, province_code, ward_code, address_detail)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    changed = await ctx.exec("""INSERT INTO parties.addresses AS a
+                       (party_id, kind, address, source, recorded_by, country, location_as_of, province_code, ward_code, address_detail, original_address)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET
                           original_address = CASE WHEN a.location_as_of IS NULL AND EXCLUDED.location_as_of IS NOT NULL
                                                   THEN a.address ELSE a.original_address END,
                           address = EXCLUDED.address, source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now(),
                           country = EXCLUDED.country, location_as_of = EXCLUDED.location_as_of, province_code = EXCLUDED.province_code,
                           ward_code = EXCLUDED.ward_code, address_detail = EXCLUDED.address_detail
-                       WHERE a.location_as_of IS NULL OR EXCLUDED.location_as_of IS NOT NULL""",
+                       WHERE (a.location_as_of IS NULL OR EXCLUDED.location_as_of IS NOT NULL)
+                         AND (EXCLUDED.original_address IS NULL OR
+                              (a.location_as_of IS NULL AND a.address = EXCLUDED.original_address))""",
                    (party_id, kind, rendered, source, ctx.p.user_id, "VN" if location else None, loc.get("as_of"),
-                    loc.get("province_code"), loc.get("code"), detail if location else None))
+                    loc.get("province_code"), loc.get("code"), detail if location else None, original))
+    if original and not changed:
+        same = await ctx.val("""SELECT 1 FROM parties.addresses WHERE party_id=%s AND kind=%s AND address=%s AND original_address=%s
+                                AND (location_as_of,province_code,ward_code)=(%s,%s,%s)""",
+                             (party_id, kind, rendered, original, loc["as_of"], loc["province_code"], loc["code"]))
+        if not same:
+            raise Conflict("Hồ sơ đã có địa chỉ khác. Cần đối chiếu trước khi thay đổi.")
+        return {"party_id": party_id, "kind": kind, "skipped": "Địa chỉ đã được ghi"}
     return {"party_id": party_id, "kind": kind}
 
 
@@ -1281,6 +1291,26 @@ async def save_address(ctx: Ctx, inp: SaveAddress) -> dict[str, Any]:
         raise Denied("Cần phạm vi cả công ty")
     location = await ctx.call("core.current_ward", province_code=inp.province_code, ward_ref=inp.ward_ref)
     return await _save_address(ctx, inp.party_id, inp.kind, inp.address, inp.source or "danh mục", location=location)
+
+
+class AdoptAddress(Input):
+    party_id: UUID = field("Cá nhân hoặc tổ chức", hidden=True)
+    address_id: UUID = field("Địa chỉ đã xác nhận", hidden=True)
+
+
+@m.command("adopt_address", resource="parties.identity", action="manage", title="Nhận địa chỉ từ hệ cũ", agent="deny",
+           subject=("parties.party", "party_id"), purpose="Ghi địa chỉ đã đối chiếu vào đúng hồ sơ nguồn.",
+           reversible="Sửa địa chỉ trên hồ sơ hoặc gỡ địa chỉ đã ghi. Bản gốc vẫn còn trong sổ chuyển dữ liệu.")
+async def adopt_address(ctx: Ctx, inp: AdoptAddress) -> dict[str, Any]:
+    """Bộ chuyển đổi chỉ được gắn địa chỉ đã xác nhận vào đúng hồ sơ trong sổ mã nguồn của công ty."""
+    row = await ctx.call("onboard.confirmed_address", address_id=inp.address_id)
+    if row["entity"] not in ("person", "party", "organization") or row["target_id"] != inp.party_id:
+        raise Invalid("Chưa khớp mã hồ sơ nguồn với cá nhân hoặc tổ chức này")
+    if row["kind"] not in ADDRESS_KIND:
+        raise Invalid("Cần đối chiếu loại địa chỉ của hồ sơ")
+    location = await ctx.call("core.current_ward", province_code=row["province_code"], ward_ref=row["ward_ref"])
+    return await _save_address(ctx, inp.party_id, row["kind"], row["address_detail"], "onboard",
+                               location=location, original=row["original_address"])
 
 
 class AddressRef(Input):
