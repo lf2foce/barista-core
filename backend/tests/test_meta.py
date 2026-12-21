@@ -38,7 +38,7 @@ async def test_every_table_has_forced_rls_and_a_policy() -> None:
 SHARED_TABLES = {"core.identities", "core.login_codes", "core.mcp_clients", "core.session_key", "core.sessions", "core.subject_kinds", "core.tenants",
                  "core.users",
                  # Danh mục địa giới công khai, chỉ đọc toàn bản cài, không chứa địa chỉ khách hàng.
-                 "core.locations", "core.location_changes"}
+                 "core.locations", "core.location_changes", "core.location_editions"}
 
 
 async def test_every_company_table_has_a_tenant_id_column() -> None:

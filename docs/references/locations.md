@@ -29,3 +29,43 @@ split = await ctx.call("core.location_changes", old_name="Hàng Bông", old_dist
 Mốc dữ liệu `as_of` là 20/09/2026, ngày dựng nguồn 02/11/2026. Bảng `core.locations` có 34 tỉnh thành, 3.321 đơn vị cấp xã. Bảng `core.location_changes` có 10.618 dòng, gồm 32 dòng thiếu mã cũ. Trong 10.031 mã cũ phân biệt, 9.566 mã có một đích chuyển toàn bộ, 463 mã có nhiều đích và 2 mã có một đích kèm ghi chú riêng. Phạm vi chuyển lưu nguyên văn. Cột `reorg_resolution` là số nghị quyết sắp xếp theo nguồn, có thể có văn bản thay đổi tiếp theo. Khi dùng làm căn cứ pháp lý cần đối chiếu văn bản có hiệu lực tại ngày cần tra.
 
 Migration `base/014_locations.sql` cùng bước nạp trong `kernel/location_seed.py` kiểm SHA-256, số dòng, đích đối chiếu và khoá ngoại trong cùng giao dịch. Khi cập nhật, thêm bản dữ liệu có ngày và migration mới. Giữ nguyên tệp nguồn cũ và quy tắc tạo khoá của phiên bản cũ để các bản cài dựng lại được. Rà riêng mã dùng lại, đơn vị chia tách và trường hợp thiếu mã. Chạy `tests/test_locations.py` trên PostgreSQL và kiểm tra dữ liệu đóng gói trong wheel trước khi phát hành.
+
+## Nhiều đợt thay đổi
+
+Codex (OpenAI) · 21/12/2026 · Từ `base/015_location_editions.sql`
+
+Lưu địa chỉ gốc cùng bộ `country`, `as_of`, `code` trả về từ lõi. Mã có thể được dùng lại. Không lấy tên mới ghi đè vào chứng từ cũ. Các bản cài nhận cùng tệp dữ liệu và cùng migration của gói nền. Mỗi bản cài có cơ sở dữ liệu riêng. Gói nghiệp vụ chỉ cần gọi truy vấn, không sao chép danh mục.
+
+- `core.locations` nhận thêm `as_of` theo định dạng YYYY-MM-DD. Hệ thống dùng mốc gần nhất không sau ngày yêu cầu. Bỏ trống để dùng ngày hiện tại ở Việt Nam. So sánh `edition.as_of`, `edition.source` và `edition.digest` giữa các bản cài. Dấu của mốc đầu tính trên ba tệp nguồn ghép theo thứ tự tỉnh, xã, đối chiếu. Dấu các mốc sau tính trên từng tệp thay đổi.
+- `core.location_changes` nhận thêm `from_date` và `as_of`. Có ngày gốc thì truyền riêng `old_code` gồm hai hoặc năm chữ số. Ví dụ `await ctx.call("core.location_changes", old_code="00070", from_date="2026-09-20", as_of="2026-12-01")`. Bỏ ngày gốc để dùng bảng đối chiếu lịch sử của đợt đầu. Không lấy ngày lập chứng từ làm ngày của mã khi địa chỉ trên chứng từ đã lỗi thời.
+- `unavailable` báo không có ảnh chụp đủ sớm. Mốc đầu 20/09/2026 chỉ xác nhận dữ liệu tại ngày đó. Bảng đối chiếu đời đầu không cho phép dựng lại chính xác mọi thời điểm trước đó.
+- Các đợt đi theo một chuỗi thời gian. Mã nguồn đã tách hoặc chuyển một phần vẫn yêu cầu rà sau khi nhập lại. Chưa hỗ trợ suy ngược địa chỉ mới ra một địa chỉ cũ duy nhất.
+
+### Thêm một đợt
+
+Tạo một tệp JSON gồm các đơn vị mới hoặc đổi thông tin và các mã cũ có thay đổi. Ví dụ sau là dữ liệu **giả để kiểm thử**. Khi dùng thật, thay ngày, nguồn và số văn bản bằng thông tin đã đối chiếu.
+
+```json
+{
+  "previous_date": "2026-09-20",
+  "as_of": "2090-01-01",
+  "source": "Nguồn giả định cho kiểm thử",
+  "units": [
+    {"code":"99991","parent_code":"01","kind":"Phường","name":"Phường Mẫu","resolution":"Văn bản giả định"}
+  ],
+  "changes": [
+    {"old_code":"00070","targets":["00070","99991"]}
+  ]
+}
+```
+
+Dùng một đích cho đổi mã hoặc chuyển toàn bộ, nhiều mã cũ cùng một đích cho sáp nhập, nhiều đích cho chia tách. Với một đích chỉ nhận một phần, đặt `"partial": true`. Đổi tên giữ mã vẫn phải khai mã đó làm đích của chính nó. Tỉnh không có `parent_code`. Khi chuyển tỉnh, khai rõ tỉnh cha mới của các đơn vị con. Đơn vị không thay đổi được nối tự động.
+
+Từ `backend/`, kiểm ngoại tuyến trước, sau đó giữ số migration của gói nền rồi sinh hai tệp. Biến `NUMBER` là số đã giữ chỗ.
+
+```sh
+uv run --no-sync python scripts/prepare_location_edition.py /path/to/changes.json
+uv run --no-sync python scripts/prepare_location_edition.py /path/to/changes.json --number "$NUMBER"
+```
+
+Cùng đưa JSON và SQL vừa sinh vào bản phát hành. Không chỉnh các phiên bản cũ. Bước nạp tự phát hiện migration theo tên, kiểm dấu dữ liệu và mốc gốc, dựng danh mục mới cùng toàn bộ đường chuyển trong một giao dịch. Việc nhập không tự chạy trên máy khác cho đến khi bản cài đó nâng cấp. Kiểm lại danh sách đích, văn bản căn cứ, số lượng, ngày áp dụng, kết quả các ca tách và mã dùng lại trước khi phát hành.

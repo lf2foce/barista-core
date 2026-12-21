@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -248,6 +248,7 @@ TONES = {"pending": "orange", "executed": "green", "rejected": "gray", "failed":
 
 
 class LocationsIn(Input):
+    as_of: date | None = field("Tra tại ngày", None)
     level: Literal["province", "ward"] = field("Cấp", "province", options={"province": "Tỉnh, thành", "ward": "Xã, phường, đặc khu"})
     province_code: str = field("Mã tỉnh của xã", "", max_length=2, example="01")
     code: str = field("Mã hiện tại", "", max_length=5)
@@ -257,6 +258,12 @@ class LocationsIn(Input):
 
 
 _LOCATION_SOURCE = "Địa Chỉ Việt · https://diachiviet.com/du-lieu-mo/ · CC BY 4.0"
+
+
+async def _edition(ctx: Ctx, day: date | None) -> dict[str, Any] | None:
+    return await ctx.one("""SELECT country, as_of, previous_date, source, digest FROM core.location_editions
+        WHERE country = 'VN' AND as_of <= coalesce(%s::date, (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)
+        ORDER BY as_of DESC LIMIT 1""", (day,))
 
 
 @m.query("locations", resource=None, title="Tra tỉnh thành, xã phường Việt Nam", agent="allow")
@@ -272,20 +279,25 @@ async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
         key = location_names.province_key(inp.q)
     if inp.q and not key:
         raise Invalid("Cần tên địa phương")
+    edition = await _edition(ctx, inp.as_of)
+    if not edition:
+        return {"status": "unavailable", "items": [], "has_more": False, "source": _LOCATION_SOURCE}
     rows = await ctx.all("""
         SELECT u.code, u.name, u.kind, u.parent_code AS province_code, p.name AS province, u.resolution AS reorg_resolution, u.as_of
-          FROM core.locations u LEFT JOIN core.locations p ON (p.country, p.code) = (u.country, u.parent_code)
-         WHERE u.country = 'VN' AND (u.parent_code IS NOT NULL) = %(ward)s
+          FROM core.locations u LEFT JOIN core.locations p ON (p.country, p.as_of, p.code) = (u.country, u.as_of, u.parent_code)
+         WHERE u.country = 'VN' AND u.as_of = %(edition)s AND (u.parent_code IS NOT NULL) = %(ward)s
            AND (%(parent)s = '' OR u.parent_code = %(parent)s)
            AND (%(code)s = '' OR u.code = %(code)s) AND (u.name_key LIKE %(prefix)s OR u.name_key LIKE %(full)s)
          ORDER BY (u.name_key = %(key)s) DESC, u.code LIMIT %(limit)s OFFSET %(offset)s
-    """, {"ward": ward, "parent": inp.province_code, "code": inp.code, "prefix": key + "%", "full": full + "%", "key": key,
+    """, {"edition": edition["as_of"], "ward": ward, "parent": inp.province_code, "code": inp.code, "prefix": key + "%", "full": full + "%", "key": key,
           "limit": inp.limit + 1, "offset": inp.offset})
-    return {"items": rows[:inp.limit], "has_more": len(rows) > inp.limit, "source": _LOCATION_SOURCE}
+    return {"status": "ok", "edition": edition, "items": rows[:inp.limit], "has_more": len(rows) > inp.limit, "source": _LOCATION_SOURCE}
 
 
 class LocationChangesIn(Input):
-    old_code: str = field("Mã xã cũ, giữ đủ 5 chữ số", "", max_length=5)
+    from_date: date | None = field("Ngày của mã gốc, bỏ trống để tra bảng cũ trước sáp nhập", None)
+    as_of: date | None = field("Tra đến ngày", None)
+    old_code: str = field("Mã gốc, giữ cả số 0 đầu", "", max_length=5)
     old_name: str = field("Tên xã, phường cũ", "", max_length=100)
     old_district: str = field("Quận, huyện cũ", "", max_length=100)
     old_province: str = field("Tỉnh, thành cũ", "", max_length=100)
@@ -294,7 +306,12 @@ class LocationChangesIn(Input):
 @m.query("location_changes", resource=None, title="Đối chiếu xã phường trước và sau sáp nhập", agent="allow")
 async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
     """Tra mã xã cũ hoặc tên cũ đầy đủ. Chỉ đề xuất chuyển khi status=matched. Nếu needs_detail, hỏi thêm địa chỉ và kiểm tra địa giới."""
-    if inp.old_code and not re.fullmatch(r"[0-9]{5}", inp.old_code):
+    if inp.from_date:
+        if not re.fullmatch(r"[0-9]{2}|[0-9]{5}", inp.old_code) or inp.old_name or inp.old_district or inp.old_province:
+            raise Invalid("Khi biết ngày gốc, dùng riêng mã tỉnh 2 chữ số hoặc mã xã 5 chữ số")
+        if inp.as_of and inp.from_date > inp.as_of:
+            raise Invalid("Ngày đích phải từ ngày gốc trở đi")
+    elif inp.old_code and not re.fullmatch(r"[0-9]{5}", inp.old_code):
         raise Invalid("Mã xã cũ phải có 5 chữ số")
     name, full = location_names.search_keys(inp.old_name)
     district, other = location_names.search_keys(inp.old_district)
@@ -303,23 +320,48 @@ async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
         raise Invalid("Nhập mã hoặc tên xã, phường cũ")
     if (inp.old_name and not name) or (inp.old_district and not district) or (inp.old_province and not province):
         raise Invalid("Kiểm tra lại tên địa phương")
-    # Lấy mọi đích của mã cũ kể cả khi chỉ một dòng có tên gọi khác khớp. Không chọn đích theo thứ tự hay độ tương đồng.
+    target = await _edition(ctx, inp.as_of)
+    origin = await _edition(ctx, inp.from_date) if inp.from_date else None
+    if not target or (inp.from_date and not origin):
+        return {"status": "unavailable", "items": [], "has_more": False, "source": _LOCATION_SOURCE}
+    if origin and origin["as_of"] > target["as_of"]:
+        raise Invalid("Mốc đích trước mốc gốc")
+    # Dữ liệu trước bản đầu chỉ có đối chiếu, không gán ngày giả. Mỗi bước về sau phải nối đúng hai mốc kề nhau.
+    # UNION gộp các đường cùng đích. Cờ chia tách theo suốt đường đi kể cả khi các nhánh nhập lại.
     rows = await ctx.all("""
-        WITH hits AS (
+        WITH RECURSIVE hits AS (
             SELECT id, old_code FROM core.location_changes
-            WHERE country = 'VN' AND (%(code)s = '' OR old_code = %(code)s)
+            WHERE country = 'VN' AND previous_date IS NULL AND %(start)s::date IS NULL
+              AND (%(code)s = '' OR old_code = %(code)s)
               AND (%(name)s = '' OR name_key IN (%(name)s, %(full)s) OR alias_key IN (%(name)s, %(full)s))
               AND (%(district)s = '' OR district_key IN (%(district)s, %(other)s))
               AND (%(province)s = '' OR province_key = %(province)s)
+        ), origins AS (
+            SELECT c.id, c.old_code, c.old_name, c.old_district, c.old_province, c.scope, c.as_of, c.new_code
+              FROM core.location_changes c
+             WHERE c.country = 'VN' AND c.previous_date IS NULL
+               AND (c.old_code IN (SELECT old_code FROM hits) OR c.id IN (SELECT id FROM hits))
+            UNION ALL
+            SELECT 0, code, name, NULL, NULL, 'toàn bộ', as_of, code FROM core.locations
+             WHERE country = 'VN' AND as_of = %(start)s AND code = %(code)s
+        ), walk (id, day, code, divided) AS (
+            SELECT id, as_of, new_code, false FROM origins
+            UNION
+            SELECT w.id, c.as_of, c.new_code, w.divided OR c.scope <> 'toàn bộ'
+              FROM walk w JOIN core.location_changes c ON c.country = 'VN'
+               AND c.previous_date = w.day AND c.old_code = w.code
+             WHERE c.as_of <= %(end)s
         )
-        SELECT c.old_code, c.old_name, c.old_district, c.old_province, c.scope,
+        SELECT o.old_code, o.old_name, o.old_district, o.old_province,
+               CASE WHEN w.divided THEN 'một phần' ELSE o.scope END AS scope,
                u.code, u.name, p.code AS province_code, p.name AS province, u.resolution AS reorg_resolution, u.as_of
-          FROM core.location_changes c
-          JOIN core.locations u ON (u.country, u.code) = (c.country, c.new_code)
-          JOIN core.locations p ON (p.country, p.code) = (u.country, u.parent_code)
-         WHERE c.country = 'VN' AND (c.old_code IN (SELECT old_code FROM hits) OR c.id IN (SELECT id FROM hits))
-         ORDER BY c.old_code, c.new_code, c.id LIMIT 51
-    """, {"code": inp.old_code, "name": name, "full": full, "district": district, "other": other, "province": province})
+          FROM walk w JOIN origins o ON o.id = w.id
+          JOIN core.locations u ON u.country = 'VN' AND u.as_of = w.day AND u.code = w.code
+          LEFT JOIN core.locations p ON (p.country, p.as_of, p.code) = (u.country, u.as_of, u.parent_code)
+         WHERE w.day = %(end)s
+         ORDER BY o.old_code, u.code, o.id LIMIT 51
+    """, {"code": inp.old_code, "name": name, "full": full, "district": district, "other": other, "province": province,
+          "start": origin["as_of"] if origin else None, "end": target["as_of"]})
     status = "not_found"
     if rows:
         identified = inp.old_code or (province and district)
@@ -327,7 +369,7 @@ async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
         consistent = (location_names.consistent_type(inp.old_name, rows[0]["old_name"])
                       and location_names.consistent_type(inp.old_district, rows[0]["old_district"] or ""))
         status = "matched" if identified and unambiguous and consistent else "needs_detail"
-    return {"status": status, "items": rows[:50], "has_more": len(rows) > 50, "source": _LOCATION_SOURCE}
+    return {"status": status, "edition": target, "origin": origin, "items": rows[:50], "has_more": len(rows) > 50, "source": _LOCATION_SOURCE}
 
 
 class FindIn(Input):

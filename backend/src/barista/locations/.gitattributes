@@ -1,2 +1,3 @@
 # Giữ đúng byte CSV để kiểm SHA-256 khi cài trên Windows.
 *.csv text eol=lf
+*.json text eol=lf
