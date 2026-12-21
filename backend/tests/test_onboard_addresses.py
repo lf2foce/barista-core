@@ -95,6 +95,32 @@ async def test_adopt_only_into_mapped_party_without_overwriting_manual_changes()
     assert await owner_val("SELECT address_detail FROM parties.addresses WHERE party_id=%s", (party,)) == "Số 9"
 
 
+async def test_adopt_matches_existing_address_despite_spreadsheet_whitespace() -> None:
+    from barista import seed
+    from barista.api import onboard as ob
+    from tests.test_onboard_load import company, people_entity
+
+    tid, domain = await company()
+    admin = await seed.who(tid, "admin", domain)
+    raw = "  Số 3  phố Mẫu,\nHàng Bạc, Hoàn Kiếm, Hà Nội "
+    data = {**_source(), "entity": "person", "original_address": raw}
+    out = await ok(admin, "onboard.stage_address", **data)
+    row, = (await q(admin, "onboard.addresses"))["rows"]
+    assert row["original_address"] == raw
+    await ok(admin, "onboard.confirm_address", address_id=out["address_id"], address_detail=data["address_detail"],
+             province_code=row["province_code"], ward_ref=row["ward_ref"])
+    await ob.load(tid, ob.Converter(data["source"], (people_entity([{"source_id": data["source_id"], "name": "Người Mẫu"}]),)),
+                  by_email=f"admin@{domain}")
+    party = await owner_val("SELECT target_id FROM onboard.source_ids WHERE tenant_id=%s AND source_id='0007'", (tid,))
+    # Hồ sơ đã có đúng địa chỉ đó, ghi theo cách của danh bạ (gộp khoảng trắng).
+    await owner_val("INSERT INTO parties.addresses (tenant_id, party_id, kind, address, source) VALUES (%s,%s,'contact',%s,'giấy tờ') RETURNING id",
+                    (tid, party, " ".join(raw.split())))
+    cmd = {"party_id": party, "address_id": out["address_id"]}
+    await ok(admin, "parties.adopt_address", **cmd)
+    assert (await ok(admin, "parties.adopt_address", **cmd))["skipped"]
+    assert await owner_val("SELECT original_address FROM parties.addresses WHERE party_id=%s", (party,)) == " ".join(raw.split())
+
+
 async def test_spreadsheet_dry_run_preserves_leading_zero_and_never_invents_missing_digits(who: Who) -> None:
     from barista.kernel import imports
     from tests.test_import_auto import _xlsx

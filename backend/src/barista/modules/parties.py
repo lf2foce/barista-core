@@ -1257,6 +1257,8 @@ async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, sourc
     if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (party_id,)) is None:
         raise NotFound("Không thấy cá nhân / tổ chức")
     detail = " ".join(address.split())
+    # So với địa chỉ đã ghi theo cùng một cách gộp khoảng trắng. Nguyên văn từng ký tự vẫn ở sổ nguồn của lượt chuyển.
+    original = " ".join(original.split()) if original else None
     loc = location or {}
     rendered = f"{detail}, {loc['name']}, {loc['province']}" if location else detail
     # Khi chuẩn hoá lần đầu, giữ dòng gốc của hồ sơ. Chép chữ từ giấy tờ về sau không được thay địa chỉ đã xác nhận.
