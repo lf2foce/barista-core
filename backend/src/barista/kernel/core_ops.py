@@ -22,7 +22,7 @@ from barista.kernel import (
     ui,
 )
 from barista.kernel.approvals import open_of, resolve_step
-from barista.kernel.clock import zone, zone_label
+from barista.kernel.clock import VN_NAME, zone, zone_label
 from barista.kernel.datasets import Dim, Measure
 from barista.kernel.errors import Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx, basis_changed, basis_of, can_run, invoke, jsonable, map_error, stale_message, subject_of
@@ -261,9 +261,10 @@ _LOCATION_SOURCE = "Địa Chỉ Việt · https://diachiviet.com/du-lieu-mo/ ·
 
 
 async def _edition(ctx: Ctx, day: date | None) -> dict[str, Any] | None:
+    # Ngày áp dụng của địa giới Việt Nam giống nhau cho mọi công ty, kể cả công ty đặt múi giờ khác.
     return await ctx.one("""SELECT country, as_of, previous_date, source, digest FROM core.location_editions
-        WHERE country = 'VN' AND as_of <= coalesce(%s::date, (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)
-        ORDER BY as_of DESC LIMIT 1""", (day,))
+        WHERE country = 'VN' AND as_of <= coalesce(%s::date, (now() AT TIME ZONE %s)::date)
+        ORDER BY as_of DESC LIMIT 1""", (day, VN_NAME))
 
 
 @m.query("locations", resource=None, title="Tra tỉnh thành, xã phường Việt Nam", agent="allow")
