@@ -1244,18 +1244,33 @@ async def remove_id_document(ctx: Ctx, inp: IdDocumentRef) -> dict[str, Any]:
 class SaveAddress(Input):
     party_id: UUID = field("Người", hidden=True)
     kind: Literal["permanent", "contact", "other"] = field("Loại địa chỉ", "permanent", options=ADDRESS_KIND)
-    address: str = field("Địa chỉ", max_length=400, audit=False, example="Số 1 phố Mẫu, phường Mẫu, Hà Nội")
+    province_code: str = field("Tỉnh, thành phố", options_query="core.province_options", max_length=2, audit=False, example="01")
+    ward_ref: str = field("Xã, phường, đặc khu", options_query="core.ward_options", options_with=("province_code",), max_length=16, audit=False)
+    address: str = field("Số nhà, đường, thôn, xóm", max_length=400, audit=False, example="Số 1 phố Mẫu")
     source: str = field("Nguồn", "", hidden=True)
 
 
-async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, source: str) -> dict[str, Any]:
+async def _save_address(ctx: Ctx, party_id: UUID, kind: str, address: str, source: str, *, location: dict[str, Any] | None = None) -> dict[str, Any]:
     if not address.strip():
         raise Invalid("Cần địa chỉ")
     if await ctx.val("SELECT 1 FROM parties.parties WHERE id = %s", (party_id,)) is None:
         raise NotFound("Không thấy cá nhân / tổ chức")
-    await ctx.exec("""INSERT INTO parties.addresses (party_id, kind, address, source, recorded_by) VALUES (%s, %s, %s, %s, %s)
-                      ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET address = EXCLUDED.address, source = EXCLUDED.source,
-                          recorded_by = EXCLUDED.recorded_by, at = now()""", (party_id, kind, " ".join(address.split()), source, ctx.p.user_id))
+    detail = " ".join(address.split())
+    loc = location or {}
+    rendered = f"{detail}, {loc['name']}, {loc['province']}" if location else detail
+    # Khi chuẩn hoá lần đầu, giữ dòng gốc của hồ sơ. Chép chữ từ giấy tờ về sau không được thay địa chỉ đã xác nhận.
+    await ctx.exec("""INSERT INTO parties.addresses AS a
+                       (party_id, kind, address, source, recorded_by, country, location_as_of, province_code, ward_code, address_detail)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET
+                          original_address = CASE WHEN a.location_as_of IS NULL AND EXCLUDED.location_as_of IS NOT NULL
+                                                  THEN a.address ELSE a.original_address END,
+                          address = EXCLUDED.address, source = EXCLUDED.source, recorded_by = EXCLUDED.recorded_by, at = now(),
+                          country = EXCLUDED.country, location_as_of = EXCLUDED.location_as_of, province_code = EXCLUDED.province_code,
+                          ward_code = EXCLUDED.ward_code, address_detail = EXCLUDED.address_detail
+                       WHERE a.location_as_of IS NULL OR EXCLUDED.location_as_of IS NOT NULL""",
+                   (party_id, kind, rendered, source, ctx.p.user_id, "VN" if location else None, loc.get("as_of"),
+                    loc.get("province_code"), loc.get("code"), detail if location else None))
     return {"party_id": party_id, "kind": kind}
 
 
@@ -1264,7 +1279,8 @@ async def save_address(ctx: Ctx, inp: SaveAddress) -> dict[str, Any]:
     """Địa chỉ có loại (thường trú / liên hệ / khác) — mỗi loại một địa chỉ hiện hành cho một người; ghi lại là thay."""
     if not ctx.p.has_scope("parties.identity", "all"):
         raise Denied("Cần phạm vi cả công ty")
-    return await _save_address(ctx, inp.party_id, inp.kind, inp.address, inp.source or "danh mục")
+    location = await ctx.call("core.current_ward", province_code=inp.province_code, ward_ref=inp.ward_ref)
+    return await _save_address(ctx, inp.party_id, inp.kind, inp.address, inp.source or "danh mục", location=location)
 
 
 class AddressRef(Input):
@@ -1412,14 +1428,32 @@ async def payout_ready(ctx: Ctx, inp: PartyIds) -> list[str]:
     return [str(r["start"]) for r in rows]
 
 
-async def _identity(ctx: Ctx, ids: list[UUID]) -> dict[str, Any]:
+async def _identity(ctx: Ctx, ids: list[UUID], *, show_locations: bool = False) -> dict[str, Any]:
     """Giấy tờ HIỆN HÀNH (ghi sau cùng của mỗi loại), mã số thuế và địa chỉ theo loại của một người (mọi định danh đã gộp)."""
     docs = await ctx.all("""SELECT DISTINCT ON (kind) id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents
                             WHERE party_id = ANY(%s) ORDER BY kind, at DESC, id""", (ids,))
-    addrs = await ctx.all("SELECT DISTINCT ON (kind) kind, address FROM parties.addresses WHERE party_id = ANY(%s) ORDER BY kind, at DESC", (ids,))
+    addrs = await ctx.all("""SELECT DISTINCT ON (kind) kind, address, location_as_of, ward_code, original_address
+                             FROM parties.addresses WHERE party_id = ANY(%s)
+                             ORDER BY kind, (location_as_of IS NOT NULL) DESC, at DESC, id""", (ids,))
     tax = await ctx.val("SELECT value FROM parties.identifiers WHERE party_id = ANY(%s) AND kind = 'tax_code' ORDER BY created_at DESC LIMIT 1", (ids,))
     return {"documents": {d["kind"]: {k: d[k] for k in ("number", "label", "issued_on", "issued_by", "expires_on")} for d in docs},
-            "addresses": {a["kind"]: a["address"] for a in addrs}, "tax_code": tax or ""}
+            "addresses": {a["kind"]: a["address"] for a in addrs}, "tax_code": tax or "", **({"locations": addrs} if show_locations else {})}
+
+
+async def _address_subtitle(ctx: Ctx, row: dict[str, Any]) -> str:
+    day = row["location_as_of"]
+    if not day:
+        return "Địa chỉ gốc · Chưa đối chiếu địa giới"
+    parts = [f"Mã {row['ward_code']} · Danh mục {day:%d/%m/%Y}"]
+    change = await ctx.call("core.location_changes", from_date=day, old_code=row["ward_code"])
+    if change["status"] != "matched":
+        parts.append("Cần đối chiếu lại địa giới")
+    elif change["edition"]["as_of"] != day:
+        unit = change["items"][0]
+        parts.append(f"Hiện nay: {unit['name']}, {unit['province']} ({unit['code']})")
+    if row["original_address"]:
+        parts.append(f"Địa chỉ gốc: {row['original_address']}")
+    return " · ".join(parts)
 
 
 @m.query("identity_facts", resource="parties", title="Giấy tờ tuỳ thân và địa chỉ của một người (gói khác gọi)", internal=True, agent="deny",
@@ -1546,7 +1580,7 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
            WHERE r.ended_on IS NOT NULL AND (r.party_id = ANY(%(i)s) OR r.related_party_id = ANY(%(i)s)) ORDER BY r.ended_on DESC LIMIT 20""", {"i": ids})
     s = await consent_states(ctx, root)
     # giấy tờ tuỳ thân + địa chỉ: RLS theo parties.identity — người không có quyền thì ba danh sách rỗng, khối không hiện (không lộ là có hay không)
-    ident = await _identity(ctx, ids) if ctx.p.can("parties.identity", "read") else {"documents": {}, "addresses": {}, "tax_code": ""}
+    ident = await _identity(ctx, ids, show_locations=True) if ctx.p.can("parties.identity", "read") else {"documents": {}, "addresses": {}, "tax_code": ""}
     doc_rows = await ctx.all("SELECT id, kind, number, label, issued_on, issued_by, expires_on FROM parties.id_documents WHERE party_id = ANY(%s) ORDER BY kind, at DESC",
                              (ids,)) if ident["documents"] else []
     blocks: list[dict[str, Any]] = []
@@ -1565,7 +1599,8 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
             papers.append({"title": f"Mã số thuế: {ident['tax_code']}", "subtitle": ""})
         blocks.append(ui.b_list(papers, "Định danh"))
     if ident["addresses"]:
-        blocks.append(ui.b_list([{"title": f"{ADDRESS_KIND[k]}: {v}", "subtitle": ""} for k, v in ident["addresses"].items()], "Địa chỉ"))
+        blocks.append(ui.b_list([{"title": f"{ADDRESS_KIND[a['kind']]}: {a['address']}", "subtitle": await _address_subtitle(ctx, a)}
+                                 for a in ident["locations"]], "Địa chỉ"))
     bank = await _bank_account(ctx, ids) if ctx.p.can("parties.bank", "read") else None
     if bank:
         blocks.append(ui.b_list([{"title": f"{bank['account_no']} — {bank['bank']}", "subtitle": bank["holder"]}], "Tài khoản nhận tiền"))

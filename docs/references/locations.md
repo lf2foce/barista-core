@@ -2,7 +2,17 @@
 
 Codex (OpenAI) · 21/12/2026
 
-Gói nền nạp danh mục một lần cho cả bản cài. Mọi gói gọi truy vấn bằng quyền người dùng qua `ctx.call`. Hai bảng dùng chung chỉ chứa địa danh công khai. Địa chỉ giao dịch, số nhà và hồ sơ khách hàng thuộc về công ty đang xử lý nghiệp vụ.
+Gói nền nạp danh mục một lần cho cả bản cài. Mọi gói gọi truy vấn bằng quyền người dùng qua `ctx.call`. Các bảng dùng chung chỉ chứa địa danh công khai. Địa chỉ giao dịch, số nhà và hồ sơ khách hàng thuộc về công ty đang xử lý nghiệp vụ.
+
+## Ghi địa chỉ Việt Nam mới
+
+Dùng hai cấp hiện hành. Chọn tỉnh, thành phố qua `core.province_options`, rồi chọn xã, phường, đặc khu qua `core.ward_options` với `options_with=("province_code",)`. Khi đổi tỉnh phải chọn lại xã. Ô địa chỉ chi tiết chỉ nhập số nhà, đường, thôn, xóm. Không nhập huyện trong hồ sơ mới.
+
+- `province_code` là mã tỉnh dạng chuỗi. `ward_ref` lấy nguyên giá trị lựa chọn hoặc trường `ref` của xã trả về từ `core.locations`. Lựa chọn gắn với phiên bản. Nếu danh mục đã đổi, yêu cầu chọn lại kể cả khi mã được dùng lại.
+- Mọi gói kiểm bằng `await ctx.call("core.current_ward", province_code=province_code, ward_ref=ward_ref)` lúc ghi. Lưu mã tỉnh, mã xã, ngày danh mục trả về và địa chỉ chi tiết. Tên hiển thị lấy từ kết quả của lõi. Không gửi số nhà hay tên người vào truy vấn danh mục.
+- `parties.save_address` nhận `party_id`, `kind`, `province_code`, `ward_ref` và `address` (phần chi tiết). Hồ sơ hiển thị địa chỉ đầy đủ, mã xã và mốc danh mục. Nếu địa giới đổi, hiển thị đích đối chiếu duy nhất hoặc yêu cầu rà lại. Các chứng từ đã phát hành giữ nguyên.
+- Với địa chỉ từ giấy tờ, `parties.note_identity` vẫn nhận dòng gốc. Chưa đối chiếu thì để trống cả nhóm mã. Khi ghi chuẩn lần đầu, giữ địa chỉ cũ trong `original_address`. Nội dung chép từ giấy tờ về sau không ghi đè địa chỉ đã xác nhận. Không gán mã hàng loạt cho dòng chữ tự do.
+- Khi nhập dữ liệu cũ, chỉ đưa đề xuất `matched` sang bước xác nhận. Dùng `province_code` và `ref` của đích để kiểm lại lúc lưu. Khi đã có mã kèm ngày danh mục, luôn truyền `from_date` khi đối chiếu.
 
 ## Tra địa chỉ
 

@@ -247,6 +247,10 @@ STATUS = {"pending": "Chờ duyệt", "executed": "Đã duyệt", "rejected": "T
 TONES = {"pending": "orange", "executed": "green", "rejected": "gray", "failed": "red", "stale": "purple"}
 
 
+def _location_ref(day: date, code: str) -> str:
+    return f"{day}/{code}"
+
+
 class LocationsIn(Input):
     as_of: date | None = field("Tra tại ngày", None)
     level: Literal["province", "ward"] = field("Cấp", "province", options={"province": "Tỉnh, thành", "ward": "Xã, phường, đặc khu"})
@@ -292,7 +296,54 @@ async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
          ORDER BY (u.name_key = %(key)s) DESC, u.code LIMIT %(limit)s OFFSET %(offset)s
     """, {"edition": edition["as_of"], "ward": ward, "parent": inp.province_code, "code": inp.code, "prefix": key + "%", "full": full + "%", "key": key,
           "limit": inp.limit + 1, "offset": inp.offset})
+    for row in rows[:inp.limit]:
+        row["ref"] = _location_ref(row["as_of"], row["code"])
     return {"status": "ok", "edition": edition, "items": rows[:inp.limit], "has_more": len(rows) > inp.limit, "source": _LOCATION_SOURCE}
+
+
+class WardOptions(Input):
+    province_code: str = field("Mã tỉnh", "", max_length=2)
+
+
+async def _location_options(ctx: Ctx, province: str = "") -> list[dict[str, str]]:
+    # Một tỉnh có thể vượt 100 xã. Lấy đủ nhóm nhỏ này, cửa /options tìm không dấu và giới hạn kết quả.
+    edition = await _edition(ctx, None)
+    if not edition:
+        return []
+    rows = await ctx.all("""SELECT code, name FROM core.locations WHERE country = 'VN' AND as_of = %s
+                            AND parent_code IS NOT DISTINCT FROM %s ORDER BY name_key, code""", (edition["as_of"], province or None))
+    return [{"value": _location_ref(edition["as_of"], r["code"]) if province else r["code"], "label": r["name"], "hint": r["code"]} for r in rows]
+
+
+@m.query("province_options", resource=None, title="Chọn tỉnh, thành phố Việt Nam", agent="deny")
+async def province_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return await _location_options(ctx)
+
+
+@m.query("ward_options", resource=None, title="Chọn xã, phường, đặc khu thuộc tỉnh", agent="deny")
+async def ward_options(ctx: Ctx, inp: WardOptions) -> list[dict[str, str]]:
+    # Gắn ngày vào lựa chọn để biểu mẫu mở qua ngày đổi địa giới không âm thầm dùng lại mã.
+    if not re.fullmatch(r"[0-9]{2}", inp.province_code):
+        return []
+    return await _location_options(ctx, inp.province_code)
+
+
+class CurrentWard(Input):
+    province_code: str = field("Mã tỉnh", max_length=2)
+    ward_ref: str = field("Xã, phường theo phiên bản", max_length=16)
+
+
+@m.query("current_ward", resource=None, title="Kiểm tra địa chỉ Việt Nam theo danh mục hiện hành", agent="deny")
+async def current_ward(ctx: Ctx, inp: CurrentWard) -> dict[str, Any]:
+    """Các gói gọi khi lưu, chỉ nhận lựa chọn còn hiệu lực thuộc đúng tỉnh."""
+    _, _, code = inp.ward_ref.partition("/")
+    if not inp.province_code or not re.fullmatch(r"[0-9]{5}", code):
+        raise Invalid("Chọn tỉnh, thành phố rồi chọn xã, phường, đặc khu")
+    result = await locations(ctx, LocationsIn(level="ward", province_code=inp.province_code, code=code))
+    rows = result["items"]
+    if len(rows) != 1 or rows[0]["ref"] != inp.ward_ref:
+        raise Invalid("Chọn lại xã, phường, đặc khu thuộc tỉnh trong danh mục hiện hành")
+    return rows[0]
 
 
 class LocationChangesIn(Input):
@@ -370,6 +421,8 @@ async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
         consistent = (location_names.consistent_type(inp.old_name, rows[0]["old_name"])
                       and location_names.consistent_type(inp.old_district, rows[0]["old_district"] or ""))
         status = "matched" if identified and unambiguous and consistent else "needs_detail"
+    for row in rows[:50]:
+        row["ref"] = _location_ref(row["as_of"], row["code"])
     return {"status": status, "edition": target, "origin": origin, "items": rows[:50], "has_more": len(rows) > 50, "source": _LOCATION_SOURCE}
 
 

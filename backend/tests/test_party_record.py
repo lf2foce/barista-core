@@ -50,13 +50,15 @@ async def test_identity_papers_and_typed_addresses_live_on_the_person_and_are_pr
     assert await owner_val("SELECT array_agg(kind || ':' || number || ':' || coalesce(issued_on::text, '') || ':' || coalesce(expires_on::text, '') ORDER BY kind) "
                            "FROM parties.id_documents WHERE party_id = %s", (pid,)) == [f"national_id:{number}:2021-05-10:2046-05-10", "passport:B1234567::"]
     assert (await executor.run(admin, "parties.save_id_document", {"party_id": pid, "kind": "national_id", "number": "12ab"})).status == "invalid"
-    await ok(admin, "parties.save_address", party_id=pid, kind="permanent", address="Số 1 phố Mẫu,  phường Mẫu, Hà Nội")
-    await ok(admin, "parties.save_address", party_id=pid, kind="permanent", address="Số 2 phố Mẫu, phường Mẫu, Hà Nội")   # mỗi loại một địa chỉ hiện hành
-    await ok(admin, "parties.save_address", party_id=pid, kind="contact", address="Toà Mẫu, quận Mẫu, Hà Nội")
+    ward = (await q(admin, "core.locations", level="ward", code="00070"))["items"][0]
+    location = {"province_code": "01", "ward_ref": ward["ref"]}
+    await ok(admin, "parties.save_address", party_id=pid, kind="permanent", address="Số 1 phố Mẫu", **location)
+    await ok(admin, "parties.save_address", party_id=pid, kind="permanent", address="Số 2 phố Mẫu", **location)
+    await ok(admin, "parties.save_address", party_id=pid, kind="contact", address="Toà Mẫu", **location)
     await ok(admin, "parties.set_tax_code", party_id=pid, tax_code="8000000" + f"{uuid.uuid4().int % 1000:03d}")
     page = await q(admin, "parties.person", party_id=pid)
     assert any(number in t for t in _titles(page, "Định danh")) and any("Mã số thuế" in t for t in _titles(page, "Định danh"))
-    assert _titles(page, "Địa chỉ") == ["Liên hệ: Toà Mẫu, quận Mẫu, Hà Nội", "Thường trú: Số 2 phố Mẫu, phường Mẫu, Hà Nội"]
+    assert _titles(page, "Địa chỉ") == ["Liên hệ: Toà Mẫu, Phường Hoàn Kiếm, Thành phố Hà Nội", "Thường trú: Số 2 phố Mẫu, Phường Hoàn Kiếm, Thành phố Hà Nội"]
     assert {"parties.save_id_document", "parties.save_address", "parties.set_tax_code"} <= {a["command"] for a in page["actions"]}
 
     # giám đốc có parties.identity CHỈ ĐỌC (mặc định 29/11/2026) ⇒ thấy số giấy tờ / địa chỉ nhưng không có nút ghi, lệnh ghi bị từ chối
@@ -99,6 +101,32 @@ async def test_a_module_reads_and_writes_identity_facts_of_the_person_on_its_rec
     assert facts["documents"]["national_id"]["number"] == new and facts["documents"]["national_id"]["issued_by"] == "CA Hà Nội"   # giấy ghi sau cùng là hiện hành
     assert facts["addresses"] == {"permanent": "Số 3 phố Mẫu, Hà Nội"}
     assert await owner_val("SELECT count(*) FROM parties.id_documents WHERE party_id = %s AND source = 'papers'", (pid,)) == 2
+
+
+async def test_new_addresses_use_the_current_pair_and_keep_the_recorded_text(who: Any) -> None:
+    admin, sale = await who("admin"), await who("sale1")
+    made = await ok(sale, "crm.create_lead", name=f"Khách địa chỉ {_tag()}", phone=fresh_phone(), offering_code="HSR")
+    pid, tid = (await _customer(made["customer_id"]))["party"], admin.tenant_id
+    original = "Số 3 phố Mẫu, Hàng Bạc, Hoàn Kiếm, Hà Nội"
+    await _system(tid, "papers", "parties.note_identity", party_id=pid, address_kind="permanent", address=original, source="papers")
+    assert "Chưa đối chiếu" in str(await q(admin, "parties.person", party_id=pid))
+    data = {"party_id": pid, "address": "Số 3  phố Mẫu"}
+    found = await q(admin, "core.locations", level="ward", code="00070")
+    ref = found["items"][0]["ref"]
+    for pair in ({}, {"province_code": "", "ward_ref": ref}, {"province_code": "79", "ward_ref": ref},
+                 {"province_code": "01", "ward_ref": "x/123456"}, {"province_code": "01", "ward_ref": "00070"}, {"province_code": "01", "ward_ref": "2025-01-01/00070"},
+                 {"province_code": "01", "ward_ref": ref, "as_of": "2026-09-20"}):
+        assert (await executor.run(admin, "parties.save_address", {**data, **pair})).status == "invalid"
+    assert await owner_val("SELECT address FROM parties.addresses WHERE party_id=%s", (pid,)) == original
+    await ok(admin, "parties.save_address", **data, province_code="01", ward_ref=ref)
+    await _system(tid, "papers", "parties.note_identity", party_id=pid, address_kind="permanent", address="Một dòng từ giấy cũ", source="papers")
+    row = await owner_val("SELECT to_jsonb(a) FROM parties.addresses a WHERE party_id=%s", (pid,))
+    assert (row["country"], row["province_code"], row["ward_code"], row["location_as_of"]) == ("VN", "01", "00070", ref.split("/")[0])
+    assert row["address_detail"] == "Số 3 phố Mẫu" and row["original_address"] == original
+    assert row["address"] == "Số 3 phố Mẫu, Phường Hoàn Kiếm, Thành phố Hà Nội"
+    assert (await _system(tid, "papers", "parties.identity_facts", party_id=pid))["addresses"] == {"permanent": row["address"]}
+    page = str(await q(admin, "parties.person", party_id=pid))
+    assert "Mã 00070" in page and original in page and "Cần đối chiếu lại" not in page
 
 
 async def test_birthday_has_one_home_and_is_never_overwritten_from_crm(who: Any) -> None:

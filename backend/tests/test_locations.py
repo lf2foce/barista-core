@@ -94,6 +94,22 @@ async def test_shared_http_queries_serialize_dates_and_codes(who: Who) -> None:
             assert (item["code"], item["province_code"], item["as_of"]) == ("00070", "01", "2026-09-20")
 
 
+async def test_current_location_picker_is_scoped_and_searches_all_wards(who: Who) -> None:
+    from tests.test_entry import _client, _h
+
+    headers = _h(await who("admin"))
+    async with _client() as client:
+        provinces = (await client.get("/v1/options/core.province_options", headers=headers)).json()["output"]
+        assert len(provinces) == 34 and any(p["value"] == "01" for p in provinces)
+        url = "/v1/options/core.ward_options"
+        assert (await client.get(url, headers=headers)).json()["output"] == []
+        wards = (await client.get(url + "?province_code=01", headers=headers)).json()["output"]
+        assert len(wards) == 126
+        options = (await client.get(url + "?province_code=01&q=hoan+kiem&limit=5", headers=headers)).json()["output"]
+        assert any(o["label"] == "Phường Hoàn Kiếm" and o["value"].endswith("/00070") for o in options)
+        assert not any(w["value"].endswith("/26248") for w in wards)
+
+
 async def test_editions_reuse_code_split_and_rejoin_without_rewriting_history(who: Who) -> None:
     import hashlib
     import json
