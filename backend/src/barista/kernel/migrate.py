@@ -45,9 +45,10 @@ Key = tuple[str, str]   # (gói, tên trong thư mục gói)
 
 def steps() -> dict[str, Callable[[AsyncConnection[Any]], Awaitable[object]]]:
     """BƯỚC DỮ LIỆU bằng Python chạy NGAY TRƯỚC SQL của migration mang mã, trong CÙNG giao dịch (việc SQL không làm được — vd đẩy thân tệp vào kho
-    đối tượng, 0122): ``{"<gói>/<tên>": hàm nhận kết nối}``. Lỗi ⇒ cả migration hoàn. Bước phải chạy lại được (chỉ làm phần chưa làm). Sau bản gốc
-    0269 chưa migration nào cần bước."""
-    return {}
+    đối tượng, 0122): ``{"<gói>/<tên>": hàm nhận kết nối}``. Lỗi ⇒ cả migration hoàn. Bước phải chạy lại được (chỉ làm phần chưa làm)."""
+    from barista.kernel.location_seed import stage_vn_20260920
+
+    return {"base/014_locations.sql": stage_vn_20260920}
 
 
 @dataclass(frozen=True)

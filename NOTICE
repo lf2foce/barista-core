@@ -13,3 +13,10 @@ copyright holders.
 
 "Barista" and the Barista logo are not licensed under the GNU AGPLv3;
 see TRADEMARKS.md.
+
+Vietnam administrative units (backend/src/barista/locations/vn-20260920):
+Source: Địa Chỉ Việt (diachiviet.com), https://diachiviet.com/du-lieu-mo/
+CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+The bundled source CSVs are unchanged. Barista derives normalized lookup
+keys, selects columns and links the tables. See LICENSE and NOTICE beside
+the CSVs for the dataset terms and the upstream MIT attribution.

@@ -100,3 +100,5 @@ Tất cả là dữ liệu: quản trị đổi quyền / chuỗi duyệt / chí
 | `runbooks/` | Làm thế nào: chạy, kiểm, thêm thao tác, quản trị, sự cố |
 | lộ trình, việc tiếp theo | KHÔNG ở repo này — nằm ở repo nội bộ |
 | `../CLAUDE.md` | Luật bất biến cho người / agent sửa code |
+
+Danh mục dùng chung cho các gói · [Địa chỉ hành chính Việt Nam và tra cứu trước, sau sáp nhập](references/locations.md)

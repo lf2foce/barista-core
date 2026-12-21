@@ -9,7 +9,18 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from barista.db import set_session
-from barista.kernel import auth, background, company_settings, operator_door, registry, screens, search, skill_specs, ui
+from barista.kernel import (
+    auth,
+    background,
+    company_settings,
+    location_names,
+    operator_door,
+    registry,
+    screens,
+    search,
+    skill_specs,
+    ui,
+)
 from barista.kernel.approvals import open_of, resolve_step
 from barista.kernel.clock import zone, zone_label
 from barista.kernel.datasets import Dim, Measure
@@ -234,6 +245,89 @@ if AI_FALLBACK_VENDOR != company_settings.AI_FALLBACK_VENDOR:   # auth.load đ�
 STATUS = {"pending": "Chờ duyệt", "executed": "Đã duyệt", "rejected": "Từ chối", "failed": "Duyệt nhưng lỗi khi chạy",
           "stale": "Căn cứ đã đổi"}
 TONES = {"pending": "orange", "executed": "green", "rejected": "gray", "failed": "red", "stale": "purple"}
+
+
+class LocationsIn(Input):
+    level: Literal["province", "ward"] = field("Cấp", "province", options={"province": "Tỉnh, thành", "ward": "Xã, phường, đặc khu"})
+    province_code: str = field("Mã tỉnh của xã", "", max_length=2, example="01")
+    code: str = field("Mã hiện tại", "", max_length=5)
+    q: str = field("Tên hoặc phần đầu của tên", "", max_length=100)
+    offset: int = field("Bỏ qua", 0, ge=0, le=10000)
+    limit: int = field("Số kết quả", 50, ge=1, le=100)
+
+
+_LOCATION_SOURCE = "Địa Chỉ Việt · https://diachiviet.com/du-lieu-mo/ · CC BY 4.0"
+
+
+@m.query("locations", resource=None, title="Tra tỉnh thành, xã phường Việt Nam", agent="allow")
+async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
+    """Danh mục Việt Nam theo mã hiện tại hoặc tiền tố tên. Tra địa chỉ trước sáp nhập dùng core.location_changes."""
+    ward = inp.level == "ward"
+    if inp.province_code and (not ward or not re.fullmatch(r"[0-9]{2}", inp.province_code)):
+        raise Invalid("Chỉ lọc xã, phường bằng mã tỉnh hai chữ số")
+    if inp.code and not re.fullmatch(r"[0-9]{5}" if ward else r"[0-9]{2}", inp.code):
+        raise Invalid("Mã tỉnh có 2 chữ số, mã xã có 5 chữ số, giữ cả số 0 đầu")
+    key, full = location_names.search_keys(inp.q)
+    if not ward:
+        key = location_names.province_key(inp.q)
+    if inp.q and not key:
+        raise Invalid("Cần tên địa phương")
+    rows = await ctx.all("""
+        SELECT u.code, u.name, u.kind, u.parent_code AS province_code, p.name AS province, u.resolution AS reorg_resolution, u.as_of
+          FROM core.locations u LEFT JOIN core.locations p ON (p.country, p.code) = (u.country, u.parent_code)
+         WHERE u.country = 'VN' AND (u.parent_code IS NOT NULL) = %(ward)s
+           AND (%(parent)s = '' OR u.parent_code = %(parent)s)
+           AND (%(code)s = '' OR u.code = %(code)s) AND (u.name_key LIKE %(prefix)s OR u.name_key LIKE %(full)s)
+         ORDER BY (u.name_key = %(key)s) DESC, u.code LIMIT %(limit)s OFFSET %(offset)s
+    """, {"ward": ward, "parent": inp.province_code, "code": inp.code, "prefix": key + "%", "full": full + "%", "key": key,
+          "limit": inp.limit + 1, "offset": inp.offset})
+    return {"items": rows[:inp.limit], "has_more": len(rows) > inp.limit, "source": _LOCATION_SOURCE}
+
+
+class LocationChangesIn(Input):
+    old_code: str = field("Mã xã cũ, giữ đủ 5 chữ số", "", max_length=5)
+    old_name: str = field("Tên xã, phường cũ", "", max_length=100)
+    old_district: str = field("Quận, huyện cũ", "", max_length=100)
+    old_province: str = field("Tỉnh, thành cũ", "", max_length=100)
+
+
+@m.query("location_changes", resource=None, title="Đối chiếu xã phường trước và sau sáp nhập", agent="allow")
+async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
+    """Tra mã xã cũ hoặc tên cũ đầy đủ. Chỉ đề xuất chuyển khi status=matched. Nếu needs_detail, hỏi thêm địa chỉ và kiểm tra địa giới."""
+    if inp.old_code and not re.fullmatch(r"[0-9]{5}", inp.old_code):
+        raise Invalid("Mã xã cũ phải có 5 chữ số")
+    name, full = location_names.search_keys(inp.old_name)
+    district, other = location_names.search_keys(inp.old_district)
+    province = location_names.province_key(inp.old_province)
+    if not inp.old_code and not name:
+        raise Invalid("Nhập mã hoặc tên xã, phường cũ")
+    if (inp.old_name and not name) or (inp.old_district and not district) or (inp.old_province and not province):
+        raise Invalid("Kiểm tra lại tên địa phương")
+    # Lấy mọi đích của mã cũ kể cả khi chỉ một dòng có tên gọi khác khớp. Không chọn đích theo thứ tự hay độ tương đồng.
+    rows = await ctx.all("""
+        WITH hits AS (
+            SELECT id, old_code FROM core.location_changes
+            WHERE country = 'VN' AND (%(code)s = '' OR old_code = %(code)s)
+              AND (%(name)s = '' OR name_key IN (%(name)s, %(full)s) OR alias_key IN (%(name)s, %(full)s))
+              AND (%(district)s = '' OR district_key IN (%(district)s, %(other)s))
+              AND (%(province)s = '' OR province_key = %(province)s)
+        )
+        SELECT c.old_code, c.old_name, c.old_district, c.old_province, c.scope,
+               u.code, u.name, p.code AS province_code, p.name AS province, u.resolution AS reorg_resolution, u.as_of
+          FROM core.location_changes c
+          JOIN core.locations u ON (u.country, u.code) = (c.country, c.new_code)
+          JOIN core.locations p ON (p.country, p.code) = (u.country, u.parent_code)
+         WHERE c.country = 'VN' AND (c.old_code IN (SELECT old_code FROM hits) OR c.id IN (SELECT id FROM hits))
+         ORDER BY c.old_code, c.new_code, c.id LIMIT 51
+    """, {"code": inp.old_code, "name": name, "full": full, "district": district, "other": other, "province": province})
+    status = "not_found"
+    if rows:
+        identified = inp.old_code or (province and district)
+        unambiguous = len(rows) == 1 and rows[0]["old_code"] and rows[0]["scope"] == "toàn bộ"
+        consistent = (location_names.consistent_type(inp.old_name, rows[0]["old_name"])
+                      and location_names.consistent_type(inp.old_district, rows[0]["old_district"] or ""))
+        status = "matched" if identified and unambiguous and consistent else "needs_detail"
+    return {"status": status, "items": rows[:50], "has_more": len(rows) > 50, "source": _LOCATION_SOURCE}
 
 
 class FindIn(Input):

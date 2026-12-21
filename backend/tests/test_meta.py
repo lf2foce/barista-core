@@ -36,7 +36,9 @@ async def test_every_table_has_forced_rls_and_a_policy() -> None:
 # kể cả bảng con có RLS qua bảng cha — để sao lưu / xuất / chuyển MỘT công ty (cloud ⇒ bản cài riêng) lọc được bằng một cột, không sót bảng nào mà không báo.
 # Thêm bảng chung mới ⇒ thêm vào đây kèm lý do trong review.
 SHARED_TABLES = {"core.identities", "core.login_codes", "core.mcp_clients", "core.session_key", "core.sessions", "core.subject_kinds", "core.tenants",
-                 "core.users"}
+                 "core.users",
+                 # Danh mục địa giới công khai, chỉ đọc toàn bản cài, không chứa địa chỉ khách hàng.
+                 "core.locations", "core.location_changes"}
 
 
 async def test_every_company_table_has_a_tenant_id_column() -> None:
