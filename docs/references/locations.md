@@ -45,7 +45,7 @@ change = await ctx.call("core.location_changes", old_code="00061")
 split = await ctx.call("core.location_changes", old_name="Hàng Bông", old_district="Hoàn Kiếm", old_province="Hà Nội")
 ```
 
-- `core.locations` trả `items`, `has_more` và `source`. Mã là chuỗi 2 hoặc 5 chữ số. Tìm theo tiền tố tên, có hoặc không dấu. Tăng `offset` theo `limit` để duyệt các trang, mặc định 50, tối đa 100.
+- `core.locations` trả `items`, `has_more` và `edition`. Mã là chuỗi 2 hoặc 5 chữ số. Tìm theo tiền tố tên, có hoặc không dấu. Tăng `offset` theo `limit` để duyệt các trang, mặc định 50, tối đa 100.
 - `core.location_changes` tra mã cũ hoặc tên đầy đủ, trả tối đa 50 dòng. Nếu `has_more`, cần thu hẹp bằng quận huyện, tỉnh thành cũ hoặc mã cũ. Mỗi dòng ghi phạm vi chuyển và đơn vị đích. Mã cũ và mã mới có thể trùng nhau dù địa giới đã thay đổi.
 - `matched` cho phép **đề xuất** khi biết mã cũ hoặc đủ ba cấp, chỉ có một đích và chuyển toàn bộ. Ví dụ phường Hàng Bạc (00061) chuyển sang phường Hoàn Kiếm (00070).
 - `needs_detail` yêu cầu đối chiếu thêm. Ví dụ phường Hàng Bông (00076) chia sang Hoàn Kiếm và Cửa Nam. Cần tra địa giới cụ thể theo số nhà, tuyến đường hoặc thôn. Danh mục chưa có ranh giới bản đồ.

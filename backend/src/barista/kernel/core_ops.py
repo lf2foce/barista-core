@@ -261,12 +261,9 @@ class LocationsIn(Input):
     limit: int = field("Số kết quả", 50, ge=1, le=100)
 
 
-_LOCATION_SOURCE = "Địa Chỉ Việt · https://diachiviet.com/du-lieu-mo/ · CC BY 4.0"
-
-
 async def _edition(ctx: Ctx, day: date | None) -> dict[str, Any] | None:
     # Ngày áp dụng của địa giới Việt Nam giống nhau cho mọi công ty, kể cả công ty đặt múi giờ khác.
-    return await ctx.one("""SELECT country, as_of, previous_date, source, digest FROM core.location_editions
+    return await ctx.one("""SELECT country, as_of, previous_date, digest FROM core.location_editions
         WHERE country = 'VN' AND as_of <= coalesce(%s::date, (now() AT TIME ZONE %s)::date)
         ORDER BY as_of DESC LIMIT 1""", (day, VN_NAME))
 
@@ -286,7 +283,7 @@ async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
         raise Invalid("Cần tên địa phương")
     edition = await _edition(ctx, inp.as_of)
     if not edition:
-        return {"status": "unavailable", "items": [], "has_more": False, "source": _LOCATION_SOURCE}
+        return {"status": "unavailable", "items": [], "has_more": False}
     rows = await ctx.all("""
         SELECT u.code, u.name, u.kind, u.parent_code AS province_code, p.name AS province, u.resolution AS reorg_resolution, u.as_of
           FROM core.locations u LEFT JOIN core.locations p ON (p.country, p.as_of, p.code) = (u.country, u.as_of, u.parent_code)
@@ -298,7 +295,7 @@ async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
           "limit": inp.limit + 1, "offset": inp.offset})
     for row in rows[:inp.limit]:
         row["ref"] = _location_ref(row["as_of"], row["code"])
-    return {"status": "ok", "edition": edition, "items": rows[:inp.limit], "has_more": len(rows) > inp.limit, "source": _LOCATION_SOURCE}
+    return {"status": "ok", "edition": edition, "items": rows[:inp.limit], "has_more": len(rows) > inp.limit}
 
 
 class WardOptions(Input):
@@ -375,7 +372,7 @@ async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
     target = await _edition(ctx, inp.as_of)
     origin = await _edition(ctx, inp.from_date) if inp.from_date else None
     if not target or (inp.from_date and not origin):
-        return {"status": "unavailable", "items": [], "has_more": False, "source": _LOCATION_SOURCE}
+        return {"status": "unavailable", "items": [], "has_more": False}
     if origin and origin["as_of"] > target["as_of"]:
         raise Invalid("Mốc đích trước mốc gốc")
     # Dữ liệu trước bản đầu chỉ có đối chiếu, không gán ngày giả. Mỗi bước về sau phải nối đúng hai mốc kề nhau.
@@ -423,7 +420,7 @@ async def location_changes(ctx: Ctx, inp: LocationChangesIn) -> dict[str, Any]:
         status = "matched" if identified and unambiguous and consistent else "needs_detail"
     for row in rows[:50]:
         row["ref"] = _location_ref(row["as_of"], row["code"])
-    return {"status": status, "edition": target, "origin": origin, "items": rows[:50], "has_more": len(rows) > 50, "source": _LOCATION_SOURCE}
+    return {"status": status, "edition": target, "origin": origin, "items": rows[:50], "has_more": len(rows) > 50}
 
 
 class FindIn(Input):

@@ -1023,7 +1023,7 @@ async def addresses(ctx: Ctx, inp: AddressList) -> dict[str, Any]:
                            ui.col("source_id", "Mã gốc"), ui.col("kind", "Loại"), ui.col("layout", "Danh mục nguồn"),
                            ui.col("source_location", "Địa bàn nguồn"), ui.col("original_address", "Nguyên văn"),
                            ui.col("normalized_address", "Đề xuất / đã xác nhận")],
-                    paged_total=total, note="Đối chiếu số nhà, đường và địa giới trước khi xác nhận. Danh mục Địa Chỉ Việt · CC BY 4.0")
+                    paged_total=total, note="Đối chiếu số nhà, đường và địa giới trước khi xác nhận.")
 
 
 class AddressId(Input):
