@@ -192,6 +192,7 @@ async def test_the_campaign_owner_hands_out_only_leads_of_their_own_campaigns_an
 
     mk = await seed.who(tid, "mk", pp["mk"].email.rpartition("@")[2])                        # nạp lại: cài đặt công ty đi cùng quyền
     page = str(await q(mk, "leadflow.campaign_queue"))
+    assert "Giao cho " in page and page.count("'count': 1") == 2   # cả hai nút giao MỘT lead (gợi ý, chọn người khác): ô “Số lead” không hiện
     assert "Khách của mk" in page and "Khách của mk2" not in page and phone not in page and phone[-9:] not in page
     await _refused(mk, "leadflow.campaign_assign", lead_id=str(theirs["lead_id"]), owner_emails=[pp["a"].email])
     await _refused(mk, "leadflow.campaign_junk", lead_id=str(theirs["lead_id"]))

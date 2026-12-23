@@ -354,7 +354,7 @@ async def set_rule(ctx: Ctx, inp: SetRule) -> dict[str, Any]:
     if inp.hide_contact and not inp.accept_min:
         raise Invalid("Che liên hệ cần bước bấm nhận: đặt “Phải bấm nhận lead trong” lớn hơn 0 (chưa bấm nhận thì không có lúc nào để mở số)")
     if inp.mode == "campaign" and not await campaign_dispatch(ctx):
-        raise Invalid("Công ty chưa bật “Người phụ trách chiến dịch tự chia lead của chiến dịch mình” — bật ở Quản trị › Cài đặt công ty rồi đặt luật này")
+        raise Invalid("Công ty chưa bật “Người phụ trách chiến dịch tự chia lead của chiến dịch mình” — bật ở Cài đặt › Cài đặt công ty rồi đặt luật này")
     plan = plan_code_of(inp.plan_code)
     keep = inp.keep_owner or ("receivers" if plan and inp.receivers == "members" else "any")
     proof = await _proof(ctx, inp.contact_proof)

@@ -281,13 +281,13 @@ async def campaign_queue(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for r in got["rows"]:
         lead, p = {"lead_id": str(r["lead_id"])}, r["pick"] or {"user": None, "why": "no_eligible"}
         facts = [f"Khách cần: {r['interest_text']}"] if r["interest_text"] else []
-        acts = []
+        acts, one = [], {**lead, "count": 1}   # giao MỘT lead: ô “Số lead” cố định nên không hiện
         if who := people.get(str(p["user"])):
             facts.append(pick_text(p, who["name"], now))
-            acts.append(ui.act("leadflow.campaign_assign", f"Giao cho {who['name'].split()[-1]}", {**lead, "owner_emails": [who["value"]]}, "primary"))
+            acts.append(ui.act("leadflow.campaign_assign", f"Giao cho {who['name'].split()[-1]}", {**one, "owner_emails": [who["value"]]}, "primary"))
         else:
             facts.append(f"Chưa gợi ý được: {QUEUE_REASON.get(p['why'], p['why'])}")
-        acts += [ui.act("leadflow.campaign_assign", "Chọn người khác", lead), ui.act("leadflow.campaign_junk", "Loại lead rác", lead)]
+        acts += [ui.act("leadflow.campaign_assign", "Chọn người khác", one), ui.act("leadflow.campaign_junk", "Loại lead rác", lead)]
         blocks.append(ui.b_callout("accent", f"{r['customer']} · {r['offering_code'] or 'chưa chọn [[offering|l]]'} · {SOURCE_LABEL.get(r['source'], r['source'])}",
                                    f"Về {_span(r['since'], now)} trước", facts=facts, actions=acts))
     if got["total"] > len(got["rows"]):
