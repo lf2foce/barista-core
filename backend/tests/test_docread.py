@@ -411,6 +411,30 @@ async def test_the_result_is_remembered_by_file_hash_and_configuration_so_it_is_
     assert n == 2 and await owner_val("SELECT max(hits) FROM core.docread_cache WHERE tenant_id = %s", (tid,)) >= 1
 
 
+async def test_what_the_model_read_goes_away_with_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    from barista.db import db
+    from barista.kernel import files
+
+    tid = await _company()
+    qt = await _principal(tid)
+    spy = Spy()
+    monkeypatch.setattr(llm, "model_for", lambda p, model=None, *, media=False, spec=None: spy.model("phieu-scan.pdf"))
+    sha = (await docread.read(qt, "phieu-scan.pdf", fx("phieu-scan.pdf"), purpose="kb", module="kb")).sha256
+
+    async def left(sql: str) -> int:
+        async with db.owner.connection() as conn:
+            await conn.execute(sql, {"t": tid, "sha": sha})   # type: ignore[arg-type]
+        await files.sweep_once()
+        return int(await owner_val("SELECT count(*) FROM core.docread_cache WHERE tenant_id = %s", (tid,)))
+
+    old = "UPDATE core.docread_cache SET last_hit_at = now() - interval '8 days' WHERE tenant_id = %(t)s"
+    assert await left("SELECT %(t)s, %(sha)s") == 1                                              # vừa đọc, tệp chưa kịp lưu
+    assert await left("""INSERT INTO core.files (tenant_id, object_key, filename, content_type, size_bytes, sha256, module, released_at)
+                         VALUES (%(t)s, 't/x/' || gen_random_uuid(), 'a.pdf', 'application/pdf', 1, %(sha)s, 'kb', now())""") == 1
+    assert await left(old) == 1                                                                   # tệp đã bỏ nhưng còn trong hạn lưu: chữ còn theo tệp
+    assert await left("DELETE FROM core.files WHERE tenant_id = %(t)s AND sha256 = %(sha)s") == 0
+
+
 async def test_kb_upload_reads_a_scan_through_the_company_profile_and_says_why_when_it_cannot(monkeypatch: pytest.MonkeyPatch) -> None:
     from barista.kernel.errors import Invalid
 

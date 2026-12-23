@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -39,6 +40,7 @@ from barista.kernel.principal import Principal
 log = logging.getLogger("barista.docread")
 
 CACHE_MAX_BYTES = 1_500_000
+KEEP_UNUSED = timedelta(days=7)   # đọc rồi chưa kịp lưu tệp, hoặc nguồn ngoài không lưu tệp (Drive): giữ một tuần cho lần đọc lại
 INCOMPLETE = {AI_OFF, NO_MODEL, MODEL_ERROR, PAGE_CAP, OVER_BUDGET}   # kết quả thiếu phần ⇒ không nhớ (đọc lại khi hết nghẽn)
 ACCEPT = "PDF, Word, Excel / CSV, PowerPoint, ảnh (jpg, png, webp, heic) hoặc chữ (.txt .md)"
 
@@ -146,3 +148,11 @@ async def _cache_put(p: Principal, sha: str, fp: str, doc: Doc) -> None:
                                ON CONFLICT (tenant_id, sha256, fingerprint) DO UPDATE SET doc = EXCLUDED.doc, last_hit_at = now()""", (sha, fp, payload))
     except Exception:   # tối ưu thôi — không làm hỏng việc đọc đã xong
         log.warning("docread: không ghi được bộ nhớ", exc_info=True)
+
+
+async def forget_unused(conn: Any) -> int:
+    """Chữ đã đọc sống theo TỆP: tệp có cùng nội dung không còn ở công ty (đã xoá, hết hạn lưu) và ``KEEP_UNUSED`` không ai dùng tới ⇒ xoá. Không có bước này thì chữ của
+    giấy tờ đã xoá nằm lại mãi, cả trong bản sao lưu. ``conn``: kết nối chủ (quét mọi công ty)."""
+    cur = await conn.execute("""DELETE FROM core.docread_cache c WHERE c.last_hit_at < now() - %s
+                                AND NOT EXISTS (SELECT 1 FROM core.files f WHERE f.tenant_id = c.tenant_id AND f.sha256 = c.sha256)""", (KEEP_UNUSED,))
+    return cur.rowcount

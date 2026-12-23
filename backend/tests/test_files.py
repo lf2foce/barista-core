@@ -330,7 +330,7 @@ async def test_cascade_deleted_rows_are_released_by_the_sweep_but_recall_is_not(
 
 async def test_sweep_once_runs_end_to_end(who: Who) -> None:
     out = await files.sweep_once()
-    assert set(out) == {"released", "purged", "orphan_objects"}
+    assert set(out) == {"released", "purged", "orphan_objects", "read_texts"}
 
 
 def test_r2_switch_is_explicit() -> None:

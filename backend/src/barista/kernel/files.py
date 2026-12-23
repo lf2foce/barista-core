@@ -842,14 +842,16 @@ async def delete_orphan_objects(conn: Any, *, age: timedelta | None = None) -> i
 
 async def sweep_once() -> dict[str, int]:
     from barista.db import db
+    from barista.docread import core as docread
     async with db.owner_tx() as conn:
         released = await release_orphan_rows(conn)
         keys = await purge_expired(conn)
+        texts = await docread.forget_unused(conn)   # sau khi dòng sổ của tệp hết hạn đã đi
     for k in keys:
         await store().delete(k)
     async with db.owner.connection() as conn:
         orphans = await delete_orphan_objects(conn)
-    out = {"released": released, "purged": len(keys), "orphan_objects": orphans}
+    out = {"released": released, "purged": len(keys), "orphan_objects": orphans, "read_texts": texts}
     if any(out.values()):
         log.info("dọn tệp: %s", out)
     return out
