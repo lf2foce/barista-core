@@ -415,9 +415,13 @@ async def test_live_signals_carry_no_text_and_stop_when_access_is_lost(who: Who)
                  asyncio.create_task(_tail(base, "/v1/talk/stream", truonga, inbox_lead)),
                  asyncio.create_task(_tail(base, f"/v1/talk/{tid}/stream", sale1, thread_sale1))]
         try:
-            await asyncio.sleep(0.6)
+            await _connected(inbox_sale1, inbox_lead, thread_sale1)                             # máy bận: đợi luồng nối thật, không đoán 0,6 giây
             await ok(truonga, "talk.post", **subj, body=f"tin tức thì {secret}")
-            await asyncio.sleep(1.0)
+            for _ in range(200):                                                               # đợi tín hiệu tới cả ba luồng, tối đa 10 giây
+                if all(len(x) > 1 for x in (inbox_sale1, inbox_lead, thread_sale1)):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(1.0)                                                           # rồi chờ thêm: đúng MỘT tín hiệu, không lặp
             assert f'data: {json.dumps({"threads": [tid]})}' in inbox_sale1 and f'data: {json.dumps({"threads": [tid]})}' in inbox_lead
             assert thread_sale1.count("event: changed") == 1
             await ok(truonga, "crm.assign", lead_id=subj["subject_id"], owner_email=sale2.email)   # sale1 mất quyền xem khách
