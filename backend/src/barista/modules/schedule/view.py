@@ -38,6 +38,7 @@ from barista.modules.schedule import (
     span,
     when,
 )
+from barista.modules.schedule.outside import OWN_BUSY
 
 VIEWS = {"day": "Ngày", "week": "Tuần", "agenda": "Danh sách"}
 WHO = {"me": "Của tôi", "team": "Cả đội"}
@@ -150,7 +151,8 @@ async def calendar(ctx: Ctx, inp: CalIn) -> dict[str, Any]:
         items_raw.append({"id": r["id"], "title": r["title"], "s": r["starts_at"], "e": r["ends_at"], "kind": r["kind"], "busy": False,
                           "status": r["status"], "repeats": r["repeats"], "whose": whose, "subtitle": r["rooms"], "team_id": r["team_id"], "source": r["source"],
                           "created_by": r["created_by"], "organizer": r["organizer"], "att": r["att"], "held": r["held"], "my_rsvp": r["my_rsvp"]})
-    # khối "Bận": lịch của người đang xem mà tôi không được đọc chi tiết — chỉ giờ (0158)
+    # khối "Bận": lịch của người đang xem mà tôi không được đọc chi tiết — chỉ giờ (0158); ``own``: giờ bận từ lịch riêng của chính tôi (0293)
+    own = {r["id"] for r in await ctx.all("SELECT id FROM schedule.outside_busy WHERE tstzrange(starts_at, ends_at) && tstzrange(%s, %s)", (lo, hi))}
     if people:
         busy: dict[UUID, dict[str, Any]] = {}
         for b in await ctx.all("SELECT * FROM schedule.blocks(%s::uuid[], %s::uuid[], tstzrange(%s, %s), NULL)", ([], people, lo, hi)):
@@ -160,7 +162,7 @@ async def calendar(ctx: Ctx, inp: CalIn) -> dict[str, Any]:
                                                 "status": "maybe", "repeats": False, "whose": [], "subtitle": "", "team_id": None, "source": "",
                                                 "created_by": None, "organizer": "", "att": [], "held": 0, "my_rsvp": ""})
             if b["hard"] or b["rsvp"] == "accepted":
-                x["title"], x["status"] = BUSY, "busy"
+                x["title"], x["status"] = OWN_BUSY if b["event_id"] in own else BUSY, "busy"
             if b["user_id"] not in x["whose"]:
                 x["whose"].append(b["user_id"])
         items_raw += busy.values()
@@ -274,7 +276,7 @@ async def calendar(ctx: Ctx, inp: CalIn) -> dict[str, Any]:
         title = f"{'Hôm nay, ' if d == t else ''}{WEEKDAY[d.isoweekday()].lower() if d == t else WEEKDAY[d.isoweekday()]} {d.day} tháng {d.month}, {d.year}"
     empty = ("Chọn dấu + hoặc “Thêm lịch”, rồi nhập ngày, giờ và nội dung cuộc hẹn." if creators else
              "Chưa có lịch nào. Lịch của bạn, họp và mốc hạn sẽ hiện ở đây.")
-    if any(i["busy"] for i in items):
+    if any(i["busy"] and i["title"] != OWN_BUSY for i in items):
         note = (note + " “Bận” là lịch bạn không được xem chi tiết.").strip()
     block = ui.b_calendar(inp.view, start=d0, end=d1, today=t, now=_iso(datetime.now(zone())), tz=zone_label(head=True), days=days, items=items,
                           lanes=lanes_out, kinds=list(kinds.values()), hours=(lo_h, hi_h), nav=nav, title=title, empty=empty, note=note,

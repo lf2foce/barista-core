@@ -9,6 +9,7 @@ import {
   AppWindow, ArrowRightLeft, ShoppingBag, Zap, Book, CalendarPlus, ShoppingCart, ChartPie, ClipboardCheck, ShieldAlert, Folder, SquareFunction,
   Globe, ListTree, ListOrdered, Star, UserCog, UsersRound, CalendarSearch, IdCard, Phone, PhoneCall, Grid2x2, Table, Tag, Target, Type, Timer,
   Trophy, Video, FileSearch, Image, Flag, List, Link, PanelLeft, Puzzle, Download, Package, ScanText, Truck, ChartSpline, Network, Map as MapIcon, MapPin,
+  CreditCard, Images, MonitorPlay,
   type LucideIcon,
 } from "lucide-react";
 
@@ -98,6 +99,12 @@ const MAP: Record<string, LucideIcon> = {
   "exclamationmark.triangle": TriangleAlert,
   "building.columns": Building,
   checkmark: CircleCheck,
+  "checkmark.shield": ShieldCheck,
+  creditcard: CreditCard,
+  "play.rectangle": MonitorPlay,
+  "photo.stack": Images,
+  "flag.checkered": Flag,
+  "person.3.sequence": UsersRound,
   "checkmark.seal": CheckCheck,
   "checkmark.seal.fill": CheckCheck,
   magnifyingglass: Search,

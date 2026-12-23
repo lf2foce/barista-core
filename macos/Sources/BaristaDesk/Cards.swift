@@ -674,9 +674,13 @@ struct Callout: View {
         }
     }
 
+    /// Một địa chỉ hay một mã để chép đi (link phòng họp, địa chỉ lịch, Client ID) ⇒ không gọi là tin nhắn (giống web ``Callout``).
+    private var isCode: Bool { !draft.contains(where: \.isWhitespace) }
+    private var copyLabel: String { !isCode ? "Sao chép tin" : draft.hasPrefix("http") && !draft.contains(",") ? "Sao chép link" : "Sao chép" }
+
     private var draftBox: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Tin nhắn gợi ý — anh/chị tự gửi").font(.t12).foregroundStyle(.secondary)
+            if !isCode { Text("Tin nhắn gợi ý — anh/chị tự gửi").font(.t12).foregroundStyle(.secondary) }
             Text(draft).font(.t14).textSelection(.enabled)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -688,7 +692,7 @@ struct Callout: View {
         HStack(spacing: 8) {
             ForEach(actions) { a in actionButton(a) }
             if !draft.isEmpty {
-                Button(action: copyDraft) { Label("Sao chép tin", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
+                Button(action: copyDraft) { Label(copyLabel, systemImage: "doc.on.doc") }.buttonStyle(.bordered)
             }
         }
         .controlSize(.regular)

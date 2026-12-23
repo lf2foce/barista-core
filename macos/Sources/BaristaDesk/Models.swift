@@ -184,6 +184,8 @@ struct ActionSpec: Decodable, Hashable, Identifiable {
     var import_only: Bool? = nil
     /// NHẬN TỆP (ADR 0262): đuôi tệp nhận, cách dấu phẩy ("xml,pdf,jpg") — nút mở chọn tệp / chụp ảnh (iPhone), mỗi tệp một lượt `POST /v1/uploads/{command}`.
     var upload: String? = nil
+    /// Câu hỏi lại của nút (server soạn: hệ quả của lệnh) — có câu này thì không bao giờ chạy ngay khi chạm, như web.
+    var confirm: String? = nil
     var id: String { command + title }
 
     /// Nút dòng chỉ hiện khi dòng thoả `when` (trình bày thôi — server vẫn kiểm lại khi chạy).
@@ -356,9 +358,15 @@ struct DetailPage: Decodable {
     struct Original: Decodable, Hashable { let title: String; let path: String; let filename: String?; let page: Int? }
     /// File tải về (vd giấy tờ .docx) — đường dẫn API, app gọi kèm danh tính rồi lưu.
     struct Link: Decodable, Hashable { let title: String; let path: String; let filename: String?; let page: Int? }
+    /// Bản đúng nằm ở nguồn ngoài (0291 — vd Google Drive): nút mở tệp gốc ở đó bằng trình duyệt; chỉ https.
+    struct External: Decodable, Hashable {
+        let title, url: String
+        var link: URL? { URL(string: url).flatMap { $0.scheme == "https" && $0.host() != nil ? $0 : nil } }
+    }
     let title, subtitle: String
     let sections: [Section]
     let links: [Link]?
+    let external: External?
     let actions: [ActionSpec]?
     /// "document": vẽ như văn bản liền mạch (tài liệu kho) thay vì hồ sơ một bản ghi.
     let style: String?
@@ -409,6 +417,13 @@ struct FormSpec: Decodable {
     /// LUẬT XÁC NHẬN MỘT CHỖ (ADR 0253): "none" = đảo được; "consequence" = hộp nói hệ quả bằng `effect`. Server thêm — app cũ bỏ qua.
     let confirm: String?
     let effect: String?
+    /// Thẻ kết quả nên mở khi lệnh xong: [truy vấn, ô trong kết quả = tham số truy vấn]. Link `once_*` chỉ có ở lần này — không mở là mất.
+    var shows: [String]? = nil
+
+    func result(_ output: JSON?) -> OpenRequest? {
+        guard let s = shows, s.count == 2, case .object(let o) = output, let v = o[s[1]], !v.isNull, !v.text.isEmpty else { return nil }
+        return OpenRequest(title: "", query: s[0], input: [s[1]: v])
+    }
 }
 
 struct CommandResult: Decodable {

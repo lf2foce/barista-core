@@ -536,7 +536,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
             opts.onDone?.(`Đã xong: ${action.title}`, r.output);
             if (menuChanged(r.output)) void reloadManifest();
             // lệnh một chạm có thẻ kết quả (vd "Soạn đề nghị thanh toán" ⇒ giấy vừa soạn / giấy nháp đang có) ⇒ mở luôn, như khi chạy từ form
-            const view = resultView(null, r.output);
+            const view = resultView(action, r.output);
             if (view) setPages((p) => [...p, { id: seq++, title: "", query: view.query, input: view.input }]);
           } else if (r.status === "pending_approval") show("Đã gửi duyệt");
           else show(r.error || r.status, true);

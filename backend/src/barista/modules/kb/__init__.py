@@ -69,6 +69,7 @@ from barista.modules.kb import readers
 m = Module("kb", "Tài liệu", pack="base", resources={
     "kb.common": "Kho tài liệu (đọc theo kệ; thêm tài liệu; quản lý kệ)",
 })
+OUTSIDE = {"gdrive": "Google Drive"}   # nguồn ngoài chép vào kho (``source_kind``; ``sync_external``) — bản ở đây chỉ để tìm và trích
 KINDS = {"policy": "Chính sách", "project": "Phạm vi", "legal": "Pháp lý", "process": "Quy trình", "faq": "Hỏi đáp",
          "script": "Kịch bản", "template": "Mẫu", "other": "Khác"}
 # Từ quá phổ biến trong câu hỏi tiếng Việt (đã bỏ dấu) — bỏ khỏi truy vấn để xếp hạng theo từ mang nghĩa.
@@ -299,6 +300,7 @@ async def supersede(ctx: Ctx, inp: Supersede) -> dict[str, Any]:
     new = await ctx.one("SELECT title FROM kb.documents WHERE id = %s", (inp.document_id,))
     if new is None:
         raise NotFound("Không thấy tài liệu")
+    await _in_house(ctx, inp.document_id)
     old = await _supersede(ctx, inp.document_id, inp.old_document_id)
     return {"document_id": inp.document_id, "summary": f"“{new['title']}” thay cho “{old}”"}
 
@@ -313,6 +315,7 @@ class Validity(Input):
 async def set_validity(ctx: Ctx, inp: Validity) -> dict[str, Any]:
     if inp.effective_from and inp.effective_to and inp.effective_to < inp.effective_from:
         raise Invalid("Ngày hết hiệu lực phải sau ngày bắt đầu")
+    await _in_house(ctx, inp.document_id)
     n = await ctx.exec("UPDATE kb.documents SET effective_from = %s, effective_to = %s, updated_at = now() WHERE id = %s",
                        (inp.effective_from, inp.effective_to, inp.document_id))
     if not n:
@@ -341,6 +344,7 @@ async def attach_original(ctx: Ctx, inp: Original) -> dict[str, Any]:
         raise Invalid("File quá 30 MB")
     if not await ctx.val("SELECT 1 FROM kb.documents WHERE id = %s", (inp.document_id,)):
         raise NotFound("Không thấy tài liệu")
+    await _in_house(ctx, inp.document_id)
     stored = await files.put(ctx, data, inp.filename, inp.content_type, max_bytes=30 * 1024 * 1024)   # kho trước, dòng sau (0122 §3)
     # thay bản: tài liệu thôi trỏ tệp cũ ⇒ release tệp cũ (KHÔNG xoá đối tượng — vòng dọn theo thời hạn lưu của công ty)
     old = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
@@ -416,6 +420,7 @@ class DocRef(Input):
 async def delete_document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM kb.documents WHERE id = %s", (inp.document_id,)):   # RLS: không đọc được kệ ⇒ không thấy
         raise NotFound("Không thấy tài liệu")
+    await _in_house(ctx, inp.document_id)
     title = await ctx.val("SELECT title FROM kb.documents WHERE id = %s", (inp.document_id,))
     original = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
     await ctx.exec("DELETE FROM kb.documents WHERE id = %s", (inp.document_id,))
@@ -629,7 +634,7 @@ class DocFilter(Input):
 @m.query("documents", resource="kb.common", title="Kho tài liệu")
 async def documents(ctx: Ctx, inp: DocFilter) -> dict[str, Any]:
     rows = await ctx.all(
-        f"""SELECT d.id, d.title, d.kind, d.shelf, s.name AS shelf_name, d.context_code, d.effective_from, d.effective_to, d.source,
+        f"""SELECT d.id, d.title, d.kind, d.shelf, s.name AS shelf_name, d.context_code, d.effective_from, d.effective_to, d.source, d.source_kind,
                   d.updated_at, u.name AS author, (SELECT count(*) FROM kb.chunks c WHERE c.document_id = d.id) AS parts,
                   {STATE_SQL} AS state, d.file_id IS NOT NULL AS has_file
            FROM kb.documents d LEFT JOIN core.users u ON u.id = d.created_by
@@ -699,7 +704,9 @@ async def document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
             page["original"] = {"title": "Bản gốc", "path": f"/v1/kb/documents/{d['id']}/preview", "page": inp.page, "kind": "pdf",
                                 "filename": d["file_name"].rsplit(".", 1)[0] + ".pdf"}
             page["text_role"] = "extracted"
-    if ctx.p.can("kb.common", "write"):
+    if d["external_url"]:   # 0291: bản đúng là tệp ở nguồn — mở bằng quyền của chính người xem ở đó
+        page["external"] = {"title": f"Mở trong {OUTSIDE[d['source_kind']]}", "url": d["external_url"]}
+    if d["source_kind"] == "internal" and ctx.p.can("kb.common", "write"):
         page.setdefault("actions", []).append(ui.act("kb.add_document", "Thay bằng bản mới", {
             "replaces_document_id": str(d["id"]), "shelf": d["shelf"], "kind": d["kind"], "context_code": d["context_code"]}))
         if ctx.p.can("kb.common", "manage") and not any(a["command"] == "kb.set_validity" for a in page["actions"]):
@@ -866,42 +873,66 @@ class SyncExternal(Input):
     source_kind: Literal["gdrive"] = "gdrive"
     external_id: str
     title: str = ""
-    body: str = ""
+    body: str | None = None    # trống (None) ⇒ GIỮ nội dung đang có: chỉ tên / kệ / quyền đổi, bộ kết nối khỏi tải và đọc lại tệp
     shelf: str = "common"
     kind: str = "other"
     context_code: str = ""
+    source: str = field("Nguồn", "", max_length=300)    # chữ cho người đọc biết tệp nằm đâu (vd "Google Drive › Phòng Kế toán")
+    url: str = field("Link mở tệp gốc", "", max_length=1000)
     acl: list[AclEntry] = Field(default_factory=list)
-    deleted: bool = False
 
 
-@m.command("sync_external", resource="kb.common", title="Đồng bộ tài liệu nguồn ngoài", internal=True, agent="deny")
+@m.command("sync_external", resource="kb.common", title="Đồng bộ tài liệu nguồn ngoài", internal=True, agent="deny", family="external_docs",
+           why="Gói nối kho tệp ngoài (consumes \"external_docs\") chép tài liệu CỦA NGUỒN MÌNH vào kho — source_kind phải trùng khoá module gọi (owned_by). Không "
+               "người bấm. Ghi tên, chữ bóc và danh sách quyền ở nguồn; người đọc vẫn phải qua cả quyền đó lẫn quyền kệ (RLS kb.documents). Chỉ trả mã tài liệu")
 async def sync_external(ctx: Ctx, inp: SyncExternal) -> dict[str, Any]:
-    if not inp.deleted and not await ctx.val("SELECT 1 FROM kb.shelves WHERE key = %s", (inp.shelf,)):
+    ctx.owned_by(inp.source_kind, f"Tài liệu từ {OUTSIDE[inp.source_kind]}")
+    key = (inp.source_kind, inp.external_id)
+    if not await ctx.val("SELECT 1 FROM kb.shelves WHERE key = %s", (inp.shelf,)):
         raise NotFound(f"Không có kệ “{inp.shelf}”")
-    if inp.deleted:  # xoá / bỏ chia sẻ hết ở nguồn ⇒ xoá cả đoạn cắt
-        n = await ctx.exec("DELETE FROM kb.documents WHERE source_kind = %s AND external_id = %s", (inp.source_kind, inp.external_id))
-        return {"deleted": n}
-    row = await ctx.one(
-        """INSERT INTO kb.documents (title, shelf, kind, context_code, source, body, source_kind, external_id, synced_at)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
+    old = await ctx.one("SELECT title, body FROM kb.documents WHERE source_kind = %s AND external_id = %s", key)
+    body = inp.body if inp.body is not None else old["body"] if old else None
+    if body is None:
+        raise NotFound("Kho chưa có tài liệu này — lần đầu phải gửi nội dung")
+    doc_id = await ctx.val(
+        """INSERT INTO kb.documents (title, shelf, kind, context_code, source, external_url, body, source_kind, external_id, synced_at)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
            ON CONFLICT (tenant_id, source_kind, external_id) WHERE external_id IS NOT NULL
            DO UPDATE SET title = EXCLUDED.title, shelf = EXCLUDED.shelf, kind = EXCLUDED.kind, context_code = EXCLUDED.context_code,
-                         body = EXCLUDED.body, synced_at = now(), updated_at = now()
-           RETURNING id, xmax = 0 AS inserted""",
-        (inp.title, inp.shelf, inp.kind if inp.kind in KINDS else "other", inp.context_code.upper(), f"{inp.source_kind}:{inp.external_id}",
-         inp.body, inp.source_kind, inp.external_id))
-    assert row is not None
-    doc_id = row["id"]
-    if row["inserted"]:   # đồng bộ lại bản đã có không phải "tài liệu mới"
+                         source = EXCLUDED.source, external_url = EXCLUDED.external_url, body = EXCLUDED.body, synced_at = now(), updated_at = now()
+           RETURNING id""",
+        (inp.title, inp.shelf, inp.kind if inp.kind in KINDS else "other", inp.context_code.upper(), inp.source or OUTSIDE[inp.source_kind], inp.url,
+         body, *key))
+    if old is None:   # đồng bộ lại bản đã có không phải "tài liệu mới"
         ctx.emit("kb.document_added", document_id=doc_id, title=inp.title, shelf=inp.shelf)
     await ctx.exec("DELETE FROM kb.acl WHERE document_id = %s", (doc_id,))
     if inp.acl:
         async with ctx.conn.cursor() as cur:
             await cur.executemany("INSERT INTO kb.acl (document_id, principal_type, principal) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
                                   [(doc_id, a.type, a.principal.lower()) for a in inp.acl])
-    await _write_chunks(ctx, doc_id, inp.title, inp.body)
+    if old is None or (old["title"], old["body"]) != (inp.title, body):   # chỉ quyền / kệ đổi ⇒ đoạn cắt giữ nguyên
+        await _write_chunks(ctx, doc_id, inp.title, body)
     return {"document_id": doc_id, "acl": len(inp.acl)}
 
+
+class DropExternal(Input):
+    source_kind: Literal["gdrive"] = "gdrive"
+    external_ids: list[str] = Field(max_length=5000)
+
+
+@m.command("drop_external", resource="kb.common", title="Bỏ tài liệu nguồn ngoài khỏi kho", internal=True, agent="deny", family="external_docs",
+           why="Gói nối kho tệp ngoài (consumes \"external_docs\") bỏ tài liệu CỦA NGUỒN MÌNH khi tệp bị xoá, chuyển đi, không còn chia sẻ cho ai hoặc công ty "
+               "ngắt kết nối — source_kind phải trùng khoá module gọi (owned_by). Không người bấm. Chỉ trả số tài liệu đã bỏ")
+async def drop_external(ctx: Ctx, inp: DropExternal) -> dict[str, Any]:
+    ctx.owned_by(inp.source_kind, f"Tài liệu từ {OUTSIDE[inp.source_kind]}")   # đoạn cắt + danh sách quyền mất theo tài liệu (ON DELETE CASCADE)
+    return {"dropped": await ctx.exec("DELETE FROM kb.documents WHERE source_kind = %s AND external_id = ANY(%s)", (inp.source_kind, inp.external_ids))}
+
+
+async def _in_house(ctx: Ctx, doc_id: UUID) -> None:
+    """Bản chép từ nguồn ngoài chỉ để đọc: tệp đúng nằm ở nguồn, sửa / xoá ở đây thì lượt đồng bộ sau ghi đè hoặc hai nơi lệch nhau."""
+    kind = await ctx.val("SELECT source_kind FROM kb.documents WHERE id = %s", (doc_id,))
+    if kind in OUTSIDE:
+        raise Invalid(f"Tài liệu này đồng bộ từ {OUTSIDE[kind]} — sửa, xoá hoặc bỏ chia sẻ ở đó, kho tự cập nhật theo")
 
 
 # ── Kệ tài liệu là dữ liệu (quyết định 0051) ──
@@ -1444,7 +1475,7 @@ async def extracted(ctx: Ctx, inp: DocTypeIn) -> dict[str, Any] | None:
 # 0231: phân hệ VĂN BẢN (giấy tờ có số hiệu, soạn theo mẫu, sửa file Word — góp từ papers / word) + KHO tài liệu cho trợ lý trích dẫn
 m.workspace(Workspace("docs", "Văn bản & tài liệu", "books.vertical.fill", (
     Screen("kb", "Kho tài liệu", "books.vertical.fill", "kb.documents", tint="brown", actions=(A("kb.add_document", style="primary"),),
-           row_actions=(A("kb.delete_document", bind={"document_id": "id"}, style="destructive"),),
+           row_actions=(A("kb.delete_document", bind={"document_id": "id"}, when={"source_kind": ["internal"]}, style="destructive"),),
            row_click="open", open=Open("kb.document", {"document_id": "id"}, "Đọc tài liệu")),
 ), order=90))
 

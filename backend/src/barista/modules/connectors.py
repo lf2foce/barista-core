@@ -7,6 +7,8 @@ bề mặt cho gói: ``barista.api.connectors``.
 * WEBHOOK VÀO ``/v1/hooks/connectors/<công ty>/<mã kết nối>``: khoá ``webhook`` của kết nối, chống lặp theo mã sự kiện, giao mục hoặc đánh thức lượt kéo.
 * "Chỉ ghi nhận" (0207) là thuộc tính của KẾT NỐI: lõi giao mục bằng ``call_record_only``.
 * Gói của bộ nối đang tắt / bản cài thiếu bộ nối ⇒ không giao gì, con trỏ không tiến, kết nối báo lỗi trên màn + Sức khoẻ dữ liệu.
+* KẾT NỐI CÁ NHÂN (ADR 0293, ``person_id``): cùng khoá, cùng vòng kéo, nhưng chỉ chủ của nó thấy — màn quản trị, danh sách chọn và Sức khoẻ dữ liệu chỉ nói
+  về kết nối của công ty.
 """
 
 import asyncio
@@ -21,11 +23,11 @@ from uuid import UUID, uuid4
 import psycopg
 
 from barista.api import Action as A
-from barista.api import Conflict, Ctx, Denied, Input, Invalid, Module, NoInput, NotFound, Open, Screen, field, ui
+from barista.api import Conflict, Ctx, Denied, Event, Input, Invalid, Module, NoInput, NotFound, Open, Screen, field, ui
 from barista.config import settings
 from barista.db import db
+from barista.kernel import background, packs, registry
 from barista.kernel import connectors as kc
-from barista.kernel import packs, registry
 from barista.kernel.executor import Prep
 
 log = logging.getLogger("barista.connectors")
@@ -44,9 +46,12 @@ PER_SWEEP = 20              # một lượt quét của một công ty kéo tố
 PENDING_PER_SWEEP = 200     # mục thử lại mỗi lượt
 PENDING_TRIES = 5
 KEEP_DAYS = 30
-DUE: LiteralString = ("SELECT tenant_id FROM connectors.connections WHERE status = 'active' AND next_try_at <= now()"
+# kết nối còn được chạy: đang bật, và nếu là của một người thì người đó còn làm ở công ty
+LIVE: LiteralString = ("c.status = 'active' AND (c.person_id IS NULL OR EXISTS (SELECT 1 FROM core.memberships mb"
+                       " WHERE mb.tenant_id = c.tenant_id AND mb.user_id = c.person_id AND mb.active))")
+DUE: LiteralString = ("SELECT c.tenant_id FROM connectors.connections c WHERE c.next_try_at <= now() AND " + LIVE +
                       " UNION SELECT p.tenant_id FROM connectors.pending p JOIN connectors.connections c ON c.id = p.connection_id"
-                      " WHERE p.state = 'retry' AND p.next_try_at <= now() AND c.status = 'active'")
+                      " WHERE p.state = 'retry' AND p.next_try_at <= now() AND " + LIVE)
 
 
 def hook_url(tenant_id: UUID, connection_id: UUID) -> str:
@@ -100,15 +105,26 @@ def _why(e: BaseException) -> str:
     return f"Lệnh nhận lỗi ({type(e).__name__})"
 
 
+async def _give(ctx: Ctx, cid: UUID, conn: dict[str, Any], item: dict[str, Any], via: str) -> None:
+    """Giao MỘT mục cho lệnh nhận của gói — chạy thật hoặc chỉ ghi nhận (0207), theo chế độ của kết nối."""
+    call = ctx.call_record_only if conn["mode"] == "record_only" else ctx.call_system
+    await call(kc.KINDS[conn["kind"]].receive, connection_id=cid, item=item, via=via, person_id=conn["person_id"])
+
+
+async def _pulled(ctx: Ctx, row: dict[str, Any], cursor: str, *, more: bool = False) -> None:
+    """Một lô đã ghi xong: con trỏ tiến, xoá dấu lỗi, hẹn lượt sau (còn nữa ⇒ kéo tiếp ngay)."""
+    await ctx.exec("""UPDATE connectors.connections SET cursor = %s, last_sync_at = now(), last_ok_at = now(), last_error = '', error_kind = '',
+                      fails = 0, next_try_at = now() + %s, updated_at = now() WHERE id = %s""",
+                   (cursor[:2000], timedelta(0) if more else timedelta(minutes=every_of(row)), row["id"]))
+
+
 async def _deliver(ctx: Ctx, row: dict[str, Any], items: list[dict[str, Any]], via: str) -> tuple[int, int]:
     """Giao từng mục cho lệnh nhận của gói, mỗi mục một điểm lưu. (đã nhận, đưa vào hàng thử lại)."""
-    receive = kc.KINDS[row["kind"]].receive
-    call = ctx.call_record_only if row["mode"] == "record_only" else ctx.call_system
     done = parked = 0
     for item in items:
         try:
             async with ctx.conn.transaction():
-                await call(receive, connection_id=row["id"], item=item, via=via)
+                await _give(ctx, row["id"], row, item, via)
             done += 1
         except Exception as e:   # mục làm lệnh nhận lỗi — kể cả lỗi lạ (thiếu trường, ràng buộc DB): mục chờ thử lại, mục khác vẫn vào, lượt không chết
             await ctx.exec("INSERT INTO connectors.pending (connection_id, item, via, error, next_try_at) VALUES (%s, %s, %s, %s, now() + interval '5 minutes')",
@@ -125,8 +141,8 @@ async def _load(prep: Prep, ids: list[UUID] | None) -> list[tuple[dict[str, Any]
     async with db.tenant_tx(prep.p, read_only=True) as conn:
         on = await packs.enabled(conn, prep.p.tenant_id)
         if ids is None:
-            cur = await conn.execute("""SELECT id FROM connectors.connections WHERE status = 'active' AND next_try_at <= now()
-                                        ORDER BY next_try_at LIMIT %s""", (PER_SWEEP,))
+            cur = await conn.execute("SELECT c.id FROM connectors.connections c WHERE c.next_try_at <= now() AND " + LIVE +
+                                     " ORDER BY c.person_id IS NOT NULL, c.next_try_at LIMIT %s", (PER_SWEEP,))   # của công ty trước, của từng người sau
             ids = [r["id"] for r in await cur.fetchall()]
         for cid in ids:
             try:
@@ -206,10 +222,7 @@ async def sync(ctx: Ctx, inp: NoInput) -> dict[str, int]:
         try:   # mỗi kết nối một điểm lưu: lỗi ngoài từng mục (hiếm — vd khoá dòng) không kéo phần đã giao của kết nối khác trong cùng lượt
             async with ctx.conn.transaction():
                 done, parked = await _deliver(ctx, row, batch.items, "pull")
-                every = every_of(row)
-                await ctx.exec("""UPDATE connectors.connections SET cursor = %s, last_sync_at = now(), last_ok_at = now(), last_error = '', error_kind = '',
-                                  fails = 0, next_try_at = now() + %s, updated_at = now() WHERE id = %s""",
-                               (batch.cursor[:2000], timedelta(0) if batch.more else timedelta(minutes=every), row["id"]))
+                await _pulled(ctx, row, batch.cursor, more=batch.more)
         except Exception as e:
             log.warning("connectors: giao lô của kết nối %s lỗi (%s)", row["id"], type(e).__name__, exc_info=True)
             await _fail(ctx, row, "deliver", f"Barista không nhận được lô ({type(e).__name__})")
@@ -257,19 +270,18 @@ async def wake_routes(ctx: Ctx, inp: WakeIn) -> dict[str, int]:
 
 
 async def _retry_pending(ctx: Ctx) -> int:
-    rows = await ctx.all("""SELECT p.id, p.item, p.via, p.attempts, c.id AS connection_id, c.kind, c.mode, c.status
+    # kết nối tạm dừng: mục nằm chờ, không chiếm chỗ mục khác
+    rows = await ctx.all("""SELECT p.id, p.item, p.via, p.attempts, c.id AS connection_id, c.kind, c.mode, c.status, c.person_id
                             FROM connectors.pending p JOIN connectors.connections c ON c.id = p.connection_id
-                            WHERE p.state = 'retry' AND p.next_try_at <= now() AND c.status = 'active'   -- kết nối tạm dừng: mục nằm chờ, không chiếm chỗ mục khác
-                            ORDER BY p.id LIMIT %s FOR UPDATE OF p SKIP LOCKED""", (PENDING_PER_SWEEP,))
+                            WHERE p.state = 'retry' AND p.next_try_at <= now() AND """ + LIVE + " ORDER BY p.id LIMIT %s FOR UPDATE OF p SKIP LOCKED",
+                         (PENDING_PER_SWEEP,))
     done = 0
     for r in rows:
         if r["status"] != "active" or r["kind"] not in kc.KINDS:
             continue
-        receive = kc.KINDS[r["kind"]].receive
-        call = ctx.call_record_only if r["mode"] == "record_only" else ctx.call_system
         try:
             async with ctx.conn.transaction():
-                await call(receive, connection_id=r["connection_id"], item=r["item"], via=r["via"])
+                await _give(ctx, r["connection_id"], r, r["item"], r["via"])
             await ctx.exec("DELETE FROM connectors.pending WHERE id = %s", (r["id"],))
             done += 1
         except Exception as e:
@@ -350,14 +362,25 @@ class SaveIn(Input):
     mode: Literal["live", "record_only"] | None = field("Chế độ", None)
 
 
+def _own(ctx: Ctx, key: str) -> tuple[kc.Kind, UUID | None]:
+    """(bộ nối của CHÍNH gói gọi, chủ của kết nối). Bộ nối cá nhân: luôn là người đang chạy lệnh — không ai nối, xem hay gỡ hộ người khác; bộ nối của công
+    ty: không của riêng ai (None)."""
+    kind = kc.KINDS.get(key)
+    if kind is None:
+        raise NotFound(f"Không có bộ nối {key}")
+    ctx.owned_by(kind.owner, f"bộ nối {key}")
+    if not kind.cls.personal:
+        return kind, None
+    if ctx.p.user_id is None:
+        raise Denied("Kết nối cá nhân phải do chính người đó nối")
+    return kind, ctx.p.user_id
+
+
 @m.command("save", resource=None, title="Lưu kết nối ngoài", internal=True, agent="deny", family="connector",
            why="barista.api.connectors.save: gói kết nối tạo / sửa kết nối của bộ nối CHÍNH NÓ khai (owned_by theo module khai bộ nối) từ lệnh có form "
                "của gói; khoá mã hoá ở đây, không trả ra")
 async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
-    kind = kc.KINDS.get(inp.kind)
-    if kind is None:
-        raise NotFound(f"Không có bộ nối {inp.kind}")
-    ctx.owned_by(kind.owner, f"bộ nối {inp.kind}")
+    kind, person = _own(ctx, inp.kind)
     allowed = {s.name for s in kind.cls.secrets}
     if bad := sorted(set(inp.secrets) - allowed):
         raise Invalid(f"Bộ nối {kind.cls.label} không có khoá: {', '.join(bad)}")
@@ -366,13 +389,13 @@ async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
             raise Invalid(f"Địa chỉ “{key}” {why}")
     if inp.connection_id is None:
         cid = uuid4()
-        await ctx.exec("""INSERT INTO connectors.connections (id, owner, kind, label, settings, mode) VALUES (%s, %s, %s, %s, %s, %s)""",
-                       (cid, kind.owner, inp.kind, inp.label.strip(), json.dumps(inp.settings, default=str), inp.mode or "live"))
+        await ctx.exec("""INSERT INTO connectors.connections (id, owner, kind, label, settings, mode, person_id) VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                       (cid, kind.owner, inp.kind, inp.label.strip(), json.dumps(inp.settings, default=str), inp.mode or "live", person))
     else:
         cid = inp.connection_id
         n = await ctx.val("""UPDATE connectors.connections SET label = %s, settings = %s, mode = coalesce(%s, mode), next_try_at = now(), updated_at = now()
-                             WHERE id = %s AND owner = %s AND kind = %s RETURNING 1""",
-                          (inp.label.strip(), json.dumps(inp.settings, default=str), inp.mode, cid, kind.owner, inp.kind))
+                             WHERE id = %s AND owner = %s AND kind = %s AND person_id IS NOT DISTINCT FROM %s RETURNING 1""",
+                          (inp.label.strip(), json.dumps(inp.settings, default=str), inp.mode, cid, kind.owner, inp.kind, person))
         if not n:
             raise NotFound("Không có kết nối này")
     for name, value in inp.secrets.items():
@@ -406,12 +429,80 @@ class OwnedIn(Input):
          why="barista.api.connectors.connections: gói liệt kê kết nối của bộ nối CHÍNH NÓ khai (owned_by) để hiện trên màn của gói / chọn kết nối trong form "
              "— không có khoá, chỉ mã, tên, trạng thái, cài đặt, lần đồng bộ")
 async def of_kind(ctx: Ctx, inp: OwnedIn) -> list[dict[str, Any]]:
-    kind = kc.KINDS.get(inp.kind)
-    if kind is None:
+    if inp.kind not in kc.KINDS:
         return []
-    ctx.owned_by(kind.owner, f"bộ nối {inp.kind}")
-    return await ctx.all("""SELECT id, label, status, mode, settings, last_ok_at, last_error FROM connectors.connections
-                            WHERE kind = %s ORDER BY label""", (inp.kind,))
+    _, person = _own(ctx, inp.kind)
+    auto = await background.is_on(ctx.conn, ctx.p.tenant_id, PULL)
+    return [{**r, "auto": auto} for r in await ctx.all(
+        """SELECT id, label, status, mode, settings, last_ok_at, last_error FROM connectors.connections
+           WHERE kind = %s AND person_id IS NOT DISTINCT FROM %s ORDER BY label""", (inp.kind, person))]
+
+
+class OneIn(OwnedIn):
+    connection_id: UUID = field("Kết nối")
+
+
+class TakeIn(OneIn):
+    items: list[dict[str, Any]] = field("Mục", audit=False)
+    cursor: str = field("Con trỏ", "", max_length=2000)
+
+
+@m.command("take", resource=None, title="Ghi lô dữ liệu gói vừa kéo", internal=True, agent="deny", family="connector",
+           why="barista.api.connectors.take: gói ghi NGAY lô vừa kéo ở bước chuẩn bị của lệnh người bấm (nối / đọc lại) cho kết nối của bộ nối CHÍNH NÓ khai "
+               "(owned_by; kết nối cá nhân: của chính người gọi) — cùng lệnh nhận, con trỏ và nhật ký như lượt kéo theo lịch")
+async def take(ctx: Ctx, inp: TakeIn) -> dict[str, int]:
+    kind, person = _own(ctx, inp.kind)
+    row = await ctx.one("""SELECT * FROM connectors.connections WHERE id = %s AND owner = %s AND kind = %s AND person_id IS NOT DISTINCT FROM %s FOR UPDATE""",
+                        (inp.connection_id, kind.owner, inp.kind, person))
+    if row is None:
+        raise NotFound("Không có kết nối này")
+    if len(inp.items) > kc.MAX_ITEMS:
+        raise Invalid(f"Một lô tối đa {kc.MAX_ITEMS} mục")
+    for item in inp.items:   # người đang đứng chờ: một mục lỗi ⇒ cả lệnh dừng với câu lỗi, không để vào hàng thử lại
+        await _give(ctx, row["id"], row, item, "pull")
+    await _pulled(ctx, row, inp.cursor)
+    await _run(ctx, row["id"], "pull", True, len(inp.items))
+    return {"items": len(inp.items)}
+
+
+@m.command("drop", resource=None, title="Gỡ kết nối của gói", internal=True, agent="deny", family="connector",
+           why="barista.api.connectors.drop: gói gỡ kết nối của bộ nối CHÍNH NÓ khai (owned_by; kết nối cá nhân: của chính người gọi) từ lệnh ngắt kết nối "
+               "của gói; khoá, hàng chờ, nhật ký xoá theo")
+async def drop(ctx: Ctx, inp: OneIn) -> dict[str, str]:
+    kind, person = _own(ctx, inp.kind)
+    label = await ctx.val("""DELETE FROM connectors.connections WHERE id = %s AND owner = %s AND kind = %s AND person_id IS NOT DISTINCT FROM %s
+                             RETURNING label""", (inp.connection_id, kind.owner, inp.kind, person))
+    if label is None:
+        raise NotFound("Không có kết nối này")
+    return {"label": label}
+
+
+class MineIn(Input):
+    kind: str = field("Bộ nối", hidden=True, max_length=40)
+
+
+@m.query("mine", resource=None, title="Kết nối của tôi", agent="deny")
+async def mine(ctx: Ctx, inp: MineIn) -> dict[str, Any]:
+    """Đường ngắt LUÔN CÓ của chính chủ: vai không còn mở được trang của gói, hoặc gói đang tắt, thì ô ở màn Kết nối mở trang này."""
+    rows = await ctx.all("SELECT label FROM connectors.connections WHERE person_id = core.me() AND kind = %s ORDER BY label", (inp.kind,))
+    if not rows:
+        raise NotFound("Bạn không còn kết nối này")
+    return ui.card(_kind_label(inp.kind), [ui.b_callout("default", "Bạn không còn mở được phần này", "Kết nối bạn đã tạo vẫn còn: " + ", ".join(r["label"] for r in rows)
+                   + ". Ngắt thì khoá và dữ liệu đã lấy bị xoá.", actions=[ui.act("connectors.drop_mine", "Ngắt", {"kind": inp.kind}, "destructive")])],
+                   subtitle="Chỉ bạn thấy trang này")
+
+
+@m.command("drop_mine", resource=None, title="Ngắt kết nối của tôi", agent="deny", purpose="Barista thôi đọc nguồn này.", reversible="Nối lại bằng cách tạo kết nối mới")
+async def drop_mine(ctx: Ctx, inp: MineIn) -> dict[str, str]:
+    if not await ctx.exec("DELETE FROM connectors.connections WHERE person_id = core.me() AND kind = %s", (inp.kind,)):
+        raise NotFound("Bạn không còn kết nối này")
+    return {"summary": "Đã ngắt, xoá khoá và dữ liệu đã lấy"}
+
+
+@m.on("admin.member_deactivated")
+async def drop_personal(ctx: Ctx, event: Event) -> None:
+    """Nghỉ việc ⇒ xoá kết nối CÁ NHÂN của người đó cùng khoá — mở lại tài khoản thì tự nối lại (cùng luật với phiên và token ứng dụng AI)."""
+    await ctx.exec("DELETE FROM connectors.connections WHERE person_id = %s", (event.payload["user_id"],))
 
 
 # ── Màn quản trị "Kết nối hệ thống ngoài" (Cài đặt › Gói & kết nối) ──
@@ -421,7 +512,7 @@ async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all("""SELECT c.*, (SELECT count(*) FROM connectors.pending p WHERE p.connection_id = c.id AND p.state = 'retry') AS retrying,
                                    (SELECT count(*) FROM connectors.pending p WHERE p.connection_id = c.id AND p.state = 'failed') AS failed,
                                    (SELECT string_agg(s.name || ' ' || s.hint, ' · ' ORDER BY s.name) FROM connectors.secrets s WHERE s.connection_id = c.id) AS keys
-                            FROM connectors.connections c ORDER BY c.label""")
+                            FROM connectors.connections c WHERE c.person_id IS NULL ORDER BY c.label""")
     out = []
     for r in rows:
         k = kc.KINDS.get(r["kind"])
@@ -444,14 +535,10 @@ async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         note="Khoá mã hoá khi lưu, chỉ hiện bốn ký tự cuối. Lỗi khoá ⇒ đặt lại khoá rồi bấm “Đồng bộ ngay”.")
 
 
-class ConnRef(Input):
-    connection_id: UUID = field("Kết nối", options_query="connectors.options")
-
-
 @m.query("options", resource="connectors", title="Chọn kết nối")
 async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options([{"value": str(r["id"]), "label": f"{r['label']} · {_kind_label(r['kind'])}"}
-                       for r in await ctx.all("SELECT id, label, kind FROM connectors.connections ORDER BY label")])
+                       for r in await ctx.all("SELECT id, label, kind FROM connectors.connections WHERE person_id IS NULL ORDER BY label")])
 
 
 class SecretRef(Input):
@@ -468,7 +555,7 @@ async def secret_options(ctx: Ctx, inp: SecretRef) -> list[dict[str, str]]:
 class SetSecretIn(Input):
     connection_id: UUID = field("Kết nối", hidden=True)
     name: str = field("Khoá", options_query="connectors.secret_options", options_args={"connection_id": "connection_id"})
-    value: str = field("Giá trị", max_length=4000, audit=False, help="Dán khoá từ trang quản trị của hệ ngoài — lưu mã hoá, chỉ hiện bốn ký tự cuối")
+    value: str = field("Giá trị", max_length=4000, secret=True, help="Dán khoá từ trang quản trị của hệ ngoài — lưu mã hoá, chỉ hiện bốn ký tự cuối")
 
 
 @m.command("set_secret", resource="connectors", action="manage", title="Đặt khoá kết nối", agent="deny", category="setup")
@@ -543,6 +630,9 @@ async def sync_now(ctx: Ctx, inp: RefIn) -> dict[str, Any]:
            resource="connectors", action="manage", title="Gỡ kết nối", agent="deny", category="setup")
 async def remove(ctx: Ctx, inp: RefIn) -> dict[str, Any]:
     """Xoá kết nối + khoá + hàng chờ + nhật ký đồng bộ. Dữ liệu đã nhận vào Barista (lead, đơn…) GIỮ NGUYÊN — thuộc module sở hữu."""
+    k = kc.KINDS.get(await ctx.val("SELECT kind FROM connectors.connections WHERE id = %s", (inp.connection_id,)) or "")
+    if k and k.cls.remove_command and registry.MODULE_PACK.get(k.owner, "base") in {"base", *await packs.enabled(ctx.conn, ctx.p.tenant_id)}:   # gói đang tắt ⇒ màn của nó không mở được, gỡ ở đây
+        raise Invalid(f"Gỡ kết nối này ở màn {k.cls.label}, nút “{registry.OPS[k.cls.remove_command].title}”: gói còn phải bỏ những gì đã chép về")
     n = await ctx.val("DELETE FROM connectors.connections WHERE id = %s RETURNING label", (inp.connection_id,))
     if n is None:
         raise NotFound("Không có kết nối này")
@@ -607,7 +697,7 @@ async def runs(ctx: Ctx, inp: RunsIn) -> dict[str, Any]:
 async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any] | None:
     rows = await ctx.all("""SELECT c.id, c.label, c.kind, c.status, c.fails, c.last_ok_at, c.last_error, c.settings,
                                    (SELECT count(*) FROM connectors.pending p WHERE p.connection_id = c.id AND p.state = 'failed') AS dropped
-                            FROM connectors.connections c ORDER BY c.label""")
+                            FROM connectors.connections c WHERE c.person_id IS NULL ORDER BY c.label""")
     if not rows:
         return None
     now = datetime.now(UTC)

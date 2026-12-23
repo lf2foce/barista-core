@@ -40,6 +40,7 @@ from barista.kernel import executor, fields, files
 from barista.modules.kb import (
     KINDS,
     ValidityGuess,
+    _in_house,
     _log,
     _require_shelf,
     _write_chunks,
@@ -360,6 +361,7 @@ async def update_document(ctx: Ctx, inp: UpdateDocument) -> dict[str, Any]:
     manage = ctx.p.can("kb.common", "manage")
     if not (mine or manage):
         raise Invalid("Chỉ người đã thêm tài liệu hoặc người quản lý kho sửa được thông tin này")
+    await _in_house(ctx, inp.document_id)
     sets: dict[str, Any] = {}
     done: list[str] = []
     if inp.title.strip() and inp.title.strip() != d["title"]:

@@ -12,7 +12,8 @@ DB chặn trùng / đủ lượt), NGƯỜI THAM DỰ trong công ty (mời / tr
 ``parties``). Lặp lại theo tập con RFC 5545 (``rrule.py``): lần lặp sinh thành dòng lịch trong tầm 90 ngày (vòng quét kéo dài) nên DB vẫn chặn từng lần;
 sửa / huỷ "chỉ lần này" / "lần này và các lần sau" / "cả chuỗi". Ai đọc chi tiết: người tạo, người tham dự, người được xếp, người có phạm vi đội của đội
 lịch / đội của nguồn lực — người khác có quyền xem Lịch chỉ thấy khối "Bận". Mốc hạn (hạn gọi lại, hạn việc, hạn đóng tiền) KHÔNG là lịch: đọc gộp qua
-``schedule.markers`` (điểm cắm của module sở hữu). Mã thêm: ``calendar.py`` (loại lịch, trả lời mời, người tham dự, tìm giờ, mốc hạn, kéo dài chuỗi).
+``schedule.markers`` (điểm cắm của module sở hữu). Mã thêm: ``calendar.py`` (loại lịch, trả lời mời, người tham dự, tìm giờ, mốc hạn, kéo dài chuỗi),
+``outside.py`` + ``ical.py`` (lịch Google / Outlook / Apple của từng người, ADR 0293).
 """
 
 import re
@@ -79,7 +80,8 @@ Pack(
   trong kết quả. "Tìm giờ họp cho A, B (và phòng X)" ⇒ schedule__find_time; đặt ⇒ schedule__create (người tham dự, phòng) — chỉ là đề xuất, người bấm.
   Thay người trên một lịch ⇒ schedule__replace_resource; dời ⇒ schedule__move; huỷ ⇒ schedule__cancel (lịch lặp: nói rõ chỉ lần này / các lần sau /
   cả chuỗi) — đều chỉ là đề xuất. Trợ lý KHÔNG tự đặt lịch lên lịch của người khác. Khối "Bận" là lịch người hỏi không được xem chi tiết: không đoán
-  nội dung. Lịch do module khác đặt (có nguồn) thì nói rõ nguồn khi đề xuất dời / huỷ. Giờ luôn là giờ của công ty.
+  nội dung. Lịch do module khác đặt (có nguồn) thì nói rõ nguồn khi đề xuất dời / huỷ. Giờ luôn là giờ của công ty. Muốn nối lịch Google / Outlook /
+  iPhone: người dùng tự làm ở Lịch làm việc › Lịch Google, Outlook.
 """,
 )
 
@@ -1310,7 +1312,10 @@ async def event(ctx: Ctx, inp: EventRef) -> dict[str, Any]:
         if block is None or block["span"] is None:
             raise NotFound("Không thấy lịch")
         s0, e0 = block["span"].lower, block["span"].upper
-        return ui.card(BUSY, [ui.b_text("Bạn không được xem chi tiết lịch này — chỉ biết khoảng giờ đó đã bận.", "")],
+        mine = await ctx.val("SELECT 1 FROM schedule.outside_busy WHERE id = %s", (inp.event_id,))   # RLS: chỉ giờ bận từ lịch của CHÍNH người xem
+        return ui.card(outside.OWN_BUSY if mine else BUSY, [ui.b_text(
+            "Bạn đang bận ở lịch riêng đã nối. Barista chỉ biết khoảng giờ, xem việc gì thì mở lịch đó." if mine else
+            "Bạn không được xem chi tiết lịch này — chỉ biết khoảng giờ đó đã bận.", "")],
                        subtitle=f"{s0.astimezone(zone()):%d/%m/%Y} {when(s0, e0)}", icon="calendar")
     held = await ctx.all("SELECT resource_id, resource_name FROM schedule.bookings WHERE event_id = %s AND released_at IS NULL ORDER BY resource_name", (ev["id"],))
     gone = await ctx.all("SELECT resource_name, release_reason, released_at FROM schedule.bookings WHERE event_id = %s AND released_at IS NOT NULL ORDER BY released_at",
@@ -1453,6 +1458,8 @@ m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
                                                                       "resource_ids": "resource_ids"}),)),
     Screen("schedule_agenda", "Lịch của tôi", "calendar.badge.clock", "schedule.my_agenda", tint="orange",
            row_click="open", open=Open("schedule.event", {"event_id": "id"}, "Xem lịch"), desk=Desk("do", say=_say_today, rank=30)),
+    Screen("schedule_outside", "Lịch Google, Outlook", "arrow.triangle.2.circlepath", "schedule.outside", tint="teal", pinnable=False,
+           about="Xem lịch Barista ở điện thoại của bạn, và cho đồng nghiệp biết giờ bạn bận ở lịch riêng."),
 ), order=45))
 m.screens("settings", (
     Screen("schedule_resources", "Người & phòng", "person.2", "schedule.resources", tint="blue", group="Lịch làm việc", needs_action=True, feature=USE_RESOURCES, pinnable=False,
@@ -1468,4 +1475,4 @@ m.screens("settings", (
 ), rank=45)
 
 
-from barista.modules.schedule import calendar, imported, view  # noqa: E402,F401 — đăng ký thao tác của phần lịch (loại lịch, trả lời mời, tìm giờ, mốc hạn) + nạp lịch từ hệ khác (0179)
+from barista.modules.schedule import calendar, imported, outside, view  # noqa: E402,F401 — đăng ký thao tác của phần lịch (loại lịch, trả lời mời, tìm giờ, mốc hạn) + nạp lịch từ hệ khác (0179) + lịch Google, Outlook, Apple (0293)

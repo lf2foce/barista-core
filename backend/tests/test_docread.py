@@ -1,8 +1,11 @@
 """Năng lực ĐỌC TÀI LIỆU (ADR 0232): bộ đọc cắm được, bảng có tiêu đề, chuyển đúng trang cho model, trần + công tắc + hạn mức, bộ nhớ theo băm file, ảnh, cấu hình theo công ty, benchmark.
 Model giả (FunctionModel) — không gọi mạng. Tài liệu giả ở ``barista/docread/fixtures`` (đáp án ở truth.json)."""
 
+import asyncio
 import io
 import re
+import signal
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -444,3 +447,33 @@ def test_a_pack_reader_registers_once_and_never_replaces_another() -> None:
             api_docread.register(type("Bad", (api_docread.ExternalReader,), {"name": "OCR Mới"})())
     finally:
         readers._REG.pop("ocr_thu_nghiem", None)
+
+
+# ── Đọc ở tiến trình riêng ──
+
+@pytest.mark.parametrize("name", ["hop-dong.docx", "bang-tinh.xlsx", "bang-gia.pdf", "phieu-scan.pdf"])
+async def test_reading_apart_gives_the_same_document(name: str) -> None:
+    here, apart = docread.read_free(name, fx(name)), await docread.read_free_apart(name, fx(name))
+    assert (apart.text(), apart.tables, apart.unread(), apart.sha256, apart.cached) == (here.text(), here.tables, here.unread(), here.sha256, False)
+
+
+async def test_a_file_that_never_finishes_is_stopped_for_good(monkeypatch: pytest.MonkeyPatch) -> None:
+    started, real = [], asyncio.create_subprocess_exec
+
+    async def slow(*args: Any, **kw: Any) -> asyncio.subprocess.Process:
+        started.append(await real(sys.executable, "-c", "while True: pass", **kw))
+        return started[0]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", slow)
+    with pytest.raises(TimeoutError):
+        await docread.read_free_apart("treo.pdf", b"x", limit_s=0.3)
+    assert started[0].returncode == -signal.SIGKILL, "không còn tiến trình nào chạy tiếp"
+
+
+async def test_reading_apart_tells_a_refused_file_from_a_broken_one() -> None:
+    from barista.kernel.errors import Invalid
+
+    with pytest.raises(Invalid, match="Chưa đọc được loại file này"):
+        await docread.read_free_apart("nhac.mp3", b"x")
+    with pytest.raises(ValueError, match="bộ đọc dừng"):
+        await docread.read_free_apart("hong.docx", b"khong phai tep word")

@@ -3,6 +3,7 @@
 **Người triển khai/đánh giá:** Codex (OpenAI). **Ngày:** 06/11/2026, giờ Việt Nam.
 **Phạm vi cho phép:** người dùng yêu cầu viết code theo hướng và các mặc định đã đề xuất. Không phát hành production, không nhập dữ liệu khách đầu tiên thật vào hệ thống chạy.
 **Trạng thái (Claude (Anthropic), 06/11/2026):** đã commit trên `main`, chưa push, chưa phát hành. Phần 1–3 dưới đây giữ nguyên bản của Codex tại lúc viết; đợt sửa sau ở §5.
+**Chỗ ở hiện nay (Claude Opus 5.6 (Anthropic), 22/12/2026):** các tệp `modules/commission/…` nêu dưới đây không còn trong lõi — nghiệp vụ hoa hồng là gói `commission` ở kho gói riêng.
 
 ## 1. Đã triển khai
 

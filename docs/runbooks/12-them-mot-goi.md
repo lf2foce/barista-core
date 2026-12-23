@@ -105,7 +105,7 @@ thương vụ của gói, khớp khách trong phạm vi người nhập thấy),
 `kpi.company_targets`: SỐ GỘP toàn công ty — thao tác gọi PHẢI khai `min_scope="all"`, lõi không kiểm lại); cùng bản, `receivable` thêm
 `acct.receipt_facts / release_receipts`, `identity` thêm `parties.ensure_member / ensure_counterparty / names / resolve_for_payment` và
 `crm.customer_party`, `follow_up` thêm `flow.module_task / subject_status` và `admin.members_with_grant`, `paper_draft` thêm `papers.company`; và từ 1.36 (0217): `journal` (`acct.post_entry`: bút toán KHÔNG dùng tiền giữa các tài khoản cố định do CHÍNH gói khai — tiền tố `inventory` / `expense` / `revenue` / `payable`, không tài khoản nền của Tài chính; đảo = `reverses_ref` + `reverses_source` cùng module) — gói khai
-`m.consumes("outreach", …)` ngay sau `Module(...)` (họ của 1.6: `requires-core >=1.6`; họ của 1.8: `>=1.8`; họ của 1.14: `>=1.14`; họ của 1.16: `>=1.16`). Cần dịch vụ khác ⇒ thao tác lõi đó khai `family=` mới
+`m.consumes("outreach", …)` ngay sau `Module(...)` (họ của 1.6: `requires-core >=1.6`; họ của 1.8: `>=1.8`; họ của 1.14: `>=1.14`; họ của 1.16: `>=1.16`). Từ 2.22 (ADR 0291): `external_docs` (`kb.sync_external / drop_external`: chép tài liệu của kho tệp ngoài kèm danh sách người đọc ở nguồn — `source_kind` phải trùng khoá module gọi, lõi khai tên nguồn ở `kb.OUTSIDE`; `admin.sync_groups`: thành viên nhóm ở nguồn, chỉ để so quyền đọc các tài liệu đó — runbook 06). Cần dịch vụ khác ⇒ thao tác lõi đó khai `family=` mới
 (thêm vào `registry.OPEN_FAMILIES`, tăng số GIỮA của `barista.api`).
 
 Gói ngoài còn dùng (1.8): `barista.api.tenancy` — công ty KHÁCH do công ty dịch vụ tạo (tạo / thành viên do hợp đồng cấp / AI / khoá người nghỉ,

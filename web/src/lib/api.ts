@@ -53,16 +53,13 @@ export async function failure(res: Response, fallback: string): Promise<ApiError
 }
 
 /** 401 từ BFF / core ⇒ phiên hết hạn: về trang đăng nhập (chỉ gọi được trong trình duyệt). */
-let onUnauthorized: () => void = () => {
+const onUnauthorized = (): void => {
   // đăng nhập lại cần dựng lại toàn bộ trạng thái ⇒ điều hướng cả trang, không dùng router; kèm đường đang mở ⇒ đăng nhập xong quay lại
   // đúng chỗ (vd trang đồng ý kết nối ứng dụng AI — 0093); trang login lọc bằng safeNext
   if (typeof window !== "undefined" && window.location.pathname !== "/login")
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 };
-export function setUnauthorizedHandler(fn: () => void): void {
-  onUnauthorized = fn;
-}
 
 const BASE = "/api/core";
 

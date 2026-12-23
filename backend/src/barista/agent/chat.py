@@ -206,6 +206,7 @@ def _drop_agent_hidden(node: Any) -> None:
             for v in props.values():
                 if isinstance(v, dict):
                     v.pop("audit", None)
+                    v.pop("secret", None)
                     if isinstance(ui := v.get("ui"), dict):
                         for k in _UI_ONLY:
                             ui.pop(k, None)

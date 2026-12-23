@@ -25,7 +25,18 @@ from barista.kernel.approvals import open_of, resolve_step
 from barista.kernel.clock import VN_NAME, zone, zone_label
 from barista.kernel.datasets import Dim, Measure
 from barista.kernel.errors import Denied, Invalid, NotFound
-from barista.kernel.executor import Ctx, basis_changed, basis_of, can_run, invoke, jsonable, map_error, stale_message, subject_of
+from barista.kernel.executor import (
+    Ctx,
+    _loggable,
+    basis_changed,
+    basis_of,
+    can_run,
+    invoke,
+    jsonable,
+    map_error,
+    stale_message,
+    subject_of,
+)
 from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.principal import issued, system_principal
 from barista.kernel.registry import InfoGroup, Module, Pack, Question, Role
@@ -584,7 +595,7 @@ async def _stale(ctx: Ctx, a: dict[str, Any], decisions: list[dict[str, Any]], c
                    " WHERE id = %s", (Jsonb(decisions), msg, a["id"]))
     await ctx.exec("INSERT INTO core.audit_log (user_id, via, command, input, status, error, ref, subject_kind, subject_id)"
                    " VALUES (%s, 'human', %s, %s, 'conflict', %s, %s, %s, %s)",
-                   (ctx.p.user_id, a["command"], Jsonb(a["input"]), msg, str(a["id"]), a["subject_kind"], a["subject_id"]))
+                   (ctx.p.user_id, a["command"], Jsonb(_loggable(a["command"], a["input"])), msg, str(a["id"]), a["subject_kind"], a["subject_id"]))
     await ctx.notify([a["requested_by"]], kind="approval_done", title=f"Phiếu hết căn cứ: {a['summary']}", body=msg,
                      push="Một phiếu của anh/chị cần làm lại", open=open_of(a["id"]))
     return {"status": "stale", "warning": msg, "changed": changed}   # "warning": app giữ hộp thoại, hiện câu này thay vì "Đã xong"
@@ -681,7 +692,7 @@ async def _execute(ctx: Ctx, a: dict[str, Any], decisions: list[dict[str, Any]],
     await ctx.exec(
         "INSERT INTO core.audit_log (user_id, approved_by, system, via, command, input, status, error, ref, subject_kind, subject_id)"
         " VALUES (%s, %s, %s, 'human', %s, %s, %s, %s, %s, %s, %s)",
-        (a["requested_by"], list(approvers), target.system, a["command"], Jsonb(a["input"]),
+        (a["requested_by"], list(approvers), target.system, a["command"], Jsonb(_loggable(a["command"], a["input"])),
          "ok" if status == "executed" else "error", error or note, str(a["id"]),
          # hồ sơ của lệnh vừa chạy sau duyệt (ADR 0270): lệnh TẠO hồ sơ chỉ có mã sau khi chạy ⇒ đọc lại từ kết quả, không thì khoá đã ghi trên phiếu
          *(subject_of(a["command"], a["input"], result) or (a["subject_kind"], a["subject_id"]))))

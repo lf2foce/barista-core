@@ -3,6 +3,11 @@ import SwiftUI
 /// Logic THUẦN của lớp vẽ form (agent form D, 18/11/2026) — cùng hành vi với `web/src/lib/form-ui.ts`: đánh dấu bắt buộc, hai cột, ô chọn có tìm
 /// (lọc / nhớ lựa chọn gần nhất), ô phụ thuộc, tiền có dấu chấm nghìn. Không tự tính nghiệp vụ; server vẫn là nơi kiểm.
 enum FormUI {
+    /// Nút không còn ô nào để điền chạy NGAY khi chạm: nút "instant", hoặc lệnh đảo được mà nút không tự nêu câu hỏi (cùng luật với web, ADR 0253).
+    static func runsAtOnce(_ action: ActionSpec, _ spec: FormSpec) -> Bool {
+        action.style == "instant" || (spec.confirm == "none" && action.confirm == nil)
+    }
+
     // MARK: bắt buộc
 
     enum Mark { case none, star, optional }

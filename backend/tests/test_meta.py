@@ -286,6 +286,7 @@ HUB_FILES = (*sorted((SRC / "kernel").glob("*.py")), SRC / "workspaces.py", SRC 
 # Chữ trùng tên gói nhưng là NGÔN NGỮ TỰ NHIÊN, không trỏ tới gói: (file, chữ) ⇒ lý do. Giữ nhỏ.
 NATURAL_WORDS: dict[tuple[str, str], str] = {
     ("import_match.py", "budget"): "từ tiếng Anh trong bảng đồng nghĩa tiêu đề cột Excel (cột \"Budget\" = ngân sách của khách) — không gọi gói Ngân sách",
+    ("plugins.py", "gdrive"): "khoá hình của hãng (web: brand-logos.tsx) ở ô tài khoản Google Drive CÁ NHÂN — không trỏ tới gói nối Drive của công ty",
 }
 
 
@@ -325,7 +326,8 @@ def test_the_http_layer_imports_no_module_and_mounts_module_routes_from_the_regi
 
 
 # Route do module khai KHÔNG cần đăng nhập — mỗi route một lý do; thêm route công khai = sửa danh sách này có chủ đích (gói ngoài khai qua core_guards.json → public_routes)
-PUBLIC_ROUTES = {("GET", "/v1/public/links/{token}/stream")}
+PUBLIC_ROUTES = {("GET", "/v1/public/links/{token}/stream"),
+                 ("GET", "/v1/public/calendar/{token}.ics")}   # ứng dụng lịch (Google, Outlook, Apple) đọc lịch của một người (ADR 0293)
 
 
 async def test_every_module_route_needs_a_login_unless_declared_public() -> None:
@@ -414,7 +416,8 @@ async def test_foreign_keys_between_company_tables_carry_the_company() -> None:
 
 # Test KHÔNG quét mã nhưng đọc sổ đăng ký đã nạp (lệnh / màn của mọi gói đang cài) và luật của nó phải giữ cả gói ngoài ⇒ cũng chạy lại sau khi cài gói.
 # Thêm ở đây có chủ đích (kèm dòng trong pack_guards.txt); test quét mã thì KHÔNG khai ở đây — phép kiểm dưới tự tìm.
-REGISTRY_GUARDS = {"tests/test_preview_declarations.py", "tests/test_event_contracts.py"}   # ADR 0253: lệnh tiền / quyền có purpose + khai đảo được; nút không ô đã phân loại
+# ADR 0253: lệnh tiền / quyền có purpose + khai đảo được; nút không ô đã phân loại · 0282: bên nghe sự kiện · icon của gói có hình ở web
+REGISTRY_GUARDS = {"tests/test_preview_declarations.py", "tests/test_event_contracts.py", "tests/test_web_icons.py"}
 
 
 def test_pack_guards_list_names_every_source_scanning_test() -> None:

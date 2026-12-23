@@ -21,3 +21,5 @@ tests/test_timezone.py
 tests/test_preview_declarations.py
 # ADR 0282: bên nghe sự kiện có HỢP ĐỒNG ghim phiên bản + kê đúng trường thân đọc (đọc sổ đăng ký + mã của chính hàm nghe, cả gói đang cài).
 tests/test_event_contracts.py
+# Icon của màn / phân hệ mà gói khai phải có hình ở web (tên lạ rơi về cùng một ô lưới — hai mục menu trông như nhau).
+tests/test_web_icons.py

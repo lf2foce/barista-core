@@ -341,16 +341,17 @@ def _screens(p: Principal) -> dict[str, dict[str, Any]]:
 
 async def test_menu_follows_the_role_and_nothing_is_pinned_by_default(co: dict[str, Any]) -> None:
     who = co["who"]
-    assert set(_screens(who["nv1"])) == {"schedule_week"}                                                # chỉ xem: thấy lịch của mình, không có công cụ tìm / thiết lập
-    assert set(_screens(who["dpa"])) == {"schedule_week", "schedule_time"}              # đặt được lịch (phạm vi đội) nhưng không quản lý
+    mine = {"schedule_week", "schedule_outside"}                                                          # lịch của mình + nối lịch Google / Outlook của mình (ADR 0293)
+    assert set(_screens(who["nv1"])) == mine                                                             # chỉ xem: không có công cụ tìm / thiết lập
+    assert set(_screens(who["dpa"])) == {*mine, "schedule_time"}                        # đặt được lịch (phạm vi đội) nhưng không quản lý
     for k in ("admin", "hc"):
         sc = _screens(who[k])
-        assert set(sc) == {"schedule_week", "schedule_time"}, k
+        assert set(sc) == {*mine, "schedule_time"}, k
         setup = next(w["screens"] for w in manifest(who[k], "x")["workspaces"] if w["key"] == "settings")
         assert {s["key"] for s in setup if s["group"] == "Lịch làm việc"} == {"schedule_resources", "schedule_kinds"}
         assert sc["schedule_week"]["group"] == "" and sc["schedule_time"]["group"] == ""
         pinned = {x["key"] for x in manifest(who[k], "x")["pins"]}
-        assert not pinned & {"schedule_time", "schedule_resources", "schedule_kinds"}, pinned   # tìm và thiết lập không tự ghim
+        assert not pinned & {"schedule_time", "schedule_outside", "schedule_resources", "schedule_kinds"}, pinned   # tìm và thiết lập không tự ghim
 
 
 async def test_the_default_pins_skip_the_finder_and_the_setup_screens(co: dict[str, Any]) -> None:

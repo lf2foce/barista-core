@@ -86,7 +86,8 @@ async def receive(ctx: Ctx, inp: connectors.Delivery) -> dict[str, Any]:
 
 ## 4. Form tạo kết nối
 
-Lệnh của gói, đầu vào có kiểu; ô khoá khai `audit=False` (không vào nhật ký thao tác):
+Lệnh của gói, đầu vào có kiểu; ô khoá khai `secret=True`: giá trị không vào nhật ký thao tác, và lệnh không đi qua phiếu duyệt (phiếu giữ nguyên đầu vào cho
+người duyệt đọc):
 
 ```python
 @m.command("connect", resource="noi_cms", action="manage", title="Thêm kết nối CMS", agent="deny", category="setup")
@@ -95,7 +96,7 @@ async def connect(ctx: Ctx, inp: Connect) -> dict[str, Any]:
 ```
 
 Gói khai `m.consumes("connector")`. `connectors.save` chỉ lưu được kết nối của bộ nối CHÍNH gói này khai. Sau khi tạo, quản trị thử, đặt lại khoá,
-tạm dừng hay gỡ ở Quản trị › Kết nối ngoài (màn chung). `connectors.connections(ctx, Api)` liệt kê kết nối của gói (không có khoá) cho màn riêng.
+tạm dừng hay gỡ ở Quản trị › Kết nối ngoài (màn chung). Gỡ mà gói còn phải dọn thứ đã chép về thì bộ nối khai `remove_command` (từ 2.22, runbook 06). `connectors.connections(ctx, Api)` liệt kê kết nối của gói (không có khoá) cho màn riêng.
 
 ## 5. Đẩy ra hệ ngoài (khi cần)
 
@@ -112,6 +113,9 @@ async def publish(ctx, inp):
     ...
 ```
 
+Bước chuẩn bị CHỈ ĐỌC (thử kết nối, đọc lại) khai thêm `prepare_writes=False` và bọc lời gọi trong `with connectors.human_errors():` — hệ ngoài lỗi, mạng chậm
+thành câu cho người đang bấm, không thành "Lỗi hệ thống". Bước có ghi ra ngoài thì không bọc: lỗi mạng ở đó nghĩa là chưa biết đã ghi chưa.
+
 ## 5b. Webhook chung cho cả app (khi hệ ngoài chỉ cho MỘT địa chỉ)
 
 Một số nhà cung cấp (Meta) chỉ cho mỗi ứng dụng một địa chỉ webhook, dùng chung cho mọi Trang của mọi công ty. Khi đó bộ nối khai `shared_hook = True`
@@ -122,6 +126,28 @@ CỦA BẢN CÀI), `shared_verify(query)` (GET kiểm địa chỉ, nếu nhà c
 Địa chỉ khai với nhà cung cấp: `/v1/hooks/shared/<khoá bộ nối>` của bản cài. Tin đến ⇒ kiểm chữ ký ⇒ tìm kết nối SỞ HỮU khoá ⇒ đặt lượt kéo ngay
 (trễ ≤ 1 phút). Tin không mang dữ liệu đi đâu cả; dữ liệu vẫn vào qua lượt kéo bằng token của chính công ty. Khoá chỉ có hiệu lực sau khi lượt kéo xác
 minh, nên một công ty gõ mã Trang của công ty khác không lấy được gì. Mỗi khoá một chủ; đổi chủ thật thì nhà vận hành gỡ kết nối cũ.
+
+## 5c. Kết nối cá nhân (từ 2.22, ADR 0293)
+
+Thứ của CHÍNH MỘT NGƯỜI: lịch riêng, về sau hộp thư, ổ tệp riêng. Bộ nối khai thêm bốn dòng:
+
+```python
+class OutsideCalendar(connectors.Connector):
+    key, label = "ical", "Lịch Google, Outlook, Apple"
+    personal = True                 # mỗi kết nối thuộc một người
+    page = "schedule.outside"       # truy vấn của gói: trang nối / ngắt của người đó
+    about = "Cho đồng nghiệp biết giờ bạn bận"   # một dòng ở Kết nối › Của bạn
+    logo = "gcal"                   # tuỳ chọn, biểu tượng hãng app đã có
+```
+
+- **Chỉ chủ của nó thấy.** RLS trên `connectors.connections.person_id`: quản trị và người khác không thấy, không có ở màn quản trị kết nối. `connectors.save / connections / open /
+  take / drop` luôn là của chính người đang chạy lệnh, không ai nối hay xem hộ.
+- **Kéo ngay lúc người bấm:** bước chuẩn bị chỉ đọc gọi `batch = await inst.pull("")` (bọc `connectors.human_errors()`), thân lệnh ghi bằng
+  `await connectors.take(ctx, BộNối, connection_id, batch)`. Đi cùng lệnh nhận với lượt kéo theo lịch; `Delivery.person_id` cho biết của ai.
+- **Dữ liệu lấy về sống theo kết nối:** bảng của gói có khoá ngoài `(tenant_id, connection_id)` tới `connectors.connections` với `ON DELETE CASCADE`. Người đó ngắt hoặc nghỉ việc thì
+  kết nối, khoá và dữ liệu cùng mất, không cần ai dọn.
+- Chỉ kéo, chưa nhận webhook. Lượt kéo tự động dùng chung công tắc "Kéo dữ liệu từ kết nối ngoài theo lịch" của công ty; đang tắt thì trang của gói phải nói rõ và để nút "Đọc lại".
+- Người mất quyền mở trang của gói vẫn tự ngắt được ở màn Kết nối.
 
 ## 6. Test
 

@@ -93,6 +93,16 @@ async def test_removing_the_protection_also_needs_the_owner(co: dict[str, Any]) 
     await ok(edge(gd), "core.decide", approval_id=r.approval_id, approve=False)
 
 
+async def test_a_private_input_stays_out_of_the_log_after_approval(co: dict[str, Any]) -> None:
+    """Ô ``audit=False`` (số giấy tờ…) đi qua phiếu duyệt: nhật ký của lệnh sau duyệt cũng chỉ ghi cỡ + sha256, như khi chạy thẳng."""
+    admin, number = await _who(co, "admin"), "001088000123"
+    await approved(admin, "admin.set_rule", command="parties.save_id_document", chain="access_change")
+    pid = (await ok(admin, "parties.create", display_name="Người có giấy tờ", kind="person"))["party_id"]
+    await approved(admin, "parties.save_id_document", party_id=pid, kind="national_id", number=number)
+    logged = await owner_val("SELECT string_agg(input::text, ' ') FROM core.audit_log WHERE tenant_id = %s AND command = 'parties.save_id_document'", (co["tid"],))
+    assert number not in logged and "omitted" in logged
+
+
 async def test_only_access_changes_of_a_member_need_approval(co: dict[str, Any]) -> None:
     """Đổi đội nhân viên thường, khoá / mở người nghỉ, mời nhân viên mới ⇒ chạy thẳng; đổi vai, làm trưởng đội ⇒ phiếu."""
     admin = await _who(co, "admin")

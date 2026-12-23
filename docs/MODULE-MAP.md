@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1220 thao tác (348 nội bộ) · 24 bên nghe sự kiện.
+17 gói · 31 module · 1237 thao tác (355 nội bộ) · 26 bên nghe sự kiện.
 
 ## Gói
 
@@ -32,19 +32,19 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (27 file) | 84 | 115 | 73 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 46 | 61 | 14 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 47 | 61 | 15 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
-| `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 10 | 6 | 6 |
+| `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 53 | 68 | 17 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 24 | 52 | 43 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 52 | 36 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
-| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 15 | 23 | 12 |
+| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 23 | 13 |
 | `kpi` | KPI & xếp hạng | `kpi` | `kpi` | `modules/kpi.py` | 4 | 6 | 2 |
 | `leadflow` | Chia lead & hạn xử lý | `crm` | `leadflow` | `modules/leadflow/` (7 file) | 21 | 25 | 17 |
 | `meet` | Gọi video | `meet` | `meet` | `modules/meet.py` | 17 | 11 | 4 |
@@ -56,7 +56,7 @@
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 25 | 31 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
-| `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (5 file) | 18 | 16 | 6 |
+| `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 20 | 9 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
@@ -144,6 +144,7 @@
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `admin.brand` → `brand`
   - `admin.members_with_grant` → `follow_up`
+  - `admin.sync_groups` → `external_docs`
 - **Sự kiện phát:** `admin.member_deactivated`, `admin.team_members_changed`, `admin.team_saved`
 - **Nghe sự kiện:** `admin.member_deactivated` → `admin.revoke_credentials`, `core.system_error` → `admin.tell_admins_about_errors`
 - **Vòng quét:** `admin.review_agent_policies`
@@ -186,8 +187,11 @@
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `connectors.health_report` ← `health`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
+  - `connectors.drop` → `connector`
   - `connectors.of_kind` → `connector`
   - `connectors.save` → `connector`
+  - `connectors.take` → `connector`
+- **Nghe sự kiện:** `admin.member_deactivated` → `connectors.drop_personal`
 - **Vòng quét:** `connectors.sync`
 
 ### `core` — Lõi
@@ -320,9 +324,11 @@
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `kb.receive` ← `asks`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
+  - `kb.drop_external` → `external_docs`
   - `kb.extracted` → `doc_read`
   - `kb.file_digest` → `doc_read`
   - `kb.mentions` → `doc_read`
+  - `kb.sync_external` → `external_docs`
 - **Cắm vào:** `talk.thread_files`
 - **Sự kiện phát:** `kb.document_added`
 - **Nghe sự kiện:** `admin.team_saved` → `kb.team_shelf`
@@ -497,10 +503,12 @@
 
 ### `schedule` — Lịch & nguồn lực
 
-- **Mã:** `schedule/__init__.py`, `schedule/calendar.py`, `schedule/imported.py`, `schedule/rrule.py`, `schedule/view.py`
+- **Mã:** `schedule/__init__.py`, `schedule/calendar.py`, `schedule/ical.py`, `schedule/imported.py`, `schedule/outside.py`, `schedule/rrule.py`, `schedule/view.py`
 - **Tài nguyên quyền:** `schedule`, `schedule.details`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `schedule.book` ← `crm`, `meet`, `timekeeping`
+  - `schedule.connector_ical` ← `connectors`
+  - `schedule.feed_of` ← `schedule`
   - `schedule.finish` ← `crm`
   - `schedule.release` ← `crm`
   - `schedule.times_of` ← `crm`
@@ -508,12 +516,13 @@
   - `schedule.book` → `booking`
   - `schedule.release` → `booking`
   - `schedule.resources_for` → `booking`
-- **Gọi họ thao tác bằng quyền hệ thống:** `plug`
+- **Gọi họ thao tác bằng quyền hệ thống:** `connector`, `plug`
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `schedule.calendar_items` ← `crm.plug_calendar_items`
   - `schedule.markers` ← `crm.plug_markers`, `flow.plug_markers`
   - `schedule.quick_add` ← `crm.plug_quick_add`
 - **Sự kiện phát:** `schedule.booking_changed`
+- **Nghe sự kiện:** `admin.member_deactivated` → `schedule.revoke_feed`
 - **Vòng quét:** `schedule.extend_series`
 
 ### `talk` — Trao đổi

@@ -20,7 +20,7 @@ async def test_manifest_is_filtered_by_role(who: Who) -> None:
     # việc của chính mình ở BÀN VIỆC (0094), không thành phân hệ riêng; "App của tôi" (0098) và "Kết nối & kỹ năng" (0261) ai cũng có; vai bán hàng có sẵn quyền Lịch (0158)
     assert set(spaces["sale1"]) == {"sales", "kpi", "docs", "work", "apps", "schedule", "hr", "plugins"}   # KPI có phân hệ riêng (0124)
     assert spaces["sale1"]["hr"] == ["hr_my_credentials"]   # chứng chỉ của chính mình (0202) — không màn của đội / cả công ty
-    assert set(spaces["sale1"]["schedule"]) == {"schedule_week"}   # không có công cụ tìm / thiết lập (cần quyền đặt lịch / quản lý)
+    assert set(spaces["sale1"]["schedule"]) == {"schedule_week", "schedule_outside"}   # lịch và địa chỉ lịch của chính mình (0293); không có công cụ tìm / thiết lập (cần quyền đặt lịch / quản lý)
     assert spaces["sale1"]["sales"] == ["leads", "orders"]                                # màn của gói góp vào phân hệ Kinh doanh
     assert set(spaces["mkt"]) == {"marketing", "docs", "work", "apps", "schedule", "plugins", "settings"}   # không quyền với tài nguyên của gói ⇒ không có màn của gói; Lịch của mình (0240)
     assert spaces["mkt"]["settings"] == ["ad_policy"]   # chính sách quảng cáo là thiết lập ⇒ Cài đặt › Marketing (rà màn 06/12/2026)

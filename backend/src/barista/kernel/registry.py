@@ -292,10 +292,12 @@ REPLACED: dict[str, str] = {}
 # Từ 1.68 (0245): ``ledger_read`` (ĐỌC sổ cái chi tiết cho gói lập sổ / báo cáo kế toán: dòng bút toán theo kỳ theo trang đủ bút toán, số dư tại một
 # ngày — theo pháp nhân, số hiệu đã ánh xạ, đối tượng sổ phụ; chỉ đọc, bên gọi khai ``min_scope="all"``).
 # Từ 1.78: ``brand`` (ĐỌC nhận diện thương hiệu công ty — màu, phông, chân trang, logo — cho gói xuất tệp / ấn phẩm).
+# Từ 2.22 (0291): ``external_docs`` (gói nối kho tệp ngoài — Google Drive… — chép tài liệu CỦA NGUỒN MÌNH vào kho kèm danh sách quyền ở nguồn, và thành
+# viên các nhóm được chia sẻ).
 OPEN_FAMILIES = ("outreach", "doc_read", "paper_draft", "receivable", "remittance", "follow_up",
                  "identity", "consent", "booking", "work_log", "call_log",
                  "settlement", "placement", "ledger_ref", "structure", "lead_conversion", "company_figures", "journal", "sale_source", "connector",
-                 "ledger_read", "brand")
+                 "ledger_read", "brand", "external_docs")
 # ``tenancy`` không gắn thao tác nào: là QUYỀN DÙNG ``barista.api.tenancy`` (công ty khách của công ty dịch vụ) — module khai ``consumes("tenancy")`` mới gọi được.
 FAMILIES = ("subject", "check", "metric", "work", "blockers", "plug", "tenancy", *OPEN_FAMILIES)
 FAMILY_CALLERS: dict[str, set[str]] = {f: set() for f in FAMILIES}

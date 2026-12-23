@@ -13,6 +13,7 @@ Cấu hình: ``policy.py`` (hồ sơ theo mục đích). Bộ đọc: ``readers/
 """
 
 from barista.docread import types
+from barista.docread.apart import read_free_apart
 from barista.docread.core import Hints, read, read_free
 from barista.docread.images import extract as extract_images
 from barista.docread.images import read_images
@@ -21,4 +22,4 @@ from barista.docread.readers import ExternalReader, Reader, Request, register
 from barista.docread.types import AudioRef, Doc, ImageRef, Notice, Page, Table, Unit, Usage, kind_of
 
 __all__ = ["PURPOSES", "AudioRef", "Doc", "ExternalReader", "Hints", "ImageRef", "Notice", "Page", "Policy", "Reader", "Request", "Table", "Unit", "Usage", "extract_images",
-           "kind_of", "read", "read_free", "read_images", "register", "types"]
+           "kind_of", "read", "read_free", "read_free_apart", "read_images", "register", "types"]

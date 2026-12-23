@@ -9,7 +9,7 @@ Quản trị › Kết nối ngoài, Sức khoẻ dữ liệu. Gói này chỉ v
 2. ``receive`` — LỆNH NHẬN (``@m.connector(Api)``): lõi giao TỪNG MỤC, quyền hệ thống của công ty, điểm lưu riêng. Chống lặp theo mã của hệ ngoài
    (khoá chính / ON CONFLICT) — lõi có thể giao lại một mục (kéo lại khi lần trước lỗi). Gói thật GHI QUA LỆNH CỦA MODULE SỞ HỮU dữ liệu (vd lead:
    ``ctx.call("leadflow.intake", …)``, doanh số: họ ``sale_source``) thay vì bảng riêng; bảng ``records`` ở đây chỉ là ví dụ chạy được.
-3. ``connect`` — FORM TẠO KẾT NỐI: lệnh có đầu vào có kiểu, ô khoá ``audit=False``, gọi ``connectors.save``.
+3. ``connect`` — FORM TẠO KẾT NỐI: lệnh có đầu vào có kiểu, ô khoá ``secret=True``, gọi ``connectors.save``.
 
 Đẩy ra hệ ngoài (đăng bài, tạo đơn): lệnh khai ``prepare=`` — ở bước chuẩn bị ``inst = await connectors.open(prep, connection_id)`` rồi gọi hàm của bộ
 nối; KHÔNG gọi hệ ngoài trong handler (giao dịch DB đang mở).
@@ -93,8 +93,8 @@ async def receive(ctx: Ctx, inp: connectors.Delivery) -> dict[str, Any]:
 
 class Connect(Input):
     label: str = field("Tên kết nối", "@@TITLE@@", max_length=120)
-    token: str = field("Khoá API", max_length=2000, audit=False, help="Lưu mã hoá, chỉ hiện bốn ký tự cuối")
-    webhook_key: str = field("Khoá webhook", "", max_length=200, audit=False, help="Không bắt buộc — ≥ 16 ký tự; trống = không nhận webhook")
+    token: str = field("Khoá API", max_length=2000, secret=True, help="Lưu mã hoá, chỉ hiện bốn ký tự cuối")
+    webhook_key: str = field("Khoá webhook", "", max_length=200, secret=True, help="Không bắt buộc — ≥ 16 ký tự; trống = không nhận webhook")
 
 
 @m.command("connect", resource="@@KEY@@", action="manage", title="Thêm kết nối @@TITLE@@", agent="deny", category="setup")

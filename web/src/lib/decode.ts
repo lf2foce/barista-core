@@ -1,5 +1,6 @@
 import { CHART_KINDS } from "./chart";
 import { decodeBrief } from "./brief";
+import { httpsUrl } from "./links";
 import { decodeWord } from "./word";
 import type {
   StudioData,
@@ -75,8 +76,15 @@ export function decodeAction(raw: unknown): ActionSpec {
     ...(typeof o.basis === "string" && o.basis ? { basis: o.basis } : {}),
     ...(typeof o.confirm === "string" && o.confirm ? { confirm: o.confirm } : {}),
     ...(o.instant === true ? { instant: true } : {}),
+    ...(isShows(o.shows) ? { shows: o.shows } : {}),
   };
 }
+
+/** Thẻ kết quả của lệnh: [truy vấn, khoá trong kết quả] hoặc {query, key}. */
+const isShows = (v: unknown): v is NonNullable<ActionSpec["shows"]> => {
+  const [query, key] = Array.isArray(v) ? v : [obj(v).query, obj(v).key];
+  return typeof query === "string" && !!query && typeof key === "string" && !!key;
+};
 
 /** Đường riêng của gói chỉ nhận dạng /v1/<chữ thường>/<…> — không '..', không truy vấn (server khai, BFF vẫn lọc lại). */
 export const ROUTE = /^\/v1\/[a-z0-9_]+(\/[a-z0-9_-]+)+$/;
@@ -431,6 +439,12 @@ function decodeOriginal(raw: unknown): DetailOriginal | null {
   return { title: str(o.title, "Bản gốc"), path: str(o.path), filename: optStr(o.filename), ...(page ? { page } : {}) };
 }
 
+function decodeExternal(raw: unknown): DetailPage["external"] {
+  const o = obj(raw);
+  const url = httpsUrl(o.url);
+  return url ? { title: str(o.title, url.hostname), url: url.href } : null;
+}
+
 function decodeDetail(raw: unknown): DetailPage {
   const o = obj(raw);
   const ask = obj(o.ask);
@@ -466,6 +480,7 @@ function decodeDetail(raw: unknown): DetailPage {
     actions: arr(o.actions).map(decodeAction),
     style: typeof o.style === "string" ? o.style : null,
     ask: decodeAsk(ask),
+    external: decodeExternal(o.external),
     original: decodeOriginal(o.original),
     textRole: typeof o.text_role === "string" ? o.text_role : null,
     sheet: decodeSheet(o.sheet),

@@ -10,7 +10,7 @@ Làm thế nào (chạy, kiểm, thêm, quản trị, xử lý sự cố). Vì s
 | [03](03-them-mot-thao-tac.md) | Thêm một thao tác (lệnh / truy vấn) |
 | [04](04-viec-quan-tri-thuong-gap.md) | Việc quản trị thường gặp (làm trong app, không cần lập trình) |
 | [05](05-su-co.md) | Sự cố |
-| [06](06-noi-nguon-tai-lieu-ngoai.md) | Nối nguồn tài liệu ngoài (Google Drive) — khi làm |
+| [06](06-noi-nguon-tai-lieu-ngoai.md) | Nối nguồn tài liệu ngoài (Google Drive…) |
 | [07](07-viec-theo-doi.md) | Việc trợ lý theo dõi (nhiều ngày, DBOS) — xem, sự cố, đổi workflow, thêm loại việc |
 | [08](08-chia-lead-va-han-goi.md) | Chia lead, hạn gọi, thu hồi — đặt luật, hàng chờ, nghỉ phép, kiểm tra khi có chuyện |
 | [09](09-dang-nhap-google.md) | Đăng nhập Google — cấu hình client ID, thêm / khoá người, gỡ liên kết khi email cấp lại, sự cố |

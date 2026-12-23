@@ -1,14 +1,13 @@
 """Phần lịch của gói Lịch (0158): loại lịch (danh mục công ty), trả lời lời mời, người tham dự & bên ngoài của một lịch, tìm giờ cho nhiều người (người
 tham dự mềm, phòng / thiết bị cứng, giờ làm việc), mốc hạn (đọc gộp từ module sở hữu — không lưu thành lịch), vòng quét kéo dài lịch lặp."""
 
-import re
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import field_validator
 
-from barista.api import Ctx, Day, Input, Invalid, NoInput, NotFound, field, fold, today, ui, zone, zone_label
+from barista.api import Ctx, Day, Input, Invalid, NoInput, NotFound, field, snake_from_name, today, ui, zone, zone_label
 from barista.modules.schedule import (
     BUSY,
     HORIZON,
@@ -37,32 +36,6 @@ from barista.modules.schedule import (
 TONES = {"blue": "Xanh dương", "green": "Xanh lá", "orange": "Cam", "red": "Đỏ", "purple": "Tím", "teal": "Xanh ngọc", "pink": "Hồng", "indigo": "Chàm",
          "gray": "Xám"}
 
-def code_from_name(name: str, taken: set[str] | frozenset[str] = frozenset(), limit: int = 30) -> str:
-    """Mã do MÁY đặt từ tên (ADR 0225): chữ HOA không dấu, số, gạch nối; trùng ``taken`` ⇒ -2, -3… (cùng luật ``kernel/text.code_from_name`` — module không
-    import ``barista.kernel``; bỏ bản này khi ``barista.api`` xuất hàm đó)."""
-    words = re.findall(r"[a-z0-9]+", fold(name))
-    base = ""
-    for w in words:
-        nxt = f"{base}-{w}" if base else w
-        if len(nxt) > limit - 3:   # chừa chỗ cho hậu tố -NN
-            break
-        base = nxt
-    base = (base or (words[0][: limit - 3] if words else "ma")).upper()
-    code, i = base, 2
-    while code in taken:
-        code, i = f"{base}-{i}", i + 1
-    return code
-
-
-def _kind_key(label: str, taken: set[str]) -> str:
-    base = code_from_name(label, limit=40).lower().replace("-", "_")
-    base = base if base[:1].isalpha() else f"loai_{base}"
-    key, i = base, 2
-    while key in taken:
-        key, i = f"{base}_{i}", i + 1
-    return key
-
-
 class KindIn(Input):
     label: str = field("Tên hiện ra", max_length=80, example="Họp nội bộ")
     key: str = field("Mã", "", max_length=40, example="meeting", placeholder="Máy đặt từ tên", group="Thêm chi tiết",
@@ -81,7 +54,7 @@ async def save_kind(ctx: Ctx, inp: KindIn) -> dict[str, Any]:
     key = inp.key.strip().lower()
     if not key and inp.label.strip():   # máy đặt mã từ tên (0225): loại trùng tên đã có ⇒ sửa loại đó
         key = await ctx.val("SELECT key FROM schedule.kinds WHERE core.vn_fold(btrim(label)) = core.vn_fold(btrim(%s)) LIMIT 1", (inp.label,)) or \
-            _kind_key(inp.label, {r["key"] for r in await ctx.all("SELECT key FROM schedule.kinds")})
+            snake_from_name(inp.label, {r["key"] for r in await ctx.all("SELECT key FROM schedule.kinds")})
     if not KIND_KEY.match(key) or not inp.label.strip():
         raise Invalid("Mã loại lịch: chữ thường không dấu, số, gạch dưới (bắt đầu bằng chữ); cần tên hiện ra")
     if inp.only_new:

@@ -201,6 +201,7 @@ def field(
     le: float | None = None,
     max_length: int | None = None,
     audit: bool = True,
+    secret: bool = False,
     aliases: tuple[str, ...] = (),
     agent: bool = True,
     group: str = "",
@@ -209,6 +210,8 @@ def field(
 ) -> Any:
     """Khai một trường: nhãn (cũng là tiêu đề cột Excel), loại hiển thị, lựa chọn, ví dụ cho mẫu Excel.
     ``audit=False``: nội dung không chép vào nhật ký thao tác (chỉ ghi cỡ + sha256) — file / ảnh mà quyền đọc thuộc nơi khác.
+    ``secret=True`` (2.22): GIÁ TRỊ BÍ MẬT người dán (khoá, token, địa chỉ lịch riêng) — như ``audit=False``, thêm: lệnh mang ô này không đi qua phiếu duyệt
+    (phiếu giữ nguyên đầu vào chờ tới lúc duyệt, người duyệt đọc được).
     ``aliases``: tên cột khác khi nhập Excel (sao kê ngân hàng ghi "Số tiền ghi có", "Diễn giải"…) — khớp như nhãn.
     ``options_with``: danh sách chọn (``options_query``) phụ thuộc vào các trường này của chính form (thường là trường ẩn điền sẵn, vd mã tin
     nhắn) — app gửi giá trị của chúng kèm lần tải danh sách (``GET /v1/options/{tên}?trường=giá trị``); server vẫn kiểm lại lúc chạy lệnh.
@@ -234,9 +237,14 @@ def field(
         gt=gt,
         le=le,
         max_length=max_length,
-        json_schema_extra={"ui": {k: v for k, v in ui.items() if v is not None}, **({} if audit else {"audit": False}),
+        json_schema_extra={"ui": {k: v for k, v in ui.items() if v is not None}, **({} if audit and not secret else {"audit": False}), **({"secret": True} if secret else {}),
                            **({} if agent else {"agent": False})},
     )
+
+
+def has_secret(model: type[BaseModel]) -> bool:
+    """Đầu vào có ô bí mật (``field(secret=True)``) không."""
+    return any(isinstance(f.json_schema_extra, dict) and f.json_schema_extra.get("secret") is True for f in model.model_fields.values())
 
 
 def validator_kind(metadata: list[Any]) -> str | None:

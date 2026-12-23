@@ -62,7 +62,7 @@ from barista.kernel import (
     vocab,
 )
 from barista.kernel import teams as team_tree
-from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL, Money
+from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL, Money, has_secret
 from barista.kernel.forms import field_specs
 from barista.kernel.principal import ACTIONS, system_principal
 from barista.kernel.text import code_from_name, snake_from_name
@@ -1185,9 +1185,9 @@ async def _rule_access(ctx: Ctx, inp: SetRule) -> str | None:
 
 
 def _ruleable(op: registry.Op | None) -> bool:
-    """Lệnh đặt luật duyệt được: lệnh nghiệp vụ + lệnh quản trị (0029: đổi quyền / vai / luật qua chủ tài khoản). Lệnh lõi (duyệt phiếu, thông báo…)
-    và lệnh nội bộ thì không."""
-    return op is not None and op.kind == "command" and not op.internal and op.module != "core"
+    """Lệnh đặt luật duyệt được: lệnh nghiệp vụ + lệnh quản trị (0029: đổi quyền / vai / luật qua chủ tài khoản). Lệnh lõi (duyệt phiếu, thông báo…),
+    lệnh nội bộ và lệnh nhận khoá / địa chỉ bí mật (``field(secret=True)``) thì không."""
+    return op is not None and op.kind == "command" and not op.internal and op.module != "core" and not has_secret(op.input)
 
 
 @m.command("set_rule",
@@ -1195,9 +1195,9 @@ def _ruleable(op: registry.Op | None) -> bool:
            resource="core.admin", action="manage", title="Đặt luật duyệt cho lệnh", sensitive=_rule_access)
 async def set_rule(ctx: Ctx, inp: SetRule) -> dict[str, Any]:
     """Luật của chính lệnh này mặc định qua chủ tài khoản (0029) ⇒ bỏ bảo vệ của lệnh quản trị cũng phải duyệt."""
-    if not _ruleable(registry.get(inp.command)):
-        raise Invalid("Chỉ đặt luật duyệt cho lệnh nghiệp vụ / quản trị")
     was = await ctx.val("SELECT chain FROM core.approval_rules WHERE command = %s", (inp.command,))
+    if not _ruleable(registry.get(inp.command)) and (inp.chain or not was):   # luật đã có từ trước thì vẫn bỏ được
+        raise Invalid("Chỉ đặt luật duyệt cho lệnh nghiệp vụ / quản trị, và không cho lệnh nhận khoá bí mật")
     if inp.chain:
         await ctx.exec(
             """INSERT INTO core.approval_rules (command, chain) VALUES (%s, %s)
@@ -2845,6 +2845,19 @@ async def ensure_owner(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return {"owners": [str(u) for u in await _first_owner(ctx)]}
 
 
+class MembersLeft(Input):
+    user_ids: list[UUID] = field("Người", max_length=1000)
+
+
+@m.command("members_left", resource="core.admin", action="manage", title="Báo người đã rời công ty", internal=True, agent="deny")
+async def members_left(ctx: Ctx, inp: MembersLeft) -> dict[str, int]:
+    """Thành viên bị gỡ / khoá NGOÀI ``update_member`` (công ty dịch vụ đổi người phụ trách — ``kernel/tenancy``) ⇒ cùng sự kiện nghỉ việc: token, link, kết nối cá
+    nhân ở công ty này thu hồi như nhau."""
+    for uid in inp.user_ids:
+        ctx.emit("admin.member_deactivated", user_id=uid)
+    return {"people": len(inp.user_ids)}
+
+
 # ── Gói cấu hình công ty (ADR 0263 mục C): xuất / so / nhập — tài nguyên do module khai (``Module.config``), máy so ở ``kernel/config_bundle`` ──
 # Mỗi truy vấn ``config_*`` trả mục ĐÚNG dạng đầu vào của lệnh ghi (khoá tự nhiên, người theo email, đã chuẩn hoá như lệnh lưu) — xuất lại sau khi nhập ra
 # đúng các mục đó. Trợ lý không dùng (agent="deny"): đây là đường ống của tệp cấu hình, không phải câu hỏi của người.
@@ -3493,7 +3506,9 @@ class SyncGroups(Input):
     groups: dict[str, list[str]]  # email nhóm → email thành viên (ghi đè từng nhóm)
 
 
-@m.command("sync_groups", resource="core.admin", title="Đồng bộ thành viên nhóm nguồn ngoài", internal=True, agent="deny")
+@m.command("sync_groups", resource="core.admin", title="Đồng bộ thành viên nhóm nguồn ngoài", internal=True, agent="deny", family="external_docs",
+           why="Gói nối kho tệp ngoài (consumes \"external_docs\") chép thành viên các nhóm được chia sẻ tệp ở nguồn — không người bấm. Ghi core.identity_groups, "
+               "chỉ dùng để so quyền đọc tài liệu từ nguồn ngoài (kb.documents); không thêm người vào công ty, không đổi vai hay quyền")
 async def sync_groups(ctx: Ctx, inp: SyncGroups) -> dict[str, Any]:
     for group, members in inp.groups.items():
         g = group.lower()

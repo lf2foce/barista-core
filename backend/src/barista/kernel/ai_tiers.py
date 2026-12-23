@@ -22,6 +22,7 @@ from barista.kernel.core_ops import m
 from barista.kernel.errors import Invalid, NotFound
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
+from barista.kernel.text import money
 
 POLICY = "core.ai_policy"
 registry.OPERATOR_RESOURCES.add(POLICY)
@@ -59,7 +60,7 @@ def _model_label(spec: str | None) -> str:
 
 
 def tokens_text(n: Any) -> str:
-    return "Không giới hạn" if n is None else f"{int(n):,}".replace(",", ".") + " token"
+    return "Không giới hạn" if n is None else money(int(n)) + " token"
 
 
 def _by() -> Any:

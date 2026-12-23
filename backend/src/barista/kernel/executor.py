@@ -56,6 +56,7 @@ from barista.kernel import (
 )
 from barista.kernel.agent_policy import Caller, Company, Decision, Run, decide, risk_of
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound, OpError
+from barista.kernel.fields import has_secret
 from barista.kernel.principal import Principal
 
 log = logging.getLogger("barista.executor")
@@ -364,6 +365,11 @@ class Ctx:
         caller = sealed(self)[2]
         if caller and owner != caller:
             raise Denied(f"{what} thuộc module {owner} — module {caller} không được đụng qua hợp đồng hệ thống")
+
+    async def job_on(self, name: str) -> bool:
+        """Việc tự chạy ``<module này>.<name>`` (``Module.background``) có đang BẬT ở công ty không (2.22) — để màn của module nói thẳng "đang tắt" kèm nút
+        bật. Khung chạy của lõi tự bỏ qua công ty chưa bật; module không dùng câu này để tự lọc."""
+        return await background.is_on(self.conn, self.p.tenant_id, f"{self.module}.{name}")
 
     def after_commit(self, fn: Callable[[], Awaitable[None]]) -> None:
         self.after.append(fn)
@@ -1393,6 +1399,7 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
     autorun = False   # trợ lý chạy THẲNG một lệnh được công ty nới (0143) — nhật ký ghi ref="autorun"
     given_key = key   # khoá như người gọi gửi — lần chạy lại sau bước chuẩn bị nhận đúng khoá này (bên dưới ``key`` thành khoá theo người gọi)
     need_prepare = False
+    zone = clock.zone()   # bước chuẩn bị chạy NGOÀI giao dịch công ty vẫn tính ngày giờ theo múi công ty (0169) — lấy trong giao dịch bên dưới
     res: Result | None = None
     seat: seat_gate.Seat | None = None
     spend_ref: str | None = None   # khoản giữ chỗ ngân sách ghế của lần gọi này (ADR 0284)
@@ -1445,6 +1452,7 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                     if on_done is not None and replayed_res.status in ("ok", "pending_approval"):
                         await on_done(conn, replayed_res)
                     return replayed_res
+            zone = clock.zone()
             ctx = core_ctx(conn, p, module=op.module, files=files or {}, background=background,
                            prepared=None if prepared is _UNPREPARED else prepared)
             status, out, note = "ok", None, ""
@@ -1478,6 +1486,8 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
                     spend_ref = ref
                 else:
                     spend_ref = seat_ref
+            if chain and has_secret(op.input):   # luật đặt trước khi lệnh có ô bí mật: phiếu giữ nguyên đầu vào cho người duyệt đọc ⇒ không gửi
+                raise Denied(f"“{op.title}” nhận khoá bí mật nên không gửi qua phiếu duyệt được; nhờ quản trị bỏ luật duyệt của lệnh này")
             if chain:
                 brief = await _brief_for_approval(conn, p, op, model, payload)
                 if what and not brief["changes"]:   # mô tả của luật duyệt (``sensitive``) là "đổi gì" — thẻ phiếu hiện nó như dòng thay đổi
@@ -1557,7 +1567,8 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
     prepared_outside = False
     try:
         async with asyncio.timeout(previews.EXTERNAL_DECISION_S if need_prepare else None):
-            value = await op.prepare(_prep(p, op.module, files), model)
+            with clock.using(zone):
+                value = await op.prepare(_prep(p, op.module, files), model)
             prepared_outside = True
             finished = await _run(p, name, inp, key=given_key, quiet=quiet, expect_basis=expect_basis, edited=edited, files=files, attended=attended,
                                   background=background, keep_output=keep_output, prepared=value, dry_run=dry_run, claim=claim, on_prepare=on_prepare,
@@ -1724,10 +1735,12 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
             if uses_prep:
                 # Kiểm gói và quyền trước khi cho bước chuẩn bị đọc dữ liệu hay mở kết nối.
                 async with db.tenant_tx(p, read_only=True) as conn:
+                    zone = clock.zone()
                     await packs.require(conn, p.tenant_id, op)
                     if op.family != "plug" and p.via == "agent" and await agent_denied(conn, p, op):
                         raise Denied(f"Trợ lý không được xem “{op.title}” theo chính sách công ty")
-                prepared = await op.prepare(_prep(p, op.module), model)
+                with clock.using(zone):
+                    prepared = await op.prepare(_prep(p, op.module), model)
             else:
                 prepared = await op.prepare(p, model)
         async with db.tenant_tx(p, read_only=True) as conn:

@@ -14,8 +14,10 @@ import pytest
 from barista import seed, sweeps
 from barista.agent import morning
 from barista.config import Settings
+from barista.db import db
 from barista.kernel import background, events, executor, loader, registry
 from barista.kernel.clock import today
+from barista.kernel.executor import core_ctx
 from tests.conftest import Who, approved, background_on, fresh_phone, ok, owner_val, q
 
 loader.load()
@@ -109,6 +111,17 @@ async def test_a_new_company_with_business_data_stays_silent_until_jobs_are_enab
     assert await owner_val("SELECT count(*) FROM core.audit_log WHERE tenant_id = %s AND system AND command = 'leadflow.enforce_sla'", (tid,)) == 0
 
 
+async def test_a_module_can_tell_whether_its_own_job_is_on() -> None:
+    """``Ctx.job_on`` (2.22): màn của module nói thẳng việc tự chạy của nó đang tắt — hỏi được việc của CHÍNH NÓ, theo tên ngắn đã khai."""
+    tid, domain = await _fresh_company()
+    admin = await seed.who(tid, "admin", domain)
+    async with db.tenant_tx(admin) as conn:
+        assert not await core_ctx(conn, admin, module="flow").job_on("reminders")
+    await background_on(tid, "flow.reminders")
+    async with db.tenant_tx(admin) as conn:
+        assert await core_ctx(conn, admin, module="flow").job_on("reminders") and not await core_ctx(conn, admin, module="crm").job_on("reminders")
+
+
 async def test_listeners_of_a_background_job_get_no_work_until_the_company_enables_it(who: Who) -> None:
     """Bên nghe thuộc việc nền (động cơ luật tự động) không nhận việc ở công ty chưa bật — lọc lúc ghi sự kiện, MỘT chỗ; bên nghe giữ nhất quán vẫn nhận."""
     tid, domain = await _fresh_company()
@@ -121,7 +134,6 @@ async def test_listeners_of_a_background_job_get_no_work_until_the_company_enabl
         return await owner_val("""SELECT count(*) FROM core.deliveries d JOIN core.events e ON e.id = d.event_id
                                   WHERE d.tenant_id = %s AND d.subscriber = 'flow.run_automations' AND e.type = %s""", (tenant, trigger))
 
-    from barista.db import db
     for p, expect in ((sale1, 0), (await who("sale1"), 1)):                         # công ty mới: 0 việc giao; công ty của bộ test (đã bật): có
         had = await deliveries(p.tenant_id)
         async with db.tenant_tx(p) as conn:
@@ -174,7 +186,6 @@ async def _switch(tenant_id: UUID, job: str, on: bool) -> None:
 
 async def _probe_deliveries(p: Any, n: int = 1) -> list[int]:
     """``n`` việc giao cho bên nghe của việc nền "luật tự động" (cò dò không chạm nghiệp vụ nào; công ty chưa có luật ⇒ bên nghe chạy mà không làm gì)."""
-    from barista.db import db
     trigger = next(t for t in registry.TRIGGERS if all(s.event_type != t for s in registry.SUBSCRIBERS.values()))
     tag = uuid.uuid4().hex
     async with db.tenant_tx(p) as conn:
@@ -186,7 +197,6 @@ async def _probe_deliveries(p: Any, n: int = 1) -> list[int]:
 
 
 async def _state(ids: list[int]) -> list[tuple[str, int]]:
-    from barista.db import db
     async with db.owner.connection() as conn:
         cur = await conn.execute("SELECT status, attempts FROM core.deliveries WHERE id = ANY(%s) ORDER BY id", (ids,))
         return [(r["status"], r["attempts"]) for r in await cur.fetchall()]

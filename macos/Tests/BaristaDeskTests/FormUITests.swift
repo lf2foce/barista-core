@@ -9,6 +9,28 @@ struct FormUITests {
         return try! JSONDecoder().decode(FieldSpec.self, from: Data(json.utf8))
     }
 
+    @Test func aFinishedCommandOpensTheResultTheServerNames() throws {
+        let head = #"{"command":"c","title":"T","description":"","importable":false,"fields":[]"#
+        let spec = try JSONDecoder().decode(FormSpec.self, from: Data((head + #","shows":["schedule.outside","once_link"]}"#).utf8))
+        let shown = try #require(spec.result(.object(["once_link": .string("u:t")])))
+        #expect(shown.query == "schedule.outside" && shown.input == ["once_link": .string("u:t")])
+        #expect(spec.result(.object(["summary": .string("xong")])) == nil && spec.result(nil) == nil)
+        let plain = try JSONDecoder().decode(FormSpec.self, from: Data((head + "}").utf8))   // server cũ không gửi ô này
+        #expect(plain.result(.object(["once_link": .string("u:t")])) == nil)
+    }
+
+    @Test func aButtonWithItsOwnQuestionNeverRunsAtOnce() throws {
+        func action(_ extra: String) throws -> ActionSpec {
+            try JSONDecoder().decode(ActionSpec.self, from: Data((#"{"command":"c","title":"T","style":"default","bind":{},"preset":{},"when":{},"importable":false"# + extra + "}").utf8))
+        }
+        func spec(_ confirm: String) throws -> FormSpec {
+            try JSONDecoder().decode(FormSpec.self, from: Data((#"{"command":"c","title":"T","description":"","importable":false,"fields":[],"confirm":""# + confirm + #""}"#).utf8))
+        }
+        #expect(try FormUI.runsAtOnce(action(""), spec("none")))
+        #expect(try !FormUI.runsAtOnce(action(#","confirm":"Ghi vào văn bản?""#), spec("none")))
+        #expect(try !FormUI.runsAtOnce(action(""), spec("consequence")))
+    }
+
     @Test func markModeFollowsTheMajority() {
         #expect(FormUI.markMode([field("a", required: true), field("b", required: true), field("c")]) == .optional)
         #expect(FormUI.markMode([field("a", required: true), field("b"), field("c"), field("d")]) == .star)

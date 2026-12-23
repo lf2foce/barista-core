@@ -248,7 +248,7 @@ async def test_lifespan_shutdown_interrupts_running_turns_before_the_pool_closes
         return await real_drain(grace, settle)
 
     monkeypatch.setattr(http_api, "db", SimpleNamespace(open=opened, close=closed))
-    monkeypatch.setattr(http_api.events, "run_forever", idle)
+    monkeypatch.setattr(http_api.background, "forever", idle)
     monkeypatch.setattr(http_api.files, "check_config", opened)   # kho tệp của bộ test không có khoá ký — không phải điều đang kiểm
     monkeypatch.setattr(mcp_server, "server", SimpleNamespace(session_manager=SimpleNamespace(run=mcp_run)))
     monkeypatch.setattr(turns, "drain", drain)

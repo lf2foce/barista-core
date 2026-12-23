@@ -105,6 +105,27 @@ async def test_a_customer_gets_only_packs_the_service_company_has() -> None:
     assert sorted(r for r in await owner_val("SELECT array_agg(pack) FROM core.tenant_packs WHERE tenant_id = %s", (client,))) == ["books", "talk"]
 
 
+async def test_someone_taken_off_a_customer_leaves_it_like_any_leaver() -> None:
+    """Gỡ hay khoá người ở công ty khách phát cùng sự kiện nghỉ việc như khoá ở màn Người dùng ⇒ token, link, kết nối cá nhân thu hồi; thêm lại không sống lại."""
+    a = await _service()
+    d = await owner_val("SELECT split_part(email, '@', 2) FROM core.users WHERE id = %s", (a.user_id,))
+    kt, client = await seed.who(a.tenant_id, "kt", d), uuid.uuid4()
+    assert a.user_id and kt.user_id
+    boss, both = [(a.user_id, "admin")], [(a.user_id, "admin"), (kt.user_id, "bookkeeper")]
+
+    async def left() -> int:
+        return await owner_val("SELECT count(*) FROM core.events WHERE tenant_id = %s AND type = 'admin.member_deactivated' AND payload->>'user_id' = %s",
+                               (client, str(kt.user_id)))
+
+    async with _ctx(a) as ctx:
+        await tenancy.ensure_company(ctx, client, "Khách đổi người phụ trách", packs=("books",))
+        assert (await tenancy.sync_members(ctx, client, members=both))["added"] == 2 and await left() == 0
+        assert (await tenancy.sync_members(ctx, client, members=boss))["removed"] == 1 and await left() == 1
+        await tenancy.sync_members(ctx, client, members=both)
+        assert await tenancy.deactivate_everywhere(ctx, kt.user_id) == 1 and await left() == 2
+        assert await tenancy.deactivate_everywhere(ctx, kt.user_id) == 0 and await left() == 2
+
+
 async def test_run_in_refuses_internal_admin_and_unknown_operations() -> None:
     a = await _service()
     client = uuid.uuid4()

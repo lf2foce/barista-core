@@ -336,6 +336,14 @@ async def test_a_pack_can_keep_the_mode_switch_for_itself(co: dict[str, Any], mo
     assert r.status == "invalid" and f"{KEY}.set_intake" in (r.error or "")
 
 
+async def test_a_pack_that_must_clean_up_first_keeps_the_removal_for_itself(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Thing, "remove_command", "connectors.check")
+    r = await executor.run(co["admin"], "connectors.remove", {"connection_id": str(co["cid"])})
+    assert r.status == "invalid" and Thing.label in (r.error or "") and "Thử kết nối" in (r.error or ""), "nói rõ màn nào, nút nào"
+    monkeypatch.setattr(Thing, "remove_command", "")
+    assert (await executor.run(co["admin"], "connectors.remove", {"connection_id": str(co["cid"])})).status == "ok"
+
+
 # ── Webhook CHUNG (api 1.66): một địa chỉ cho cả bản cài, khoá của bản cài, định tuyến theo khoá đã xác minh ──
 
 APP_KEY = "app-" + "z" * 30

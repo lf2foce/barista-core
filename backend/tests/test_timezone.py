@@ -47,7 +47,7 @@ LITERAL_ALLOWED = {"kernel/clock.py", "config.py"}
 # Bản gốc (ADR 0269) mang tên múi ở hai chỗ có từ trước 0169: mặc định của cột múi giờ công ty (core) + ngày hạch toán mặc định của bút toán (ledger);
 # migration MỚI không được thêm (SQL dùng ``core.tz()``).
 MIGRATION_LITERAL_ALLOWED = {"base/000_baseline/00_core.sql", "base/000_baseline/01_ledger.sql"}
-ZONEINFO_ALLOWED = {"kernel/clock.py"}
+ZONEINFO_ALLOWED = {"kernel/clock.py", "modules/schedule/ical.py"}   # ical: tệp lịch của ứng dụng khác tự nêu múi giờ của từng việc (ADR 0293)
 
 
 def _py_files() -> Iterator[tuple[str, Path]]:

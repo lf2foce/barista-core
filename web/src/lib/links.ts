@@ -2,6 +2,17 @@ import type { DetailLink } from "./types";
 
 // Liên kết file của trang chi tiết (DetailPage.links). Đường dẫn là của core (/v1/…); trình duyệt đi qua BFF /api/core (cookie phiên).
 
+/** Địa chỉ NGOÀI Barista mà máy chủ đưa (trang gọi, tệp gốc ở Google Drive…): chỉ https có tên máy chủ — `javascript:`, http, chuỗi lạ ⇒ null. */
+export function httpsUrl(raw: unknown): URL | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && u.hostname ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 /** PDF ⇒ mở xem ngay (inline, đúng trang); file khác ⇒ tải về. */
 export function isInlinePdf(l: Pick<DetailLink, "filename" | "page">): boolean {
   return (l.filename ?? "").toLowerCase().endsWith(".pdf") || (typeof l.page === "number" && !l.filename);

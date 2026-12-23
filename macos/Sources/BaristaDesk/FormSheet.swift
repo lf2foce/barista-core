@@ -61,6 +61,8 @@ struct FormSheet: View {
     @State private var key = UUID().uuidString  // chống bấm hai lần / gửi lại khi mạng chập
     /// Lệnh trả link cần mở (tham gia cuộc gọi — 0114): giữ hộp với một nút mở thật thay vì tự bật trình duyệt (giống web ``openLink``).
     @State private var link: (url: URL, host: String, message: String)?
+    /// Thẻ kết quả server chỉ định (``FormSpec.shows``) — hiện ngay trong hộp này, như web mở thẻ sau khi lệnh xong.
+    @State private var result: (request: OpenRequest, message: String)?
     @Environment(\.openURL) private var openURL
 
     /// ``once_open_url`` của kết quả lệnh — chỉ https, có tên máy chủ (không mở link lạ khác giao thức).
@@ -88,7 +90,9 @@ struct FormSheet: View {
     }
 
     var body: some View {
-        if let link { linkView(link) } else { formView }
+        if let link { linkView(link) }
+        else if let result { OpenSheet(api: api, request: result.request).onDisappear { onDone(result.message) } }
+        else { formView }
     }
 
     private func linkView(_ link: (url: URL, host: String, message: String)) -> some View {
@@ -188,7 +192,7 @@ struct FormSheet: View {
                     .padding(2)
                 }
             } else if spec != nil {
-                Text(spec?.effect ?? "Làm “\(action.title)” ngay bây giờ.").font(.t14).foregroundStyle(.secondary)
+                Text(consequence).font(.t14).foregroundStyle(.secondary)
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").font(.t14).foregroundStyle(.red)
@@ -263,7 +267,7 @@ struct FormSheet: View {
                         if let d = spec?.description, !d.isEmpty { Text(d) }
                     }
                 } else if visible.isEmpty, spec != nil {
-                    Section { Text(spec?.effect ?? "Làm “\(action.title)” ngay bây giờ.").foregroundStyle(.secondary) }
+                    Section { Text(consequence).foregroundStyle(.secondary) }
                 }
                 ForEach(blocks, id: \.key) { f in
                     Section {
@@ -638,6 +642,8 @@ struct FormSheet: View {
             })
     }
 
+    private var consequence: String { action.confirm ?? spec?.effect ?? "Làm “\(action.title)” ngay bây giờ." }
+
     // MARK: tải / gửi
 
     private func load() async {
@@ -693,8 +699,8 @@ struct FormSheet: View {
             chips = chip
             spec = s
             // không còn gì để điền: nút "instant" hoặc lệnh ĐẢO ĐƯỢC (server nói `confirm: "none"` — ADR 0253) ⇒ chạy luôn, không hộp xác nhận;
-            // lệnh phá huỷ / không đảo được ⇒ hộp nói hệ quả (`effect`).
-            if action.style == "instant" || s.confirm == "none", visible.isEmpty, submitter == nil, !embedded { await submit() }
+            // lệnh phá huỷ / không đảo được, hoặc nút tự nêu câu hỏi ⇒ hộp nói hệ quả.
+            if FormUI.runsAtOnce(action, s), visible.isEmpty, submitter == nil, !embedded { await submit() }
         } catch {
             self.error = error.localizedDescription
         }
@@ -736,6 +742,10 @@ struct FormSheet: View {
                     var summary = msg
                     if case .object(let o) = r.output, case .string(let s) = o["summary"], !s.isEmpty { summary = s }
                     link = (open.url, open.host, summary)
+                    return
+                }
+                if let shown = spec?.result(r.output), !embedded {
+                    result = (shown, msg)
                     return
                 }
                 onDone(msg)

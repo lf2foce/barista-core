@@ -4,7 +4,8 @@ loại vẫn đi cơ chế + luật duyệt riêng của nó (không cơ chế m
 * ỨNG DỤNG — hàng kiểu cửa hàng ứng dụng, ba nhóm: CÓ SẴN (gói năng lực: Khách hàng, Tài chính…), GÓI NGÀNH (Bất động sản, Hoa hồng, Đào tạo…) và
   APP BÊN NGOÀI — thứ ở ngoài NỐI VÀO Barista: ChatGPT / Claude của chính người xem (MCP, 0093) và app của công ty gọi vào bằng khoá riêng (``connect``, 0140).
   Quản trị thấy cả gói có thể thêm (dữ liệu của trang Store, bấm ⇒ trang gói có nút bật); người khác thấy gói công ty đang dùng. Gói lõi không hiện.
-* KẾT NỐI — chiều ngược lại, Barista NỐI RA lấy dữ liệu: nguồn dữ liệu của công ty (``connectors``, 0244); tài khoản cá nhân (Gmail, Lịch) chưa có.
+* KẾT NỐI — chiều ngược lại, Barista NỐI RA lấy dữ liệu: nguồn dữ liệu của công ty (``connectors``, 0244) và kết nối cá nhân của người xem (bộ nối khai
+  ``personal``, 0293 — lịch Google / Outlook / Apple); Gmail, Google Drive riêng, Canva chưa có.
 * KỸ NĂNG (``core.ai_skills``, 0198): cách trợ lý làm một việc — người xem thấy kỹ năng đang dùng cho vai mình.
 Phần của công ty đọc bằng CHÍNH truy vấn của module đó và quyền người xem; không có quyền ⇒ phần đó không hiện.
 Tầng hệ thống (gói, Store) không ở đây."""
@@ -12,7 +13,7 @@ Tầng hệ thống (gói, Store) không ở đây."""
 from typing import Any
 
 from barista.config import settings
-from barista.kernel import ai_skills, executor, oauth, packs, registry, ui
+from barista.kernel import ai_skills, connectors, executor, oauth, packs, registry, ui
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Denied, NotFound
 from barista.kernel.executor import Ctx
@@ -74,9 +75,9 @@ async def connections(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                       "open": {"query": "connectors.list", "input": {}}})
     if tiles:
         blocks.append(ui.b_tiles(tiles, "Của công ty", rows=True))
-    mine = [{"title": title, "subtitle": sub, "logo": logo, "badge": "Sắp có", "tone": "gray"} for title, sub, logo in PERSONAL]
+    mine = await _personal(ctx) + [{"title": title, "subtitle": sub, "logo": logo, "badge": "Sắp có", "tone": "gray"} for title, sub, logo in PERSONAL]
     return ui.card("Kết nối", [ui.b_tiles(mine, "Của bạn", rows=True), *blocks],
-                   subtitle="Nối tài khoản của bạn để trợ lý làm việc trên đó, bằng đúng quyền của bạn")
+                   subtitle="Tài khoản của bạn và nguồn dữ liệu của công ty đang nối vào Barista")
 
 
 @m.query("ai_link", resource=None, title="Dùng Barista trong ChatGPT / Claude", category="core")
@@ -100,10 +101,25 @@ async def disconnect_ai_apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return {"revoked": gone, "summary": "Đã ngắt các ứng dụng AI khỏi tài khoản" if gone else "Không có ứng dụng AI nào đang nối"}
 
 
-# tài khoản CÁ NHÂN nối được (kiểu Plugins của ChatGPT): CHƯA có cơ chế — mỗi người đăng nhập tài khoản của mình (OAuth), trợ lý dùng bằng quyền người đó.
-# Hiện để người dùng thấy chỗ; nút "+" chỉ có khi cơ chế xong (ADR riêng). (tên, mô tả, khoá biểu tượng)
-PERSONAL = (("Gmail", "Đọc, tìm và soạn thư", "gmail"), ("Google Drive", "Tài liệu, bảng tính, slide", "gdrive"),
-            ("Lịch Google", "Xem lịch, đặt lịch hẹn", "gcal"), ("Canva", "Thiết kế, ấn phẩm", "canva"))
+async def _personal(ctx: Ctx) -> list[dict[str, Any]]:
+    """Bộ nối CÁ NHÂN (ADR 0293): một ô mỗi bộ nối mà người xem mở được trang của gói. Đã nối mà không còn mở được trang (đổi vai, gói tắt) ⇒ vẫn có ô, mở
+    trang ngắt của lõi: thứ người ta tự nối thì họ luôn tự gỡ được."""
+    on, have, out = await packs.enabled(ctx.conn, ctx.p.tenant_id) | registry.always_on(), await connectors.mine(ctx), []
+    for key, kind in connectors.KINDS.items():
+        page = registry.OPS.get(kind.cls.page) if kind.cls.personal else None
+        got = have.get(key)
+        usable = page is not None and registry.MODULE_PACK.get(kind.owner, "base") in on | {"base"} and executor.allowed(ctx.p, page)
+        if page is None or not (usable or got):
+            continue
+        badge, tone = ("Nối", "accent") if got is None else ("Đang lỗi", "red") if got["failing"] else ("Đã nối", "green")
+        out.append({"title": kind.cls.label, "subtitle": kind.cls.about, "logo": kind.cls.logo, "badge": badge, "tone": tone,
+                    "open": {"query": kind.cls.page, "input": {}} if usable else {"query": "connectors.mine", "input": {"kind": key}}})
+    return out
+
+
+# tài khoản CÁ NHÂN sẽ nối được: mỗi người đăng nhập tài khoản của mình, trợ lý dùng bằng quyền người đó. Hiện để người dùng thấy chỗ; có bộ nối cá nhân thật
+# (``_personal``) thì bỏ khỏi đây. (tên, mô tả, khoá biểu tượng)
+PERSONAL = (("Gmail", "Đọc, tìm và soạn thư", "gmail"), ("Google Drive", "Tài liệu, bảng tính, slide", "gdrive"), ("Canva", "Thiết kế, ấn phẩm", "canva"))
 ROW_BADGE = {"on": ("Đang dùng", "green"), "available": ("Thêm", "accent")}   # nhãn nút bên phải theo trạng thái; "locked" giữ nhãn của Store (vd "Cần …", "Liên hệ")
 GROUPS = (("capability", "Có sẵn trong Barista"), ("industry", "Gói ngành"), ("company", "Riêng của công ty"))
 
@@ -148,7 +164,7 @@ m.workspace(Workspace("plugins", "Kết nối & kỹ năng", "puzzlepiece.extens
     Screen("plugin_apps", "Ứng dụng", "square.grid.2x2", "core.plugin_apps", tint="purple", pinnable=False,
            about="Ứng dụng có sẵn, gói ngành và app bên ngoài nối vào Barista (ChatGPT, Claude…); quản trị bấm vào để xem gồm gì và bật thêm."),
     Screen("connections", "Nguồn dữ liệu", "tray.and.arrow.down", "core.connections", tint="teal", pinnable=False,
-           about="Barista lấy dữ liệu từ đâu: nguồn dữ liệu của công ty (sheet, CRM cũ…) và sau này tài khoản của bạn (Gmail, Lịch)."),
+           about="Barista lấy dữ liệu từ đâu: lịch riêng và tài khoản của bạn, nguồn dữ liệu của công ty (sheet, CRM cũ…)."),
     Screen("my_skills", "Kỹ năng", "sparkles", "core.my_skills", tint="orange", pinnable=False,
            about="Những việc trợ lý của bạn biết làm theo cách của công ty."),
 ), order=95, fixed=True))

@@ -87,6 +87,8 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
   // ghi chú nhạt (muted / không tông) mà chỉ là chữ: gấp còn tiêu đề + một dòng, "Xem thêm" mở — không đẩy số xuống (rà bố cục 18/11).
   // Cảnh báo thật (warn / bad), callout có nút / tin soạn sẵn: luôn mở.
   const quiet = (tone === "muted" || !tone) && !actions.length && !draft;
+  const code = !/\s/.test(draft);   // một địa chỉ hay một mã (link phòng họp, địa chỉ lịch, Client ID) để chép đi: không gọi là tin nhắn
+  const link = /^https?:\/\/[^\s,]+$/.test(draft);
   const [open, setOpen] = useState(false);
   if (quiet && !open && (text || facts.length)) {
     const line = [text, ...facts].filter(Boolean).join(" · ");
@@ -112,8 +114,8 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
       ) : null}
       {draft ? (
         <div className="flex flex-col gap-1.5">
-          <span className="t12 text-muted-foreground">Tin nhắn gợi ý — anh/chị tự gửi</span>
-          <p className="t14 select-text whitespace-pre-wrap rounded-lg bg-surface p-2.5">{draft}</p>
+          {code ? null : <span className="t12 text-muted-foreground">Tin nhắn gợi ý — anh/chị tự gửi</span>}
+          <p className="t14 select-text wrap-anywhere whitespace-pre-wrap rounded-lg bg-surface p-2.5">{draft}</p>
         </div>
       ) : null}
       {actions.length || draft ? (
@@ -121,7 +123,7 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
           {actions.map((a) => (
             <button key={a.command + a.title} type="button" className={actionClass(a.style)} onClick={() => onAction(a)}>{a.title}</button>
           ))}
-          {draft ? <CopyButton text={draft} label="Sao chép tin" className="h-8" /> : null}
+          {draft ? <CopyButton text={draft} label={link ? "Sao chép link" : code ? "Sao chép" : "Sao chép tin"} className="h-8" /> : null}
         </div>
       ) : null}
     </div>

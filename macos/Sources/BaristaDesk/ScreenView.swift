@@ -1667,7 +1667,7 @@ struct DetailView: View {
     private var toolbar: some View {
         let links = desk == nil ? [] : (page.links ?? [])
         let actions = desk == nil ? [] : (page.actions ?? [])
-        if !links.isEmpty || !actions.isEmpty || (desk != nil && page.ask != nil) || isDocument {
+        if !links.isEmpty || !actions.isEmpty || (desk != nil && page.ask != nil) || page.external?.link != nil || isDocument {
             FlowRow(spacing: 8) {
                 if let ask = page.ask, let desk {
                     Button { desk.ask(ask.prompt); onClose?() } label: { Label(ask.title, systemImage: "sparkles") }
@@ -1683,6 +1683,10 @@ struct DetailView: View {
                 ForEach(links, id: \.path) { l in
                     let isPDF = (l.filename ?? "").lowercased().hasSuffix(".pdf")
                     Button { Task { await download(l) } } label: { Label(l.title, systemImage: isPDF ? "doc.richtext" : "arrow.down.doc") }
+                        .buttonStyle(.bordered)
+                }
+                if let external = page.external, let url = external.link {
+                    Link(destination: url) { Label(external.title, systemImage: "arrow.up.right.square") }
                         .buttonStyle(.bordered)
                 }
                 if isDocument {

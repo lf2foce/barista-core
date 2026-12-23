@@ -18,6 +18,7 @@ dependencies = [
     "pydantic-settings>=2.16.0",
     "pyjwt[crypto]>=2.10",
     "pypdf>=6.21.4",
+    "python-dateutil>=3.0.0",   # quy tắc lặp của lịch Google / Outlook / Apple (modules/schedule/ical.py) — đã có sẵn qua gói khác, khai vì lõi import thẳng
     "python-docx>=1.2.0",
     "python-multipart>=0.0.33",
     "python-pptx>=1.0.2",

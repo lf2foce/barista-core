@@ -1,6 +1,6 @@
 "use client";
 
-import { FileDown, FileText, FileUp, Sparkles } from "lucide-react";
+import { ExternalLink, FileDown, FileText, FileUp, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { KbIntakeDialog, PdfDialog } from "@/components/blocks/lazy";
 import { isInlinePdf, linkUrl } from "@/lib/links";
@@ -45,7 +45,7 @@ export function DetailView({ page, onClose, onChanged }: { page: DetailPage; onC
   return (
     <div className={cn("flex flex-col gap-4", isDoc && "max-w-[720px]")}>
       {page.subtitle ? <p className="t14 select-text text-muted-foreground">{page.subtitle}</p> : null}
-      {page.ask || page.actions.length || page.links.length || isDoc ? (
+      {page.ask || page.actions.length || page.links.length || page.external || isDoc ? (
         <div className="flex flex-wrap items-center gap-2">
           {page.ask ? (
             <button type="button" className={actionClass("primary")} onClick={() => { desk.ask(page.ask!.prompt); onClose?.(); }}>
@@ -90,6 +90,12 @@ export function DetailView({ page, onClose, onChanged }: { page: DetailPage; onC
               {l.title}
             </button>
           ))}
+          {page.external ? (
+            <a href={page.external.url} target="_blank" rel="noopener noreferrer" className={actionClass("default")}>
+              <ExternalLink className="size-3.5" aria-hidden />
+              {page.external.title}
+            </a>
+          ) : null}
           {isDoc ? <CopyButton text={`${page.title}\n\n${documentText}`} label="Sao chép cả tài liệu" /> : null}
           {/* nút huỷ / hết hiệu lực đứng CUỐI hàng, sau Tải — nút chính luôn là nút đầu tiên người thấy */}
           {page.actions.filter((a) => a !== replaceAction && a.style === "destructive").map((a) => (

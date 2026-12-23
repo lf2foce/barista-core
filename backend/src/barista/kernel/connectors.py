@@ -10,15 +10,19 @@ Lõi giữ mọi thứ không phụ thuộc hệ ngoài (bảng ``connectors.*``
   lô (con trỏ chưa tiến vì lần trước lỗi) không được ghi trùng.
 
 Mạng luôn NGOÀI giao dịch DB: kéo / thử kết nối chạy ở bước chuẩn bị của lệnh lõi (``prepare``), lệnh nhận chỉ ghi.
+
+KẾT NỐI CÁ NHÂN (ADR 0293, 2.22): bộ nối khai ``personal`` ⇒ mỗi kết nối thuộc MỘT người (``connections.person_id``) — người đó tự nối, tự ngắt ở trang của
+gói (``page``); quản trị và người khác không thấy (RLS), không nằm ở màn "Kết nối hệ thống ngoài". Người nghỉ việc ⇒ kết nối của họ bị xoá.
 """
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import ipaddress
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
@@ -93,10 +97,17 @@ class Connector:
     webhook: ClassVar[bool] = False        # nhận webhook VÀO ở ``/v1/hooks/connectors/<công ty>/<mã kết nối>``
     hook_headers: ClassVar[tuple[str, ...]] = ("x-webhook-token",)   # tiêu đề mang khoá tĩnh khi hệ ngoài không ký thân
     mode_command: ClassVar[str] = ""   # lệnh CỦA GÓI giữ việc đổi "chỉ ghi nhận" ↔ "chạy thật" (gói có luật riêng, vd một đường nhận lead) ⇒ màn lõi từ chối, chỉ đường
+    remove_command: ClassVar[str] = ""   # lệnh CỦA GÓI gỡ kết nối (gói phải dọn thứ đã chép về theo, vd tài liệu kèm quyền đọc) ⇒ màn lõi từ chối, chỉ đường (2.22)
     url_settings: ClassVar[tuple[str, ...]] = ()   # khoá cài đặt là ĐỊA CHỈ người nhập (vd "site_url") ⇒ lõi kiểm lúc lưu; gọi tới đó bằng ``client_for``
     # WEBHOOK CHUNG (api 1.66): nhà cung cấp chỉ cho MỘT địa chỉ webhook cho cả app (Meta) ⇒ cửa ``/v1/hooks/shared/<key>`` của bản cài, khoá kiểm là khoá
     # CỦA BẢN CÀI (không theo kết nối). Tin chỉ ĐÁNH THỨC kết nối sở hữu khoá định tuyến đã xác minh (``claims`` + ``Batch.claimed``) — dữ liệu đi lượt kéo.
     shared_hook: ClassVar[bool] = False
+    # KẾT NỐI CÁ NHÂN (2.22, ADR 0293): ``page`` = truy vấn của gói mở trang nối / ngắt; ``about`` một dòng + ``logo`` (khoá biểu tượng hãng của app) = ô của
+    # nó ở "Kết nối › Của bạn"
+    personal: ClassVar[bool] = False
+    page: ClassVar[str] = ""
+    about: ClassVar[str] = ""
+    logo: ClassVar[str] = ""
 
     @classmethod
     def claims(cls, settings: Mapping[str, Any]) -> list[str]:
@@ -118,7 +129,6 @@ class Connector:
     def route_keys(cls, payload: Any) -> list[str]:
         """Khoá định tuyến nêu trong một tin ở cửa chung (vd mã Trang của từng mục) — không ném lỗi, dạng lạ ⇒ []."""
         return []
-
 
     def __init__(self, secrets: Mapping[str, str], settings: Mapping[str, Any]) -> None:
         self.secret = dict(secrets)
@@ -148,6 +158,7 @@ class Delivery(Input):
     connection_id: UUID = ffield("Kết nối")
     item: dict[str, Any] = ffield("Mục", audit=False)
     via: Literal["pull", "hook"] = ffield("Đường vào", "pull")
+    person_id: UUID | None = ffield("Của ai (kết nối cá nhân)", None)
 
 
 @dataclass(frozen=True)
@@ -174,6 +185,8 @@ def register(cls: type[Connector], owner: str, receive: str) -> None:
         raise ValueError(f"bộ nối {cls.key}: nhận webhook thì phải khai khoá ``webhook`` (không có chế độ không kiểm)")
     if cls.shared_hook and any(getattr(cls, f).__func__ is getattr(Connector, f).__func__ for f in ("shared_check", "route_keys", "claims")):
         raise ValueError(f"bộ nối {cls.key}: bật webhook chung thì phải viết shared_check, route_keys và claims (không có cửa chung không kiểm)")
+    if cls.personal and (not cls.page or not cls.about or cls.webhook or cls.shared_hook):
+        raise ValueError(f"bộ nối cá nhân {cls.key}: phải khai ``page`` + ``about``, và chỉ kéo (chưa nhận webhook)")
     KINDS[cls.key] = Kind(cls, owner, receive)
 
 
@@ -315,7 +328,20 @@ def error_of(exc: BaseException) -> tuple[str, str, int]:
         return "transient", "Hệ ngoài không trả lời kịp", 0
     if isinstance(exc, httpx.HTTPError):
         return "transient", "Lỗi mạng khi gọi hệ ngoài", 0
+    if isinstance(exc, httpx.InvalidURL):
+        return "invalid", "Địa chỉ viết sai", 0
     return "other", f"Bộ nối lỗi ({type(exc).__name__})", 0
+
+
+@contextlib.contextmanager
+def human_errors() -> Iterator[None]:
+    """Bước chuẩn bị CHỈ ĐỌC (``prepare_writes=False``) của lệnh người đang bấm: hệ ngoài lỗi, mạng chậm, thiếu khoá ⇒ ``Invalid`` với câu người đọc được, không
+    thành "Lỗi hệ thống". Lỗi lập trình của bộ nối vẫn ném nguyên. KHÔNG dùng cho bước có ghi ra ngoài: ở đó lỗi mạng nghĩa là chưa biết đã ghi chưa. 2.22."""
+    from barista.kernel.errors import Invalid
+    try:
+        yield
+    except (ConnectorError, SecretsOff, TimeoutError, httpx.HTTPError, httpx.InvalidURL) as e:
+        raise Invalid(error_of(e)[1]) from None
 
 
 def b64(body: bytes) -> str:
@@ -324,19 +350,39 @@ def b64(body: bytes) -> str:
 
 # ── Gói gọi (qua ``barista.api.connectors``): lưu / liệt kê / mở kết nối của CHÍNH gói — họ ``connector``, đích kiểm ``owned_by`` ──
 # Thao tác đích ở module ``connectors`` của lõi; gọi bằng QUYỀN HỆ THỐNG trong Ctx của gói (module gọi là gói).
-_SAVE, _OF_KIND = "connectors.save", "connectors.of_kind"
+_SAVE, _OF_KIND, _TAKE, _DROP = "connectors.save", "connectors.of_kind", "connectors.take", "connectors.drop"
 
 
 async def save(ctx: Any, cls: type[Connector], *, label: str, settings: dict[str, Any] | None = None, secrets: dict[str, str] | None = None,
                connection_id: UUID | None = None, mode: str | None = None) -> dict[str, Any]:
     """Tạo (``connection_id`` None) hoặc sửa kết nối của bộ nối GÓI NÀY khai, từ lệnh có form của gói. Khoá rỗng = giữ khoá cũ. Trả
-    ``{connection_id, webhook_url}``. Gói khai ``m.consumes("connector")``."""
+    ``{connection_id, webhook_url}``. Gói khai ``m.consumes("connector")``. Bộ nối cá nhân: kết nối thuộc về CHÍNH người chạy lệnh."""
     return await ctx.call_system(_SAVE, kind=cls.key, label=label, settings=settings or {}, secrets=secrets or {}, connection_id=connection_id, mode=mode)
 
 
 async def connections(ctx: Any, cls: type[Connector]) -> list[dict[str, Any]]:
-    """Kết nối của bộ nối GÓI NÀY khai (không có khoá): id, label, status, mode, settings, last_ok_at, last_error."""
+    """Kết nối của bộ nối GÓI NÀY khai (không có khoá): id, label, status, mode, settings, last_ok_at, last_error, auto (công ty đang bật tự kéo theo lịch).
+    Bộ nối cá nhân: chỉ kết nối của chính người gọi."""
     return await ctx.call_system(_OF_KIND, kind=cls.key)
+
+
+async def take(ctx: Any, cls: type[Connector], connection_id: UUID, batch: Batch) -> int:
+    """Ghi NGAY một lô gói vừa kéo ở bước chuẩn bị (nút "Nối" / "Đọc lại" của gói) — cùng đường với lượt kéo theo lịch: giao từng mục cho lệnh nhận, ghi con
+    trỏ, giờ đạt, nhật ký. Khác lượt kéo nền: một mục lỗi ⇒ lệnh dừng với câu lỗi (người đang đứng chờ), không ghi gì. Trả số mục. 2.22."""
+    if batch.more:
+        raise ValueError("take chỉ nhận lô trọn (more=False) — lô còn tiếp thì để lượt kéo theo lịch")
+    return int((await ctx.call_system(_TAKE, kind=cls.key, connection_id=connection_id, items=batch.items, cursor=batch.cursor))["items"])
+
+
+async def drop(ctx: Any, cls: type[Connector], connection_id: UUID) -> str:
+    """Gỡ một kết nối của bộ nối GÓI NÀY khai (khoá, hàng chờ, nhật ký mất theo); bộ nối cá nhân: chỉ của chính người gọi. Trả tên kết nối. 2.22."""
+    return str((await ctx.call_system(_DROP, kind=cls.key, connection_id=connection_id))["label"])
+
+
+async def mine(ctx: Any) -> dict[str, dict[str, Any]]:
+    """{khoá bộ nối: {n, failing}} — kết nối CÁ NHÂN của người đang xem, cho ô "Của bạn" ở màn Kết nối."""
+    rows = await ctx.all("""SELECT kind, count(*) AS n, bool_or(fails > 0) AS failing FROM connectors.connections WHERE person_id = core.me() GROUP BY kind""")
+    return {r["kind"]: r for r in rows}
 
 
 async def open(prep: Any, connection_id: UUID) -> Connector:
@@ -350,9 +396,11 @@ async def open(prep: Any, connection_id: UUID) -> Connector:
         raise TypeError("connectors.open chỉ dùng ở bước chuẩn bị (prepare=) — không gọi hệ ngoài trong giao dịch")
     async with db.tenant_tx(principal.elevate(prep.p), read_only=True) as conn:
         try:
-            _, inst = await build(conn, connection_id, owner=prep.module)
+            row, inst = await build(conn, connection_id, owner=prep.module)
         except LookupError:
             raise NotFound("Không có kết nối này") from None
+    if row["person_id"] is not None and row["person_id"] != prep.p.user_id:   # đọc bằng quyền hệ thống ⇒ tự kiểm chủ của kết nối cá nhân
+        raise NotFound("Không có kết nối này")
     return inst
 
 

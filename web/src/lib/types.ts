@@ -65,6 +65,8 @@ export type ActionSpec = {
   confirm?: string;
   /** LUẬT XÁC NHẬN (ADR 0253, server nói): nút không còn ô nào và lệnh ĐẢO ĐƯỢC ⇒ chạy ngay khi chạm, báo kết quả (kèm Hoàn tác nếu có). Hộp xác nhận chỉ cho `confirm` (hệ quả). */
   instant?: boolean;
+  /** Thẻ kết quả cần mở của nút một chạm (nút có form thì đọc ở `FormSpec.shows`) — link `once_*` chỉ trả một lần, không mở là mất. */
+  shows?: FormSpec["shows"];
 };
 
 export type OpenSpec = { query: string; bind: Record<string, string>; title: string };
@@ -365,6 +367,8 @@ export type DetailPage = {
   actions: ActionSpec[];
   style: string | null;
   ask: AskSpec | null;
+  /** 0291: bản đúng nằm ở nguồn ngoài (vd Google Drive) ⇒ nút mở tệp gốc ở đó. */
+  external: { title: string; url: string } | null;
   /** 0102: có ⇒ vẽ trình xem bản gốc; `textRole: "extracted"` ⇒ các mục là chữ bóc / OCR (tab phụ), mặc định mở bản gốc. */
   original: DetailOriginal | null;
   textRole: string | null;

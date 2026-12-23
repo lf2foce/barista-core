@@ -37,6 +37,8 @@ FAMILIES = {
     ("health", "_collect"): "<module>.health_report — mỗi thao tác khai callers=(\"health\",); Sức khoẻ dữ liệu min_scope=all",
     ("connectors", "save"): "barista.api.connectors.save (0244): gói gọi connectors.save khai family=\"connector\" — đích kiểm owned_by theo module khai bộ "
                            "nối; gói phải consumes(\"connector\")",
+    ("connectors", "take"): "barista.api.connectors.take (0293): gói ghi ngay lô vừa kéo cho kết nối của bộ nối CHÍNH NÓ khai — family=\"connector\", owned_by",
+    ("connectors", "drop"): "barista.api.connectors.drop (0293): gói gỡ kết nối của bộ nối CHÍNH NÓ khai (kết nối cá nhân: của chính người gọi) — owned_by",
     ("connectors", "connections"): "barista.api.connectors.connections (0244): connectors.of_kind khai family=\"connector\", owned_by theo module khai bộ nối",
     ("flow", "_dated_rows"): "registry.DATE_SOURCES (m.date_source, ADR 0246): nguồn ngày khai callers=(\"flow\",) + why= — động cơ luật theo ngày đọc bản "
                              "ghi còn mở có ngày trong khoảng (mã, ngày, người phụ trách, trường an toàn); hành động chạy bằng quyền người đặt luật",

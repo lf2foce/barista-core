@@ -18,6 +18,7 @@ ty dịch vụ khác. Module phải khai ``m.consumes("tenancy")`` (không thì 
 đang có (``core.tenant_packs`` + gói luôn bật); ``run_in`` / ``query_in`` không chạy thao tác nội bộ và không chạm quản trị / quyền (``admin.*``, ``core.*``).
 """
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from barista.kernel.principal import system_principal
 
 __all__ = ["active_members", "deactivate_everywhere", "ensure_company", "gather", "query_in", "run_in", "set_ai", "sync_members"]
 
+log = logging.getLogger("barista.tenancy")
 NOT_FOR_TENANCY = ("admin", "core")   # run_in / query_in không đụng quản trị công ty khách (gói bật / tắt, quyền, thành viên) — đã có hàm hẹp riêng ở trên
 
 
@@ -108,6 +110,7 @@ async def sync_members(ctx: executor.Ctx, tenant_id: UUID, *, members: list[tupl
         removed = [r["user_id"] for r in await cur.fetchall()]
         if removed:
             await c.execute("DELETE FROM core.team_members WHERE tenant_id = %s AND user_id = ANY(%s)", (tenant_id, removed))
+    await _left(tenant_id, removed)
     # thành viên tới sau lần cài mặc định / chủ tài khoản vừa bị gỡ ⇒ công ty khách luôn có chủ tài khoản theo quy tắc của 0029
     executor.raise_for(await executor.run(system_principal(tenant_id), "admin.ensure_owner", {}))
     return {"added": added, "changed": changed, "removed": len(removed)}
@@ -137,9 +140,22 @@ async def deactivate_everywhere(ctx: executor.Ctx, user_id: UUID) -> int:
     async with db.owner_tx() as c:
         cur = await c.execute(
             """UPDATE core.memberships m SET active = false FROM core.tenants t
-               WHERE t.id = m.tenant_id AND t.provisioned_by = %s AND m.provided_by = %s AND m.user_id = %s AND m.active""",
+               WHERE t.id = m.tenant_id AND t.provisioned_by = %s AND m.provided_by = %s AND m.user_id = %s AND m.active RETURNING m.tenant_id""",
             (provider, provider, user_id))
-        return cur.rowcount
+        gone = [r["tenant_id"] for r in await cur.fetchall()]
+    for tid in gone:
+        await _left(tid, [user_id])
+    return len(gone)
+
+
+async def _left(tenant_id: UUID, user_ids: list[UUID]) -> None:
+    """Người vừa mất chỗ ở công ty khách ⇒ công ty đó thu hồi token, link, kết nối cá nhân của họ như khi khoá ở màn Người dùng. Quyền đã mất từ trước bước này;
+    bước này lỗi (công ty đang khoá ghi) thì ghi log, không làm hỏng việc gỡ."""
+    if not user_ids:
+        return
+    r = await executor.run(system_principal(tenant_id), "admin.members_left", {"user_ids": user_ids})
+    if not r.ok:
+        log.warning("tenancy: chưa thu hồi phần còn lại của %d người rời công ty %s (%s)", len(user_ids), tenant_id, r.error)
 
 
 async def _provided(tenant_id: UUID, provider: UUID) -> None:
