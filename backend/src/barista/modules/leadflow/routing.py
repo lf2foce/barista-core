@@ -3,8 +3,8 @@ giao + chụp hạn, hàng chờ, cửa nạp lead, khách quay lại, nhận le
 
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from datetime import date, datetime, timedelta
-from typing import Any, Literal
+from datetime import datetime, timedelta
+from typing import Any, Literal, LiteralString
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -34,12 +34,12 @@ from barista.modules.leadflow import (
     DRAINABLE,
     EPOCH,
     HANDOVER,
+    JUNK,
     OPEN,
     PARKED_LABEL,
     PLANNED,
     QUEUE_REASON,
     SOURCE_LABEL,
-    _lead_roles,
     _offering_code,
     _routing_on,
     _rule_for,
@@ -156,6 +156,13 @@ async def _recent(ctx: Ctx, offering_code: str, users: list[UUID], free: bool = 
     return {r["user_id"]: int(r["n"]) for r in rows}
 
 
+async def _behind(ctx: Ctx, users: list[UUID], days: int) -> dict[UUID, int]:
+    """Mỗi người đang để bao nhiêu lead QUÁ HẠN chăm sóc lại hơn ``days`` ngày (0294). Lead nạp từ hệ khác đang đỗ (0185) không tính."""
+    rows = await ctx.all("SELECT holder_id, count(*) AS n FROM leadflow.lead_state WHERE holder_id = ANY(%s) AND status = 'contacted' AND imported_at IS NULL"
+                         " AND followup_due < %s GROUP BY holder_id", (users, lf.clock() - timedelta(days=days)))
+    return {r["holder_id"]: int(r["n"]) for r in rows}
+
+
 async def _pick(ctx: Ctx, rule: dict[str, Any], offering_code: str = "", exclude: tuple[UUID, ...] = (), planned: tuple[UUID, ...] = ()) -> Pick:
     """MỘT cách tính cho cả chia tự động lẫn gợi ý người điều phối: bỏ người đã giữ lead, người chạm trần; luật theo thành viên ⇒ chỉ hạng cao
     nhất còn chỗ, trong hạng chia theo số lead đã nhận 30 ngày / trọng số (hoặc tải / trọng số); không thì xoay vòng (nhận lâu nhất trước) hoặc
@@ -176,6 +183,17 @@ async def _pick(ctx: Ctx, rule: dict[str, Any], offering_code: str = "", exclude
         open_ones = [u for u in open_ones if held.get(u, 0) < rule["max_open"]]
     if not open_ones:
         return Pick(None, "cap", load, {})
+    idle: dict[str, Any] = {}
+    if rule.get("stale_days"):   # người để lead quá hạn chăm sóc lại (0294): bỏ qua; ai cũng quá hạn ⇒ người ít nhất, không để lead kẹt vì luật này
+        behind = await _behind(ctx, open_ones, int(rule["stale_days"]))
+        fine = [u for u in open_ones if not behind.get(u)]
+        if fine:
+            idle = {"stale_skipped": len(open_ones) - len(fine)} if len(fine) < len(open_ones) else {}
+            open_ones = fine
+        else:
+            least_behind = min(behind.values())
+            idle = {"stale_least": least_behind}
+            open_ones = [u for u in open_ones if behind[u] == least_behind]
     plan = rule.get("plan_code") or ""
     mem = await _members_of(ctx, offering_code, open_ones, plan) if rule.get("receivers") == "members" and (offering_code or plan) else {}
     tier = min((mem[u]["tier"] for u in open_ones if u in mem), default=None)
@@ -196,7 +214,7 @@ async def _pick(ctx: Ctx, rule: dict[str, Any], offering_code: str = "", exclude
         chosen = min(open_ones, key=lambda u: ((load.get(str(u), 0) if least else recent.get(u, 0)) / mem[u]["weight"], last.get(u, EPOCH), str(u)))
     else:
         chosen = min(open_ones, key=lambda u: (load.get(str(u), 0) if least else 0, last.get(u, EPOCH), str(u)))
-    basis: dict[str, Any] = {"strategy": rule["strategy"], "candidates": len(cands), "open": len(open_ones), "uncalled": load.get(str(chosen), 0)}
+    basis: dict[str, Any] = {"strategy": rule["strategy"], "candidates": len(cands), "open": len(open_ones), "uncalled": load.get(str(chosen), 0), **idle}
     if tier is not None:
         basis |= {"tier": tier, "weight": mem[chosen]["weight"], "recent": recent.get(chosen, 0), "recent_days": RECENT_DAYS}
     if (seen := last.get(chosen)) is not None and seen <= soon:
@@ -216,7 +234,8 @@ async def _via_members(ctx: Ctx, rule: dict[str, Any], offering_code: str, user:
 
 
 SNAPSHOT = ("first_call_min", "followup_hours", "max_recalls", "work_open_min", "work_close_min", "calendar", "min_talk_s", "remind_before_min",
-            "escalate", "grace_min", "accept_min", "hide_contact", "off_hours", "duty_open_min", "duty_close_min", "receivers", "reopen_lost", "queue_escalate_min")
+            "escalate", "grace_min", "accept_min", "hide_contact", "off_hours", "duty_open_min", "duty_close_min", "receivers", "reopen_lost", "queue_escalate_min",
+            "followup_recall_hours")
 
 
 def _snapshot(rule: dict[str, Any]) -> dict[str, Any]:
@@ -270,11 +289,11 @@ async def _recalled(ctx: Ctx, holder: UUID | None, offering_code: str, why: str 
 
 async def _queue(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, team_id: UUID | None, why: str,
                  rule: dict[str, Any] | None, holders: tuple[UUID, ...] = (), recalls: int = 0, qualified_by: UUID | None = None,
-                 step_seq: int | None = None, notify: bool = True) -> None:
+                 step_seq: int | None = None, notify: bool = True, queue_user: UUID | None = None, data: dict[str, Any] | None = None) -> None:
     """Đưa lead về hàng chờ của ``team_id`` (đội đó thấy + chia; trống = hàng chờ cả công ty). Đã nằm hàng chờ rồi ⇒ im lặng (vòng quét thử lại
-    không báo lặp). Lead nạp từ hệ khác đang ĐỖ (``imported_at`` — 0185) mà Barista đưa vào hàng chờ ⇒ thành lead sống (xoá dấu), tuổi hàng chờ tính từ bây giờ. Ghi trong một lần nạp lịch sử (``ctx.historical``) ⇒ dòng mang dấu đỗ. Hàng chờ có CHỦ (``queue_team_id``) và có TUỔI (``queued_at``): vòng quét báo chủ khi lead nằm quá hạn của luật (0153)."""
+    không báo lặp). Lead nạp từ hệ khác đang ĐỖ (``imported_at`` — 0185) mà Barista đưa vào hàng chờ ⇒ thành lead sống (xoá dấu), tuổi hàng chờ tính từ bây giờ. Ghi trong một lần nạp lịch sử (``ctx.historical``) ⇒ dòng mang dấu đỗ. Hàng chờ có CHỦ (``queue_team_id``) và có TUỔI (``queued_at``): vòng quét báo chủ khi lead nằm quá hạn của luật (0153). ``queue_user`` (0294): hàng chờ của MỘT người — người phụ trách chiến dịch chia lead này; báo riêng người đó."""
     cur = await ctx.one("SELECT status, queue_reason, step_seq FROM leadflow.lead_state WHERE lead_id = %s FOR UPDATE", (lead_id,))
-    if cur is not None and cur["status"] == "queued" and "invited" not in (why, cur["queue_reason"]) \
+    if cur is not None and cur["status"] == "queued" and cur["queue_reason"] and "invited" not in (why, cur["queue_reason"]) \
             and (step_seq is None or step_seq == cur["step_seq"]):
         return
     if why != "invited":
@@ -282,28 +301,60 @@ async def _queue(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, team_
     await ctx.call_system("crm.place", lead_id=lead_id, owner_id=None, team_id=team_id, reason=f"Vào hàng chờ: {QUEUE_REASON[why]}")
     await ctx.exec(
         """INSERT INTO leadflow.lead_state (lead_id, offering_code, source, status, holder_id, holders, rule_id, rule, recalls, queue_reason, qualified_by,
-                                            queued_at, queue_team_id, imported_at, step_seq, step_since)
-           VALUES (%s, %s, %s, 'queued', NULL, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, CASE WHEN %s::int IS NOT NULL THEN now() END)
+                                            queued_at, queue_team_id, queue_user_id, imported_at, step_seq, step_since)
+           VALUES (%s, %s, %s, 'queued', NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, CASE WHEN %s::int IS NOT NULL THEN now() END)
            ON CONFLICT (lead_id) DO UPDATE SET status = 'queued', holder_id = NULL, rule_id = EXCLUDED.rule_id, rule = EXCLUDED.rule,
                recalls = EXCLUDED.recalls, queue_reason = EXCLUDED.queue_reason, first_call_due = NULL, accept_due = NULL, remind_at = NULL,
                breached_at = NULL, recall_at = NULL, qualified_by = coalesce(EXCLUDED.qualified_by, lead_state.qualified_by), queued_at = EXCLUDED.queued_at,
-               queue_team_id = EXCLUDED.queue_team_id, queue_escalated_at = NULL, queue_escalations = 0, via_team_id = NULL, via_members = false,
+               queue_team_id = EXCLUDED.queue_team_id, queue_user_id = EXCLUDED.queue_user_id, queue_escalated_at = NULL, queue_escalations = 0,
+               via_team_id = NULL, via_members = false,
                imported_at = EXCLUDED.imported_at, hold_until = NULL, step_seq = coalesce(EXCLUDED.step_seq, lead_state.step_seq),
                step_since = CASE WHEN EXCLUDED.step_seq IS NULL OR EXCLUDED.step_seq IS NOT DISTINCT FROM lead_state.step_seq THEN lead_state.step_since
                                  ELSE EXCLUDED.step_since END, updated_at = now()""",
         (lead_id, offering_code, source, list(holders), rule and rule["id"], Jsonb(_snapshot(rule) if rule else {}), recalls, why, qualified_by,
-         lf.clock(), team_id, ctx.historical, step_seq, step_seq))
-    await _event(ctx, lead_id, "queued", data={"reason": why, **({"step": step_seq} if step_seq else {})})
-    if notify:
+         lf.clock(), team_id, queue_user, ctx.historical, step_seq, step_seq))
+    await _event(ctx, lead_id, "queued", data={"reason": why, **({"step": step_seq} if step_seq else {}), **(data or {})})
+    if notify and queue_user:
+        await _tell_boss(ctx, queue_user, 1, offering_code)
+    elif notify:
         await ctx.notify_team(team_id, kind="lead_queue", title=f"Lead chờ chia{f' ({offering_code})' if offering_code else ''}", body=QUEUE_REASON[why],
                               push="Có lead mới chờ đội chia", open={"query": "leadflow.queue", "input": {}})
+
+
+async def _tell_boss(ctx: Ctx, user: UUID, n: int, offering_code: str = "") -> None:
+    """Báo người phụ trách chiến dịch: có lead chờ chính họ chia (0294) — không tên / SĐT khách trong tin."""
+    await ctx.notify([user], kind="lead_queue", title=f"{n} lead của chiến dịch chờ anh/chị chia{f' ({offering_code})' if offering_code else ''}",
+                     push=f"{n} lead của chiến dịch chờ anh/chị chia", open={"query": "leadflow.campaign_queue", "input": {}})
+
+
+async def campaign_bosses(ctx: Ctx, campaign_ids: set[UUID]) -> dict[UUID, UUID]:
+    """{chiến dịch: người phụ trách CHIA ĐƯỢC lead} (0294): người đó đang hoạt động, không nghỉ phép và vai có quyền ghi "Chia lead của chiến dịch mình
+    phụ trách". Gói Marketing tắt / chiến dịch không có người như vậy ⇒ không có trong kết quả."""
+    if not campaign_ids or not await lf.campaign_dispatch(ctx):
+        return {}
+    got = await ctx.call_system_optional("mkt.campaign_owners", campaign_ids=sorted(campaign_ids, key=str)) or {}
+    owners = {UUID(k): v["owner_id"] for k, v in got.items() if v["owner_id"]}
+    able = {r["user_id"] for r in await ctx.all(
+        """SELECT mb.user_id FROM core.memberships mb WHERE mb.active AND mb.user_id = ANY(%s)
+             AND EXISTS (SELECT 1 FROM core.grants g WHERE g.role = mb.role AND g.resource = 'leadflow.campaign' AND 'write' = ANY(g.actions))""",
+        (list(set(owners.values())),))} if owners else set()
+    gone = await away(ctx, able)
+    return {c: u for c, u in owners.items() if u in able and str(u) not in gone}
+
+
+@dataclass
+class Handed:
+    """Một lead vừa giao trong một LÔ (0294): để mỗi người nhận chỉ một tin gộp."""
+    user: UUID
+    due: datetime | None
+    quiet: bool
 
 
 async def _assign_to(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, chosen: UUID, rule: dict[str, Any] | None, *,
                      holders: tuple[UUID, ...] = (), recalls: int = 0, reason: str = "Chia tự động",
                      data: dict[str, Any] | None = None, duty: bool = False, qualified_by: UUID | None = None,
                      via_team: UUID | None = None, via_members: bool = False, place: bool = True, step_seq: int | None = None,
-                     accepted: bool = False) -> UUID:
+                     accepted: bool = False, batch: list[Handed] | None = None) -> UUID:
     """Giao lead + CHỤP hạn theo luật (hạn bấm nhận, nhắc, hạn gọi — tính từ BÂY GIỜ trong giờ của người nhận: giao lúc đêm ⇒ hạn đủ phút từ giờ mở
     cửa, không ai nhận lead "đã trễ"; lead đội trực ⇒ giờ trực ∪ giờ làm việc). Không có luật ⇒ giao nhưng không có hạn.
     ``place=False``: người phụ trách bên Khách đã đổi trong cùng giao dịch (``crm.assign`` → ``follow_owner``) — chỉ ghi phần chia lead.
@@ -311,10 +362,14 @@ async def _assign_to(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, c
     Lead nạp từ hệ khác đang ĐỖ (``imported_at`` — 0185) ⇒ từ đây là lead SỐNG theo luật Barista (xoá dấu), hạn tính từ bây giờ. Ngược lại,
     chia trong một lần nạp lịch sử (``ctx.historical`` — vd nạp lead cũ qua cửa nạp lead) ⇒ dòng mang dấu đỗ ngay: mọi trạng thái chia ghi lúc nạp là tham chiếu.
     Luật có BẬC (0264): lead ở bậc ``step_seq`` (không nêu ⇒ bậc đang ở, lead mới ⇒ bậc 1), hạn giữ tính từ lúc nhận; lời mời còn mở đóng lại.
-    ``accepted``: người nhận đã cam kết (nhận lời mời) ⇒ không thêm bước bấm nhận."""
+    ``accepted``: người nhận đã cam kết (nhận lời mời) ⇒ không thêm bước bấm nhận.
+    ``batch``: đang giao một lô ⇒ không báo từng lead, ghi vào danh sách để bên gọi báo gộp.
+    Luật "khách cũ chỉ giữ khi người đang chăm nằm trong danh sách nhận" (0294) ⇒ lead sang người nhận, còn KHÁCH vẫn của người đang chăm: người chăm khách
+    chỉ đổi khi khách chưa có ai chăm hoặc người chăm chính là người từng giữ lead này."""
     now = lf.clock()
     if place:
-        await ctx.call_system("crm.place", lead_id=lead_id, owner_id=chosen, reason=reason)
+        await ctx.call_system("crm.place", lead_id=lead_id, owner_id=chosen, reason=reason,
+                              customer_from=list(holders) if rule and rule.get("keep_owner") == "receivers" else None)
     due = remind = accept = hold = None
     quiet = False
     step: dict[str, Any] | None = None
@@ -342,8 +397,8 @@ async def _assign_to(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, c
                first_call_at = NULL, first_call_ok = NULL, recalls = EXCLUDED.recalls, queue_reason = '', accept_due = EXCLUDED.accept_due,
                accepted_at = EXCLUDED.accepted_at, remind_at = EXCLUDED.remind_at, reminded_at = NULL, breached_at = NULL, recall_at = NULL, duty = EXCLUDED.duty,
                qualified_by = coalesce(EXCLUDED.qualified_by, lead_state.qualified_by), via_team_id = EXCLUDED.via_team_id,
-               via_members = EXCLUDED.via_members, queued_at = NULL, queue_team_id = NULL, queue_escalated_at = NULL, queue_escalations = 0,
-               imported_at = EXCLUDED.imported_at, step_seq = EXCLUDED.step_seq, hold_until = EXCLUDED.hold_until,
+               via_members = EXCLUDED.via_members, queued_at = NULL, queue_team_id = NULL, queue_user_id = NULL,
+               queue_escalated_at = NULL, queue_escalations = 0, imported_at = EXCLUDED.imported_at, step_seq = EXCLUDED.step_seq, hold_until = EXCLUDED.hold_until,
                step_since = CASE WHEN EXCLUDED.step_seq IS NULL THEN NULL WHEN EXCLUDED.step_seq IS NOT DISTINCT FROM lead_state.step_seq
                                  THEN coalesce(lead_state.step_since, EXCLUDED.step_since) ELSE EXCLUDED.step_since END, updated_at = now()""",
         (lead_id, offering_code, source, status, chosen, list(dict.fromkeys([*holders, chosen])), rule and rule["id"],
@@ -354,6 +409,9 @@ async def _assign_to(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, c
                                                     **({"accept_due": accept.isoformat()} if accept else {}), **({"duty": True} if duty else {}),
                                                     **({"step": step["seq"], "hold_until": hold.isoformat() if hold else None} if step else {}),
                                                     "reason": reason, **(data or {})})
+    if batch is not None:
+        batch.append(Handed(chosen, accept or due, quiet))
+        return chosen
     if accept:
         title = f"Lead mới{f' ({offering_code})' if offering_code else ''} — bấm Nhận trước {accept.astimezone(zone()):%H:%M %d/%m}"
         push, opened = f"Anh/chị có lead mới — bấm Nhận trước {accept.astimezone(zone()):%H:%M}", {"query": "leadflow.mine", "input": {}}
@@ -365,42 +423,75 @@ async def _assign_to(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, c
     return chosen
 
 
+async def _cards(ctx: Ctx, lead_ids: list[UUID]) -> dict[str, dict[str, Any]]:
+    return await ctx.call_system("crm.lead_cards", lead_ids=lead_ids) if lead_ids else {}
+
+
+def _too_old(rule: dict[str, Any], card: dict[str, Any] | None, now: datetime) -> bool:
+    """Lead khách để lại quá số ngày luật cho tự chia (0294) — tính từ lúc khách để lại thông tin, không từ lúc vào hệ."""
+    if not card or not rule["max_age_days"]:
+        return False
+    left: datetime = card["captured_at"] or card["created_at"]
+    return now - left > timedelta(days=int(rule["max_age_days"]))
+
+
 async def _distribute(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, *, keep_owner: UUID | None = None,
                       to_team: UUID | None = None, exclude: tuple[UUID, ...] = (), holders: tuple[UUID, ...] = (), recalls: int = 0,
                       reason: str = "Chia tự động", qualified_by: UUID | None = None, data: dict[str, Any] | None = None,
-                      plan_code: str = "", step: int | None = None) -> UUID | None:
+                      plan_code: str = "", step: int | None = None, returning: bool = False, named: UUID | None = None) -> UUID | None:
     """Chia (hoặc chia lại) MỘT lead. Thứ tự: giữ người cũ / người được chỉ định → đội được chỉ định (hàng chờ của đội đó) → luật
     (điều phối ⇒ hàng chờ đội điều phối; ngoài giờ + luật có đội trực + đang giờ trực ⇒ đội trực; tự chia ⇒ chọn người). Trả người nhận, hoặc
     None nếu vào hàng chờ / đang mời. Luật có BẬC (0264): chia ở bậc ``step`` (không nêu ⇒ bậc lead đang ở, lead mới ⇒ bậc 1) cho thành viên của bậc;
-    đã qua bậc cuối ⇒ hàng chờ có chủ; bậc mời nhiều người ⇒ mời (chưa ai giữ), người đầu tiên bấm nhận giữ."""
+    đã qua bậc cuối ⇒ hàng chờ có chủ; bậc mời nhiều người ⇒ mời (chưa ai giữ), người đầu tiên bấm nhận giữ.
+    ``returning`` (0294): ``keep_owner`` là người đang chăm KHÁCH CŨ, không phải người được chỉ định — luật khai chỉ giữ người trong danh sách nhận mà người đó
+    không có tên ⇒ chia theo luật; không giữ được người cũ thì tới ``named`` (người nạp chỉ định)."""
     await _lock(ctx)
     rule = await _rule_for(ctx, offering_code, source, today(), plan_code)
     extra = dict(data or {})
     steps = await _steps(ctx, rule)
     seq = (step or await _seq_now(ctx, lead_id) or 1) if steps else None
     cur = next((x for x in steps if x["seq"] == seq), None)
-    if keep_owner and keep_owner not in await _lead_capable(ctx, offering_code):
+    kept = keep_owner
+    if keep_owner and returning and rule and rule["keep_owner"] == "receivers" and keep_owner not in await _eligible(ctx, rule, offering_code):
+        extra["bypassed_owner"] = str(keep_owner)   # 0294: người đang chăm không thuộc danh sách nhận của luật ⇒ lead mới chia theo luật, khách vẫn của người đó
+        keep_owner = None
+    elif keep_owner and keep_owner not in await _lead_capable(ctx, offering_code):
         keep_owner = None   # người chăm khách cũ đã nghỉ / bị khoá / tạm ngừng / nghỉ phép / không thuộc [[offering|l]] ⇒ đi theo luật như khách mới
+    if kept and returning and keep_owner is None:
+        reason = "Khách cũ quay lại — chia theo luật" if named is None else "Người nạp chỉ định"
+        keep_owner = named
     if to_team is None and not await _routing_on(ctx, offering_code):
         # [[offering|l]] tạm ngừng chia: cả khách cũ quay lại cũng chờ người quyết; người chỉ định đội thì vẫn theo người
-        await _queue(ctx, lead_id, offering_code, source, None, "paused", rule, holders, recalls, qualified_by, step_seq=seq)
+        await _queue(ctx, lead_id, offering_code, source, None, "paused", rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
         return None
     if keep_owner:
         return await _assign_to(ctx, lead_id, offering_code, source, keep_owner, rule, holders=holders, recalls=recalls,
-                                reason=reason, data={"kept_owner": True, **extra}, qualified_by=qualified_by, step_seq=seq)
+                                reason=reason, data={"kept_owner" if returning and keep_owner == kept else "named": True, **extra},
+                                qualified_by=qualified_by, step_seq=seq)
     if to_team:
-        await _queue(ctx, lead_id, offering_code, source, to_team, "team", rule, holders, recalls, qualified_by, step_seq=seq)
+        await _queue(ctx, lead_id, offering_code, source, to_team, "team", rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
         return None
     if rule is None:
-        await _queue(ctx, lead_id, offering_code, source, None, "no_rule", None, holders, recalls, qualified_by)
+        await _queue(ctx, lead_id, offering_code, source, None, "no_rule", None, holders, recalls, qualified_by, data=extra)
         return None
     if rule["mode"] == "coordinator":
-        await _queue(ctx, lead_id, offering_code, source, rule["coord_team_id"], "coordinator", rule, holders, recalls, qualified_by, step_seq=seq)
+        await _queue(ctx, lead_id, offering_code, source, rule["coord_team_id"], "coordinator", rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
+        return None
+    if rule["mode"] == "campaign":   # 0294: người chạy chiến dịch chia; chưa có người như vậy ⇒ đội điều phối dự phòng, không khai đội ⇒ quản lý cả công ty
+        camp = (await _cards(ctx, [lead_id])).get(str(lead_id), {}).get("campaign_id")
+        boss = (await campaign_bosses(ctx, {camp})).get(camp) if camp else None
+        why = "campaign_owner" if boss else "coordinator" if rule["coord_team_id"] else "no_campaign_owner"
+        await _queue(ctx, lead_id, offering_code, source, rule["coord_team_id"], why, rule, holders, recalls, qualified_by, step_seq=seq, queue_user=boss,
+                     data=extra)
         return None
     if steps and cur is None:   # đã qua bậc cuối (0264): không ngõ cụt — hàng chờ có chủ (đội nhận của luật), vòng quét báo tới khi có người nhận
-        await _queue(ctx, lead_id, offering_code, source, rule["team_id"], "steps_done", rule, holders, recalls, qualified_by, step_seq=seq)
+        await _queue(ctx, lead_id, offering_code, source, rule["team_id"], "steps_done", rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
         return None
     now = lf.clock()
+    if rule["max_age_days"] and not holders and not extra.get("returned") and not ctx.historical \
+            and _too_old(rule, (await _cards(ctx, [lead_id])).get(str(lead_id)), now):   # 0294: chỉ lần chia ĐẦU; lead thu hồi / khách vừa quay lại không xét
+        await _queue(ctx, lead_id, offering_code, source, rule["team_id"], "stale", rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
+        return None
     if rule["off_hours"] == "duty" and not open_now(now, hours_of(rule)) and open_now(now, duty_hours_of(rule)):
         pick = await _pick(ctx, {**rule, "team_id": rule["duty_team_id"], "receivers": "team"}, offering_code, exclude)
         if pick.user:   # đội trực không còn ai (nghỉ, chạm trần) ⇒ chia như giờ thường, hạn bắt đầu từ giờ mở cửa
@@ -415,7 +506,7 @@ async def _distribute(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, 
             return None
     pick = await _pick(ctx, at_step, offering_code, exclude)
     if pick.user is None:
-        await _queue(ctx, lead_id, offering_code, source, rule["team_id"], pick.why, rule, holders, recalls, qualified_by, step_seq=seq)
+        await _queue(ctx, lead_id, offering_code, source, rule["team_id"], pick.why, rule, holders, recalls, qualified_by, step_seq=seq, data=extra)
         return None
     return await _assign_to(ctx, lead_id, offering_code, source, pick.user, rule, holders=holders, recalls=recalls, reason=reason,
                             data={**pick.basis, **extra}, qualified_by=qualified_by, via_team=rule["team_id"],
@@ -454,11 +545,18 @@ async def _invite(ctx: Ctx, lead_id: UUID, offering_code: str, source: str, user
                      open={"query": "leadflow.mine", "input": {}})
 
 
+async def _keep_plan(ctx: Ctx, lead_id: UUID, plan: str) -> None:
+    """``_queue`` / ``_assign_to`` vừa tạo dòng trạng thái (cùng giao dịch) ⇒ ghi kế hoạch để vòng quét chia lại / tính hạn theo đúng luật."""
+    if plan:
+        await ctx.exec("UPDATE leadflow.lead_state SET plan_code = %s WHERE lead_id = %s", (plan, lead_id))
+
+
 class RouteIn(Input):
     lead_id: UUID
     offering_code: str = ""
     source: str = ""
     keep_owner: UUID | None = None
+    named: UUID | None = None   # người nạp chỉ định — dùng khi không giữ được người đang chăm khách cũ (0294)
     to_team: UUID | None = None
     reason: str = "Chia tự động"
     qualified_by: UUID | None = None
@@ -476,9 +574,9 @@ async def route(ctx: Ctx, inp: RouteIn) -> dict[str, Any]:
     phạm vi của người nạp (vd team Digital giao cho sale đội khác) nên phần ghi hạn / lịch sử không thể chạy bằng quyền họ."""
     plan = plan_code_of(inp.plan_code)
     chosen = await _distribute(ctx, inp.lead_id, inp.offering_code, inp.source, keep_owner=inp.keep_owner, to_team=inp.to_team, reason=inp.reason,
-                               qualified_by=inp.qualified_by, data={"returning_customer": True} if inp.returning else None, plan_code=plan)
-    if plan:   # _queue / _assign_to vừa tạo dòng trạng thái (cùng giao dịch) ⇒ ghi kế hoạch để vòng quét chia lại / tính hạn theo đúng luật
-        await ctx.exec("UPDATE leadflow.lead_state SET plan_code = %s WHERE lead_id = %s", (plan, inp.lead_id))
+                               qualified_by=inp.qualified_by, data={"returning_customer": True} if inp.returning else None, plan_code=plan,
+                               returning=inp.returning, named=inp.named)
+    await _keep_plan(ctx, inp.lead_id, plan)
     return {"assigned_to": chosen}
 
 
@@ -487,6 +585,7 @@ class GiveIn(Input):
     owner_id: UUID
     reason: str
     by: UUID | None = None
+    choice: dict[str, Any] = field("Lựa chọn", {})   # theo gợi ý / gợi ý là ai / lý do chọn người khác (0294) — vào lịch sử chia
 
 
 @m.command("give", resource="leadflow", title="Giao một lead đang chờ", internal=True, callers=("leadflow",),
@@ -501,7 +600,7 @@ async def give(ctx: Ctx, inp: GiveIn) -> dict[str, Any]:
     await _lock(ctx)
     rule = await _rule_for(ctx, st["offering_code"], st["source"], today(), st.get("plan_code") or "")
     await _assign_to(ctx, inp.lead_id, st["offering_code"], st["source"], inp.owner_id, rule, holders=tuple(st["holders"]),
-                     recalls=st["recalls"], reason=inp.reason, data={"by": str(inp.by) if inp.by else None})
+                     recalls=st["recalls"], reason=inp.reason, data={"by": str(inp.by) if inp.by else None, **inp.choice})
     return {"assigned_to": inp.owner_id}
 
 
@@ -581,12 +680,12 @@ async def intake(ctx: Ctx, inp: Intake) -> dict[str, Any]:
         return await _answer(ctx, got["lead_id"], got["party_id"], duplicate=True, assigned_to=None)
     if not got["created"]:   # khách đã có lead [[offering|l]] này — không tạo trùng, không chia lại; KHÔNG nuốt im: báo / mở lại theo luật
         await ctx.call_system("leadflow.returned", lead_id=got["lead_id"], source=inp.source, campaign_code=inp.campaign_code,
-                              provider=inp.provider, qualified_by=qualified)
+                              plan_code=got["plan_code"], provider=inp.provider, qualified_by=qualified)
         return await _answer(ctx, got["lead_id"], got["party_id"], duplicate=True, assigned_to=None)
     old = got["keep_owner"]
     routed = await ctx.call_system("leadflow.route", lead_id=got["lead_id"], offering_code=got["offering_code"], source=inp.source,
-                                   plan_code=got.get("plan_code") or "",
-                                   keep_owner=old or owner, to_team=team, qualified_by=qualified, returning=bool(old),
+                                   plan_code=got["plan_code"],
+                                   keep_owner=old or owner, named=owner if old else None, to_team=team, qualified_by=qualified, returning=bool(old),
                                    reason="Khách cũ quay lại — giữ người đang chăm" if old else ("Người nạp chỉ định" if owner else "Chia tự động"))
     return await _answer(ctx, got["lead_id"], got["party_id"], duplicate=False, assigned_to=routed["assigned_to"])
 
@@ -609,6 +708,7 @@ class ReturnedIn(Input):
     lead_id: UUID
     source: str = ""
     campaign_code: str = ""
+    plan_code: str = ""   # kế hoạch của chiến dịch khách VỪA bấm (0294) — lead đã mất mở lại thì theo kế hoạch này, không theo kế hoạch lần trước
     provider: str = ""
     qualified_by: UUID | None = None
 
@@ -624,23 +724,33 @@ async def returned(ctx: Ctx, inp: ReturnedIn) -> dict[str, Any]:
     info = (await ctx.call_system("crm.contact_info", lead_ids=[lid])).get(str(lid))
     if info is None:
         raise NotFound("Không thấy lead")
-    st = await ctx.one("SELECT offering_code, source, plan_code FROM leadflow.lead_state WHERE lead_id = %s FOR UPDATE", (lid,))
+    st = await ctx.one("SELECT offering_code, source, plan_code, status, queue_reason, queue_team_id, holders, recalls FROM leadflow.lead_state"
+                       " WHERE lead_id = %s FOR UPDATE", (lid,))
     card = (await ctx.call_system("crm.lead_cards", lead_ids=[lid])).get(str(lid), {})
     offering = (st or {}).get("offering_code") or card.get("offering_code") or ""
     channel = SOURCE_LABEL.get(inp.source, inp.source or "kênh khác") + (f" · chiến dịch {inp.campaign_code}" if inp.campaign_code else "")
-    owner = info["owner_id"]
+    owner, plan = info["owner_id"], plan_code_of(inp.plan_code) or (st or {}).get("plan_code") or ""
     data = {"source": inp.source, "campaign": inp.campaign_code, "provider": inp.provider, "stage": info["stage"]}
     await _event(ctx, lid, "returned", owner, data)
     await ctx.exec("UPDATE leadflow.lead_state SET returns = returns + 1, returned_at = now(), qualified_by = coalesce(qualified_by, %s),"
                    " updated_at = now() WHERE lead_id = %s", (inp.qualified_by, lid))
-    if info["stage"] == "lost":
-        rule = await _rule_for(ctx, offering, inp.source, today(), (st or {}).get("plan_code") or "")
+    if info["stage"] == "lost" and st and st["status"] == "closed" and st["queue_reason"] == JUNK:
+        # 0294: từng bị loại là lead rác mà để lại thông tin lần nữa ⇒ người xem lại, không tự chia
+        if (await ctx.call_system("crm.revive_lost", lead_id=lid, reason=f"Khách quay lại qua {channel} — từng loại là lead rác"))["reopened"]:
+            await _event(ctx, lid, "reopened", None, data)
+            await _queue(ctx, lid, offering, inp.source or st["source"], st["queue_team_id"], "junk_back",
+                         await _rule_for(ctx, offering, inp.source, today(), plan), tuple(st["holders"]), st["recalls"], inp.qualified_by)
+            await _keep_plan(ctx, lid, plan)
+            return {"reopened": True, "assigned_to": None}
+    elif info["stage"] == "lost":
+        rule = await _rule_for(ctx, offering, inp.source, today(), plan)
         if rule is None or rule["reopen_lost"]:
             got = await ctx.call_system("crm.revive_lost", lead_id=lid, reason=f"Khách quay lại qua {channel}")
             if got["reopened"]:
                 await _event(ctx, lid, "reopened", owner, data)
                 to = await _distribute(ctx, lid, offering, inp.source, keep_owner=owner, holders=(), reason=f"Khách quay lại qua {channel}",
-                                       qualified_by=inp.qualified_by, data={"returned": True}, plan_code=(st or {}).get("plan_code") or "")
+                                       qualified_by=inp.qualified_by, data={"returned": True}, plan_code=plan, returning=True)
+                await _keep_plan(ctx, lid, plan)
                 return {"reopened": True, "assigned_to": to}
     if owner:
         await ctx.notify([owner], kind="lead_returned", title=f"Khách quay lại: {card.get('customer', 'khách')}{f' · {offering}' if offering else ''}",
@@ -649,21 +759,57 @@ async def returned(ctx: Ctx, inp: ReturnedIn) -> dict[str, Any]:
     return {"reopened": False, "assigned_to": owner}
 
 
+async def _campaign_queue_owners(ctx: Ctx) -> None:
+    """Lead chờ người phụ trách chiến dịch chia (0294) đi theo NGƯỜI PHỤ TRÁCH HIỆN TẠI: chiến dịch vừa có người / đổi người ⇒ sang người đó (báo một tin gộp);
+    người đó nghỉ việc, nghỉ phép, mất quyền ⇒ về đội điều phối dự phòng / quản lý cả công ty. Không lead nào nằm ở hàng chờ của người không còn đó."""
+    rows = await ctx.all("SELECT lead_id, queue_user_id, queue_team_id, offering_code FROM leadflow.lead_state WHERE status = 'queued' AND imported_at IS NULL"
+                         " AND queue_reason IN ('campaign_owner', 'no_campaign_owner') ORDER BY checked_at NULLS FIRST LIMIT 500 FOR UPDATE SKIP LOCKED")
+    if not rows:
+        return
+    camp = {k: c["campaign_id"] for k, c in (await _cards(ctx, [q["lead_id"] for q in rows])).items()}
+    bosses = await campaign_bosses(ctx, {c for c in camp.values() if c})
+    told: dict[UUID, int] = {}
+    for q in rows:
+        cid = camp.get(str(q["lead_id"]))
+        boss = bosses.get(cid) if cid else None
+        if boss == q["queue_user_id"]:
+            continue
+        why = "campaign_owner" if boss else "coordinator" if q["queue_team_id"] else "no_campaign_owner"
+        await ctx.exec("UPDATE leadflow.lead_state SET queue_user_id = %s, queue_reason = %s, queue_escalated_at = NULL, queue_escalations = 0 WHERE lead_id = %s",
+                       (boss, why, q["lead_id"]))
+        if boss:
+            told[boss] = told.get(boss, 0) + 1
+    for u, n in told.items():
+        await _tell_boss(ctx, u, n)
+
+
 async def _drain(ctx: Ctx) -> int:
     """Thử chia lại lead KẸT (chưa có luật / không ai đủ điều kiện / chạm trần). Lead chờ điều phối hay giao cho đội thì để người chia; lead nạp từ hệ
     khác đang đỗ (``imported_at`` — 0185) không tự chia — người giao tay ở Lead chờ chia."""
     n = 0
     await _lock(ctx)   # khoá TRƯỚC khi đọc tải / chọn người: lượt nạp lead chạy song song phải chờ, không vượt trần
     routing: dict[str, bool] = {}
-    for q in await ctx.all("SELECT lead_id, offering_code, source, holders, recalls, plan_code, step_seq FROM leadflow.lead_state"
-                           " WHERE status = 'queued' AND queue_reason = ANY(%s) AND imported_at IS NULL ORDER BY updated_at LIMIT 200 FOR UPDATE SKIP LOCKED",
-                           (list(DRAINABLE),)):
+    await _campaign_queue_owners(ctx)
+    rows = await ctx.all("SELECT lead_id, offering_code, source, holders, recalls, plan_code, step_seq FROM leadflow.lead_state"
+                         " WHERE status = 'queued' AND queue_reason = ANY(%s) AND imported_at IS NULL ORDER BY updated_at LIMIT 200 FOR UPDATE SKIP LOCKED",
+                         (list(DRAINABLE),))
+    cards = await _cards(ctx, [q["lead_id"] for q in rows if not q["holders"]])
+    for q in rows:
         if q["offering_code"] not in routing:
             routing[q["offering_code"]] = await _routing_on(ctx, q["offering_code"])
         if not routing[q["offering_code"]]:
             continue   # còn tạm ngừng chia ⇒ để yên trong hàng chờ
         rule = await _rule_for(ctx, q["offering_code"], q["source"], today(), q.get("plan_code") or "")
-        if rule is None or rule["mode"] == "coordinator":
+        if rule is None:
+            continue
+        if rule["mode"] != "auto":   # luật nay để người chia: đội điều phối / người phụ trách chiến dịch thấy ở hàng chờ của họ
+            if rule["mode"] == "campaign":
+                await ctx.exec("UPDATE leadflow.lead_state SET queue_reason = '' WHERE lead_id = %s", (q["lead_id"],))   # đang xét lại ⇒ _queue ghi đè
+                await _distribute(ctx, q["lead_id"], q["offering_code"], q["source"], holders=tuple(q["holders"]), recalls=q["recalls"],
+                                  plan_code=q.get("plan_code") or "")
+            continue
+        if not q["holders"] and _too_old(rule, cards.get(str(q["lead_id"])), lf.clock()):   # kẹt tới lúc quá tuổi tự chia (0294) ⇒ chờ người quyết
+            await ctx.exec("UPDATE leadflow.lead_state SET queue_reason = 'stale' WHERE lead_id = %s", (q["lead_id"],))
             continue
         if await _steps(ctx, rule):   # luật có bậc (0264): chia lại cho thành viên của bậc lead đang đứng
             rule = {**rule, "step": q["step_seq"] or 1}
@@ -686,6 +832,7 @@ async def drain(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 class AssignIn(Input):
     lead_id: UUID = field("Lead", hidden=True)
     owner_email: str = field("Giao cho", options_query="leadflow.receiver_options")
+    reason: str = field("Lý do", "", max_length=300, help="Bắt buộc khi luật yêu cầu ghi lý do chọn người khác gợi ý")
 
 
 @m.command("assign", resource="leadflow", title="Giao lead từ hàng chờ")
@@ -702,10 +849,19 @@ async def assign(ctx: Ctx, inp: AssignIn) -> dict[str, Any]:
                       "hoặc không là thành viên [[offering|l]] này)")
     card = (await ctx.call_system("crm.lead_cards", lead_ids=[inp.lead_id])).get(str(inp.lead_id), {})
     who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (uid,))
+    from barista.modules.leadflow.dispatch import explain_choice  # nạp muộn: dispatch dùng hàm của file này
+
+    note = inp.reason.strip()
+    shown = [r["lead_id"] for r in await ctx.all(f"SELECT lead_id FROM leadflow.lead_state WHERE status = 'queued' ORDER BY {QUEUE_ORDER} LIMIT %s", (QUEUE_CARDS,))]
+    choice = {**await explain_choice(ctx, inp.lead_id, uid, note, shown), **({"note": note} if note else {})}
     await ctx.call_system("leadflow.give", lead_id=inp.lead_id, owner_id=uid, reason=f"Điều phối: {ctx.p.name or 'người điều phối'} giao",
-                          by=ctx.p.user_id)
+                          by=ctx.p.user_id, choice=choice)
     return {"lead_id": inp.lead_id, "assigned_to": uid,
             "summary": f"Giao {card.get('customer', 'lead')}{' · ' + card['offering_code'] if card.get('offering_code') else ''} cho {who}"}
+
+
+QUEUE_CARDS = 8                        # số lead hiện đủ thẻ + gợi ý ở Lead chờ chia; phần còn lại là danh sách / giao nhiều lead
+QUEUE_ORDER: LiteralString = "updated_at, lead_id"    # MỘT thứ tự cho màn và cho phép so "giao đúng gợi ý đang hiện"
 
 
 @m.query("receiver_options", resource="leadflow", title="Người nhận lead")
@@ -722,58 +878,50 @@ async def receiver_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
 
 @m.query("queue", resource="leadflow", title="Lead chờ chia")
 async def queue(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Hàng chờ người xem được chia (RLS: đội mình / cả công ty). Mỗi lead có GỢI Ý người nhận + lý do — bấm là giao."""
+    """Hàng chờ người xem được chia (RLS: đội mình / cả công ty). Mỗi lead có GỢI Ý người nhận + lý do — bấm là giao; nhiều lead thì Giao nhiều lead."""
+    from barista.modules.leadflow.dispatch import pick_text  # nạp muộn: dispatch dùng hàm của file này
+
     now = lf.clock()
-    states = await ctx.all("SELECT * FROM leadflow.lead_state WHERE status = 'queued' ORDER BY updated_at LIMIT 60")
-    actions = [ui.act("leadflow.intake", "Nạp lead", style="primary")]
-    if not states:
+    intake_act = ui.act("leadflow.intake", "Nạp lead", style="primary")
+    total = await ctx.one("SELECT count(*) AS n, min(updated_at) AS since FROM leadflow.lead_state WHERE status = 'queued'") or {"n": 0, "since": None}
+    if not total["n"]:
         return ui.card("Lead chờ chia", [ui.b_callout("ok", "Không còn lead nào chờ chia", "Lead mới nạp vào hàng chờ của đội sẽ hiện ở đây.")],
-                       icon="tray.and.arrow.down", actions=actions)
-    cards = await ctx.call_system("crm.lead_cards", lead_ids=[s_["lead_id"] for s_ in states])
+                       icon="tray.and.arrow.down", actions=[intake_act])
+    states = await ctx.all(f"SELECT * FROM leadflow.lead_state WHERE status = 'queued' ORDER BY {QUEUE_ORDER} LIMIT 60")
+    cards = await _cards(ctx, [s_["lead_id"] for s_ in states])
+    hints = await ctx.call_system("leadflow.picks", lead_ids=[s_["lead_id"] for s_ in states[:QUEUE_CARDS]])   # quyền hệ thống: cùng số với máy tự chia (0294)
     people = {r["id"]: r for r in await ctx.all("SELECT id, name, email FROM core.users")}
-    lead_roles = sorted(await _lead_roles(ctx))
-    rules_cache: dict[tuple[str, str, date, str], dict[str, Any] | None] = {}
+    plans = await ctx.val("SELECT EXISTS (SELECT 1 FROM leadflow.rules WHERE plan_code <> '') OR EXISTS (SELECT 1 FROM leadflow.members WHERE plan_code <> '')")
+    actions = [intake_act, *([ui.act("leadflow.assign_many", "Giao nhiều lead")] if total["n"] > 1 else [])]
     blocks: list[dict[str, Any]] = [ui.b_kpis([
-        ui.kpi("Chờ chia", len(states), tone="orange"),
-        ui.kpi("Chờ lâu nhất", _span(states[0]["updated_at"], now), "text")])]
+        ui.kpi("Chờ chia", total["n"], tone="orange"), ui.kpi("Chờ lâu nhất", _span(total["since"], now), "text")])]
     rest: list[dict[str, Any]] = []
-    planned: list[UUID] = []
     for i, st in enumerate(states):
-        c = cards.get(str(st["lead_id"]), {})
+        c, lead = cards.get(str(st["lead_id"]), {}), {"lead_id": str(st["lead_id"])}
         title = f"{c.get('customer', '—')} · {st['offering_code'] or 'chưa chọn [[offering|l]]'} · {SOURCE_LABEL.get(st['source'], st['source'])}"
         ago = "vừa về" if now - st["updated_at"] < timedelta(minutes=1) else f"về {_span(st['updated_at'], now)} trước"
         waited = f"{ago[0].upper()}{ago[1:]} · {QUEUE_REASON.get(st['queue_reason'], 'đang chờ')}" + (f" · {PARKED_LABEL}" if st["imported_at"] else "")
-        if i >= 8:
-            rest.append({"title": title, "subtitle": waited, "tone": "warn", "open": {"query": "crm.journey", "input": {"lead_id": str(st["lead_id"])}}})
+        if boss := people.get(st["queue_user_id"]):
+            waited += f" ({boss['name']})"
+        if i >= QUEUE_CARDS:
+            rest.append({"title": title, "subtitle": waited, "tone": "warn", "open": {"query": "crm.journey", "input": lead}})
             continue
-        key = (st["offering_code"], st["source"], today(), st.get("plan_code") or "")
-        if key not in rules_cache:
-            rules_cache[key] = await _rule_for(ctx, *key)
-        rule = rules_cache[key] or {"team_id": None, "roles": lead_roles, "cap_uncalled": 0, "strategy": "least_loaded"}
-        if st.get("step_seq"):   # luật có bậc (0264): gợi ý thành viên của bậc lead đang đứng
-            rule = {**rule, "step": st["step_seq"]}
-        pick = await _pick(ctx, rule, st["offering_code"], tuple(st["holders"]), tuple(planned))
-        if pick.user:
-            planned.append(pick.user)
+        p = hints.get(str(st["lead_id"])) or {"user": None, "why": "no_eligible"}
         facts = [f"Khách cần: {c['interest_text']}"] if c.get("interest_text") else []
+        facts += [f"Kế hoạch {st['plan_code']}"] if st["plan_code"] else []
         acts = []
-        if pick.user and (who := people.get(pick.user)):
-            seen = pick.last.get(pick.user)
-            n_planned = planned.count(pick.user) - 1
-            facts.append(f"Gợi ý: {who['name']} — {pick.load.get(str(pick.user), 0) - n_planned} lead chưa gọi, "
-                         + ("vừa được gợi ý lead ở trên" if n_planned else
-                            f"nhận lead gần nhất {_span(seen, now)} trước" if seen and seen <= now else "chưa nhận lead nào gần đây")
-                         + (f" · hạng {pick.basis['tier']}, trọng số {pick.basis['weight']}" if "tier" in pick.basis else ""))
-            acts.append(ui.act("leadflow.assign", f"Giao cho {who['name'].split()[-1]}",
-                               {"lead_id": str(st["lead_id"]), "owner_email": who["email"]}, "primary"))
+        if p["user"] and (who := people.get(p["user"])):
+            facts.append(pick_text(p, who["name"], now))
+            acts.append(ui.act("leadflow.assign", f"Giao cho {who['name'].split()[-1]}", {**lead, "owner_email": who["email"]}, "primary"))
         else:
-            facts.append(f"Chưa gợi ý được: {QUEUE_REASON.get(pick.why, pick.why)}")
-        acts.append(ui.act("leadflow.assign", "Chọn người khác", {"lead_id": str(st["lead_id"])}))
-        tone = "accent" if st["queue_reason"] in PLANNED else "bad"
-        blocks.append(ui.b_callout(tone, title, waited, facts=facts, actions=acts))
-    if rest:
-        blocks.append(ui.b_list(rest, f"Còn {len(rest)} lead khác"))
-    return ui.card("Lead chờ chia", blocks, subtitle=f"{len(states)} lead · gợi ý theo đúng cách chia tự động (công bằng, trần lead)",
+            facts.append(f"Chưa gợi ý được: {QUEUE_REASON.get(p['why'], p['why'])}")
+        acts.append(ui.act("leadflow.assign", "Chọn người khác", lead))
+        if ctx.p.has_scope("leadflow", "team"):
+            acts += [ui.act("leadflow.junk", "Loại lead rác", {"lead_ids": [lead["lead_id"]]}), *([ui.act("leadflow.change_plan", "Đổi kế hoạch", lead)] if plans else [])]
+        blocks.append(ui.b_callout("accent" if st["queue_reason"] in PLANNED else "bad", title, waited, facts=facts, actions=acts))
+    if more := total["n"] - min(len(states), QUEUE_CARDS):
+        blocks.append(ui.b_list(rest, f"Còn {more} lead khác" + (f" — hiện {len(rest)} lead chờ lâu nhất" if more > len(rest) else "")))
+    return ui.card("Lead chờ chia", blocks, subtitle=f"{total['n']} lead · gợi ý theo đúng cách chia tự động (công bằng, trần lead)",
                    icon="tray.and.arrow.down", actions=actions, ask={"title": "Nhờ trợ lý chia hộ", "prompt": "Chia giúp tôi các lead đang chờ: "})
 
 
@@ -819,7 +967,7 @@ async def reassign(ctx: Ctx, inp: ReassignIn) -> dict[str, Any]:
     chuyển ở đây (đổi người phụ trách khách)."""
     if not ctx.p.has_scope("leadflow", "team"):
         raise Denied("Chuyển lead cần quyền chia lead phạm vi đội trở lên")
-    st = await ctx.one("SELECT lead_id, holder_id, offering_code FROM leadflow.lead_state WHERE lead_id = %s AND status = ANY(%s)",
+    st = await ctx.one("SELECT lead_id, holder_id, offering_code, source, plan_code FROM leadflow.lead_state WHERE lead_id = %s AND status = ANY(%s)",
                        (inp.lead_id, list(OPEN)))   # quyền NGƯỜI GỌI (RLS): chỉ lead người gọi thấy
     if st is None:
         raise NotFound("Không thấy lead đang chờ gọi trong phạm vi của bạn (lead đã liên hệ thì chuyển người phụ trách ở thẻ khách)")
@@ -833,6 +981,9 @@ async def reassign(ctx: Ctx, inp: ReassignIn) -> dict[str, Any]:
     if uid not in await _lead_capable(ctx, st["offering_code"]):
         raise Invalid(f"{inp.owner_email} không nhận lead được (đã khoá, đang tạm ngừng / nghỉ, vai chưa có quyền xem + ghi Khách hàng, "
                       "hoặc không là thành viên [[offering|l]] này)")
+    rule = await _rule_for(ctx, st["offering_code"], st["source"], today(), st["plan_code"] or "")
+    if rule and rule["require_reason"] and not inp.reason.strip():
+        raise Invalid("Luật chia này yêu cầu ghi lý do khi chuyển lead — điền ô Lý do")
     who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (uid,))
     await ctx.call_system("leadflow.move", lead_id=st["lead_id"], owner_id=uid, reason=inp.reason.strip() or "quản lý chuyển", by=ctx.p.user_id)
     return {"lead_id": st["lead_id"], "assigned_to": uid, "summary": f"Đã chuyển lead cho {who}"}
@@ -919,8 +1070,8 @@ async def ineligible(ctx: Ctx, states: list[dict[str, Any]]) -> dict[UUID, str]:
     if not rows:
         return {}
     got = await ctx.all(
-        """WITH RECURSIVE q AS (SELECT * FROM unnest(%(l)s::uuid[], %(u)s::uuid[], %(t)s::uuid[], %(m)s::bool[], %(o)s::text[])
-                                 AS x(lead_id, user_id, via_team, via_members, offering)),
+        """WITH RECURSIVE q AS (SELECT * FROM unnest(%(l)s::uuid[], %(u)s::uuid[], %(t)s::uuid[], %(m)s::bool[], %(o)s::text[], %(p)s::text[])
+                                 AS x(lead_id, user_id, via_team, via_members, offering, plan)),
            tree AS (SELECT id AS root, id FROM core.teams WHERE id IN (SELECT via_team FROM q WHERE via_team IS NOT NULL)
                     UNION ALL SELECT tree.root, t.id FROM core.teams t JOIN tree ON t.parent_id = tree.id)
            SELECT q.lead_id, CASE
@@ -929,13 +1080,15 @@ async def ineligible(ctx: Ctx, states: list[dict[str, Any]]) -> dict[UUID, str]:
                                 AND 'read' = ANY(g.actions) AND 'write' = ANY(g.actions)) THEN 'lost_access'
                WHEN q.via_team IS NOT NULL AND NOT EXISTS (SELECT 1 FROM core.team_members tm JOIN tree ON tree.id = tm.team_id AND tree.root = q.via_team
                                                          WHERE tm.user_id = q.user_id) THEN 'left_team'
-               WHEN q.offering <> '' AND q.via_members
-                    AND NOT EXISTS (SELECT 1 FROM leadflow.members lm WHERE lm.user_id = q.user_id AND lm.active AND lm.offering_code = q.offering)
+               WHEN (q.offering <> '' OR q.plan <> '') AND q.via_members
+                    AND NOT EXISTS (SELECT 1 FROM leadflow.members lm WHERE lm.user_id = q.user_id AND lm.active
+                                     AND ((q.offering <> '' AND lm.offering_code = q.offering) OR (q.plan <> '' AND lm.plan_code = q.plan)))   -- kế hoạch: 0294
                     THEN 'left_offering'
            END AS why
            FROM q LEFT JOIN core.memberships mb ON mb.user_id = q.user_id AND mb.tenant_id = core.tenant()""",
         {"l": [s["lead_id"] for s in rows], "u": [s["holder_id"] for s in rows], "t": [s.get("via_team_id") for s in rows],
-         "m": [bool(s.get("via_members")) for s in rows], "o": [s["offering_code"] for s in rows]})
+         "m": [bool(s.get("via_members")) for s in rows], "o": [s["offering_code"] for s in rows],
+         "p": [s.get("plan_code") or "" for s in rows]})
     return {r["lead_id"]: r["why"] for r in got if r["why"]}
 
 

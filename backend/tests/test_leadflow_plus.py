@@ -35,8 +35,10 @@ async def _company(packs: tuple[str, ...] | None = None) -> tuple[UUID, str, dic
 
 
 async def _rule(admin: Principal, **kw: Any) -> dict[str, Any]:
+    # max_age_days=0: đồng hồ thử (freeze_clock) chạy tới tuần sau mà ngày tạo lead là giờ DB thật ⇒ trần tuổi lead (0294) thử riêng ở test_lead_dispatch
     base: dict[str, Any] = {"name": "Chia lead", "effective_from": (today() - timedelta(days=1)).isoformat(), "cap_uncalled": 0, "roles": ["sale"],
-                            "first_call_min": 15, "max_recalls": 2, "days": "all", "open_at": "00:00", "close_at": "24:00", "remind_before_min": 0}
+                            "first_call_min": 15, "max_recalls": 2, "days": "all", "open_at": "00:00", "close_at": "24:00", "remind_before_min": 0,
+                            "max_age_days": 0}
     out: dict[str, Any] = await ok(admin, "leadflow.set_rule", **{**base, **kw})
     return out
 

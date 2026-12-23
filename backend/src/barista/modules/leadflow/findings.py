@@ -15,6 +15,7 @@ from barista.modules.leadflow.routing import _eligible, _lead_capable
 SPREAD_MIN_LEADS = 10    # ít hơn ngần này lead đã giao trong kỳ thì chưa đủ để nói về độ đều
 BORN = "(s.created_at AT TIME ZONE core.tz())::date"
 NOW_LABEL = {"assign": "Sẽ có người nhận", "no_rule": "Chưa có luật chia", "paused": "Sản phẩm tạm ngừng chia", "coordinator": "Luật để đội điều phối chia tay",
+             "campaign": "Luật để người phụ trách chiến dịch chia tay",
              "no_eligible": "Không ai đủ điều kiện nhận", "cap": "Người nhận đã chạm trần"}
 
 
@@ -46,8 +47,8 @@ async def _simulate(ctx: Ctx, inp: WindowIn) -> list[dict[str, Any]]:
             outcome, assign = "paused", 0
         elif rule is None:
             outcome, assign = "no_rule", 0
-        elif rule["mode"] == "coordinator":
-            outcome, assign = "coordinator", 0
+        elif rule["mode"] != "auto":
+            outcome, assign = rule["mode"], 0
         else:
             people = await _eligible(ctx, rule, g["offering_code"])
             if not people:

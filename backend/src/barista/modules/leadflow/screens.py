@@ -4,7 +4,7 @@ from typing import Any
 
 from barista.api import Action as A
 from barista.api import Desk, Line, Screen, kpi, line, num
-from barista.modules.leadflow import m
+from barista.modules.leadflow import CAMPAIGN_DISPATCH, m
 
 
 def _attn_overview(o: Any) -> Line | None:
@@ -16,6 +16,11 @@ def _attn_overview(o: Any) -> Line | None:
 def _attn_queue(o: Any) -> Line | None:
     return (line("warn", f"{num(kpi(o, 'Chờ chia'))} lead đang chờ anh/chị chia",
             "Em đã gợi ý người nhận cho từng lead — bấm là giao", "Chia giúp tôi các lead đang chờ theo gợi ý")
+            if kpi(o, "Chờ chia") else None)
+
+
+def _attn_campaign(o: Any) -> Line | None:
+    return (line("warn", f"{num(kpi(o, 'Chờ chia'))} lead của chiến dịch đang chờ anh/chị chia", "Đã có gợi ý người nhận cho từng lead — bấm là giao")
             if kpi(o, "Chờ chia") else None)
 
 
@@ -50,11 +55,20 @@ m.screens("sales", (
     Screen("leadflow", "Chia lead & hạn gọi", "arrow.triangle.branch", "leadflow.overview", group="Khách hàng", tint="blue", tab="Chia lead",
            desk=Desk("decide", say=lambda o: [_attn_overview(o), _attn_grace(o), _attn_overview_2(o), _attn_returned(o)], menu=True, rank=40)),
     Screen("lead_queue", "Lead chờ chia", "tray.and.arrow.down.fill", "leadflow.queue", group="Khách hàng", tint="indigo", min_scope="team",
-           desk=Desk("decide", say=_attn_queue, team_only=True, rank=50)),
+           desk=Desk("decide", say=_attn_queue, team_only=True, rank=50), tab="Chờ chia"),
+    Screen("lead_junk", "Lead rác", "trash", "leadflow.junked", group="Khách hàng", min_scope="team", tab_of="leadflow", tab="Lead rác", pinnable=False,
+           about="Lead đã bị loại vì số ảo, trùng hoặc lead thử; loại nhầm thì đưa lại hàng chờ ở đây.",
+           row_actions=(A("leadflow.unjunk", "Đưa lại hàng chờ", bind={"lead_id": "id"}),)),
     Screen("lead_mine", "Lead của tôi — hạn liên hệ", "timer", "leadflow.mine", group="Khách hàng", tint="orange", max_scope="own", desk=Desk("do", say=_attn_mine, rank=35)),
     Screen("lead_scorecard", "Phản hồi lead theo người", "chart.bar.xaxis", "leadflow.scorecard", group="Khách hàng", min_scope="team",
            tab_of="leadflow", tab="Phản hồi theo người"),
 ), rank=10)
+
+# Người phụ trách chiến dịch chia lead của chiến dịch mình (0294) — chỉ khi công ty bật
+m.screens("marketing", (
+    Screen("campaign_queue", "Lead chờ tôi chia", "tray.and.arrow.down.fill", "leadflow.campaign_queue", tint="indigo", feature=CAMPAIGN_DISPATCH,
+           about="Lead của chiến dịch anh/chị phụ trách đang chờ anh/chị chọn người nhận.", desk=Desk("decide", say=_attn_campaign, rank=45)),
+), rank=15)
 
 # Màn THIẾT LẬP chia lead: khai một lần rồi ít khi mở ⇒ phân hệ Cài đặt, nhóm "Sales"
 m.screens("settings", (

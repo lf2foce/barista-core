@@ -38,7 +38,7 @@ async def test_leadflow_summary_is_the_screen_figures_and_counts_the_whole_set(w
     k = _kpis(await q(gd, "leadflow.overview"))
     got = await _summary(gd, "leadflow.summary")
     assert (got["stuck"], got["planned"], got["waiting"], got["recalled"], got["returned"]) == (
-        k["Kẹt — không ai nhận"], k["Chờ điều phối chia"], k["Đang chờ gọi lần đầu"], k["Thu hồi (7 ngày)"], k["Khách quay lại (7 ngày)"])
+        k["Kẹt — không ai nhận"], k["Chờ người chia"], k["Đang chờ gọi lần đầu"], k["Thu hồi (7 ngày)"], k["Khách quay lại (7 ngày)"])
     # ô số = cả tập (danh sách của màn dừng ở 50 / 60 dòng)
     assert got["waiting"] == await owner_val("SELECT count(*) FROM leadflow.lead_state WHERE tenant_id = %s AND status IN ('offered', 'waiting')"
                                              " AND imported_at IS NULL", (demo["tenant"],))
