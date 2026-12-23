@@ -872,6 +872,9 @@ async def ad_results(ctx: Ctx, inp: ResultsIn) -> dict[str, Any]:
             "ads": [{**{k: v for k, v in a.items() if k != "id"}, **{k: int((by_ad.get(str(a["id"])) or {}).get(k, 0)) for k in counts}} for a in ads]}
 
 
+RECS_SHOWN = 5   # mỗi loại gợi ý: các chiến dịch chi nhiều nhất, phần còn lại gộp một dòng — công ty chạy hàng trăm chiến dịch thì bảng số không bị đẩy xuống cuối
+
+
 @m.query("overview", resource="mkt", title="Hiệu quả quảng cáo")
 async def overview(ctx: Ctx, inp: OverviewIn) -> dict[str, Any]:
     """Chi phí, lead, chi phí / lead của kỳ — và, khi công ty có gói ghi kết quả bán (giao dịch ký, phí…), kết quả đó + ROAS — so với kỳ liền trước cùng
@@ -953,11 +956,20 @@ async def overview(ctx: Ctx, inp: OverviewIn) -> dict[str, Any]:
                 recs.append(ui.gated({"title": f"Cân nhắc tăng ngân sách: {r['name']}",
                                       "subtitle": f"ROAS {r['roas']} · {r['outcome']} {info['count'].lower()} · chi {r['spend']:,} đ".replace(",", "."), "tone": "ok"},
                                      value_needs))
-        for r in table_rows:
-            if r["spend"] > 0 and r["leads"] == 0:
-                recs.append({"title": f"Chi mà chưa thấy lead vào CRM: {r['name']}", "subtitle": "Kiểm tra trước khi cắt: lead chưa được nhập, form lỗi hay đúng là chưa có.", "tone": "warn"})
-            elif info and r["leads"] >= 10 and r["outcome"] == 0:
-                recs.append({"title": f"Có lead nhưng chưa có {info['count'].lower()}: {r['name']}", "subtitle": f"{r['leads']} lead; nhóm lead có thể còn đang chăm — xem chất lượng lead trước khi kết luận.", "tone": "muted"})
+        by_spend = sorted(table_rows, key=lambda r: -r["spend"])
+        no_lead = [r for r in by_spend if r["spend"] > 0 and r["leads"] == 0]
+        no_outcome = [r for r in by_spend if info and r["leads"] >= 10 and r["outcome"] == 0]
+        recs += [{"title": f"Chi mà chưa thấy lead vào CRM: {r['name']}", "subtitle": f"Đã chi {dong(r['spend'])}. Kiểm tra trước khi cắt: lead chưa được nhập, form lỗi hay đúng là chưa có.",
+                  "tone": "warn"} for r in no_lead[:RECS_SHOWN]]
+        if rest := no_lead[RECS_SHOWN:]:
+            recs.append({"title": f"Còn {len(rest)} chiến dịch khác chi mà chưa thấy lead, tổng {dong(sum(r['spend'] for r in rest))}", "subtitle": "Xem ở bảng Theo chiến dịch bên dưới", "tone": "muted"})
+        if info:
+            recs += [{"title": f"Có lead nhưng chưa có {info['count'].lower()}: {r['name']}",
+                      "subtitle": f"{r['leads']} lead, đã chi {dong(r['spend'])}; nhóm lead có thể còn đang chăm — xem chất lượng lead trước khi kết luận.", "tone": "muted"}
+                     for r in no_outcome[:RECS_SHOWN]]
+            if rest := no_outcome[RECS_SHOWN:]:
+                recs.append({"title": f"Còn {len(rest)} chiến dịch khác từ 10 lead mà chưa có {info['count'].lower()}, tổng {dong(sum(r['spend'] for r in rest))}",
+                             "subtitle": "Xem ở bảng Theo chiến dịch bên dưới", "tone": "muted"})
     if recs:
         blocks.append(ui.b_list(recs, "Gợi ý"))
     blocks.append(ui.b_table(page))

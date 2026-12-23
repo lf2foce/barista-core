@@ -42,13 +42,9 @@ RETIRED: frozenset[str] = frozenset({
     "mkt.ad_conversions",   # Marketing › Chuyển đổi gửi về kênh
     "mkt.ad_findings",   # Marketing › Tối ưu quảng cáo
     "mkt.ad_policy_page",   # Cài đặt › Chính sách quảng cáo
-    "mkt.ads",   # Marketing › Quảng cáo
-    "mkt.campaigns",   # Marketing › Chiến dịch
     "mkt.cost_share_statement",   # Marketing › Bảng kê đồng chi trả
     "mkt.cost_shares",   # Marketing › Đồng chi trả
     "mkt.creatives",   # Marketing › Mẫu quảng cáo ra khách
-    "mkt.overview",   # Marketing › Hiệu quả quảng cáo
-    "mkt.spend",   # Marketing › Chi phí theo ngày
     "outbound.messages",   # Quy trình & kế hoạch › Hộp thư đi
     "papers.list",   # Văn bản & tài liệu › Giấy tờ & công văn
     "papers.settings_view",   # Cài đặt › Thông tin công ty trên giấy tờ

@@ -54,6 +54,23 @@ async def test_spend_without_leads_is_a_check_not_a_verdict_and_late_leads_use_c
     assert camp["leads"] == 1
 
 
+async def test_many_campaigns_do_not_bury_the_numbers_under_suggestions(who: Who) -> None:
+    """Mỗi loại gợi ý chỉ nêu các chiến dịch chi nhiều nhất; phần còn lại là một dòng có số lượng và tổng tiền, khớp với bảng bên dưới."""
+    from barista.modules.mkt import RECS_SHOWN
+
+    mkt, tag = await who("mkt"), uuid.uuid4().hex[:5]
+    for i in range(RECS_SHOWN + 2):
+        await _campaign(mkt, f"{tag}{i}", f"{50 + i}tr")
+    await ok(mkt, "mkt.set_coverage", spend_reliable_from=(today() - timedelta(days=90)).isoformat(),
+             lead_reliable_from=(today() - timedelta(days=90)).isoformat(), spend_complete_through=today().isoformat())
+    page = await q(mkt, "mkt.overview", period="last_30")
+    none = sorted((r["spend"] for b in page["blocks"] if b["type"] == "table" for r in b["page"]["rows"] if r["spend"] > 0 and r["leads"] == 0), reverse=True)
+    titles = [t for t in _recs(page) if "chi mà chưa thấy lead" in t.lower()]
+    assert len(none) >= RECS_SHOWN + 2 and len(titles) == RECS_SHOWN + 1
+    rest = none[RECS_SHOWN:]
+    assert titles[0].endswith(f"{tag}{RECS_SHOWN + 1}") and titles[-1].startswith(f"Còn {len(rest)} chiến dịch khác") and f"{sum(rest):,}".replace(",", ".") in titles[-1]
+
+
 # ── 0195: số giao nhận + tiền gốc; tên gốc + mã kế hoạch ──
 
 def _campaign_row(page: dict[str, Any], code: str) -> dict[str, Any]:
