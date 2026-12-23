@@ -2,13 +2,15 @@
 ``acct.cashflow_projection``, ``core.approvals_summary``) để bảng điều hành của gói không dựng cả màn rồi dò ô số theo nhãn. Kiểm: cùng số với màn,
 gọi bằng quyền NGƯỜI XEM (người không xem được màn ⇒ None), số đếm trên CẢ tập (không theo trần của danh sách)."""
 
+import uuid
 from typing import Any
 
+from barista import seed
 from barista.db import db
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import Principal
 from barista.modules.acct.integrity import _first
-from tests.conftest import Who, owner_val, q
+from tests.conftest import Who, ok, owner_val, q
 
 
 async def _summary(p: Principal, name: str, **inp: Any) -> Any:
@@ -51,6 +53,24 @@ async def test_cashflow_projection_is_the_screen_projection(who: Who) -> None:
     got = await _summary(kt, "acct.cashflow_projection", months=4)
     assert got["rows"] == [{"month": r["month"], "closing": r["closing"]} for r in card["rows"]] and got["note"] == card["note"]
     assert await _summary(sale, "acct.cashflow_projection", months=4) is None
+
+
+async def test_cash_without_a_bank_account_is_not_shown_as_money_in_the_bank() -> None:
+    """Chưa khai tài khoản ngân hàng ⇒ "Tiền hiện có" chỉ là thu trừ chi đã ghi: màn nói rõ và không tô xanh, số tóm tắt mang ``grounded = False`` để màn tổng
+    hợp không vẽ dự phóng; khai một tài khoản ⇒ trở lại bình thường."""
+    d = f"{uuid.uuid4().hex[:6]}.cash.test"
+    tid = await seed.create_tenant("Công ty chưa khai ngân hàng (test)", d, people=[("kt", "Kế toán", "accountant", "HCNS", True)])
+    kt = await seed.who(tid, "kt", d)
+
+    async def seen() -> tuple[bool, dict[str, Any], dict[str, Any]]:
+        k = {x["label"]: x for x in (await q(kt, "acct.cashflow", months=4))["kpis"]}
+        return (await _summary(kt, "acct.cashflow_projection", months=4))["grounded"], k["Tiền hiện có"], k["Thấp nhất trong kỳ"]
+
+    grounded, cash, low = await seen()
+    assert not grounded and "Chưa khai tài khoản ngân hàng" in cash["hint"] and cash["tone"] == "orange" and low.get("tone") != "green"
+    await ok(kt, "acct.set_bank_account", code="NH-THU", label="Tài khoản thử", bank="Ngân hàng Mẫu", account_no="0101000999")
+    grounded, cash, low = await seen()
+    assert grounded and "Chưa khai" not in (cash.get("hint") or "") and low["tone"] == "green"
 
 
 async def test_approvals_summary_counts_what_waits_for_the_viewer(who: Who) -> None:

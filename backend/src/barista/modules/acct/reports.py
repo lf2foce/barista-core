@@ -128,16 +128,24 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     note = " ".join(["Dự phóng từ dữ liệu đang có: khoản phải thu theo hạn, nghĩa vụ phải trả theo ngày đến hạn, lệnh chi chờ chuyển và các khoản "
                      "dự kiến của nghiệp vụ khác (vd hoa hồng chờ tiền phí về).", *notes, "Chưa gồm khoản chi chưa có trong hệ thống (thuê văn phòng, thuế doanh nghiệp…).",
                      *([] if tracked else [f"Chưa nạp sao kê trong {TRACKED_DAYS} ngày qua — tiền hiện có chưa đối chiếu ngân hàng, không báo âm tiền."])])
-    return {"rows": rows, "extra": extra, "extra_kpis": extra_kpis, "note": note, "opening": opening, "low": low, "not_ours": not_ours, "neg": neg}
+    # chưa khai tài khoản ngân hàng nào ⇒ "tiền hiện có" chỉ là thu trừ chi ĐÃ GHI, không phải tiền trong ngân hàng: công ty mới nạp lịch sử tiền vào mà
+    # chưa có tiền ra thì số này lớn hơn thật rất nhiều (23/12/2026). Màn vẫn hiện nhưng nói rõ; màn tổng hợp không vẽ dự phóng từ số đó
+    grounded = bool(await ctx.val("SELECT EXISTS (SELECT 1 FROM acct.bank_accounts)"))
+    return {"rows": rows, "extra": extra, "extra_kpis": extra_kpis, "note": note, "opening": opening, "low": low, "not_ours": not_ours, "neg": neg,
+            "grounded": grounded}
+
+
+UNGROUNDED = "Chưa khai tài khoản ngân hàng. Số này là thu trừ chi đã ghi, chưa phải tiền đang có"
 
 
 @m.query("cashflow_projection", resource="acct", title="Dòng tiền dự phóng — số tóm tắt", min_scope="all", internal=True)
 async def cashflow_projection(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
-    """SỐ TÓM TẮT cho màn tổng hợp (bảng điều hành của gói): số dư cuối từng tháng dự phóng {rows: [{month, closing}], note} — cùng phép tính với màn
+    """SỐ TÓM TẮT cho màn tổng hợp (bảng điều hành của gói): số dư cuối từng tháng dự phóng {rows: [{month, closing}], note, grounded: đã khai tài khoản
+    ngân hàng — chưa khai thì số dư không phải tiền thật, đừng vẽ} — cùng phép tính với màn
     Dòng tiền dự phóng, không dựng bảng. Gọi bằng QUYỀN NGƯỜI XEM (``ctx.call_as_optional(…, ctx.p)``): người không xem được Tài chính cả công ty ⇒
     None; nghĩa vụ mật vẫn vào số dưới dạng tổng như trên màn."""
     p = await _projection(ctx, inp.months)
-    return {"rows": [{"month": r["month"], "closing": r["closing"]} for r in p["rows"]], "note": p["note"]}
+    return {"rows": [{"month": r["month"], "closing": r["closing"]} for r in p["rows"]], "note": p["note"], "grounded": p["grounded"]}
 
 
 @m.query("cashflow", resource="acct", title="Dòng tiền dự phóng", min_scope="all")
@@ -156,8 +164,8 @@ async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
         ui.col("out_payout", "Phải trả & lệnh chi chờ", "money"), ui.col("out_remit", "Trả tiền thu hộ", "money"),
         ui.col("net", "Ròng", "money"), ui.col("closing", "Cuối kỳ", "money"),
     ], title="Dòng tiền dự phóng", row_key="id", kpis=[
-        ui.kpi("Tiền hiện có", opening, "money", hint=p["not_ours"]),
-        ui.kpi("Thấp nhất trong kỳ", low, "money", tone="red" if low < 0 else "green"), *p["extra_kpis"],
+        ui.kpi("Tiền hiện có", opening, "money", tone=None if p["grounded"] else "orange", hint=" · ".join(x for x in ("" if p["grounded"] else UNGROUNDED, p["not_ours"]) if x)),
+        ui.kpi("Thấp nhất trong kỳ", low, "money", tone="red" if low < 0 else "green" if p["grounded"] else None), *p["extra_kpis"],
     ], note=p["note"])
     # ADD-only (bất biến 7): tháng đầu tiên âm tiền {month, closing} hoặc None — tín hiệu bàn việc + bản tin buổi sáng đọc trường này
     page["alert"] = {"month": neg["month"], "closing": int(neg["closing"])} if neg else None

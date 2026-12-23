@@ -5,6 +5,8 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from barista.kernel.clock import today
 from barista.modules import mkt
 from tests.conftest import Who, fresh_phone, ok, own_team, owner_val, q
@@ -128,3 +130,39 @@ async def test_dead_deliveries_are_counted(who: Who, demo: dict[str, Any]) -> No
     finally:
         async with db.owner.connection() as conn:
             await conn.execute("DELETE FROM core.events WHERE id = %s", (event,))
+
+
+def test_close_phones_are_found_without_comparing_every_pair(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Khách nghi trùng: kết quả y như so mọi cặp, nhưng công ty có hàng nghìn khách ghi cùng một tên không phải so hàng triệu cặp (dữ liệu thật 23/12/2026:
+    3,66 triệu cặp ⇒ màn Sức khoẻ dữ liệu và Tổng quan điều hành mất 27 giây, treo mọi request khác)."""
+    import random
+
+    from barista.modules.crm import reports
+
+    rnd = random.Random(23)
+    real = reports._phones_close
+
+    def number() -> str:
+        return f"+84{rnd.choice('35789')}{rnd.randrange(10**8):08d}"
+
+    def mistyped(p: str, digits: int) -> str:
+        x = list(p)
+        for at in rnd.sample(range(3, 12), digits):
+            x[at] = str((int(x[at]) + rnd.randrange(1, 10)) % 10)
+        return "".join(x)
+
+    for _ in range(20):
+        some = [number() for _ in range(40)]
+        some += [mistyped(p, n) for p in some[:15] for n in (1, 2, 3)] + ["+12025550100", "0901234567", "0901234576"]
+        rnd.shuffle(some)
+        assert reports._close_pairs(some) == {(i, j) for i in range(len(some)) for j in range(i + 1, len(some)) if real(some[i], some[j])}
+    compared = 0
+
+    def counted(a: str, b: str) -> bool:
+        nonlocal compared
+        compared += 1
+        return real(a, b)
+
+    monkeypatch.setattr(reports, "_phones_close", counted)
+    reports._close_pairs([number() for _ in range(2000)])
+    assert compared < 2000 * 1999 / 2 / 20

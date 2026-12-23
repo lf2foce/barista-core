@@ -750,6 +750,7 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
         "SELECT DISTINCT a.payable_id FROM acct.payout_allocations a JOIN acct.payouts x ON x.id = a.payout_id WHERE x.status <> 'cancelled'"
         " AND x.created_at > now() - interval '180 days'")}
     watch = [r["id"] for r in recent if r["left_vnd"] > 0 or r["id"] in paid_ids]
+    ordered = [r["id"] for r in recent if r["id"] in paid_ids]
     lines, _payouts, pairs = await _out_state(ctx, t - timedelta(days=90), t)
     no_order = [ln for ln in lines if ln["status"] == "open" and ln["id"] not in pairs]
     covered = {r["entity_id"]: r["through"] for r in await ctx.all(
@@ -760,8 +761,9 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
                                WHERE kind = 'payout' AND status = 'transferred' AND transferred_on >= %s ORDER BY transferred_on""", (t - timedelta(days=90),))
     unseen = [p for p in missing if p["id"] not in matched and covered.get(p["entity_id"]) and covered[p["entity_id"]] >= p["transferred_on"]]
     if inp.desk_only:
-        # Cùng ba nhóm cảnh báo đỏ với _say_checks. Không dựng thẻ hoặc tra tên từng người.
-        return {"alerts": await _count_flagged(ctx, watch) + len(no_order) + len(unseen)}
+        # Bàn việc: tiền ĐÃ vào lệnh chi mà còn cảnh báo + chi ngoài hệ thống + lệnh chi chưa thấy trên sao kê. Nghĩa vụ mới bị cảnh báo mà chưa ai xin chi
+        # KHÔNG tính: tiền chưa đi đâu, mọi cửa lập chi vẫn hỏi lại cảnh báo, gói nguồn có mục việc riêng (công ty vừa nạp sổ cũ có hàng nghìn nghĩa vụ như vậy).
+        return {"alerts": await _count_flagged(ctx, ordered) + len(no_order) + len(unseen)}
     flagged = {k: v for k, v in (await source_flags(ctx, watch)).items() if v["flags"]}
     # Một nghĩa vụ thuộc một nhóm chính, giữ tất cả lý do ở chi tiết. Chỉ tra tên trên trang đang xem.
     groups: dict[str, list[str]] = {}
@@ -832,14 +834,16 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
                          (unseen_items, "Lệnh chi đã chuyển nhưng chưa thấy trên sao kê"), (stale_items, "Lệnh chi treo")):
         if items:
             blocks.append(ui.b_list(items, title))
-    return ui.card("Cảnh báo chi", blocks, subtitle="Trước khi chi và sau khi chi — số từ nghĩa vụ, lệnh chi và sao kê đã nạp", icon="exclamationmark.shield",
+    in_order = {str(x) for x in ordered}
+    page = ui.card("Cảnh báo chi", blocks, subtitle="Trước khi chi và sau khi chi — số từ nghĩa vụ, lệnh chi và sao kê đã nạp", icon="exclamationmark.shield",
                    ask={"title": "Hỏi trợ lý về cảnh báo chi", "prompt": "Trong các cảnh báo chi, khoản nào cần xử lý trước? "})
+    page["alerts"] = sum(k in in_order for k in flagged) + len(no_order) + len(unseen)   # cùng số với bàn việc
+    return page
 
 
 def _say_checks(o: Any) -> Line | None:
-    n = o["alerts"] if o and "alerts" in o else sum(int(kpi(o, k) or 0) for k in ("Nghĩa vụ bị cảnh báo", "Chi ngoài hệ thống", "Lệnh chi chưa thấy trên sao kê"))
-    return line("bad", f"{n} cảnh báo chi chưa xử lý", "Nghĩa vụ chưa nên chi, tiền ra không có lệnh chi, lệnh chi chưa thấy trên sao kê",
-                "Có khoản chi nào đáng ngờ không?") if n else None
+    return line("bad", f"{o['alerts']} khoản chi cần kiểm tra", "Đã vào lệnh chi mà còn cảnh báo, tiền ra không có lệnh chi, hoặc lệnh chi chưa thấy trên sao kê",
+                "Có khoản chi nào đáng ngờ không?") if o and o.get("alerts") else None
 
 
 class PayoutRef(Input):
@@ -862,7 +866,7 @@ m.screens("accounting", (
 ), rank=12)
 m.screens("accounting", (
     Screen("payout_checks", "Cảnh báo chi", "exclamationmark.shield", "acct.payout_checks", tint="red", group=G_OUT,
-           desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
+           desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, slow=True, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
            tab_of="payouts", tab="Cảnh báo chi"),
     Screen("out_lines", "Tiền ra theo sao kê", "arrow.up.forward.square", "acct.out_lines", group=G_OUT, tab_of="cash_moves", tab="Tiền ra",
            row_actions=(A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}),)),

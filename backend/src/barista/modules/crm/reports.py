@@ -113,6 +113,20 @@ def _phones_close(a: str, b: str) -> bool:
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b, strict=True)) <= 2
 
 
+def _close_pairs(phones: list[str]) -> set[tuple[int, int]]:
+    """Mọi cặp số "gần giống" (``_phones_close``) trong một nhóm khách cùng tên, theo chỉ số. Chia các vị trí chữ số làm ba phần xen kẽ: hai số lệch tối đa
+    2 chỗ luôn trùng nguyên ít nhất MỘT phần ⇒ chỉ so những số trùng một phần, kết quả y như so mọi cặp. So mọi cặp không dùng được trên dữ liệu thật:
+    2.273 khách ghi cùng một tên là 2,6 triệu phép so, cả công ty 25 giây CPU mỗi lần mở màn và treo mọi request khác (đo 23/12/2026)."""
+    found: set[tuple[int, int]] = set()
+    for part in range(3):
+        same: dict[tuple[int, str], list[int]] = {}
+        for i, phone in enumerate(phones):
+            same.setdefault((len(phone), phone[part::3]), []).append(i)
+        for idx in same.values():
+            found |= {(i, j) for n, i in enumerate(idx) for j in idx[n + 1:] if (i, j) not in found and _phones_close(phones[i], phones[j])}
+    return found
+
+
 LEAD_STALE_H = 48   # nguồn đang hoạt động (có lead trong 30 ngày) quá ngần này giờ không có lead mới ⇒ trễ
 
 
@@ -149,10 +163,7 @@ async def health_report(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for c in await ctx.all("SELECT name, phone FROM crm.customers WHERE phone IS NOT NULL"):
         groups.setdefault(" ".join(fold(c["name"]).split()), []).append(c)
-    pairs: list[str] = []
-    for rows in groups.values():
-        for i, a in enumerate(rows):
-            pairs += [a["name"] for b in rows[i + 1:] if _phones_close(a["phone"], b["phone"])]
+    pairs = [rows[i]["name"] for rows in groups.values() if len(rows) > 1 for i, _ in _close_pairs([r["phone"] for r in rows])]
     assert gaps is not None
     now = datetime.now(zone())
     fresh = []

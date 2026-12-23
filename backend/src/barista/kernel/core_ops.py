@@ -89,7 +89,10 @@ Pack("base", "Nền",
                                 "Tuần này tôi còn việc gì chưa xong?"),
                         grants=(("kb.common", "all", "read write"), ("papers", "team", "read write"),
                                 ("flow", "team", "read write"), ("flow.templates", "all", "read"), ("asks", "all", "read write"),
-                                ("outbound", "team", "read write"),)),
+                                ("outbound", "team", "read write"),),
+                        suggest=(("flow.tasks", "Tuần này tôi còn việc gì chưa xong?"),
+                                 ("papers.list", "Giấy tờ nào đang chờ duyệt hoặc chờ ký?"),
+                                 ("flow.requests", "Phòng khác đang nhờ phòng tôi việc gì?"))),
          # CÔNG NGHỆ (rà vai 18/11/2026, anh Anh chốt "tuỳ em chọn best practice"): người giữ hệ thống — người dùng, đội, vai, quyền, nhật ký, sức
          # khoẻ dữ liệu, nhập liệu, kết nối, quy trình, cấu trúc danh mục — KHÔNG khách / SĐT / giao dịch / phí / hoa hồng / kế toán / lương. Khác
          # "Quản trị hệ thống" (vai của chủ / giám đốc vận hành, gói nghiệp vụ còn góp quyền xem số). Mọi đổi quyền vẫn qua chủ tài khoản duyệt
@@ -113,7 +116,9 @@ Pack("base", "Nền",
                                "Hôm nay tôi cần làm gì?"),
                        grants=(("kb.common", "all", "read"), ("papers", "own", "read write"),
                                ("flow", "team", "read write"), ("flow.templates", "all", "read"), ("asks", "all", "read write"),
-                               ("outbound", "own", "read write"),)),
+                               ("outbound", "own", "read write"),),
+                       suggest=(("flow.tasks", "Hôm nay tôi cần làm gì?"),
+                                ("flow.requests", "Việc tôi nhờ phòng khác đã xong chưa?"))),
      },
      teams=(("QT", "Quản trị hệ thống", "admin"), ("HCNS", "Hành chính – Nhân sự", "department")),
      # 0239 phần 3: sổ cái là thông tin nhạy cảm — chỉ có nghĩa "cả công ty" (chưa định nghĩa "sổ cái của mình")
