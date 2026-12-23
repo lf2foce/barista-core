@@ -132,13 +132,16 @@ async def test_concurrent_turns_are_capped_per_person_company_and_process_with_a
 
 async def test_a_turn_over_the_time_cap_stops_and_keeps_what_it_did(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
     sale1 = await who("sale1")
-    # 6 giây: đủ rộng cho bước đầu (gọi crm.leads) xong cả khi máy đang tải nặng lúc phát hành (0,5 rồi 2 giây từng hụt); lần gọi model sau treo 60 giây nên
-    # lượt vẫn bị ngắt GIỮA chừng. Bước đầu chưa xong khi hết giờ ⇒ báo rõ "máy chậm", không phải lỗi giữ bước.
-    monkeypatch.setattr(settings, "chat_turn_max_s", 6.0)
-    log, model = Log(), Slow([[call("crm.leads", stage="open")]])
-    task = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=log, model=model), tenant=str(sale1.tenant_id), user=str(sale1.user_id))
-    await asyncio.wait_for(task, 30)
-    assert model.hanging.is_set(), "máy quá chậm: bước công cụ đầu chưa xong trong 6 giây"
+    # Lần gọi model sau treo 60 giây nên lượt luôn bị ngắt GIỮA chừng, miễn là bước đầu (gọi crm.leads) kịp xong. 6 giây thường thừa; máy đang tải nặng thì từng hụt
+    # (23/12/2026: tải trung bình 20–30 lúc premerge) ⇒ chạy lại với hạn rộng, không kết luận từ một lượt chưa tới chỗ cần đo.
+    for cap in (6.0, 30.0):
+        monkeypatch.setattr(settings, "chat_turn_max_s", cap)
+        log, model = Log(), Slow([[call("crm.leads", stage="open")]])
+        task = turns.start(chat.chat_turn(sale1, "Lead nào đang mở?", emit=log, model=model), tenant=str(sale1.tenant_id), user=str(sale1.user_id))
+        await asyncio.wait_for(task, cap + 24)
+        if model.hanging.is_set():
+            break
+    assert model.hanging.is_set(), "máy quá chậm: bước công cụ đầu chưa xong trong 30 giây"
     done = log.done()
     assert done["stopped"] is True and done["interrupted"] == "timeout" and "quá thời gian" in done["text"]
     saved = (await chat.load_thread(sale1, done["thread_id"]))["turns"][-1]                  # type: ignore[index]
