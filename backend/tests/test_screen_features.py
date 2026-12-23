@@ -75,6 +75,10 @@ async def test_the_admin_ticks_the_same_switch_in_company_settings(co: dict[str,
     admin = await seed.who(co["tid"], "admin", co["d"])
     rows = {r["id"]: r for r in (await executor.query(admin, "admin.settings", {})).output["rows"]}
     assert set(FEATURES) <= set(rows) and all(rows[k]["state"] == "on" for k in FEATURES)
+    screen = next(x for w in workspaces.manifest(admin, "Công ty thử")["workspaces"] for x in w["screens"] if x["key"] == "settings")
+    # mỗi dòng đúng một nút nói rõ sẽ bật hay tắt, bấm là chạy — không hộp thoại "Đổi" với ô chưa biết đang đổi gì
+    assert [(b["title"], b["when"], b["preset"], b.get("instant")) for b in screen["row_actions"]] == [
+        ("Bật", {"state": ["off"]}, {"enabled": True}, True), ("Tắt", {"state": ["on"]}, {"enabled": False}, True)]
     assert (await executor.run(admin, "admin.set_setting", {"key": "mkt.use_cost_share", "enabled": False})).status == "ok"
     assert not ({"cost_shares", "cost_share_statement", "campaign_plans"} & await _menu(co, "mkt")) and "campaigns" in await _menu(co, "mkt")
 
