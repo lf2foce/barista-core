@@ -83,7 +83,7 @@ Pack("crm", "Khách hàng",
                              home=("sales", ("leads", "overview", "campaigns")),
                              picker=("Chức năng", "Team Digital: nạp lead nguồn ngoài, chia cho sale (có gợi ý người nhận) — không thấy tiền.", "Còn lead nào đang chờ tôi chia?"),
                              grants=(("crm", "team", "read write"),
-                                     ("leadflow", "team", "read write"),
+                                     ("leadflow", "team", "read write"), ("leadflow.campaign", "own", "read write"),
                                      ("kb.common", "all", "read"), ("work", "own", "read write"),
                                      ("flow", "own", "read write"), ("talk", "team", "read write"),
                                      ("training", "own", "read write"),),
@@ -94,6 +94,7 @@ Pack("crm", "Khách hàng",
      hints={"*": Hints(suggest=(("crm.reminders", "Hôm nay tôi cần làm gì?"), ("crm.leads", "Khách nào đến hạn gọi lại hôm nay?")))},
      tools={"director": ("crm.ds_leads", "leadflow.overview")},   # góp vào bộ công cụ trợ lý của giám đốc (0218)
      grants=(("admin", "crm", "all", "read write manage"), ("admin", "leadflow", "all", "read write manage"),
+             ("admin", "leadflow.campaign", "own", "read write"), ("director", "leadflow.campaign", "own", "read write"),   # chia lead chiến dịch mình (0294)
              ("director", "crm", "all", "read manage"), ("director", "leadflow", "all", "read write manage"),),
      # chặng mặc định của lead (0153) — công ty đổi tên / thêm / tắt ở Khách hàng › Chặng; giai đoạn của từng chặng cố định
      records=tuple(("crm.save_stage", k, {"key": k, "label": label, "phase": phase, "sort": sort, "only_new": True}) for k, label, phase, sort in (
@@ -105,7 +106,8 @@ Pack("crm", "Khách hàng",
      + tuple(("crm.save_lost_reason", k, {"key": k, "label": label, "sort": sort, "needs_note": note, "only_new": True}) for k, label, sort, note in (
          ("price", "Giá / tài chính chưa phù hợp", 10, False), ("bought_elsewhere", "Đã mua chỗ khác", 20, False),
          ("unreachable", "Không liên lạc được", 30, False), ("just_browsing", "Chỉ tham khảo", 40, False), ("wrong_need", "Sai nhu cầu", 50, False),
-         ("no_longer_needed", "Không còn nhu cầu", 60, False), ("duplicate", "Trùng khách / trùng lead", 70, False), ("other", "Lý do khác", 900, True)))
+         ("no_longer_needed", "Không còn nhu cầu", 60, False), ("duplicate", "Trùng khách / trùng lead", 70, False),
+         ("junk", "Lead rác / số ảo", 80, False), ("other", "Lý do khác", 900, True)))
      # loại lịch của hẹn khách (0158) — công ty đổi tên / tắt ở Lịch › Loại lịch
      + tuple(("schedule.save_kind", k, {"key": k, "label": label, "sort": sort, "tone": tone, "only_new": True}) for k, label, sort, tone in (
          ("customer_meeting", "Hẹn khách", 20, "blue"), ("site_visit", "Tham quan", 30, "green"), ("callback", "Hẹn gọi", 35, "orange"))),
@@ -222,11 +224,12 @@ async def _lead_now(ctx: Ctx, lead_id: Any) -> dict[str, Any]:
 
 
 async def _set_owner(ctx: Ctx, lead_id: Any, owner: UUID | None, *, team: UUID | None = None, reason: str = "",
-                     data: dict[str, Any] | None = None) -> UUID | None:
+                     data: dict[str, Any] | None = None, customer_from: list[UUID] | None = None) -> UUID | None:
     """MỘT chỗ duy nhất ĐỔI người phụ trách một lead (0153 — "ai giữ lead" có một nguồn: ``crm.leads.owner_id``). Khách của lead theo người phụ
     trách mới (lead về hàng chờ: chỉ đặt đội cho khách chưa có chủ), lịch sử chặng ghi "assigned". Trạng thái chia lead (``leadflow.lead_state``)
     KHÔNG tự đổi ở đây: bên gọi là chia lead (đã ghi phần của mình) hoặc đã gọi ``leadflow.follow_owner`` trong CÙNG giao dịch, TRƯỚC khi gọi hàm
-    này (thứ tự khoá: trạng thái chia rồi mới tới lead — không khoá chéo với vòng quét). ``tests/test_lead_safety.py`` chặn chỗ ghi thứ hai."""
+    này (thứ tự khoá: trạng thái chia rồi mới tới lead — không khoá chéo với vòng quét). ``customer_from`` (0294): lead sang ``owner`` nhưng KHÁCH đang do người
+    ngoài danh sách này chăm thì vẫn của người đó (trống = khách luôn theo lead). ``tests/test_lead_safety.py`` chặn chỗ ghi thứ hai."""
     prev = await ctx.one("SELECT owner_id FROM crm.leads WHERE id = %s FOR UPDATE", (lead_id,))
     if prev is None:
         raise NotFound("Không thấy lead")
@@ -235,7 +238,8 @@ async def _set_owner(ctx: Ctx, lead_id: Any, owner: UUID | None, *, team: UUID |
     if cid is None:
         raise NotFound("Không thấy lead")
     if owner:
-        await ctx.exec("UPDATE crm.customers SET owner_id = %s, team_id = %s WHERE id = %s", (owner, team, cid))
+        await ctx.exec("UPDATE crm.customers SET owner_id = %s, team_id = %s WHERE id = %s"
+                       " AND (%s::uuid[] IS NULL OR owner_id IS NULL OR owner_id = ANY(%s::uuid[]))", (owner, team, cid, customer_from, customer_from))
     else:   # lead về hàng chờ: khách chưa có chủ thì cho đội hàng chờ thấy khách (không thì người điều phối thấy lead mà không thấy tên)
         await ctx.exec("UPDATE crm.customers SET team_id = %s WHERE id = %s AND owner_id IS NULL", (team, cid))
     was = prev["owner_id"]

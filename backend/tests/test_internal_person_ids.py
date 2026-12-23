@@ -74,6 +74,11 @@ RESOLVED_FIRST = {
     ("acct", "prepare_payout", "parties.resolve_for_payment"): "thao tác nội bộ họ settlement (gói ngành gọi): party_id từ phiếu đã duyệt / bộ phân bổ của gói gọi",
     ("leadflow", "assign", "crm.lead_cards"): "lead_id đã đọc trong hàng chờ bằng RLS của người gọi ở dòng trước",
     ("leadflow", "assign", "leadflow.give"): "như trên, người nhận đã lọc qua _lead_capable",
+    ("leadflow", "assign_many", "leadflow.give_many"): "0294: lead_ids là lead vừa đọc trong hàng chờ bằng RLS của người gọi; người nhận tra theo email rồi give_many lọc lại "
+                                                       "theo người nhận của luật",
+    ("leadflow", "campaign_junk", "leadflow.junk_leads"): "0294: campaign=true ⇒ junk_leads chỉ khoá dòng có queue_user_id = chính người gọi; lead của người khác ⇒ không đóng gì",
+    ("leadflow", "restore_junk", "crm.revive_lost"): "0294: thao tác nội bộ; unjunk đã đọc lead rác bằng RLS người gọi, thân đọc lại FOR UPDATE và đòi đúng trạng thái lead rác",
+    ("leadflow", "change_plan", "leadflow.set_plan"): "0294: lead_id đã đọc trong leadflow.lead_state bằng RLS của người gọi ở dòng đầu",
     ("pay", "set_rate", "parties.resolve_for_payment"): "party_id đã có trong ctx.call parties.options (quyền người đặt mức) ngay dòng trước; chỉ để chặn tự đặt mức cho mình",
     ("pay", "record", "parties.ensure_member"): "thân của khe nối pay.record_work (thao tác nội bộ, hợp đồng [id: module gọi tự có]): user_id do NGUỒN nêu "
                                                  "(người dạy của buổi đã xác nhận); đường người nhập (import_work / request_entry) truyền party_id đã qua "

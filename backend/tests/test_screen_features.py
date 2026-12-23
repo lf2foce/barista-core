@@ -18,7 +18,7 @@ PEOPLE = [("giamdoc", "Giám đốc thử", "director", "HQ", True), ("admin", "
           ("ketoan", "Kế toán thử", "accountant", "HQ", False), ("mkt", "Marketing thử", "marketer", "HQ", False)]
 OP = {"by": "Người vận hành thử", "why": "công ty không làm nghiệp vụ này (test)"}
 FEATURES = {"acct.use_remittances": {"remittances"}, "acct.use_cost_objects": {"cost_objects"},
-            "mkt.use_cost_share": {"cost_shares", "cost_share_statement"},
+            "mkt.use_cost_share": {"cost_shares", "cost_share_statement", "campaign_plans"},
             "mkt.use_ads": {"ads", "creatives", "ad_changes", "ad_conversions"}}
 
 
@@ -76,7 +76,7 @@ async def test_the_admin_ticks_the_same_switch_in_company_settings(co: dict[str,
     rows = {r["id"]: r for r in (await executor.query(admin, "admin.settings", {})).output["rows"]}
     assert set(FEATURES) <= set(rows) and all(rows[k]["state"] == "on" for k in FEATURES)
     assert (await executor.run(admin, "admin.set_setting", {"key": "mkt.use_cost_share", "enabled": False})).status == "ok"
-    assert not ({"cost_shares", "cost_share_statement"} & await _menu(co, "mkt")) and "campaigns" in await _menu(co, "mkt")
+    assert not ({"cost_shares", "cost_share_statement", "campaign_plans"} & await _menu(co, "mkt")) and "campaigns" in await _menu(co, "mkt")
 
 
 async def test_the_operator_door_needs_a_name_and_a_reason_and_knows_only_declared_settings(co: dict[str, Any]) -> None:

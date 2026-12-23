@@ -56,7 +56,8 @@ Pack("marketing", "Marketing",
                           grants=(("mkt", "unit", "read write"), ("mkt.ad_control", "unit", "read write"),
                                   ("kb.common", "all", "read write"), ("papers", "own", "read write"),   # ấn phẩm + bàn giao thuê ngoài (0074 C)
                                   ("work", "own", "read write"), ("flow", "team", "read write"),
-                                  ("talk", "own", "read write"), ("training", "own", "read write"),),
+                                  ("talk", "own", "read write"), ("training", "own", "read write"),
+                                  ("leadflow.campaign", "own", "read write"),),   # chia lead của chiến dịch mình khi công ty bật (0294) — không mở quyền xem khách
                           suggest=(("mkt.campaigns", "Chiến dịch nào có chi phí trên mỗi lead cao nhất?"),
                                    ("mkt.spend", "Hôm qua và tuần này đã chi bao nhiêu cho quảng cáo, chiến dịch nào chi nhiều nhất?"),
                                    ("mkt.campaigns", "Ngân sách còn lại của các chiến dịch đang chạy?"))),
@@ -73,7 +74,7 @@ Pack("marketing", "Marketing",
                                 picker=("Quản lý", "Mọi chiến dịch, chi phí và lead của cả công ty (lead chỉ đọc) — không sửa quyền, không duyệt chi.",
                                         "Kênh nào ra lead chất lượng rẻ nhất tháng này?"),
                                 grants=(("mkt", "all", "read write"), ("mkt.ad_control", "all", "read write"), ("mkt.ad_policy", "all", "read"),
-                                        ("crm", "all", "read"), ("leadflow", "all", "read"), ("core.ai_usage", "team", "read"),
+                                        ("crm", "all", "read"), ("leadflow", "all", "read"), ("leadflow.campaign", "own", "read write"), ("core.ai_usage", "team", "read"),
                                         ("kb.common", "all", "read write"), ("papers", "team", "read write"), ("work", "team", "read write"),
                                         ("flow", "team", "read write"), ("talk", "team", "read write"), ("training", "team", "read write"),),
                                 suggest=(("mkt.campaigns", "Chiến dịch nào hiệu quả nhất, chiến dịch nào đang đốt tiền?"),
@@ -224,6 +225,7 @@ async def upsert_campaign(ctx: Ctx, inp: UpsertCampaign) -> dict[str, Any]:
             code_from_name(inp.name, {r["code"].upper() for r in await ctx.all("SELECT code FROM mkt.campaigns")}, 30)
     owner = await _member(ctx, inp.owner_email) if inp.owner_email else None
     team = await ctx.home_team(owner or ctx.p.user_id)
+    old_plan = await ctx.val("SELECT plan_code FROM mkt.campaigns WHERE code = %s", (code,))
     cid = await ctx.val(
         """INSERT INTO mkt.campaigns AS c (code, name, channel, offering_id, offering_code, owner_id, team_id, budget_vnd, start_on, end_on, status,
                                            original_name, plan_code)
@@ -241,7 +243,76 @@ async def upsert_campaign(ctx: Ctx, inp: UpsertCampaign) -> dict[str, Any]:
          "ocode": offering["code"] if offering else "", "owner": owner or ctx.p.user_id, "team": team, "budget": inp.budget_vnd,
          "start": inp.start_on or today(), "end": inp.end_on, "status": inp.status, "orig": inp.original_name.strip(), "plan": inp.plan_code,
          "set_owner": owner is not None})
+    if inp.plan_code and old_plan is not None and old_plan != inp.plan_code:
+        ctx.emit("mkt.campaign_plan_set", campaign_ids=[str(cid)], plan_code=inp.plan_code)
     return {"campaign_id": cid, "code": code, "subject": {"label": f"{inp.name} ({code})", "open": None}}
+
+
+# ── Gắn kế hoạch (gói) cho chiến dịch đã có — mã thường đứng đầu tên chiến dịch trên nền tảng (0294) ──
+
+PLAN_HEAD = re.compile(r"[^0-9A-Za-z]*([0-9A-Z]{6,20})(?![0-9A-Za-z])")
+
+
+def plan_in_name(name: str) -> str:
+    """Mã kế hoạch đứng ĐẦU tên chiến dịch: 6–20 ký tự liền nhau, chữ HOA và số, có cả hai. Chỉ để ĐỀ XUẤT (0225) — người bấm mới gắn. Không có ⇒ trống."""
+    hit = PLAN_HEAD.match(name)
+    code = hit.group(1) if hit else ""
+    return code if re.search(r"[0-9]", code) and re.search(r"[A-Z]", code) else ""
+
+
+async def _untagged(ctx: Ctx) -> dict[str, list[dict[str, Any]]]:
+    """{mã đọc được: chiến dịch CHƯA có kế hoạch mang mã đó ở đầu tên} trong phạm vi người gọi (RLS). Tên gốc trước — nền tảng đổi tên thì mã còn ở tên gốc."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in await ctx.all("SELECT id, code, name, original_name, status FROM mkt.campaigns WHERE plan_code = '' ORDER BY (status = 'running') DESC, start_on DESC, code"):
+        if plan := plan_in_name(r["original_name"] or "") or plan_in_name(r["name"]):
+            out.setdefault(plan, []).append(r)
+    return out
+
+
+@m.query("campaign_plans", resource="mkt", title="Gắn kế hoạch cho chiến dịch")
+async def campaign_plans(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mã kế hoạch máy đọc được ở đầu tên các chiến dịch chưa gắn: bao nhiêu chiến dịch, mã đã dùng chưa — bấm một nút là gắn cả nhóm."""
+    found = await _untagged(ctx)
+    known = {r["plan_code"]: int(r["n"]) for r in await ctx.all("SELECT plan_code, count(*) AS n FROM mkt.campaigns WHERE plan_code <> '' GROUP BY 1")}
+    none = int(await ctx.val("SELECT count(*) FROM mkt.campaigns WHERE plan_code = ''") or 0)
+    rows = [{"id": plan, "plan": plan, "n": len(cs), "running": sum(1 for c in cs if c["status"] == "running"), "known": known.get(plan, 0),
+             "sample": cs[0]["name"]} for plan, cs in found.items()]
+    rows.sort(key=lambda r: (-r["running"], -r["n"], r["plan"]))
+    return ui.table(rows, [
+        ui.col("plan", "Mã đọc được"), ui.col("n", "Chiến dịch chưa gắn", "number"), ui.col("running", "Đang chạy", "number"),
+        ui.col("known", "Đã gắn mã này", "number"), ui.col("sample", "Ví dụ tên chiến dịch", width=360),
+    ], title="Gắn kế hoạch cho chiến dịch", empty="Không có chiến dịch chưa gắn nào mang mã ở đầu tên", kpis=[
+        ui.kpi("Chiến dịch chưa gắn kế hoạch", none), ui.kpi("Máy đọc được mã", sum(r["n"] for r in rows), tone="blue")],
+        note="Mã đọc từ đầu tên chiến dịch, vd “CP7K3ABCDEFG - lead form”. Gắn xong, lead mới của chiến dịch được chia theo luật của kế hoạch đó; "
+             "lead đang chờ chia cũng nhận mã này nhưng không tự chuyển cho ai.")
+
+
+class TagPlan(Input):
+    plan_code: str = field("Mã kế hoạch", max_length=40, example="CP7K3ABCDEFG")
+    campaign_codes: list[str] = field("Chiến dịch", [], kind="multiselect", options_query="mkt.campaign_options", max_length=500,
+                                      help="Trống = mọi chiến dịch chưa gắn kế hoạch có mã này ở đầu tên")
+
+
+@m.command("tag_plan",
+           purpose="Gắn mã kế hoạch cho nhiều chiến dịch một lần, để lead và chi phí của chúng tính đúng kế hoạch.", reversible="Gắn lại mã cũ cho các chiến dịch đó",
+           resource="mkt", title="Gắn kế hoạch", agent="propose", risk="low")
+async def tag_plan(ctx: Ctx, inp: TagPlan) -> dict[str, Any]:
+    plan = inp.plan_code.strip()
+    if not plan or not PLAN.fullmatch(plan):
+        raise Invalid("Mã kế hoạch: chữ, số, gạch ngang, gạch dưới (tối đa 40 ký tự)")
+    if inp.campaign_codes:
+        want = {c.strip().upper() for c in inp.campaign_codes if c.strip()}
+        hit = await ctx.all("SELECT id, code FROM mkt.campaigns WHERE upper(code) = ANY(%s)", (sorted(want),))
+        if missing := want - {r["code"].upper() for r in hit}:
+            raise NotFound(f"Không thấy chiến dịch {', '.join(sorted(missing)[:5])} trong phạm vi của bạn")
+        ids = [r["id"] for r in hit]
+    else:
+        ids = [c["id"] for c in (await _untagged(ctx)).get(plan, [])]
+    done = [r["id"] for r in await ctx.all("UPDATE mkt.campaigns SET plan_code = %s WHERE id = ANY(%s) AND plan_code <> %s RETURNING id", (plan, ids, plan))]
+    if not done:
+        raise Invalid(f"Không có chiến dịch nào cần gắn mã {plan}")
+    ctx.emit("mkt.campaign_plan_set", campaign_ids=[str(i) for i in done], plan_code=plan)
+    return {"plan_code": plan, "tagged": len(done), "summary": f"Đã gắn kế hoạch {plan} cho {len(done)} chiến dịch"}
 
 
 class Spend(Input):
@@ -606,9 +677,9 @@ class CampaignIdsIn(Input):
 
 
 @m.query("campaign_owners", resource="mkt", title="Người phụ trách chiến dịch", internal=True, agent="deny", callers=("leadflow",),
-         why="Vòng quét chia lead (quyền hệ thống, không có người gọi) báo người phụ trách CHIẾN DỊCH khi lead của chiến dịch bị thu hồi (0214): "
-             "campaign_ids là chiến dịch gắn trên lead vừa thu hồi (crm.contact_info). Trả mỗi chiến dịch {owner_id, name} — không ngân sách, không chi phí."
-             " [id: module gọi tự có — campaign_ids lấy từ crm.contact_info của vòng quét hệ thống, không do người dùng gõ]")
+         why="Vòng quét chia lead (quyền hệ thống, không có người gọi) báo người phụ trách CHIẾN DỊCH khi lead của chiến dịch bị thu hồi (0214); chia lead theo luật "
+             "“người phụ trách chiến dịch chia” hỏi ai phụ trách để xếp hàng chờ (0294): campaign_ids là chiến dịch gắn trên lead đang xét (crm.contact_info / crm.lead_cards). Trả mỗi chiến dịch {owner_id, name} — không ngân sách, không chi phí."
+             " [id: module gọi tự có — campaign_ids lấy từ crm.contact_info / crm.lead_cards của lead đang chia, không do người dùng gõ]")
 async def campaign_owners(ctx: Ctx, inp: CampaignIdsIn) -> dict[str, dict[str, Any]]:
     rows = await ctx.all("SELECT id, owner_id, coalesce(nullif(name, ''), code) AS name FROM mkt.campaigns WHERE id = ANY(%s)", (inp.campaign_ids,))
     return {str(r["id"]): {"owner_id": r["owner_id"], "name": r["name"]} for r in rows}
@@ -1239,6 +1310,10 @@ m.workspace(Workspace("marketing", "Marketing", "megaphone.fill", (
     Screen("creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", tint="pink", feature=USE_ADS, tab_of="ads", tab="Mẫu ra khách"),
     Screen("campaigns", "Chiến dịch", "megaphone.fill", "mkt.campaigns", tint="pink", tab_of="overview", tab="Chiến dịch",
            actions=(A("mkt.upsert_campaign", style="primary"), A("mkt.record_spend"))),
+    Screen("campaign_plans", "Gắn kế hoạch cho chiến dịch", "tag.fill", "mkt.campaign_plans", tint="pink", feature=USE_COST_SHARE, tab_of="overview", tab="Gắn kế hoạch",
+           about="Chiến dịch chưa thuộc kế hoạch nào nhưng tên có mã kế hoạch ở đầu — bấm một nút để gắn cả nhóm.",
+           needs_action=True, pinnable=False, actions=(A("mkt.tag_plan", "Gắn cho chiến dịch chọn tay"),),
+           row_actions=(A("mkt.tag_plan", "Gắn cả nhóm", bind={"plan_code": "plan"}, style="primary"),)),
     Screen("spend", "Chi phí theo ngày", "banknote.fill", "mkt.spend", tint="orange", actions=(A("mkt.record_spend", style="primary"),),
            tab_of="overview", tab="Chi phí theo ngày"),
     Screen("ads", "Quảng cáo", "photo.on.rectangle", "mkt.ads", tint="pink", actions=(A("mkt.upsert_ad"), A("mkt.record_ad_day")), feature=USE_ADS,

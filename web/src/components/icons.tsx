@@ -9,6 +9,7 @@ import {
   AppWindow, ArrowRightLeft, ShoppingBag, Zap, Book, CalendarPlus, ShoppingCart, ChartPie, ClipboardCheck, ShieldAlert, Folder, SquareFunction,
   Globe, ListTree, ListOrdered, Star, UserCog, UsersRound, CalendarSearch, IdCard, Phone, PhoneCall, Grid2x2, Table, Tag, Target, Type, Timer,
   Trophy, Video, FileSearch, Image, Flag, List, Link, PanelLeft, Puzzle, Download, Package, ScanText, Truck, ChartSpline, Network, Map as MapIcon, MapPin,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 
@@ -39,6 +40,7 @@ const MAP: Record<string, LucideIcon> = {
   "person.2.fill": Users,
   "arrow.triangle.branch": GitBranch,
   "tray.and.arrow.down": Inbox,
+  "trash": Trash2,                                // Lead rác (0294)
   "signpost.right": Signpost,
   "building.2": Building2,
   "building.2.fill": Building2,

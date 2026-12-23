@@ -7,9 +7,10 @@
 4. luật có bước nhận mà quá hạn bấm nhận ⇒ chia người khác (tính như thu hồi);
 5. quá hạn gọi ⇒ ghi vi phạm + báo trưởng nhóm (một lần), hết ân hạn ⇒ thu hồi sang người mới / hàng chờ khi hết số lần;
 6. sắp tới hạn ⇒ nhắc người giữ (một lần, theo phút làm việc);
-7. lead đã liên hệ: nhắc trước / báo khi quá hạn chăm sóc lại (một lần cho mỗi hạn), báo trưởng nhóm;
+7. lead đã liên hệ: nhắc trước / báo khi quá hạn chăm sóc lại (một lần cho mỗi hạn), báo trưởng nhóm; luật khai thu hồi lead bỏ lửng (0294) ⇒ quá hạn thêm
+   ngần ấy giờ làm việc mà vẫn im, chưa lên Tiềm năng, không còn hẹn nào với khách ⇒ thu hồi như bước 5;
 8. lead nằm hàng chờ quá ``queue_escalate_min`` phút làm việc ⇒ báo người sở hữu hàng chờ, lặp lại tới khi có người nhận — kể cả lead đã hết
-   số lần thu hồi: không trạng thái nào là ngõ cụt;
+   số lần thu hồi: không trạng thái nào là ngõ cụt. Lead chờ mà bên Khách đã Mất / thành giao dịch thì rời hàng chờ;
 rồi chuyển lead của người đã nghỉ mà chưa từng qua chia lead, và thử chia lại lead kẹt trong hàng chờ. Quét XOAY VÒNG theo ``checked_at``: công ty
 có hơn ``SWEEP_LIMIT`` lead đang mở thì lượt sau xét tiếp phần chưa xét, không lead nào đứng mãi sau hàng lead cũ.
 
@@ -57,7 +58,7 @@ from barista.modules.leadflow.routing import (
 # bản chụp luật trên lead chia TRƯỚC 0152 không có các khoá này ⇒ hành vi cũ
 LEGACY = {"calendar": "", "contact_proof": ["any"], "min_talk_s": 0, "remind_before_min": 0, "escalate": False, "grace_min": 0, "accept_min": 0, "hide_contact": False,
           "off_hours": "defer", "duty_days": [1, 2, 3, 4, 5, 6, 7], "duty_open_min": 1080, "duty_close_min": 1320, "receivers": "team", "reopen_lost": True,
-          "queue_escalate_min": QUEUE_ESCALATE_MIN}
+          "queue_escalate_min": QUEUE_ESCALATE_MIN, "followup_recall_hours": 0}
 ALWAYS = Hours((1, 2, 3, 4, 5, 6, 7), 0, 1440)   # hàng chờ chưa có luật: tuổi tính theo đồng hồ thường
 PROOF_COL = {"any": "first_contact_at", "call": "first_call_at", "connected": "first_connected_at", "meeting": "first_meeting_at",
              "message": "first_message_at"}
@@ -118,6 +119,7 @@ async def _team_leads(ctx: Ctx, team: UUID | None, user: UUID | None = None) -> 
 DIGEST = {"first_call": ("Quá hạn gọi lần đầu", "leadflow.late", "Chưa có liên hệ đạt luật — xem danh sách, chuyển tay ngay nếu cần"),
           "followup": ("Quá hạn chăm sóc lại", "leadflow.scorecard", "Khách chưa được chăm sóc lại đúng hạn của luật — xem theo từng người"),
           "queue": ("Lead chờ chia quá lâu", "leadflow.queue", "Giao cho người nhận ở Lead chờ chia"),
+          "campaign_queue": ("Lead của chiến dịch chờ anh/chị chia đã lâu", "leadflow.campaign_queue", "Bấm giao ở Lead chờ tôi chia"),
           "campaign_recalled": ("Lead của chiến dịch bị thu hồi", "mkt.campaigns",
                                 "Người được chia không nhận / không gọi kịp — lead đã tự chuyển người khác hoặc về hàng chờ chia lại. Lặp nhiều: xem lại "
                                 "chất lượng lead của chiến dịch hoặc báo trưởng nhóm sale")}
@@ -190,10 +192,13 @@ async def _tell_campaign_owners(ctx: Ctx, digest: Digest) -> None:
             digest.add([o["owner_id"]], "campaign_recalled", f"{o['name']} ({'chuyển người khác' if moved else 'về hàng chờ'})", None)
 
 
-async def _queue_owners(ctx: Ctx, team: UUID | None, *, wide: bool) -> list[UUID]:
+async def _queue_owners(ctx: Ctx, team: UUID | None, *, wide: bool, person: UUID | None = None) -> list[UUID]:
     """Ai SỞ HỮU một hàng chờ: trưởng đội của đội đó (gần nhất lên trên). Lần báo thứ hai trở đi, hoặc hàng chờ cả công ty / đội không có trưởng ⇒
-    thêm người quản lý chia lead cả công ty; công ty không có ai như vậy ⇒ chủ tài khoản (luôn có — 0029). Không bao giờ rỗng khi công ty còn người."""
-    to = await _team_leads(ctx, team)
+    thêm người quản lý chia lead cả công ty; công ty không có ai như vậy ⇒ chủ tài khoản (luôn có — 0029). Không bao giờ rỗng khi công ty còn người. ``person``: hàng chờ của một người (phụ trách
+    chiến dịch — 0294) ⇒ lần đầu báo chính người đó, từ lần hai thêm đội điều phối dự phòng và quản lý cả công ty."""
+    if person and not wide:
+        return [person]
+    to = ([person] if person else []) + await _team_leads(ctx, team)
     if wide or not to:
         to += [r["user_id"] for r in await ctx.all(
             """SELECT DISTINCT mb.user_id FROM core.memberships mb JOIN core.grants g ON g.role = mb.role AND g.resource = 'leadflow' AND g.scope = 'all'
@@ -213,9 +218,11 @@ async def _age_queue(ctx: Ctx, st: dict[str, Any], now: datetime, digest: Digest
     if now < due_in(since, every, hs):
         return 0
     n = st["queue_escalations"] + 1
-    to = await _queue_owners(ctx, st["queue_team_id"], wide=n > 1)
+    to = await _queue_owners(ctx, st["queue_team_id"], wide=n > 1, person=st["queue_user_id"])
     waited = _span(st["queued_at"] or st["updated_at"], now)
-    digest.add(to, "queue", f"{QUEUE_REASON.get(st['queue_reason'], 'đang chờ')}{f' ({st['offering_code']})' if st['offering_code'] else ''}",
+    digest.add([u for u in to if u != st["queue_user_id"]], "queue", f"{QUEUE_REASON.get(st['queue_reason'], 'đang chờ')}{f' ({st['offering_code']})' if st['offering_code'] else ''}",
+               st["queued_at"] or st["updated_at"])
+    digest.add([u for u in to if u == st["queue_user_id"]], "campaign_queue", f"{QUEUE_REASON.get(st['queue_reason'], 'đang chờ')}{f' ({st['offering_code']})' if st['offering_code'] else ''}",
                st["queued_at"] or st["updated_at"])
     await ctx.exec("UPDATE leadflow.lead_state SET queue_escalated_at = %s, queue_escalations = %s WHERE lead_id = %s", (now, n, st["lead_id"]))
     await _event(ctx, st["lead_id"], "escalated", None, {"queue": True, "n": n, "reason": st["queue_reason"], "waited": waited,
@@ -249,8 +256,10 @@ async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
         st["rule"] = {**LEGACY, **st["rule"]}
     states = [s for s in picked if s["status"] != "queued"]
     first = [s for s in states if s["status"] in OPEN]
-    info = await ctx.call_system("crm.contact_info", lead_ids=[s["lead_id"] for s in states],
-                                 since=[s["assigned_at"] if s["status"] in OPEN else None for s in states]) if states else {}
+    info = await ctx.call_system("crm.contact_info", lead_ids=[s["lead_id"] for s in picked],
+                                 since=[s["assigned_at"] if s["status"] in OPEN else None for s in picked]) if picked else {}
+    idle = [s["lead_id"] for s in states if s["rule"]["followup_recall_hours"] and (info.get(str(s["lead_id"])) or {}).get("stage") == "lead"]
+    booked = set((await ctx.call_system("crm.booked_leads", lead_ids=idle))["booked"]) if idle else set[str]()
     pbx = await _pbx(ctx, [s for s in first if "pbx" in s["rule"]["contact_proof"]])
     gone = await away(ctx, {s["holder_id"] for s in first if s["holder_id"]})
     steps_of: dict[Any, list[dict[str, Any]]] = {}
@@ -343,12 +352,25 @@ async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
                 out["followup"] += 1
                 if rule["escalate"]:
                     out["escalated"] += await _escalate(ctx, st, "followup", fdue, {"followup": True, "due": fdue.isoformat()}, digest)
+            wait_h = int(rule["followup_recall_hours"])
+            if wait_h and now > fdue and i["stage"] == "lead" and str(lid) not in booked:   # 0294: lead bỏ lửng
+                recall_at = add_working_minutes(fdue, wait_h * 60, hours)
+                if now >= recall_at:
+                    await _recall(ctx, st, rule, "không chăm sóc lại đúng hạn", out, digest, i.get("campaign_id"))
+                elif st["recall_at"] != recall_at:   # báo một lần cho mỗi hạn; mốc thu hồi ghi trên lead
+                    await ctx.exec("UPDATE leadflow.lead_state SET recall_at = %s WHERE lead_id = %s", (recall_at, lid))
+                    await ctx.notify([st["holder_id"]], kind="lead", title=f"Quá hạn chăm sóc lại — lead sẽ bị thu hồi lúc {recall_at.astimezone(zone()):%H:%M %d/%m}",
+                                     body="Ghi chăm sóc hoặc đặt lịch hẹn với khách để giữ lead", push="Lead sắp bị thu hồi vì chưa chăm sóc lại",
+                                     open={"query": "crm.journey", "input": {"lead_id": str(lid)}})
     for st in picked:
         if st["status"] == "queued" and st["queue_reason"] == "invited" and st["step_seq"]:
             if await invites_due(ctx, st, now):   # 0264: lời mời hết hạn không ai nhận ⇒ mời lượt kế / sang bậc kế
                 out["invites"] += 1
                 continue
-        if st["status"] == "queued":
+        if st["status"] == "queued" and (i := info.get(str(st["lead_id"]))) is not None and i["stage"] not in ("lead", "prospect"):
+            await ctx.exec("UPDATE leadflow.lead_state SET status = 'closed', queue_user_id = NULL, updated_at = now() WHERE lead_id = %s", (st["lead_id"],))
+            out["closed"] += 1
+        elif st["status"] == "queued":
             out["queue_escalated"] += await _age_queue(ctx, st, now, digest)
     await _tell_campaign_owners(ctx, digest)
     await digest.send(ctx, now)

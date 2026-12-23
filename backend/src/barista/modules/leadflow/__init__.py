@@ -45,7 +45,8 @@ from barista.api import (
 )
 from barista.api.lead_labels import SOURCES
 
-m = Module("leadflow", "Chia lead & hạn xử lý", pack="crm", resources={"leadflow": "Chia lead & hạn xử lý"})
+m = Module("leadflow", "Chia lead & hạn xử lý", pack="crm", resources={
+    "leadflow": "Chia lead & hạn xử lý", "leadflow.campaign": "Chia lead của chiến dịch mình phụ trách"})
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy. Chia lead NGAY lúc lead được tạo là phản
 # ứng trong lệnh của người nhập (theo luật chia công ty đặt) — không thuộc việc nền này.
 SLA = m.background("sla", "Chấm hạn xử lý lead, nhắc, thu hồi và chia lại hàng chờ",
@@ -57,9 +58,16 @@ MEMBERS_ONLY = m.setting(
     help="Bật: sale (phạm vi chia lead của mình) chỉ được chia, giao, thấy lead và bảng hàng của [[offering|l]] có tên mình trong danh sách thành viên "
          "(Cài đặt › Sales › Thành viên [[offering|l]]) — chặn ở cơ sở dữ liệu. Trưởng nhóm, quản lý không bị chặn. Tắt: như cũ, ai cũng thấy mọi [[offering|l]].")
 
+CAMPAIGN_DISPATCH = m.setting(
+    "campaign_dispatch", "Người phụ trách chiến dịch tự chia lead của chiến dịch mình", default=False,
+    help="Bật: luật chia lead có thêm cách nhận “Người phụ trách chiến dịch”, và người phụ trách chiến dịch có màn Lead chờ tôi chia ở phân hệ Marketing "
+         "(thấy tên và nhu cầu của khách, không thấy SĐT). Tắt: lead của các luật đó về đội điều phối dự phòng, không có thì quản lý cả công ty chia.")
+
 STRATEGIES = {"rotate": "Xoay vòng (người nhận lâu nhất được chia trước)", "least_loaded": "Theo tải (ít lead chưa gọi nhất)"}
 STRATEGY_SHORT = {"rotate": "xoay vòng", "least_loaded": "theo tải (ít lead chưa gọi nhất)"}
-MODES = {"auto": "Hệ thống tự chia", "coordinator": "Về hàng chờ để một đội điều phối chia"}
+MODES = {"auto": "Hệ thống tự chia", "coordinator": "Về hàng chờ để một đội điều phối chia",
+         "campaign": "Người phụ trách chiến dịch chia lead của chiến dịch mình"}
+KEEP_OWNER = {"": "Máy chọn theo loại luật", "any": "Luôn giữ người đang chăm", "receivers": "Chỉ giữ khi người đó nằm trong danh sách nhận của luật"}
 RECEIVERS = {"team": "Theo đội + vai", "members": "Thành viên của [[offering|l]] (hạng, trọng số)"}
 PROOFS = {"any": "Mọi liên hệ trừ ghi chú", "call": "Có ghi cuộc gọi (kể cả không nghe máy)", "connected": "Cuộc gọi nói chuyện được",
           "meeting": "Gặp / tham quan", "message": "Nhắn Zalo / email / gửi tài liệu", "pbx": "Cuộc gọi tổng đài khách nghe máy"}
@@ -72,7 +80,7 @@ EVENT_LABEL = {"assigned": "Được chia", "queued": "Vào hàng chờ", "first
                "recalled": "Thu hồi", "followup_breached": "Quá hạn chăm sóc lại", "reminded": "Nhắc trước hạn", "escalated": "Báo trưởng nhóm",
                "accepted": "Bấm nhận lead", "accept_missed": "Không bấm nhận kịp", "returned": "Khách quay lại", "reopened": "Mở lại lead đã mất",
                "handed_over": "Chuyển người giữ", "stepped": "Sang bậc kế", "invited": "Mời nhận (ai nhận trước giữ)", "claimed": "Nhận lead được mời",
-               "released": "Người giữ trả lead"}
+               "released": "Người giữ trả lead", "junked": "Loại lead rác", "plan_changed": "Đổi kế hoạch"}
 # vì sao lead đổi người giữ mà KHÔNG phải thu hồi (0153): không tính vào số lần thu hồi, ghi vào sổ sự kiện của lead
 HANDOVER = {"away": "người giữ đang nghỉ phép", "deactivated": "người giữ đã nghỉ việc / bị khoá tài khoản",
             "lost_access": "vai của người giữ không còn quyền xem + ghi Khách hàng", "left_team": "người giữ đã rời đội nhận lead của luật",
@@ -80,11 +88,16 @@ HANDOVER = {"away": "người giữ đang nghỉ phép", "deactivated": "ngườ
 QUEUE_ESCALATE_MIN = 240                           # mặc định (luật cũ / chưa có luật): lead chờ quá 4 giờ làm việc ⇒ báo người sở hữu hàng chờ
 QUEUE_REASON = {"no_rule": "chưa có luật chia", "no_eligible": "không có ai đủ điều kiện nhận", "cap": "mọi người đã chạm trần lead chưa gọi",
                 "recall_limit": "đã thu hồi hết số lần cho phép", "coordinator": "chờ đội điều phối chia", "team": "giao cho đội chỉ định chia",
-                "paused": "đang tạm ngừng chia lead", "invited": "đang mời người nhận — ai nhận trước giữ", "steps_done": "đã qua hết các bậc chia"}
+                "paused": "đang tạm ngừng chia lead", "invited": "đang mời người nhận — ai nhận trước giữ", "steps_done": "đã qua hết các bậc chia",
+                "campaign_owner": "chờ người phụ trách chiến dịch chia", "no_campaign_owner": "chiến dịch chưa có người phụ trách chia được lead",
+                "stale": "lead cũ quá số ngày tự chia — chờ người quyết", "junk_back": "từng loại là lead rác, nay đưa lại — chờ người xem"}
 # lead ĐỖ (0185): trạng thái chia nạp từ hệ khác (``lead_state.imported_at``) là tham chiếu — không chấm hạn / nhắc / thu hồi / chia lại cho tới khi Barista tự chia
 PARKED_LABEL = "nạp từ hệ cũ — chưa kích hoạt"
 DRAINABLE = ("no_rule", "no_eligible", "cap", "paused")   # chỉ những lý do này vòng quét tự thử chia lại (tạm ngừng: khi bật lại); chờ điều phối thì để người chia
-PLANNED = ("coordinator", "team", "paused", "invited")     # nằm hàng chờ CÓ CHỦ Ý (không phải kẹt) — "invited": đang mời nhiều người (0264)
+# nằm hàng chờ CÓ CHỦ Ý (không phải kẹt) — "invited": đang mời nhiều người (0264); chờ người chạy chiến dịch / lead cũ / lead rác đưa lại (0294)
+PLANNED = ("coordinator", "team", "paused", "invited", "campaign_owner", "stale", "junk_back")
+JUNK = "junk"                                      # lead đã LOẠI là rác: trạng thái đóng, ``queue_reason`` giữ dấu này để đưa lại được (0294)
+NO_PLAN = "-"                                      # ô chọn kế hoạch: "không thuộc kế hoạch nào" (trống = chưa chọn)
 OPEN = ("offered", "waiting")                      # chưa có liên hệ đầu: đang chạy hạn gọi (và hạn bấm nhận nếu luật có)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)   # mốc xếp hạng "chưa nhận lần nào" — chỉ so, không hiện
 SWEEP_LIMIT = 500
@@ -198,6 +211,10 @@ async def members_only(ctx: Ctx) -> bool:
     return await company_settings.enabled(ctx.conn, ctx.p.tenant_id, MEMBERS_ONLY)
 
 
+async def campaign_dispatch(ctx: Ctx) -> bool:
+    return await company_settings.enabled(ctx.conn, ctx.p.tenant_id, CAMPAIGN_DISPATCH)
+
+
 async def _offering_code(ctx: Ctx, code: str) -> str:
     return (await ctx.call_system("crm.offering_by_code", code=code))["code"] if code.strip() else ""
 
@@ -228,9 +245,12 @@ class SetRule(Input):
         "Nguồn lead", "", options=SOURCE_LABEL, help="Trống = mọi nguồn. Luật theo nguồn thắng luật theo [[offering|l]]")
     offering_code: str = field("[[offering]]", "", options_query="crm.offering_options", help="Trống = mọi [[offering|l]]")
     effective_from: Day = field("Hiệu lực từ", help="Luật cũ giữ nguyên để tra cứu; lead đã chia giữ hạn đã chụp")
-    mode: Literal["auto", "coordinator"] = field("Cách nhận", "auto", options=MODES)
+    mode: Literal["auto", "coordinator", "campaign"] = field(
+        "Cách nhận", "auto", options=MODES, help="Người phụ trách chiến dịch: người chạy quảng cáo thấy lead của chiến dịch mình (tên + nhu cầu khách, không SĐT) "
+                                                 "và chia cho người nhận của luật")
     coord_team_code: str = field("Đội điều phối", "", options_query="admin.team_options", group="Điều phối",
-                                 help="Chỉ cho chế độ điều phối: lead nằm hàng chờ của đội này, trưởng đội chia (có gợi ý người nhận)")
+                                 help="Chế độ điều phối: lead nằm hàng chờ của đội này, trưởng đội chia (có gợi ý người nhận). Chế độ người phụ trách "
+                                      "chiến dịch: đội này chia thay khi chiến dịch chưa có người phụ trách hoặc người đó đang nghỉ")
     receivers: Literal["team", "members"] = field("Người nhận", "team", options=RECEIVERS,
                                                   help="Thành viên: chia theo danh sách thành viên của [[offering|l]] của lead — hạng 1 nhận trước, trong hạng "
                                                        "chia theo trọng số (Cài đặt › Sales › Thành viên [[offering|l]])")
@@ -258,6 +278,15 @@ class SetRule(Input):
     queue_escalate_min: int = field("Lead nằm hàng chờ quá (phút làm việc) thì báo", QUEUE_ESCALATE_MIN, ge=1, le=10080, group=G1,
                                     help="Báo trưởng đội sở hữu hàng chờ (không có thì quản lý cả công ty), lặp lại mỗi chừng ấy phút tới khi lead có "
                                          "người nhận — không lead nào nằm hàng chờ im lặng")
+    # 0294: lead cũ, lead bỏ lửng, người ôm lead, giải trình
+    max_age_days: int = field("Chỉ tự chia lead trong vòng (ngày)", 7, ge=0, le=365, group=G1,
+                              help="Tính từ ngày khách để lại thông tin. Lead cũ hơn nằm hàng chờ để người quyết. 0 = không giới hạn")
+    followup_recall_hours: int = field("Thu hồi lead bỏ lửng sau (giờ làm việc)", 0, ge=0, le=2160, group=G1,
+                                       help="Tính từ lúc quá hạn chăm sóc lại. Chỉ lead chưa lên chặng Tiềm năng và chưa có lịch hẹn. 0 = chỉ nhắc, không thu hồi")
+    stale_days: int = field("Bỏ qua người để lead quá hạn chăm sóc lại hơn (ngày)", 0, ge=0, le=90, group=G1,
+                            help="Người đó không được chia lead mới tới khi chăm sóc lại. Ai cũng quá hạn thì chọn người ít lead quá hạn nhất. 0 = không xét")
+    require_reason: bool = field("Giao khác gợi ý phải ghi lý do", False, group=G1,
+                                 help="Người điều phối vẫn chọn được người khác, lý do lưu vào lịch sử chia của lead")
     days: Literal["mon_fri", "mon_sat", "all"] = field("Ngày làm việc", "mon_sat", options={k: v[1] for k, v in DAY_PRESETS.items()}, group=G2)
     open_at: str = field("Giờ mở", "08:30", kind="time", example="08:30", group=G2)
     close_at: str = field("Giờ đóng", "18:00", kind="time", example="18:00", group=G2)
@@ -272,6 +301,9 @@ class SetRule(Input):
     plan_code: str = field("Kế hoạch chiến dịch", "", max_length=40, example="CP7K3ABCDEFG", group=G4,
                            help="Trống = mọi lead. Có mã = luật cho lead của các chiến dịch thuộc kế hoạch đó — thắng luật theo nguồn / [[offering|l]] (0204)")
     reopen_lost: bool = field("Khách đã mất quay lại ⇒ mở lại lead", True, help="Tắt: chỉ báo người đang chăm, lead vẫn ở chặng Mất", group=G4)
+    keep_owner: Literal["", "any", "receivers"] = field(
+        "Khách cũ để lại lead mới", "", options=KEEP_OWNER, group=G4,
+        help="Máy chọn: luật của kế hoạch có danh sách người nhận ⇒ chỉ giữ người có tên trong danh sách; luật khác ⇒ giữ người đang chăm (0294)")
     max_open: int = field("Trần lead đang giữ chưa chốt / người", 0, ge=0, le=500, group=G4,
                           help="0 = không trần. Có trần ⇒ người đang giữ đủ số lead chưa chốt (kể cả đã liên hệ) thì không được chia thêm (0264)")
     release_free: bool = field("Trả lead không tính là đã nhận", False, group=G4,
@@ -321,21 +353,27 @@ async def set_rule(ctx: Ctx, inp: SetRule) -> dict[str, Any]:
         raise Invalid(f"Không có lịch {inp.calendar}")
     if inp.hide_contact and not inp.accept_min:
         raise Invalid("Che liên hệ cần bước bấm nhận: đặt “Phải bấm nhận lead trong” lớn hơn 0 (chưa bấm nhận thì không có lúc nào để mở số)")
+    if inp.mode == "campaign" and not await campaign_dispatch(ctx):
+        raise Invalid("Công ty chưa bật “Người phụ trách chiến dịch tự chia lead của chiến dịch mình” — bật ở Quản trị › Cài đặt công ty rồi đặt luật này")
+    plan = plan_code_of(inp.plan_code)
+    keep = inp.keep_owner or ("receivers" if plan and inp.receivers == "members" else "any")
     proof = await _proof(ctx, inp.contact_proof)
     offering_code = await _offering_code(ctx, inp.offering_code)
     rid = await ctx.val(
         """INSERT INTO leadflow.rules (name, source, offering_code, plan_code, effective_from, mode, coord_team_id, team_id, roles, strategy, cap_uncalled,
                                        first_call_min, followup_hours, max_recalls, work_days, work_open_min, work_close_min, created_by,
                                        calendar, contact_proof, min_talk_s, remind_before_min, escalate, grace_min, off_hours, duty_team_id, duty_days,
-                                       duty_open_min, duty_close_min, accept_min, receivers, reopen_lost, queue_escalate_min, hide_contact, max_open, release_free)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                       duty_open_min, duty_close_min, accept_min, receivers, reopen_lost, queue_escalate_min, hide_contact, max_open, release_free,
+                                       keep_owner, max_age_days, followup_recall_hours, stale_days, require_reason)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (tenant_id, offering_code, source, plan_code, effective_from) DO NOTHING RETURNING id""",
-        (inp.name, inp.source, offering_code, plan_code_of(inp.plan_code), inp.effective_from, inp.mode,
-         await _team_id(ctx, inp.coord_team_code) if inp.mode == "coordinator" else None, await _team_id(ctx, inp.team_code), roles,
+        (inp.name, inp.source, offering_code, plan, inp.effective_from, inp.mode,
+         await _team_id(ctx, inp.coord_team_code) if inp.mode != "auto" else None, await _team_id(ctx, inp.team_code), roles,
          inp.strategy, inp.cap_uncalled, inp.first_call_min, inp.followup_hours, inp.max_recalls, list(DAY_PRESETS[inp.days][0]),
          open_min, close_min, ctx.p.user_id, inp.calendar, proof, inp.min_talk_s, inp.remind_before_min, inp.escalate, inp.grace_min, inp.off_hours,
          await _team_id(ctx, inp.duty_team_code) if inp.off_hours == "duty" else None, list(DAY_PRESETS[inp.duty_days][0]), duty_open, duty_close,
-         inp.accept_min, inp.receivers, inp.reopen_lost, inp.queue_escalate_min, inp.hide_contact, inp.max_open, inp.release_free))
+         inp.accept_min, inp.receivers, inp.reopen_lost, inp.queue_escalate_min, inp.hide_contact, inp.max_open, inp.release_free,
+         keep, inp.max_age_days, inp.followup_recall_hours, inp.stale_days, inp.require_reason))
     if rid is None:
         raise Conflict("Đã có luật cho phạm vi này hiệu lực đúng ngày đó — chọn ngày khác (luật cũ giữ nguyên để tra cứu)")
     rule = await ctx.one("SELECT * FROM leadflow.rules WHERE id = %s", (rid,))
@@ -370,10 +408,14 @@ async def _describe(ctx: Ctx, rule: dict[str, Any]) -> dict[str, Any]:
     if rule["receivers"] == "members":
         who = f"thành viên {'[[offering|l]] ' + rule['offering_code'] if rule['offering_code'] else 'của [[offering|l]] khách quan tâm'} ({who}; hạng 1 trước, theo trọng số)"
     scope = ("Lead " + (SOURCES[rule["source"]].lower() if rule["source"] else "mọi nguồn")
-             + (f" · [[offering|l]] {rule['offering_code']}" if rule["offering_code"] else ""))
+             + (f" · [[offering|l]] {rule['offering_code']}" if rule["offering_code"] else "") + (f" · kế hoạch {rule['plan_code']}" if rule["plan_code"] else ""))
     if rule["mode"] == "coordinator":
         summary = (f"{scope} → vào hàng chờ của đội {teams.get(rule['coord_team_id'], '?')}; người điều phối chia cho {who} "
                    f"({n} người) — hệ thống gợi ý người nhận {STRATEGY_SHORT[rule['strategy']]}.")
+    elif rule["mode"] == "campaign":
+        summary = (f"{scope} → người phụ trách chiến dịch chia cho {who} ({n} người) — hệ thống gợi ý người nhận {STRATEGY_SHORT[rule['strategy']]}; "
+                   + (f"chiến dịch chưa có người phụ trách thì đội {teams.get(rule['coord_team_id'], '?')} chia." if rule["coord_team_id"]
+                      else "chiến dịch chưa có người phụ trách thì quản lý cả công ty chia."))
     else:
         summary = f"{scope} → hệ thống tự chia {STRATEGY_SHORT[rule['strategy']]} cho {who} ({n} người đủ điều kiện)."
     days = next((v[1] for v in DAY_PRESETS.values() if v[0] == tuple(rule["work_days"])), "tuỳ chọn")
@@ -394,6 +436,16 @@ async def _describe(ctx: Ctx, rule: dict[str, Any]) -> dict[str, Any]:
         steps.append(f"mỗi người giữ tối đa {rule['max_open']} lead chưa chốt")
     if rule.get("release_free"):
         steps.append("lead sale trả lại không tính là đã nhận")
+    if rule["max_age_days"] and rule["mode"] == "auto":
+        steps.append(f"chỉ tự chia lead khách để lại trong {rule['max_age_days']} ngày, lead cũ hơn chờ người quyết")
+    if rule["followup_recall_hours"]:
+        steps.append(f"lead chưa lên Tiềm năng, chưa có lịch hẹn mà quá hạn chăm sóc lại thêm {rule['followup_recall_hours']} giờ làm việc thì thu hồi")
+    if rule["stale_days"]:
+        steps.append(f"bỏ qua người để lead quá hạn chăm sóc lại hơn {rule['stale_days']} ngày")
+    if rule["require_reason"]:
+        steps.append("giao khác gợi ý phải ghi lý do")
+    if rule["keep_owner"] == "receivers":
+        steps.append("khách cũ để lại lead mới: chỉ giữ người đang chăm khi người đó thuộc danh sách nhận, không thì chia theo luật")
     if tiers := await ctx.all("SELECT * FROM leadflow.steps WHERE rule_id = %s ORDER BY seq", (rule["id"],)):
         steps.append(f"chia theo {len(tiers)} bậc: " + " → ".join(step_text(t) for t in tiers))
     if rule["off_hours"] == "duty":
@@ -430,10 +482,10 @@ async def _coordinators(ctx: Ctx, team_id: UUID | None) -> list[UUID]:
 
 
 def _rule_state(rows: list[dict[str, Any]], t: date) -> None:
-    """Mỗi phạm vi (thứ khách quan tâm × nguồn): luật mới nhất đã có hiệu lực = đang áp; cũ hơn = đã thay; ngày tương lai = sắp áp."""
-    seen: set[tuple[str, str]] = set()
+    """Mỗi phạm vi (thứ khách quan tâm × nguồn × kế hoạch): luật mới nhất đã có hiệu lực = đang áp; cũ hơn = đã thay; ngày tương lai = sắp áp."""
+    seen: set[tuple[str, str, str]] = set()
     for r in sorted(rows, key=lambda r: r["effective_from"], reverse=True):
-        key = (r["offering_code"], r["source"])
+        key = (r["offering_code"], r["source"], r["plan_code"])   # luật của một kế hoạch không thay luật chung cùng phạm vi (0204)
         if r["effective_from"] > t:
             r["state"] = "pending"
         elif key not in seen:
@@ -450,8 +502,8 @@ async def rules(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
            LEFT JOIN core.teams c ON c.id = r.coord_team_id ORDER BY r.source, r.offering_code, r.effective_from DESC""")
     _rule_state(rows, today())
     for r in rows:
-        r["scope"] = " · ".join([SOURCE_LABEL[r["source"]], r["offering_code"] or "Mọi [[offering|l]]"])
-        r["how"] = f"Điều phối: {r['coord_code']}" if r["mode"] == "coordinator" else "Tự chia"
+        r["scope"] = " · ".join([SOURCE_LABEL[r["source"]], r["offering_code"] or "Mọi [[offering|l]]", *([f"kế hoạch {r['plan_code']}"] if r["plan_code"] else [])])
+        r["how"] = {"coordinator": f"Điều phối: {r['coord_code']}", "campaign": "Người phụ trách chiến dịch"}.get(r["mode"], "Tự chia")
         r["who"] = ("Thành viên · " if r["receivers"] == "members" else "") + ", ".join(r["roles"]) + (f" · đội {r['team_code']}" if r["team_code"] else "")
         r["hours"] = f"{hm(r['work_open_min'])}–{hm(r['work_close_min'])}" + (f" · {r['calendar']}" if r["calendar"] else "")
         r["cap_text"] = str(r["cap_uncalled"]) if r["cap_uncalled"] else "Không trần"
@@ -474,7 +526,8 @@ async def policy(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     _rule_state(rows, t)
     active = sorted([r for r in rows if r["state"] == "active"], key=lambda r: (r["source"] == "", r["offering_code"] == ""))
     blocks: list[dict[str, Any]] = [ui.b_text(
-        "Mỗi lead mới đi theo luật **cụ thể nhất**: nguồn + [[offering|l]] → nguồn → [[offering|l]] → luật chung. Khách cũ đã có người chăm thì giữ người đó; "
+        "Mỗi lead mới đi theo luật **cụ thể nhất**: nguồn + [[offering|l]] → nguồn → [[offering|l]] → luật chung; lead thuộc kế hoạch chiến dịch thì theo luật của "
+        "kế hoạch trước. Khách cũ đã có người chăm thì giữ người đó (trừ luật khai chỉ giữ người trong danh sách nhận); "
         "khách đã có lead quay lại qua kênh khác thì người đang chăm được báo ngay (lead đã mất được mở lại nếu luật cho phép); "
         "người nạp lead có thể chỉ định thẳng đội / người nhận.")]
     if await members_only(ctx):
@@ -485,7 +538,8 @@ async def policy(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for r in active:
         d = await _describe(ctx, r)
         tone = "bad" if d["receivers_now"] == 0 else ("warn" if d["warnings"] else "ok")
-        title = f"{SOURCE_LABEL[r['source']]} · {r['offering_code'] or 'mọi [[offering|l]]'} — {r['name']}"
+        title = (f"{SOURCE_LABEL[r['source']]} · {r['offering_code'] or 'mọi [[offering|l]]'}{f' · kế hoạch {r['plan_code']}' if r['plan_code'] else ''}"
+                 f" — {r['name']}")
         blocks.append(ui.b_callout(tone, title, d["summary"], facts=[d["sla"], f"Hiệu lực từ {r['effective_from']:%d/%m/%Y}", *d["warnings"], *d["notes"]]))
     pending = [r for r in rows if r["state"] == "pending"]
     if pending:
@@ -613,7 +667,9 @@ async def config_rules(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
              "queue_escalate_min": r["queue_escalate_min"], "days": _days_key(r["work_days"]), "open_at": hm(r["work_open_min"]),
              "close_at": hm(r["work_close_min"]), "calendar": r["calendar"], "off_hours": r["off_hours"], "duty_team_code": r["duty_code"] or "",
              "duty_days": _days_key(r["duty_days"]), "duty_open_at": hm(r["duty_open_min"]), "duty_close_at": hm(r["duty_close_min"]),
-             "plan_code": r["plan_code"], "reopen_lost": r["reopen_lost"], "max_open": r["max_open"], "release_free": r["release_free"]} for r in rows]
+             "plan_code": r["plan_code"], "reopen_lost": r["reopen_lost"], "max_open": r["max_open"], "release_free": r["release_free"],
+             "keep_owner": r["keep_owner"], "max_age_days": r["max_age_days"], "followup_recall_hours": r["followup_recall_hours"],
+             "stale_days": r["stale_days"], "require_reason": r["require_reason"]} for r in rows]
 
 
 @m.query("config_members", resource="leadflow", title="Cấu hình: thành viên chia lead", agent="deny")
@@ -657,8 +713,8 @@ async def set_step(ctx: Ctx, inp: SetStep) -> dict[str, Any]:
     rule = await ctx.one("SELECT * FROM leadflow.rules WHERE id = %s", (inp.rule_id,))
     if rule is None:
         raise NotFound("Không có luật này")
-    if rule["mode"] == "coordinator" and inp.invite_n > 1:
-        raise Invalid("Luật điều phối: lead về hàng chờ để người chia — không mời nhiều người được")
+    if rule["mode"] != "auto" and inp.invite_n > 1:
+        raise Invalid("Luật có người chia tay: lead về hàng chờ để người chia — không mời nhiều người được")
     if await ctx.val("SELECT 1 FROM leadflow.lead_state WHERE rule_id = %s LIMIT 1", (inp.rule_id,)):
         raise Conflict("Luật này đã chia lead — bậc đứng yên. Thêm luật mới (ngày hiệu lực mới) với bậc mới; luật cũ giữ để tra cứu")
     top = await ctx.val("SELECT coalesce(max(seq), 0) FROM leadflow.steps WHERE rule_id = %s", (inp.rule_id,))
@@ -710,6 +766,6 @@ async def pause(ctx: Ctx, inp: PauseIn) -> dict[str, Any]:
 
 # Thứ tự nạp = thứ tự thao tác trong sổ đăng ký (danh mục công cụ của trợ lý / app) — không sắp lại
 # isort: off
-from barista.modules.leadflow import routing, sweep, reads, screens, history, findings  # noqa: E402, F401
+from barista.modules.leadflow import routing, sweep, reads, dispatch, screens, history, findings  # noqa: E402, F401
 # isort: on
 from barista.modules.leadflow.routing import _eligible, _lead_capable, _pick  # noqa: E402, F401 — dùng ở trên lúc chạy (luật, thành viên) + test cũ

@@ -1,13 +1,13 @@
 """Hợp đồng nội bộ cho chia lead (``leadflow``): đặt người phụ trách, tải từng người, tình trạng liên hệ, tóm tắt lead, nhận lead nguồn ngoài."""
 
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from barista.api import Ctx, Input, Invalid, NoInput, field, parse_phone
-from barista.modules.crm import _set_owner, _stage_event, interest_text, m
+from barista.modules.crm import _set_owner, _stage_event, interest_text, m, upcoming_appointments
 from barista.modules.crm.identity import _customer_of, _identifiers
 from barista.modules.crm.leads import _campaign, _offering
 
@@ -17,16 +17,17 @@ class PlaceIn(Input):
     owner_id: UUID | None = None
     team_id: UUID | None = None   # chỉ dùng khi chưa có người nhận (đội thấy hàng chờ)
     reason: str = ""
+    customer_from: list[UUID] | None = None   # có ⇒ người chăm KHÁCH chỉ đổi khi khách chưa có ai chăm hoặc đang do một trong những người này chăm (0294)
 
 
 @m.command("place", resource="crm", title="Đặt người phụ trách lead", internal=True, callers=("leadflow",),
            why="Chia lead (route / give / enforce_sla / drain): người nhận đã lọc là người làm được lead (vai đọc + ghi Khách hàng, đang hoạt "
                "động, không tạm ngừng); give / drain chỉ chạm lead người gọi thấy trong hàng chờ (RLS leadflow). Ghi owner / team của MỘT lead "
-               "+ khách của lead (hàng chờ: chỉ đặt đội cho khách chưa có chủ) + lịch sử chặng. Trả {lead_id, owner_id}."
+               "+ khách của lead (hàng chờ: chỉ đặt đội cho khách chưa có chủ; customer_from: khách đang do người khác chăm thì giữ — 0294) + lịch sử chặng. Trả {lead_id, owner_id}."
                " [id: người gọi thấy — lead_id từ hàng chờ người gọi thấy (give / drain) hoặc lead vừa chia (route / enforce_sla); owner_id đã lọc là người làm được lead]")
 async def place(ctx: Ctx, inp: PlaceIn) -> dict[str, Any]:
     """Cho module chia lead: giao lead cho một người, hoặc đưa về hàng chờ (owner trống). Ghi lịch sử chặng như chuyển tay."""
-    await _set_owner(ctx, inp.lead_id, inp.owner_id, team=inp.team_id, reason=inp.reason)
+    await _set_owner(ctx, inp.lead_id, inp.owner_id, team=inp.team_id, reason=inp.reason, customer_from=inp.customer_from)
     return {"lead_id": inp.lead_id, "owner_id": inp.owner_id}
 
 
@@ -86,7 +87,7 @@ class ReopenIn(Input):
 
 @m.command("revive_lost", resource="crm", title="Mở lại lead đã mất (khách quay lại)", internal=True, agent="deny", callers=("leadflow",),
            why="leadflow.returned, khi khách đã có lead đã MẤT quay lại qua một kênh (cửa nạp lead của leadflow đã kiểm người nạp) và luật chia cho phép "
-               "mở lại: đưa MỘT lead từ chặng Mất về Lead + lịch sử chặng. Không đổi người phụ trách (leadflow chia lại sau). Trả {lead_id, owner_id, "
+               "mở lại; leadflow.unjunk, khi người chia đưa lại một lead rác họ thấy (RLS — 0294): đưa MỘT lead từ chặng Mất về Lead + lịch sử chặng. Không đổi người phụ trách (leadflow chia lại sau). Trả {lead_id, owner_id, "
                "reopened}."
                " [id: module gọi tự có — lead_id do crm.intake_lead trả về (khớp theo liên hệ khách trên toàn công ty), không do người dùng gõ]")
 async def revive_lost(ctx: Ctx, inp: ReopenIn) -> dict[str, Any]:
@@ -101,16 +102,71 @@ async def revive_lost(ctx: Ctx, inp: ReopenIn) -> dict[str, Any]:
 
 @m.query("lead_cards", resource="crm", title="Tóm tắt lead", internal=True, callers=("leadflow",),
          why="Hàng chờ / tổng quan chia lead / giao lead: lead_ids là lead người gọi THẤY qua RLS của leadflow.lead_state (người điều phối "
-             "chưa chắc thấy khách bên crm). Trả mỗi lead {id, customer (tên khách), offering_code, source, interest, interest_text, created_at} "
+             "chưa chắc thấy khách bên crm), hoặc lead _distribute / vòng quét đang xét (tuổi lead, chiến dịch — 0294). Trả mỗi lead {id, customer (tên khách), "
+             "offering_code, source, interest, interest_text, created_at, captured_at (lúc khách để lại thông tin), campaign_id} "
              "— không SĐT."
              " [id: người gọi thấy — lead_ids là lead người gọi thấy qua RLS leadflow.lead_state (assign kiểm lead trong hàng chờ của mình trước khi hỏi)]")
 async def lead_cards(ctx: Ctx, inp: LeadIds) -> dict[str, dict[str, Any]]:
     """Tên khách, [[offering|l]] quan tâm, nguồn, nhu cầu — cho hàng chờ chia lead (module chia lead chỉ đưa id mà NGƯỜI XEM đã thấy qua RLS của nó).
     Không trả SĐT: người điều phối chia lead, không gọi khách."""
     rows = await ctx.all(
-        """SELECT l.id, c.name AS customer, l.offering_code, l.source, l.interest, l.created_at FROM crm.leads l
+        """SELECT l.id, c.name AS customer, l.offering_code, l.source, l.interest, l.created_at, l.captured_at, l.campaign_id FROM crm.leads l
            JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = ANY(%s)""", (inp.lead_ids,))
     return {str(r["id"]): {**r, "interest_text": interest_text(r["interest"])} for r in rows}
+
+
+@m.query("booked_leads", resource="crm", title="Lead còn hẹn với khách", internal=True, agent="deny", callers=("leadflow",),
+         why="enforce_sla (vòng quét hệ thống), trước khi thu hồi lead bỏ lửng (0294): lead_ids lấy từ leadflow.lead_state quá hạn chăm sóc lại. Trả CHỈ "
+             "danh sách lead còn hẹn {booked: [lead_id]}: có lịch hẹn sắp tới, hoặc ngày hẹn chăm sóc lại chưa qua và trong 30 ngày tới — không giờ hẹn, không tên khách."
+             " [id: module gọi tự có — lead_ids lấy từ leadflow.lead_state của vòng quét hệ thống, không do người dùng gõ]")
+async def booked_leads(ctx: Ctx, inp: LeadIds) -> dict[str, list[str]]:
+    """Người giữ đã hẹn khách một ngày cụ thể ⇒ lead không phải bỏ lửng. Hẹn xa hơn 30 ngày không tính (không né thu hồi bằng một ngày rất xa)."""
+    rows = await ctx.all("SELECT id FROM crm.leads WHERE id = ANY(%s) AND next_follow_up >= core.today() AND next_follow_up <= core.today() + 30", (inp.lead_ids,))
+    now = datetime.now(UTC)
+    ahead = {a["lead_id"] for a in await upcoming_appointments(ctx, inp.lead_ids) if a["ends_at"] > now}
+    return {"booked": sorted(str(i) for i in {r["id"] for r in rows} | ahead)}
+
+
+JUNK_KINDS = {"junk": "Lead rác / số ảo", "duplicate": "Trùng khách / trùng lead"}   # loại rác ⇒ lý do mất trong danh mục công ty (tên dự phòng khi chưa có mã)
+
+
+class DiscardIn(Input):
+    lead_ids: list[UUID]
+    reason_key: Literal["junk", "duplicate"] = "junk"
+    note: str
+
+
+@m.command("discard_leads", resource="crm", title="Đóng lead rác", internal=True, agent="deny", callers=("leadflow",),
+           why="leadflow.junk, sau khi kiểm người gọi có quyền chia lead phạm vi đội trở lên và THẤY từng lead trong hàng chờ (RLS leadflow.lead_state): đưa lead "
+               "CHƯA có người phụ trách, đang ở chặng Lead sang Mất với lý do “lead rác” / “trùng” + lịch sử chặng. Người điều phối chưa chắc ghi được khách bên crm. "
+               "Lead đã có người hoặc đã qua chặng Lead thì bỏ qua. Trả {closed: [lead_id]}."
+               " [id: người gọi thấy — lead_ids là lead người gọi vừa đọc trong hàng chờ của mình qua RLS]")
+async def discard_leads(ctx: Ctx, inp: DiscardIn) -> dict[str, list[str]]:
+    from barista.modules.crm import lost_reasons  # nạp muộn: giữ thứ tự thao tác trong sổ đăng ký
+
+    known = await ctx.val("SELECT label FROM crm.lost_reasons WHERE key = %s AND active", (inp.reason_key,))
+    label = known or JUNK_KINDS[inp.reason_key]
+    # công ty chưa có mã này (dựng trước 0294) hoặc đã tắt ⇒ máy khớp theo chữ, không khớp thì vào ngăn "Lý do khác" — chữ gốc giữ làm ghi chú
+    key = inp.reason_key if known else (await lost_reasons.pick(ctx, "", f"{label}: {inp.note}"))[0]
+    note = inp.note if known else f"{label}: {inp.note}"
+    rows = await ctx.all("SELECT id, pipeline_stage FROM crm.leads WHERE id = ANY(%s) AND stage = 'lead' AND owner_id IS NULL FOR UPDATE", (inp.lead_ids,))
+    await ctx.exec("UPDATE crm.leads SET stage = 'lost', lost_reason = %s, lost_reason_key = %s, updated_at = now() WHERE id = ANY(%s)",
+                   (note, key, [r["id"] for r in rows]))
+    for r in rows:
+        await _stage_event(ctx, r["id"], "stage", "lead", "lost", note, data={"pipeline": r["pipeline_stage"], "lost_reason_key": key, "lost_reason_label": label, "junk": True})
+    return {"closed": [str(r["id"]) for r in rows]}
+
+
+class CampaignIds(Input):
+    campaign_ids: list[UUID]
+
+
+@m.query("campaign_open_leads", resource="crm", title="Lead đang mở của chiến dịch", internal=True, agent="deny", callers=("leadflow",),
+         why="leadflow.plan_follows (bên nghe chiến dịch vừa được gắn kế hoạch — 0294): lead chặng Lead / Tiềm năng của các chiến dịch đó, để ghi mã kế hoạch cho lead còn "
+             "đang chờ chia. Trả CHỈ danh sách mã lead — không tên khách, không SĐT."
+             " [id: module gọi tự có — campaign_ids lấy từ sự kiện mkt.campaign_plan_set (người gắn đã qua RLS của chiến dịch), không do người dùng gõ]")
+async def campaign_open_leads(ctx: Ctx, inp: CampaignIds) -> list[UUID]:
+    return [r["id"] for r in await ctx.all("SELECT id FROM crm.leads WHERE campaign_id = ANY(%s) AND stage IN ('lead', 'prospect')", (inp.campaign_ids,))]
 
 
 class IntakeLeadIn(Input):
@@ -131,7 +187,7 @@ class IntakeLeadIn(Input):
 @m.command("intake_lead", resource="crm", title="Nhận lead từ nguồn ngoài", internal=True, callers=("leadflow",),
            why="leadflow.intake, sau khi kiểm người nạp có quyền chia lead phạm vi đội trở lên (và chặn trùng mã bên ngoài): tra khách theo liên hệ "
                "trên TOÀN công ty (một SĐT = một khách; 0111), tạo khách + lead không người phụ trách (hoặc giữ chủ cũ). Ghi crm.customers / leads / "
-               "lịch sử chặng. Trả {lead_id, party_id, created, keep_owner (người đang chăm khách cũ), offering_code, stage (chặng lead đã có — khách quay lại, 0152), plan_code (kế hoạch của chiến dịch, lead mới — 0204)} — không tên / SĐT khách cũ "
+               "lịch sử chặng. Trả {lead_id, party_id, created, keep_owner (người đang chăm khách cũ), offering_code, stage (chặng lead đã có — khách quay lại, 0152), plan_code (kế hoạch của chiến dịch khách vừa bấm — 0204, 0294)} — không tên / SĐT khách cũ "
                "(party_id: người ứng với liên hệ BÊN GỌI gửi vào — bên gửi đã có liên hệ đó).")
 async def intake_lead(ctx: Ctx, inp: IntakeLeadIn) -> dict[str, Any]:
     """Tạo khách + lead KHÔNG người phụ trách (module chia lead giao sau). Khách đã có ⇒ dùng lại; khách đã có lead cho sản phẩm
@@ -142,6 +198,7 @@ async def intake_lead(ctx: Ctx, inp: IntakeLeadIn) -> dict[str, Any]:
         raise Invalid("Cần ít nhất một cách liên hệ: SĐT, email hoặc kênh khác")
     offering = await _offering(ctx, inp.offering_code)
     campaign = await _campaign(ctx, inp.campaign_code, inp.ad_code)
+    plan = (campaign or {}).get("plan_code") or ""   # kế hoạch của chiến dịch (gói có chiến dịch trả — 0204) ⇒ leadflow chọn luật của kế hoạch
     party = await ctx.call_system("parties.ensure_person", name=inp.name, identifiers=contacts, source=inp.source)
     row = await _customer_of(ctx, party["party_id"], phone)
     if row is None:
@@ -156,7 +213,7 @@ async def intake_lead(ctx: Ctx, inp: IntakeLeadIn) -> dict[str, Any]:
                                 AND (offering_id IS NOT NULL OR offering_code = %s)""", (cid, pid, code))
     if existing:
         return {"lead_id": existing["id"], "party_id": party["party_id"], "created": False, "keep_owner": existing["owner_id"],
-                "offering_code": code or inp.offering_code, "stage": existing["stage"]}
+                "offering_code": code or inp.offering_code, "stage": existing["stage"], "plan_code": plan}
     team = await ctx.home_team(keep_owner) if keep_owner else None
     lead_id = await ctx.val(
         """INSERT INTO crm.leads (customer_id, offering_id, offering_code, source, campaign_id, ad_id, interest, owner_id, team_id, next_follow_up, loaded_at,
@@ -169,7 +226,7 @@ async def intake_lead(ctx: Ctx, inp: IntakeLeadIn) -> dict[str, Any]:
              offering_code=offering["code"] if offering else "")
     return {"lead_id": lead_id, "party_id": party["party_id"], "created": True, "keep_owner": keep_owner,
             "offering_code": offering["code"] if offering else "", "stage": "lead",
-            "plan_code": (campaign or {}).get("plan_code") or ""}   # kế hoạch của chiến dịch (gói có chiến dịch trả — 0204) ⇒ leadflow chọn luật của kế hoạch
+            "plan_code": plan}
 
 
 class DepartedIn(Input):

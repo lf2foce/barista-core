@@ -20,6 +20,7 @@ from barista.modules.leadflow import (
     m,
     proof_text,
 )
+from barista.modules.leadflow.dispatch import JUNK_WHY
 from barista.modules.leadflow.routing import _pick, away
 
 
@@ -102,7 +103,7 @@ async def overview(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     # ô số: cả tập (``_figures``); danh sách bên dưới: vài chục dòng đầu
     judged, n_stuck, n_planned, grace, parked = fig["judged"], fig["stuck"], fig["planned"], fig["grace"], fig["parked"]
     kpis = [ui.kpi("Kẹt — không ai nhận", n_stuck, tone="red" if n_stuck else None),
-            ui.kpi("Chờ điều phối chia", n_planned, tone="orange" if n_planned else None),
+            ui.kpi("Chờ người chia", n_planned, tone="orange" if n_planned else None),
             ui.kpi("Đang chờ gọi lần đầu", fig["waiting"]),
             ui.kpi("Gọi đúng hạn (7 ngày)", round(100 * fig["on_time"] / judged, 1) if judged else None, "percent",
                    hint=f"{fig['on_time']} đúng hạn / {judged} lead đã có kết quả" if judged else "Chưa có lead nào có kết quả"),
@@ -122,10 +123,10 @@ async def overview(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         blocks.append(ui.b_list([{"title": qtitle(q), "subtitle": f"Chờ {_span(q['updated_at'], now)} — {QUEUE_REASON.get(q['queue_reason'], '')}", "tone": "bad",
                                   "open": {"query": "crm.journey", "input": {"lead_id": str(q["lead_id"])}}} for q in stuck[:15]], "Lead kẹt"))
     if planned:
-        blocks.append(ui.b_list([{"title": qtitle(q), "subtitle": f"Chờ {_span(q['updated_at'], now)}" + (" · người nạp giao cho đội" if q["queue_reason"] == "team" else ""),
+        blocks.append(ui.b_list([{"title": qtitle(q), "subtitle": f"Chờ {_span(q['updated_at'], now)}" + (f" · {QUEUE_REASON[q['queue_reason']]}" if q["queue_reason"] != "coordinator" else ""),
                                   "tone": "accent",
                                   "open": {"query": "crm.journey", "input": {"lead_id": str(q["lead_id"])}}} for q in planned[:15]],
-                                "Đang chờ đội điều phối chia"))
+                                "Đang chờ người chia"))
     late = [w for w in waiting if w["first_call_due"] < now]
     soon = [w for w in waiting if w["first_call_due"] >= now][:10]
     if late or soon:
@@ -245,14 +246,24 @@ def _assigned_text(d: dict[str, Any], who: str) -> str:
     bits = []
     if d.get("kept_owner"):
         bits.append("giữ người đang chăm khách cũ (một người một khách)")
-    if d.get("returned") or d.get("returning_customer"):
+    if d.get("bypassed_owner"):
+        bits.append("khách cũ, người đang chăm không thuộc danh sách nhận của luật ⇒ chia theo luật, khách vẫn của người đang chăm")
+    elif d.get("returned") or d.get("returning_customer"):
         bits.append("khách quay lại")
+    if d.get("named"):
+        bits.append("người nạp chỉ định")
     if d.get("duty"):
         bits.append("lead về ngoài giờ ⇒ đội trực")
     if d.get("manual"):
         bits.append("chuyển tay")
     if d.get("by") and not d.get("manual"):
-        bits.append("người điều phối giao")
+        bits.append("người điều phối giao" + (" theo gợi ý" if d.get("as_suggested") else ""))
+    if d.get("note"):
+        bits.append(f"lý do: {d['note']}")
+    if d.get("stale_skipped"):
+        bits.append(f"bỏ qua {d['stale_skipped']} người đang để lead quá hạn chăm sóc lại")
+    if d.get("stale_least"):
+        bits.append("ai cũng đang có lead quá hạn chăm sóc lại — chọn người ít nhất")
     if "tier" in d:
         bits.append(f"thành viên hạng {d['tier']}, trọng số {d['weight']}, đã nhận {d.get('recent', 0)} lead / {d.get('recent_days', 30)} ngày")
     if d.get("strategy") == "least_loaded":
@@ -294,11 +305,15 @@ def _event_text(k: str, d: dict[str, Any], person: str) -> str:
             return (f"Khách quay lại qua {SOURCE_LABEL.get(d.get('source', ''), d.get('source') or 'kênh khác')}"
                     + (f" · chiến dịch {d['campaign']}" if d.get("campaign") else "") + f" — báo {person}")
         case "reopened":
-            return "Mở lại lead đã mất (khách quay lại)"
+            return f"{person} đưa lại lead từng bị loại là rác" if d.get("junk") else "Mở lại lead đã mất (khách quay lại)"
         case "handed_over":
             return f"Chuyển khỏi {person} — " + ("đang nghỉ phép" if d.get("why") == "away" else f"quản lý chuyển: {d.get('note', '')}")
         case "followup_breached":
             return f"Quá hạn chăm sóc lại — {person}"
+        case "junked":
+            return f"{person} loại vì là lead rác — {JUNK_WHY.get(str(d.get('kind', '')), '')}" + (f" ({d['note']})" if d.get("note") else "")
+        case "plan_changed":
+            return f"{'Hệ thống' if person == 'hàng chờ' else person} đổi kế hoạch: {d.get('from') or 'không có'} → {d.get('to') or 'không có'}" + (f" — {d['note']}" if d.get("note") else "")
     return EVENT_LABEL.get(k, k)
 
 
@@ -349,6 +364,10 @@ async def explain(ctx: Ctx, inp: ExplainIn) -> dict[str, Any]:
             acts.append(ui.act("leadflow.reassign", f"Chuyển cho {names.get(pick.user, '').split()[-1] if names.get(pick.user) else 'người được gợi ý'}",
                                {"lead_id": str(inp.lead_id), "owner_email": email, "reason": "Chuyển theo gợi ý — lead sắp / đã quá hạn"}, "primary"))
         acts.append(ui.act("leadflow.reassign", "Chuyển cho người khác", {"lead_id": str(inp.lead_id)}))
+    if st["plan_code"]:
+        facts.append(f"Kế hoạch chiến dịch: {st['plan_code']}")
+    if named and st["status"] != "closed" and (st["plan_code"] or await ctx.val("SELECT EXISTS (SELECT 1 FROM leadflow.rules WHERE plan_code <> '')")):
+        acts.append(ui.act("leadflow.change_plan", "Đổi kế hoạch", {"lead_id": str(inp.lead_id)}))
     title = f"{card.get('customer', 'Lead')}{' · ' + st['offering_code'] if st['offering_code'] else ''}"
     return ui.card(f"Vì sao lead tới tay ai — {title}", [ui.b_callout("accent" if st["status"] != "queued" else "warn", "Bây giờ",
                                                                       f"Đang ở: {who(st['holder_id'])}", facts=facts, actions=acts or None),

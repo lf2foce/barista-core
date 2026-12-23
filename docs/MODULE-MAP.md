@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1220 thao tác (348 nội bộ) · 24 bên nghe sự kiện.
+17 gói · 31 module · 1242 thao tác (357 nội bộ) · 26 bên nghe sự kiện.
 
 ## Gói
 
@@ -39,18 +39,18 @@
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 10 | 6 | 6 |
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 53 | 68 | 17 |
-| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 24 | 52 | 43 |
+| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 52 | 36 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 15 | 23 | 12 |
 | `kpi` | KPI & xếp hạng | `kpi` | `kpi` | `modules/kpi.py` | 4 | 6 | 2 |
-| `leadflow` | Chia lead & hạn xử lý | `crm` | `leadflow` | `modules/leadflow/` (7 file) | 21 | 25 | 17 |
+| `leadflow` | Chia lead & hạn xử lý | `crm` | `leadflow` | `modules/leadflow/` (8 file) | 31 | 32 | 23 |
 | `meet` | Gọi video | `meet` | `meet` | `modules/meet.py` | 17 | 11 | 4 |
 | `memory` | Trí nhớ | `base` | `memory` | `modules/memory.py` | 4 | 4 | 1 |
 | `mgmt` | Báo cáo quản trị | `mgmt` | `mgmt` | `modules/mgmt.py` | 2 | 3 | 0 |
-| `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 15 | 32 | 16 |
+| `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 16 | 33 | 16 |
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
@@ -213,9 +213,12 @@
 - **Mã:** `crm/__init__.py`, `crm/agenda.py`, `crm/calls.py`, `crm/deal_link.py`, `crm/findings.py`, `crm/identity.py`, `crm/idle.py`, `crm/imported.py`, `crm/journey.py`, `crm/leads.py`, `crm/lost_reasons.py`, `crm/morning.py`, `crm/my_month.py`, `crm/reports.py`, `crm/reveal.py`, `crm/routing.py`, `crm/screens.py`, `crm/stages.py`
 - **Tài nguyên quyền:** `crm`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
+  - `crm.booked_leads` ← `leadflow`
   - `crm.campaign_leads` ← `mkt`
+  - `crm.campaign_open_leads` ← `leadflow`
   - `crm.contact_info` ← `leadflow`
   - `crm.departed_leads` ← `leadflow`
+  - `crm.discard_leads` ← `leadflow`
   - `crm.findings_report` ← `findings`
   - `crm.follow_up_due` ← `flow`
   - `crm.health_report` ← `health`
@@ -340,22 +343,28 @@
 
 ### `leadflow` — Chia lead & hạn xử lý
 
-- **Mã:** `leadflow/__init__.py`, `leadflow/findings.py`, `leadflow/history.py`, `leadflow/reads.py`, `leadflow/routing.py`, `leadflow/screens.py`, `leadflow/sweep.py`
-- **Tài nguyên quyền:** `leadflow`
+- **Mã:** `leadflow/__init__.py`, `leadflow/dispatch.py`, `leadflow/findings.py`, `leadflow/history.py`, `leadflow/reads.py`, `leadflow/routing.py`, `leadflow/screens.py`, `leadflow/sweep.py`
+- **Tài nguyên quyền:** `leadflow`, `leadflow.campaign`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
+  - `leadflow.campaign_rows` ← `leadflow`
   - `leadflow.contact_gate` ← `crm`
   - `leadflow.drop` ← `leadflow`
   - `leadflow.findings_report` ← `findings`
   - `leadflow.follow_owner` ← `crm`
   - `leadflow.give` ← `leadflow`
+  - `leadflow.give_many` ← `leadflow`
   - `leadflow.health_report` ← `health`
   - `leadflow.invitation_of` ← `crm`
+  - `leadflow.junk_leads` ← `leadflow`
   - `leadflow.lead_sla` ← `crm`
   - `leadflow.move` ← `leadflow`
+  - `leadflow.picks` ← `leadflow`
   - `leadflow.receiver_check` ← `crm`
+  - `leadflow.restore_junk` ← `leadflow`
   - `leadflow.returned` ← `leadflow`
   - `leadflow.route` ← `leadflow`
   - `leadflow.score_rows` ← `leadflow`
+  - `leadflow.set_plan` ← `leadflow`
   - `leadflow.take` ← `leadflow`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `leadflow.external_lead_days` → `company_figures`
@@ -363,7 +372,7 @@
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `leadflow.away` ← `timekeeping.plug_away`
   - `leadflow.contact_proof` ← —
-- **Nghe sự kiện:** `admin.member_deactivated` → `leadflow.holder_left`, `admin.team_members_changed` → `leadflow.team_changed`
+- **Nghe sự kiện:** `admin.member_deactivated` → `leadflow.holder_left`, `crm.lead_stage_changed` → `leadflow.left_the_queue`, `mkt.campaign_plan_set` → `leadflow.plan_follows`, `admin.team_members_changed` → `leadflow.team_changed`
 - **Vòng quét:** `leadflow.enforce_sla`
 
 ### `meet` — Gọi video
@@ -403,7 +412,7 @@
   - `mkt.ad_convert` ← —
   - `mkt.ad_objects` ← —
 - **Cắm vào:** `crm.campaign`
-- **Sự kiện phát:** `mkt.ad_changed`
+- **Sự kiện phát:** `mkt.ad_changed`, `mkt.campaign_plan_set`
 - **Nghe sự kiện:** `crm.lead_outcome_recorded` → `mkt.queue_ad_conversion`
 - **Tìm nhanh:** `mkt.search_campaigns`
 - **Vòng quét:** `mkt.dispatch_ad_changes`, `mkt.send_ad_conversions`, `mkt.watch_ads`

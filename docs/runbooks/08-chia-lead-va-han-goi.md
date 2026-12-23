@@ -1,6 +1,6 @@
 # 08 · Chia lead, hạn gọi, thu hồi — vận hành hằng ngày
 
-Quyết định: 0034.
+Quyết định: 0034, 0204 (luật theo kế hoạch), 0294 (người chia lead, tuổi lead, lead rác).
 
 ## Đặt luật chia (giám đốc kinh doanh / quản lý cả công ty)
 Kinh doanh › **Lead đi đâu** › *Thêm luật chia* (hoặc nhờ trợ lý soạn — thẻ đề xuất hiện câu mô tả + cảnh báo trước khi bấm). Luật có *nguồn lead* và *cách nhận* (tự chia / về hàng chờ đội điều phối), quyết định 0038. Mỗi luật có **ngày hiệu lực**; muốn đổi thì thêm luật mới hiệu lực từ ngày đó (luật cũ giữ để tra cứu,
@@ -16,6 +16,39 @@ Webhook tự động (Meta, web, Callio) sẽ gọi đúng lệnh này.
 ## Hàng chờ
 Lead chưa chia được (chưa có luật, không ai đủ điều kiện, mọi người chạm trần, hoặc đã thu hồi hết số lần) nằm ở hàng chờ — chỉ phạm vi **cả công ty** thấy.
 Màn **Chia lead & hạn gọi** hiện hàng chờ; *Chia lại hàng chờ* chạy lại ngay (vòng quét cũng tự thử mỗi phút). Chia tay: mở lead › Chuyển người phụ trách.
+
+## Người chia lead làm được gì ở hàng chờ (0294)
+- **Giao nhiều lead** (Lead chờ chia): chọn nhiều người thì chia đều; để trống người nhận thì mỗi lead giao theo gợi ý của luật. Lấy theo số lượng, nguồn, dự án hoặc chọn từng lead,
+  mỗi lần tối đa 200. Mỗi người nhận một tin gộp.
+- **Loại lead rác**: số ảo, quảng cáo, trùng, lead thử. Lead sang chặng Mất với lý do "Lead rác / số ảo" (hoặc "Trùng khách"), không ai bị báo. Xem lại và **Đưa lại hàng chờ** ở Chia lead &
+  hạn gọi › tab *Lead rác*. Lead từng là rác mà quay lại thì chờ người quyết, máy không tự chia.
+- **Đổi kế hoạch** của một lead: lead đang chờ được chia lại theo luật của kế hoạch mới; lead đang có người giữ chỉ đổi mã, không rời tay ai.
+
+## Các ô của luật chia thêm từ 0294
+| Ô | Mặc định khi tạo luật mới | Nghĩa |
+|---|---|---|
+| Chỉ tự chia lead trong vòng (ngày) | 7 | Tính từ ngày khách để lại thông tin. Cũ hơn thì nằm hàng chờ để người quyết; chỉ xét lần chia đầu, lead thu hồi không xét |
+| Thu hồi lead bỏ lửng sau (giờ làm việc) | 0 (chỉ nhắc) | Đã liên hệ một lần rồi để quá hạn chăm sóc lại thêm ngần này giờ. Người giữ được báo trước giờ thu hồi. Đã lên Tiềm năng, còn lịch hẹn hoặc còn ngày hẹn chăm lại trong 30 ngày tới thì không thu |
+| Bỏ qua người để lead quá hạn chăm sóc lại hơn (ngày) | 0 (không xét) | Người đó tạm không được chia lead mới. Ai cũng quá hạn thì chọn người ít lead quá hạn nhất, lead không kẹt |
+| Giao khác gợi ý phải ghi lý do | Tắt | Lý do lưu ở lịch sử chia của lead |
+| Khách cũ để lại lead mới | Máy chọn | Luật của kế hoạch có danh sách người nhận: chỉ giữ người đang chăm khi người đó có tên trong danh sách, không thì chia theo kế hoạch và khách vẫn của người đang chăm. Luật khác: giữ người đang chăm |
+
+Khách để lại thông tin lần nữa cho **cùng dự án** thì không sinh lead mới. Lead đang có người chăm vẫn của người đó, họ được báo; lead đã Mất mà mở lại thì theo kế hoạch của
+chiến dịch khách vừa bấm.
+
+Luật đã có từ trước giữ nguyên cách chạy cũ (mọi ô trên coi như 0 / tắt / luôn giữ người đang chăm).
+
+## Người phụ trách chiến dịch tự chia lead (0294, mặc định tắt)
+1. Quản trị › Cài đặt công ty: bật *Người phụ trách chiến dịch tự chia lead của chiến dịch mình*.
+2. Thêm luật với cách nhận *Người phụ trách chiến dịch chia*; nên khai *Đội điều phối* làm dự phòng.
+3. Người phụ trách (ô *Người chạy* của chiến dịch) có màn **Lead chờ tôi chia** ở phân hệ Marketing: thấy tên và nhu cầu của khách, không thấy SĐT, chỉ giao được cho người nhận của luật.
+
+Chiến dịch không có người phụ trách, người đó nghỉ phép hoặc vai không có quyền: lead về đội dự phòng, không khai đội thì quản lý cả công ty chia. Công ty dựng trước bản này cần chạy lại
+cài mặc định của gói để vai marketing có quyền *Chia lead của chiến dịch mình phụ trách* và danh mục lý do mất có "Lead rác / số ảo".
+
+## Gắn kế hoạch cho chiến dịch đã có
+Marketing › Hiệu quả quảng cáo › tab *Gắn kế hoạch*: máy đọc mã ở **đầu tên** chiến dịch (6–20 ký tự chữ hoa và số, có cả hai) và gom thành nhóm; bấm *Gắn cả nhóm*, hoặc chọn tay từng chiến dịch.
+Lead mới của chiến dịch chia theo luật của kế hoạch; lead đang chờ nhận mã nhưng không tự chuyển cho ai.
 
 ## Nghỉ phép
 Sale bấm **Tạm ngừng / nhận lại lead** ở Việc hôm nay (đặt ngày hết hạn; để trống = nhận lại). Quản lý đặt cho người khác bằng cách điền email.

@@ -25,9 +25,11 @@ loader.load()
 # (acct 43 = 40 + ``acct.share_pay_link`` / ``acct.revoke_pay_link`` / ``acct.link_upload`` của ADR 0281 — link thu tiền của MỘT khoản phải thu; khoản phải
 #  thu chưa là loại hồ sơ của acct. Khai ``acct.receivable`` (m.subject) thì ba lệnh này khai subject= và trần về 40.)
 # (papers 7 = 6 + ``papers.upload_template`` của ADR 0279 lát 3 — tải mẫu Word: lệnh cấu hình mẫu văn bản như ``create_template``, không gắn hồ sơ.)
+# (leadflow 11 = 9 + ``assign_many`` / ``junk`` của ADR 0294 — một lần bấm tác động NHIỀU lead, từng lead có dòng ở lịch sử chia; mkt 13 = 12 +
+#  ``tag_plan`` của ADR 0294 — gắn kế hoạch cho nhiều chiến dịch một lần.)
 WITHOUT_SUBJECT = {
     "acct": 43, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 6, "core": 29, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
-    "kpi": 4, "leadflow": 9, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 12, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
+    "kpi": 4, "leadflow": 11, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 13, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
     "schedule": 14, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }
 
