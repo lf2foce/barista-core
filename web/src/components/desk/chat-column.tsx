@@ -26,7 +26,8 @@ import { actionClass } from "@/components/primitives";
 import { HeaderGroup, Orb, PANE_HEADER, pillBtn, RailToggle } from "./column";
 import { COMPOSER_PILL, COMPOSER_TEXT, SendStopButton } from "./send-button";
 import { useChat } from "./chat-context";
-import { useDesk } from "./desk-context";
+import { useMedia } from "@/hooks/use-media";
+import { cardItemId, useDesk } from "./desk-context";
 import { DictateMic } from "./dictate-mic";
 
 /** Ảnh chờ gửi kèm câu hỏi (0050) — dán, kéo thả vào cột, hoặc nút chọn ảnh. Nén ở trình duyệt; server đọc trong lượt rồi bỏ. */
@@ -244,7 +245,7 @@ function BuilderIntro() {
       </p>
       <div className="flex flex-col gap-2" aria-busy={ideas === null}>
         {(ideas ?? []).map((t) => (
-          <button key={t} type="button" onClick={() => chat.send(t)} className="t14 rounded-[14px] bg-surface2 px-3.5 py-2.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+          <button key={t} type="button" onClick={() => chat.send(t)} className="t14 rounded-[14px] border border-hairline bg-surface px-3.5 py-2.5 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring">
             {t}
           </button>
         ))}
@@ -287,7 +288,7 @@ function Welcome() {
       <div className="flex flex-col gap-2">
         <p className="t12m text-muted-foreground">Hoặc hỏi em</p>
         {chat.suggestions.map((s) => (
-          <button key={s} type="button" onClick={() => chat.send(s)} className="t14 flex items-center justify-between gap-2 rounded-[18px] bg-incoming px-3.5 py-2.5 text-left outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring">
+          <button key={s} type="button" onClick={() => chat.send(s)} className="t14 flex items-center justify-between gap-2 rounded-[14px] border border-hairline bg-surface px-3.5 py-2.5 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring">
             {s}
             <ArrowUp className="size-3 shrink-0 rotate-45 text-muted-foreground" aria-hidden />
           </button>
@@ -307,7 +308,7 @@ function AttentionRow({ item }: { item: Attention }) {
     else if (item.ask) chat.send(item.ask);
   };
   return (
-    <div className="flex items-start gap-2.5 rounded-[14px] bg-incoming px-3.5 py-2.5">
+    <div className="flex items-start gap-2.5 rounded-[14px] border border-hairline bg-surface px-3.5 py-2.5">
       <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: cardToneVar(item.tone) }} />
       <button type="button" onClick={open} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left outline-none focus-visible:underline">
         <span className="t14m">{item.title}</span>
@@ -328,6 +329,7 @@ function Bubble({ message }: { message: ChatMessage }) {
   const chat = useChat();
   const [showSteps, setShowSteps] = useState(false);
   const [confirmingAll, setConfirmingAll] = useState(false);
+  const beside = useMedia("(min-width: 980px)") && !chat.builder;   // khung lớn đang nằm cạnh chat
   if (message.role === "user") {
     const imgs = message.images ?? [];
     return (
@@ -369,6 +371,8 @@ function Bubble({ message }: { message: ChatMessage }) {
   }
   const target = desk.shareTarget;
   const results = resultCards(message.cards);
+  // khung lớn nằm cạnh chat ⇒ chi tiết hiện ở đó, trong chat chỉ còn MỘT dòng (không vẽ cùng một bảng hai lần); hẹp ⇒ thẻ đầy đủ ngay trong câu trả lời.
+  // Thẻ hỏi lại người (khối chọn) và trình tạo app (khung dành cho app) luôn đầy đủ trong chat
   // "kể lại buổi gặp" thường ra nhiều thẻ cùng lượt ⇒ một nút xác nhận hết; trợ lý chạy tiếp sau thẻ cuối (0050)
   const waiting = waitingProposals(message.cards, desk.confirmed);
   const runConfirmAll = async () => {
@@ -437,7 +441,7 @@ function Bubble({ message }: { message: ChatMessage }) {
           <ResultRow key={c.id} card={c} />
         ) : c.kind === "proposal" && c.resumable && !c.source ? (
           <ProposalRow key={c.id} card={c} />
-        ) : c.preview && c.query ? (
+        ) : c.preview && c.query && !(beside && !asksBack(c)) ? (
           <CompactCard key={c.id} title={c.title} query={c.query} input={c.input ?? {}} initial={c.preview} onOpen={() => desk.openCard(c, true)} />
         ) : (
           <PreviewRow key={c.id} card={c} />
@@ -505,12 +509,16 @@ function StepList({ steps, cards }: { steps: ChatMessage["steps"]; cards: ChatCa
   );
 }
 
+/** Thẻ HỎI LẠI người (khối chọn): phải trả lời được ngay trong chat, không thu gọn. */
+const asksBack = (c: ChatCard) => c.preview?.kind === "card" && c.preview.blocks.some((b) => b.type === "choices");
+
 /** Một thẻ trợ lý đã tạo — như "xem trước liên kết"; bấm để đưa lên khung làm việc. */
 function PreviewRow({ card }: { card: ChatCard }) {
   const desk = useDesk();
   const proposal = card.kind === "proposal";
   const done = desk.settled(card)?.label;
   const op = card.query ?? card.command ?? "";
+  const here = desk.activeId === cardItemId(card);
   const sub = done
     ? done
     : proposal
@@ -519,13 +527,14 @@ function PreviewRow({ card }: { card: ChatCard }) {
         ? `${card.subtitle ? card.subtitle + " · " : ""}${card.page.rows.length} dòng`
         : card.subtitle || "Mở trên khung làm việc";
   return (
-    <button type="button" onClick={() => desk.openCard(card, true)} className="flex items-center gap-3 rounded-[14px] border border-border bg-surface px-2.5 py-2 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring">
+    <button type="button" onClick={() => desk.openCard(card, true)} aria-current={here ? "true" : undefined}
+            className={cn("flex items-center gap-3 rounded-[14px] border bg-surface px-2.5 py-2 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring", here ? "border-primary/50" : "border-border")}>
       <IconTile icon={proposal ? "sparkles" : "list.bullet.rectangle"} tint={proposal ? "#af52de" : moduleTint(op)} size={34} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="t14m truncate">{proposal ? `Đề xuất: ${card.title}` : card.title}</span>
         <span className={cn("t12 truncate", done ? "text-ok" : "text-muted-foreground")}>{sub}</span>
       </span>
-      <span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-foreground/5"><ArrowUp className="size-3 rotate-45" aria-hidden /></span>
+      {here ? <span className="t12m hidden shrink-0 text-primary min-[980px]:inline">Đang xem</span> : <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden />}
     </button>
   );
 }

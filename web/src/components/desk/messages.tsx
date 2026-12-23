@@ -362,7 +362,7 @@ function ThreadDetail({ item }: { item: TalkItem }) {
             )}
           >
             {room ? <Users className="size-3.5" aria-hidden /> : <PanelRight className="size-3.5" aria-hidden />}
-            {toggleLabel}
+            <span className="max-sm:sr-only">{toggleLabel}</span>
           </button>
         ) : null}
         {state?.block.files ? (
@@ -380,7 +380,7 @@ function ThreadDetail({ item }: { item: TalkItem }) {
             )}
           >
             <Files className="size-3.5" aria-hidden />
-            {state.block.files.title || "Tệp"}
+            <span className="max-sm:sr-only">{state.block.files.title || "Tệp"}</span>
           </button>
         ) : null}
         {/* chuông của luồng (bật / tắt thông báo) — thread.tsx đổ vào đây để nằm cùng hàng Thành viên / Tệp */}

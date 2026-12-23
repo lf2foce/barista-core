@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, Phone } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import * as fmt from "@/lib/format";
 import type { Column, Json, Kpi, Row, TablePage } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -16,11 +16,11 @@ export function KpiRow({ kpis: all, inset = false, onChanged }: { kpis: Kpi[]; i
   const kpis = fmt.shownKpis(all);   // chưa có gì thì ẩn: ô 0 / trống không vẽ, cả hàng 0 thì không có hàng
   if (!kpis.length) return null;
   return (
-    // một ô số đứng riêng thì gọn (tối đa 320px — cả hàng cho một con số trông trống, rà 25/11); ≤ 6 ô thì giãn đều cùng một hàng khi đủ rộng (không để ô thứ năm rơi xuống hàng riêng — rà UI 18/11);
+    // một, hai ô số thì gọn (tối đa 280px mỗi ô — nửa màn cho một con số trông trống, rà 25/11 + 23/12); ≤ 6 ô thì giãn đều cùng một hàng khi đủ rộng (không để ô thứ năm rơi xuống hàng riêng — rà UI 18/11);
     // hẹp (điện thoại) vẫn ÍT NHẤT hai cột — ô tối thiểu là min(150px, nửa hàng), không để mỗi ô một hàng đẩy bảng xuống mấy màn (rà bố cục 18/11)
     // hai cột (thẻ hẹp hơn chỗ cho ba ô) mà số ô lẻ ⇒ ô cuối trải hết hàng, không để nửa hàng trống
     <div className="@container flex w-full min-w-0 flex-col self-stretch">
-    <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? "grid-cols-1 sm:grid-cols-[minmax(0,320px)]" : kpis.length <= 6
+    <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? "grid-cols-1 sm:grid-cols-[minmax(0,280px)]" : kpis.length === 2 ? "grid-cols-2 sm:grid-cols-[repeat(2,minmax(0,280px))]" : kpis.length <= 6
       ? "grid-cols-[repeat(auto-fit,minmax(min(150px,calc(50%-5px)),1fr))] @max-[469px]:[&>*:last-child:nth-child(odd)]:col-span-2"
       : "grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%-5px)),1fr))] @max-[559px]:[&>*:last-child:nth-child(odd)]:col-span-2")}>
       {kpis.map((k) => {
@@ -151,8 +151,13 @@ export function DataTable({
     }
   }
   const columns = fmt.shownColumns(page.columns, page.rows);   // cột trống ở mọi dòng ⇒ ẩn
+  const { ref, more, onScroll } = useMoreRight();
   return (
-    <div className="overflow-auto">
+    // bo góc theo khung chứa: nền của hàng đầu / dòng đang chọn không đè lên viền bo (trước đây viền đứt ở bốn góc)
+    <div className="relative min-w-0 overflow-hidden rounded-[inherit]">
+    {/* còn cột khuất bên phải ⇒ mép phải mờ dần: người xem biết là cuộn ngang được, không tưởng số bị cắt */}
+    <div aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-10 bg-gradient-to-l from-surface to-transparent transition-opacity sm:block", more ? "opacity-100" : "opacity-0")} />
+    <div ref={ref} onScroll={onScroll} className="overflow-auto">
       {canFind ? (
         <div className="sticky left-0 flex flex-wrap items-center gap-2 px-2 py-2">
           <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Lọc các dòng đã tải" aria-label="Lọc các dòng đã tải"
@@ -164,8 +169,9 @@ export function DataTable({
       <ul className="divide-y divide-border sm:hidden">
         {rows.map((row) => {
           const cells = columns.map((c) => ({ c, v: row.values[c.key], text: fmt.cell(row.values[c.key], c.format, c.labels) })).filter((x) => x.text !== "" && x.text !== "—");
-          const head = cells.find((x) => !["badge", "money", "number", "percent", "date", "datetime"].includes(x.c.format ?? "")) ?? cells[0];
-          const chips = cells.filter((x) => x.c.format === "badge");
+          // cột tên là tiêu đề của dòng, dù bảng xếp ngày / giờ đứng trước ("Chốt số cuối ngày", không phải "13:30–14:00")
+          const head = cells.find((x) => x.c.key === "title" || x.c.key === "name") ?? cells.find((x) => !["badge", "money", "number", "percent", "date", "datetime"].includes(x.c.format ?? "")) ?? cells[0];
+          const chips = cells.filter((x) => x.c.format === "badge" && x.text !== head?.text);
           const money = cells.find((x) => x.c.format === "money");
           const rest = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge").slice(0, 4);
           const on = selected === row.id;
@@ -192,7 +198,7 @@ export function DataTable({
         <thead className="sticky top-0 z-10 bg-surface">
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={cn("t12m border-b border-border px-3 py-2 text-left text-muted-foreground", numeric(c) && "text-right")}>
+              <th key={c.key} scope="col" className={cn("t12m h-9 border-b border-border px-3 text-left text-muted-foreground", numeric(c) && "text-right")}>
                 {c.label}
               </th>
             ))}
@@ -221,15 +227,15 @@ export function DataTable({
                     onSelect(on ? null : row.id);
                   }
                 }}
-                className={cn("outline-none focus-visible:bg-accent", onActivate ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
+                className={cn("group/row outline-none focus-visible:bg-accent", onActivate ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={cn("border-b border-border/60 px-3 py-1.5 align-top", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
+                  <td key={c.key} className={cn("h-10 border-b border-border/60 px-3 py-1.5 align-middle group-last/row:border-b-0", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
                     <Cell c={c} v={row.values[c.key]} />
                   </td>
                 ))}
                 {onOpen ? (
-                  <td className="border-b border-border/60 px-1 align-middle">
+                  <td className="border-b border-border/60 px-1 align-middle group-last/row:border-b-0">
                     <button type="button" aria-label="Mở chi tiết" className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(e) => { e.stopPropagation(); onOpen(row); }}>
                       <ChevronRight className="size-4" />
                     </button>
@@ -247,7 +253,28 @@ export function DataTable({
         </button>
       ) : null}
     </div>
+    </div>
   );
+}
+
+/** Vùng cuộn ngang còn nội dung khuất bên phải hay không — đo lúc gắn, lúc đổi cỡ và lúc cuộn. */
+function useMoreRight() {
+  const [more, setMore] = useState(false);
+  const el = useRef<HTMLDivElement | null>(null);
+  const onScroll = useCallback(() => {
+    const e = el.current;
+    if (e) setMore(e.scrollWidth - e.clientWidth - e.scrollLeft > 4);
+  }, []);
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    el.current = node;
+    if (!node) return;
+    const ro = new ResizeObserver(onScroll);
+    ro.observe(node);
+    const table = node.querySelector("table");
+    if (table) ro.observe(table);
+    return () => ro.disconnect();
+  }, [onScroll]);
+  return { ref, more, onScroll };
 }
 
 const ROWS_STEP = 300;

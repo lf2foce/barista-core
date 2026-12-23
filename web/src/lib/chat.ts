@@ -34,10 +34,11 @@ export function decodeCard(raw: ChatCard): ChatCard {
   return { ...raw, page: raw.page ? decodePage(raw.page) : null, preview: raw.preview ? decodePage(raw.preview) : null, why, undo, brief: decodeBrief(raw.brief) };
 }
 
-/** Thẻ vừa tới có tự bung ra khung làm việc không: thẻ gọn (xem ngay trong chat), bảng rỗng, đề xuất (xác nhận ngay trong câu trả lời — 0144) và
- *  thẻ kết quả lần tự làm (nút Hoàn tác ở câu trả lời) ⇒ không. */
+/** Thẻ vừa tới có tự hiện ra khung làm việc không: hỏi là khung lớn đổi sang đúng câu trả lời (23/12/2026 — trước đó thẻ có bản gọn chỉ nằm trong chat, khung
+ *  bên phải đứng yên ở màn cũ). Bảng rỗng, đề xuất (xác nhận ngay trong câu trả lời — 0144) và kết quả lần tự làm (nút Hoàn tác ở câu trả lời) ⇒ không.
+ *  Màn đang xem không mất: vẫn nằm ở hàng thẻ trên đầu. Màn hẹp: chỉ nằm sẵn trong khung, không rời khung chat. */
 export function opensOnCanvas(card: ChatCard): boolean {
-  if (card.preview || card.kind === "result") return false;
+  if (card.kind === "result") return false;
   if (card.kind === "proposal" && card.resumable && !card.aside) return false;
   return !(card.page?.kind === "table" && card.page.rows.length === 0);
 }

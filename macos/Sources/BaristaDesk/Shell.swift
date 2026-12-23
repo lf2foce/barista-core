@@ -429,6 +429,7 @@ struct MainView: View {
             if let q = ProcessInfo.processInfo.environment["BARISTA_ASK"], !q.isEmpty { desk.send(q) }
             if ProcessInfo.processInfo.environment["BARISTA_VOICE"] == "1" { desk.startVoiceMode() }  // dev: bật giọng nói (kèm BARISTA_SAY="câu hỏi")
             if ProcessInfo.processInfo.environment["BARISTA_CANVAS"] == "1" { desk.narrowShowsCanvas = true }  // dev: cửa sổ hẹp mở thẳng khung làm việc
+            desk.openDevScreen()
             // dev / nghiệm thu: BARISTA_OPEN='truy_vấn {"tham":"số"}' ⇒ mở thẳng một thẻ (chụp màn hình trình giả lập không cần bấm)
             if let raw = ProcessInfo.processInfo.environment["BARISTA_OPEN"], let sp = raw.firstIndex(of: " ") ?? Optional(raw.endIndex) {
                 let input = (try? JSONDecoder().decode(Input.self, from: Data(raw[sp...].utf8))) ?? [:]

@@ -166,7 +166,9 @@ async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
     ], title="Dòng tiền dự phóng", row_key="id", kpis=[
         ui.kpi("Tiền hiện có", opening, "money", tone=None if p["grounded"] else "orange", hint=" · ".join(x for x in ("" if p["grounded"] else UNGROUNDED, p["not_ours"]) if x)),
         ui.kpi("Thấp nhất trong kỳ", low, "money", tone="red" if low < 0 else "green" if p["grounded"] else None), *p["extra_kpis"],
-    ], note=p["note"])
+    ], note=p["note"], header=[ui.b_chart("combo", [r["month"] for r in rows], [   # chưa khai tài khoản ngân hàng ⇒ số dư không phải tiền thật, không vẽ
+        ui.line("Ròng trong tháng", [r["net"] for r in rows], "blue", as_="bar"), ui.line("Cuối kỳ", [r["closing"] for r in rows], "orange", as_="line")],
+        title="Tiền ròng và số dư cuối kỳ", unit="vnd")] if p["grounded"] else None)
     # ADD-only (bất biến 7): tháng đầu tiên âm tiền {month, closing} hoặc None — tín hiệu bàn việc + bản tin buổi sáng đọc trường này
     page["alert"] = {"month": neg["month"], "closing": int(neg["closing"])} if neg else None
     return page

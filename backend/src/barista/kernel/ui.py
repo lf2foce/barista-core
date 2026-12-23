@@ -490,6 +490,46 @@ def b_chart(kind: str, labels: list[str], series: list[dict[str, Any]], *, title
     return gated(out, needs)
 
 
+_MONTH_OR_DAY = re.compile(r"^(?:\d{1,2}/\d{4}|\d{4}-\d{2}(?:-\d{2})?|\d{1,2}/\d{1,2}(?:/\d{4})?|T\d{1,2}|Q\d/\d{4})$")
+CHART_ROWS = 36   # nhiều dòng hơn thì biểu đồ thành răng cưa — để bảng
+
+
+def chart_of(page: Any) -> dict[str, Any] | None:
+    """Biểu đồ dựng thẳng từ một BẢNG bất kỳ — trợ lý được bảo "vẽ biểu đồ" thì có hình ngay, không cần truy vấn riêng. Trục = cột chữ / ngày đầu tiên có
+    giá trị khác nhau ở mọi dòng; chuỗi = tối đa hai cột số CUỐI bảng cùng loại (tiền trước số đếm; cột toàn 0 bỏ — cột tổng luôn đứng cuối). Trục thời gian ⇒ đường,
+    còn lại ⇒ thanh ngang một chuỗi. Bảng không vẽ được (1 dòng, quá dài, không có cột số) hoặc đã kèm biểu đồ ⇒ None."""
+    if not isinstance(page, dict) or page.get("kind") != "table" or any(b.get("type") == "chart" for b in page.get("header") or []):
+        return None
+    rows, cols = page.get("rows") or [], page.get("columns") or []
+    if not 2 <= len(rows) <= CHART_ROWS:
+        return None
+
+    def label(c: dict[str, Any], r: dict[str, Any]) -> str:
+        v = r.get(c["key"])
+        if isinstance(v, date):
+            return f"{v.day}/{v.month}/{v.year}"
+        return str((c.get("labels") or {}).get(v, v)) if v not in (None, "") else ""
+
+    axis = next((c for c in cols if c.get("format") in ("text", "date", "badge", None) and all(names := [label(c, r) for r in rows]) and len(set(names)) == len(rows)), None)
+    if axis is None:
+        return None
+
+    def numbers(fmt: str) -> list[dict[str, Any]]:
+        return [c for c in cols if c.get("format") == fmt and not c.get("needs_info") and any(isinstance(r.get(c["key"]), (int, float)) and r[c["key"]] for r in rows)]
+
+    money = numbers("money")
+    picked = (money or numbers("number"))[-2:]
+    if not picked:
+        return None
+    labels = [label(axis, r) for r in rows]
+    timed = axis.get("format") == "date" or all(_MONTH_OR_DAY.match(x) for x in labels)
+    if not timed:
+        picked = picked[-1:]
+    values = [[float(v) if isinstance(v := r.get(c["key"]), (int, float)) else None for r in rows] for c in picked]
+    return b_chart("line" if timed else "hbar", labels, [line(c["label"], v, tone) for c, v, tone in zip(picked, values, ("blue", "orange"), strict=False)],
+                   title=" và ".join(c["label"] for c in picked), unit="vnd" if money else "count")
+
+
 def line(name: str, values: list[float | None], tone: str = "blue", *, as_: str = "", axis: str = "", x: list[float | None] | None = None,
          needs: Needs = None) -> dict[str, Any]:
     """``needs``: chuỗi của một nhóm thông tin (vd doanh thu cạnh số giao dịch) — người thiếu quyền nhận biểu đồ không có chuỗi này; biểu đồ hết chuỗi thì bỏ."""

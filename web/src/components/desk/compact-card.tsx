@@ -55,17 +55,16 @@ export function CompactCard({ title, query, input, initial, onOpen }: { title: s
 
   const c = page && page.kind !== "detail" ? page.compact : undefined;
   // tổng của thẻ gọn có thể cộng lẫn nhiều loại (cảnh báo + thẻ phòng + việc) ⇒ "3/14" vô nghĩa với người đọc; chỉ nói còn bao nhiêu mục chưa hiện (nút "Mở" xem đủ)
-  const count = compactCount(c);
+  const count = page?.kind === "table" && page.header?.some((b) => b.type === "chart") ? null : compactCount(c);   // có hình thì hình LÀ bản gọn: không kể lại từng dòng
   return (
     <div className="flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface">
-      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
+      {/* cả đầu thẻ là nút mở (trước đây chỉ chữ "Mở" nhỏ ở góc) */}
+      <button type="button" onClick={onOpen} title="Mở chi tiết" className="flex items-center gap-2 border-b border-hairline px-3 py-2 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
         <span className="t14m min-w-0 flex-1 truncate">{title}</span>
         {count ? <span className="t12 tnum shrink-0 text-muted-foreground" title={c?.total == null ? "Chưa biết tổng — mở để xem đủ" : undefined}>{count}</span> : null}
         {state === "loading" ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Đang tải" /> : null}
-        <button type="button" onClick={onOpen} className="t12m inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring">
-          Mở <ArrowUpRight className="size-3" aria-hidden />
-        </button>
-      </div>
+        <ArrowUpRight className="size-3.5 shrink-0 text-primary" aria-hidden />
+      </button>
       <div className={cn("px-3 py-2.5", state === "loading" && page && "opacity-60")}>
         {state === "failed" ? (
           <p className="t12 text-warn">Chưa tải được — có thể quyền hoặc dữ liệu vừa đổi. Bấm “Mở” để xem.</p>
@@ -79,7 +78,7 @@ export function CompactCard({ title, query, input, initial, onOpen }: { title: s
             <div className="flex flex-col gap-2">
               <KpiRow kpis={page.kpis} inset />
               <HeaderCharts page={page} />
-              <DataTable page={page} onOpen={onOpen} />
+              {page.header?.some((b) => b.type === "chart") ? null : <DataTable page={page} onOpen={onOpen} />}
             </div>
           ) : (
             <p className="t12 text-muted-foreground">{page.empty}</p>

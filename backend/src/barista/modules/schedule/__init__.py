@@ -88,7 +88,7 @@ Pack(
 m = Module("schedule", "Lịch & nguồn lực", pack="schedule",
            resources={"schedule": "Lịch, người / phòng / thiết bị và giờ rảnh (xem bận / rảnh của mọi người)",
                       "schedule.details": "Chi tiết lịch của người khác (tên việc, người tham dự, bên ngoài, ghi chú)"})
-m.consumes("plug")   # điểm cắm của chính module: schedule.markers (mốc hạn của module sở hữu)
+m.consumes("plug")   # điểm cắm của chính module: schedule.markers (mốc hạn của module sở hữu), schedule.day_notes (chữ nhỏ dưới mỗi ngày, vd ngày âm)
 
 # NGHIỆP VỤ CÔNG TY CÓ DÙNG (api 1.63): đặt lịch theo NGƯỜI / PHÒNG / THIẾT BỊ (spa, phòng học, xưởng) chỉ có nghĩa khi công ty có nhiều nguồn lực để xếp.
 # Tắt ⇒ ẩn Tìm giờ cho nhiều người, Người & phòng, Loại lịch (Lịch và Lịch của tôi vẫn còn). Mặc định BẬT — công ty đang chạy không đổi.
@@ -1160,9 +1160,13 @@ async def week(ctx: Ctx, inp: WeekIn) -> dict[str, Any]:
                 empty += " Ở đây chỉ hiện lịch có tên bạn."
     mine = "Chỉ hiện lịch có tên bạn. " if ctx.p.scope("schedule") == "own" else ""
     busy = " “Bận” là lịch bạn không được xem chi tiết." if any(r["busy"] for r in rows) else ""
-    return ui.table(rows, EVENT_COLS, title=f"Lịch tuần {mon:%d/%m} – {mon + timedelta(days=6):%d/%m/%Y}", empty=empty, limit=1000, empty_actions=hint,
+    page = ui.table(rows, EVENT_COLS, title=f"Lịch tuần {mon:%d/%m} – {mon + timedelta(days=6):%d/%m/%Y}", empty=empty, limit=1000, empty_actions=hint,
                     kpis=[ui.kpi("Lịch trong tuần", len(live)), ui.kpi("Hôm nay", sum(1 for r in live if r["day"] == today().isoformat()))],
                     note=mine + f"{zone_label(head=True)}." + busy, views=ui.views(calendar=ui.calendar_view("day", "title", "line", overdue=False)))
+    if rows and not (inp.resource_id or inp.show_cancelled):   # trợ lý đọc các dòng này, NGƯỜI hỏi thấy hình lịch (agent/chat.py)
+        page["shown_as"] = {"query": "schedule.calendar", "input": {"view": "week", "on": mon.isoformat(), "team_code": inp.team_code, "member_email": inp.member_email,
+                                                                    "who": "" if member else "me" if ctx.p.scope("schedule") == "own" else "team"}}
+    return page
 
 
 # Chỉ ba ô đầu (ngày, từ giờ, đến giờ) hiện sẵn — để trống thì lấy hôm nay, giờ tròn kế tiếp, một giờ sau. Các ô còn lại là tuỳ chọn, gấp
@@ -1288,10 +1292,13 @@ async def my_agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
                                                                     AND a.rsvp <> 'declined'))""", {})
     t = today().isoformat()
     todays = [r for r in rows if r["day"] == t]
-    return ui.table(rows, [c for c in EVENT_COLS if c["key"] != "status"], title="Lịch của tôi", empty="Chưa có lịch nào sắp tới", limit=1000,
+    page = ui.table(rows, [c for c in EVENT_COLS if c["key"] != "status"], title="Lịch của tôi", empty="Chưa có lịch nào sắp tới", limit=1000,
                     kpis=[ui.kpi("Hôm nay", len(todays)), ui.kpi(f"{inp.days} ngày tới", len(rows))],
                     note=(f"Sớm nhất hôm nay: {todays[0]['when']} — {todays[0]['title']}." if todays else "") + f" {zone_label(head=True)}.",
                     views=ui.views(calendar=ui.calendar_view("day", "title", "line", overdue=False)))
+    if rows and inp.days <= 14:
+        page["shown_as"] = {"query": "schedule.calendar", "input": {"view": "day" if inp.days <= 1 else "agenda", "on": t, "who": "me"}}
+    return page
 
 
 def _say_today(o: Any) -> Line | None:

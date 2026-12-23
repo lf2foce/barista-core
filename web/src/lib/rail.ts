@@ -43,6 +43,12 @@ export function railWorkspaceKeys(m: Manifest | null): string[] {
   return [...(l.grouped ? [...l.role, ...l.pinned] : l.all.map((i) => i.ws).filter((w) => !w.fixed)), ...l.fixed].map((w) => w.key);
 }
 
+/** Thanh dưới điện thoại chỉ có chỗ cho MỘT phân hệ (năm nút + ảnh người dùng, không cuộn ngang): phân hệ đang mở, chưa mở gì ⇒ phân hệ đầu của vai. */
+export function phoneWorkspace(layout: RailLayout, workspaceKey: string | null): WorkspaceSpec | null {
+  const open = layout.all.find((i) => i.ws.key === workspaceKey)?.ws;
+  return open ?? layout.role[0] ?? layout.all.find((i) => !i.ws.fixed)?.ws ?? layout.all[0]?.ws ?? null;
+}
+
 /** Phân hệ đang mở mà thanh bên (rộng) không hiện — mở từ "Tất cả mục": vẫn có một mục sáng để biết mình đang ở đâu. `onRail`: nó đã có ở nhóm nào đó (màn hẹp
  *  chỉ hiện phần cốt lõi nên vẫn cần mục này). Không có nhóm (vẽ hết) hoặc đang ở mục cốt lõi ⇒ null. */
 export function railCurrent(layout: RailLayout, workspaceKey: string | null): { ws: WorkspaceSpec; onRail: boolean } | null {

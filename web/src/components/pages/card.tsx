@@ -34,6 +34,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useFrameSub, type FrameHead } from "@/components/desk/frame-context";
 import { useLater } from "@/hooks/use-later";
+import { shownKpis } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { applies, openInput } from "@/lib/form";
 import type { ActionSpec, Question, Row, TablePage } from "@/lib/types";
@@ -110,7 +111,7 @@ function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChan
       {page.note ? <ClampNote text={page.note} /> : null}
       {/* trong ô lưới (fill): hộp cuộn KHÔNG góp chiều cao cho hàng (absolute) ⇒ hàng cao bằng ô còn lại, bảng cuộn bên trong */}
       <div className={cn(fill ? "relative min-h-0 flex-1" : "rounded-xl border border-hairline")}>
-        <div className={cn(fill && "absolute inset-0 overflow-auto rounded-xl border border-hairline")}>
+        <div className={cn(fill ? "absolute inset-0 overflow-auto rounded-xl border border-hairline" : "rounded-[inherit]")}>
           {page.rows.length ? (
             interactive ? <DataTable page={page} selected={selected} onSelect={setSelected} onOpen={open} /> : <DataTable page={page} />
           ) : (
@@ -149,6 +150,8 @@ function segments(blocks: Block[]): Segment[] {
       if (b.w === undefined && last?.charts && last.block.w === undefined) last.charts.push(b);
       else if (b.w !== undefined) out.push({ i: index, block: b, solo: b });   // có `w` mà đứng một mình: chiếm trọn hàng (w=12) — không bị lưới 2 cột bó nửa
       else out.push({ i: index, block: b, charts: [b] });
+    } else if (b.type === "kpis" && last?.block.type === "kpis" && !last.row && b.w === undefined && last.block.w === undefined && shownKpis([...last.block.items, ...b.items]).length <= 6) {
+      last.block = { ...last.block, items: [...last.block.items, ...b.items] };   // hai khối ô số liền nhau mà ít ô ⇒ một hàng, không xếp chồng từng ô một
     } else out.push({ i: index, block: b });
   }
   return out;

@@ -33,7 +33,7 @@ enum Entry {
             let out = URL(fileURLWithPath: args.dropFirst(i + 1).first ?? ".")
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
-            if ProcessInfo.processInfo.environment["BARISTA_DARK"] == "1" { app.appearance = NSAppearance(named: .darkAqua) }
+            if let dark = ProcessInfo.processInfo.environment["BARISTA_DARK"] { app.appearance = NSAppearance(named: dark == "1" ? .darkAqua : .aqua) }
             Task { @MainActor in
                 await ShellSnapshot.run(into: out)
                 exit(0)
@@ -118,6 +118,19 @@ enum ContractCheck {
                 } catch {
                     failures += 1
                     print("✗ \(who) · \(title) → phần \(l.part ?? l.query): \(error.localizedDescription)")
+                }
+            }
+            // lịch: ngăn tháng tải riêng — sai hợp đồng thì app im lặng vẽ lịch trơn, nên bắt ở đây
+            for case .calendar(let cal) in c.blocks {
+                guard let link = cal.nav?.month else { continue }
+                do {
+                    var input = link.input ?? [:]
+                    input["on"] = .string(CalendarDates.first(ofMonth: cal.start))
+                    let m: CalendarData.Month = try await api.data(link.query, input)
+                    if !m.usable { throw APIError(message: "lịch tháng không đủ tuần") }
+                } catch {
+                    failures += 1
+                    print("✗ \(who) · \(title) → lịch tháng: \(error.localizedDescription)")
                 }
             }
             for case .board(_, let board) in c.blocks {

@@ -152,7 +152,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               void showBuilderApp(appId);       // HIỆN DẦN: app lên khung ngay sau từng bước, không đợi hết lượt
             } else if (builderRef.current) {
               // trình tạo: khung bên phải dành cho app — thẻ khác (câu hỏi, mô tả nguồn) chỉ ở trong chat
-            } else if (r.card && opensOnCanvas(r.card)) openCard(r.card, false); // có thẻ gọn ⇒ xem ngay trong chat, "Mở" mới ra khung
+            } else if (r.card && opensOnCanvas(r.card)) openCard(r.card, false);
             if (r.reply !== undefined) reply = r.reply;
             if (r.cont) cont = r.cont;
           }
@@ -325,7 +325,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   threadRef.current = r.threadId;
                   setThreadId(r.threadId);
                 }
-                if (r.card && opensOnCanvas(r.card)) openCard(r.card, false); // có thẻ gọn ⇒ xem ngay trong chat, "Mở" mới ra khung
+                if (r.card && opensOnCanvas(r.card)) openCard(r.card, false);
                 if (r.reply !== undefined) reply = r.reply;
               } else if (r.card) openCard(r.card, false); // trợ lý không chạy tiếp: thẻ kết quả (vd link gửi khách) vẫn mở
             }

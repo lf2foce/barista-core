@@ -1,23 +1,27 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, ExternalLink, Plus, Repeat, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import {
   agendaDays, allDayIn, createPayload, creatorFor, dayOf, hhmm, layout, minutesOf, movePayload, shortDay, snap, toneVar, unique,
 } from "@/lib/calendar";
 import { decodeAction } from "@/lib/decode";
 import { newKey } from "@/lib/idempotency";
-import type { CalendarCreator, CalendarData, CalendarItem, CalendarLane, Input, Option } from "@/lib/types";
+import type { CalendarCreator, CalendarData, CalendarDay, CalendarItem, CalendarLane, Input, Option } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { actionClass, Initials, Spinner } from "@/components/primitives";
 import { useDesk } from "@/components/desk/desk-context";
 import { useScreenFilters } from "@/components/pages/filter-context";
+import { Segmented } from "@/components/ui/segmented";
+import { MonthPane, RoundButton, useMonth } from "./calendar-month";
 
-const HOUR = 52;   // px / giờ
-const GUTTER = 52;
+const HOUR = 56;   // px / giờ
+const GUTTER = 56;
+const ROOMY = 960;   // từ đây ngăn phải mới đủ chỗ cho cụm ‹ Hôm nay ›; hẹp hơn thì "Hôm nay" đứng ở ngăn tháng, đi ngày bằng cách bấm ô ngày
+const SPLIT = 780;   // khối rộng từ đây: lịch tháng đứng hẳn một ngăn bên trái (đo bề rộng KHỐI, không phải màn — cột trợ lý mở ra thì khối hẹp lại)
 
-type Col = { key: string; day: string; lane: string; title: string; sub: string; laneInfo?: CalendarLane; off: string };
+type Col = { key: string; day: string; lane: string; title: string; sub: string; laneInfo?: CalendarLane; off: string; note?: CalendarDay["note"] };
 type Draft = { day: string; lane: string; start: number; end: number; x: number; y: number; seq?: number; title?: string; creator?: string; subject?: { value: string; label: string; hint?: string };
                place?: string; guessed?: boolean; dayGuessed?: boolean };
 type Drag =
@@ -26,7 +30,8 @@ type Drag =
 
 const STATUS: Record<string, string> = { tentative: "Chờ xác nhận", maybe: "Bận (chưa chắc)", busy: "Bận", done: "Đã xong", marker: "Mốc hạn" };
 
-/** Màn Lịch (0240): Ngày (người cạnh nhau) · Tuần · Danh sách. Server khai mọi thứ (mục, màu, ai kéo được gì, cách tạo); khối chỉ vẽ + chạy lệnh server khai. */
+/** Màn Lịch (0240): Ngày (người cạnh nhau) · Tuần · Danh sách. Server khai mọi thứ (mục, màu, ai kéo được gì, cách tạo); khối chỉ vẽ + chạy lệnh server khai.
+ *  Bố cục theo app lịch trên máy gập: rộng ⇒ hai ngăn, tháng bên trái – ngày / tuần bên phải; hẹp ⇒ một ngăn, tháng gấp thành dải tuần ở trên. */
 export function CalendarBlock({ block, onChanged }: { block: CalendarData; onChanged?: () => void }) {
   const desk = useDesk();
   const filters = useScreenFilters();
@@ -35,14 +40,20 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
   const [drag, setDrag] = useState<Drag | null>(null);
   const [busy, setBusy] = useState(false);
   const [drift, setDrift] = useState(0);
-  const [wide, setWide] = useState(false);
-  useEffect(() => {
-    const m = window.matchMedia("(min-width: 900px)");
-    const f = () => setWide(m.matches);
+  const [width, setWidth] = useState(ROOMY);
+  const wide = width >= SPLIT, roomy = width >= ROOMY;
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const f = () => setWidth(el.offsetWidth);
     f();
-    m.addEventListener("change", f);
-    return () => m.removeEventListener("change", f);
+    const ro = new ResizeObserver(f);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
+  const [folded, setFolded] = useState(true);
+  const { month, show } = useMonth(block.nav?.month, block.start, block);
   const scroller = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; t: number } | null>(null);
   const clickTimer = useRef<number | null>(null);
@@ -68,6 +79,7 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
   const [h0, h1] = block.hours;
   const height = (h1 - h0) * HOUR;
   const y = (mins: number) => ((mins - h0 * 60) * HOUR) / 60;
+  const nowOn = block.days.some((d) => d.on === block.today) && now >= h0 * 60 && now <= h1 * 60;
 
   // cột: chế độ Ngày có người ⇒ mỗi người một cột; còn lại mỗi ngày một cột
   const cols: Col[] = useMemo(() => {
@@ -75,12 +87,15 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
       const d = block.days[0];
       return block.lanes.map((l) => ({ key: l.key, day: block.start, lane: l.key, title: l.title, sub: l.subtitle, laneInfo: l, off: d?.off ?? "" }));
     }
-    return block.days.map((d) => ({ key: d.on, day: d.on, lane: "", title: d.label, sub: "", off: d.off }));
+    return block.days.map((d) => ({ key: d.on, day: d.on, lane: "", title: d.label, sub: "", off: d.off, note: d.note }));
   }, [block]);
   const items = useMemo(() => (block.view === "day" && block.lanes.length ? block.items : unique(block.items)), [block]);
   const itemsOf = (c: Col) => items.filter((i) => (c.lane ? i.lane === c.lane : true));
   const hasAllDay = cols.some((c) => allDayIn(itemsOf(c), c.day).length > 0);
   const timedCount = items.filter((i) => !i.all_day).length;
+  // một cột duy nhất của chính mình / của ngày đang xem ⇒ tên đã ở tiêu đề, không lặp ở đầu cột
+  const heads = cols.length > 1 || !!(cols[0]?.laneInfo && !cols[0].laneInfo.me);
+  const headH = cols.some((c) => c.note) ? 66 : 54;
 
   // mở màn: cuộn tới giờ hiện tại (hôm nay) hoặc mục sớm nhất
   useEffect(() => {
@@ -212,42 +227,62 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
 
   const laneEmail = (lane: string) => block.lanes.find((l) => l.key === lane)?.email || block.lanes.find((l) => l.me)?.email || "";
 
+  const canNav = !!filters && !!nav;
+  const pick = (day: string) => {
+    if (nav) setFilter(nav.param_on, day === block.today ? undefined : day);
+    if (!wide) setFolded(true);
+  };
+  const months = canNav && nav?.month ? (
+    <MonthPane month={month} block={block} onPick={pick} onShow={show} folded={!wide && folded}
+               onFold={wide ? undefined : () => { setFolded(!folded); show(block.start); }}
+               tools={wide ? (roomy ? null : <TodayButton block={block} onNav={setFilter} />) : <>{folded ? <NavPill block={block} onNav={setFilter} /> : null}{canCreate ? <AddButton onAdd={addNow} /> : null}</>} />
+  ) : null;
+  // màn hẹp đang gập tháng: bỏ chú thích màu (mở tháng ra mới thấy) — nhường chỗ cho giờ trong ngày
+  const legend = block.kinds.length > 0 && !(months && !wide && folded);
+  const foot = legend || block.note ? (
+    <div className={cn("flex gap-x-4 gap-y-2", wide ? "flex-col px-1" : "flex-wrap items-center")}>
+      {legend ? <Legend block={block} stacked={wide && !!months} /> : null}
+      {block.note ? <p className={cn("t12 text-muted-foreground", !wide && "pl-1")}>{block.note}</p> : null}
+    </div>
+  ) : null;
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <Toolbar block={block} canNav={!!filters && !!nav} onNav={setFilter} canCreate={canCreate} onAdd={addNow} />
-      {block.kinds.length || block.note ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          {block.kinds.length ? <Legend block={block} /> : null}
-          {block.note ? <p className="t12 text-muted-foreground">{block.note}</p> : null}
-        </div>
-      ) : null}
+    <div ref={root} className="flex min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-[20px] border border-hairline bg-surface" style={{ maxHeight: "calc(100dvh - 88px)" }}>
+      {wide && months ? <aside className="flex w-[312px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-hairline p-4">{months}{foot}</aside> : null}
+      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn("flex flex-col gap-2 pb-3", wide ? "px-4 pt-3.5" : "px-3 pt-2.5")}>
+        {!wide && months ? <>{months}<DayTitle block={block} small /><Scopes block={block} onNav={setFilter} small /></>
+          : <Toolbar block={block} canNav={canNav} onNav={setFilter} canCreate={canCreate} onAdd={addNow} wide={roomy} pill={roomy || !months} />}
+        {wide && months ? null : foot}
+      </div>
 
       {block.view === "agenda" ? (
-        <Agenda block={block} items={items} onOpen={(item, x, yy) => setDetail({ item, x, y: yy })} />
+        <div key="agenda" className="min-h-0 flex-1 overflow-y-auto border-t border-hairline">
+          <Agenda block={block} items={items} onOpen={(item, x, yy) => setDetail({ item, x, y: yy })} />
+        </div>
       ) : (
-        <div ref={scroller} className={cn("relative min-h-0 overflow-auto rounded-[14px] border border-hairline bg-surface", busy && "opacity-70")}
-             style={{ maxHeight: "calc(100vh - 230px)", minHeight: 360 }}>
-          <div className="relative" style={{ minWidth: cols.length > 1 ? GUTTER + cols.length * 132 : undefined }}>
+        <div key="hours" ref={scroller} className={cn("relative min-h-0 flex-1 overflow-auto border-t border-hairline", busy && "opacity-70")}>
+          <div className="relative" style={{ minWidth: cols.length > 1 ? GUTTER + cols.length * 88 : undefined }}>
             {/* đầu cột: người (Ngày) hoặc ngày (Tuần) */}
+            {heads ? (
             <div className="sticky top-0 z-20 flex border-b border-hairline bg-surface">
-              <div className="sticky left-0 z-10 shrink-0 bg-surface" style={{ width: GUTTER }}>
-                <span className="t12 block px-1.5 pt-4 text-[11px] text-muted-foreground" title={block.tz}>{block.tz === "Giờ Việt Nam" ? "GMT+7" : ""}</span>
-              </div>
+              <div className="sticky left-0 z-10 shrink-0 bg-surface" style={{ width: GUTTER }} />
               {cols.map((c) => (
-                <ColHead key={c.key} col={c} today={block.today} view={block.view}
+                <ColHead key={c.key} col={c} today={block.today} view={block.view} height={headH}
                          onOpen={c.laneInfo?.open && filters ? () => { setFilter("member_email", String(c.laneInfo!.open!.member_email ?? "")); setFilter(nav?.param_view ?? "view", "week"); } : undefined}
                          onDay={block.view === "week" && filters && nav ? () => { setFilter(nav.param_on, c.day); setFilter(nav.param_view, "day"); } : undefined} />
               ))}
             </div>
+            ) : null}
             {/* hàng cả ngày: nghỉ, mốc hạn (gọi lại, hạn việc…) */}
             {hasAllDay ? (
-              <div className="sticky z-10 flex border-b border-hairline bg-surface" style={{ top: 49 }}>
-                <div className="t12 sticky left-0 z-10 shrink-0 bg-surface px-1.5 py-1.5 text-[11px] text-muted-foreground" style={{ width: GUTTER }}>Cả ngày</div>
+              <div className="sticky z-10 flex border-b border-hairline bg-surface" style={{ top: heads ? headH : 0 }}>
+                <div className="t12 sticky left-0 z-10 shrink-0 bg-surface py-2 pr-2 text-right text-[11px] text-muted-foreground" style={{ width: GUTTER }}>Cả ngày</div>
                 {cols.map((c) => (
-                  <div key={c.key} className="flex min-w-0 flex-1 flex-col gap-0.5 border-l border-hairline p-1">
+                  <div key={c.key} className={cn("flex min-w-0 flex-1 flex-col gap-0.5 p-1", cols.length > 1 && "border-l border-hairline")}>
                     {allDayIn(itemsOf(c), c.day).slice(0, 3).map((i) => (
                       <button key={i.id} type="button" onClick={(e) => setDetail({ item: i, x: e.clientX, y: e.clientY })}
-                              className="t12 truncate rounded-md px-1.5 py-0.5 text-left" style={chip(i.tone, i.status === "marker")} title={`${i.title}${i.subtitle ? ` — ${i.subtitle}` : ""}`}>
+                              className="t12m truncate rounded-[7px] px-2 py-0.5 text-left" style={chip(i.tone, i.status === "marker")} title={`${i.title}${i.subtitle ? ` — ${i.subtitle}` : ""}`}>
                         {i.title}
                       </button>
                     ))}
@@ -260,17 +295,19 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
             <div className="flex">
               <div className="sticky left-0 z-10 shrink-0 bg-surface" style={{ width: GUTTER, height }} aria-hidden>
                 {Array.from({ length: h1 - h0 }, (_, k) => (
-                  <span key={k} className="t12 tnum absolute right-2 -translate-y-1/2 text-[11px] text-muted-foreground" style={{ top: k * HOUR }}>
-                    {k === 0 ? "" : `${String(h0 + k).padStart(2, "0")}:00`}
+                  // giờ sát vạch "bây giờ" nhường chỗ cho viên giờ hiện tại
+                  <span key={k} className={cn("t12 tnum absolute right-2 -translate-y-1/2 text-[11px] text-muted-foreground", (k === 0 || (nowOn && Math.abs(now - (h0 + k) * 60) < 14)) && "invisible")} style={{ top: k * HOUR }}>
+                    {`${String(h0 + k).padStart(2, "0")}:00`}
                   </span>
                 ))}
+                {nowOn ? <span className="tnum absolute right-1 -translate-y-1/2 rounded-full bg-bad px-1.5 text-[11px] leading-[18px] font-semibold text-white" style={{ top: y(now) }}>{hhmm(now)}</span> : null}
               </div>
               {cols.map((c) => {
                 const placed = layout(itemsOf(c), c.day);
                 const isToday = c.day === block.today;
                 return (
                   <div key={c.key} data-cal-col={c.key} role="grid" aria-label={`${c.title} ${c.day}`}
-                       className={cn("relative min-w-0 flex-1 touch-pan-y select-none border-l border-hairline", canCreate && "cursor-cell", c.off && "bg-surface2/60")}
+                       className={cn("relative min-w-0 flex-1 touch-pan-y select-none", cols.length > 1 && "border-l border-hairline", canCreate && "cursor-cell", c.off && cols.length > 1 && !c.lane && "bg-surface2/60")}
                        style={{ height }} onPointerDown={(e) => onColDown(e, c)} onPointerMove={onColMove} onPointerUp={onColUp}
                        onPointerCancel={() => { if (press.current) { clearTimeout(press.current.t); press.current = null; } }} onDoubleClick={(e) => onColDouble(e, c)}
                        onContextMenu={(e) => { if (press.current) e.preventDefault(); }}>
@@ -280,9 +317,7 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
                       </p>
                     ) : null}
                     {Array.from({ length: h1 - h0 }, (_, k) => (
-                      <div key={k} className="pointer-events-none absolute inset-x-0 border-t border-hairline" style={{ top: k * HOUR }}>
-                        <div className="absolute inset-x-0 border-t border-dashed border-hairline/60" style={{ top: HOUR / 2 }} />
-                      </div>
+                      <div key={k} className={cn("pointer-events-none absolute inset-x-0 border-hairline", k > 0 && "border-t")} style={{ top: k * HOUR }} />
                     ))}
                     {placed.map((p) => {
                       const moving = drag?.kind === "move" && drag.item.id === p.item.id && drag.moved;
@@ -309,10 +344,11 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
                         <span className="t12m tnum text-primary">{hhmm(draft.start)} – {hhmm(draft.end)}</span>
                       </div>
                     ) : null}
-                    {isToday && now >= h0 * 60 && now <= h1 * 60 ? (
-                      <div className="pointer-events-none absolute inset-x-0 z-[5]" style={{ top: y(now) }} aria-label={`Bây giờ ${hhmm(now)}`}>
-                        <div className="h-[2px] bg-bad" />
-                        <div className="absolute -left-[5px] -top-[4px] size-2.5 rounded-full bg-bad" />
+                    {nowOn ? (
+                      // tuần: vạch mờ chạy ngang mọi ngày, đậm ở hôm nay
+                      <div className="pointer-events-none absolute inset-x-0 z-[5]" style={{ top: y(now) - 1 }} aria-label={isToday ? `Bây giờ ${hhmm(now)}` : undefined}>
+                        <div className={cn("bg-bad", isToday ? "h-[2px]" : "mt-px h-px opacity-25")} />
+                        {isToday && c.key === cols.find((x) => x.day === block.today)?.key ? <div className="absolute -top-[3px] -left-1 size-2 rounded-full bg-bad" /> : null}
                       </div>
                     ) : null}
                   </div>
@@ -327,7 +363,7 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
           </div>
         </div>
       )}
-
+      </div>
       {draft && canCreate ? (
         <QuickAdd key={draft.seq ?? 0} draft={draft} onEdit={(v) => setDraft((d) => (d ? { ...d, ...v } : d))} creators={creators} laneTitle={draft.lane && !block.lanes.find((l) => l.key === draft.lane)?.me ? block.lanes.find((l) => l.key === draft.lane)?.title : undefined}
                   attendee={laneEmail(draft.lane) || block.create?.me || ""} invite={block.create?.invite ?? null} onClose={() => setDraft(null)}
@@ -342,13 +378,16 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
   );
 }
 
+/** Chữ trên nền nhạt của một tông: cùng màu nhưng đậm hẳn để đọc được ở cả sáng lẫn tối. */
+const ink = (tone: string) => `color-mix(in oklab, ${toneVar(tone)} 45%, var(--foreground))`;
+
 function box(tone: string, busy: boolean, status = "booked"): React.CSSProperties {
   const c = toneVar(busy ? "gray" : tone);
   if (busy)
     return { borderColor: "transparent", color: "var(--muted-foreground)", background: `repeating-linear-gradient(135deg, color-mix(in oklab, ${c} 14%, transparent) 0 6px, color-mix(in oklab, ${c} 7%, transparent) 6px 12px)` };
   if (status === "tentative")
-    return { borderColor: c, borderStyle: "dashed", color: "var(--foreground)", background: `color-mix(in oklab, ${c} 8%, var(--surface))` };
-  return { borderColor: "transparent", borderLeftColor: c, color: "var(--foreground)", background: `color-mix(in oklab, ${c} 16%, var(--surface))` };
+    return { borderColor: c, borderStyle: "dashed", color: ink(tone), background: `color-mix(in oklab, ${c} 8%, var(--surface))` };
+  return { borderColor: "transparent", color: ink(tone), background: `color-mix(in oklab, ${c} 17%, var(--surface))` };
 }
 
 function chip(tone: string, marker: boolean): React.CSSProperties {
@@ -368,28 +407,29 @@ function ItemBox({ p, top, h, ghost, onDown, onMove, onUp, onDouble }: {
   return (
     <button type="button" data-cal-item onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={(e) => { e.stopPropagation(); onDouble(); }}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onUp(e as unknown as React.PointerEvent<HTMLElement>); } }}
-            className={cn("absolute z-[6] flex flex-col overflow-hidden rounded-md border border-l-[3px] px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          short ? "justify-center py-0" : "py-1", i.move ? "cursor-grab active:cursor-grabbing" : "cursor-pointer", ghost && "opacity-35",
+            className={cn("@container absolute z-[6] flex flex-col overflow-hidden rounded-[9px] border text-left outline-none transition-[filter] hover:brightness-[0.97] focus-visible:ring-2 focus-visible:ring-ring",
+                          short ? "justify-center py-0" : "py-1", p.cols > 1 ? "pr-0.5 pl-[11px]" : "pr-1.5 pl-3", i.move ? "cursor-grab active:cursor-grabbing" : "cursor-pointer", ghost && "opacity-35",
                           i.status === "done" && "opacity-60")}
             style={{ top: top + 1, height: Math.max(18, h - 2), left: `calc(${p.col * w}% + 2px)`, width: `calc(${w}% - 4px)`, ...box(i.tone, i.busy, i.status) }}
             title={`${hhmm(p.start)} – ${hhmm(p.end)} · ${i.title}${i.subtitle ? `\n${i.subtitle}` : ""}${STATUS[i.status] ? `\n${STATUS[i.status]}` : ""}`}>
+      <span className="absolute inset-y-[4px] left-[4px] w-[3px] rounded-full" style={{ background: i.busy ? "var(--muted-foreground)" : toneVar(i.tone), opacity: i.busy ? 0.4 : 1 }} aria-hidden />
       {short ? (
-        <span className="t12 block truncate leading-tight"><span className="t12m">{i.title}</span> <span className="tnum text-muted-foreground">{hhmm(p.start)}</span></span>
+        <span className="t12 block truncate leading-tight"><span className="t12m font-semibold">{i.title}</span> <span className="tnum opacity-75">{hhmm(p.start)}</span></span>
       ) : (
         <>
-          <span className="t12m block truncate leading-tight">{i.title}</span>
-          <span className="t12 tnum block truncate leading-tight text-muted-foreground">
+          <span className="t12m overflow-hidden leading-tight font-semibold" style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: Math.max(1, Math.min(3, Math.floor((h - 26) / 15))) }}>{i.title}</span>
+          <span className="t12 tnum hidden truncate leading-tight opacity-75 @min-[72px]:block">
             {hhmm(p.start)} – {hhmm(p.end)}{i.repeats ? " · lặp" : ""}{STATUS[i.status] && i.status !== "busy" && i.status !== "maybe" ? ` · ${STATUS[i.status]}` : ""}
             {h <= 60 && i.subtitle ? ` · ${i.subtitle}` : ""}
           </span>
-          {h > 60 && i.subtitle ? <span className="t12 block truncate leading-tight text-muted-foreground">{i.subtitle}</span> : null}
+          {h > 60 && i.subtitle ? <span className="t12 block truncate leading-tight opacity-75">{i.subtitle}</span> : null}
         </>
       )}
     </button>
   );
 }
 
-function ColHead({ col, today, view, onOpen, onDay }: { col: Col; today: string; view: string; onOpen?: () => void; onDay?: () => void }) {
+function ColHead({ col, today, view, height, onOpen, onDay }: { col: Col; today: string; view: string; height: number; onOpen?: () => void; onDay?: () => void }) {
   const lane = col.laneInfo;
   const isToday = col.day === today && !lane;
   const inner = lane ? (
@@ -402,17 +442,18 @@ function ColHead({ col, today, view, onOpen, onDay }: { col: Col; today: string;
     </span>
   ) : (
     <span className="flex flex-col items-center">
-      <span className={cn("t12 text-muted-foreground", isToday && "text-primary")}>{col.title.split(" ").slice(0, -1).join(" ")}</span>
-      <span className={cn("t16 tnum mt-0.5 grid h-7 min-w-7 place-items-center rounded-full px-1", isToday ? "bg-primary text-primary-foreground" : col.off ? "text-muted-foreground" : "")}>
-        {col.day.slice(8, 10).replace(/^0/, "")}
+      <span className={cn("t12 text-[11px]", isToday ? "text-bad" : "text-muted-foreground")}>{col.title.split(" ").slice(0, -1).join(" ")}</span>
+      <span className={cn("tnum mt-0.5 grid h-7 min-w-7 place-items-center rounded-full px-1 text-[17px]", isToday ? "bg-bad font-semibold text-white" : col.off ? "text-muted-foreground" : "")}>
+        {Number(col.day.slice(8, 10))}
       </span>
+      {col.note ? <span className={cn("tnum text-[10px] leading-[12px]", col.note.name ? "font-medium text-bad" : col.note.strong ? "font-medium text-foreground" : "text-muted-foreground")}>{col.note.short}</span> : null}
     </span>
   );
   const click = onOpen ?? onDay;
   return (
-    <div className={cn("flex h-[49px] min-w-0 flex-1 items-center border-l border-hairline px-2", view === "week" && "justify-center")}>
+    <div className={cn("flex min-w-0 flex-1 items-center border-l border-hairline px-2", view === "week" && "justify-center")} style={{ height }}>
       {click ? (
-        <button type="button" onClick={click} className="min-w-0 rounded-md px-1 py-0.5 hover:bg-accent" title={onOpen ? `Xem tuần của ${lane?.subtitle || lane?.title}` : "Xem ngày này"}>{inner}</button>
+        <button type="button" onClick={click} className="min-w-0 rounded-xl px-2 py-0.5 hover:bg-accent" title={onOpen ? `Xem tuần của ${lane?.subtitle || lane?.title}` : [col.note?.name, col.note?.label, "Xem ngày này"].filter(Boolean).join(" · ")}>{inner}</button>
       ) : inner}
     </div>
   );
@@ -428,71 +469,95 @@ async function guessDraft(block: CalendarData, text: string, base: Draft): Promi
            guessed: true, dayGuessed: g.day_said };
 }
 
-/** MỘT hàng (rà UI 22/11 — trước là 3 hàng + ô câu riêng): đi ngày · tên ngày … phạm vi · chế độ xem · Thêm lịch. Ô "gõ một câu, máy điền hộ" nằm TRONG
- *  ô Thêm lịch (một cách tạo lịch). Đơn vị chỉ hiện khi đang xem theo đơn vị. Hẹp ⇒ tự xuống dòng. */
-function Toolbar({ block, canNav, onNav, canCreate, onAdd }: {
-  block: CalendarData; canNav: boolean; onNav: (k: string, v: string | undefined) => void; canCreate: boolean; onAdd: () => void;
+/** Đầu ngăn phải: tên ngày lớn (kèm ghi chú ngày, vd ngày âm) bên trái; đi ngày + Thêm lịch bên phải; hàng dưới: chế độ xem · lịch của ai. Đi tháng nằm ở ngăn
+ *  tháng — nút ở cạnh thứ nó đổi. Ô "gõ một câu, máy điền hộ" nằm TRONG ô Thêm lịch (một cách tạo lịch). Đơn vị chỉ hiện khi đang xem theo đơn vị. */
+function Toolbar({ block, canNav, onNav, canCreate, onAdd, wide, pill }: {
+  block: CalendarData; canNav: boolean; onNav: OnNav; canCreate: boolean; onAdd: () => void; wide: boolean; pill: boolean;
 }) {
-  const nav = block.nav;
-  const isToday = block.today >= block.start && block.today <= block.end;
-  const byUnit = !!nav?.who && nav.who.current !== "me";
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-      {canNav && nav ? (
-        <>
-          <button type="button" className={actionClass("default")} disabled={isToday && block.view !== "agenda"} onClick={() => onNav(nav.param_on, undefined)}>Hôm nay</button>
-          <div className="flex">
-            <button type="button" aria-label="Trước" className={cn(actionClass("default"), "rounded-r-none px-2")} onClick={() => onNav(nav.param_on, nav.prev)}><ChevronLeft className="size-4" /></button>
-            <button type="button" aria-label="Sau" className={cn(actionClass("default"), "-ml-px rounded-l-none px-2")} onClick={() => onNav(nav.param_on, nav.next)}><ChevronRight className="size-4" /></button>
-          </div>
-        </>
-      ) : null}
-      <h2 className="t16 min-w-0 truncate px-1">{block.title}</h2>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        {canNav && nav?.who ? (
-          // xem theo đơn vị ⇒ ô chọn đơn vị THAY nút "Theo đơn vị" trong cùng nhóm (một chỗ cho "lịch của ai")
-          <div className="flex w-fit items-center gap-0.5 rounded-lg bg-surface2 p-0.5" role="group" aria-label="Lịch của">
-            {nav.who.options.map((o) => byUnit && o.key !== "me" && nav.unit ? (
-              <select key={o.key} aria-label="Đơn vị" value={nav.unit.current} onChange={(e) => onNav(nav.unit!.param, e.target.value || undefined)}
-                      className="t12m h-7 max-w-[180px] rounded-md bg-surface px-1.5 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {nav.unit.options.map((u) => <option key={u.key} value={u.key}>{u.title}</option>)}
-              </select>
-            ) : (
-              <button key={o.key} type="button" aria-pressed={nav.who!.current === o.key} onClick={() => onNav(nav.who!.param, o.key)}
-                      className={cn("t12m rounded-md px-3 py-1", nav.who!.current === o.key ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                {o.title}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {canNav && nav ? <Segment items={nav.views} current={block.view} onPick={(k) => onNav(nav.param_view, k)} label="Chế độ xem" /> : null}
-        {canCreate ? (
-          <button type="button" className={actionClass("primary")} onClick={onAdd}><Plus className="size-3.5" aria-hidden />Thêm lịch</button>
-        ) : null}
+    <>
+      <div className="flex items-start gap-2">
+        <DayTitle block={block} />
+        {canNav && pill ? <NavPill block={block} onNav={onNav} /> : null}
+        {canCreate ? <AddButton onAdd={onAdd} label={wide} /> : null}
       </div>
-    </div>
+      {canNav ? <Scopes block={block} onNav={onNav} /> : null}
+    </>
   );
 }
 
-function Segment({ items, current, onPick, label }: { items: { key: string; title: string }[]; current: string; onPick: (k: string) => void; label: string }) {
+type OnNav = (k: string, v: string | undefined) => void;
+
+function DayTitle({ block, small }: { block: CalendarData; small?: boolean }) {
+  const note = block.view === "day" ? block.days[0]?.note : undefined;
   return (
-    <div className="flex w-fit gap-0.5 rounded-lg bg-surface2 p-0.5" role="tablist" aria-label={label}>
-      {items.map((v) => (
-        <button key={v.key} type="button" role="tab" aria-selected={current === v.key} onClick={() => onPick(v.key)}
-                className={cn("t12m rounded-md px-3 py-1", current === v.key ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-          {v.title}
-        </button>
-      ))}
+    <div className="flex min-w-0 flex-1 flex-col">
+      <h2 className={cn("truncate", small ? "t16 pl-1" : "t20")}>{block.title}</h2>
+      {note ? <p className={cn("t14 truncate text-muted-foreground", small && "pl-1")}>{note.name ? <span className="font-medium text-bad">{note.name} · </span> : null}{note.label}</p> : null}
     </div>
   );
 }
 
-function Legend({ block }: { block: CalendarData }) {
+function TodayButton({ block, onNav }: { block: CalendarData; onNav: OnNav }) {
+  const here = block.today >= block.start && block.today <= block.end && block.view !== "agenda";
+  return <button type="button" className="t14m h-9 rounded-full px-1 whitespace-nowrap text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground" disabled={here} onClick={() => onNav(block.nav!.param_on, undefined)}>Hôm nay</button>;
+}
+
+function NavPill({ block, onNav }: { block: CalendarData; onNav: OnNav }) {
+  const nav = block.nav;
+  if (!nav) return null;
+  return (
+    <div className="flex shrink-0 items-center rounded-full bg-surface2">
+      <RoundButton label="Trước" onClick={() => onNav(nav.param_on, nav.prev)}><ChevronLeft className="size-[18px]" /></RoundButton>
+      <TodayButton block={block} onNav={onNav} />
+      <RoundButton label="Sau" onClick={() => onNav(nav.param_on, nav.next)}><ChevronRight className="size-[18px]" /></RoundButton>
+    </div>
+  );
+}
+
+function AddButton({ onAdd, label }: { onAdd: () => void; label?: boolean }) {
+  return (
+    <button type="button" onClick={onAdd} aria-label="Thêm lịch" className={cn("t14m inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2", label ? "px-4" : "w-9")}>
+      <Plus className="size-[18px]" aria-hidden />{label ? "Thêm lịch" : null}
+    </button>
+  );
+}
+
+/** Chế độ xem · lịch của ai — một hàng. */
+function Scopes({ block, onNav, small }: { block: CalendarData; onNav: OnNav; small?: boolean }) {
+  const nav = block.nav;
+  if (!nav) return null;
+  const byUnit = !!nav.who && nav.who.current !== "me";
+  const pad = small ? "px-2.5" : "px-3.5";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Segmented items={nav.views} value={block.view} onChange={(k) => onNav(nav.param_view, k)} label="Chế độ xem" size="sm" />
+      {nav.who ? (
+        // xem theo đơn vị ⇒ ô chọn đơn vị THAY nút "Theo đơn vị" trong cùng nhóm (một chỗ cho "lịch của ai")
+        <div className="flex w-fit items-center gap-0.5 rounded-full bg-surface2 p-0.5" role="group" aria-label="Lịch của">
+          {nav.who.options.map((o) => byUnit && o.key !== "me" && nav.unit ? (
+            <select key={o.key} aria-label="Đơn vị" value={nav.unit.current} onChange={(e) => onNav(nav.unit!.param, e.target.value || undefined)}
+                    className="t12m h-7 max-w-[180px] rounded-full bg-surface px-2.5 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {nav.unit.options.map((u) => <option key={u.key} value={u.key}>{u.title}</option>)}
+            </select>
+          ) : (
+            <button key={o.key} type="button" aria-pressed={nav.who!.current === o.key} onClick={() => onNav(nav.who!.param, o.key)}
+                    className={cn("t12m h-7 rounded-full", pad, nav.who!.current === o.key ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+              {o.title}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Legend({ block, stacked }: { block: CalendarData; stacked?: boolean }) {
   const used = new Set(block.items.map((i) => i.kind));
   const ks = block.kinds.filter((k) => used.has(k.key));
   if (!ks.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Loại lịch">
+    <div className={cn("flex gap-x-3", stacked ? "flex-col gap-y-2" : "flex-wrap items-center gap-y-1")} aria-label="Loại lịch">
       {ks.map((k) => (
         <span key={k.key} className="t12 inline-flex items-center gap-1.5 text-muted-foreground">
           <span className="size-2.5 rounded-full" style={{ background: toneVar(k.tone) }} aria-hidden />{k.label}
@@ -508,24 +573,30 @@ function Legend({ block }: { block: CalendarData }) {
 function Agenda({ block, items, onOpen }: { block: CalendarData; items: CalendarItem[]; onOpen: (i: CalendarItem, x: number, y: number) => void }) {
   const groups = agendaDays(items, block.days.map((d) => d.on), block.today);
   const label = (day: string) => block.days.find((d) => d.on === day)?.label ?? day;
-  if (!groups.some((g) => g.items.length)) return <p className="t14 rounded-[14px] border border-hairline bg-surface px-4 py-6 text-center text-muted-foreground">{block.empty}</p>;
+  const note = (day: string) => block.days.find((d) => d.on === day)?.note;
+  if (!groups.some((g) => g.items.length)) return <p className="t14 px-4 py-10 text-center text-muted-foreground">{block.empty}</p>;
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col pb-4">
       {groups.map((g) => (
-        <section key={g.day} className="flex flex-col gap-1.5">
-          <h3 className={cn("t12m", g.day === block.today ? "text-primary" : "text-muted-foreground")}>{g.day === block.today ? `Hôm nay · ${label(g.day)}` : label(g.day)}</h3>
-          {g.items.length === 0 ? <p className="t12 rounded-xl border border-hairline bg-surface px-3 py-2.5 text-muted-foreground">Hôm nay chưa có lịch.</p> : (
-            <ul className="flex flex-col divide-y divide-border/60 rounded-xl border border-hairline bg-surface">
+        <section key={g.day}>
+          <h3 className="sticky top-0 z-[1] flex flex-wrap items-baseline gap-x-2 border-b border-hairline bg-surface px-4 pt-4 pb-1.5">
+            <span className={cn("t14m whitespace-nowrap font-semibold", g.day === block.today && "text-bad")}>{g.day === block.today ? `Hôm nay · ${label(g.day)}` : label(g.day)}</span>
+            {note(g.day) ? <span className="t12 truncate text-muted-foreground">{[note(g.day)!.name, note(g.day)!.label].filter(Boolean).join(" · ")}</span> : null}
+          </h3>
+          {g.items.length === 0 ? <p className="t14 px-4 py-3 text-muted-foreground">Hôm nay chưa có lịch.</p> : (
+            <ul className="flex flex-col px-2 py-1">
               {g.items.map((i) => (
                 <li key={i.id}>
-                  <button type="button" onClick={(e) => onOpen(i, e.clientX, e.clientY)} className="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-accent/60">
-                    <span className="t12 tnum w-[86px] shrink-0 pt-0.5 text-muted-foreground">{i.all_day ? "Cả ngày" : `${hhmm(minutesOf(i.start))} – ${hhmm(minutesOf(i.end))}`}</span>
-                    <span className="mt-1.5 size-2.5 shrink-0 rounded-full" style={i.busy ? box("gray", true) : { background: toneVar(i.tone) }} aria-hidden />
-                    <span className="flex min-w-0 flex-1 flex-col">
+                  <button type="button" onClick={(e) => onOpen(i, e.clientX, e.clientY)} className="flex w-full items-stretch gap-3 rounded-xl px-2 py-2 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring">
+                    <span className="t12 tnum flex w-[52px] shrink-0 flex-col items-end pt-0.5">
+                      {i.all_day ? <span className="text-muted-foreground">Cả ngày</span> : <><span>{hhmm(minutesOf(i.start))}</span><span className="text-muted-foreground">{hhmm(minutesOf(i.end))}</span></>}
+                    </span>
+                    <span className="w-[4px] shrink-0 rounded-full" style={i.busy ? box("gray", true) : { background: toneVar(i.tone) }} aria-hidden />
+                    <span className="flex min-w-0 flex-1 flex-col justify-center">
                       <span className={cn("t14m truncate", i.busy && "text-muted-foreground")}>{i.title}</span>
                       {i.subtitle || STATUS[i.status] ? <span className="t12 truncate text-muted-foreground">{[i.subtitle, i.status !== "busy" ? STATUS[i.status] : ""].filter(Boolean).join(" · ")}</span> : null}
                     </span>
-                    {i.repeats ? <Repeat className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-label="Lặp lại" /> : null}
+                    {i.repeats ? <Repeat className="size-3.5 shrink-0 self-center text-muted-foreground" aria-label="Lặp lại" /> : null}
                   </button>
                 </li>
               ))}
@@ -575,7 +646,7 @@ function Floating({ x, y, width = 340, onClose, children, label, anchor, track }
   }, [onClose]);
   return (
     <div ref={ref} role="dialog" aria-label={label}
-         className="fixed z-50 flex flex-col gap-3 rounded-[14px] border border-hairline bg-popover p-3.5 text-popover-foreground shadow-xl max-sm:inset-x-0 max-sm:bottom-0 max-sm:!top-auto max-sm:!left-0 max-sm:max-h-[85vh] max-sm:!w-full max-sm:overflow-y-auto max-sm:rounded-b-none"
+         className="fixed z-50 flex flex-col gap-3 rounded-[20px] border border-hairline bg-popover/95 p-4 backdrop-blur-xl text-popover-foreground shadow-xl max-sm:inset-x-0 max-sm:bottom-0 max-sm:!top-auto max-sm:!left-0 max-sm:max-h-[85vh] max-sm:!w-full max-sm:overflow-y-auto max-sm:rounded-b-none"
          style={{ width, left: pos?.left ?? -9999, top: pos?.top ?? -9999, maxHeight: "calc(100vh - 24px)", overflowY: "auto" }}>
       {children}
     </div>

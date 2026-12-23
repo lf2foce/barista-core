@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { railCurrent, railLayout, railWorkspaceKeys } from "../rail";
+import { phoneWorkspace, railCurrent, railLayout, railWorkspaceKeys } from "../rail";
 import type { Manifest, WorkspaceSpec } from "../types";
 
 // Thanh bên trái theo vai (ADR 0255). Khoá phân hệ ở đây là khoá GIẢ — lõi và web không biết phân hệ nào của gói ngành nào.
@@ -85,5 +85,15 @@ describe("phân hệ đang mở", () => {
     expect(railCurrent(l, null)).toBeNull();
     expect(railCurrent(l, "zzz")).toBeNull();
     expect(railCurrent(railLayout(manifest(all)), "a")).toBeNull();
+  });
+});
+
+describe("thanh dưới điện thoại: chỉ một phân hệ", () => {
+  it("đang mở phân hệ nào thì hiện phân hệ đó; chưa mở ⇒ phân hệ đầu của vai; không có vai ⇒ phân hệ đầu", () => {
+    const l = railLayout(manifest(all, { role: ["b", "a"], pinned: ["d"] }));
+    expect(phoneWorkspace(l, "e")?.key).toBe("e");
+    expect(phoneWorkspace(l, null)?.key).toBe("b");
+    expect(phoneWorkspace(railLayout(manifest([ws("k", { fixed: true }), ...all])), null)?.key).toBe("a");
+    expect(phoneWorkspace(railLayout(manifest([])), null)).toBeNull();
   });
 });

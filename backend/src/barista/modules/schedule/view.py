@@ -1,11 +1,17 @@
 """Màn Lịch kiểu app lịch (0240): Ngày / Tuần / Danh sách trên MỘT nguồn lịch (``schedule.events``) + mốc hạn; người cạnh nhau theo phạm vi quyền; màu
 theo loại lịch (dữ liệu công ty); tạo nhanh từ ô giờ trống bằng lệnh của module sở hữu; thêm bằng câu tự nhiên (máy đoán, người xác nhận).
 
-Hai điểm cắm của module này (module khác góp, bằng quyền người xem — thiếu quyền ⇒ bỏ phần đó):
+Màn rộng (kiểu app lịch trên máy gập): LỊCH THÁNG bên trái — ``schedule.month``, chấm màu từng ngày, bấm là nhảy ngày — và ngày / tuần bên phải; màn hẹp gấp
+lịch tháng thành dải tuần. Khối ``calendar`` chỉ khai truy vấn tháng (``nav.month``), app tự tải nên màn chính không chờ.
+
+Ba điểm cắm của module này (module khác góp, bằng quyền người xem — thiếu quyền ⇒ bỏ phần đó):
 * ``schedule.calendar_items`` (since, until, parties: {mã lịch: [mã bên ngoài]}) ⇒ [{event_id, title, subtitle, kind, open, links, move}] — module NGUỒN của lịch (vd hẹn khách) cho biết người
   xem thấy gì thêm về lịch của nó (tên khách, mở hồ sơ) và dời bằng lệnh nào của nó.
 * ``schedule.quick_add`` (text) ⇒ {creators: [cách tạo], subject?, place?} — cách tạo mục từ ô giờ (lệnh của module đó + ánh xạ trường), và với câu người gõ:
   đoán đối tượng (khách) / địa điểm. Lõi Lịch góp cách tạo của chính nó (``schedule.create``) cho các loại không module nào nhận.
+* ``schedule.day_notes`` (since, until) ⇒ [{on, short, label, name?, strong?}] — chữ nhỏ dưới mỗi NGÀY, như nhau với mọi người trong công ty (lịch âm, ca kíp,
+  ngày theo lịch riêng…): ``short`` vài ký tự trong ô ngày, ``label`` đọc đủ ở đầu ngày, ``name`` tên dịp, ``strong`` ngày đáng để ý. Nhiều gói cùng góp một
+  ngày ⇒ lấy gói đầu, tên dịp thì nối.
 """
 
 import re
@@ -58,6 +64,13 @@ class CalIn(Input):
                               help="Lịch bạn được xem hiện đủ, lịch khác của người đó chỉ hiện “Bận”")
 
 
+class MonthIn(Input):
+    on: Day | None = field("Ngày trong tháng", None, hidden=True, help="Trống = tháng này")
+    who: Literal["me", "team"] = field("Lịch của", "me", options=WHO, hidden=True)
+    team_code: str = field("Đơn vị", "", options_query="admin.team_options", hidden=True)
+    member_email: str = field("Một người", "", options_query="admin.member_options", hidden=True)
+
+
 def _range(view: str, d: date) -> tuple[date, date]:
     if view == "week":
         mon = d - timedelta(days=d.isoweekday() - 1)
@@ -103,6 +116,27 @@ async def _people(ctx: Ctx, inp: CalIn, who: str) -> tuple[list[UUID], str]:
     if me and me not in ids:
         ids.insert(0, me)   # làn của tôi luôn có (tạo lịch của mình ngay cả khi đang xem đơn vị khác)
     return ids, ", ".join(r["name"] for r in names)
+
+
+async def _day_marks(ctx: Ctx, d0: date, d1: date, team_code: str) -> list[dict[str, Any]]:
+    """Các ngày [d0, d1] cho đầu cột / ô lịch tháng: ngày nghỉ theo lịch làm việc CÔNG TY / đội đã đặt ở "Ngày làm việc & nghỉ lễ" (cùng nguồn với dời hạn
+    việc; không có ⇒ lịch hành chính) + ghi chú ngày của các gói cắm ``schedule.day_notes`` (vd ngày âm)."""
+    work = await ctx.call_system_optional("flow.calendar_of", team_id=await _team(ctx, team_code) if team_code else await ctx.home_team(ctx.p.user_id))
+    off: dict[date, str] = {}
+    try:
+        off = dict(business_calendar.non_working((work or {}).get("calendar") or "vn-public", d0, d1))
+    except ValueError:
+        pass
+    notes: dict[str, dict[str, Any]] = {}
+    for part in await ctx.plugs("schedule.day_notes", since=d0, until=d1 + timedelta(days=1)):
+        for x in part:
+            got = notes.setdefault(str(x["on"]), {"short": x["short"], "label": x["label"], "name": "", "strong": False})
+            got["name"] = " · ".join(v for v in (got["name"], x.get("name", "")) if v)
+            got["strong"] = got["strong"] or bool(x.get("strong"))
+    out = []
+    for x in (d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)):
+        out.append({"on": x.isoformat(), "label": day_label(x), "off": off.get(x, "")} | ({"note": n} if (n := notes.get(x.isoformat())) else {}))
+    return out
 
 
 async def _kinds(ctx: Ctx) -> dict[str, dict[str, str]]:
@@ -237,30 +271,27 @@ async def calendar(ctx: Ctx, inp: CalIn) -> dict[str, Any]:
         items = [i for i in items if i["lane"] in keep]
         quiet = len(people) - len(order)
         if who == "team" and team_name:
-            note = f"{team_name}: {max(0, len(order) - 1)} người khác có lịch hôm nay" + (f", {quiet} người còn trống" if quiet > 0 else "") + "."
+            note = f"{team_name}: {max(0, len(order) - 1)} người khác có lịch {'hôm nay' if d == today() else 'ngày này'}" + (f", {quiet} người còn trống" if quiet > 0 else "") + "."
         if len(order) > MAX_LANES:
             note += f" Hiện {MAX_LANES} người đầu — chọn “Một người” ở Lọc thêm để xem người khác."
 
-    # khung giờ lưới: 7–20 giờ, nới cho phủ mọi mục có giờ
+    # khung giờ lưới: 7–20 giờ, nới cho phủ mọi mục có giờ và giờ hiện tại (đang xem hôm nay lúc 22 giờ vẫn thấy vạch "bây giờ")
     lo_h, hi_h = 7, 20
+    clock = datetime.now(zone())
+    if d0 <= clock.date() <= d1:
+        lo_h, hi_h = min(lo_h, clock.hour), max(hi_h, clock.hour + 1)
     for i in items:
         if not i["all_day"]:
             s, e = datetime.fromisoformat(i["start"]), datetime.fromisoformat(i["end"])
             lo_h = min(lo_h, s.hour) if s.date() >= d0 else 0
             hi_h = max(hi_h, min(24, e.hour + (1 if e.minute else 0)) if e.date() == s.date() else 24)
-    # ngày nghỉ theo lịch làm việc CÔNG TY / đội đã đặt ở "Ngày làm việc & nghỉ lễ" (cùng nguồn với dời hạn việc); không có ⇒ lịch hành chính
-    work = await ctx.call_system_optional("flow.calendar_of", team_id=await _team(ctx, inp.team_code) if inp.team_code else await ctx.home_team(me))
-    off = {}
-    try:
-        off = dict(business_calendar.non_working((work or {}).get("calendar") or "vn-public", d0, d1))
-    except ValueError:
-        pass
-    days = [{"on": x.isoformat(), "label": day_label(x), "off": off.get(x, "")} for x in (d0 + timedelta(days=k) for k in range((d1 - d0).days + 1))]
+    days = await _day_marks(ctx, d0, d1, inp.team_code)
 
     creators = await _creators(ctx, kinds)
     t = today()
     nav: dict[str, Any] = {"param_view": "view", "param_on": "on", "prev": _step(inp.view, d, -1).isoformat(), "next": _step(inp.view, d, 1).isoformat(),
-                           "views": [{"key": k, "title": v} for k, v in VIEWS.items()]}
+                           "views": [{"key": k, "title": v} for k, v in VIEWS.items()],
+                           "month": {"query": "schedule.month", "input": {"who": who, "team_code": inp.team_code, "member_email": inp.member_email}}}
     if not narrow and not inp.member_email.strip():
         nav["who"] = {"param": "who", "current": who, "options": [{"key": k, "title": v} for k, v in (WHO_ALL if wide else WHO).items()]}
         units = await ctx.all("SELECT code, name FROM core.teams ORDER BY name LIMIT 300") if wide else await ctx.all(
@@ -278,11 +309,62 @@ async def calendar(ctx: Ctx, inp: CalIn) -> dict[str, Any]:
              "Chưa có lịch nào. Lịch của bạn, họp và mốc hạn sẽ hiện ở đây.")
     if any(i["busy"] and i["title"] != OWN_BUSY for i in items):
         note = (note + " “Bận” là lịch bạn không được xem chi tiết.").strip()
-    block = ui.b_calendar(inp.view, start=d0, end=d1, today=t, now=_iso(datetime.now(zone())), tz=zone_label(head=True), days=days, items=items,
+    block = ui.b_calendar(inp.view, start=d0, end=d1, today=t, now=_iso(clock), tz=zone_label(head=True), days=days, items=items,
                           lanes=lanes_out, kinds=list(kinds.values()), hours=(lo_h, hi_h), nav=nav, title=title, empty=empty, note=note,
                           create={"creators": creators, "understand": "schedule.understand", "me": ctx.p.email, "invite": await _invite(ctx)}
                           if creators else None)
     return ui.card("Lịch", [block], icon="calendar")
+
+
+@m.query("month", resource="schedule", title="Lịch tháng", agent="deny")
+async def month(ctx: Ctx, inp: MonthIn) -> dict[str, Any]:
+    """Lịch THÁNG cạnh màn Lịch: mỗi ngày bao nhiêu mục, màu của loại nào — để nhìn cả tháng và bấm nhảy ngày; không có tên / giờ từng mục. Cùng người, cùng
+    quyền đọc với ``schedule.calendar``: lịch không được xem chi tiết chỉ là một chấm xám. Đủ tuần (thứ hai – chủ nhật) phủ hết tháng."""
+    first = (inp.on or today()).replace(day=1)
+    after = (first + timedelta(days=32)).replace(day=1)
+    d0 = first - timedelta(days=first.weekday())
+    d1 = after - timedelta(days=1)
+    d1 += timedelta(days=6 - d1.weekday())
+    lo, hi = datetime.combine(d0, time(0), zone()), datetime.combine(d1 + timedelta(days=1), time(0), zone())
+    me = ctx.p.user_id
+    people, _ = await _people(ctx, CalIn(team_code=inp.team_code, member_email=inp.member_email), "me" if ctx.p.scope("schedule") == "own" else inp.who)
+    kinds = await _kinds(ctx)
+    tones: dict[date, list[str]] = {}
+
+    def mark(start: date, end: date, tone: str) -> None:
+        for k in range((min(end, d1) - max(start, d0)).days + 1):
+            tones.setdefault(max(start, d0) + timedelta(days=k), []).append(tone)
+
+    def spread(s: datetime, e: datetime, tone: str) -> None:
+        mark(s.astimezone(zone()).date(), max(s, e - timedelta(seconds=1)).astimezone(zone()).date(), tone)
+
+    rows = await ctx.all(
+        """SELECT e.id, e.starts_at, e.ends_at, e.kind FROM schedule.events e
+           CROSS JOIN LATERAL (SELECT ARRAY(SELECT a.user_id FROM schedule.attendees a WHERE a.event_id = e.id AND a.rsvp <> 'declined'
+                                            UNION SELECT b.user_id FROM schedule.bookings b
+                                                  WHERE b.event_id = e.id AND b.released_at IS NULL AND b.user_id IS NOT NULL) AS who) w
+           WHERE tstzrange(e.starts_at, e.ends_at) && tstzrange(%(lo)s, %(hi)s) AND e.status <> 'cancelled'
+             AND (w.who && %(people)s::uuid[] OR (w.who = '{}' AND e.created_by = ANY(%(people)s::uuid[])))""", {"lo": lo, "hi": hi, "people": people})
+    for r in rows:
+        spread(r["starts_at"], r["ends_at"], kinds[r["kind"]]["tone"] if r["kind"] in kinds else "blue")
+    seen = {r["id"] for r in rows}
+    if people:
+        for b in await ctx.all("SELECT * FROM schedule.blocks(%s::uuid[], %s::uuid[], tstzrange(%s, %s), NULL)", ([], people, lo, hi)):
+            if b["user_id"] is not None and b["event_id"] not in seen:
+                seen.add(b["event_id"])
+                spread(b["starts_at"], b["ends_at"], "gray")
+    if me and me in people:
+        for part in await ctx.plugs("schedule.markers", since=d0, until=d1 + timedelta(days=1), mine=True):
+            for mk in part:
+                on: date = mk["on"] if isinstance(mk["on"], date) else date.fromisoformat(str(mk["on"]))
+                if d0 <= on <= d1:
+                    mark(on, on, kinds[mk["kind"]]["tone"] if mk["kind"] in kinds else "gray")
+    days = []
+    for x in await _day_marks(ctx, d0, d1, inp.team_code):
+        got = tones.get(date.fromisoformat(x["on"]), [])
+        days.append(x | {"count": len(got), "tones": sorted(set(got), key=lambda t: (t == "gray", -got.count(t), t))[:3]})
+    return {"month": f"{first:%Y-%m}", "title": f"Tháng {first.month}, {first.year}", "prev": (first - timedelta(days=1)).replace(day=1).isoformat(),
+            "next": after.isoformat(), "today": today().isoformat(), "days": days}
 
 
 async def _invite(ctx: Ctx) -> dict[str, Any]:

@@ -361,12 +361,12 @@ function LineArea({ block }: { block: ChartData }) {
   );
 }
 
-const labelWidth = (labels: string[]) => Math.min(170, Math.max(48, Math.max(0, ...labels.map((l) => l.length)) * 7.4 + 10));
+const labelWidth = (labels: string[]) => Math.min(170, Math.max(56, Math.max(0, ...labels.map((l) => l.length)) * 7.8 + 16));   // chừa đủ cho chữ rộng — "Facebook" từng mất chữ F
 
 /** Nhãn hàng của trục dọc: một dòng, cắt đuôi nếu dài (Recharts mặc định bẻ dòng). */
 function CategoryTick(p: { x?: number | string; y?: number | string; payload?: { value?: unknown }; width: number }) {
   const raw = String(p.payload?.value ?? "");
-  const max = Math.floor((p.width - 10) / 7);
+  const max = Math.floor((p.width - 16) / 7.4);
   const text = raw.length > max ? `${raw.slice(0, Math.max(1, max - 1))}…` : raw;
   return (
     <text x={Number(p.x ?? 0) - 6} y={Number(p.y ?? 0)} textAnchor="end" dominantBaseline="central" fontSize={12} fill="var(--muted-foreground)">

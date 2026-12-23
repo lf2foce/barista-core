@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, ChevronLeft, Maximize2, Minimize2, Pin, PinOff, RefreshCw, Sparkles, X, XCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, Maximize2, Minimize2, Pin, PinOff, Plus, RefreshCw, Sparkles, X, XCircle } from "lucide-react";
 import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import type { ChatCard, Input, ScreenSpec } from "@/lib/types";
@@ -18,27 +18,24 @@ import { TableTools, useReloadAfterChild } from "@/components/pages/table-tools"
 import { DataTable, KpiRow, HeaderCharts } from "@/components/pages/table";
 import { Empty } from "@/components/pages/page-content";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { PANE_HEADER, RailToggle } from "./column";
+import { headerBtn, PANE_HEADER, RailToggle } from "./column";
 import { screenItemId, useDesk, type CanvasItem } from "./desk-context";
 import { useChat } from "./chat-context";
 import { ProposalRow, ResolveActions } from "./chat-cards";
 import { BriefView, SettledLine } from "./brief";
 import { FullFrameProvider } from "./full-frame";
-import { FrameHeadProvider, FrameShellProvider, useFrameHead } from "./frame-context";
+import { FrameHeadProvider, FrameShellProvider, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
 import { ClampNote } from "@/components/clamp-note";
 
-const SHELF_MAX = 6;
-
-/** Khung làm việc: thứ trợ lý vừa đụng tới (hoặc màn bấm mở nhanh) bung ra thành THẺ LỚN; thẻ cũ lùi xuống kệ "Đã mở trước đó". */
+/** Khung làm việc: câu trả lời của trợ lý (hoặc màn bấm mở) hiện thành MỘT thẻ lớn; những thứ đang mở nằm ở MỘT hàng thẻ trên đầu, như tab trình duyệt
+ *  (23/12/2026 — trước đó có hai hàng: màn ghim ở trên, "Đã mở" ở dưới). */
 export function CanvasView() {
   const desk = useDesk();
   const chat = useChat();
   const solo = useSolo();
   const fullScreen = useFullScreen();
   const hero = desk.canvas.find((c) => c.id === desk.activeId);
-  // trình tạo: chỉ app đang dựng. Kệ chỉ giữ SHELF_MAX thẻ mở gần nhất (thẻ mới đứng đầu) — không dài mãi theo mỗi màn vừa xem
-  const shelf = chat.builder ? [] : desk.canvas.filter((c) => c.id !== hero?.id).slice(0, SHELF_MAX);
   // phân hệ một màn: màn là CẢ khung (không đầu khung, không thẻ bọc) — màn tự vẽ các ngăn của mình (FullFrame)
   // …hoặc màn tự khai ``full_frame`` (vd Soạn: agent + văn bản) — trọn khung dù phân hệ có nhiều màn
   const bare = hero?.kind === "screen" && ((!!solo && hero.id === solo.id) || fullScreen?.id === hero.id);
@@ -66,15 +63,6 @@ export function CanvasView() {
       {hero ? (
         <div className={cn("flex min-h-0 flex-1 flex-col gap-3", desk.canvasMax ? "p-2" : "p-2 pt-0 sm:p-3 sm:pt-0 min-[980px]:p-4 min-[980px]:pt-0")}>
           <CardFrame key={hero.id} item={hero} inCanvasView />
-          {shelf.length && !desk.canvasMax ? (
-            // kệ gọn một hàng chip (không chiếm ~120px như thẻ to): nhãn nhỏ + chip theo tên màn
-            <div className="flex shrink-0 items-center gap-2">
-              <p className="t12m shrink-0 text-muted-foreground">Đã mở:</p>
-              <div className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto" role="tablist" aria-label="Đã mở trước đó">
-                {shelf.map((i) => <ShelfCard key={i.id} item={i} />)}
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : desk.manifest ? (
         <EmptyCanvas />
@@ -114,80 +102,105 @@ function CanvasHeader() {
   const desk = useDesk();
   const chat = useChat();
   const solo = useSolo();
-  const pins = useContextPins();
   const menu = useMenuScreens();
   const inbox = chat.builder ? null : desk.manifest?.inbox;
-  // tên phân hệ lớn (Sales, Kế toán…) như app Mac; thẻ của trợ lý ⇒ tên chung
-  const title = chat.builder ? "Xem trước app" : solo ? solo.ws.title : desk.section.kind === "workspace" ? menu.title : "Khung làm việc";
-  // mờ hai mép CHỈ khi thanh ghim thật sự tràn (cuộn ngang được) — không tràn thì nút rõ nét
-  const pinsRef = useRef<HTMLElement>(null);
-  const [pinsOverflow, setPinsOverflow] = useState(false);
-  useEffect(() => {
-    const el = pinsRef.current;
-    if (!el) return;
-    const check = () => setPinsOverflow(el.scrollWidth > el.clientWidth + 1);
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [pins.length]);
-  // hẹp (< 980px): không có chỗ cho một hàng nút ⇒ chính tên ở đầu khung là nút mở menu các màn; rộng: tên tĩnh + hàng ghim như trước
-  const showMenu = !chat.builder && !solo && menu.screens.length > 1;
+  const inWorkspace = desk.section.kind === "workspace";
+  const title = chat.builder ? "Xem trước app" : solo ? solo.ws.title : "";
+  // hẹp (< 980px) trong phân hệ: không có cột danh sách màn bên cạnh ⇒ tên phân hệ ở đầu khung là nút mở menu các màn
+  const showMenu = !chat.builder && !solo && inWorkspace && menu.screens.length > 1;
+  const tabs = !title && desk.canvas.length > 0;
   return (
-    <header className={cn(PANE_HEADER, "px-3 min-[980px]:px-6")}>
+    <header className={cn(PANE_HEADER, "gap-2 px-3 min-[980px]:px-4")}>
       {desk.railHidden || solo ? <RailToggle /> : null}
-      <button type="button" onClick={() => desk.setNarrowShowsCanvas(false)} className={cn("grid size-8 shrink-0 place-items-center rounded-full border border-border bg-surface hover:bg-accent min-[980px]:hidden", solo && "!hidden")} aria-label="Về cột bên trái" title="Về cột bên trái">
+      <button type="button" onClick={() => desk.setNarrowShowsCanvas(false)} className={cn("grid size-8 shrink-0 place-items-center rounded-full border border-border bg-surface hover:bg-accent min-[980px]:hidden", solo && "!hidden")} aria-label="Quay lại" title="Quay lại">
         <ChevronLeft className="size-4" />
       </button>
-      <div className="min-w-0 shrink-0">
-        {showMenu ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger className="t16 -mx-1.5 inline-flex max-w-[60vw] items-center gap-1 rounded-md px-1.5 py-0.5 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-foreground/5 min-[980px]:hidden" aria-label={`${title} — chọn màn`}>
-              <span className="truncate">{title}</span>
-              <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-1.5rem)]">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{menu.title}</DropdownMenuLabel>
-                {menu.screens.map((s) => {
-                  const on = desk.activeId === screenItemId(s) || tabGroupHas(s, activeKey(desk.activeId));
-                  return (
-                    <DropdownMenuItem key={s.key + s.query} onClick={() => desk.openScreen(s)} aria-current={on ? "true" : undefined} className="gap-2.5 px-2 py-1.5">
-                      <IconTile icon={s.icon} tint={screenTint(s)} size={24} />
-                      <span className={cn("min-w-0 flex-1 truncate text-[14px]", on ? "font-medium" : "font-normal")}>{s.title}</span>
-                      {s.badge ? <span className="t12m shrink-0 rounded-full bg-primary/12 px-2 py-px text-primary">{s.badge}</span> : null}
-                      {on ? <Check className="size-4 shrink-0 text-primary" aria-hidden /> : null}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-        <h2 className={cn("t16 whitespace-nowrap", showMenu && "max-[979px]:hidden")}>{title}</h2>
-        {chat.builder ? <p className="t12 hidden text-muted-foreground min-[1100px]:block">Cập nhật sau mỗi bước của trình tạo — dữ liệu thật, đúng quyền của bạn</p> : null}
-      </div>
-      <nav ref={pinsRef} className={cn("no-scrollbar ml-auto flex min-w-0 items-center gap-2 overflow-x-auto py-1", solo && "hidden",
-                                        pinsOverflow && "[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)]")} aria-label="Màn ghim">
-        {inbox && desk.inboxCount > 0 ? (
-          <button type="button" onClick={() => desk.openScreen(inbox)} className="t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-ok px-2.5 text-white">
-            <SfIcon name="checkmark.seal.fill" className="size-3.5" />
-            {desk.inboxCount} chờ duyệt
-          </button>
-        ) : null}
-        {pins.map((s) => (
-          <button key={s.key + s.query} type="button" onClick={() => desk.openScreen(s)} title={s.title} className={cn("t14m h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", showMenu ? "hidden min-[980px]:inline-flex" : "inline-flex")}>
-            <span style={{ color: screenTint(s) }}><SfIcon name={s.icon} className="size-3.5" /></span>
-            <span className="whitespace-nowrap">{s.title}</span>
-          </button>
-        ))}
-      </nav>
-      {desk.canvas.length && !solo ? (
-        <button type="button" onClick={desk.clearCanvas} className="shrink-0 text-muted-foreground/70 hover:text-foreground" aria-label="Dọn khung" title="Dọn khung">
+      {title ? (
+        <div className="min-w-0 shrink-0">
+          <h2 className="t16 whitespace-nowrap">{title}</h2>
+          {chat.builder ? <p className="t12 hidden text-muted-foreground min-[1100px]:block">Cập nhật sau mỗi bước của trình tạo — dữ liệu thật, đúng quyền của bạn</p> : null}
+        </div>
+      ) : null}
+      {showMenu ? (
+        <ScreenMenu title={menu.title} screens={menu.screens}
+                    trigger={<><span className="truncate">{menu.title}</span><ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden /></>}
+                    className="t16 inline-flex max-w-[60vw] shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-foreground/5 data-popup-open:bg-foreground/5 min-[980px]:hidden" label={`${menu.title} — chọn màn`} />
+      ) : null}
+      {tabs ? <OpenTabs className={cn(showMenu && "max-[979px]:hidden")} /> : <span className="flex-1" />}
+      {inbox && desk.inboxCount > 0 ? (
+        <button type="button" onClick={() => desk.openScreen(inbox)} className="t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-ok px-3 text-white outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <SfIcon name="checkmark.seal.fill" className="size-3.5" />
+          {desk.inboxCount} chờ duyệt
+        </button>
+      ) : null}
+      {tabs && desk.canvas.length > 2 ? (
+        <button type="button" onClick={desk.clearCanvas} className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label="Đóng mọi thẻ" title="Đóng mọi thẻ">
           <XCircle className="size-[18px]" />
         </button>
       ) : null}
+      {!title && menu.screens.length ? (
+        <ScreenMenu title={menu.title} screens={menu.screens} trigger={<Plus className="size-4" aria-hidden />} label="Mở thêm màn" align="end"
+                    className={cn(headerBtn, showMenu && "max-[979px]:hidden")} />
+      ) : null}
     </header>
+  );
+}
+
+/** Danh sách màn mở được từ đầu khung (nút + ở bề rộng đủ, tên phân hệ khi hẹp). */
+function ScreenMenu({ title, screens, trigger, label, className, align = "start" }: { title: string; screens: ScreenSpec[]; trigger: React.ReactNode; label: string; className: string; align?: "start" | "end" }) {
+  const desk = useDesk();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className={cn("outline-none focus-visible:ring-2 focus-visible:ring-ring", className)} aria-label={label} title={label}>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align={align} className="w-72 max-w-[calc(100vw-1.5rem)]">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{title}</DropdownMenuLabel>
+          {screens.map((s) => {
+            const on = desk.activeId === screenItemId(s) || tabGroupHas(s, activeKey(desk.activeId));
+            return (
+              <DropdownMenuItem key={s.key + s.query} onClick={() => desk.openScreen(s)} aria-current={on ? "true" : undefined} className="gap-2.5 px-2 py-1.5">
+                <IconTile icon={s.icon} tint={screenTint(s)} size={24} />
+                <span className={cn("min-w-0 flex-1 truncate text-[14px]", on ? "font-medium" : "font-normal")}>{s.title}</span>
+                {s.badge ? <span className="t12m shrink-0 rounded-full bg-primary/12 px-2 py-px text-primary">{s.badge}</span> : null}
+                {on ? <Check className="size-4 shrink-0 text-primary" aria-hidden /> : null}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** MỘT hàng thẻ đang mở (tab Safari): thẻ đang xem nền trắng + nút đóng; bấm thẻ khác ⇒ chuyển sang, nội dung cũ không mất. Tràn ngang thì cuộn, thẻ đang
+ *  xem luôn được kéo vào tầm nhìn. */
+function OpenTabs({ className }: { className?: string }) {
+  const desk = useDesk();
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    row.current?.querySelector('[data-on="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [desk.activeId, desk.canvas.length]);
+  return (
+    <div ref={row} role="tablist" aria-label="Đang mở" className={cn("no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1", className)}>
+      {desk.canvas.map((item) => {
+        const st = itemStyle(item);
+        const on = item.id === desk.activeId;
+        return (
+          <div key={item.id} data-on={on} className={cn("group/tab flex h-8 max-w-[220px] shrink-0 items-center rounded-full border", on ? "border-border bg-surface" : "border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground")}>
+            <button type="button" role="tab" aria-selected={on} onClick={() => desk.setActiveId(item.id)} title={st.title}
+                    className={cn("t14m flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "pr-0.5" : "pr-2.5")}>
+              <span className="shrink-0" style={{ color: st.tint }}><SfIcon name={st.icon} className="size-3.5" /></span>
+              <span className="truncate">{st.title}</span>
+            </button>
+            {on ? (
+              <button type="button" onClick={() => desk.closeItem(item.id)} aria-label={`Đóng ${st.title}`} title="Đóng" className="mr-1 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -208,7 +221,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   const desk = useDesk();
   const st = itemStyle(item);
   // nội dung tự vẽ khung (khối soạn với AI — 0231) ⇒ thẻ không vẽ đầu / viền, chỉ giao các nút cho khối (không lồng hai lớp khung)
-  const [bare, setBare] = useState(false);
+  const [bare, setBare] = useState(() => item.kind !== "screen" && isSelfFramed(item.card.page));
   // màn mở từ menu / ghim: phụ đề nói màn thuộc đâu (phân hệ · nhóm) — không ghi "Màn ghim" cho mọi màn
   const home = item.kind === "screen" ? desk.manifest?.workspaces.find((w) => w.screens.some((s) => s.key === item.spec.key && s.query === item.spec.query)) : undefined;
   const sub =
@@ -232,7 +245,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
           <RefreshCw className="size-4" />
         </button>
       ) : null}
-      {page ? null : (
+      {page || (inCanvasView && !desk.canvasMax) ? null : (   // trong khung: đóng ở thẻ trên đầu — không hai nút đóng
         <button type="button" onClick={onClose ?? (() => desk.closeItem(item.id))} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={closeLabel} title={closeLabel}>
           <X className="size-4" />
         </button>
@@ -246,7 +259,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   const head = useMemo(() => (bare ? null : { tools, setSub: setOwnSub }), [bare, tools]);
   // cùng một cây (section › [đầu] › nội dung) ở cả hai kiểu ⇒ đổi kiểu không dựng lại nội dung (không tải lại màn)
   return (
-    <FrameShellProvider value={{ actions: bare ? actions : null, setBare }}>
+    <FrameShellProvider value={{ actions: bare ? actions : null, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
       {/* điện thoại: CẢ thẻ cuộn (đầu thẻ + bộ lọc trôi đi theo) — đầu thẻ ghim cố định ăn mất nửa màn hình nhỏ, bảng chỉ còn vài dòng */}
       <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && (page ? "gap-3 bg-surface p-3 max-sm:overflow-y-auto min-[980px]:px-6 min-[980px]:py-4"
                                                                                 : "gap-3 rounded-[20px] border border-border bg-surface p-3 max-sm:overflow-y-auto min-[980px]:p-4"))} aria-label={st.title}>
@@ -362,6 +375,7 @@ function LivePage({ card }: { card: ChatCard }) {
 /** Trang không gắn màn ghim nào (gợi ý căn, profile căn, kết quả tìm…): vẽ thẳng KPI + bảng / chi tiết / thẻ. */
 function StaticPage({ page, onChanged, onMore }: { onMore?: () => Promise<void>; page: NonNullable<ChatCard["page"]>; onChanged?: () => void }) {
   const head = useFrameHead();
+  useBareFrame(isSelfFramed(page));
   if (page.kind === "detail") return <DetailView page={page} onChanged={onChanged} />;
   if (page.kind === "card") return <FrameHeadProvider value={null}><CardView page={page} head={head} onChanged={onChanged} /></FrameHeadProvider>;
   return (
@@ -445,28 +459,25 @@ function ProposalBody({ card }: { card: ChatCard }) {
   );
 }
 
-function ShelfCard({ item }: { item: CanvasItem }) {
-  const desk = useDesk();
-  const st = itemStyle(item);
-  return (
-    <button type="button" role="tab" aria-selected={false} onClick={() => desk.setActiveId(item.id)} title={st.title}
-            className="t12m flex h-8 max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-2 text-left outline-none hover:bg-surface2 focus-visible:ring-2 focus-visible:ring-ring">
-      <IconTile icon={st.icon} tint={st.tint} size={20} />
-      <span className="truncate">{st.title}</span>
-    </button>
-  );
-}
-
 function EmptyCanvas() {
+  const desk = useDesk();
   const chat = useChat();
+  const pins = useContextPins();
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
       <span className="grid size-16 place-items-center rounded-full text-white" style={{ background: "radial-gradient(circle at 30% 25%, #7fb5ff, #007aff 55%, #5856d6)" }}>
         <Sparkles className={cn("size-7", chat.live && "animate-pulse")} aria-hidden />
       </span>
       <h3 className="t16">Chưa có gì mở</h3>
-      <p className="t14 max-w-[420px] text-muted-foreground">Hỏi trợ lý ở bên trái — bảng hàng, khách, giao dịch, ví hoa hồng, dòng tiền, chiến dịch… sẽ bung ra ở đây.</p>
-      <p className="t12 text-muted-foreground">Hoặc mở nhanh bằng các nút phía trên</p>
+      <p className="t14 max-w-[420px] text-balance text-muted-foreground">Hỏi trợ lý ở bên trái — bảng hàng, khách, giao dịch, ví hoa hồng, dòng tiền, chiến dịch… sẽ bung ra ở đây.</p>
+      <div className="flex max-w-[560px] flex-wrap justify-center gap-2">
+        {pins.map((p) => (
+          <button key={p.key + p.query} type="button" onClick={() => desk.openScreen(p)} className={cn(actionClass("default"), "rounded-full")}>
+            <span style={{ color: screenTint(p) }}><SfIcon name={p.icon} className="size-3.5" /></span>
+            {p.title}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

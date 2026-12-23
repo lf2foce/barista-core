@@ -1,7 +1,8 @@
 import SwiftUI
 
 // KHỐI LỊCH (kind "calendar" — 0240, cùng hợp đồng với web/src/lib/types.ts ``CalendarData``): server khai mọi thứ (ngày, người, mục, màu, cách tạo, đi ngày);
-// app chỉ vẽ. Khung rộng (≥ 560 điểm): lưới giờ — Ngày mỗi người một cột, Tuần mỗi ngày một cột; khung hẹp (iPhone dọc) và "Danh sách": danh sách theo ngày.
+// app chỉ vẽ. Bố cục như web (kiểu iPhone Duo, 23/12/2026): khung rộng ⇒ ngăn tháng bên trái (CalendarMonth.swift), ngày / tuần / danh sách bên phải; khung hẹp
+// (iPhone dọc, máy gập đang gập) ⇒ tháng gập thành dải tuần ở trên. Lưới giờ: Ngày mỗi người một cột, Tuần mỗi ngày một cột (thiếu chỗ ⇒ cuộn ngang, cột giờ đứng yên).
 // Đi ngày / đổi chế độ xem / "lịch của ai" = đặt bộ lọc của màn (``screenPick``) rồi tải lại — như web. Thêm lịch: gõ một câu ⇒ máy điền form tạo lịch (ô ✨),
 // hoặc mở form trống. Kéo thả dời lịch chỉ có trên web (bản này: bấm mục ⇒ mở hồ sơ / xem chi tiết).
 
@@ -13,8 +14,9 @@ struct CalendarData: Decodable, Hashable {
         let views: [Option]
         let who: Pick?
         let unit: Pick?
+        let month: MonthLink?
     }
-    struct Day: Decodable, Hashable { let on, label: String }
+    struct Day: Decodable, Hashable { let on, label: String; let off: String?; let note: Note? }
     struct Lane: Decodable, Hashable { let key, title: String; let subtitle: String?; let me: Bool? }
     struct Kind: Decodable, Hashable { let key, label, tone: String }
     struct Item: Decodable, Hashable, Identifiable {
@@ -25,6 +27,7 @@ struct CalendarData: Decodable, Hashable {
         let busy: Bool?
         let open: CardPage.Open?
         var day: String { String(start.prefix(10)) }
+        var last: String { String(end.prefix(10)) }
         var allDay: Bool { all_day ?? (start.count <= 10) }
     }
     struct Creator: Decodable, Hashable {
@@ -102,56 +105,177 @@ struct CalendarBlockView: View {
     /// Mở form tạo lịch (ô máy đoán là chip ✨ — ``ActionSpec.values``).
     let onCreate: (ActionSpec) -> Void
     @Environment(\.screenPick) private var pick
+    @Environment(Desk.self) private var desk: Desk?
     @State private var width: CGFloat = 0
     @State private var adding = false
     @State private var shown: CalendarData.Item?
+    @State private var folded = true
+    /// Tháng đang lật xem ("" = tháng của ngày đang xem) và dữ liệu tháng máy chủ vừa trả.
+    @State private var browsing = ""
+    @State private var got: (link: CalendarData.MonthLink, month: CalendarData.Month)?
 
-    private var canNav: Bool { pick != nil && block.nav != nil }
+    private static let split: CGFloat = 700   // từ đây ngăn tháng đứng hẳn bên trái (đo bề rộng KHỐI, không theo loại máy)
+    private static let roomy: CGFloat = 900   // từ đây ngăn phải đủ chỗ cho cụm ‹ Hôm nay ›; hẹp hơn: "Hôm nay" ở ngăn tháng
+    private static let side: CGFloat = 304
+
+    private var nav: CalendarData.Nav? { pick == nil ? nil : block.nav }
     private var creators: [CalendarData.Creator] { block.create?.creators ?? [] }
-    private var grid: Bool { block.view != "agenda" && width >= BlockLayout.wide }
-    /// iPhone: đầu lịch riêng (dải ngày trong tuần + hai chip + nút "+") thay cho sáu hàng điều khiển của thanh công cụ.
-    private var narrow: Bool {
-        #if os(iOS)
-        width < BlockLayout.wide
-        #else
-        false
-        #endif
+    private var hasMonth: Bool { nav?.month != nil }
+    private var two: Bool { width >= Self.split && hasMonth }
+
+    private var on: String { browsing.isEmpty ? block.start : browsing }
+    private var month: CalendarData.Month {
+        if let got, got.link == nav?.month, got.month.month == on.prefix(7) { return got.month }
+        return CalendarDates.bareMonth(on)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if narrow {
-                phoneHeader
+        Group {
+            if width == 0 {
+                Color.clear.frame(height: 420)   // chưa đo được bề rộng: chờ một nhịp, khỏi nháy từ khổ hẹp sang khổ rộng
+            } else if two {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        monthPane(folded: false, onFold: nil)
+                        VStack(alignment: .leading, spacing: 8) { legend; note }.padding(.leading, 4)
+                    }
+                    .padding(16).frame(width: Self.side)
+                    VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 10) { toolbar(wide: width >= Self.roomy); scopes }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
+                        Rectangle().fill(Color.hairline).frame(height: 1)
+                        content(width - Self.side - 1, scrolls: true)
+                    }
+                    .overlay(alignment: .leading) { Rectangle().fill(Color.hairline).frame(width: 1) }
+                }
+                .containerRelativeFrame(.vertical, alignment: .top) { h, _ in max(520, h) }   // vừa đúng phần nhìn thấy của thẻ: giờ cuộn trong khối, tháng đứng yên
             } else {
-                toolbar
-                if !block.note.isEmpty || !usedKinds.isEmpty { legend }
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if hasMonth {
+                            monthPane(folded: folded) { withAnimation(.snappy(duration: 0.22)) { folded.toggle() }; browsing = "" }
+                            dayTitle(small: true)
+                        } else { toolbar(wide: width >= BlockLayout.wide) }
+                        scopes
+                        if !hasMonth || !folded { legend }
+                        note
+                    }
+                    .padding(12)
+                    Rectangle().fill(Color.hairline).frame(height: 1)
+                    content(width, scrolls: false)
+                }
             }
-            if grid { CalendarGrid(block: block, columns: columns, tap: tap) } else { CalendarList(block: block, narrow: narrow, tap: tap) }
-            if narrow && !block.note.isEmpty { Text(block.note).font(.t12).foregroundStyle(.secondary) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.hairline))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: block.start) { browsing = "" }
+        .task(id: MonthKey(link: nav?.month, first: CalendarDates.first(ofMonth: on), block: block)) { await loadMonth() }
         .sheet(isPresented: $adding) { CalendarAddSheet(block: block) { adding = false; if let a = $0 { onCreate(a) } } }
         .sheet(item: $shown) { i in CalendarItemSheet(block: block, item: i) }
     }
 
+    /// Khối đổi (vừa thêm / dời lịch) ⇒ hỏi lại tháng; hỏng ⇒ vẫn còn lịch trơn.
+    private struct MonthKey: Hashable { let link: CalendarData.MonthLink?; let first: String; let block: CalendarData }
+
+    private func loadMonth() async {
+        guard let desk, let link = nav?.month else { return }
+        var input = link.input ?? [:]
+        input["on"] = .string(CalendarDates.first(ofMonth: on))
+        guard let m: CalendarData.Month = try? await desk.api.data(link.query, input), m.usable, !Task.isCancelled else { return }
+        got = (link, m)
+    }
+
     private func tap(_ i: CalendarData.Item) { if let o = i.open { onOpen(o) } else { shown = i } }
 
-    // MARK: thanh công cụ — một hàng: đi ngày · tên · lịch của ai · chế độ xem · Thêm lịch (hẹp ⇒ tự xuống dòng)
+    private func go(_ day: String?) { if let nav { pick?.set(nav.param_on, day == block.today ? nil : day) } }
 
-    @ViewBuilder private var toolbar: some View {
-        FlowRow(spacing: 8) {
-            if canNav, let nav = block.nav {
-                let isToday = block.today >= block.start && block.today <= block.end
-                Button("Hôm nay") { pick?.set(nav.param_on, nil) }.disabled(isToday && block.view != "agenda")
-                ControlGroup {
-                    Button { pick?.set(nav.param_on, nav.prev) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Trước")
-                    Button { pick?.set(nav.param_on, nav.next) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Sau")
-                }
-                .fixedSize()
+    @ViewBuilder private func content(_ w: CGFloat, scrolls: Bool) -> some View {
+        if block.view == "agenda" {
+            if scrolls { ScrollView(.vertical) { CalendarList(block: block, tap: tap) }.frame(maxHeight: .infinity) } else { CalendarList(block: block, tap: tap) }
+        } else {
+            CalendarGrid(block: block, columns: columns, width: w, scrolls: scrolls, tap: tap).id(block.view)
+        }
+    }
+
+    // MARK: đầu lịch
+
+    private func monthPane(folded: Bool, onFold: (() -> Void)?) -> some View {
+        CalendarMonthPane(month: month, block: block, folded: folded, onFold: onFold,
+                          onPick: { d in go(d); if !two { withAnimation(.snappy(duration: 0.22)) { self.folded = true } } }, onShow: { browsing = $0 }) {
+            if two {
+                if width < Self.roomy { todayButton }
+            } else {
+                if folded { navPill }
+                addButton(wide: false)
             }
-            Text(block.title).font(.t16).lineLimit(1)
-            if canNav, let nav = block.nav {
+        }
+    }
+
+    private func dayTitle(small: Bool) -> some View {
+        let n = block.view == "day" ? block.days.first?.note : nil
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(block.title).font(small ? .t16 : .t20).lineLimit(1).minimumScaleFactor(0.8)
+            if let n {
+                HStack(spacing: 4) {
+                    if let name = n.name, !name.isEmpty { Text(name).fontWeight(.medium).foregroundStyle(Color.bad); Text("·").foregroundStyle(.secondary) }
+                    Text(n.label).foregroundStyle(.secondary)
+                }
+                .font(.t14).lineLimit(1)
+            }
+        }
+        .padding(.leading, small ? 4 : 0)
+    }
+
+    private func toolbar(wide: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            dayTitle(small: false)
+            Spacer(minLength: 8)
+            if wide || !hasMonth { navPill }
+            addButton(wide: wide)
+        }
+    }
+
+    @ViewBuilder private var todayButton: some View {
+        if nav != nil {
+            let here = block.today >= block.start && block.today <= block.end && block.view != "agenda"
+            Button("Hôm nay") { go(nil); browsing = "" }.buttonStyle(.plain).font(.t14m).foregroundStyle(here ? Color.secondary : Color.accent).disabled(here).fixedSize()
+        }
+    }
+
+    @ViewBuilder private var navPill: some View {
+        if let nav {
+            HStack(spacing: 0) {
+                CalendarRoundButton(symbol: "chevron.left", label: "Trước") { go(nav.prev) }
+                todayButton
+                CalendarRoundButton(symbol: "chevron.right", label: "Sau") { go(nav.next) }
+            }
+            .background(Capsule().fill(Color.surface2))
+        }
+    }
+
+    @ViewBuilder private func addButton(wide: Bool) -> some View {
+        if !creators.isEmpty {
+            Button { adding = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+                    if wide { Text("Thêm lịch").font(.t14m) }
+                }
+                .foregroundStyle(.white).padding(.horizontal, wide ? 14 : 0).frame(minWidth: 34, minHeight: 34).background(Capsule().fill(Color.accent)).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).fixedSize().accessibilityLabel("Thêm lịch").help("Thêm lịch")
+        }
+    }
+
+    /// Chế độ xem · lịch của ai.
+    @ViewBuilder private var scopes: some View {
+        if let nav {
+            FlowRow(spacing: 8) {
+                Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
+                    ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
+                }
+                .pickerStyle(.segmented).labelsHidden().segmentedFit()
                 if let who = nav.who {
                     Picker("Lịch của", selection: Binding(get: { who.current }, set: { pick?.set(who.param, $0) })) {
                         ForEach(who.options, id: \.key) { Text($0.title).tag($0.key) }
@@ -164,110 +288,6 @@ struct CalendarBlockView: View {
                         .pickerStyle(.menu).labelsHidden().fixedSize()
                     }
                 }
-                Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
-                    ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
-                }
-                .pickerStyle(.segmented).labelsHidden().segmentedFit()
-            }
-            if !creators.isEmpty {
-                Button { adding = true } label: { Label("Thêm lịch", systemImage: "plus") }.buttonStyle(.borderedProminent)
-            }
-        }
-        .controlSize(.regular)
-    }
-
-    // MARK: đầu lịch trên iPhone
-
-    private var phoneHeader: some View {
-        let nav = canNav ? block.nav : nil
-        let isToday = block.today >= block.start && block.today <= block.end
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                Text(CalendarDates.month(block.start)).font(.t16).lineLimit(1)
-                Spacer(minLength: 8)
-                if let nav {
-                    if !isToday { Button("Hôm nay") { pick?.set(nav.param_on, nil) }.font(.t14m).padding(.trailing, 6) }
-                    stepButton("chevron.left", "Trước") { pick?.set(nav.param_on, nav.prev) }
-                    stepButton("chevron.right", "Sau") { pick?.set(nav.param_on, nav.next) }
-                }
-                if !creators.isEmpty {
-                    Button { adding = true } label: {
-                        Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 34, height: 34).background(Circle().fill(Color.accent))
-                    }
-                    .buttonStyle(.plain).padding(.leading, 4).accessibilityLabel("Thêm lịch")
-                }
-            }
-            if let nav {
-                weekStrip(nav)
-                HStack(spacing: 6) {
-                    if let who = nav.who {
-                        Menu {
-                            Picker("Lịch của", selection: Binding(get: { who.current }, set: { pick?.set(who.param, $0) })) {
-                                ForEach(who.options, id: \.key) { Text($0.title).tag($0.key) }
-                            }
-                            if who.current != "me", let unit = nav.unit {
-                                Picker("Đơn vị", selection: Binding(get: { unit.current }, set: { pick?.set(unit.param, $0.isEmpty ? nil : $0) })) {
-                                    ForEach(unit.options, id: \.key) { Text($0.title).tag($0.key) }
-                                }
-                                .pickerStyle(.menu)
-                            }
-                        } label: {
-                            chipLabel(who.current != "me" ? nav.unit.flatMap { u in u.options.first { $0.key == u.current }?.title } ?? title(who) : title(who))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Menu {
-                        Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
-                            ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
-                        }
-                    } label: {
-                        chipLabel(nav.views.first { $0.key == block.view }?.title ?? "Xem theo")
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func title(_ p: CalendarData.Pick) -> String { p.options.first { $0.key == p.current }?.title ?? "" }
-
-    private func chipLabel(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-        }
-        .font(.t12m).foregroundStyle(Color.primary).padding(.horizontal, 12).frame(height: 32)
-        .background(Capsule().fill(Color.surface2))
-    }
-
-    private func stepButton(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).contentShape(Rectangle()) }
-            .buttonStyle(.plain).accessibilityLabel(label)
-    }
-
-    /// Bảy ngày của tuần đang xem: chạm một ngày ⇒ xem ngày đó; chấm dưới ngày = có lịch (chỉ biết với ngày máy chủ vừa gửi).
-    private func weekStrip(_ nav: CalendarData.Nav) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(CalendarDates.week(of: block.start).enumerated()), id: \.element) { n, day in
-                let selected = block.view == "day" && day == block.start
-                let busy = block.items.contains { $0.day <= day && String($0.end.prefix(10)) >= day }
-                Button {
-                    if block.view != "day" { pick?.set(nav.param_view, "day") }
-                    pick?.set(nav.param_on, day)
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(CalendarDates.weekdays[n]).font(.t12).foregroundStyle(.secondary)
-                        Text("\(CalendarDates.dayNumber(day))").font(.t14m).monospacedDigit()
-                            .foregroundStyle(selected ? Color.white : (day == block.today ? Color.accent : Color.primary))
-                            .frame(width: 32, height: 32).background(Circle().fill(selected ? Color.accent : Color.clear))
-                        Circle().fill(busy ? Color.secondary : Color.clear).frame(width: 4, height: 4)
-                    }
-                    .frame(maxWidth: .infinity).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ngày \(CalendarDates.dayNumber(day))")
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }
@@ -277,112 +297,137 @@ struct CalendarBlockView: View {
         return block.kinds.filter { used.contains($0.key) }
     }
 
-    private var legend: some View {
-        FlowRow(spacing: 12) {
-            ForEach(usedKinds, id: \.key) { k in
-                HStack(spacing: 5) { Circle().fill(Color.named(k.tone) ?? .accentColor).frame(width: 8, height: 8); Text(k.label) }
-                    .font(.t12).foregroundStyle(.secondary)
+    @ViewBuilder private var legend: some View {
+        if !usedKinds.isEmpty {
+            let row = ForEach(usedKinds, id: \.key) { k in
+                HStack(spacing: 7) { Circle().fill(Color.named(k.tone) ?? .accentColor).frame(width: 9, height: 9); Text(k.label) }.font(.t12).foregroundStyle(.secondary)
             }
-            if !block.note.isEmpty { Text(block.note).font(.t12).foregroundStyle(.secondary) }
+            if two { VStack(alignment: .leading, spacing: 8) { row } } else { FlowRow(spacing: 12) { row }.padding(.leading, 4) }
         }
+    }
+
+    @ViewBuilder private var note: some View {
+        if !block.note.isEmpty { Text(block.note).font(.t12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, two ? 0 : 4) }
     }
 
     /// Cột lưới: Ngày có người ⇒ mỗi người một cột; còn lại mỗi ngày một cột.
     private var columns: [CalendarGrid.Column] {
         if block.view == "day", !block.lanes.isEmpty {
-            return block.lanes.map { .init(id: $0.key, title: $0.title, subtitle: $0.subtitle ?? "", day: block.start, lane: $0.key) }   // tên / phụ đề do server đặt (vd "Tôi" · tên)
+            return block.lanes.map { .init(id: $0.key, day: block.start, lane: $0, info: nil) }
         }
-        return block.days.map { .init(id: $0.on, title: $0.label, subtitle: $0.on == block.today ? "Hôm nay" : "", day: $0.on, lane: nil) }
-    }
-}
-
-/// Phép tính ngày của lịch trên chuỗi "yyyy-mm-dd" máy chủ gửi (giờ công ty) — không đọc đồng hồ / múi máy; tuần bắt đầu thứ Hai.
-enum CalendarDates {
-    static let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-    private static let cal: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "UTC")!
-        return c
-    }()
-    private static func parts(_ s: String) -> [Int] { s.prefix(10).split(separator: "-").compactMap { Int($0) } }
-    private static func date(_ s: String) -> Date? {
-        let p = parts(s)
-        return p.count == 3 ? cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) : nil
-    }
-    static func dayNumber(_ s: String) -> Int { parts(s).last ?? 0 }
-    static func month(_ s: String) -> String {
-        let p = parts(s)
-        return p.count == 3 ? "Tháng \(p[1]), \(p[0])" : s
-    }
-    static func week(of s: String) -> [String] {
-        guard let d = date(s), let monday = cal.date(byAdding: .day, value: -((cal.component(.weekday, from: d) + 5) % 7), to: d) else { return [] }
-        return (0..<7).compactMap { n in
-            cal.date(byAdding: .day, value: n, to: monday).map { x in
-                let c = cal.dateComponents([.year, .month, .day], from: x)
-                return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-            }
-        }
+        return block.days.map { .init(id: $0.on, day: $0.on, lane: nil, info: $0) }
     }
 }
 
 // MARK: - Lưới giờ
 
 struct CalendarGrid: View {
-    struct Column: Identifiable { let id, title, subtitle, day: String; let lane: String? }
+    struct Column: Identifiable { let id, day: String; let lane: CalendarData.Lane?; let info: CalendarData.Day? }
     let block: CalendarData
     let columns: [Column]
+    let width: CGFloat
+    /// Khung rộng: lưới tự cuộn dọc trong khối, mở ra ở giờ có việc. Khung hẹp: lưới cao hết cỡ, cả trang cuộn.
+    let scrolls: Bool
     let tap: (CalendarData.Item) -> Void
-    private let hour: CGFloat = 48
-    private let gutter: CGFloat = 52
+    private let hour: CGFloat = 56
+    private let gutter: CGFloat = 56
+    private let narrowest: CGFloat = 88
 
     private var h0: Int { block.hours[0] }
     private var h1: Int { block.hours[1] }
     private func y(_ m: Int) -> CGFloat { CGFloat(m - h0 * 60) * hour / 60 }
+    private var column: CGFloat { max(columns.count > 1 ? narrowest : 0, (width - gutter) / CGFloat(max(1, columns.count))) }
+    /// Cột không vừa ⇒ cuộn ngang; cột giờ đứng yên bên trái.
+    private var slides: Bool { gutter + column * CGFloat(columns.count) > width + 1 }
+    /// Một cột của chính mình / của ngày đang xem: tên đã ở tiêu đề, không lặp ở đầu cột.
+    private var heads: Bool { columns.count > 1 || (columns.first?.lane).map { $0.me != true } ?? false }
+    private var now: Int { CalendarData.minutes(block.now) }
+    private var nowOn: Bool { block.days.contains { $0.on == block.today } && now >= h0 * 60 && now <= h1 * 60 }
 
     private func items(_ c: Column) -> [CalendarData.Item] {
-        block.items.filter { i in
-            (c.lane == nil || i.lane == c.lane) && i.day <= c.day && String(i.end.prefix(10)) >= c.day
-        }
+        block.items.filter { i in (c.lane == nil || i.lane == c.lane?.key) && i.day <= c.day && i.last >= c.day }.uniqued()
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: gutter)
-                ForEach(columns) { c in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(c.title).font(.t12m).foregroundStyle(c.day == block.today && c.lane == nil ? Color.accentColor : .primary).lineLimit(1)
-                        if !c.subtitle.isEmpty { Text(c.subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color.hairline).frame(width: 1) }
-                }
+        ScrollViewReader { reader in
+            Group {
+                if slides {
+                    ScrollView(.horizontal) { table.frame(width: gutter + column * CGFloat(columns.count)) }.scrollIndicators(.hidden)
+                } else { table }
             }
-            allDayRow
-            Divider()
-            ScrollView(.vertical) {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        ForEach(h0..<h1, id: \.self) { h in
-                            Text(String(format: "%02d:00", h)).font(.t12).foregroundStyle(.secondary)
-                                .frame(width: gutter - 8, height: hour, alignment: .topTrailing).offset(y: -7)
-                        }
-                    }
-                    .frame(width: gutter)
-                    ForEach(columns) { c in column(c) }
-                }
-                .padding(.top, 8)
+            .onAppear {
+                if scrolls { reader.scrollTo("h\(firstHour)", anchor: .top) }
+                if slides, columns.contains(where: { $0.day == block.today }) { reader.scrollTo("c\(block.today)", anchor: .center) }
             }
-            .frame(minHeight: 320, maxHeight: 620)
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.hairline))
-        .overlay {
-            if !block.items.contains(where: { !$0.allDay }) && !block.items.contains(where: \.allDay) {
-                Text(block.empty).font(.t14).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    .padding(14).frame(maxWidth: 360)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface.opacity(0.95)))
+        .overlay(alignment: .top) {
+            if block.items.isEmpty {
+                // câu trống của máy chủ nói thao tác trên lưới giờ của web (nhấn đúp, kéo) — app thêm bằng nút "+"
+                Text("Chưa có lịch.").font(.t14).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface)).padding(.top, 120)
+            }
+        }
+    }
+
+    /// Hôm nay: trước giờ hiện tại một tiếng (hoặc mục sớm nhất); ngày khác: mục sớm nhất, không có thì 8 giờ.
+    private var firstHour: Int {
+        let first = block.items.filter { !$0.allDay }.map { CalendarData.minutes($0.start) }.min()
+        let m = nowOn ? min(now - 60, first ?? now) : first ?? 8 * 60
+        return min(max(h0, m / 60), h1 - 1)
+    }
+
+    private var table: some View {
+        VStack(spacing: 0) {
+            if heads { headRow; line }
+            allDayRow
+            if scrolls { ScrollView(.vertical) { hours }.frame(maxHeight: .infinity) } else { hours }
+        }
+    }
+
+    private var line: some View { Rectangle().fill(Color.hairline).frame(height: 1) }
+    private func rule(_ on: Bool) -> some View { Rectangle().fill(on ? Color.hairline : .clear).frame(width: 1) }
+
+    /// Ô ở cột giờ: nền đặc, đứng yên khi cuộn ngang.
+    private func pinned<V: View>(@ViewBuilder _ v: () -> V) -> some View {
+        let slides = slides
+        return v().background(Color.surface)
+            .visualEffect { c, g in c.offset(x: slides ? max(0, -g.frame(in: .scrollView(axis: .horizontal)).minX) : 0) }
+            .zIndex(3)
+    }
+
+    private var headRow: some View {
+        HStack(spacing: 0) {
+            pinned { Color.clear.frame(width: gutter) }
+            ForEach(columns) { c in
+                head(c).padding(.vertical, 7).padding(.horizontal, 6).frame(width: column, alignment: c.lane == nil ? .center : .leading)
+                    .overlay(alignment: .leading) { rule(true) }.id("c\(c.id)")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func head(_ c: Column) -> some View {
+        if let lane = c.lane {
+            HStack(spacing: 8) {
+                Initials(name: (lane.subtitle ?? "").isEmpty ? lane.title : lane.subtitle!, size: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(lane.title).font(.t12m).foregroundStyle(lane.me == true ? Color.accent : .primary)
+                    if let s = lane.subtitle, !s.isEmpty { Text(s).font(.system(size: 11)).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+            }
+        } else if let d = c.info {
+            let today = d.on == block.today
+            VStack(spacing: 1) {
+                Text(d.label.split(separator: " ").dropLast().joined(separator: " ")).font(.system(size: 11)).foregroundStyle(today ? Color.bad : .secondary)
+                Text("\(CalendarDates.dayNumber(d.on))").font(.system(size: 17, weight: today ? .semibold : .regular)).monospacedDigit()
+                    .foregroundStyle(today ? Color.white : (d.off ?? "").isEmpty ? Color.primary : Color.secondary)
+                    .frame(width: 29, height: 29).background(Circle().fill(today ? Color.bad : .clear))
+                if let n = d.note {
+                    let feast = !(n.name ?? "").isEmpty
+                    Text(n.short).font(.system(size: 10, weight: feast || n.strong == true ? .semibold : .regular)).monospacedDigit()
+                        .foregroundStyle(feast ? Color.bad : n.strong == true ? Color.primary : Color.secondary)
+                }
             }
         }
     }
@@ -390,66 +435,100 @@ struct CalendarGrid: View {
     @ViewBuilder private var allDayRow: some View {
         if block.items.contains(where: \.allDay) {
             HStack(alignment: .top, spacing: 0) {
-                Text("Cả ngày").font(.t12).foregroundStyle(.secondary).frame(width: gutter - 8, alignment: .trailing).padding(.trailing, 8)
+                pinned { Text("Cả ngày").font(.system(size: 11)).foregroundStyle(.secondary).padding(.trailing, 8).frame(width: gutter, alignment: .trailing).padding(.vertical, 6) }
                 ForEach(columns) { c in
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(items(c).filter(\.allDay)) { i in
-                            Button { tap(i) } label: { chip(i) }.buttonStyle(.plain)
-                        }
+                        ForEach(items(c).filter(\.allDay)) { i in Button { tap(i) } label: { chip(i) }.buttonStyle(.plain) }
                     }
-                    .padding(4).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(4).frame(width: column, alignment: .topLeading)
                 }
             }
-            .padding(.vertical, 4)
+            line
         }
     }
 
     private func chip(_ i: CalendarData.Item) -> some View {
-        Text(i.busy == true ? "Bận" : i.title).font(.t12m).lineLimit(1)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(CalendarList.color(i).opacity(0.18)))
+        Text(i.title).font(.t12m).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(CalendarList.color(i).opacity(0.18)))
     }
 
-    private func column(_ c: Column) -> some View {
+    private var hours: some View {
+        HStack(alignment: .top, spacing: 0) {
+            pinned {
+                ZStack(alignment: .topTrailing) {
+                    Color.clear
+                    VStack(spacing: 0) { ForEach(h0..<h1, id: \.self) { h in Color.clear.frame(height: hour).id("h\(h)") } }
+                    ForEach(h0..<h1, id: \.self) { h in
+                        // giờ sát vạch "bây giờ" nhường chỗ cho viên giờ hiện tại
+                        if h > h0, !(nowOn && abs(now - h * 60) < 14) {
+                            Text(String(format: "%02d:00", h)).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                                .frame(height: 14).offset(x: -8, y: y(h * 60) - 7)
+                        }
+                    }
+                    if nowOn {
+                        Text(CalendarData.hhmm(now)).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(.white)
+                            .padding(.horizontal, 6).frame(height: 18).background(Capsule().fill(Color.bad)).offset(x: -4, y: y(now) - 9)
+                    }
+                }
+                .frame(width: gutter, height: CGFloat(h1 - h0) * hour)
+            }
+            ForEach(columns) { c in lane(c) }
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func lane(_ c: Column) -> some View {
         let timed = items(c).filter { !$0.allDay }
         let slots = Self.slots(timed.map { ($0.id, block.span($0, on: c.day)) })
-        return GeometryReader { g in
-            ZStack(alignment: .topLeading) {
-                ForEach(h0..<h1, id: \.self) { h in
-                    Rectangle().fill(Color.hairline).frame(height: 1).offset(y: y(h * 60))
-                }
-                if c.day == block.today {
-                    let n = CalendarData.minutes(block.now)
-                    if n >= h0 * 60 && n <= h1 * 60 { Rectangle().fill(Color.bad).frame(height: 2).offset(y: y(n)) }
-                }
-                ForEach(timed) { i in
-                    let (s, e) = block.span(i, on: c.day)
-                    let (slot, of) = slots[i.id] ?? (0, 1)
-                    let w = (g.size.width - 4) / CGFloat(of)
-                    Button { tap(i) } label: { box(i, s, e) }
-                        .buttonStyle(.plain)
-                        .frame(width: max(0, w - 2), height: max(20, y(e) - y(s) - 2))
-                        .offset(x: 2 + CGFloat(slot) * w, y: y(max(s, h0 * 60)))
-                }
+        let today = c.day == block.today
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach((h0 + 1)..<h1, id: \.self) { h in Rectangle().fill(Color.hairline).frame(height: 1).offset(y: y(h * 60)) }
+            ForEach(timed) { i in
+                let (s, e) = block.span(i, on: c.day)
+                let (slot, of) = slots[i.id] ?? (0, 1)
+                let w = (column - 4) / CGFloat(of), top = y(max(s, h0 * 60)), tall = max(20, y(e) - top - 2)
+                Button { tap(i) } label: { box(i, s, e, w: w - 2, h: tall) }.buttonStyle(.plain).offset(x: 3 + CGFloat(slot) * w, y: top + 1)
+            }
+            if nowOn {
+                // tuần: vạch mờ chạy ngang mọi ngày, đậm ở hôm nay
+                Rectangle().fill(Color.bad.opacity(today ? 1 : 0.25)).frame(height: today ? 2 : 1).offset(y: y(now) - (today ? 1 : 0.5)).allowsHitTesting(false)
+                if today { Circle().fill(Color.bad).frame(width: 8, height: 8).offset(x: -4, y: y(now) - 4).allowsHitTesting(false) }
             }
         }
-        .frame(height: CGFloat(h1 - h0) * hour)
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .leading) { Rectangle().fill(Color.hairline).frame(width: 1) }
+        .frame(width: column, height: CGFloat(h1 - h0) * hour)
+        .background(!(c.info?.off ?? "").isEmpty && columns.count > 1 ? Color.surface2.opacity(0.6) : .clear)
+        .overlay(alignment: .leading) { rule(columns.count > 1) }
     }
 
-    private func box(_ i: CalendarData.Item, _ s: Int, _ e: Int) -> some View {
-        let color = CalendarList.color(i)
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(i.busy == true ? "Bận" : i.title).font(.t12m).lineLimit(2)
-            Text("\(CalendarData.hhmm(s))–\(CalendarData.hhmm(e))").font(.t12).foregroundStyle(.secondary).lineLimit(1)
+    private func box(_ i: CalendarData.Item, _ s: Int, _ e: Int, w: CGFloat, h: CGFloat) -> some View {
+        let color = CalendarList.color(i), busy = i.busy == true
+        let ink = busy ? Color.secondary : color.mix(with: .primary, by: 0.55)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Group {
+            if h < 32 {
+                HStack(spacing: 4) { Text(i.title).font(.t12m).fontWeight(.semibold); if w > 130 { Text(CalendarData.hhmm(s)).font(.t12).monospacedDigit().opacity(0.75) } }
+                    .lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(i.title).font(.t12m).fontWeight(.semibold).lineLimit(max(1, min(3, Int((h - 24) / 15))))
+                    if w >= 84 {
+                        Text("\(CalendarData.hhmm(s)) – \(CalendarData.hhmm(e))").font(.t12).monospacedDigit().opacity(0.75).lineLimit(1)
+                        if h > 58, let sub = i.subtitle, !sub.isEmpty { Text(sub).font(.t12).opacity(0.75).lineLimit(1) }
+                    }
+                }
+                .padding(.vertical, 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(i.status == "tentative" ? 0.08 : 0.18)))
-        .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 3) }
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .foregroundStyle(ink)
+        .padding(.leading, 12).padding(.trailing, w < 84 ? 1 : 6)
+        .frame(width: max(0, w), height: h)
+        .background(shape.fill(color.opacity(busy ? 0.1 : i.status == "tentative" ? 0.08 : 0.17)))
+        .background(shape.fill(Color.surface))   // nền đặc: vạch giờ không lộ qua hộp lịch
+        .overlay { if i.status == "tentative" { shape.strokeBorder(color, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) } }
+        .overlay(alignment: .leading) { Capsule().fill(color.opacity(busy ? 0.4 : 1)).frame(width: 3).padding(.vertical, 4).padding(.leading, 4) }
+        .clipShape(shape).contentShape(shape)
+        .opacity(i.status == "done" ? 0.6 : 1)
     }
 
     /// Mục chồng giờ chia nhau bề ngang: cụm mục chồng nhau ⇒ mỗi mục một rãnh (rãnh trống đầu tiên), cả cụm chung số rãnh.
@@ -468,18 +547,25 @@ struct CalendarGrid: View {
     }
 }
 
-// MARK: - Danh sách theo ngày (khung hẹp / "Danh sách")
+private extension Array where Element == CalendarData.Item {
+    /// Lịch chung nhiều người: máy chủ gửi mỗi người một dòng ⇒ xem gộp (tuần, danh sách) chỉ giữ một.
+    func uniqued() -> [CalendarData.Item] {
+        var seen = Set<String>()
+        return filter { seen.insert($0.id).inserted }
+    }
+}
+
+// MARK: - Danh sách theo ngày
 
 struct CalendarList: View {
     let block: CalendarData
-    var narrow = false
     let tap: (CalendarData.Item) -> Void
 
     static func color(_ i: CalendarData.Item) -> Color { i.busy == true ? .gray : (Color.named(i.tone) ?? .accentColor) }
 
     private var groups: [(CalendarData.Day, [CalendarData.Item])] {
         block.days.map { d in
-            (d, block.items.filter { $0.day <= d.on && String($0.end.prefix(10)) >= d.on }
+            (d, block.items.filter { $0.day <= d.on && $0.last >= d.on }.uniqued()
                 .sorted { ($0.allDay ? -1 : CalendarData.minutes($0.start)) < ($1.allDay ? -1 : CalendarData.minutes($1.start)) })
         }
         .filter { !$0.1.isEmpty || $0.0.on == block.today }
@@ -487,50 +573,54 @@ struct CalendarList: View {
 
     var body: some View {
         if block.items.isEmpty {
-            // câu trống của máy chủ nói thao tác trên lưới giờ (bấm đúp, kéo) — iPhone không có lưới
-            Text(narrow ? "Chưa có lịch." : block.empty).font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
+            Text("Chưa có lịch.").font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 32)
         } else {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(groups, id: \.0.on) { d, xs in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(d.on == block.today ? "Hôm nay · \(d.label)" : d.label).font(.t12m)
-                            .foregroundStyle(d.on == block.today ? Color.accentColor : .secondary)
-                        if xs.isEmpty {
-                            Text("Chưa có lịch.").font(.t12).foregroundStyle(.secondary)
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(xs.enumerated()), id: \.element.id) { n, i in
-                                    if n > 0 { Divider() }
-                                    Button { tap(i) } label: { row(i, on: d.on) }.buttonStyle(.plain)
-                                }
-                            }
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface))
-                        }
+                    head(d)
+                    Rectangle().fill(Color.hairline).frame(height: 1)
+                    if xs.isEmpty {
+                        Text("Hôm nay chưa có lịch.").font(.t14).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 12)
+                    } else {
+                        VStack(spacing: 0) { ForEach(xs) { i in Button { tap(i) } label: { row(i, on: d.on) }.buttonStyle(.plain) } }.padding(.vertical, 4)
                     }
                 }
             }
+            .padding(.bottom, 12)
         }
+    }
+
+    private func head(_ d: CalendarData.Day) -> some View {
+        let today = d.on == block.today
+        return FlowRow(spacing: 6) {
+            Text(today ? "Hôm nay · \(d.label)" : d.label).font(.t14m).fontWeight(.semibold).foregroundStyle(today ? Color.bad : .primary)
+            if let n = d.note { Text([n.name, n.label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.t12).foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 7)
     }
 
     private func row(_ i: CalendarData.Item, on day: String) -> some View {
         let (s, e) = block.span(i, on: day)
-        return HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2).fill(Self.color(i)).frame(width: 4).frame(maxHeight: .infinity)
-            Text(i.allDay ? "Cả ngày" : "\(CalendarData.hhmm(s))\n\(CalendarData.hhmm(e))").font(.t12).monospacedDigit()
-                .foregroundStyle(.secondary).frame(width: 46, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(i.busy == true ? "Bận" : i.title).font(.t14m).lineLimit(2)
+        return HStack(spacing: 12) {
+            VStack(alignment: .trailing, spacing: 1) {
+                if i.allDay { Text("Cả ngày").foregroundStyle(.secondary) } else {
+                    Text(CalendarData.hhmm(s))
+                    Text(CalendarData.hhmm(e)).foregroundStyle(.secondary)
+                }
+            }
+            .font(.t12).monospacedDigit().frame(width: 52, alignment: .trailing)
+            Capsule().fill(Self.color(i)).frame(width: 4).frame(minHeight: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(i.title).font(.t14m).foregroundStyle(i.busy == true ? .secondary : .primary).lineLimit(2)
                 let lane = block.lanes.count > 1 ? block.lanes.first { $0.key == i.lane }?.title : nil
-                let kind = narrow ? block.kinds.first { $0.key == i.kind }?.label : nil
-                let sub = [kind, i.subtitle, lane].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let sub = [i.subtitle, lane].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !sub.isEmpty { Text(sub).font(.t12).foregroundStyle(.secondary).lineLimit(2) }
             }
             Spacer(minLength: 0)
             if i.open != nil { Image(systemName: "chevron.right").font(.t12).foregroundStyle(.tertiary) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
     }
 }
 

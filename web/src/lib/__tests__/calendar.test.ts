@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agendaDays, createPayload, layout, minutesOf, movePayload, spanIn, unique } from "../calendar";
-import { decodeBlock } from "../decode";
+import { agendaDays, bareMonth, createPayload, layout, minutesOf, movePayload, spanIn, unique, weeksOf } from "../calendar";
+import { decodeBlock, decodeCalendarMonth } from "../decode";
 import type { CalendarCreator, CalendarItem } from "../types";
 
 const it_ = (id: string, start: string, end: string, extra: Partial<CalendarItem> = {}): CalendarItem => ({
@@ -62,5 +62,23 @@ describe("lịch (0240)", () => {
     expect(b.items.map((i) => i.id)).toEqual(["a"]);
     expect(b.create?.creators.map((c) => c.key)).toEqual(["m"]);
     expect(bad.type).toBe("unknown");
+  });
+
+  it("lịch tháng trơn: đủ tuần từ thứ hai, qua năm vẫn đúng", () => {
+    const m = bareMonth("2026-12-23");
+    expect([m.month, m.title, m.prev, m.next]).toEqual(["2026-12", "Tháng 12, 2026", "2026-11-01", "2027-01-01"]);
+    expect([m.days[0].on, m.days.at(-1)!.on, m.days.length]).toEqual(["2026-11-30", "2027-01-03", 35]);
+    expect(weeksOf(m.days).map((w) => w.length)).toEqual([7, 7, 7, 7, 7]);
+    expect(bareMonth("2027-02-10").days.map((d) => d.on).filter((d) => !d.startsWith("2027-02"))).toEqual([]);   // tháng 2/2027 vừa khít bốn tuần
+  });
+
+  it("giải mã lịch tháng dung thứ: ghi chú ngày thiếu chữ ngắn ⇒ bỏ ghi chú; không đủ tuần ⇒ null", () => {
+    const days = Array.from({ length: 7 }, (_, i) => ({ on: `2027-02-0${i + 1}`, count: i ? "x" : 2, tones: ["blue", 5], note: i === 5 ? { short: "1/1", label: "Mùng 1", name: "Tết", strong: true } : i === 4 ? { label: "thiếu" } : undefined }));
+    const m = decodeCalendarMonth({ month: "2027-02", title: "Tháng 2, 2027", prev: "2027-01-01", next: "2027-03-01", days })!;
+    expect([m.days[0].count, m.days[1].count, m.days[0].tones]).toEqual([2, 0, ["blue"]]);
+    expect(m.days[5].note).toMatchObject({ short: "1/1", name: "Tết", strong: true });
+    expect(m.days[4].note).toBeUndefined();
+    expect(decodeCalendarMonth({ month: "2027-02", days: days.slice(1) })).toBeNull();
+    expect(decodeCalendarMonth(null)).toBeNull();
   });
 });

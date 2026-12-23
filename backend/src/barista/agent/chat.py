@@ -18,7 +18,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -91,7 +91,9 @@ Quy tắc:
 - Số, tên, trạng thái CHỈ lấy từ công cụ gọi trong CHÍNH lượt này; không có công cụ / dữ liệu ⇒ nói rõ là không có — không đoán, không bịa. Kết quả
   công cụ của lượt trước trong lịch sử chỉ để dùng lại MÃ và hiểu "cái đó / lead thứ hai / tháng đó"; câu nối tiếp thu hẹp ("trong đó…", "của dự án
   X"), so sánh hay tính lại số đã nêu ⇒ gọi lại công cụ (kèm bộ lọc nếu có), kể cả khi lịch sử đã đủ để tự tính.
-- Kết quả XEM tự hiện thành thẻ: trả lời 1–3 câu nêu điều quan trọng nhất (con số chính, việc cần làm), không chép lại bảng.
+- Kết quả XEM tự hiện thành thẻ (bảng, biểu đồ, lịch) ngay trước mắt người hỏi: trả lời 1–3 câu nêu điều quan trọng nhất (con số chính, việc cần làm).
+  KHÔNG kẻ bảng, KHÔNG liệt kê lại từng dòng / tháng / người — kể cả khi họ bảo "hiện bảng", "vẽ biểu đồ": thẻ chính là bảng / biểu đồ đó.
+  Không nói thẻ nằm ở đâu ("phía trên", "bên dưới") — mỗi máy một chỗ.
 - SĐT trong kết quả công cụ lưu dạng quốc tế (+84…): khi nhắc cho người dùng viết số nội địa liền (+84898654936 ⇒ 0898654936), số nước ngoài giữ +mã đủ.
 - Kết quả GHI có ``label`` + ``executed`` do hệ thống đặt — nói đúng ``label``, không theo mẫu câu có sẵn: ``Đề xuất — chờ duyệt`` ⇒ CHƯA ghi gì,
   mời kiểm tra rồi bấm Xác nhận trên thẻ; ``Đã chạy`` ⇒ ĐÃ ghi thật, không có thẻ để bấm — báo đã xong, không mời Xác nhận; ``Đã gửi phiếu duyệt``
@@ -180,6 +182,8 @@ def args_summary(op: registry.Op, args: dict[str, Any], terms: Mapping[str, str]
             text = "có"
         elif f["kind"] == "money" and isinstance(v, int | float):
             text = vnd_text(int(v))
+        elif f["kind"] == "date":   # "Từ ngày 01/12/2026", không phải 2026-12-01
+            text = "/".join(reversed(str(v)[:10].split("-")))
         elif "options" in f:
             text = next((o["label"] for o in f["options"] if o["value"] == str(v)), str(v))
         else:
@@ -296,6 +300,8 @@ def compact(page: dict[str, Any], limit: int = 25) -> dict[str, Any]:
     return {"title": page.get("title"), "kpis": {k["label"]: k["value"] for k in page.get("kpis", [])},
             "total_rows": len(page["rows"]), "rows": rows, "note": page.get("note", "")}
 
+
+WANTS_CHART = re.compile(r"biểu\s*đồ|đồ\s*thị|\bchart\b|\bvẽ\b", re.IGNORECASE)   # người hỏi xin hình ⇒ ``ui.chart_of`` dựng từ bảng trả về
 
 # Trợ lý NHẬN đã làm: "em / mình / tôi đã …" hoặc dòng / câu mở đầu bằng "Đã …". KHÔNG bắt câu tả dữ liệu ngôi thứ ba ("lệnh rút ví của An đã
 # chuyển khoản thành công", "khách đã đặt cọc") — 31/10 câu hỏi đọc của kế toán bị gắn nhầm lời cảnh báo vì vậy.
@@ -433,12 +439,20 @@ class ToolRun:
             status, error = r.status, r.error
             if r.status == "ok" and isinstance(r.output, dict) and r.output.get("kind") in ("table", "detail", "card"):
                 card_id = uuid.uuid4().hex
+                if WANTS_CHART.search(self.question) and (chart := ui.chart_of(r.output)) is not None:   # người hỏi xin hình ⇒ code dựng từ chính bảng này
+                    r = replace(r, output={**r.output, "header": [*(r.output.get("header") or []), chart]})
                 card = {"id": card_id, "kind": "page", "query": op.name, "input": args, "subtitle": hint,
                         "title": r.output.get("title") or op.title, "page": r.output}
+                if as_ := r.output.get("shown_as"):   # truy vấn nói người nên xem nó bằng màn nào (lịch tuần ⇒ hình lịch) — cùng quyền; model vẫn đọc các dòng
+                    face = await executor.query(self.agent, as_["query"], as_["input"])
+                    if face.status == "ok" and isinstance(face.output, dict):
+                        card |= {"query": as_["query"], "input": as_["input"], "page": face.output}
                 if (small := ui.compact(r.output)) is not None:
                     card["preview"] = small   # thẻ gọn ngay trong câu trả lời — cắt từ CHÍNH kết quả vừa chạy, không truy vấn lại
                 await self._card(card)
                 result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output)}
+                if any(b.get("type") == "chart" for b in [*(r.output.get("header") or []), *(r.output.get("blocks") or [])]):
+                    result["chart"] = "Thẻ ĐÃ có biểu đồ — không nói là chưa vẽ được."
                 if r.output.get("kind") == "table":
                     n_rows = len(r.output["rows"])
                     hint = f"{hint} → {n_rows} dòng" if hint else f"{n_rows} dòng"

@@ -4,7 +4,7 @@ import { Layers, LayoutGrid, ListChecks, LogOut, MessagesSquare, Moon, Pin, Sear
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
-import { railCurrent, railLayout, railWorkspaceKeys, type RailItem, type RailLayout } from "@/lib/rail";
+import { phoneWorkspace, railCurrent, railLayout, railWorkspaceKeys, type RailItem, type RailLayout } from "@/lib/rail";
 import { badgeText, messagesBadge, railSections, sectionId, type Section } from "@/lib/talk";
 import { setTheme } from "@/lib/theme";
 import { menuScreens } from "@/lib/tabs";
@@ -39,8 +39,10 @@ export function Rail() {
   const badge = messagesBadge(desk.unread, desk.talk);
   const keyOf = (s: Section) => sectionKey(sections.findIndex((x) => sectionId(x) === sectionId(s)));
   const firstName = desk.manifest?.user.name.trim().split(/\s+/).pop() ?? "bạn";
-  // phân hệ đang mở nhưng thanh bên không hiện (mở từ "Tất cả mục") vẫn có một mục sáng; màn hẹp chỉ có phần cốt lõi nên cần cả phân hệ đang mở dù đã ở nhóm
-  const here = railCurrent(layout, current.startsWith("ws:") ? current.slice(3) : null);
+  // phân hệ đang mở nhưng thanh bên không hiện (mở từ "Tất cả mục") vẫn có một mục sáng
+  const openKey = current.startsWith("ws:") ? current.slice(3) : null;
+  const here = railCurrent(layout, openKey);
+  const onPhone = phoneWorkspace(layout, openKey);
   const scroller = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ top: false, bottom: false });
   const measure = () => {
@@ -70,9 +72,10 @@ export function Rail() {
   };
 
   return (
-    // < 640px: thanh dưới (order-last trong khung cột dọc của Shell), một hàng cuộn ngang; vạch ngăn ẩn, mục phân hệ trải phẳng vào hàng (contents)
-    <nav className="no-scrollbar flex h-full w-20 shrink-0 flex-col items-center gap-1.5 sm:[@media(max-height:760px)]:gap-1 border-r border-hairline bg-bar pt-3 pb-3.5 max-sm:order-last max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:gap-0.5 max-sm:overflow-x-auto max-sm:border-t max-sm:border-r-0 max-sm:px-1 max-sm:pt-1.5 max-sm:pb-[max(6px,env(safe-area-inset-bottom))]" aria-label="Thanh bên trái">
-      <RailButton title="Tìm" help="Tìm khách, căn, giao dịch, màn (⌘K)" onClick={() => desk.setPaletteOpen(true)}>
+    // < 640px: thanh dưới (order-last trong khung cột dọc của Shell) kiểu iPhone: Trợ lý · Việc · Tin nhắn · một phân hệ · Tất cả mục · người dùng, chia đều bề
+    // ngang, không cuộn (23/12/2026 — trước đó mọi phân hệ nằm một hàng cuộn, mục cuối bị cắt ở mép). Tìm ở trong "Tất cả mục".
+    <nav className="no-scrollbar flex h-full w-20 shrink-0 flex-col items-center gap-1.5 sm:[@media(max-height:760px)]:gap-1 border-r border-hairline bg-bar pt-3 pb-3.5 max-sm:order-last max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:gap-0 max-sm:border-t max-sm:border-r-0 max-sm:px-1 max-sm:pt-1.5 max-sm:pb-[max(6px,env(safe-area-inset-bottom))]" aria-label="Thanh bên trái">
+      <RailButton title="Tìm" className="max-sm:hidden" help="Tìm khách, căn, giao dịch, màn (⌘K)" onClick={() => desk.setPaletteOpen(true)}>
         <Search className="size-[18px]" />
       </RailButton>
       <span className="my-1 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
@@ -101,18 +104,17 @@ export function Rail() {
       <span className="my-1 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
       {/* cửa sổ thấp: vùng giữa cuộn (không bao giờ nén / đè nút); còn mục khuất ⇒ mép mờ dần báo "cuộn tiếp" thay cho thanh cuộn đã ẩn */}
       <div ref={scroller} onScroll={measure} style={fadeMask(edges)}
-           className="no-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto sm:[@media(max-height:760px)]:gap-1 max-sm:contents">
+           className="no-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto sm:[@media(max-height:760px)]:gap-1 max-sm:hidden">
         {layout.grouped ? (
           <>
             {/* phân hệ theo vai nằm ngay dưới vạch sau "Tin nhắn" — không thêm vạch, không chữ nhóm (tự hiểu — anh Anh 24/11/2026) */}
-            <div role="group" aria-label="Theo vai" className="flex w-full flex-col items-center gap-1.5 max-sm:hidden">{layout.role.map((w) => workspaceButton(w))}</div>
+            <div role="group" aria-label="Theo vai" className="flex w-full flex-col items-center gap-1.5">{layout.role.map((w) => workspaceButton(w))}</div>
             {/* phân hệ cố định (``fixed`` — vd "Kết nối & kỹ năng"): mọi vai, nối liền sau phân hệ theo vai, cuộn cùng (anh Anh 25/11/2026) */}
             {layout.fixed.map((w) => workspaceButton(w))}
             {layout.pinned.length ? <RailGroup label="Đã ghim">{layout.pinned.map((w) => workspaceButton(w))}</RailGroup> : null}
-            {here?.onRail ? workspaceButton(here.ws, "sm:hidden") : null}
             {here && !here.onRail ? (
-              <div role="group" aria-label="Đang mở" className="flex w-full flex-col items-center gap-1.5 max-sm:contents">
-                <span className="my-0.5 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />   {/* không chữ "Đang mở" — nút đang chọn tự nói (anh Anh 25/11/2026) */}
+              <div role="group" aria-label="Đang mở" className="flex w-full flex-col items-center gap-1.5">
+                <span className="my-0.5 h-px w-9 bg-foreground/10" aria-hidden />   {/* không chữ "Đang mở" — nút đang chọn tự nói (anh Anh 25/11/2026) */}
                 {workspaceButton(here.ws)}
               </div>
             ) : null}
@@ -124,23 +126,24 @@ export function Rail() {
           </>
         )}
       </div>
-      {layout.grouped ? <AllItems layout={layout} /> : null}   {/* ngoài vùng cuộn: luôn thấy, ngay trên người dùng */}
+      {onPhone ? workspaceButton(onPhone, "sm:hidden") : null}
+      <div className={cn("contents", !layout.grouped && "sm:hidden")}><AllItems layout={layout} /></div>   {/* ngoài vùng cuộn: luôn thấy, ngay trên người dùng; vẽ hết thì chỉ điện thoại cần */}
       <PersonaMenu />
     </nav>
   );
 }
 
-/** Một nhóm phân hệ trên thanh bên (vạch ngăn + tên nhóm). Màn hẹp (thanh dưới) chỉ có phần cốt lõi + "Tất cả mục" ⇒ nhóm ẩn. */
+/** Một nhóm phân hệ trên thanh bên (vạch ngăn + tên nhóm). */
 function RailGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div role="group" aria-label={label} className="flex w-full flex-col items-center gap-1.5 max-sm:hidden">
+    <div role="group" aria-label={label} className="flex w-full flex-col items-center gap-1.5">
       <span className="my-0.5 h-px w-9 bg-foreground/10" aria-hidden />
       {children}
     </div>
   );
 }
 
-const RAIL_BUTTON = "group flex w-[76px] shrink-0 flex-col items-center gap-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:w-[60px] max-sm:gap-0.5";
+const RAIL_BUTTON = "group flex w-[76px] shrink-0 flex-col items-center gap-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:gap-0.5";
 
 /** Mép vùng cuộn mờ dần ở phía còn mục khuất (thanh cuộn đã ẩn) — không cuộn được thì không mờ. */
 function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSSProperties | undefined {
@@ -171,7 +174,7 @@ function AllItems({ layout }: { layout: RailLayout }) {
     <>
       <span className="my-0.5 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger className={cn(RAIL_BUTTON, "max-sm:w-[72px]")} title="Mọi phân hệ bạn được dùng — ghim cái hay dùng lên thanh bên" aria-label="Tất cả mục">
+        <PopoverTrigger className={RAIL_BUTTON} title="Mọi phân hệ bạn được dùng — ghim cái hay dùng lên thanh bên" aria-label="Tất cả mục">
           <RailFace title="Tất cả mục" selected={open}>
             <LayoutGrid className="size-[18px]" />
           </RailFace>
@@ -235,13 +238,13 @@ function RailFace({ title, selected, badge = 0, unknown = false, children }: { t
           </span>
         ) : null}
       </span>
-      <span className={cn("line-clamp-2 w-full text-center text-[12px] leading-tight max-sm:line-clamp-1", selected ? "font-medium text-primary" : "text-muted-foreground")}>{title}</span>
+      <span className={cn("line-clamp-2 w-full text-center text-[12px] leading-tight max-sm:line-clamp-1 max-sm:text-[11px]", selected ? "font-medium text-primary" : "text-muted-foreground")}>{title}</span>
     </>
   );
 }
 
 function RailButton({ title, help, selected = false, badge = 0, unknown = false, className, onClick, children }: { title: string; help: string; selected?: boolean; badge?: number; unknown?: boolean; className?: string; onClick: () => void; children: React.ReactNode }) {
-  // mục đang chọn luôn trong tầm mắt (thanh dưới điện thoại cuộn ngang; thanh trái nhiều phân hệ cuộn dọc)
+  // mục đang chọn luôn trong tầm mắt (thanh trái nhiều phân hệ cuộn dọc)
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });

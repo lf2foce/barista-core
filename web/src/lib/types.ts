@@ -234,6 +234,11 @@ export type CalendarCreator = {
   subject?: { field: string; label: string; search: string; required: boolean };
   place?: string;
 };
+/** Chữ nhỏ dưới một ngày do gói góp (vd ngày âm): `short` trong ô ngày, `label` đọc đủ, `name` tên dịp, `strong` ngày đáng để ý. */
+export type CalendarDayNote = { short: string; label: string; name: string; strong: boolean };
+export type CalendarDay = { on: string; label: string; off: string; note?: CalendarDayNote };
+/** Lịch tháng cạnh màn Lịch (truy vấn ở `nav.month`): đủ tuần, mỗi ngày mấy mục + màu các loại. */
+export type CalendarMonth = { month: string; title: string; prev: string; next: string; days: (CalendarDay & { count: number; tones: string[] })[] };
 export type CalendarNav = {
   param_view: string;
   param_on: string;
@@ -243,6 +248,8 @@ export type CalendarNav = {
   who?: { param: string; current: string; options: { key: string; title: string }[] };
   /** chọn đơn vị (chi nhánh / phòng) */
   unit?: { param: string; current: string; options: { key: string; title: string }[] };
+  /** truy vấn lịch tháng (gửi thêm `on`) */
+  month?: { query: string; input: Input };
 };
 export type CalendarData = {
   title: string;
@@ -253,7 +260,7 @@ export type CalendarData = {
   now: string;
   tz: string;
   hours: [number, number];
-  days: { on: string; label: string; off: string }[];
+  days: CalendarDay[];
   lanes: CalendarLane[];
   kinds: { key: string; label: string; tone: string }[];
   items: CalendarItem[];

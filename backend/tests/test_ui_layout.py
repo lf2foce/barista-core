@@ -73,3 +73,17 @@ def test_scatter_needs_x_per_label_and_treemap_is_a_plain_kind() -> None:
     with pytest.raises(AssertionError):
         ui.b_chart("scatter", ["A", "B"], [ui.line("y", [1, 2], x=[10])])          # lệch độ dài
     assert ui.b_chart("treemap", ["A"], [ui.line("v", [5])])["kind"] == "treemap"
+
+
+def test_chart_of_a_plain_table() -> None:
+    """Trợ lý được bảo "vẽ biểu đồ" ⇒ hình dựng thẳng từ bảng: tháng ⇒ đường (hai cột tiền cuối), tên ⇒ thanh ngang (một cột); không vẽ được ⇒ None."""
+    cols = [ui.col("month", "Tháng"), ui.col("a", "Thu", "money"), ui.col("zero", "Trống", "money"), ui.col("net", "Ròng", "money"), ui.col("end", "Cuối kỳ", "money")]
+    rows = [{"id": str(i), "month": f"{i:02d}/2026", "a": i, "zero": 0, "net": -i, "end": 10 * i} for i in (1, 2, 3)]
+    chart = ui.chart_of(ui.table(rows, cols))
+    assert chart is not None and (chart["kind"], chart["unit"], chart["labels"]) == ("line", "vnd", ["01/2026", "02/2026", "03/2026"])
+    assert [(s["name"], s["values"]) for s in chart["series"]] == [("Ròng", [-1.0, -2.0, -3.0]), ("Cuối kỳ", [10.0, 20.0, 30.0])]
+    people = ui.chart_of(ui.table([{"id": "1", "n": "An", "k": 3}, {"id": "2", "n": "Bình", "k": 5}], [ui.col("n", "Tên"), ui.col("k", "Số khách", "number")]))
+    assert people is not None and (people["kind"], people["unit"], [s["name"] for s in people["series"]]) == ("hbar", "count", ["Số khách"])
+    assert ui.chart_of(ui.table(rows[:1], cols)) is None                                        # một dòng: không có gì để so
+    assert ui.chart_of(ui.table(rows, cols[:1])) is None                                        # không có cột số
+    assert ui.chart_of(ui.table(rows, cols, header=[chart])) is None                            # đã có hình của truy vấn

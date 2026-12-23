@@ -1,4 +1,4 @@
-import type { CalendarCreator, CalendarItem, CalendarMove, Input, Json } from "./types";
+import type { CalendarCreator, CalendarItem, CalendarMonth, CalendarMove, Input, Json } from "./types";
 
 // Phần thuần của màn Lịch (0240): đọc giờ từ chuỗi ISO server gửi (giờ CÔNG TY — không đổi theo múi giờ máy), xếp mục chồng giờ thành cột cạnh nhau,
 // ráp đầu vào lệnh theo ánh xạ trường server khai. Không quyết quyền, không tính số nghiệp vụ.
@@ -125,4 +125,19 @@ export function unique(items: CalendarItem[]): CalendarItem[] {
 export function toneVar(tone: string): string {
   const known = ["blue", "teal", "green", "orange", "purple", "red", "pink", "indigo"];
   return known.includes(tone) ? `var(--chart-${tone})` : "var(--muted-foreground)";
+}
+
+const iso = (y: number, m: number, d: number): string => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+
+/** Lịch tháng TRƠN (chưa có chấm màu, ghi chú ngày) — vẽ ngay trong lúc chờ máy chủ, cùng số tuần nên không nhảy khung. */
+export function bareMonth(on: string): CalendarMonth {
+  const [y, m] = on.split("-").map(Number);
+  const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;   // thứ hai = 0
+  const size = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const days = Array.from({ length: Math.ceil((lead + size) / 7) * 7 }, (_, i) => ({ on: iso(y, m - 1, 1 - lead + i), label: "", off: i % 7 > 4 ? "weekend" : "", count: 0, tones: [] }));
+  return { month: on.slice(0, 7), title: `Tháng ${m}, ${y}`, prev: iso(y, m - 2, 1), next: iso(y, m, 1), days };
+}
+
+export function weeksOf<T>(days: T[]): T[][] {
+  return Array.from({ length: Math.ceil(days.length / 7) }, (_, i) => days.slice(i * 7, i * 7 + 7));
 }

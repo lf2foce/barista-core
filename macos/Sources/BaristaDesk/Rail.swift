@@ -904,7 +904,7 @@ private struct SearchPalette: View {
 
 /// `--snapshot-shell <thư mục>`: dựng cửa sổ chính (thanh bên trái + cột + khung làm việc) NGOÀI màn hình bằng dữ liệu thật rồi xuất PNG —
 /// không chen vào màn hình người dùng. BARISTA_EMAIL (vai), BARISTA_SECTION (assistant | desk | messages | notices | thread | search | ws:<khoá>),
-/// BARISTA_SEARCH (chữ gõ sẵn ở ô tìm), BARISTA_OPEN ('truy_vấn {json}'), BARISTA_DARK=1.
+/// BARISTA_SEARCH (chữ gõ sẵn ở ô tìm), BARISTA_OPEN ('truy_vấn {json}'), BARISTA_SCREEN (khoá màn), BARISTA_DARK=1 | 0 (tối | sáng; trống = theo máy).
 @MainActor
 enum ShellSnapshot {
     static func run(into dir: URL) async {
@@ -936,6 +936,7 @@ enum ShellSnapshot {
         case let s where s.hasPrefix("ws:"): desk.section = .workspace(String(s.dropFirst(3)))
         default: desk.section = .messages
         }
+        desk.openDevScreen()
         let height = Double(env["BARISTA_SNAPSHOT_HEIGHT"] ?? "") ?? 900   // cao hơn để thấy cả thẻ dài (vd màn điều hành)
         let width = Double(env["BARISTA_SNAPSHOT_WIDTH"] ?? "") ?? 1440   // hẹp hơn để kiểm chữ không đè nhau ở khổ nhỏ
         let view = DeskShell(alwaysRail: true).environment(desk).frame(width: width, height: height)

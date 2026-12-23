@@ -909,7 +909,7 @@ async def overview(ctx: Ctx, inp: OverviewIn) -> dict[str, Any]:
 
     def delta(key: str, cur_v: int, prev_v: int) -> str:
         d = _pct(cur_v, prev_v)
-        return f"so kỳ trước {d:+.1f}%" if d is not None else ("kỳ trước chưa có số" if not prev_v else "")
+        return f"so kỳ trước {d:+.1f}%".replace(".", ",") if d is not None else ("kỳ trước chưa có số" if not prev_v else "")
 
     cpl = ratio(cur["spend"], cur["leads"])
     dl = delivery(cur["spend"], cur, hide=unsafe)

@@ -58,6 +58,12 @@ async def test_day_view_puts_team_members_side_by_side_with_kind_colours(co: dic
     assert {k["key"]: k["tone"] for k in b["kinds"]}["meeting"] == "purple"
 
 
+async def test_today_grid_always_reaches_the_current_time(co: dict[str, Any]) -> None:
+    b = _block(await q(co["who"]["nv1"], "schedule.calendar"))
+    now = datetime.fromisoformat(b["now"])
+    assert b["start"] == b["today"] and b["hours"][0] <= now.hour < b["hours"][1]   # 22 giờ đêm vẫn thấy vạch "bây giờ"
+
+
 async def test_staff_sees_own_lane_creates_own_events_and_cannot_move_others(co: dict[str, Any]) -> None:
     b = _block(await q(co["who"]["nv1"], "schedule.calendar", on=DAY.isoformat()))
     assert [ln["me"] for ln in b["lanes"]] == [True] and "who" not in b["nav"]
@@ -149,3 +155,39 @@ def test_understand_reads_vietnamese_day_time_and_length() -> None:
 async def test_understand_query_guesses_without_writing(co: dict[str, Any]) -> None:
     got = await q(co["who"]["admin"], "schedule.understand", text="mai 9h họp giao ban", on=DAY.isoformat())
     assert got["start"] == "09:00" and got["creator"] == "meeting" and got["creator_said"] is True
+
+
+async def test_month_pane_counts_days_with_the_same_reading_rights(co: dict[str, Any]) -> None:
+    """Lịch tháng cạnh màn Lịch: đủ tuần, chấm màu theo loại; người không đọc được chi tiết chỉ thấy chấm xám; "của tôi" không đếm lịch người khác."""
+    tn, nv1 = co["who"]["tn"], co["who"]["nv1"]
+    b = _block(await q(tn, "schedule.calendar", on=DAY.isoformat()))
+    link = b["nav"]["month"]
+    assert link["query"] == "schedule.month" and link["input"]["who"] == "team"   # màn đang xem cả đội ⇒ tháng cũng của cả đội
+    got = await q(tn, link["query"], on=DAY.isoformat(), **link["input"])
+    days = {d["on"]: d for d in got["days"]}
+    assert len(got["days"]) % 7 == 0 and date.fromisoformat(got["days"][0]["on"]).weekday() == 0
+    assert got["month"] == f"{DAY:%Y-%m}" and f"{DAY.replace(day=1)}" in days and got["prev"] < got["month"] < got["next"]
+    assert days[DAY.isoformat()]["count"] == 3 and "purple" in days[DAY.isoformat()]["tones"]   # họp đội (một mục dù ba người), đi gặp, trực tối
+    mine = {d["on"]: d for d in (await q(nv1, "schedule.month", on=DAY.isoformat(), who="team"))["days"]}
+    assert mine[DAY.isoformat()]["count"] == 2   # phạm vi "của mình": xin "cả đội" vẫn chỉ ra lịch của mình
+    nv3 = {d["on"]: d for d in (await q(co["who"]["admin"], "schedule.month", on=DAY.isoformat(), member_email=f"nv3@{co['domain']}"))["days"]}
+    assert nv3[DAY.isoformat()]["count"] == 1
+
+
+async def test_packs_write_a_small_note_under_each_day(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Điểm cắm ``schedule.day_notes``: hiện ở đầu cột và ô lịch tháng; hai gói cùng góp một ngày ⇒ giữ chữ của gói đầu, tên dịp nối lại."""
+    from barista.kernel.executor import Ctx
+
+    async def plugs(self: Ctx, point: str, /, **inp: Any) -> list[Any]:
+        if point != "schedule.day_notes":
+            return []
+        assert inp["since"] <= DAY < inp["until"]
+        return [[{"on": DAY, "short": "A1", "label": "Ngày A1", "name": "Dịp một"}],
+                [{"on": DAY.isoformat(), "short": "B", "label": "Ngày B", "name": "Dịp hai", "strong": True}]]
+
+    monkeypatch.setattr(Ctx, "plugs", plugs)
+    want = {"short": "A1", "label": "Ngày A1", "name": "Dịp một · Dịp hai", "strong": True}
+    p = co["who"]["nv1"]
+    assert [d["note"] for d in _block(await q(p, "schedule.calendar", on=DAY.isoformat()))["days"]] == [want]
+    days = {d["on"]: d for d in (await q(p, "schedule.month", on=DAY.isoformat()))["days"]}
+    assert days[DAY.isoformat()]["note"] == want and "note" not in days[(DAY + timedelta(days=1)).isoformat()]

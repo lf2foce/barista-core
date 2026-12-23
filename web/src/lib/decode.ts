@@ -38,7 +38,7 @@ import type {
   TableViews,
   Tabs,
   ThreadBlockData,
-  ThreadMsg, BlockSource, CalendarData, CalendarItem, TimelineData, TimelineGroup, TimelineItem, TimelineMilestone } from "./types";
+  ThreadMsg, BlockSource, CalendarData, CalendarDay, CalendarItem, CalendarMonth, TimelineData, TimelineGroup, TimelineItem, TimelineMilestone } from "./types";
 
 // Giải mã dung thứ: server chỉ được THÊM trường, nên mọi trường thiếu đều có mặc định; khối lạ / hỏng ⇒ { type: "unknown" }, không vỡ thẻ.
 
@@ -237,6 +237,22 @@ export function decodeCompact(raw: unknown): { compact?: Compact } {
 
 const keyedOpts = (v: unknown) => arr(v).map((x) => obj(x)).map((x) => ({ key: str(x.key), title: str(x.title) })).filter((x) => x.key);
 
+const dayOnly = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "");
+const calendarDay = (d: Record<string, unknown>): CalendarDay => {
+  const n = isObj(d.note) ? obj(d.note) : null;
+  return { on: dayOnly(d.on), label: str(d.label), off: str(d.off), ...(n && str(n.short) ? { note: { short: str(n.short), label: str(n.label), name: str(n.name), strong: bool(n.strong) } } : {}) };
+};
+
+/** Lịch tháng: thiếu tháng / không đủ tuần ⇒ null (app vẽ lịch tháng trơn). */
+export function decodeCalendarMonth(raw: unknown): CalendarMonth | null {
+  const o = obj(raw);
+  const days = arr(o.days).map((d) => obj(d)).filter((d) => dayOnly(d.on)).map((d) => ({
+    ...calendarDay(d), count: typeof d.count === "number" ? d.count : 0, tones: arr(d.tones).filter((t): t is string => typeof t === "string"),
+  }));
+  if (!/^\d{4}-\d{2}$/.test(str(o.month)) || !days.length || days.length % 7) return null;
+  return { month: str(o.month), title: str(o.title), prev: dayOnly(o.prev), next: dayOnly(o.next), days };
+}
+
 /** Lịch (0240): thiếu / sai ⇒ null (khối bị bỏ). Mục thiếu giờ ⇒ bỏ mục đó; chế độ lạ ⇒ Ngày. */
 export function decodeCalendar(raw: unknown): CalendarData | null {
   if (!isObj(raw)) return null;
@@ -290,7 +306,7 @@ export function decodeCalendar(raw: unknown): CalendarData | null {
     now: str(raw.now),
     tz: str(raw.tz),
     hours,
-    days: arr(raw.days).map((d) => obj(d)).filter((d) => day(d.on)).map((d) => ({ on: day(d.on), label: str(d.label), off: str(d.off) })),
+    days: arr(raw.days).map((d) => obj(d)).filter((d) => day(d.on)).map(calendarDay),
     lanes: arr(raw.lanes).map((l) => obj(l)).map((l) => ({ key: str(l.key), title: str(l.title), subtitle: str(l.subtitle), me: bool(l.me), email: str(l.email), ...(isObj(l.open) ? { open: l.open as Input } : {}) })),
     kinds: arr(raw.kinds).map((k) => obj(k)).map((k) => ({ key: str(k.key), label: str(k.label), tone: str(k.tone, "blue") })),
     items,
@@ -301,6 +317,7 @@ export function decodeCalendar(raw: unknown): CalendarData | null {
           prev: str(nav.prev),
           next: str(nav.next),
           views: keyed(nav.views),
+          ...(isObj(nav.month) && str(nav.month.query) ? { month: { query: str(nav.month.query), input: obj(nav.month.input) as Input } } : {}),
           ...(who ? { who: { param: str(who.param, "who"), current: str(who.current), options: keyed(who.options) } } : {}),
           ...(isObj(nav.unit) ? { unit: { param: str(obj(nav.unit).param, "team_code"), current: str(obj(nav.unit).current), options: arr(obj(nav.unit).options).map((x) => obj(x)).map((x) => ({ key: str(x.key), title: str(x.title) })) } } : {}),
         }

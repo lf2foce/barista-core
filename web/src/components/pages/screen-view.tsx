@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSpreadsheet, FileUp, Pencil, Sparkles } from "lucide-react";
+import { ChevronDown, FileSpreadsheet, FileUp, Pencil, Search, Sparkles } from "lucide-react";
 import { KbIntakeDialog } from "@/components/blocks/lazy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -18,8 +18,9 @@ import { Callout } from "@/components/blocks/misc";
 import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
 import { SoloScreenFrame, useFullFrame } from "@/components/desk/full-frame";
-import { FrameHeadProvider, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
+import { FrameHeadProvider, isCalendarPage, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
 import { selectClass } from "@/components/forms/form-body";
+import { Segmented } from "@/components/ui/segmented";
 import { DatePicker } from "@/components/forms/date-picker";
 import { CardView } from "./card";
 import { DetailView } from "./detail";
@@ -260,7 +261,7 @@ export function ScreenView({
       <div key={a.command + a.title} className="flex">
         <button type="button" className={cn(actionClass(a.style), "rounded-r-none")} onClick={() => desk.openForm(a, { onDone: changed })}>{a.title}</button>
         <DropdownMenu>
-          <DropdownMenuTrigger className={cn(actionClass(a.style), "rounded-l-none border-l border-white/30 px-1.5")} aria-label={`Thêm cách nhập: ${a.title}`}>▾</DropdownMenuTrigger>
+          <DropdownMenuTrigger className={cn(actionClass(a.style), "rounded-l-none px-1.5", a.style === "primary" ? "border-l border-white/30" : "border-l-0")} aria-label={`Thêm cách nhập: ${a.title}`}><ChevronDown className="size-3.5" aria-hidden /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
             <DropdownMenuItem onClick={() => desk.openForm(a, { onDone: changed })}>Nhập một</DropdownMenuItem>
             <DropdownMenuItem onClick={() => desk.openImport(a, changed)}>Nhập từ Excel…</DropdownMenuItem>
@@ -290,31 +291,23 @@ export function ScreenView({
   const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{inHead ? panel : null}{askEl}{inHead ? actionEls : null}</>, tools) : null;
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
-  const bar = !inHead && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
+  const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
+  const bar = !inHead && !flush && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
   const excelAt: "row" | "head" | "bar" = !table || table.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {headTools}
       {tabs ? (
-        <div className="flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg bg-surface2 p-0.5" role="tablist" aria-label={spec.title}>
-          {tabs.map((t) => {
-            const on = t.spec.key === spec.key;
-            return (
-              <button key={t.spec.key} type="button" role="tab" aria-selected={on} onClick={() => { if (!on) desk.switchScreen(spec, t.spec); }}
-                      className={cn("t14m whitespace-nowrap rounded-md px-3.5 py-1.5", on ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                {t.title}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented label={spec.title} value={spec.key} items={tabs.map((t) => ({ key: t.spec.key, title: t.title }))}
+                   onChange={(k) => { const t = tabs.find((x) => x.spec.key === k); if (t) desk.switchScreen(spec, t.spec); }} />
       ) : null}
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
         {inHead ? null : primary.map((f) => renderFilter(f))}
-        {inHead ? null : panel}
+        {inHead || flush ? null : panel}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {tools ? null : askEl}
-          {inHead ? null : actionEls}
+          {tools || flush ? null : askEl}
+          {inHead || flush ? null : actionEls}
           {excelAt === "bar" ? exportButton : null}
         </div>
       </div>
@@ -324,15 +317,8 @@ export function ScreenView({
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
       {(page?.kind === "card" || page?.kind === "table") && page.tabs ? (
         // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
-        <div className="flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg bg-surface2 p-0.5" role="tablist" aria-label="Trang">
-          {page.tabs.items.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={page.tabs!.current === t.key}
-                    onClick={() => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: t.key })); }}
-                    className={cn("t14m whitespace-nowrap rounded-md px-3.5 py-1.5", page.tabs!.current === t.key ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-              {t.title}
-            </button>
-          ))}
-        </div>
+        <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
+                   onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: k })); }} />
       ) : null}
       {page?.kind === "card" ? <CardView page={page} onChanged={changed} head={head} /> : null}
       {table ? (
@@ -342,18 +328,15 @@ export function ScreenView({
             b.type === "picker" ? <PickerBlock key={i} block={b} onChanged={changed} />
             : b.type === "callout" ? <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: changed })} />
             : null)}
-          <HeaderCharts page={table} />
           <KpiRow kpis={table.kpis} inset />
+          <HeaderCharts page={table} />
           {table.note ? <ClampNote text={table.note} /> : null}
           {/* hàng ngay TRÊN bảng: góc nhìn (nếu có) bên trái, Xuất Excel bên phải — nút thuộc về cái bảng nó xuất. Không có góc nhìn ⇒ `excelAt` */}
           {excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
           <div className={cn("flex flex-wrap items-center justify-between gap-2", (excelAt !== "row" || (!table.views && !canExport)) && "hidden")}>
             {table.views ? (
-              <div className="flex w-fit gap-0.5 rounded-lg bg-surface2 p-0.5" role="tablist" aria-label="Góc nhìn">
-                {([["table", "Bảng"], ...(table.views.board ? [["board", "Kanban"]] : []), ...(table.views.calendar ? [["calendar", "Lịch"]] : []), ...(table.views.timeline ? [["timeline", "Dòng thời gian"]] : [])] as [string, string][]).map(([k, label]) => (
-                  <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn("t12m rounded-md px-3 py-1", mode === k ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}</button>
-                ))}
-              </div>
+              <Segmented label="Góc nhìn" size="sm" value={mode} onChange={setMode}
+                         items={[{ key: "table", title: "Bảng" }, ...(table.views.board ? [{ key: "board", title: "Kanban" }] : []), ...(table.views.calendar ? [{ key: "calendar", title: "Lịch" }] : []), ...(table.views.timeline ? [{ key: "timeline", title: "Dòng thời gian" }] : [])]} />
             ) : <span />}
             {exportButton}
           </div>
@@ -422,7 +405,7 @@ export function ScreenView({
       <aside className="flex shrink-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={() => setSideOpen((v) => !v)} aria-expanded={sideOpen} className="t12m rounded px-1 text-left text-foreground md:pointer-events-none md:text-muted-foreground">
-            Bộ lọc<span className="ml-1 text-muted-foreground md:hidden" aria-hidden>{sideOpen ? "▴" : "▾"}</span>
+            Bộ lọc<ChevronDown className={cn("ml-1 inline size-3.5 text-muted-foreground transition-transform md:hidden", sideOpen && "rotate-180")} aria-hidden />
           </button>
           {spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
             <button type="button" onClick={() => setFilters(Object.fromEntries(spec.filters.filter((f) => f.default !== undefined && f.default !== null).map((f) => [f.key, f.default!])) as Input)}
@@ -439,7 +422,7 @@ export function ScreenView({
   // đầu thẻ chỉ một màn nhận (màn này) ⇒ cây con (thẻ lồng, chi tiết…) thấy null
   const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{body}</ScreenFiltersContext.Provider></FrameHeadProvider>;
   // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI / khung app riêng) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
-  return full && !selfFramed ? <SoloScreenFrame>{framed}</SoloScreenFrame> : framed;
+  return full && !selfFramed ? <SoloScreenFrame flush={flush} tools={flush ? <>{panel}{askEl}{actionEls}</> : null}>{framed}</SoloScreenFrame> : framed;
 }
 
 function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; stacked?: boolean }) {
@@ -453,11 +436,15 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
     return text(value);
   }, [draft, f.kind, value]);
   const id = `flt-${f.key}`;
-  const row = stacked ? "t12 flex flex-col items-stretch gap-1 text-muted-foreground" : "t12 flex items-center gap-1.5 text-muted-foreground";   // cột lọc bên trái: nhãn trên, ô dưới, rộng hết cột
+  // cột lọc bên trái (`stacked`): nhãn trên, ô dưới, rộng hết cột. Hàng lọc trên đầu: nhãn nằm TRONG ô ("Trạng thái  Chưa thu") — một viên một điều kiện
+  const row = stacked ? "t12 flex flex-col items-stretch gap-1 text-muted-foreground"
+    : "t12 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-input bg-field pl-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40";
+  const bare = "h-full rounded-lg border-0 bg-transparent pl-0 focus-visible:ring-0";
+  const name = <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>;
   if (f.kind === "bool") {
     // vd kb.search include_history: "Gồm bản cũ / hết hiệu lực"
     return (
-      <label className={row} htmlFor={id}>
+      <label className={stacked ? row : cn(row, "pr-2.5")} htmlFor={id}>
         <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={value === true} onChange={(e) => onApply(e.target.checked ? true : undefined)} />
         {f.label}
       </label>
@@ -466,8 +453,8 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
   if (options) {
     return (
       <label className={row} htmlFor={id}>
-        <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>
-        <select id={id} className={cn(selectClass, "t12 h-8 text-foreground", stacked ? "w-full" : "w-auto max-w-[220px] truncate")} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
+        {name}
+        <select id={id} className={cn(selectClass, "t12m h-8 text-foreground", stacked ? "w-full" : cn(bare, "w-auto max-w-[220px]"))} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
           {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
@@ -478,8 +465,8 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
     // ngày: ô chọn ngày dùng chung (lịch thả xuống); giá trị gửi lên là ISO yyyy-mm-dd (lõi nhận)
     return (
       <label className={row} htmlFor={id}>
-        <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>
-        <DatePicker id={id} size="sm" value={text(value)} placeholder="Chọn ngày" onChange={(v) => onApply(v)} className={stacked ? "w-full" : "w-36"} />
+        {name}
+        <DatePicker id={id} size="sm" value={text(value)} placeholder={stacked ? "Chọn ngày" : "Tất cả"} onChange={(v) => onApply(v)} className={stacked ? "w-full" : cn(bare, "min-w-24 pr-2")} />
       </label>
     );
   }
@@ -491,17 +478,21 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
     else if (f.kind === "number" && Number.isFinite(Number(t))) onApply(Number(t));
     else onApply(t);
   };
+  // ô TÌM (kiểu Apple): kính lúp + tên ô làm chữ gợi ý, không nhãn riêng — trước đây ô tìm ghi "Tất cả"
+  const search = !stacked && f.kind !== "number" && f.kind !== "money" && (f.key === "q" || /^Tìm/.test(f.label));
   return (
     <label className={row} htmlFor={id}>
-      <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>
+      {search ? <Search className="size-3.5 shrink-0" aria-hidden /> : name}
       <input
         id={id}
+        type={search ? "search" : undefined}
+        aria-label={search ? f.label : undefined}
         value={shown}
-        placeholder={f.placeholder || (f.kind === "money" ? "VD 4,5 tỷ" : "Tất cả")}
+        placeholder={f.placeholder || (f.kind === "money" ? "VD 4,5 tỷ" : search ? f.label : "Tất cả")}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        className={cn("t12 h-8 rounded-lg border border-input bg-field px-2 text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40", stacked ? "w-full" : f.kind === "number" ? "w-16" : "w-36")}
+        className={cn("t12 h-8 text-foreground outline-none", stacked ? "w-full rounded-lg border border-input bg-field px-2 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40" : cn(bare, "pr-2.5", f.kind === "number" ? "t12m w-12" : search ? "w-48" : "w-32"))}
       />
     </label>
   );

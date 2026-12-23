@@ -1,6 +1,5 @@
 "use client";
 
-import { Layers } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { undoOutcome } from "@/lib/autonomy";
@@ -25,7 +24,7 @@ import { WorkspaceColumn } from "./workspace-column";
 
 /**
  * Khung kiểu Lark như app Mac (Rail.swift DeskShell): THANH BÊN TRÁI chọn mục → CỘT GIỮA đổi theo mục (trợ lý / tin nhắn / phân hệ) →
- * KHUNG LÀM VIỆC bên phải giữ nguyên. Dưới 980px: thanh + MỘT ngăn (cột, hoặc khung làm việc có nút quay lại) + nút nổi "Khung làm việc · N".
+ * KHUNG LÀM VIỆC bên phải giữ nguyên. Dưới 980px: thanh + MỘT ngăn (cột, hoặc khung làm việc có nút quay lại) — vào khung bằng cách bấm thẻ trong chat hoặc màn trong menu.
  */
 export function DeskApp() {
   return (
@@ -111,16 +110,6 @@ function Shell() {
       >
         {sec.kind === "assistant" ? <ChatColumn /> : sec.kind === "desk" ? <DeskColumn /> : sec.kind === "messages" ? <MessagesColumn /> : <WorkspaceColumn wsKey={sec.key} />}
         <ColumnResizer w={colWidth} />
-        {desk.canvas.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => desk.setNarrowShowsCanvas(true)}
-            className="t14m absolute right-4 bottom-[76px] z-10 inline-flex items-center gap-2 rounded-full bg-primary px-3.5 py-2.5 text-white shadow-lg min-[980px]:hidden"
-          >
-            <Layers className="size-4" aria-hidden />
-            Khung làm việc · {desk.canvas.length}
-          </button>
-        ) : null}
       </div>
       <div className={cn("relative min-h-0 min-w-0 flex-1 min-[980px]:block", showRight ? "block" : "hidden")}>
         {detail ? <MessagesDetail /> : <CanvasView />}

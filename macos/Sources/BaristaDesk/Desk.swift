@@ -571,6 +571,15 @@ final class Desk {
         activeId = item.id
     }
 
+    /// Dev / nghiệm thu: BARISTA_SCREEN='<khoá màn>' (kèm BARISTA_SCREEN_INPUT='{"view":"week"}') ⇒ mở thẳng màn đó (có bộ lọc của màn, khác BARISTA_OPEN chỉ mở một thẻ).
+    func openDevScreen() {
+        guard let key = ProcessInfo.processInfo.environment["BARISTA_SCREEN"], !key.isEmpty,
+              let ws = manifest?.workspaces.first(where: { $0.screens.contains { $0.key == key } }), var s = ws.screens.first(where: { $0.key == key }) else { return }
+        if let raw = ProcessInfo.processInfo.environment["BARISTA_SCREEN_INPUT"], let input = try? JSONDecoder().decode(Input.self, from: Data(raw.utf8)) { s.input = input }
+        section = .workspace(ws.key)
+        open(.screen(s), show: true)
+    }
+
     /// Khoá màn của mục đang mở (``screen:<truy vấn>:<khoá>``) — để mục menu có nhóm tab sáng khi đang ở một tab của nó.
     var activeScreenKey: String? {
         guard let id = activeId, id.hasPrefix("screen:") else { return nil }

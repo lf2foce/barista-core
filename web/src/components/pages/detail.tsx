@@ -11,6 +11,7 @@ import * as fmt from "@/lib/format";
 import type { ActionSpec, DetailField, DetailLink, DetailOriginal, DetailPage, DetailSection, SectionTable, Sheet } from "@/lib/types";
 import { actionClass, CopyButton } from "@/components/primitives";
 import { Markdown } from "@/components/markdown";
+import { Segmented } from "@/components/ui/segmented";
 import { useDesk } from "@/components/desk/desk-context";
 import { cn } from "@/lib/utils";
 
@@ -106,16 +107,10 @@ export function DetailView({ page, onClose, onChanged }: { page: DetailPage; onC
         </div>
       ) : null}
       {page.original ? (
-        <div className="flex w-fit gap-0.5 rounded-lg bg-surface2 p-0.5" role="tablist" aria-label="Góc nhìn tài liệu">
-          {(extracted
-            ? [["original", page.original.title], ["content", "Văn bản trích"]]
-            : [["content", page.sheet ? "Tờ giấy" : "Nội dung"], ["original", page.original.title]]).map(([k, label]) => (
-            <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k as "original" | "content")}
-                    className={cn("t12m rounded-md px-3 py-1", view === k ? "bg-surface shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented label="Góc nhìn tài liệu" size="sm" value={view} onChange={setView}
+                   items={extracted
+                     ? [{ key: "original", title: page.original.title }, { key: "content", title: "Văn bản trích" }]
+                     : [{ key: "content", title: page.sheet ? "Tờ giấy" : "Nội dung" }, { key: "original", title: page.original.title }]} />
       ) : null}
       {page.original && view === "original" ? <OriginalViewer original={page.original} /> : null}
       {!page.original || view === "content" ? (

@@ -54,7 +54,7 @@ export function Empty({ text, children }: { text: string; children?: React.React
   return (
     <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-muted-foreground">
       <Inbox className="size-8" aria-hidden />
-      <p className="t14 max-w-prose">{text}</p>
+      <p className="t14 max-w-prose text-balance">{text}</p>
       {children ? <div className="mt-1 flex flex-wrap justify-center gap-2">{children}</div> : null}
     </div>
   );

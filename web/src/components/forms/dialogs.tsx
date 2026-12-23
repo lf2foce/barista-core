@@ -1,8 +1,7 @@
 "use client";
 
-import { cn } from "@/lib/utils";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Pill, ErrorLine } from "@/components/primitives";
@@ -13,7 +12,7 @@ import { undoOfOutput } from "@/lib/autonomy";
 import { saveBlob } from "@/lib/download";
 import { menuChanged, resultView } from "@/lib/form";
 import type { ImportReport } from "@/lib/types";
-import { useDesk, type FormRequest, type ImportRequest, type PageRequest } from "@/components/desk/desk-context";
+import { cardId, useDesk, type FormRequest, type ImportRequest, type PageRequest } from "@/components/desk/desk-context";
 import { FormBody } from "./form-body";
 import { ImportWizard } from "@/components/blocks/lazy";
 
@@ -89,15 +88,24 @@ function FormDialog({ req }: { req: FormRequest }) {
 
 /** Mở chi tiết từ một dòng / nút (OpenSheet.swift): trang chi tiết hoặc thẻ trong hộp thoại lớn. */
 function PageDialog({ req }: { req: PageRequest }) {
-  const { closePage } = useDesk();
+  const { closePage, openCard } = useDesk();
   const { page, error, errorAt, loading, reload, more } = usePage(req.query, req.input);
+  // Văn bản Word và Soạn với AI cần chỗ, và cần ở lại khi đổi màn ⇒ thành một thẻ của khung làm việc, không nhốt trong hộp thoại
+  const roomy = page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || (b.type === "word" && !!b.documentId));
+  const card = roomy && page ? { id: cardId(req.query, req.input), kind: "page" as const, title: page.title || req.title, query: req.query, input: req.input, page } : null;
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!card || moved.current) return;
+    moved.current = true;
+    openCard(card, true);
+    closePage(req.id);
+  });
   useReloadAfterChild(reload, req.id);
-  // Soạn với AI / văn bản mở vào màn Soạn thảo (agent bên trái + văn bản bên phải): hai cột cần chỗ
-  const wide = page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || (b.type === "word" && !!b.studio && !!b.documentId));
   const guard = useOpenGuard(() => closePage(req.id));
+  if (card) return null;
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
-      <DialogContent className={cn("flex max-h-[90vh] min-h-[50vh] flex-col", wide ? "sm:max-w-6xl" : "sm:max-w-3xl")} showCloseButton
+      <DialogContent className="flex max-h-[90vh] min-h-[50vh] flex-col sm:max-w-3xl" showCloseButton
         onMouseDownCapture={guard.onMouseDownCapture}>
         <DialogHeader>
           <DialogTitle className="t20 pr-8">{page?.title || req.title || "Chi tiết"}</DialogTitle>

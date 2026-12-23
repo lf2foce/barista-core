@@ -48,6 +48,8 @@ function readRailHidden(): boolean {
 // tờ giấy ĐANG LẬP (0251 lát 2): mỗi lần trợ lý sửa lại phát một thẻ trang mới ⇒ cùng một tờ giấy = MỘT ô trên khung (theo truy vấn + đầu vào), tự tải lại
 export const cardItemId = (c: ChatCard) =>
   c.page?.kind === "detail" && c.page.sheet?.compose && c.query ? `live:${c.query}:${JSON.stringify(c.input ?? {})}` : `card:${c.id}`;
+/** Mã thẻ mở từ một truy vấn: cùng truy vấn + đầu vào ⇒ cùng một thẻ (mở lại không nhân đôi). */
+export const cardId = (query: string, input: Input) => `open:${query}?${Object.keys(input).sort().map((k) => `${k}=${String(input[k])}`).join("&")}`;
 export const screenItemId = (s: ScreenSpec) => `screen:${s.query}:${s.key}`;
 
 type DeskValue = {
@@ -62,6 +64,8 @@ type DeskValue = {
   /** Mở màn lên khung làm việc và TẢI LẠI nếu đang mở (trình tạo app vừa sửa xong — 0098). */
   openScreenFresh: (spec: ScreenSpec) => void;
   /** Tải lại TẠI CHỖ thẻ đang mở (nút ⟳ trên tiêu đề thẻ). */
+  /** Đổi tên thẻ đang mở (vd vừa đổi tên văn bản bên trong). */
+  retitleItem: (id: string, title: string) => void;
   refreshItem: (id: string) => void;
   /** Phóng to khung làm việc: ẩn thanh bên + cột trái, khung chiếm trọn chiều ngang (Esc thu về). Chỉ phiên, không lưu. */
   canvasMax: boolean;
@@ -260,6 +264,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     setActiveId(toId);
   }, []);
   const refreshItem = useCallback((id: string) => setCanvas((cur) => cur.map((c) => (c.id === id ? ({ ...c, rev: (c.rev ?? 0) + 1 } as CanvasItem) : c))), []);
+  const retitleItem = useCallback((id: string, title: string) => setCanvas((cur) => cur.map((c) => (c.id === id && c.kind === "card" ? { ...c, card: { ...c.card, title } } : c))), []);
   const [canvasMax, setCanvasMax] = useState(false);
   const toggleCanvasMax = useCallback(() => setCanvasMax((m) => !m), []);
   useEffect(() => {
@@ -332,8 +337,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const page = await api.query(query, input);
-        const key = Object.keys(input).sort().map((k) => `${k}=${String(input[k])}`).join("&");
-        openCard({ id: `open:${query}?${key}`, kind: "page", title: page.title || title, query, input, page }, reveal);
+        openCard({ id: cardId(query, input), kind: "page", title: page.title || title, query, input, page }, reveal);
       } catch (e) {
         show(e instanceof Error ? e.message : "Không mở được", true);
       }
@@ -583,7 +587,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const value: DeskValue = {
     manifest, loadError, session, reloadManifest,
-    canvas, activeId, setActiveId, openItem, openScreen, openCard, closeItem, clearCanvas, screenFor, openTarget, quickScreens, screenByKey, switchScreen, openScreenFresh, refreshItem, canvasMax: canvasMax && canvas.length > 0, toggleCanvasMax,
+    canvas, activeId, setActiveId, openItem, openScreen, openCard, closeItem, clearCanvas, screenFor, openTarget, quickScreens, screenByKey, switchScreen, openScreenFresh, refreshItem, retitleItem, canvasMax: canvasMax && canvas.length > 0, toggleCanvasMax,
     section, select, railHidden, toggleRail, messagesPane, setMessagesPane, talk, refreshTalk, openTalk, closeTalk, talkOpenSubject,
     inspectorOpen, setInspectorOpen,
     narrowShowsCanvas, setNarrowShowsCanvas,

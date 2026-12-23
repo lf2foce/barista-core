@@ -1,6 +1,6 @@
 "use client";
 
-import { Pin } from "lucide-react";
+import { ChevronRight, Pin } from "lucide-react";
 import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { IconTile, screenTint } from "@/components/icons";
@@ -25,8 +25,8 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
           const Wrap = fold ? "details" : "div";
           return (
           <section key={g || "_"} aria-label={g || w?.title}>
-            <Wrap {...(fold ? { open: screens.some((s) => s.group === g && tabGroupHas(s, activeKey(desk.activeId))) } : {})}>
-            {g ? (fold ? <summary className="t12m cursor-pointer select-none px-3 pt-3 pb-1 text-muted-foreground">{g} · {screens.filter((s) => s.group === g).length} màn</summary> : <h3 className="t12m px-3 pt-3 pb-1 text-muted-foreground">{g}</h3>) : null}
+            <Wrap className={fold ? "group/fold" : undefined} {...(fold ? { open: screens.some((s) => s.group === g && tabGroupHas(s, activeKey(desk.activeId))) } : {})}>
+            {g ? (fold ? <summary className="t12m mt-2 flex cursor-pointer list-none items-center gap-1.5 rounded-md px-3 py-1.5 text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">{g}<span className="tnum opacity-70">{screens.filter((s) => s.group === g).length}</span><ChevronRight className="ml-auto size-3.5 transition-transform group-open/fold:rotate-90" aria-hidden /></summary> : <h3 className="t12m px-3 pt-3 pb-1 text-muted-foreground">{g}</h3>) : null}
             <ul>
               {screens
                 .filter((s) => s.group === g)

@@ -53,6 +53,11 @@ describe("thẻ trợ lý đã tự làm + đề xuất một chạm (0144)", ()
     expect(opensOnCanvas(card({ kind: "proposal", resumable: true }))).toBe(false);
     expect(opensOnCanvas(card({ kind: "proposal" }))).toBe(true);   // thẻ cũ không quyết được trong chat ⇒ vẫn mở khung
   });
+  it("câu trả lời là một trang ⇒ khung lớn đổi sang nó, kể cả khi trong chat đã có bản gọn; bảng rỗng thì thôi", () => {
+    const table = { kind: "table", title: "T", columns: [], kpis: [], empty: "", row_key: "id", rows: [{ id: "1", values: {} }] } as unknown as ChatCard["page"];
+    expect(opensOnCanvas(card({ kind: "page", page: table, preview: table }))).toBe(true);
+    expect(opensOnCanvas(card({ kind: "page", page: { ...table, rows: [] } as ChatCard["page"], preview: table }))).toBe(false);
+  });
   it("Hoàn tác: ok ⇒ Đã hoàn tác; việc đã được sửa sau đó ⇒ lỗi giữ nguyên lời server", () => {
     expect(undoOutcome("ok", "")).toEqual({ phase: "undone", message: "Đã hoàn tác" });
     const conflict = undoOutcome("conflict", "Việc đã được sửa sau đó — không hoàn tác để khỏi đè thay đổi mới. Mở việc để xem.");
