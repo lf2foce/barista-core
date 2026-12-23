@@ -412,7 +412,7 @@ async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: 
     app ghi request.json → lượt hẹn giờ kế nhận và cài → status.json mới → app thấy "đang dùng bản mới nhất". Hai phía trước giờ chỉ được test riêng."""
     from barista.config import settings
     from barista.kernel import instance_update
-    from barista.modules import admin
+    from barista.modules.admin import instance
 
     root, calls = _root(repo), []
     monkeypatch.setattr(settings, "updates_dir", str(root / "updates"))
@@ -424,11 +424,11 @@ async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: 
         (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))
 
     assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                    # lượt hẹn giờ 1: có bản mới, chưa ai cho phép
-    row = admin._instance_row()
+    row = instance._instance_row()
     assert row["state"] == "available" and row["release"] == SHA and calls == []
     instance_update.request("Quản trị", "Công ty Mẫu", NOW, row["release"])                       # người bấm Cập nhật
-    assert admin._instance_row()["state"] == "requested"
+    assert instance._instance_row()["state"] == "requested"
     assert updates.apply(inst, store, root, ship, now=NOW + timedelta(minutes=5))["done"]         # lượt hẹn giờ 2: nhận yêu cầu, cài
     assert calls == [SHA] and not (root / "updates" / "request.json").exists()
-    row = admin._instance_row()
+    row = instance._instance_row()
     assert row["state"] == "current" and row["release"] == "" and "Yêu cầu" not in row["note"]

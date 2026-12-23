@@ -173,7 +173,7 @@ async def test_who_placed_the_member_and_who_made_them_lead_are_both_kept(who: W
 async def test_every_approval_that_sets_a_lead_names_the_lead_it_replaces(who: Who) -> None:
     """Một đội một trưởng (0256) ⇒ đặt trưởng mới là thay người đang giữ. Ba đường đặt trưởng (ghi trưởng đội, sửa người dùng, thêm vào đội) cùng nói rõ
     trên phiếu duyệt ai bị thay — người duyệt quyết cả hai việc. (Đọc đúng câu mà phiếu dùng: hàm ``sensitive`` của từng lệnh.)"""
-    from barista.modules import admin as admin_mod
+    from barista.modules.admin import people
 
     admin = await who("admin")
     code = await _team(admin)
@@ -181,9 +181,9 @@ async def test_every_approval_that_sets_a_lead_names_the_lead_it_replaces(who: W
     await approved(admin, "admin.set_team_lead", team_code=code, email=old.email)
     async with db.tenant_tx(admin, read_only=True) as conn:
         ctx = core_ctx(conn, admin, module="admin")
-        texts = [await admin_mod._team_lead_access(ctx, admin_mod.TeamLead(team_code=code, email=a.email)),
-                 await admin_mod._member_access(ctx, admin_mod.UpdateMember(email=b.email, is_lead=True)),
-                 await admin_mod._add_team_access(ctx, admin_mod.AddTeam(email=c.email, team_code=code, is_lead=True))]
-        same = await admin_mod._team_lead_access(ctx, admin_mod.TeamLead(team_code=code, email=old.email))
+        texts = [await people._team_lead_access(ctx, people.TeamLead(team_code=code, email=a.email)),
+                 await people._member_access(ctx, people.UpdateMember(email=b.email, is_lead=True)),
+                 await people._add_team_access(ctx, people.AddTeam(email=c.email, team_code=code, is_lead=True))]
+        same = await people._team_lead_access(ctx, people.TeamLead(team_code=code, email=old.email))
     assert all(t and f"thay {old.name}" in t for t in texts), texts
     assert same is not None and "thay" not in same                                  # đặt lại chính người đang giữ: không "thay" ai

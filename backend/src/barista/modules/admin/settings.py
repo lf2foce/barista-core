@@ -1,0 +1,555 @@
+"""Hồ sơ, nhận diện, công tắc, việc tự chạy, trường riêng, múi giờ, quốc gia của công ty."""
+
+import base64
+import re
+from typing import Any, Literal
+
+from psycopg.types.json import Jsonb
+
+from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, files, ui
+from barista.kernel import background, clock, company_settings, extra_fields, operator_door, registry, vocab
+from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
+from barista.kernel.text import code_from_name
+from barista.modules.admin.base import _enabled, _forget_vocab, m
+
+# ── Câu hỏi cấu hình khi đưa công ty vào dùng (``Pack(questions=…)`` + cài đặt công ty 0128) — người và agent cấu hình cùng đọc ──
+
+async def _current(ctx: Ctx, key: str, settings: dict[str, bool], grants: dict[tuple[str, str], dict[str, Any]], hints: dict[str, int]) -> str:
+    kind, _, rest = key.partition(":")
+    if kind == "grant":
+        role, _, res = rest.partition(":")
+        g = grants.get((role, res))
+        return f"{g['scope']}:{'/'.join(g['actions'])}" if g else "không có"
+    if kind == "setting":
+        s = company_settings.SETTINGS.get(rest)
+        return ("on" if settings.get(rest, s.default) else "off") if s else ""
+    if kind == "hints":
+        n = sum(hints.values()) if rest == "*" else hints.get(rest, 0)
+        return f"{n} câu đã sửa / thêm" if n else "mặc định"
+    return ""
+
+
+@m.query("config_questions", resource="core.audit", title="Câu hỏi cấu hình công ty")
+async def config_questions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Câu hỏi khi đưa công ty vào dùng — gói đang bật khai (``Pack(questions=…)``) + mỗi cài đặt công ty (0128) một câu: câu nghiệp vụ, lựa chọn
+    + ý nghĩa, mặc định + lý do, ai quyết, giá trị hiện tại, lệnh ghi. Chỉ ĐỌC: ghi bằng đúng lệnh ở cột cuối (qua executor, quyền người bấm)."""
+    on = await _enabled(ctx)
+    settings = await company_settings.values(ctx.conn, ctx.p.tenant_id)
+    grants = {(g["role"], g["resource"]): g for g in await ctx.all("SELECT role, resource, scope, actions FROM core.grants")}
+    hints = {r["role"]: r["n"] for r in await ctx.all("SELECT role, count(*) AS n FROM core.role_hints GROUP BY role")}
+    rows = []
+    for pack, q in registry.questions(on):
+        rows.append({"id": q.key, "topic": q.topic or registry.pack_title(pack), "ask": q.ask,
+                     "options": " · ".join(f"{v}: {m_}" for v, m_ in q.options), "default": q.default, "why": q.why, "decider": q.decider,
+                     "current": await _current(ctx, q.key, settings, grants, hints), "command": q.command, "key": q.key})
+    for k, st in company_settings.SETTINGS.items():
+        if registry.MODULE_PACK.get(st.module, "base") in on:
+            rows.append({"id": f"setting:{k}", "topic": "Cài đặt công ty", "ask": st.label + "?", "options": f"on: {st.help} · off: không",
+                         "default": "on" if st.default else "off", "why": "Mặc định của gói " + registry.pack_title(registry.MODULE_PACK.get(st.module, "base")),
+                         "decider": "quản trị", "current": "on" if settings.get(k, st.default) else "off", "command": "admin.set_setting",
+                         "key": f"setting:{k}"})
+    return ui.table(rows, [ui.col("topic", "Nhóm", width=130), ui.col("ask", "Câu hỏi", width=320), ui.col("options", "Lựa chọn", width=360),
+                           ui.col("default", "Mặc định"), ui.col("why", "Vì sao mặc định", width=300), ui.col("decider", "Ai quyết"),
+                           ui.col("current", "Đang"), ui.col("command", "Lệnh ghi"), ui.col("key", "Khoá cấu hình", width=220)],
+                    title="Câu hỏi cấu hình công ty", limit=1000,
+                    note="Mỗi câu một cấu hình đã có: trả lời ⇒ ghi bằng lệnh ở cột “Lệnh ghi” (trợ lý chỉ đề xuất, đổi quyền qua chủ tài khoản duyệt). "
+                         "Câu công ty cần mà không có ở đây là việc xây thêm năng lực, không phải cấu hình.")
+
+
+@m.query("profile", resource="core.admin", title="Hồ sơ công ty cho trợ lý")
+async def profile(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Một dòng: câu "công ty làm gì" trợ lý mở đầu bằng (nút Sửa điền sẵn câu hiện tại)."""
+    r = await ctx.one("SELECT about, updated_at FROM core.tenant_profile") or {"about": "", "updated_at": None}
+    return ui.table([{"id": "profile", "about": r["about"], "updated_at": r["updated_at"]}],
+                    [ui.col("about", "Công ty làm gì (trợ lý mở đầu bằng câu này)", width=520), ui.col("updated_at", "Cập nhật", "datetime")],
+                    title="Hồ sơ công ty cho trợ lý",
+                    note="Phần nghiệp vụ trợ lý tự theo các gói đang bật — ở đây chỉ ghi công ty làm gì, không ghi chỉ dẫn cho trợ lý.")
+
+
+class Profile(Input):
+    about: str = field("Công ty làm gì (một câu cho trợ lý)", "", kind="textarea", max_length=600,
+                       example="công ty dịch vụ — phân phối [[offering|l]] cho khách doanh nghiệp",
+                       help="Trợ lý mở đầu bằng câu này; phần nghiệp vụ tự theo các gói đang bật. Không ghi chỉ dẫn cho trợ lý ở đây.")
+
+
+@m.command("set_profile",
+           purpose="Cho trợ lý biết công ty làm gì để trả lời đúng ngành nghề.", reversible="Chạy lại lệnh với câu giới thiệu cũ",
+           resource="core.admin", action="manage", title="Giới thiệu công ty cho trợ lý", agent="deny")
+async def set_profile(ctx: Ctx, inp: Profile) -> dict[str, Any]:
+    """Cấu hình RIÊNG của công ty (0056) — không viết cứng ngành trong code. Trợ lý không tự sửa lời dặn của chính nó."""
+    was = await ctx.val("SELECT about FROM core.tenant_profile") or ""
+    await ctx.exec("""INSERT INTO core.tenant_profile (about, updated_by) VALUES (%s, core.me())
+                      ON CONFLICT (tenant_id) DO UPDATE SET about = EXCLUDED.about, updated_by = EXCLUDED.updated_by, updated_at = now()""",
+                   (inp.about.strip(),))
+    return {"summary": "Đã lưu giới thiệu công ty cho trợ lý", "subject": {"label": "Giới thiệu công ty cho trợ lý", "open": None},
+            "changes": [{"label": "Giới thiệu", "before": was[:200], "after": inp.about.strip()[:200]}] if was != inp.about.strip() else []}
+
+
+# ── Nhận diện thương hiệu công ty (ADR 0249 lát 2): MỘT bộ cho mọi thứ công ty phát ra (ấn phẩm, giấy tờ, Word) — trước nằm riêng ở Soạn với AI ──
+
+LOGO_MAX = 500 * 1024
+
+
+async def _brand_row(ctx: Ctx) -> dict[str, Any]:
+    r = await ctx.one("SELECT primary_color, font, footer, logo_file_id, logo_filename, updated_at FROM admin.brand")
+    return {**company_settings.BRAND_DEFAULT, "logo_file_id": None, "logo_filename": "", "updated_at": None, **(r or {})}
+
+
+@m.query("brand_view", resource="core.admin", action="manage", title="Nhận diện thương hiệu")
+async def brand_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Một dòng: màu chính, phông, chân trang, logo của công ty — ấn phẩm, giấy tờ, Word xuất ra theo bộ này (nút Sửa điền sẵn giá trị hiện tại)."""
+    b = await _brand_row(ctx)
+    return ui.table([{"id": "brand", "primary_color": b["primary_color"], "color": f"#{b['primary_color']}", "font": b["font"], "footer": b["footer"],
+                      "logo": b["logo_filename"] or "(chưa có)", "updated_at": b["updated_at"]}],
+                    [ui.col("color", "Màu chính"), ui.col("font", "Phông chữ"), ui.col("footer", "Chân trang", width=320), ui.col("logo", "Logo"),
+                     ui.col("updated_at", "Cập nhật", "datetime")],
+                    title="Nhận diện thương hiệu",
+                    note="Dùng chung cho mọi thứ công ty xuất ra: ấn phẩm (tờ rơi, tờ giới thiệu, slide), giấy tờ, file Word.")
+
+
+class SetBrand(Input):
+    primary_color: str = field("Màu chính (hex)", "1F4E79", max_length=7, example="1F4E79")
+    font: Literal["Arial", "Calibri", "Times New Roman", "Roboto", "Be Vietnam Pro"] = field(
+        "Phông chữ", "Arial", options={f: f for f in company_settings.FONTS})
+    footer: str = field("Chân trang", "", max_length=200, example="Công ty CP Mẫu · 010 000 0000 · mau.example")
+    logo_b64: str = field("Logo (PNG / JPEG, base64)", "", hidden=True, max_length=700_000)
+    logo_filename: str = field("Tên tệp logo", "", hidden=True, max_length=120)
+
+
+@m.command("set_brand",
+           purpose="Để ấn phẩm, giấy tờ và tệp Word công ty phát ra mang đúng màu, phông, chân trang và logo.", reversible="Chạy lại lệnh với màu, phông, chân trang cũ (logo cũ phải gửi lại)",
+           resource="core.admin", action="manage", title="Sửa nhận diện thương hiệu", agent="propose")
+async def set_brand(ctx: Ctx, inp: SetBrand) -> dict[str, Any]:
+    """Màu / phông / chân trang / logo của công ty. Logo mới thay logo cũ (logo cũ được thu hồi ở kho tệp); không gửi logo ⇒ giữ logo đang có."""
+    color = inp.primary_color.removeprefix("#").upper()
+    if not re.fullmatch(r"[0-9A-F]{6}", color):
+        raise Invalid("Màu viết dạng hex 6 ký tự, vd 1F4E79")
+    logo_id = None
+    if inp.logo_b64:
+        if not inp.logo_filename.lower().endswith((".png", ".jpg", ".jpeg")):
+            raise Invalid("Logo nhận PNG / JPEG")
+        try:
+            raw = base64.b64decode(inp.logo_b64, validate=True)
+        except ValueError:
+            raise Invalid("Logo hỏng (base64)") from None
+        stored = await files.put(ctx, raw, inp.logo_filename, "image/png" if inp.logo_filename.lower().endswith(".png") else "image/jpeg", max_bytes=LOGO_MAX)
+        logo_id = stored.id
+    was = await _brand_row(ctx)
+    old = was["logo_file_id"]
+    await ctx.exec("""INSERT INTO admin.brand (primary_color, font, footer, logo_file_id, logo_filename, updated_by) VALUES (%s, %s, %s, %s, %s, core.me())
+                      ON CONFLICT (tenant_id) DO UPDATE SET primary_color = EXCLUDED.primary_color, font = EXCLUDED.font, footer = EXCLUDED.footer,
+                          logo_file_id = coalesce(EXCLUDED.logo_file_id, admin.brand.logo_file_id),
+                          logo_filename = CASE WHEN EXCLUDED.logo_file_id IS NULL THEN admin.brand.logo_filename ELSE EXCLUDED.logo_filename END,
+                          updated_by = EXCLUDED.updated_by, updated_at = now()""",
+                   (color, inp.font, inp.footer.strip(), logo_id, inp.logo_filename if logo_id else ""))
+    if logo_id and old:
+        await files.release(ctx, old)
+    changes = [{"label": lbl, "before": str(was[k]), "after": str(now)} for lbl, k, now in
+               (("Màu chính", "primary_color", color), ("Phông", "font", inp.font), ("Chân trang", "footer", inp.footer.strip())) if str(was[k]).removeprefix("#").upper() != str(now).removeprefix("#").upper()]
+    if logo_id:
+        changes.append({"label": "Logo", "before": was["logo_filename"] or "Chưa có", "after": inp.logo_filename})
+    return {"summary": "Đã lưu nhận diện thương hiệu", "subject": {"label": "Nhận diện thương hiệu công ty", "open": None}, "changes": changes}
+
+
+@m.query("brand", resource=None, title="Nhận diện thương hiệu (cho tệp xuất)", internal=True, agent="deny", family="brand",
+         why="Họ brand (gói xuất tệp / ấn phẩm — xem trước, xuất Word / PDF / PowerPoint / trang web, trang chia sẻ — ADR 0249): bộ nhận diện CỦA CÔNG TY người gọi để vẽ tệp. "
+             "Trả {primary_color, font, footer, logo_filename, logo_type, logo_b64} — dữ liệu công ty ai trong công ty cũng thấy trên tệp xuất, không dữ liệu người.")
+async def brand(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Bộ nhận diện để vẽ tệp. ``logo_b64`` rỗng khi chưa có logo / logo không đọc được (tệp vẫn xuất, không logo)."""
+    b = await _brand_row(ctx)
+    logo, ctype = b"", ""
+    if b["logo_file_id"]:
+        try:
+            logo = await files.read(ctx, b["logo_file_id"])
+            ctype = "image/png" if b["logo_filename"].lower().endswith(".png") else "image/jpeg"
+        except (Denied, NotFound):
+            logo = b""
+    return {"primary_color": b["primary_color"], "font": b["font"], "footer": b["footer"], "logo_filename": b["logo_filename"],
+            "logo_type": ctype, "logo_b64": base64.b64encode(logo).decode() if logo else ""}
+
+
+@m.query("term_options", resource="core.admin", title="Khái niệm có nhãn riêng")
+async def term_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return [{"value": k, "label": t.meaning[:1].upper() + t.meaning[1:]} for k, t in vocab.TERMS.items()]
+
+
+@m.query("vocabulary", resource="core.admin", title="Từ vựng công ty")
+async def vocabulary(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mỗi khái niệm một dòng: công ty đang gọi là gì (0124). Chữ này hiện ở form, cột, thẻ, tên màn và lời trợ lý nói."""
+    mine = {r["term"]: r["label"] for r in await ctx.all("SELECT term, label FROM core.vocabulary")}
+    rows = [{"id": k, "meaning": t.meaning[:1].upper() + t.meaning[1:], "label": vocab.label(k, mine), "set": "Công ty đặt" if k in mine else "Mặc định"}
+            for k, t in vocab.TERMS.items()]
+    return ui.table(rows, [ui.col("meaning", "Khái niệm", width=320), ui.col("label", "Công ty gọi là", width=200),
+                           ui.col("set", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
+                    title="Từ vựng công ty",
+                    note="Đổi chữ hiện ra cho người dùng và trợ lý (form, cột, thẻ, tên màn); tên lệnh, khoá nhập Excel và dữ liệu giữ nguyên. "
+                         "Gói ngành mang theo chữ mặc định của ngành khi bật.")
+
+
+class SetTerm(Input):
+    term: str = field("Khái niệm", options_query="admin.term_options")
+    label: str = field("Công ty gọi là", "", max_length=vocab.MAX_LABEL, example="Gói dịch vụ", help="Một cụm ngắn, viết như giữa câu (chữ đầu tự viết hoa khi cần). "
+                       "Để trống = bỏ chữ riêng, dùng chữ mặc định.")
+
+
+@m.command("set_term",
+           purpose="Đặt cách gọi riêng của công ty cho một khái niệm để màn hình và trợ lý dùng đúng từ.", reversible="Chạy lại lệnh với từ cũ, hoặc để trống để về chữ mặc định",
+           resource="core.admin", action="manage", title="Đổi từ vựng công ty", agent="deny")
+async def set_term(ctx: Ctx, inp: SetTerm) -> dict[str, Any]:
+    """Đặt nhãn riêng của công ty cho một khái niệm (0124). Trợ lý không tự đổi từ vựng — nó định hình chính lời dặn của trợ lý."""
+    if inp.term not in vocab.TERMS:
+        raise Invalid("Khái niệm không có trong danh sách")
+    if bad := vocab.problem(inp.label):
+        raise Invalid(bad)
+    label = vocab.clean(inp.label)
+    was = await ctx.val("SELECT label FROM core.vocabulary WHERE term = %s", (inp.term,))
+    if label:
+        await ctx.exec("""INSERT INTO core.vocabulary (term, label, updated_by) VALUES (%s, %s, core.me())
+                          ON CONFLICT (tenant_id, term) DO UPDATE SET label = EXCLUDED.label, updated_by = EXCLUDED.updated_by, updated_at = now()""",
+                       (inp.term, label))
+    else:
+        await ctx.exec("DELETE FROM core.vocabulary WHERE term = %s", (inp.term,))
+    ctx.after_commit(_forget_vocab(ctx.p.tenant_id))
+    return {"term": inp.term, "label": label, "summary": f"Từ nay gọi {vocab.TERMS[inp.term].meaning} là “{vocab.label(inp.term, {inp.term: label})}”",
+            "subject": {"label": f"Từ vựng: {vocab.TERMS[inp.term].meaning}", "open": None},
+            "changes": [{"label": "Cách gọi", "before": vocab.label(inp.term, {inp.term: was or ""}), "after": vocab.label(inp.term, {inp.term: label})}]}
+
+
+# ── Cài đặt công ty (0128): công tắc bật / tắt do gói khai (Module.setting), giá trị là dữ liệu công ty ──
+
+def _setting_label(key: str) -> str:
+    s = company_settings.SETTINGS.get(key)
+    return s.label if s else key
+
+
+@m.query("setting_options", resource="core.admin", title="Cài đặt công ty có thể đổi")
+async def setting_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    on = await _enabled(ctx)
+    return [{"value": k, "label": s.label} for k, s in company_settings.SETTINGS.items() if registry.MODULE_PACK.get(s.module, "base") in on]
+
+
+@m.query("settings", resource="core.admin", title="Cài đặt công ty")
+async def settings_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mỗi công tắc của gói ĐANG BẬT một dòng: đang bật / tắt, do công ty đặt hay theo mặc định của gói."""
+    on = await _enabled(ctx)
+    mine = await company_settings.values(ctx.conn, ctx.p.tenant_id)
+    rows = [{"id": k, "label": s.label, "help": s.help, "pack": registry.pack_title(registry.MODULE_PACK.get(s.module, "base")),
+             "state": "on" if mine.get(k, s.default) else "off", "enabled": mine.get(k, s.default), "set": "Công ty đặt" if k in mine else "Mặc định"}
+            for k, s in company_settings.SETTINGS.items() if registry.MODULE_PACK.get(s.module, "base") in on]
+    return ui.table(rows, [ui.col("label", "Cài đặt", width=300), ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"},
+                                                                         tones={"on": "green", "off": "gray"}),
+                           ui.col("help", "Khi bật", width=380), ui.col("pack", "Gói"),
+                           ui.col("set", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
+                    title="Cài đặt công ty", note="Công tắc của các gói đang bật. Đổi có hiệu lực từ lần tới việc đó xảy ra; không sửa thứ đã tạo.")
+
+
+class SetSetting(Input):
+    key: str = field("Cài đặt", options_query="admin.setting_options")
+    enabled: bool = field("Bật", True)
+
+
+@m.command("set_setting",
+           purpose="Bật hoặc tắt một công tắc nghiệp vụ của công ty cho khớp cách công ty làm việc.", reversible="Bật / tắt lại công tắc này",
+           resource="core.admin", action="manage", title="Đổi cài đặt công ty", agent="propose", category="setup")
+async def set_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
+    """Bật / tắt một công tắc của gói đang bật (0128). Trợ lý chỉ đề xuất — người quản trị bấm mới đổi."""
+    return await _apply_setting(ctx, inp)
+
+
+async def _apply_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
+    """Ghi một công tắc — MỘT chỗ kiểm cho lệnh của quản trị lẫn cửa nhà vận hành (0206)."""
+    s = company_settings.SETTINGS.get(inp.key)
+    if s is None or registry.MODULE_PACK.get(s.module, "base") not in await _enabled(ctx):
+        raise NotFound("Không có cài đặt này (hoặc gói của nó chưa bật)")
+    was = await ctx.val("SELECT enabled FROM core.settings WHERE key = %s", (inp.key,))
+    was = s.default if was is None else was
+    await ctx.exec("""INSERT INTO core.settings (key, enabled, updated_by) VALUES (%s, %s, core.me())
+                      ON CONFLICT (tenant_id, key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()""",
+                   (inp.key, inp.enabled))
+    return {"key": inp.key, "enabled": inp.enabled, "summary": f"{s.label}: {'bật' if inp.enabled else 'tắt'}", "subject": {"label": s.label, "open": None},
+            "changes": [{"label": "Công tắc", "before": "Bật" if was else "Tắt", "after": "Bật" if inp.enabled else "Tắt"}]}
+
+
+# ── VIỆC TỰ CHẠY (ADR 0270 mục F): không gì tự chạy khi chưa bật — sổ core.background, khoá do module khai (``Module.background`` / vòng quét) ──
+
+def _background_jobs(on: set[str] | frozenset[str]) -> dict[str, registry.Background]:
+    """Việc nền của các gói công ty ĐANG BẬT (gói tắt ⇒ việc của nó không có gì để bật)."""
+    return {k: b for k, b in registry.BACKGROUND.items() if registry.MODULE_PACK.get(b.module, "base") in on}
+
+
+def _when(at: Any) -> str:
+    if at is None:
+        return ""
+    t = clock.shown(at).astimezone(clock.zone())
+    return f"{t.day} tháng {t.month}, {t.year} {t:%H:%M}"
+
+
+@m.query("background", resource="core.admin", title="Việc tự chạy")
+async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mọi việc hệ thống TỰ CHẠY không người bấm (nhắc hạn, kéo dữ liệu ngoài, gửi thư, luật tự động, đề xuất buổi sáng…) của các gói đang bật: đang bật /
+    tắt, ai bật lúc nào, lần chạy gần nhất. Mặc định TẮT — công ty bật từng việc."""
+    jobs = _background_jobs(await _enabled(ctx))
+    have = {r["job"]: r for r in await ctx.all("""SELECT b.job, b.enabled, b.enabled_at, b.last_run_at, u.name AS who
+                                                 FROM core.background b LEFT JOIN core.users u ON u.id = b.enabled_by""")}
+    # việc đã xếp hàng đang GIỮ CHỜ vì việc nền của nó tắt (bên nghe đã được giao việc, thư webhook chờ gửi) — bật lại thì chạy tiếp (kernel/background.py)
+    names, of = background.held_subscribers()
+    held = {r["job"]: r["n"] for r in await ctx.all(f"""SELECT g.job, count(*) AS n FROM core.deliveries d JOIN unnest(%s::text[], %s::text[]) AS g(subscriber, job)
+                                                           ON g.subscriber = d.subscriber
+                                                       WHERE d.status = 'pending' AND {background.HELD_DELIVERIES_SQL} GROUP BY g.job""", (names, of, names, of))}
+    if n := await ctx.val(f"SELECT count(*) FROM core.webhook_deliveries w WHERE w.status = 'pending' AND NOT {background.on_sql('w')}", (background.WEBHOOKS,)):
+        held[background.WEBHOOKS] = n
+    rows = []
+    for k, b in sorted(jobs.items(), key=lambda kv: (registry.pack_title(registry.MODULE_PACK.get(kv[1].module, "base")), kv[1].label)):
+        r = have.get(k)
+        on = bool(r and r["enabled"])
+        rows.append({"id": k, "label": b.label, "help": b.help or "Vòng quét định kỳ của phân hệ này (module chưa mô tả thêm).",
+                     "pack": registry.pack_title(registry.MODULE_PACK.get(b.module, "base")), "module": registry.MODULES.get(b.module, b.module),
+                     "state": "on" if on else "off", "enabled": on,
+                     "held": held.get(k, 0), "waiting": f"{held[k]} việc đang giữ chờ" if held.get(k) else "",
+                     "changed": f"{r['who'] or 'Hệ thống'} · {_when(r['enabled_at'])}" if r else "Chưa bật lần nào",
+                     "last_run": _when(r["last_run_at"]) if r and r["last_run_at"] else "Chưa chạy"})
+    return ui.table(rows, [ui.col("label", "Việc tự chạy", width=320),
+                           ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"}, tones={"on": "green", "off": "gray"}),
+                           ui.col("help", "Khi bật", width=420), ui.col("module", "Phân hệ"), ui.col("pack", "Gói"),
+                           ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("waiting", "Đang giữ chờ", width=170),
+                           ui.col("changed", "Đổi lần cuối", width=220)],
+                    title="Việc tự chạy",
+                    note="Những việc hệ thống tự làm không cần người bấm. Mặc định TẮT cho công ty mới — bật từng việc khi công ty đã sẵn sàng (đổi qua "
+                         "chủ tài khoản duyệt). Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế; việc đã xếp hàng mà chưa chạy được GIỮ CHỜ (không chạy, "
+                         "không gửi ra ngoài, không mất) và chạy tiếp khi bật lại. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
+                         "hết hạn, kiểm sổ tiền, đồng bộ giữa các phân hệ) luôn chạy và không có ở đây.")
+
+
+@m.query("background_options", resource="core.admin", title="Việc tự chạy có thể bật / tắt")
+async def background_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return [{"value": k, "label": b.label} for k, b in _background_jobs(await _enabled(ctx)).items()]
+
+
+class SetBackground(Input):
+    job: str = field("Việc tự chạy", options_query="admin.background_options")
+    enabled: bool = field("Bật", True)
+
+
+async def _background_change(ctx: Ctx, inp: SetBackground) -> str:
+    """Mô tả cho người duyệt (mọi lần gọi đều thuộc luật duyệt công ty đặt cho lệnh này)."""
+    b = registry.BACKGROUND.get(inp.job)
+    return f"{'BẬT' if inp.enabled else 'TẮT'} việc tự chạy “{b.label if b else inp.job}”"
+
+
+@m.command("set_background", sensitive=_background_change,
+           purpose="Cho phép (hoặc dừng) hệ thống tự làm một việc không cần người bấm — chỉ bật khi công ty đã sẵn sàng nhận thông báo / liên hệ của việc đó.",
+           reversible="Bật / tắt lại việc này (dữ liệu giữ nguyên; thứ đã gửi / đã báo thì không thu lại)",
+           resource="core.admin", action="manage", title="Bật / tắt việc tự chạy", agent="deny", risk="authority", category="setup")
+async def set_background(ctx: Ctx, inp: SetBackground) -> dict[str, Any]:
+    """Bật / tắt MỘT việc tự chạy của gói đang bật (ADR 0270 mục F). Trợ lý không bật thay; mặc định qua chủ tài khoản duyệt (chuỗi đổi quyền). Bật không
+    chạy bù sự kiện xảy ra lúc tắt — việc tự chạy từ lượt kế của khung chạy; việc đã xếp hàng TRƯỚC lúc tắt được giữ chờ và chạy tiếp khi bật lại."""
+    return await _apply_background(ctx, inp)
+
+
+async def _apply_background(ctx: Ctx, inp: SetBackground) -> dict[str, Any]:
+    """Ghi một việc tự chạy — MỘT chỗ kiểm cho lệnh của quản trị lẫn cửa nhà vận hành (0206)."""
+    b = _background_jobs(await _enabled(ctx)).get(inp.job)
+    if b is None:
+        raise NotFound("Không có việc tự chạy này (hoặc gói của nó chưa bật)")
+    was = bool(await ctx.val("SELECT enabled FROM core.background WHERE job = %s", (inp.job,)))
+    await ctx.exec("""INSERT INTO core.background (job, enabled, enabled_by) VALUES (%s, %s, %s)
+                      ON CONFLICT (tenant_id, job) DO UPDATE SET enabled = EXCLUDED.enabled, enabled_by = EXCLUDED.enabled_by, enabled_at = now()""",
+                   (inp.job, inp.enabled, ctx.p.user_id))
+    return {"job": inp.job, "enabled": inp.enabled, "summary": f"{b.label}: {'bật' if inp.enabled else 'tắt'}", "subject": {"label": b.label, "open": None},
+            "changes": [{"label": "Việc tự chạy", "before": "Bật" if was else "Tắt", "after": "Bật" if inp.enabled else "Tắt"}]}
+
+
+class OperatorBackground(SetBackground):
+    by: str = operator_door.by_field()
+    why: str = operator_door.why_field()
+
+
+@m.command("operator_set_background", resource=operator_door.RESOURCE, action="manage", title="Bật / tắt việc tự chạy (nhà vận hành)", internal=True,
+           agent="deny", category="setup")
+async def operator_set_background(ctx: Ctx, inp: OperatorBackground) -> dict[str, Any]:
+    """Cùng kiểm như ``set_background`` (việc đã khai, gói của nó đang bật), không thành phiếu duyệt: nhà vận hành bật việc tự chạy cho công ty lúc đưa
+    vào dùng / dựng bản demo, theo yêu cầu của công ty. Nhật ký ghi người vận hành + lý do. Không có đường "bật hết" — từng việc một."""
+    operator_door.require_who(inp)
+    return await _apply_background(ctx, inp)
+
+
+class OperatorSetting(SetSetting):
+    by: str = operator_door.by_field()
+    why: str = operator_door.why_field()
+
+
+@m.command("operator_set_setting", resource=operator_door.RESOURCE, action="manage", title="Đổi cài đặt công ty (nhà vận hành)", internal=True,
+           agent="deny", category="setup")
+async def operator_set_setting(ctx: Ctx, inp: OperatorSetting) -> dict[str, Any]:
+    """Cùng kiểm như ``set_setting`` (công tắc đã khai, gói của nó đang bật): nhà vận hành thiết lập công ty lúc đưa vào dùng — vd tắt nghiệp vụ công ty
+    không làm (``Screen.feature``). Nhật ký ghi người vận hành + lý do."""
+    operator_door.require_who(inp)
+    return await _apply_setting(ctx, inp)
+
+
+# ── Trường riêng của công ty (0060 lát 1): quản trị tự thêm trường cho đối tượng module mở (``Module.extensible``) — không sửa mã gói ──
+
+@m.query("field_subject_options", resource="core.admin", title="Đối tượng thêm được trường riêng")
+async def field_subject_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    on = await _enabled(ctx)
+    return [{"value": s.key, "label": s.label} for s in extra_fields.SUBJECTS.values() if registry.MODULE_PACK.get(s.module, "base") in on]
+
+
+@m.query("field_defs", resource="core.admin", title="Trường riêng của công ty")
+async def field_defs_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mỗi trường công ty tự thêm một dòng: của đối tượng nào, kiểu gì, đang dùng hay đã ngừng. Giá trị nằm ở chính đối tượng (khách, …)."""
+    rows = await ctx.all("SELECT id, subject, key, label, kind, options, help, active FROM core.field_defs ORDER BY subject, position, created_at")
+    out = [{**r, "subject_label": extra_fields.SUBJECTS[r["subject"]].label if r["subject"] in extra_fields.SUBJECTS else r["subject"],
+            "kind_label": extra_fields.KINDS.get(r["kind"], r["kind"]), "choices": ", ".join(str(o) for o in r["options"] or ()),
+            "state": "on" if r["active"] else "off"} for r in rows]
+    return ui.table(out, [ui.col("subject_label", "Của", width=160), ui.col("label", "Tên trường", width=220), ui.col("kind_label", "Kiểu"),
+                          ui.col("choices", "Lựa chọn", width=260),
+                          ui.col("state", "Đang", "badge", labels={"on": "Dùng", "off": "Ngừng"}, tones={"on": "green", "off": "gray"})],
+                    title="Trường riêng của công ty",
+                    note="Trường công ty tự thêm cho khách và các đối tượng khác — hiện trên form, thẻ và trợ lý. Ngừng dùng thì ẩn đi, giá trị đã ghi vẫn còn. "
+                         "Tiền, quyền và trạng thái nghiệp vụ không thêm ở đây.")
+
+
+class SaveField(Input):
+    subject: str = field("Thêm cho", options_query="admin.field_subject_options")
+    label: str = field("Tên trường", max_length=80, example="Mã công tơ")
+    kind: Literal["text", "number", "date", "choice"] = field("Kiểu", "text", options=extra_fields.KINDS)
+    options: str = field("Các lựa chọn", "", max_length=1000, example="Vàng, Bạc, Đồng", help="Chỉ cho kiểu Chọn một — cách nhau bằng dấu phẩy")
+    help: str = field("Gợi ý khi điền", "", max_length=300)
+    active: bool = field("Đang dùng", True)
+    key: str = field("Mã trường", "", hidden=True)
+
+
+@m.command("save_field",
+           purpose="Hồ sơ cần ghi thêm một thông tin riêng của công ty — thêm, sửa hoặc ngừng dùng trường đó.", reversible="Sửa lại tên, lựa chọn hoặc bật dùng lại trường (giá trị đã nhập vẫn giữ)",
+           resource="core.admin", action="manage", title="Thêm / sửa trường riêng", agent="propose", category="setup")
+async def save_field(ctx: Ctx, inp: SaveField) -> dict[str, Any]:
+    """Thêm một trường riêng cho đối tượng (hoặc sửa tên / lựa chọn / ngừng dùng trường đã có — ``key`` của dòng). Mã trường do máy đặt từ tên và không
+    đổi sau đó; KIỂU không đổi được sau khi tạo (giá trị đã ghi theo kiểu cũ). Trợ lý chỉ đề xuất — quản trị bấm mới đổi."""
+    s = extra_fields.SUBJECTS.get(inp.subject)
+    if s is None or registry.MODULE_PACK.get(s.module, "base") not in await _enabled(ctx):
+        raise NotFound("Đối tượng này không thêm được trường riêng (hoặc gói của nó chưa bật)")
+    options = list(dict.fromkeys(o.strip() for o in inp.options.replace("\n", ",").split(",") if o.strip()))
+    if inp.kind == "choice" and len(options) < 2:
+        raise Invalid("Kiểu Chọn một cần ít nhất hai lựa chọn")
+    if any(len(o) > 80 for o in options) or len(options) > 50:
+        raise Invalid("Tối đa 50 lựa chọn, mỗi lựa chọn tối đa 80 ký tự")
+    have = await ctx.all("SELECT key, kind, active, label FROM core.field_defs WHERE subject = %s", (inp.subject,))
+    old = next((r for r in have if r["key"] == inp.key), None) if inp.key else None
+    if inp.key and old is None and not extra_fields.KEY.fullmatch(inp.key):
+        raise NotFound("Không thấy trường này")
+    if old is not None and old["kind"] != inp.kind:
+        raise Invalid("Không đổi được kiểu của trường đã tạo — ngừng trường này và thêm trường mới")
+    if old is None:
+        if sum(1 for r in have if r["active"]) >= extra_fields.MAX_PER_SUBJECT:
+            raise Invalid(f"Mỗi đối tượng tối đa {extra_fields.MAX_PER_SUBJECT} trường riêng đang dùng")
+        # mã có sẵn chưa có ở công ty này = nhập cấu hình từ công ty khác (0263 C): giữ đúng mã của công ty nguồn (giá trị ``extra`` nạp theo mã đó)
+        key = inp.key or code_from_name(inp.label, frozenset(r["key"].upper().replace("_", "-") for r in have)).lower().replace("-", "_")
+        if not extra_fields.KEY.fullmatch(key):
+            key = "f_" + key[:28]
+        await ctx.exec("""INSERT INTO core.field_defs (subject, key, label, kind, options, help, active, position, updated_by)
+                          VALUES (%s, %s, %s, %s, %s, %s, %s, %s, core.me())""",
+                       (inp.subject, key, inp.label.strip(), inp.kind, Jsonb(options if inp.kind == "choice" else []), inp.help.strip(), inp.active, len(have)))
+    else:
+        key = inp.key
+        await ctx.exec("""UPDATE core.field_defs SET label = %s, options = %s, help = %s, active = %s, updated_by = core.me(), updated_at = now()
+                          WHERE subject = %s AND key = %s""",
+                       (inp.label.strip(), Jsonb(options if inp.kind == "choice" else []), inp.help.strip(), inp.active, inp.subject, key))
+    extra_fields.invalidate(ctx.p.tenant_id)
+    changes = [] if old is None else [{"label": lbl, "before": was, "after": now} for lbl, was, now in
+                                       (("Tên trường", old["label"], inp.label.strip()), ("Đang dùng", "Có" if old["active"] else "Không", "Có" if inp.active else "Không"))
+                                       if was != now]
+    return {"subject": inp.subject, "key": key, "summary": f"{s.label}: trường “{inp.label.strip()}” ({extra_fields.KINDS[inp.kind]})"
+                                                              + ("" if inp.active else " — ngừng dùng"),
+            "changes": changes}
+
+
+# ── Múi giờ công ty (0169): lưu mốc là timestamptz; ngày / giờ nghiệp vụ và hiển thị theo múi của công ty — dữ liệu, mặc định của bản cài ──
+
+@m.query("timezone_options", resource="core.admin", title="Múi giờ")
+async def timezone_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return [{"value": n, "label": n} for n in clock.choices()]
+
+
+@m.query("timezone", resource="core.admin", title="Múi giờ công ty")
+async def timezone_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Một dòng: múi giờ đang dùng + giờ hiện tại theo múi đó (nút Đổi điền sẵn)."""
+    tz = await ctx.val("SELECT timezone FROM core.tenants")
+    now = clock.now()
+    off = f"{now:%z}"
+    return ui.table([{"id": "timezone", "timezone": tz, "now": f"{now:%H:%M %d/%m/%Y} (UTC{off[:3]}:{off[3:]})",
+                      "default": "Mặc định" if tz == clock.default_zone().key else "Công ty đặt"}],
+                    [ui.col("timezone", "Múi giờ", width=240), ui.col("now", "Bây giờ theo múi này", width=220),
+                     ui.col("default", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
+                    title="Múi giờ công ty",
+                    note="Ngày “hôm nay”, giờ làm việc, hạn xử lý, lịch, kỳ báo cáo và giờ hiện trên màn tính theo múi này. Dữ liệu đã lưu không đổi "
+                         "(mốc thời gian lưu tuyệt đối); hạn theo LUẬT Việt Nam (thuế, lao động) vẫn theo giờ Việt Nam.")
+
+
+class SetTimezone(Input):
+    timezone: str = field("Múi giờ", options_query="admin.timezone_options", example="Asia/Singapore",
+                          help="Tên IANA (Khu vực/Thành phố), vd Asia/Singapore, Europe/London")
+
+
+@m.command("set_timezone",
+           purpose="Đặt múi giờ của công ty để ngày, giờ, hạn và lịch tính đúng giờ địa phương.", reversible="Chạy lại lệnh với múi giờ cũ (dữ liệu đã lưu không bị sửa)",
+           resource="core.admin", action="manage", title="Đổi múi giờ công ty", agent="deny", category="setup")
+async def set_timezone(ctx: Ctx, inp: SetTimezone) -> dict[str, Any]:
+    """Đổi múi giờ của CHÍNH công ty (RLS: một dòng core.tenants của phiên). Có hiệu lực từ lần đọc ghi kế tiếp; không sửa dữ liệu đã lưu (mốc tuyệt đối),
+    chỉ đổi cách tính ngày / giờ từ nay. Trợ lý không đổi thay (đổi múi dời mọi hạn / lịch theo giờ đồng hồ — việc của người quản trị)."""
+    try:
+        z = clock.named(inp.timezone)
+    except ValueError as e:
+        raise Invalid(str(e)) from e
+    if not await ctx.val("SELECT core.valid_tz(%s)", (z.key,)):
+        raise Invalid(f"Múi giờ “{z.key}” chưa có trong cơ sở dữ liệu của bản cài — chọn múi khác hoặc nhờ nhà vận hành cập nhật dữ liệu múi giờ")
+    old = await ctx.val("SELECT timezone FROM core.tenants")
+    await ctx.exec("UPDATE core.tenants SET timezone = %s WHERE id = core.tenant()", (z.key,))
+    return {"timezone": z.key, "previous": old, "summary": f"Múi giờ công ty: {z.key}" + (f" (trước: {old})" if old != z.key else " (không đổi)"),
+            "changes": [{"label": "Múi giờ", "before": old, "after": z.key}] if old != z.key else []}
+
+
+# ── Quốc gia công ty (0199): SĐT lưu E.164 ở mọi nơi; HIỂN THỊ theo nước của công ty (số cùng nước dạng nội địa, số nước khác dạng +…) ──
+
+@m.query("country", resource="core.admin", title="Quốc gia công ty")
+async def country_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Một dòng: quốc gia đang dùng + một SĐT mẫu hiện theo nước đó (nút Đổi điền sẵn)."""
+    c = await ctx.val("SELECT country FROM core.tenants")
+    rule = "Số trong nước hiện dạng nội địa (0912345678)" if c in NATIONAL else "Mọi số hiện dạng quốc tế (+…) — lõi chưa có luật nội địa của nước này"
+    return ui.table([{"id": "country", "country": c, "rule": rule, "default": "Mặc định" if c == DEFAULT_COUNTRY else "Công ty đặt"}],
+                    [ui.col("country", "Quốc gia", width=120), ui.col("rule", "Cách hiện SĐT", width=380),
+                     ui.col("default", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
+                    title="Quốc gia công ty",
+                    note="SĐT luôn lưu dạng quốc tế E.164 (+84…) — là khoá gộp khách nên không đổi theo nước. Quốc gia chỉ đổi cách HIỆN số trên màn; "
+                         "số không có “+” nhập vào vẫn đọc theo luật số Việt Nam, số nước ngoài ghi “+<mã nước>”.")
+
+
+# Nước hay gặp làm trụ sở công ty (tên người đọc → mã ISO 3166-1); nước ngoài danh sách vẫn nhập được qua lệnh / Excel bằng mã hai chữ cái.
+COUNTRIES = {"VN": "Việt Nam", "SG": "Singapore", "TH": "Thái Lan", "MY": "Malaysia", "ID": "Indonesia", "PH": "Philippines", "KH": "Campuchia",
+             "LA": "Lào", "MM": "Myanmar", "CN": "Trung Quốc", "HK": "Hồng Kông", "TW": "Đài Loan", "JP": "Nhật Bản", "KR": "Hàn Quốc",
+             "IN": "Ấn Độ", "AU": "Úc", "NZ": "New Zealand", "US": "Hoa Kỳ", "CA": "Canada", "GB": "Anh", "FR": "Pháp", "DE": "Đức",
+             "NL": "Hà Lan", "CH": "Thuỵ Sĩ", "AE": "Các Tiểu vương quốc Ả Rập Thống nhất"}
+
+
+@m.query("country_options", resource="core.admin", title="Quốc gia")
+async def country_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    cur = await ctx.val("SELECT country FROM core.tenants")
+    return [{"value": c, "label": n} for c, n in COUNTRIES.items()] + ([{"value": cur, "label": cur}] if cur and cur not in COUNTRIES else [])
+
+
+class SetCountry(Input):
+    country: str = field("Quốc gia", options_query="admin.country_options", example="VN", help="Chọn nước đặt trụ sở công ty")
+
+
+@m.command("set_country",
+           purpose="Đặt quốc gia của công ty để số điện thoại hiện đúng dạng nội địa.", reversible="Chạy lại lệnh với quốc gia cũ (số đã lưu không đổi)",
+           resource="core.admin", action="manage", title="Đổi quốc gia công ty", agent="deny", category="setup")
+async def set_country(ctx: Ctx, inp: SetCountry) -> dict[str, Any]:
+    """Đổi quốc gia của CHÍNH công ty (RLS: một dòng core.tenants của phiên). Chỉ đổi cách hiện SĐT; số đã lưu (E.164) không đổi."""
+    c = inp.country.strip().upper()
+    if not re.fullmatch(r"[A-Z]{2}", c):
+        raise Invalid(f"Mã quốc gia “{inp.country}” không đúng dạng ISO hai chữ cái (vd VN, SG)")
+    old = await ctx.val("SELECT country FROM core.tenants")
+    await ctx.exec("UPDATE core.tenants SET country = %s WHERE id = core.tenant()", (c,))
+    return {"country": c, "previous": old, "summary": f"Quốc gia công ty: {c}" + (f" (trước: {old})" if old != c else " (không đổi)"),
+            "changes": [{"label": "Quốc gia", "before": old, "after": c}] if old != c else []}

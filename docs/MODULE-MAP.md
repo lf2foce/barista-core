@@ -32,7 +32,7 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (27 file) | 84 | 115 | 73 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin.py` | 47 | 61 | 15 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (14 file) | 47 | 61 | 15 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
@@ -137,6 +137,7 @@
 
 ### `admin` — Quản trị
 
+- **Mã:** `admin/__init__.py`, `admin/assistant.py`, `admin/audit.py`, `admin/base.py`, `admin/config.py`, `admin/install.py`, `admin/instance.py`, `admin/options.py`, `admin/people.py`, `admin/roles.py`, `admin/rules.py`, `admin/screens.py`, `admin/settings.py`, `admin/store.py`
 - **Tài nguyên quyền:** —
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `admin.delivery_health` ← `health`

@@ -1362,6 +1362,24 @@ async def run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None =
             lease.active = False
 
 
+def _ready(p: Principal, name: str, inp: dict[str, Any], *, internal: bool) -> tuple[registry.Op, BaseModel, dict[str, Any]] | Result:
+    """Cửa trước chung của mọi lần chạy / soạn đề xuất một LỆNH: có lệnh đó, gói đang bật, có quyền, đầu vào hợp lệ. ``internal``: có được gọi lệnh nội bộ không."""
+    op = registry.get(name)
+    if op is None or op.kind != "command" or (op.internal and not internal):
+        return Result("not_found", error=f"Không có lệnh {name}")
+    if p.packs is not None and (pack := packs.missing(p.packs, op)) is not None:
+        return Result("not_found", error=packs.off_message(pack))
+    if not allowed(p, op):
+        return Result("denied", error=_deny_message(op))
+    try:
+        model = validated(p, op, inp)
+    except ValidationError as e:
+        return Result("invalid", error=explain(e, op.input))
+    except Invalid as e:   # trường tuỳ biến lạ / sai kiểu (0060)
+        return Result("invalid", error=str(e))
+    return op, model, model.model_dump(mode="json")
+
+
 async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None = None, quiet: bool = False,
                expect_basis: dict[str, str] | None = None, edited: bool = False, files: dict[str, bytes | bytearray] | None = None,
                attended: bool = False, background: principal.Lease | None = None, keep_output: bool = True,
@@ -1378,21 +1396,12 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
     ``expect_basis``: căn cứ người bấm đã thấy (thẻ đề xuất, 0071) — khác căn cứ hiện tại ⇒ ``conflict``, không chạy; ``edited``: người đã sửa
     đầu vào trên thẻ ⇒ chỉ so căn cứ cùng nhãn.
     ``seat_ref``: CHỈ lõi — pha 2 (sau bước chuẩn bị) của lệnh ghế agent đã GIỮ CHỖ ngân sách ở pha 1 (ADR 0284): mã khoản giữ chỗ để quyết toán."""
-    op = registry.get(name)
-    if op is None or op.kind != "command" or (op.internal and not p.system):
-        return Result("not_found", error=f"Không có lệnh {name}")
-    if p.packs is not None and (pack := packs.missing(p.packs, op)) is not None:
-        return Result("not_found", error=packs.off_message(pack))
-    if not allowed(p, op):
-        await _audit_alone(p, name, inp, "denied", _deny_message(op))
-        return Result("denied", error=_deny_message(op))
-    try:
-        model = validated(p, op, inp)
-    except ValidationError as e:
-        return Result("invalid", error=explain(e, op.input))
-    except Invalid as e:   # trường tuỳ biến lạ / sai kiểu (0060)
-        return Result("invalid", error=str(e))
-    payload = model.model_dump(mode="json")
+    ready = _ready(p, name, inp, internal=p.system)
+    if isinstance(ready, Result):
+        if ready.status == "denied":
+            await _audit_alone(p, name, inp, "denied", ready.error)
+        return ready
+    op, model, payload = ready
     if p.via == "app" and not key:
         # app từ xa (0140) gọi qua mạng, có thể gửi lại khi mất phản hồi ⇒ lệnh ghi BẮT BUỘC khoá chống lặp (lần gửi lại nhận đúng kết quả cũ)
         return Result("invalid", error="Ứng dụng phải gửi Idempotency-Key cho mọi lệnh ghi")
@@ -1629,20 +1638,10 @@ async def propose(p: Principal, name: str, inp: dict[str, Any], *, reason: str =
 async def _propose_as(p: Principal, name: str, inp: dict[str, Any], reason: str = "") -> Result:
     """Soạn ĐỀ XUẤT bằng quyền ``p`` (thường ``p.as_agent()``) dù chính sách cho trợ lý "làm thẳng" — cho đề xuất soạn sẵn không có người đang
     nhìn (đề xuất buổi sáng, 0074): luôn chỉ chạy thử rồi bỏ; lệnh trợ lý bị cấm ("deny") vẫn bị cấm. Kết quả: ``proposed`` hoặc lỗi như ``run``."""
-    op = registry.get(name)
-    if op is None or op.kind != "command" or op.internal:
-        return Result("not_found", error=f"Không có lệnh {name}")
-    if p.packs is not None and (pack := packs.missing(p.packs, op)) is not None:
-        return Result("not_found", error=packs.off_message(pack))
-    if not allowed(p, op):
-        return Result("denied", error=_deny_message(op))
-    try:
-        model = validated(p, op, inp)
-    except ValidationError as e:
-        return Result("invalid", error=explain(e, op.input))
-    except Invalid as e:   # trường tuỳ biến lạ / sai kiểu (0060)
-        return Result("invalid", error=str(e))
-    payload = model.model_dump(mode="json")
+    ready = _ready(p, name, inp, internal=False)
+    if isinstance(ready, Result):
+        return ready
+    op, model, payload = ready
     try:
         async with db.tenant_tx(p) as conn:
             await packs.require_for_write(conn, p.tenant_id, op)

@@ -1250,15 +1250,20 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
                     **({"approval_id": entry["approval_id"]} if entry.get("approval_id") else {})})
         await emit({"type": "done", "thread_id": str(thread_id)})
 
+    async def hold(conn: Any) -> tuple[list[dict[str, Any]], int, str | None, dict[str, Any]] | None:
+        """Khoá dòng cuộc trò chuyện và đọc lại thẻ như đang có (không tin bản đọc trước khi khoá). None ⇒ thẻ không còn, đã báo người dùng."""
+        locked = await _locked(conn, thread_id)
+        spot = _locate(locked["turns"], card_id) if locked else None
+        if locked is None or spot is None:
+            await emit({"type": "error", "message": "Đề xuất này không còn chờ (cuộc trò chuyện đã cũ hoặc không phải của bạn)."})
+            return None
+        return locked["turns"], *spot
+
     if decision == "dismiss":
         async with db.tenant_tx(p) as conn:
-            locked = await _locked(conn, thread_id)
-            spot = _locate(locked["turns"], card_id) if locked else None
-            if locked is None or spot is None:
-                await emit({"type": "error", "message": "Đề xuất này không còn chờ (cuộc trò chuyện đã cũ hoặc không phải của bạn)."})
+            if (held := await hold(conn)) is None:
                 return
-            turns = locked["turns"]
-            idx, call_id, entry = spot
+            turns, idx, call_id, entry = held
             if call_id is None or entry["status"] != "waiting":
                 await replay(entry)
                 return
@@ -1276,13 +1281,9 @@ async def decide(p: Principal, card_id: str, decision: str, input: dict[str, Any
         # ĐỐI SOÁT (rà 22/11): thẻ ``needs_reconciliation`` (gọi ngoài lỗi lưng chừng, quá hạn, tiến trình chết giữa chừng) chỉ đóng được bằng người đã
         # xem hệ ngoài: "đã thực hiện" ⇒ coi như xong (KHÔNG chạy lại lệnh) · "chưa thực hiện" ⇒ lỗi, muốn làm thì đề xuất mới. Không gọi ra ngoài lần nào.
         async with db.tenant_tx(p) as conn:
-            locked = await _locked(conn, thread_id)
-            spot = _locate(locked["turns"], card_id) if locked else None
-            if locked is None or spot is None:
-                await emit({"type": "error", "message": "Đề xuất này không còn chờ (cuộc trò chuyện đã cũ hoặc không phải của bạn)."})
+            if (held := await hold(conn)) is None:
                 return
-            turns = locked["turns"]
-            idx, call_id, entry = spot
+            turns, idx, call_id, entry = held
             if _decision_status(entry) != preview.RECONCILIATION:
                 await replay(entry)
                 return

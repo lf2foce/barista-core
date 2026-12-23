@@ -1,5 +1,5 @@
 """Chỉ mục từng phần của nhật ký thao tác (migration 099): ba truy vấn "hiếm trên bảng lớn" của màn Sức khoẻ dữ liệu / Tổng quan điều hành / Hành động của trợ lý
-phải ĐỌC được chỉ mục — nếu ai đổi chữ điều kiện của truy vấn (``modules/admin.py``) mà quên chỉ mục, Postgres quay lại đọc cả bảng (~3 giây sau một đợt nạp lịch
+phải ĐỌC được chỉ mục — nếu ai đổi chữ điều kiện của truy vấn (``modules/admin/``) mà quên chỉ mục, Postgres quay lại đọc cả bảng (~3 giây sau một đợt nạp lịch
 sử ~520.000 dòng nhật ký) và test này đỏ. Ép planner bỏ đọc tuần tự để thấy nó CÓ THỂ dùng chỉ mục (bảng test nhỏ, planner tự chọn đọc tuần tự là đúng)."""
 
 import re
@@ -8,7 +8,7 @@ from typing import Any
 
 from tests.conftest import owner_val
 
-ADMIN = Path(__file__).resolve().parents[1] / "src/barista/modules/admin.py"
+ADMIN = Path(__file__).resolve().parents[1] / "src/barista/modules/admin"
 
 QUERIES = {
     "idx_audit_errors": "SELECT count(*) FROM core.audit_log WHERE status = 'error' AND at > now() - interval '7 days'",
@@ -33,6 +33,6 @@ async def test_partial_indexes_exist_and_planner_can_use_them():
 
 
 def test_the_queries_in_the_test_are_the_ones_the_screens_run():
-    src = re.sub(r"\s+", " ", ADMIN.read_text())
+    src = re.sub(r"\s+", " ", "\n".join(f.read_text() for f in sorted(ADMIN.glob("*.py"))))
     assert "FROM core.audit_log WHERE status = 'error' AND at > now() - interval '7 days'" in src
     assert "WHERE (a.via = 'agent' OR a.trace <> '') AND a.at > now() - make_interval(days => %s)" in src

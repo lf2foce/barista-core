@@ -243,9 +243,9 @@ DECISION_ALLOWED: dict[tuple[str, str], str] = {
     ("kernel/executor.py", "core.agent_policies"): "policy_overrides nạp chính sách cho decide; _autorun_ok đọc trần ngày / tiền — chỗ đọc bảng duy nhất ngoài quản trị",
     ("kernel/executor.py", "op.agent"): "allowed(): luật app từ xa (0140) — app không chạy lệnh trợ lý bị cấm trừ apps=True; và cờ autorun = trần code ≠ allow",
     ("kernel/registry.py", "*"): "khai trần / kiểm lúc khai (promotable, risk)",
-    ("modules/admin.py", "op.agent"): "màn quản trị hiện TRẦN và set_agent_policy kiểm nới / siết so với trần — hiển thị + ghi chính sách, không quyết lúc chạy",
-    ("modules/admin.py", "core.agent_policies"): "quản trị GHI chính sách (CORE_WRITERS)",
-    ("modules/admin.py", "AGENT_MODES.index"): "set_agent_policy so mức xin với trần để biết là nới hay siết — kiểm lúc GHI chính sách, không quyết lúc chạy",
+    ("modules/admin/assistant.py", "op.agent"): "màn quản trị hiện TRẦN và set_agent_policy kiểm nới / siết so với trần — hiển thị + ghi chính sách, không quyết lúc chạy",
+    ("modules/admin/assistant.py", "core.agent_policies"): "quản trị GHI chính sách (CORE_WRITERS)",
+    ("modules/admin/assistant.py", "AGENT_MODES.index"): "set_agent_policy so mức xin với trần để biết là nới hay siết — kiểm lúc GHI chính sách, không quyết lúc chạy",
     ("agent/chat.py", "op.agent"): "ToolRun: thẻ đề xuất bên lề (op.aside) và mô tả công cụ — không quyết chế độ",
     ("seed.py", "core.agent_policies"): "demo_autonomy chỉ hỏi công ty đã từng cấu hình tự chủ chưa (có dòng nào) — ghi qua admin.set_agent_preset, không quyết",
 }
@@ -261,7 +261,7 @@ def test_only_decide_reads_ceilings_and_policies() -> None:
         for n, line in enumerate(path.read_text().splitlines(), 1):
             code = line.split("#", 1)[0]
             for pat in DECISION_PATTERNS:
-                if pat in code and (rel, pat) not in DECISION_ALLOWED and not (pat == "effective_mode(" and rel in ("kernel/executor.py", "agent/chat.py", "modules/admin.py")):
+                if pat in code and (rel, pat) not in DECISION_ALLOWED and not (pat == "effective_mode(" and rel in ("kernel/executor.py", "agent/chat.py", "modules/admin/assistant.py")):
                     bad.append(f"{rel}:{n}: {pat} — {code.strip()[:90]}")
     assert not bad, "quyết định chế độ trợ lý phải ở agent_policy.decide (0144):\n" + "\n".join(bad)
     assert all((SRC / f).exists() for f, _ in DECISION_ALLOWED), "DECISION_ALLOWED trỏ file không còn"

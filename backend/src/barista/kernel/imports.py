@@ -19,7 +19,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from io import BytesIO
@@ -849,6 +849,34 @@ def _group(items: list[tuple[int, str]], detail: Mapping[int, dict[str, str]] | 
              "rows": [{"line": ln, **(detail or {}).get(ln, {})} for ln in ls[:100]]} for r, ls in sorted(by.items(), key=lambda kv: -len(kv[1]))]
 
 
+_GOOD = ("ok", "pending_approval")
+
+
+def _row_failed(r: dict[str, Any]) -> bool:
+    return r["status"] not in (*_GOOD, "waiting") and r["action"] != "skip"
+
+
+def _tally(results: list[dict[str, Any]], waiting: Collection[int], ignored: int) -> dict[str, int]:
+    """Đếm kết quả của một lần nhập; ghi thêm vào ``results`` các dòng còn chờ người chọn giá trị rồi xếp theo dòng trong file."""
+    results += [{"line": line, "status": "waiting", "action": "create", "error": None} for line in waiting]
+    results.sort(key=lambda r: r["line"])
+    return {"create": sum(r["action"] == "create" and r["status"] in _GOOD for r in results), "update": sum(r["action"] == "update" and r["status"] in _GOOD for r in results),
+            "skip": sum(r["action"] == "skip" for r in results), "failed": sum(map(_row_failed, results)), "waiting": len(waiting), "ignored": ignored}
+
+
+def _head_rows(rows: list[tuple[int, dict[str, Any]]], results: list[dict[str, Any]], labels: Mapping[str, str], fmap: Mapping[str, im.Field]) -> list[dict[str, Any]]:
+    """Các dòng đầu của file kèm giá trị đọc được và việc sẽ làm với từng dòng."""
+    by_line: dict[int, dict[str, Any]] = {}
+    for r in results:
+        by_line.setdefault(r["line"], r)
+    head: list[dict[str, Any]] = []
+    for ln, vals in sorted(rows, key=lambda t: t[0])[:SHOW_ROWS]:
+        res = by_line.get(ln, {"action": "create", "status": "ok"})
+        head.append({"line": ln, "action": res["action"], "status": res["status"], "error": res.get("error"),
+                     "values": [{"label": labels.get(k, k), "text": _show(fmap.get(k), v)} for k, v in vals.items()]})
+    return head
+
+
 async def _remember_layout(p: Principal, command: str, header: im.Header, drows: im.DataRows, mapping: dict[str, int], resolutions: dict[str, dict[str, str]],
                            date_infos: dict[str, im.DateInfo], file_name: str) -> None:
     cols = im.profile_columns(header, drows)
@@ -917,27 +945,15 @@ async def _run_table(p: Principal, op: registry.Op, command: str, plan: dict[str
             r = by_line[line]
             results.append({"line": line, "status": r.get("status", "ok"), "error": r.get("error"), "action": r.get("action", "create"), "diff": r.get("diff") or [],
                             "note": r.get("note") or "", "who": r.get("who") or ""})
-    for line in sorted(waiting):
-        results.append({"line": line, "status": "waiting", "action": "create", "error": None})
-    results.sort(key=lambda r: r["line"])
-    good = {"ok", "pending_approval"}
-    summary = {"create": sum(1 for r in results if r["action"] == "create" and r["status"] in good),
-               "update": sum(1 for r in results if r["action"] == "update" and r["status"] in good),
-               "skip": sum(1 for r in results if r["action"] == "skip"),
-               "failed": sum(1 for r in results if r["status"] not in good and r["status"] != "waiting" and r["action"] != "skip"),
-               "waiting": len(waiting), "ignored": len(skipped)}
+    summary = _tally(results, waiting, len(skipped))
     ran = [r for r in results if r["action"] != "skip" and r["status"] != "waiting"]
     data_by_line = dict(mapped_all)
     if not dry_run and ran and status != "pending_approval":
         await record_run(p, command, [(r["line"], data_by_line.get(r["line"], {})) for r in ran], ran, file_name=file_name, file_sha256=file_sha256)
         if plan.get("remember", True) and summary["create"] + summary["update"] > 0:
             await _remember_layout(p, command, header, drows, mapping, resolutions, date_infos, file_name)
-    head = []
-    for ln, vals in sorted(mapped_all, key=lambda t: t[0])[:SHOW_ROWS]:
-        res = next((r for r in results if r["line"] == ln), None)
-        head.append({"line": ln, "action": res["action"] if res else "create", "status": res["status"] if res else "ok", "error": res.get("error") if res else None,
-                     "values": [{"label": labels.get(k, k), "text": _show(fmap.get(k), v)} for k, v in vals.items()]})
-    reasons = _group([(r["line"], _reason(r.get("error"))) for r in results if r["status"] not in good and r["status"] != "waiting" and r["action"] != "skip"])
+    head = _head_rows(mapped_all, results, labels, fmap)
+    reasons = _group([(r["line"], _reason(r.get("error"))) for r in results if _row_failed(r)])
     skips = _group([(r["line"], r.get("error") or "không đổi") for r in results if r["action"] == "skip"], {r["line"]: {"who": r.get("who", ""), "note": r.get("note", "")}
                                                                                                           for r in results if r["action"] == "skip"})
     nothing = None
@@ -947,7 +963,7 @@ async def _run_table(p: Principal, op: registry.Op, command: str, plan: dict[str
                    "Kế hoạch trong file không có gì mới so với hệ thống." if summary["skip"] else "Không có dòng dữ liệu nào để nhập.")
     return Result("ok", {
         "command": command, "title": op.title, "dry_run": dry_run, "total": len(ran) + summary["skip"] + len(waiting), "ok": summary["create"] + summary["update"],
-        "failed": summary["failed"], "unknown_columns": [], "summary": summary, "rows": [r for r in results if r["status"] not in good or r["action"] != "create"][:KEEP_ROWS],
+        "failed": summary["failed"], "unknown_columns": [], "summary": summary, "rows": [r for r in results if r["status"] not in _GOOD or r["action"] != "create"][:KEEP_ROWS],
         "preview": head, "reasons": reasons, "skips": skips, "ignored": [{"line": ln, "reason": why} for ln, why in skipped[:20]], "unresolved": pending, "nothing": nothing,
         "overwrite": False, "dates": _date_report(date_infos, fmap), "key": None, "counts": dict(Counter(r["action"] for r in results)),
         "notes": report.get("notes") or [], "plan_view": report.get("view"), "pending_approval": status == "pending_approval",
@@ -1055,28 +1071,16 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
     detail_of = {line: {"who": who, "note": note} for line, _, _, who, note in cls.skip}
     for line, reason, d, who, note in cls.skip:
         results.append({"line": line, "status": "skipped", "action": "skip", "error": reason, "diff": d, "who": who, "note": note})
-    for line in sorted(waiting):
-        results.append({"line": line, "status": "waiting", "action": "create", "error": None})
-    results.sort(key=lambda r: r["line"])
-    good = {"ok", "pending_approval"}
-    summary = {"create": sum(1 for r in results if r["action"] == "create" and r["status"] in good),
-               "update": sum(1 for r in results if r["action"] == "update" and r["status"] in good),
-               "skip": sum(1 for r in results if r["action"] == "skip"),
-               "failed": sum(1 for r in results if r["status"] not in good and r["status"] != "waiting" and r["action"] != "skip"),
-               "waiting": len(waiting), "ignored": len(skipped)}
+    summary = _tally(results, waiting, len(skipped))
     data_by_line = dict(mapped)
     ran = [r for r in results if (r["action"] != "skip" or r.get("replayed")) and r["status"] != "waiting"]
     if not dry_run and ran:
         await record_run(p, command, [(r["line"], data_by_line.get(r["line"], {})) for r in ran], ran, file_name=file_name, file_sha256=file_sha256)
         if plan.get("remember", True) and summary["create"] + summary["update"] > 0:
             await _remember_layout(p, command, header, drows, mapping, resolutions, date_infos, file_name)
-    head = []
-    for ln, vals in sorted(mapped_all, key=lambda t: t[0])[:SHOW_ROWS]:
-        res = next((r for r in results if r["line"] == ln), None)
-        head.append({"line": ln, "action": res["action"] if res else "create", "status": res["status"] if res else "ok", "error": res.get("error") if res else None,
-                     "values": [{"label": labels.get(k, k), "text": _show(fmap.get(k), v)} for k, v in vals.items()]})
-    detail = [r for r in results if (r["status"] not in good and r["status"] != "waiting") or r["action"] != "create"][:KEEP_ROWS]
-    reasons = _group([(r["line"], _reason(r.get("error"))) for r in results if r["status"] not in good and r["status"] != "waiting" and r["action"] != "skip"])
+    head = _head_rows(mapped_all, results, labels, fmap)
+    detail = [r for r in results if r["status"] not in (*_GOOD, "waiting") or r["action"] != "create"][:KEEP_ROWS]
+    reasons = _group([(r["line"], _reason(r.get("error"))) for r in results if _row_failed(r)])
     skips = _group([(r["line"], r["error"]) for r in results if r["action"] == "skip"], detail_of)
     nothing = None
     if summary["create"] + summary["update"] == 0:

@@ -9,7 +9,7 @@ import pytest
 from barista import seed
 from barista.kernel import executor, registry
 from barista.kernel.clock import today
-from barista.modules import admin as admin_mod
+from barista.modules.admin import assistant
 from tests.conftest import approved, ok, owner_val, q
 
 PEOPLE = [("giamdoc", "Giám đốc thử", "director", "HQ", True), ("admin", "Quản trị thử", "admin", "QT", True),
@@ -94,19 +94,19 @@ async def test_going_down_from_full_applies_immediately_and_group_off_is_kept() 
 
 
 def test_preset_of_reads_data_not_a_stored_name() -> None:
-    groups = {g: "propose" for g in admin_mod._write_groups()}
-    assert admin_mod.preset_of({}, False) == "default"
-    assert admin_mod.preset_of(groups, False) == "careful"
-    assert admin_mod.preset_of({"crm.*": "deny"}, True) == "balanced"
+    groups = {g: "propose" for g in assistant._write_groups()}
+    assert assistant.preset_of({}, False) == "default"
+    assert assistant.preset_of(groups, False) == "careful"
+    assert assistant.preset_of({"crm.*": "deny"}, True) == "balanced"
     full = {o.name: "allow" for o in registry.OPS.values() if o.promotable}
-    assert admin_mod.preset_of(full, True) == "full"
-    assert admin_mod.preset_of({**full, "flow.set_task": "deny"}, True) == ""
-    assert admin_mod.preset_of({"flow.*": "propose"}, True) == ""
+    assert assistant.preset_of(full, True) == "full"
+    assert assistant.preset_of({**full, "flow.set_task": "deny"}, True) == ""
+    assert assistant.preset_of({"flow.*": "propose"}, True) == ""
 
 
 @pytest.mark.parametrize("preset", ["careful", "balanced", "full"])
 def test_presets_never_allow_money_or_authority(preset: str) -> None:
-    new, on = admin_mod._preset_target(preset, {})
+    new, on = assistant._preset_target(preset, {})
     for op in registry.OPS.values():
         if op.kind == "command" and not op.internal and executor.effective_mode(op, new, on) == "allow" and op.agent != "allow":
             assert op.promotable, op.name

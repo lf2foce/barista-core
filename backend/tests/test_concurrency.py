@@ -11,7 +11,7 @@ from barista import seed
 from barista.db import db
 from barista.kernel import executor, registry
 from barista.kernel.executor import Ctx, core_ctx
-from barista.modules import admin as admin_mod
+from barista.modules.admin import base as admin_base
 from tests.conftest import OTHER_DOMAIN, Who, ok, owner_val
 
 
@@ -60,7 +60,7 @@ async def test_last_admin_cannot_be_removed_concurrently(who: Who, demo: dict) -
 
     async with db.tenant_tx(b) as conn:  # B tự hạ quyền, đã qua kiểm tra, CHƯA commit
         await conn.execute("UPDATE core.memberships SET role = 'sale' WHERE user_id = %s", (b.user_id,))
-        await admin_mod._ensure_admin_remains(core_ctx(conn, b))
+        await admin_base._ensure_admin_remains(core_ctx(conn, b))
         demote_a = asyncio.create_task(executor.run(a, "admin.update_member", {"email": a.email, "role": "sale"}))
         await asyncio.sleep(0.3)
         assert not demote_a.done()  # A đang chờ khoá của B
