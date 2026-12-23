@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, CircleAlert, Undo2, X } from "lucide-react";
+import { BookOpen, Check, CircleAlert, X } from "lucide-react";
 import { applyAll } from "@/components/blocks/word-apply";
+import { CHANGED } from "@/components/blocks/word-pen";
 import { actionClass } from "@/components/primitives";
 import { changedSpans, clipSame, diffWords, type AssistCheck, type AssistEdit } from "@/lib/word";
 import { cn } from "@/lib/utils";
 
 // RÀ SOÁT trong trình soạn (0227 §2.8, `word.assist` cách làm `review`). Hai loại thẻ:
-// * NÊN SỬA — lý do · chữ bỏ gạch đỏ · chữ thêm tô xanh · Nhận / Bỏ. Nhận = đặt chữ mới lên trang (như "Áp dụng" của trợ lý soạn), người bấm Lưu như mọi lần
-//   sửa ⇒ một phiên bản mới, khôi phục được.
+// * NÊN SỬA — lý do · chữ bỏ gạch đỏ · chữ thêm tô xanh · Nhận / Bỏ. Nhận = đặt chữ mới lên trang như người tự sửa: tự lưu, ⌘Z trả lại
+//   (thẻ mở lại để quyết tiếp).
 // * CẦN KIỂM — chỗ nghi sai mà trợ lý không biết giá trị đúng (số tiền bằng số ≠ bằng chữ, số hợp đồng ghi hai kiểu…): chỉ chỉ chỗ + lý do, người tự sửa.
 // Chỗ sai gạch dưới NGAY TRÊN TRANG GIẤY bằng CSS Custom Highlight (đỏ: nên sửa, cam: cần kiểm tra) — không chèn thẻ nào vào trang ⇒ lúc lưu không lẫn gì.
 
@@ -18,7 +19,6 @@ const CHECK = "word-review-check";
 const ACTIVE = "word-review-active";
 
 type State = "ok" | "skip" | "stale";
-type Snap = { el: HTMLElement; html: string; added: HTMLElement[]; key: string };
 type Item = { key: string; id: string; why: string } & ({ kind: "fix"; edit: AssistEdit } | { kind: "check"; quote: string; source: string });
 
 const NO_CHECKS: AssistCheck[] = [];
@@ -63,13 +63,12 @@ function spansOf(item: Item, text: string): [number, number][] {
   return at >= 0 ? [[at, at + item.quote.length]] : [];
 }
 
-/** Danh sách rà soát gắn với trang giấy ``sheet``. ``onChanged``: trang vừa đổi chữ (đánh dấu chưa lưu). */
-export function ReviewList({ edits, checks = NO_CHECKS, sheet, onChanged }: {
-  edits: AssistEdit[]; checks?: AssistCheck[]; sheet: () => HTMLElement | null; onChanged: () => void;
+/** Danh sách rà soát gắn với trang giấy ``sheet``. ``write``: đặt chữ lên trang thành một bước hoàn tác. */
+export function ReviewList({ edits, checks = NO_CHECKS, sheet, write }: {
+  edits: AssistEdit[]; checks?: AssistCheck[]; sheet: () => HTMLElement | null; write: (fn: () => void) => void;
 }) {
   const [state, setState] = useState<Record<string, State>>({});
   const [active, setActive] = useState("");
-  const [undo, setUndo] = useState<Snap[]>([]);
   const [typed, setTyped] = useState(0);   // người gõ trên trang ⇒ vẽ lại vệt gạch (chữ dời chỗ)
   const box = useRef<HTMLDivElement>(null);
   const items = useMemo<Item[]>(() => [
@@ -111,12 +110,19 @@ export function ReviewList({ edits, checks = NO_CHECKS, sheet, onChanged }: {
       setActive(it.key);
       box.current?.querySelector(`[data-review="${CSS.escape(it.key)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     };
-    const input = () => setTyped((n) => n + 1);
+    const changed = () => {
+      setTyped((n) => n + 1);
+      // hoàn tác một chỗ đã nhận ⇒ chữ trở lại như lúc rà ⇒ thẻ mở lại
+      setState((st) => {
+        const back = items.filter((x) => x.kind === "fix" && st[x.key] === "ok" && textOf(paraOf(root, x.id) ?? root) === x.edit.before);
+        return back.length ? Object.fromEntries(Object.entries(st).filter(([k]) => !back.some((x) => x.key === k))) : st;
+      });
+    };
     root.addEventListener("click", click);
-    root.addEventListener("input", input);
+    root.addEventListener(CHANGED, changed);
     return () => {
       root.removeEventListener("click", click);
-      root.removeEventListener("input", input);
+      root.removeEventListener(CHANGED, changed);
     };
   }, [items, state, sheet]);
 
@@ -131,8 +137,7 @@ export function ReviewList({ edits, checks = NO_CHECKS, sheet, onChanged }: {
     const root = sheet();
     if (!root) return;
     const next = { ...state };
-    const snaps = [...undo];
-    let n = 0;
+    const take: AssistEdit[] = [];
     for (const it of items) {
       if (it.kind !== "fix" || !keys.includes(it.key) || next[it.key]) continue;
       const p = paraOf(root, it.id);
@@ -140,29 +145,11 @@ export function ReviewList({ edits, checks = NO_CHECKS, sheet, onChanged }: {
         next[it.key] = "stale";
         continue;
       }
-      const html = p.innerHTML;
-      const after = p.nextElementSibling;
-      applyAll(root, { edits: [it.edit], additions: [] });
-      const added: HTMLElement[] = [];
-      for (let x = p.nextElementSibling; x && x !== after; x = x.nextElementSibling) added.push(x as HTMLElement);
-      snaps.push({ el: p, html, added, key: it.key });
+      take.push(it.edit);
       next[it.key] = "ok";
-      n += 1;
     }
+    if (take.length) write(() => applyAll(root, { edits: take, additions: [] }));
     setState(next);
-    setUndo(snaps);
-    if (n) onChanged();
-  }
-
-  function revert() {
-    for (const s of [...undo].reverse()) {
-      s.el.innerHTML = s.html;
-      for (const el of s.added) el.remove();
-    }
-    const keys = new Set(undo.map((s) => s.key));
-    setState((st) => Object.fromEntries(Object.entries(st).filter(([k]) => !keys.has(k))));
-    setUndo([]);
-    onChanged();
   }
 
   if (!items.length) return null;
@@ -171,7 +158,6 @@ export function ReviewList({ edits, checks = NO_CHECKS, sheet, onChanged }: {
     <div ref={box} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="t12m flex-1 text-muted-foreground">{open.length ? `${open.length} chỗ cần xem` : "Đã xem hết"}</span>
-        {undo.length > 0 && <button type="button" className={cn(actionClass("default"), small)} onClick={revert}><Undo2 className="size-3.5" />Hoàn tác</button>}
         {fixes.length > 1 && (
           <button type="button" className={cn(actionClass("primary"), small)} onClick={() => accept(fixes)}><Check className="size-3.5" />Nhận tất cả ({fixes.length})</button>
         )}

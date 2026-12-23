@@ -11,12 +11,12 @@ const MAX_WHOLE = 400;
 type Para = { id: string; text: string };
 
 /** Các đoạn sửa được (mã gốc, lần gặp đầu) — trong vùng chọn nếu có, không thì cả văn bản. */
-export function collect(sheet: HTMLElement, range: Range | null): { paras: Para[]; scope: "selection" | "document" } {
+export function collect(sheet: HTMLElement, range: Range | null, most = MAX_WHOLE): { paras: Para[]; scope: "selection" | "document" } {
   const all = [...sheet.querySelectorAll<HTMLElement>("[data-seg] > p[data-id]")];
   const seen = new Set<string>();
   const uniq = all.filter((p) => !seen.has(p.dataset.id!) && seen.add(p.dataset.id!));
   const picked = range && !range.collapsed ? uniq.filter((p) => range.intersectsNode(p)) : [];
-  const use = picked.length ? picked : uniq.slice(0, MAX_WHOLE);
+  const use = picked.length ? picked : uniq.slice(0, most);
   const paras = use.map((p) => ({ id: p.dataset.id!, text: p.innerText.replace(/\n$/, "") }));
   const filled = picked.length ? paras : paras.filter((p) => p.text.trim());
   // Trang trắng (văn bản mới): gửi đoạn trống đầu tiên để trợ lý có chỗ viết vào — viết thành chữ của đoạn đó + các đoạn sau

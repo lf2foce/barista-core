@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, FileText, History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FilePlus, FileText, History, MessageSquarePlus, Sparkles } from "lucide-react";
 import { applyAll } from "@/components/blocks/word-apply";
 import { collect, SourcesLine } from "@/components/blocks/word-assist";
 import { ReviewList } from "@/components/blocks/word-review";
-import { loadWord, WordEditor, type WordHandle } from "@/components/blocks/word-doc";
+import { loadWord, WordEditor, type WordHandle } from "@/components/blocks/word-editor";
+import { UploadButton, useNewDocument } from "@/components/blocks/word-new";
 import { CopyButton, Failed, KbMultiPicker, UserBubble, Working, type KbRef } from "@/components/blocks/composer";
 import { useDesk } from "@/components/desk/desk-context";
 import { ScreensMenu } from "@/components/desk/screens-menu";
-import { useFrameActions } from "@/components/desk/frame-context";
+import { useFrameActions, useFrameTitle } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
 import { useFullScreen, useSolo } from "@/components/desk/solo";
 import { HeaderGroup, Orb, PANE_HEADER, pillBtn, RailToggle } from "@/components/desk/column";
@@ -44,15 +45,17 @@ async function ready(handle: React.RefObject<WordHandle | null>): Promise<WordHa
 /**
  * MÀN "SOẠN" (0251 lát 2) — CÙNG KHUNG với Soạn với AI (Ấn phẩm): agent bên trái (đầu khung, lời chào + ví dụ, hàng chip, ô nhập viên), văn bản bên phải
  * trượt ra khi có (kéo / bấm tab ở màn hẹp). Câu đầu tiên tạo văn bản (`doc.create` server gửi), agent viết thẳng vào trang giấy (`doc.assist` — model chỉ
- * đề xuất chữ cho các đoạn, web áp lên trang) rồi LƯU THÀNH PHIÊN BẢN (hoàn tác = khôi phục phiên bản cũ). Bôi đen một đoạn rồi nhắn ⇒ sửa đúng đoạn đó.
+ * đề xuất chữ cho các đoạn, web áp lên trang) rồi chốt thành một phiên bản; ⌘Z trả lại ngay tại chỗ. Bôi đen một đoạn rồi nhắn ⇒ sửa đúng đoạn đó.
+ * TỜ GIẤY LÀ CHÍNH: hai cột chỉ khi khung đủ rộng (từ 1024px); hẹp hơn ⇒ một ngăn một lúc, nút Trợ lý / Văn bản đổi qua lại.
  */
-/** ``initial``: văn bản mở sẵn (mở từ danh sách "File Word đã mở", vừa tải lên…) — vào thẳng màn này với văn bản đó và cuộc trò chuyện đã lưu của nó. */
+/** ``initial``: văn bản mở sẵn (mở từ "Văn bản Word", vừa tải lên…) — vào thẳng màn này với văn bản đó và cuộc trò chuyện đã lưu của nó. */
 export function StudioBlock({ block, initial }: { block: StudioData; initial?: WordData }) {
   const desk = useDesk();
   const full = useFullFrame();
   const fullScreen = useFullScreen();
   const solo = useSolo();
   const frameActions = useFrameActions();
+  const frameTitle = useFrameTitle();
   const tabsId = useId();
   const [word, setWord] = useState<WordData | null>(initial ?? null);
   const [msgs, setMsgs] = useState<Msg[]>(() => (initial?.chat ?? []).map(chatMsg));
@@ -60,11 +63,11 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
   const [view, setView] = useState<"chat" | "draft">(initial ? "draft" : "chat");
   const [agentHidden, setAgentHidden] = useState(false);   // màn rộng: ẩn cột agent ⇒ văn bản chiếm trọn bề ngang (như tắt khung trợ lý ở trình sửa cũ)
   const [docs, setDocs] = useState<DocRef[]>([]);
-  const [fresh, setFresh] = useState(false);
+  const [uploadUrl, setUploadUrl] = useState("");
   const handle = useRef<WordHandle | null>(null);
   const [form, setForm] = useState("");
   const [sources, setSources] = useState<KbRef[]>([]);   // tài liệu kho làm nguồn — gửi kèm MỌI lượt nhắn tới khi bỏ chọn (tối đa 3)   // khung thể thức người chọn ở chip "Loại"; "" ⇒ máy chủ nhận theo lời mô tả
-  const [pct, setPct] = useState(40);     // bề ngang ngăn trò chuyện (%) — kéo đường chia như Soạn với AI
+  const [pct, setPct] = useState(32);     // bề ngang ngăn trò chuyện (%) — kéo đường chia như Soạn với AI
   const row = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const say = (m: Msg) => setMsgs((x) => [...x, m]);
@@ -77,7 +80,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
   }, [block.doc.home]);
   useEffect(() => {
     let alive = true;   // tải danh sách lúc mở (cập nhật trạng thái sau khi tải xong, không đồng bộ trong effect)
-    if (block.doc.home) void loadWord(block.doc.home, {}).then((d) => { if (alive && d) setDocs(d.documents); }).catch(() => null);
+    if (block.doc.home) void loadWord(block.doc.home, {}).then((d) => { if (alive && d) { setDocs(d.documents); setUploadUrl(d.uploadUrl); } }).catch(() => null);
     return () => { alive = false; };
   }, [block.doc.home]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs.length, busy]);
@@ -88,7 +91,6 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
     setWord(data);
     if (data) {
       setView("draft");
-      setFresh(false);
       if (restore) setMsgs(data.chat.map(chatMsg));   // cuộc trò chuyện đã lưu của văn bản này
     }
     return data;
@@ -107,53 +109,56 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
     return data;
   }
 
-  async function send(raw: string) {
+  const add = useNewDocument((id, title) => { void openDoc(id, title); void refreshDocs(); });
+
+  /** Nhờ trợ lý viết / sửa. `here`: gọi từ thanh nổi trên trang giấy ⇒ người dùng ở lại trang, kết quả báo ngắn tại chỗ. */
+  async function send(raw: string, here = false) {
     const text = raw.trim();
     if (!text || busy) return;
     setBusy(true);
     say({ role: "user", text });
+    const fail = (why: string) => {
+      say({ role: "agent", text: why, error: true });
+      if (here) desk.show(why, true);
+    };
     try {
       const doc = word ?? (await createDoc(text));
       if (!doc) return;
-      setView("chat");
+      if (!here) setView("chat");
       const h = await ready(handle);
       const root = h?.sheet();
-      if (!h || !root) {
-        say({ role: "agent", text: "Trình soạn chưa sẵn sàng — thử lại", error: true });
-        return;
-      }
+      if (!h || !root) return fail("Trình soạn chưa sẵn sàng — thử lại");
       const { paras, scope } = collect(root, h.range());
       const r = await api.command(block.doc.assist, { document_id: doc.documentId, instruction: text, paragraphs_json: JSON.stringify(paras), scope,
                                                      sources_json: JSON.stringify(sources.map((x) => x.id)) }, newKey());
-      if (r.status !== "ok") {
-        say({ role: "agent", text: r.error || "Agent chưa trả lời được", error: true });
-        return;
-      }
+      if (r.status !== "ok") return fail(r.error || "Trợ lý chưa trả lời được");
       const result = decodeAssist(r.output);
-      const n = applyAll(root, result);
-      if (n) {
-        h.markDirty();
-        await h.save();
-        setFresh(true);
-        void refreshDocs();
-      }
+      // đoạn người dùng vừa tự sửa trong lúc trợ lý viết: chữ của người thắng, trợ lý không ghi đè
+      const sent = new Map(paras.map((p) => [p.id, p.text]));
+      const current = new Map(collect(root, null, Infinity).paras.map((p) => [p.id, p.text]));
+      const edits = result.edits.filter((e) => (current.get(e.id) ?? "") === (sent.get(e.id) ?? ""));
+      const kept = result.edits.length - edits.length;
+      const n = h.write(() => applyAll(root, { edits, additions: result.additions }));
+      if (n) void h.commit("Trợ lý viết").then(refreshDocs);   // chữ đã lên trang ⇒ không bắt người dùng chờ lưu; lưu hỏng thì trình soạn tự báo
       say({
         role: "agent",
         text: result.reply || (n ? "Đã viết vào văn bản." : "Không có gì cần đổi."),
-        // nói rõ: trợ lý đã VIẾT THẲNG vào văn bản và tự lưu thành một phiên bản — muốn bản trước thì mở danh sách phiên bản
-        note: n ? `${writtenSummary(result)}${scope === "selection" ? " ở phần đang chọn" : ""} · đã tự lưu thành phiên bản mới — muốn quay lại bản trước: nút đồng hồ ở đầu văn bản` : undefined,
+        note: [n ? `${writtenSummary({ ...result, edits })}${scope === "selection" ? " ở phần đang chọn" : ""} · ⌘Z để trả lại` : "",
+               kept ? `Giữ nguyên ${kept} đoạn anh/chị vừa tự sửa` : ""].filter(Boolean).join(" · ") || undefined,
         sources: result.sources,
       });
+      if (here) desk.show(n ? "Trợ lý đã sửa đoạn này — ⌘Z để trả lại" : result.reply || "Không có gì cần đổi");
     } catch (e) {
-      say({ role: "agent", text: e instanceof Error ? e.message : "Agent chưa trả lời được", error: true });
+      fail(e instanceof Error ? e.message : "Trợ lý chưa trả lời được");
     } finally {
       setBusy(false);
     }
   }
 
   const getSheet = useCallback(() => handle.current?.sheet() ?? null, []);
+  const write = useCallback((fn: () => void) => handle.current?.write(fn), []);
 
-  /** RÀ SOÁT văn bản đang mở (cả văn bản, hoặc đoạn đang bôi đen): KHÔNG tự ghi — trợ lý chỉ chỉ chỗ sai; người nhận chỗ nào thì chữ đổi trên trang, rồi Lưu. */
+  /** RÀ SOÁT văn bản đang mở (cả văn bản, hoặc đoạn đang bôi đen): KHÔNG tự ghi — trợ lý chỉ chỉ chỗ sai; người nhận chỗ nào thì chữ đổi trên trang. */
   async function review() {
     if (!word || busy) return;
     setBusy(true);
@@ -172,16 +177,16 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
       const r = await api.command(block.doc.assist, { document_id: word.documentId, instruction: "", paragraphs_json: JSON.stringify(paras), scope, mode: "review",
                                                      sources_json: JSON.stringify(sources.map((x) => x.id)) }, newKey());
       if (r.status !== "ok") {
-        say({ role: "agent", text: r.error || "Agent chưa rà soát được", error: true });
+        say({ role: "agent", text: r.error || "Trợ lý chưa rà soát được", error: true });
         return;
       }
       const result = decodeAssist(r.output);
       const n = result.edits.length + result.checks.length;
       say({ role: "agent", text: result.reply || (n ? `Có ${n} chỗ cần xem.` : "Không thấy lỗi cần sửa."),
-            note: n ? `Rà soát ${scope === "selection" ? "đoạn đang chọn" : "cả văn bản"}${sources.length ? ` · đối chiếu ${sources.length} tài liệu` : ""} · chỗ nào Nhận thì chữ đổi trên văn bản, rồi Lưu` : undefined,
+            note: n ? `Rà soát ${scope === "selection" ? "đoạn đang chọn" : "cả văn bản"}${sources.length ? ` · đối chiếu ${sources.length} tài liệu` : ""} · bấm Nhận để sửa ngay trên văn bản` : undefined,
             review: { edits: result.edits, checks: result.checks }, sources: result.sources });
     } catch (e) {
-      say({ role: "agent", text: e instanceof Error ? e.message : "Agent chưa rà soát được", error: true });
+      say({ role: "agent", text: e instanceof Error ? e.message : "Trợ lý chưa rà soát được", error: true });
     } finally {
       setBusy(false);
     }
@@ -206,9 +211,9 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
     <div ref={row} className={cn("@container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
          style={{ "--chat": `${pct}%` } as React.CSSProperties}>
       <section id={`${tabsId}-panel-chat`} role="region"
-               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", hasDraft && "@3xl:flex-none @3xl:basis-(--chat)", hasDraft && view === "draft" && "@max-3xl:hidden",
-                         hasDraft && agentHidden && "@3xl:hidden")}
-               aria-label="Trò chuyện với agent soạn thảo">
+               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", hasDraft && "@5xl:flex-none @5xl:basis-(--chat)", hasDraft && view === "draft" && "@max-5xl:hidden",
+                         hasDraft && agentHidden && "@5xl:hidden")}
+               aria-label="Trò chuyện với trợ lý soạn thảo">
         <header className={cn(PANE_HEADER, "px-3")}>
           {/* màn trọn khung trong phân hệ nhiều màn: màn rộng đã có cột danh sách (kèm nút ẩn thanh bên) ⇒ không lặp nút */}
           {full ? <span className={cn("contents", fullScreen && !solo && !desk.canvasMax && "min-[1280px]:hidden")}><RailToggle /></span> : null}
@@ -217,27 +222,33 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
             <ScreensMenu title="Soạn thảo" />
             <p className="t12 flex items-center gap-1.5 text-muted-foreground">
               <span className={cn("size-[7px] shrink-0 rounded-full", busy ? "bg-primary" : "bg-ok")} />
-              <span className="truncate">{busy ? "đang viết…" : word ? word.title : "Agent viết thẳng vào văn bản · lưu từng phiên bản"}</span>
+              <span className="truncate">{busy ? "đang viết…" : word ? "Sẵn sàng" : "Trợ lý viết thẳng vào văn bản"}</span>
             </p>
           </div>
-          {hasDraft ? <ViewSwitch view={view} onView={setView} fresh={fresh} /> : null}
+          {/* một ngăn một lúc (khung hẹp): về lại tờ giấy */}
+          {hasDraft ? (
+            <button type="button" onClick={() => setView("draft")} className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90 @5xl:hidden", RING)}>
+              <FileText className="size-4" aria-hidden />Văn bản
+            </button>
+          ) : null}
           <HeaderGroup>
             <DocsMenu docs={docs} currentId={word?.documentId ?? ""} disabled={busy} onOpen={(d) => void openDoc(d.id, d.title)} onNew={fresher} />
             <button type="button" className={pillBtn} onClick={fresher} disabled={busy} aria-label="Văn bản mới" title="Văn bản mới">
               <MessageSquarePlus className="size-4" />
             </button>
           </HeaderGroup>
-          {frameActions}
+          {/* có văn bản ⇒ nút của khung nằm ở góc phải của tờ giấy (ngăn ngoài cùng bên phải) */}
+          <span className={cn("flex shrink-0 items-center empty:hidden", hasDraft && "@5xl:hidden")}>{frameActions}</span>
         </header>
 
         <div className="relative min-h-0 flex-1">
-          <div className="h-full overflow-y-auto px-4 py-4" role="log" aria-live="polite" aria-label="Hội thoại với agent soạn thảo">
+          <div className="h-full overflow-y-auto px-4 py-4" role="log" aria-live="polite" aria-label="Hội thoại với trợ lý soạn thảo">
             <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
               {empty && word ? (
                 // đang mở một văn bản (chưa nhắn gì): KHÔNG mời "soạn mới" — câu nhắn lúc này sửa chính văn bản này
-                <div className="flex flex-col gap-3 pt-6 @3xl:pt-10">
-                  <h2 className="t20">Sửa “{word.title}”</h2>
-                  <p className="t14 text-muted-foreground">Nhắn agent việc cần sửa — cả văn bản, hoặc bôi đen một đoạn bên phải để sửa riêng đoạn đó. Muốn soát lỗi: bấm “Rà soát” ở đầu văn bản. Mỗi lần sửa lưu thành một phiên bản, khôi phục được.</p>
+                <div className="flex flex-col gap-3 pt-6 @5xl:pt-10">
+                  <h2 className="t20">Cần sửa gì?</h2>
+                  <p className="t14 text-muted-foreground">Nhắn việc cần sửa cho cả văn bản, hoặc bôi đen một đoạn rồi bấm “Nhờ trợ lý” để sửa riêng đoạn đó.</p>
                   <div className="flex flex-wrap gap-1.5">
                     {["Viết trang trọng hơn", "Viết ngắn gọn hơn", "Điền các chỗ còn “……” nếu đã rõ"].map((x) => (
                       <button key={x} type="button" onClick={() => void send(x)}
@@ -246,7 +257,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                   </div>
                 </div>
               ) : empty ? (
-                <div className="flex flex-col gap-6 pt-6 @3xl:pt-10">
+                <div className="flex flex-col gap-6 pt-6 @5xl:pt-10">
                   <div className="flex flex-col gap-1.5">
                     <h2 className="t20">{block.title}</h2>
                     <p className="t14 text-muted-foreground">{block.subtitle}</p>
@@ -260,6 +271,11 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                       </button>
                     ))}
                   </div>
+                  {/* không cần trợ lý vẫn bắt đầu được ngay */}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={add.busy} onClick={() => void add.blank(block.doc.create)} className={actionClass("default")}><FilePlus className="size-4" aria-hidden />Trang trắng</button>
+                    {uploadUrl ? <UploadButton busy={add.busy} onFile={(f) => void add.upload(uploadUrl, f)} /> : null}
+                  </div>
                   {docs.length ? (
                     <div className="flex flex-col gap-2 border-t border-hairline pt-4">
                       <p className="t12m text-muted-foreground">Văn bản gần đây</p>
@@ -271,7 +287,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                               <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                               <span className="t14 truncate">{d.title}</span>
                             </span>
-                            <span className="t12 shrink-0 text-muted-foreground">Phiên bản {d.version} · {datetime(d.updatedAt).slice(0, 10)}</span>
+                            <span className="t12 shrink-0 text-muted-foreground">{datetime(d.updatedAt).slice(0, 10)}</span>
                           </button>
                         ))}
                       </div>
@@ -292,13 +308,13 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                     {m.sources?.length ? <SourcesLine sources={m.sources} className="ml-6" /> : null}
                     {m.review && m.review.edits.length + m.review.checks.length > 0 ? (
                       i === lastReview
-                        ? <div className="ml-6"><ReviewList edits={m.review.edits} checks={m.review.checks} sheet={getSheet} onChanged={() => handle.current?.markDirty()} /></div>
+                        ? <div className="ml-6"><ReviewList edits={m.review.edits} checks={m.review.checks} sheet={getSheet} write={write} /></div>
                         : <p className="t12 ml-6 text-muted-foreground">Lượt rà soát cũ — rà lại để xem trên văn bản hiện tại</p>
                     ) : null}
                     <div className="ml-6 flex items-center gap-1"><CopyButton text={m.text} /></div>
                   </div>
                 ))}
-              {busy ? <Working status="Agent đang viết — văn bản sẽ tự cập nhật bên cạnh" steps={[]} /> : null}
+              {busy ? <Working status="Trợ lý đang viết vào văn bản" steps={[]} /> : null}
               <div ref={end} />
             </div>
           </div>
@@ -318,22 +334,20 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                  else return;
                  e.preventDefault();
                }}
-               className={cn("group relative z-10 -mx-1 hidden w-2 shrink-0 cursor-col-resize justify-center outline-none", !agentHidden && "@3xl:flex")}>
+               className={cn("group relative z-10 -mx-1 hidden w-2 shrink-0 cursor-col-resize justify-center outline-none", !agentHidden && "@5xl:flex")}>
             <span className="w-px bg-hairline transition-colors group-hover:bg-primary group-focus-visible:w-0.5 group-focus-visible:bg-primary" />
           </div>
           <section id={`${tabsId}-panel-draft`} role="region"
-                   className={cn("min-h-0 min-w-0 flex-1 flex-col bg-canvas", view === "draft" ? "flex" : "hidden", "@3xl:flex")}
+                   className={cn("min-h-0 min-w-0 flex-1 flex-col bg-canvas", view === "draft" ? "flex" : "hidden", "@5xl:flex")}
                    aria-label="Khung làm việc — văn bản">
             <WordEditor key={word.documentId} initial={word} notify={desk.show} handleRef={handle} onReview={() => void review()} reviewRefs={sources.length}
+                        busy={busy} onAsk={(t) => void send(t, true)} trail={frameActions}
+                        onTitle={(title) => { setWord((w) => (w ? { ...w, title } : w)); frameTitle(title); void refreshDocs(); }}
                         maximize={full ? { on: desk.canvasMax, toggle: desk.toggleCanvasMax } : undefined}
                         lead={<>
-                          <ViewSwitch view={view} onView={setView} fresh={fresh} />
-                          {/* màn rộng: ẩn / hiện cột agent — chỉ còn văn bản khi cần tập trung sửa tay; màn hẹp đã một ngăn một lúc (nút trên) */}
-                          <button type="button" onClick={() => setAgentHidden((x) => !x)} aria-pressed={agentHidden}
-                                  aria-label={agentHidden ? "Hiện agent" : "Ẩn agent"} title={agentHidden ? "Hiện cột agent" : "Ẩn cột agent — văn bản chiếm trọn bề ngang"}
-                                  className={cn("hidden size-8 shrink-0 place-items-center rounded-full border border-border bg-surface text-foreground/80 hover:bg-accent hover:text-foreground @3xl:grid", RING)}>
-                            {agentHidden ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-                          </button>
+                          {/* khung rộng: ẩn / hiện cột trợ lý; khung hẹp: sang ngăn trợ lý */}
+                          <AssistantButton on={!agentHidden} onPress={() => setAgentHidden((x) => !x)} className="hidden @5xl:inline-flex" />
+                          <AssistantButton on={false} onPress={() => setView("chat")} className="@5xl:hidden" />
                         </>} />
           </section>
         </>
@@ -342,30 +356,12 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
   );
 }
 
-/** Màn HẸP (một ngăn một lúc): chọn "Trò chuyện / Bản xem" — một nút màu nổi đầu ngăn (thay hàng tab chiếm trọn một dòng). Màn rộng hai ngăn cạnh nhau ⇒ ẩn. */
-function ViewSwitch({ view, onView, fresh }: { view: "chat" | "draft"; onView: (v: "chat" | "draft") => void; fresh: boolean }) {
-  const [open, setOpen] = useState(false);
-  const label = view === "draft" ? "Bản xem" : "Agent";
+function AssistantButton({ on, onPress, className }: { on: boolean; onPress: () => void; className: string }) {
   return (
-    <span className="@3xl:hidden">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger className={cn("t12m relative inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90", RING)}
-                        aria-label={`Đang xem: ${label} — đổi`}>
-          {label}
-          <ChevronDown className="size-3.5" aria-hidden />
-          {fresh && view !== "draft" ? <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-warn ring-2 ring-background" aria-label="bản xem vừa cập nhật" /> : null}
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-44 gap-0.5 p-1.5">
-          {([["chat", "Agent"], ["draft", "Bản xem"]] as const).map(([v, t]) => (
-            <button key={v} type="button" aria-current={view === v ? "true" : undefined} onClick={() => { onView(v); setOpen(false); }}
-                    className={cn("t14 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-accent", RING, view === v && "t14m bg-primary/10 text-primary")}>
-              {t}
-              {view === v ? <Check className="size-3.5" aria-hidden /> : null}
-            </button>
-          ))}
-        </PopoverContent>
-      </Popover>
-    </span>
+    <button type="button" onClick={onPress} aria-pressed={on} title={on ? "Ẩn trợ lý — văn bản chiếm trọn bề ngang" : "Trợ lý"} aria-label="Trợ lý"
+            className={cn("t14m h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5", on ? "border-transparent bg-primary/12 text-primary hover:bg-primary/18" : "border-border bg-surface hover:bg-accent", RING, className)}>
+      <Sparkles className="size-4" aria-hidden /><span className="@max-3xl:hidden">Trợ lý</span>
+    </button>
   );
 }
 
@@ -393,7 +389,7 @@ function DocsMenu({ docs, currentId, disabled, onOpen, onNew }: { docs: DocRef[]
                 <button type="button" onClick={() => { setOpen(false); onOpen(d); }} disabled={disabled} aria-current={current ? "true" : undefined}
                         className={cn("flex w-full min-w-0 flex-col rounded-lg px-2 py-1.5 text-left", RING)}>
                   <span className={cn("t14 truncate", current && "t14m")}>{d.title}</span>
-                  <span className="t12 truncate text-muted-foreground">Phiên bản {d.version} · {datetime(d.updatedAt).slice(0, 16)}</span>
+                  <span className="t12 truncate text-muted-foreground">Sửa {datetime(d.updatedAt).slice(0, 16)}</span>
                 </button>
               </li>
             );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAGE, buildOps, changeGroups, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
+import { PAGE, buildOps, changeGroups, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, listLabels, remapRevisions, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
 
 const RAW = {
   type: "word", document_id: "d1", title: "Hợp đồng", version: 2, editable: true, page: { w: 612, ml: 90 },
@@ -78,7 +78,8 @@ describe("khối word", () => {
     expect(buildOps(paras, [{ ids: ["b0", "b1"], paras: [{ ...b0, align: "center", line: 1 }, { ...b1, align: "right", line: 1.5, indent: 36 },
       { id: null, align: "right", runs: [run("", -1, "Ký tên")] }] }])).toEqual([
       { op: "para", id: "b1", align: "right", line: 1.5, indent: 36 },   // b0 vốn căn giữa, giãn dòng 1 ⇒ không gửi
-      { op: "insert", after: "b1", runs: [{ src: -1, text: "Ký tên", b: false, i: false, u: false, ...N }], align: "right" },
+      // máy chủ chép định dạng đoạn mốc SAU khi đoạn đó đã sửa ⇒ đoạn mới đã căn phải sẵn; chỉ gửi thứ khác đoạn mốc (giãn dòng, thụt lề trở về mặc định)
+      { op: "insert", after: "b1", runs: [{ src: -1, text: "Ký tên", b: false, i: false, u: false, ...N }] },
     ]);
   });
 
@@ -195,5 +196,52 @@ describe("thay đổi có theo dõi (ADR 0292)", () => {
 
   it("gom một lần sửa (xoá + thêm) thành một chỗ để nhận / bỏ một lần", () => {
     expect(changeGroups(doc.revisions).map((g) => [g.ids, g.del, g.ins, g.author])).toEqual([[["v1", "v2"], "3%", "1,67%", "Lê Hoài An"], [["v3"], "", "", "Bên B"]]);
+  });
+});
+
+describe("danh sách trong văn bản", () => {
+  const level = (l: number, fmt: string, text: string) => ({ level: l, fmt, text, start: 1, ind_l: 36 * (l + 1), hang: 18 });
+  const doc = decodeWord({
+    type: "word", document_id: "d1", version: 1, editable: true, draft: "abc",
+    lists: { "3": { abs: "7", levels: [level(0, "decimal", "%1."), level(1, "lowerLetter", "%2)"), level(2, "decimal", "%1.%2.%3")] }, "4": { abs: "7", levels: [level(0, "decimal", "%1.")] },
+             "5": { levels: [{ ...level(0, "upperRoman", "Điều %1"), start: 9 }] } },
+    list_kinds: { dash: { levels: [level(0, "bullet", "–"), level(1, "bullet", "+")] }, number: { levels: [level(0, "decimal", "%1.")] } },
+    blocks: [{ id: "b0", t: "p", style: { ind_l: 36 }, list: { label: "1.", level: 0, ind_l: 36, hang: 18, num: "3" }, runs: [{ src: 0, text: "Một" }] },
+             { id: "b1", t: "p", style: {}, runs: [{ src: 0, text: "Hai" }] }],
+  });
+  const paras = indexParas(doc.blocks);
+  const at = (num: string, lv = 0) => ({ num, level: lv });
+
+  it("đánh số: cấp dưới đếm lại khi sang mục mới, đoạn thường không cắt mạch, hai mã chung bộ đếm đếm tiếp nhau", () => {
+    expect(listLabels(doc, [at("3"), at("3", 1), at("3", 1), at("3", 2), at("3"), null, at("3", 1), at("4")])).toEqual(["1.", "a)", "b)", "1.b.1", "2.", null, "a)", "3."]);
+    expect(listLabels(doc, [at("5"), at("5"), at("không-có"), at("5", 8)])).toEqual(["Điều IX", "Điều X", null, null]);
+  });
+
+  it("danh sách vừa tạo trên màn: mỗi lần tạo một bộ đếm riêng, loại máy chủ không khai thì bỏ", () => {
+    expect(listLabels(doc, [at("new:number:x"), at("new:number:x"), at("new:number:y"), at("new:dash:z", 1), at("new:la:z")])).toEqual(["1.", "2.", "1.", "+", null]);
+  });
+
+  it("gửi về máy chủ: vào / ra / đổi cấp danh sách; giữ nguyên ⇒ không gửi gì", () => {
+    const b0 = asEdited(paras.get("b0")!), b1 = asEdited(paras.get("b1")!);
+    const ops = (a: Partial<EditedPara>, b: Partial<EditedPara>) => buildOps(paras, [{ ids: ["b0", "b1"], paras: [{ ...b0, ...a }, { ...b1, ...b }] }]);
+    expect(ops({ list: at("3") }, { list: null })).toEqual([]);
+    expect(ops({ list: at("3", 1) }, { list: at("new:dash:k1") })).toEqual([
+      { op: "para", id: "b0", list: { num: "3", level: 1 } }, { op: "para", id: "b1", list: { new: "k1", kind: "dash", level: 0 } }]);
+    expect(ops({ list: null }, {})).toEqual([{ op: "para", id: "b0", list: null }]);
+  });
+
+  it("có bản sửa dở thì khối mang mã của nó, không thì rỗng", () => {
+    expect([doc.draft, decodeWord({}).draft]).toEqual(["abc", ""]);
+  });
+});
+
+describe("tìm lại thay đổi có theo dõi sau khi chốt phiên bản", () => {
+  const rev = (id: string, kind: string, text: string, author = "An") => ({ id, group: "", kind, label: "", block: "", author, date: "2026-12-23", text });
+
+  it("mã trong file dịch chỗ ⇒ khớp theo loại, người, ngày, chữ; trùng nhau thì theo thứ tự; không còn thì bỏ", () => {
+    const before = [rev("v1", "ins", "a"), rev("v2", "ins", "a"), rev("v3", "del", "b"), rev("v4", "ins", "c", "Bình")];
+    const after = [rev("w1", "ins", "mới"), rev("w2", "ins", "a"), rev("w3", "ins", "a"), rev("w4", "ins", "c", "Bình")];
+    expect(remapRevisions(before, after, ["v2", "v4"])).toEqual(["w3", "w4"]);
+    expect(remapRevisions(before, after, ["v3", "lạ"])).toEqual([]);
   });
 });

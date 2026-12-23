@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1259 thao tác (364 nội bộ) · 28 bên nghe sự kiện.
+17 gói · 31 module · 1261 thao tác (364 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -56,11 +56,11 @@
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 25 | 31 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
-| `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 20 | 9 |
+| `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
-| `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 11 | 12 | 3 |
+| `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 12 | 12 | 3 |
 | `work` | Việc theo dõi | `base` | `work` | `modules/work.py` | 6 | 5 | 3 |
 
 ## Từng module
@@ -529,6 +529,7 @@
 - **Gọi họ thao tác bằng quyền hệ thống:** `connector`, `plug`
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `schedule.calendar_items` ← `crm.plug_calendar_items`
+  - `schedule.day_notes` ← —
   - `schedule.markers` ← `crm.plug_markers`, `flow.plug_markers`
   - `schedule.quick_add` ← `crm.plug_quick_add`
 - **Sự kiện phát:** `schedule.booking_changed`

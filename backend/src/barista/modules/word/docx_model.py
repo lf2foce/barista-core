@@ -22,7 +22,8 @@ import zipfile
 from typing import Any
 
 from docx import Document
-from docx.oxml import OxmlElement
+from docx.opc.oxml import serialize_part_xml
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 
 from barista.api.docx_fill import BadDocx, check  # MỘT cửa kiểm file Word (cỡ, bom nén, macro) cho Văn bản Word lẫn mẫu giấy tờ
@@ -33,6 +34,8 @@ IMG_MAX = 1024 * 1024                 # mỗi ảnh nhúng vào mô hình
 IMG_TOTAL = 6 * 1024 * 1024           # tổng ảnh nhúng vào mô hình
 TEXT_MAX = 20000                      # chữ tối đa của một đoạn khi sửa
 
+NUMBERING_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"
+NUMBERING_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 A_BLIP = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
@@ -333,11 +336,17 @@ def _fmt_number(n: int, fmt: str) -> str:
     return str(n)
 
 
+def _bullet(text: str) -> str:
+    """Ký hiệu đầu dòng để vẽ: file thật hay dùng ký tự của phông Symbol / Wingdings (không vẽ được ngoài Word) ⇒ quy về dấu thường gặp."""
+    return {"o": "◦", "◦": "◦", "-": "–", "–": "–", "+": "+", "*": "•", "▪": "▪"}.get(text, "•")
+
+
 class _Numbering:
     def __init__(self, doc: Any) -> None:
         self.abstract: dict[str, dict[int, dict[str, Any]]] = {}
         self.num: dict[str, str] = {}
         self.counters: dict[str, dict[int, int]] = {}
+        self.used: set[str] = set()
         try:
             root = doc.part.numbering_part.element
         except Exception:   # không có phần đánh số (file không có danh sách) — python-docx ném KeyError / NotImplementedError tuỳ bản
@@ -370,7 +379,7 @@ class _Numbering:
         for deeper in [k for k in state if k > ilvl]:
             del state[deeper]
         if lv["fmt"] == "bullet":
-            text = {"o": "◦", "-": "–", "–": "–", "+": "+", "*": "•"}.get(lv["text"], "•")
+            text = _bullet(lv["text"])
         elif lv["fmt"] == "none":
             text = ""
         else:
@@ -379,12 +388,19 @@ class _Numbering:
                 if f"%{k + 1}" in text:
                     other = levels.get(k, lv)
                     text = text.replace(f"%{k + 1}", _fmt_number(state[k] if k in state else int(other["start"]), other["fmt"]))
-        out: dict[str, Any] = {"label": text, "level": ilvl}
+        out: dict[str, Any] = {"label": text, "level": ilvl, "num": num_id}
         if lv["ind_l"]:
             out["ind_l"] = lv["ind_l"]
         if lv["hang"]:
             out["hang"] = lv["hang"]
+        self.used.add(num_id)
         return out
+
+    def defs(self) -> dict[str, Any]:
+        """Định nghĩa các danh sách CÓ DÙNG trong văn bản (mã → các cấp) — trình sửa tự đánh lại số ngay khi người gõ thêm / bớt mục, cùng luật với ``label``."""
+        return {n: {"abs": self.num[n], "levels": [{"level": k, "fmt": lv["fmt"], "text": _bullet(lv["text"]) if lv["fmt"] == "bullet" else lv["text"],
+                                                     "start": lv["start"], "ind_l": lv["ind_l"] or 0, "hang": lv["hang"] or 0}
+                                                    for k, lv in sorted(self.abstract[self.num[n]].items())]} for n in sorted(self.used)}
 
 
 # ── Đọc thành mô hình ──
@@ -423,6 +439,10 @@ class _Reader:
                 got = self.num.label(nid.get(VAL), int(lvl.get(VAL)) if lvl is not None and (lvl.get(VAL) or "").isdigit() else 0)
                 if got:
                     out["list"] = got
+                    own = p.find(PPR)
+                    if own is not None and own.find(qn("w:numPr")) is not None and own.find(qn("w:ind")) is None:
+                        for k in ("ind_l", "ind_first"):   # danh sách đặt ngay ở đoạn ⇒ thụt lề của CẤP danh sách thắng thụt lề của kiểu đoạn (như Word)
+                            out["style"].pop(k, None)
         if why:
             self.locked += 1
             out["locked"] = why
@@ -546,7 +566,7 @@ def read(data: bytes) -> dict[str, Any]:
             if v:
                 page[key] = v
     has_hf = bool(doc.element.body.findall(f".//{qn('w:headerReference')}") or doc.element.body.findall(f".//{qn('w:footerReference')}"))
-    return {"page": page, "blocks": blocks, "revisions": rv.public(revs), "comments": notes,
+    return {"page": page, "blocks": blocks, "lists": rd.num.defs(), "revisions": rv.public(revs), "comments": notes,
             "stats": {"blocks": rd.count, "locked": rd.locked, "images_skipped": rd.images_skipped, "header_footer": has_hf,
                       "revisions": len(revs), "comments": len(notes), "comments_open": sum(1 for c in notes if not c["done"])}}
 
@@ -688,9 +708,10 @@ def _clean_runs(runs: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _fill(st: _Styles, p: Any, source: Any, runs: list[dict[str, Any]]) -> None:
-    """Đặt lại chữ của đoạn ``p`` theo ``runs``; định dạng kế thừa từ lượt chữ ``src`` của đoạn ``source`` (chính ``p`` khi sửa, đoạn mẫu khi thêm)."""
-    originals = _simple_runs(source)
+def _fill(st: _Styles, p: Any, source: Any, runs: list[dict[str, Any]], originals: list[Any] | None = None) -> None:
+    """Đặt lại chữ của đoạn ``p`` theo ``runs``; định dạng kế thừa từ lượt chữ ``src`` của đoạn ``source`` (chính ``p`` khi sửa, đoạn mẫu khi thêm).
+    ``originals``: các lượt chữ GỐC của đoạn mẫu khi nó đã bị sửa trước đó trong cùng lần áp."""
+    originals = _simple_runs(source) if originals is None else originals
     fallback = originals[0] if originals else None
     new = [_new_run(st, source, originals[s["src"]] if 0 <= s["src"] < len(originals) else fallback, s) for s in runs]
     _replace_runs(p, new)
@@ -741,7 +762,9 @@ def _move_comment_marks(p: Any) -> None:
 def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = None) -> bytes:
     """Áp ``ops`` vào file gốc, trả file mới. ``ops`` (theo thứ tự người sửa): ``{"op": "set", "id", "runs"}`` · ``{"op": "insert", "after" | "before": id,
     "runs"}`` (đoạn mới chép định dạng đoạn của đoạn mốc) · ``{"op": "delete", "id"}`` ·
-    ``{"op": "para", "id", "align"?: left | center | right | justify, "line"?: bội số giãn dòng, "indent"?: thụt lề trái (pt)}`` (``insert`` cũng nhận ba khoá này).
+    ``{"op": "para", "id", "align"?: left | center | right | justify, "line"?: bội số giãn dòng, "indent"?: thụt lề trái (pt), "list"?: …}`` (``insert`` cũng nhận
+    các khoá này). ``list``: ``{"num": mã danh sách đang có, "level"}`` · ``{"new": khoá, "kind": bullet | dash | number, "level"}`` (cùng khoá = cùng một danh
+    sách mới) · ``null`` = bỏ khỏi danh sách.
     Lượt chữ nhận thêm ``sz`` (pt) / ``color`` (hex) / ``font`` — thiếu = giữ như lượt gốc. Mã trỏ theo file GỐC; sai / trỏ đoạn khoá ⇒ ``BadDocx``.
     ``track`` (ADR 0292): ghi MỌI thay đổi thành thay đổi có theo dõi mang tên người sửa (Word "Track Changes") thay vì sửa thẳng."""
     if not isinstance(ops, list) or not ops or len(ops) > 5000:
@@ -750,6 +773,7 @@ def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = Non
     st = _Styles(doc)
     index: dict[str, Any] = {}
     _index(doc.element.body, "", index)
+    lists = _Lists(doc)
     if track is not None:
         track.start(doc.element.body)
 
@@ -771,7 +795,8 @@ def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = Non
             plan.append(("set", p, _clean_runs(op.get("runs"))))
         elif kind == "insert":
             ref, where = (para(op["after"]), "after") if "after" in op else (para(op.get("before")), "before")
-            plan.append((where, ref, (_clean_runs(op.get("runs")), _para_props(op))))
+            # chép lượt chữ gốc NGAY BÂY GIỜ: đoạn mốc thường bị sửa trước (tách đôi một đoạn) ⇒ ``src`` không còn trỏ đúng lượt trong đoạn đã sửa
+            plan.append((where, ref, (_clean_runs(op.get("runs")), _para_props(op), copy.deepcopy(_simple_runs(ref)))))
         elif kind == "para":
             p = para(op.get("id"))
             if _lock_reason(p):
@@ -798,9 +823,9 @@ def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = Non
         elif kind == "para":
             if track is not None:
                 track.para_format(el)
-            _set_para(el, runs)
+            _set_para(el, runs, st, lists)
         elif kind in ("after", "before"):
-            runs, props = runs
+            runs, props, originals = runs
             new = OxmlElement("w:p")
             ppr = el.find(PPR)
             if ppr is not None:
@@ -809,11 +834,11 @@ def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = Non
                     for x in ppr.findall(drop):
                         ppr.remove(x)   # ngắt phần / dấu theo dõi thay đổi thuộc về đoạn mốc, không chép
                 new.append(ppr)
-            _fill(st, new, el, runs)
+            _fill(st, new, el, runs, originals)
             for x in [x for x in new if x.tag in C_MARKS or (x.tag == R and x.find(C_REF) is not None)]:
                 new.remove(x)   # dấu ghi chú thuộc đoạn mốc, không chép sang đoạn mới
             if props:
-                _set_para(new, props)
+                _set_para(new, props, st, lists)
             if track is not None:
                 track.mark_all(new, "ins")
                 track.mark_para(new, "ins")
@@ -836,7 +861,7 @@ def apply(data: bytes, ops: list[dict[str, Any]], track: rv.Tracker | None = Non
             else:
                 _move_comment_marks(el)
                 parent.remove(el)
-    return _repack(data, doc.part.partname.lstrip("/"), doc.part.blob)
+    return _repack(data, doc.part.partname.lstrip("/"), doc.part.blob, lists.part() if lists.changed else None)
 
 
 def resolve(data: bytes, ids: list[str] | None, accept: bool) -> bytes:
@@ -873,7 +898,8 @@ ALIGN = {"left": "left", "center": "center", "right": "right", "justify": "both"
 
 
 def _para_props(op: dict[str, Any]) -> dict[str, Any]:
-    """Thuộc tính ĐOẠN người sửa đổi: ``align`` (căn lề) · ``line`` (giãn dòng, bội số 0,5–5) · ``indent`` (thụt lề trái, pt 0–400). Giá trị lạ ⇒ từ chối."""
+    """Thuộc tính ĐOẠN người sửa đổi: ``align`` (căn lề) · ``line`` (giãn dòng, bội số 0,5–5) · ``indent`` (thụt lề trái, pt 0–400) · ``list`` (danh sách).
+    Giá trị lạ ⇒ từ chối."""
     out: dict[str, Any] = {}
     if "align" in op:
         if op["align"] not in ALIGN:
@@ -885,12 +911,132 @@ def _para_props(op: dict[str, Any]) -> dict[str, Any]:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
                 raise BadDocx(f"{what} không hợp lệ")
             out[key] = float(v)
+    if "list" in op:
+        x = op["list"]
+        level = x.get("level", 0) if isinstance(x, dict) else 0
+        known = isinstance(x, dict) and ((isinstance(x.get("num"), str) and x["num"].isdigit())
+                                         or (isinstance(x.get("new"), str) and LIST_KEY.fullmatch(x["new"]) and x.get("kind") in NEW_LISTS))
+        if x is not None and (not known or isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 8):
+            raise BadDocx("Danh sách không hợp lệ")
+        out["list"] = None if x is None else {**({"num": x["num"]} if "num" in x else {"new": x["new"], "kind": x["kind"]}), "level": level}
     return out
 
 
-def _set_para(p: Any, props: dict[str, Any]) -> None:
+# ── Danh sách (gạch đầu dòng / đánh số) người sửa tạo mới ──
+
+LIST_KEY = re.compile(r"[A-Za-z0-9_-]{1,40}")
+_BULLETS = ("•", "◦", "▪")
+_NUMBERS = (("decimal", "%{}."), ("lowerLetter", "%{})"), ("lowerRoman", "%{}."))
+
+
+def _new_list(kind: str) -> dict[str, Any]:
+    levels = []
+    for k in range(9):
+        fmt, text = (("bullet", "–" if kind == "dash" else _BULLETS[k % 3]) if kind != "number" else (_NUMBERS[k % 3][0], _NUMBERS[k % 3][1].format(k + 1)))
+        levels.append({"level": k, "fmt": fmt, "text": text, "start": 1, "ind_l": 36.0 * (k + 1), "hang": 18.0})
+    return {"abs": "", "levels": levels}
+
+
+# Ba loại danh sách tạo mới được — MỘT nguồn: ghi vào file, và gửi kèm mô hình để trình sửa vẽ đúng thứ sẽ ghi
+NEW_LISTS: dict[str, dict[str, Any]] = {k: _new_list(k) for k in ("bullet", "dash", "number")}
+
+
+class _Lists:
+    """Phần đánh số của file (``numbering.xml``): thêm danh sách mới; file chưa có phần này thì tạo. Danh sách đang có không bị đụng tới."""
+
+    def __init__(self, doc: Any) -> None:
+        self.changed, self.name = False, ""
+        self.made: dict[str, str] = {}   # khoá người sửa đặt → mã danh sách trong file
+        self.root: Any
+        rel = next((r for r in doc.part.rels.values() if r.reltype == NUMBERING_REL and not r.is_external), None)
+        if rel is not None:
+            self.name = rel.target_part.partname.lstrip("/")
+            self.root = getattr(rel.target_part, "element", None)
+            if self.root is None:   # thư viện không nhận ra phần này ⇒ tự đọc
+                self.root = parse_xml(rel.target_part.blob)
+        else:
+            self.root = OxmlElement("w:numbering")
+
+    def part(self) -> dict[str, Any]:
+        return {"name": self.name, "blob": _xml(self.root)}
+
+    def _ids(self, tag: str, attr: str) -> list[int]:
+        return [int(v) for x in self.root.iterchildren(qn(tag)) if (v := x.get(qn(attr)) or "").isdigit()]
+
+    def num(self, spec: dict[str, Any]) -> str:
+        if "num" in spec:
+            if int(spec["num"]) not in self._ids("w:num", "w:numId"):
+                raise BadDocx("Văn bản đã đổi so với lúc mở — tải lại rồi sửa tiếp")
+            return str(spec["num"])
+        key = f"{spec['kind']}:{spec['new']}"
+        if key not in self.made:
+            self.made[key] = self._add(NEW_LISTS[spec["kind"]])
+        return self.made[key]
+
+    def _add(self, d: dict[str, Any]) -> str:
+        """Mỗi danh sách mới một định nghĩa riêng ⇒ đánh số bắt đầu lại từ 1. Lược đồ: mọi ``abstractNum`` đứng trước ``num``."""
+        aid = max(self._ids("w:abstractNum", "w:abstractNumId"), default=-1) + 1
+        nid = max(self._ids("w:num", "w:numId"), default=0) + 1
+
+        def el(tag: str, **attrs: Any) -> Any:
+            x = OxmlElement(f"w:{tag}")
+            for k, v in attrs.items():
+                x.set(qn(f"w:{k}"), str(v))
+            return x
+        a = el("abstractNum", abstractNumId=aid)
+        a.append(el("multiLevelType", val="hybridMultilevel"))
+        for lv in d["levels"]:
+            x = el("lvl", ilvl=lv["level"])
+            for tag, v in (("start", lv["start"]), ("numFmt", lv["fmt"]), ("lvlText", lv["text"]), ("lvlJc", "left")):
+                x.append(el(tag, val=v))
+            ppr = el("pPr")
+            ppr.append(el("ind", left=round(lv["ind_l"] * 20), hanging=round(lv["hang"] * 20)))
+            x.append(ppr)
+            a.append(x)
+        n = el("num", numId=nid)
+        n.append(el("abstractNumId", val=aid))
+        nums = list(self.root.iterchildren(qn("w:num")))
+        tail = self.root.find(qn("w:numIdMacAtCleanup"))
+        if nums:
+            nums[0].addprevious(a)
+            nums[-1].addnext(n)
+        else:
+            for x in (a, n):
+                if tail is not None:
+                    tail.addprevious(x)
+                else:
+                    self.root.append(x)
+        self.changed = True
+        return str(nid)
+
+
+def _set_list(p: Any, spec: dict[str, Any] | None, st: _Styles, lists: _Lists) -> None:
+    ppr = p.get_or_add_pPr()
+    ind = ppr.find(qn("w:ind"))
+    if ind is not None:   # thụt lề đặt tay của đoạn nhường cho thụt lề của cấp danh sách (bỏ danh sách ⇒ về thụt lề của kiểu đoạn)
+        for a in ("w:left", "w:start", "w:hanging", "w:firstLine"):
+            ind.attrib.pop(qn(a), None)
+        if not ind.attrib:
+            ppr.remove(ind)
+    old = ppr.find(qn("w:numPr"))
+    if spec is None:
+        if old is not None:
+            ppr.remove(old)
+        if _first([x for x in st.pprs(p) if x is not ppr], "w:numPr") is None:
+            return
+        num, level = "0", 0   # danh sách đến từ KIỂU đoạn (vd List Bullet): ghi rõ "không đánh số" ở chính đoạn này
+    else:
+        num, level = lists.num(spec), spec["level"]
+    pr = ppr.get_or_add_numPr()
+    pr.get_or_add_ilvl().set(VAL, str(level))
+    pr.get_or_add_numId().set(VAL, num)
+
+
+def _set_para(p: Any, props: dict[str, Any], st: _Styles, lists: _Lists) -> None:
     """Ghi thuộc tính đoạn vào ``w:pPr`` (thư viện lo thứ tự phần tử con theo lược đồ)."""
     ppr = p.get_or_add_pPr()
+    if "list" in props:
+        _set_list(p, props["list"], st, lists)   # trước ``indent``: người sửa đặt thụt lề riêng thì thụt lề đó thắng
     if "align" in props:
         ppr.get_or_add_jc().set(VAL, props["align"])
     if "line" in props:
@@ -925,11 +1071,36 @@ def blank() -> bytes:
     return out.getvalue()
 
 
-def _repack(data: bytes, name: str, body: bytes) -> bytes:
+def _xml(root: Any) -> bytes:
+    return bytes(serialize_part_xml(root))
+
+
+def _repack(data: bytes, name: str, body: bytes, numbering: dict[str, Any] | None = None) -> bytes:
     """Gói lại file gốc, CHỈ thay phần thân văn bản — mọi phần khác (kiểu, đầu / chân trang, hình, ghi chú, thuộc tính) chép nguyên byte, đúng thứ tự cũ.
-    Không để thư viện ghi lại cả gói: nó chuẩn hoá từng phần và bỏ phần nó không hiểu."""
+    Không để thư viện ghi lại cả gói: nó chuẩn hoá từng phần và bỏ phần nó không hiểu. ``numbering``: phần đánh số có thêm danh sách mới (``name`` rỗng =
+    file chưa có phần này ⇒ thêm phần, khai loại nội dung và liên kết từ thân)."""
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        swap = {name: body}
+        added = ""
+        if numbering is not None and numbering["name"]:
+            swap[numbering["name"]] = numbering["blob"]
+        elif numbering is not None:
+            folder, _, base = name.rpartition("/")
+            taken = set(src.namelist())
+            added = next(x for x in (f"{folder}/numbering{k or ''}.xml".lstrip("/") for k in range(100)) if x not in taken)
+            rels = f"{folder}/_rels/{base}.rels".lstrip("/")
+            types = parse_xml(src.read("[Content_Types].xml"))
+            types.append(types.makeelement("{http://schemas.openxmlformats.org/package/2006/content-types}Override",
+                                           {"PartName": f"/{added}", "ContentType": NUMBERING_TYPE}))
+            links = parse_xml(src.read(rels))
+            ids = {x.get("Id") for x in links}
+            links.append(links.makeelement("{http://schemas.openxmlformats.org/package/2006/relationships}Relationship",
+                                           {"Id": next(i for i in (f"rIdNum{k}" for k in range(1000)) if i not in ids), "Type": NUMBERING_REL,
+                                            "Target": added.rsplit("/", 1)[-1]}))
+            swap |= {"[Content_Types].xml": _xml(types), rels: _xml(links)}
         for info in src.infolist():
-            dst.writestr(info, body if info.filename == name else src.read(info), compress_type=info.compress_type)
+            dst.writestr(info, swap.get(info.filename) or src.read(info), compress_type=info.compress_type)
+        if numbering is not None and added:
+            dst.writestr(added, numbering["blob"])
     return out.getvalue()

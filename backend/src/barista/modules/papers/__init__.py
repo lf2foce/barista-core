@@ -690,7 +690,7 @@ async def studio(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                 and isinstance(d.get("open"), dict)), None)
     if doc is not None and can_run(ctx.p, doc["view"]):
         studio_block = {"type": "studio", "title": "Bạn cần soạn gì?",
-                        "subtitle": "Mô tả bằng lời tự nhiên — agent viết thẳng vào văn bản bên phải. Bôi đen một đoạn rồi bảo agent sửa đúng đoạn đó.",
+                        "subtitle": "Mô tả bằng lời tự nhiên — trợ lý viết thẳng vào văn bản. Bôi đen một đoạn rồi nhờ trợ lý sửa đúng đoạn đó.",
                         "examples": list(STUDIO_EXAMPLES), "doc": {k: v for k, v in doc.items() if isinstance(v, str) and k not in ("title", "module")},
                         "forms": [x for x in doc.get("forms") or [] if isinstance(x, dict) and x.get("key") and x.get("label")],
                         "kinds": [{"label": doc.get("label") or doc["title"], "current": True},
@@ -716,7 +716,7 @@ m.screens("docs", (
     Screen("authoring", "Soạn thảo", "square.and.pencil", "papers.studio", full_frame=True, needs_plug="papers.studio_doc"),
 ), rank=-3)
 # THỨ TỰ phân hệ (anh Anh 23/11, thay 0231): Soạn thảo (khi có trình soạn) → Kho tài liệu (màn chủ phân hệ, rank 0 — không có gói soạn thảo thì phân hệ là
-# "tải tài liệu lên rồi đọc", màn đầu là kho) → Giấy tờ & công văn → Sửa file Word
+# "tải tài liệu lên rồi đọc", màn đầu là kho) → Giấy tờ & công văn → Văn bản Word
 m.screens("docs", (
     # MỘT màn cho mọi giấy tờ, lọc theo họ (ADR 0251). Nút tạo DUY NHẤT ở đây: công văn (văn bản công ty, không có hồ sơ). Chứng từ lập TỪ
     # HỒ SƠ (nút trên thẻ hồ sơ của gói, ``papers.start_draft``), không còn hộp chọn mẫu + chọn hồ sơ từ danh sách dài. Khoá cũ ⇒ ``aliases`` giữ ghim.

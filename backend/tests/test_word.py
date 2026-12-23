@@ -4,6 +4,7 @@ khôi phục, riêng tư theo chủ, file hỏng / macro bị từ chối, đư�
 import base64
 import io
 import json
+import re
 import uuid
 import zipfile
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Pt
 from httpx import ASGITransport, AsyncClient
 
 from barista import seed
@@ -245,7 +247,7 @@ def test_the_pack_is_optional_and_every_write_is_closed_to_the_assistant() -> No
     pack = registry.PACKS["word"]
     assert pack.kind == "capability" and not pack.always_on and registry.MODULE_PACK["word"] == "word"
     writes = [o for o in registry.OPS.values() if o.module == "word" and o.kind == "command"]
-    assert {o.name for o in writes} == {"word.add", "word.save", "word.restore", "word.rename", "word.archive", "word.assist",
+    assert {o.name for o in writes} == {"word.add", "word.save", "word.autosave", "word.restore", "word.rename", "word.archive", "word.assist",
                                          "word.create", "word.send", "word.attach", "word.resolve", "word.upload_version"}   # ADR 0292
     assert all(o.agent == "deny" for o in writes)
 
@@ -641,3 +643,116 @@ async def test_a_document_is_attached_to_a_record_its_owner_sees_and_found_from_
     out = await ok(an, "word.attach", document_id=did)                                           # để trống hồ sơ = gỡ
     assert "gỡ" in out["summary"].lower() and not any(i.get("open") for i in (await q(an, "word.of_subject", **ref))["items"])
     assert "record" not in next(b for b in (await q(an, "word.view", document_id=did))["blocks"] if b.get("type") == "word")
+
+
+# ── Danh sách + tự lưu (23/12/2026) ──
+
+def test_new_lists_are_written_into_the_numbering_part_even_when_the_file_has_none() -> None:
+    base = _sample()
+    with zipfile.ZipFile(io.BytesIO(base)) as z:   # file không có phần đánh số (Word chỉ sinh khi văn bản có danh sách)
+        parts = {n: z.read(n) for n in z.namelist() if n != "word/numbering.xml"}
+    parts["[Content_Types].xml"] = re.sub(rb'<Override[^>]*numbering\.xml[^>]*/>', b"", parts["[Content_Types].xml"])
+    parts["word/_rels/document.xml.rels"] = re.sub(rb'<Relationship [^>]*relationships/numbering"[^>]*/>', b"", parts["word/_rels/document.xml.rels"])
+    body = parts["word/document.xml"]
+    parts["word/document.xml"] = re.sub(rb"<w:numPr>.*?</w:numPr>", b"", body, flags=re.S)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for n, x in parts.items():
+            z.writestr(n, x)
+    for data in (base, out.getvalue()):
+        new = dm.apply(data, [
+            {"op": "para", "id": "b1", "list": {"new": "L1", "kind": "number", "level": 0}},
+            {"op": "insert", "after": "b1", "runs": [{"src": 0, "text": "Mục hai"}], "list": {"new": "L1", "kind": "number", "level": 0}},
+            {"op": "insert", "after": "b1", "runs": [{"src": 0, "text": "Mục con"}], "list": {"new": "L1", "kind": "number", "level": 1}},
+            {"op": "insert", "after": "b1", "runs": [{"src": 0, "text": "Gạch"}], "list": {"new": "L2", "kind": "dash", "level": 0}}])
+        got = dm.read(new)
+        assert [b["list"]["label"] for b in got["blocks"][1:5]] == ["1.", "2.", "a)", "–"]
+        nums = [b["list"]["num"] for b in got["blocks"][1:5]]
+        assert nums[0] == nums[1] == nums[2] != nums[3] and set(nums) <= set(got["lists"])
+        assert got["lists"][nums[0]]["levels"][1] == {"level": 1, "fmt": "lowerLetter", "text": "%2)", "start": 1, "ind_l": 72.0, "hang": 18.0}
+        Document(io.BytesIO(new))   # thư viện mở lại được cả gói: loại nội dung + liên kết đúng
+        # tiếp danh sách đang có, rồi bỏ khỏi danh sách
+        more = dm.read(dm.apply(new, [{"op": "para", "id": "b4", "list": {"num": nums[0], "level": 0}}, {"op": "para", "id": "b1", "list": None}]))
+        assert "list" not in more["blocks"][1] and more["blocks"][2]["list"]["label"] == "1." and more["blocks"][4]["list"]["label"] == "2."
+    for bad in ({"num": "9999", "level": 0}, {"new": "L1", "kind": "lạ", "level": 0}, {"new": "<x>", "kind": "bullet", "level": 0}, {"new": "a", "kind": "bullet", "level": 9}, 3):
+        with pytest.raises(dm.BadDocx):
+            dm.apply(base, [{"op": "para", "id": "b1", "list": bad}])
+
+
+def test_splitting_a_paragraph_keeps_the_format_each_half_had() -> None:
+    doc = Document()
+    p = doc.add_paragraph()
+    p.add_run("Bên A: ")
+    big = p.add_run("Công ty Mẫu")
+    big.font.size = Pt(20)
+    buf = io.BytesIO()
+    doc.save(buf)
+    flat = {"b": False, "i": False, "u": False}
+    out = dm.read(dm.apply(buf.getvalue(), [{"op": "set", "id": "b0", "runs": [{"src": 0, "text": "Bên A: ", **flat}]},
+                                             {"op": "insert", "after": "b0", "runs": [{"src": 1, "text": "Công ty Mẫu", **flat}]}]))
+    assert [(r["text"], r["sz"]) for b in out["blocks"] for r in b["runs"]] == [("Bên A: ", out["blocks"][0]["runs"][0]["sz"]), ("Công ty Mẫu", 20)]
+    assert out["blocks"][0]["runs"][0]["sz"] != 20
+
+
+def test_a_list_from_the_paragraph_style_is_switched_off_on_that_paragraph_only() -> None:
+    d = Document()
+    d.add_paragraph("một", style="List Bullet")
+    d.add_paragraph("hai", style="List Bullet")
+    buf = io.BytesIO()
+    d.save(buf)
+    got = dm.read(dm.apply(buf.getvalue(), [{"op": "para", "id": "b0", "list": None}]))
+    assert "list" not in got["blocks"][0] and got["blocks"][1]["list"]["label"] == "•"
+
+
+def _set_op(text: str) -> str:
+    return json.dumps([{"op": "set", "id": "b1", "runs": [{"src": 0, "text": text}]}])
+
+
+async def test_autosave_keeps_one_draft_without_versions_and_sealing_makes_exactly_one() -> None:
+    an = (await _company())["an"]
+    did = (await ok(an, "word.add", filename="a.docx", title="A", data_b64=base64.b64encode(_sample()).decode()))["document_id"]
+
+    async def rows() -> list[tuple[int, str]]:
+        return [(v["version"], v["note"]) for v in (await q(an, "word.versions", document_id=did))["rows"]]
+
+    async def text(**k: Any) -> str:
+        return "".join(r["text"] for r in _word(await q(an, "word.view", document_id=did, **k))["blocks"][1]["runs"])
+    one = {"document_id": did, "base_version": 1, "session": "phien-mot-1"}
+    for t in ("Gõ", "Gõ dở", "Gõ dở dang"):
+        assert (await ok(an, "word.autosave", **one, ops_json=_set_op(t)))["version"] == 1
+    assert await rows() == [(1, "Tải lên")] and await text() == "Gõ dở dang"                   # mở lại thấy đúng bản sửa dở, chưa sinh phiên bản
+    assert _word(await q(an, "word.view", document_id=did))["draft"] == "phien-mot-1"
+    got = base64.b64decode((await q(an, "word.file", document_id=did))["data_b64"])
+    assert "Gõ dở dang" in dm.plain_text(dm.read(got))                                         # tải về / bản in cũng là thứ đang thấy
+
+    bad = await executor.run(an, "word.autosave", {**one, "ops_json": json.dumps([{"op": "set", "id": "b99", "runs": []}])})
+    assert bad.status == "invalid" and await text() == "Gõ dở dang"                            # thay đổi không áp được ⇒ giữ bản cất trước
+    other = await executor.run(an, "word.autosave", {**one, "session": "phien-hai-2", "ops_json": _set_op("Nơi khác")})
+    assert other.status == "conflict"                                                         # mở ở nơi khác từ trước khi có bản sửa dở
+    for cmd, extra in (("word.save", {"ops_json": _set_op("x")}), ("word.resolve", {})):
+        assert (await executor.run(an, cmd, {"document_id": did, "base_version": 1, **extra})).status == "conflict"
+
+    # mở lại (thấy bản dở) rồi sửa tiếp: bản dở thành phiên bản 2, phiên mới ghi trên nó
+    two = {"document_id": did, "base_version": 1, "session": "phien-hai-2", "over": "phien-mot-1"}
+    assert (await ok(an, "word.autosave", **two, ops_json=_set_op("Phiên hai")))["version"] == 2
+    assert await rows() == [(2, "Sửa 1 đoạn"), (1, "Tải lên")] and await text() == "Phiên hai"
+    # hoàn tác hết ⇒ bỏ bản cất
+    s2 = {"document_id": did, "base_version": 2, "session": "phien-hai-2"}
+    assert (await ok(an, "word.autosave", **s2, ops_json="[]"))["version"] == 2
+    assert await text() == "Gõ dở dang" and _word(await q(an, "word.view", document_id=did))["draft"] == ""
+    # chốt giữa phiên rồi gõ tiếp: vẫn gửi thay đổi so với CÙNG một gốc (trang giấy không phải vẽ lại), kèm phiên bản mới nhất đã biết
+    await ok(an, "word.autosave", **s2, ops_json=_set_op("Xong"))
+    assert (await ok(an, "word.save", **s2, ops_json=_set_op("Xong hẳn"), note="Trước khi trợ lý viết"))["version"] == 3
+    assert (await executor.run(an, "word.autosave", {**s2, "ops_json": _set_op("quên nói đã biết bản 3")})).status == "conflict"
+    s3 = {**s2, "head_version": 3}
+    await ok(an, "word.autosave", **s3, ops_json=_set_op("Gõ tiếp"))
+    assert await text() == "Gõ tiếp"
+    await ok(an, "word.autosave", **s3, ops_json="[]")                                          # hoàn tác về tận gốc: khác phiên bản 3 ⇒ vẫn là bản sửa dở
+    assert await text() == "Gõ dở dang"
+    await ok(an, "word.autosave", **s3, ops_json="")                                            # lại đúng bằng phiên bản 3 ⇒ bỏ bản cất
+    assert await rows() == [(3, "Trước khi trợ lý viết"), (2, "Sửa 1 đoạn"), (1, "Tải lên")] and await text() == "Xong hẳn"
+
+    # khôi phục khi còn bản sửa dở: bản dở được giữ thành một phiên bản trước
+    await ok(an, "word.autosave", document_id=did, base_version=3, session="phien-ba-33", ops_json=_set_op("Chưa chốt"))
+    assert (await ok(an, "word.restore", document_id=did, version=1))["version"] == 5
+    assert [n for _, n in await rows()][:2] == ["Khôi phục bản 1", "Sửa 1 đoạn"]

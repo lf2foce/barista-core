@@ -5,6 +5,9 @@ phiên bản mới, tải lại đúng file Word / xem bản in PDF.
   kết, trường tự động, hình, theo dõi thay đổi) hiện nhưng khoá.
 * MỖI LẦN LƯU = MỘT PHIÊN BẢN (chỉ thêm). Lưu gửi kèm phiên bản đã mở; lệch ⇒ ``Conflict`` (mở ở hai nơi) — không ghi đè im lặng. Khôi phục = thêm phiên
   bản mới chép từ bản cũ.
+* TỰ LƯU (23/12/2026): đang gõ thì trình sửa gọi ``word.autosave`` — cất DANH SÁCH THAY ĐỔI so với phiên bản đã mở vào ``documents.draft`` (không sinh file, không
+  sinh phiên bản). Một PHIÊN SỬA thành một phiên bản khi người sửa rời văn bản, gửi đi, hoặc trước khi trợ lý viết (``word.save``). Bản sửa dở còn lại (máy
+  tắt ngang) vẫn hiện khi mở lại, tải về, gửi — ``_current`` áp nó lên phiên bản đang dùng.
 * Bản đầu: văn bản của RIÊNG người tạo (RLS theo chủ — như Soạn với AI / app tự ghép); chưa chia sẻ, chưa sửa cùng lúc. Gói khác đưa file sang là bước sau.
 * THEO DÕI THAY ĐỔI + GHI CHÚ (ADR 0292, ``revisions.py``): đọc / nhận / bỏ thay đổi của file Word, sửa có theo dõi (mặc định khi văn bản đang có thay đổi
   chưa xử lý), tải lên phiên bản mới — bản sạch thì so với phiên bản trước ra thay đổi có theo dõi.
@@ -16,6 +19,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, unquote
@@ -24,7 +28,6 @@ from uuid import UUID
 from pydantic import BaseModel
 from pydantic import Field as PField
 
-from barista.api import Action as A
 from barista.api import (
     Conflict,
     Ctx,
@@ -34,7 +37,6 @@ from barista.api import (
     Module,
     NoInput,
     NotFound,
-    Open,
     Pack,
     Prep,
     Screen,
@@ -62,7 +64,7 @@ Pack("word", "Văn bản Word",
 m = Module("word", "Văn bản Word", pack="word")
 
 MAX_DOCS = 300          # văn bản đang mở (chưa cất) mỗi người
-NOTE = "Sửa trực tiếp trên file gốc: chữ, đoạn, phông / cỡ / màu chữ, đậm / nghiêng / gạch chân, căn lề, giãn dòng, thụt lề, ô bảng. Phần khác (đầu / chân trang, hình, mục lục) giữ nguyên trong file."
+NOTE = "Sửa trực tiếp trên file gốc: chữ, đoạn, phông / cỡ / màu chữ, đậm / nghiêng / gạch chân, danh sách, căn lề, giãn dòng, thụt lề, ô bảng. Phần khác (đầu / chân trang, hình, mục lục) giữ nguyên trong file."
 
 
 async def _doc(ctx: Ctx, document_id: UUID, *, lock: bool = False) -> dict[str, Any]:
@@ -83,15 +85,46 @@ async def _my_name(ctx: Ctx) -> str:
     return str(await ctx.val("SELECT name FROM core.users WHERE id = core.me()") or "Người sửa")
 
 
+def _edited(base: bytes, ops: list[Any], track: bool, author: str) -> bytes:
+    """Áp thay đổi của người sửa lên file; kết quả phải đọc lại được — không cất / lưu thứ mình không mở lại được."""
+    if not ops:
+        return base
+    try:
+        data = dm.apply(base, ops, track=rv.Tracker(author) if track else None)
+        dm.read(data)
+    except dm.BadDocx as e:
+        raise Invalid(str(e)) from e
+    return data
+
+
+async def _current(ctx: Ctx, d: dict[str, Any]) -> bytes:
+    """Nội dung NHƯ NGƯỜI SỬA THẤY: phiên bản đang dùng + bản sửa dở (nếu có)."""
+    draft = d["draft"]
+    data = await _bytes(ctx, d["id"], draft["base"] if draft else d["version"])
+    return _edited(data, draft["ops"], draft["track"], await _my_name(ctx)) if draft else data
+
+
+async def _seal(ctx: Ctx, d: dict[str, Any]) -> None:
+    """Bản sửa dở (nếu có) thành phiên bản kế tiếp — trước khi gửi đi, khôi phục, hoặc khi phiên sửa khác bắt đầu trên nó. Cập nhật luôn ``d``."""
+    if d["draft"]:
+        n = await _bump(ctx, d, await _current(ctx, d), _note(d["draft"]["ops"], d["draft"]["track"]))
+        d.update(version=n, draft=None)
+
+
+def _same_version(d: dict[str, Any], opened: int) -> None:
+    if d["version"] != opened or d["draft"]:
+        raise Conflict("Văn bản đã có bản mới hơn (mở ở nơi khác?) — tải lại rồi làm tiếp")
+
+
 async def _bump(ctx: Ctx, d: dict[str, Any], data: bytes, note: str) -> int:
-    """File mới đọc lại được ⇒ thành phiên bản kế tiếp của văn bản (khoá dòng văn bản do nơi gọi giữ)."""
+    """File mới đọc lại được ⇒ thành phiên bản kế tiếp của văn bản, bản sửa dở đã nằm trong đó (khoá dòng văn bản do nơi gọi giữ)."""
     try:
         dm.read(data)   # không lưu thứ mình không mở lại được
     except dm.BadDocx as e:
         raise Invalid(str(e)) from e
     n = d["version"] + 1
     await _add_version(ctx, d["id"], n, data, _filename(d["title"]), note)
-    await ctx.exec("UPDATE word.documents SET version = %s, updated_at = now() WHERE id = %s", (n, d["id"]))
+    await ctx.exec("UPDATE word.documents SET version = %s, draft = NULL, updated_at = now() WHERE id = %s", (n, d["id"]))
     return n
 
 
@@ -204,7 +237,7 @@ async def send(ctx: Ctx, inp: SendIn) -> dict[str, Any]:
     """Gửi PHIÊN BẢN ĐANG LƯU (file .docx) vào một phòng / cuộc nhắn riêng: thành một tin kèm tệp — người trong phòng xem / tải về, KHÔNG sửa
     bản của người gửi (bản gốc vẫn ở khu vực riêng, sửa tiếp được). Đi qua lệnh gửi tệp của gói Trao đổi bằng QUYỀN NGƯỜI GỬI (gói đó kiểm loại tệp,
     cỡ, quyền vào phòng). Công ty chưa bật Trao đổi ⇒ báo rõ. Trợ lý không gửi thay người (tin đã gửi người khác đã đọc)."""
-    d = await _doc(ctx, inp.document_id)
+    d = await _doc(ctx, inp.document_id, lock=True)
     kind, _, sid = inp.target.strip().rpartition(":")
     try:
         subject_id = UUID(sid)
@@ -212,6 +245,7 @@ async def send(ctx: Ctx, inp: SendIn) -> dict[str, Any]:
         raise Invalid("Chọn phòng để gửi") from e
     if not kind:
         raise Invalid("Chọn phòng để gửi")
+    await _seal(ctx, d)   # gửi đúng thứ người gửi đang thấy, có số phiên bản để đối chiếu về sau
     data = await _bytes(ctx, d["id"], d["version"])
     out = await ctx.call_optional("talk.post_file", subject_kind=kind, subject_id=subject_id, filename=_filename(d["title"]), size=len(data),
                                   sha256=hashlib.sha256(data).hexdigest(), body=inp.note.strip(), content_b64=base64.b64encode(data).decode())
@@ -229,14 +263,14 @@ class DocIn(Input):
 
 # App chỉ vẽ (bất biến 7): khối `word` mang sẵn tên thao tác + đường tải lên — mã web không viết cứng tên thao tác của gói
 CLIENT_OPS: dict[str, Any] = {"upload_url": "/v1/word/upload", "version_upload_url": "/v1/word/{document_id}/upload", "ops": {k: f"word.{k}" for k in (
-    "home", "view", "save", "versions", "restore", "archive", "rename", "assist", "create", "send", "attach", "resolve", "upload_version")}}
+    "home", "view", "save", "autosave", "versions", "restore", "archive", "rename", "assist", "create", "send", "attach", "resolve", "upload_version")}}
 
 
 @m.query("view", resource=None, title="Mở văn bản Word")
 async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
     """Văn bản để sửa: khối ``word`` (web vẽ trình sửa) + bản chữ cho app chưa vẽ được và cho trợ lý đọc."""
     d = await _doc(ctx, inp.document_id)
-    model = _model(await _bytes(ctx, d["id"], d["version"]))
+    model = _model(await _current(ctx, d))
     stats = model["stats"]
     notes = [NOTE]
     if stats["locked"]:
@@ -251,13 +285,16 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
              # ADR 0292 (chỉ THÊM trường): thay đổi có theo dõi + ghi chú; sửa có theo dõi bật sẵn khi văn bản còn thay đổi chưa xử lý
              "revisions": model["revisions"], "comments": model["comments"], "track": bool(stats.get("revisions")),
              "page": model["page"], "blocks": model["blocks"], "notes": notes,
+             # danh sách (gạch đầu dòng / đánh số): định nghĩa để trình sửa tự đánh lại số khi gõ; ``list_kinds`` = các loại tạo mới được
+             "lists": model["lists"], "list_kinds": dm.NEW_LISTS,
+             "draft": d["draft"]["id"] if d["draft"] else "",   # nội dung đang kèm một bản sửa dở: lần tự lưu đầu gửi lại mã này (``over``)
              "docx_url": f"/v1/word/{d['id']}/docx", "pdf_url": f"/v1/word/{d['id']}/pdf", **CLIENT_OPS}
     # Gửi vào phòng (§2.11): nơi gửi do gói Trao đổi liệt kê bằng quyền người xem; công ty chưa bật Trao đổi / người này không dùng được ⇒ không có mục
     # "share" ⇒ web không vẽ nút. Danh sách rỗng (chưa ở phòng nào) vẫn gửi mục để web nói rõ "chưa có phòng nào".
     targets = await ctx.call_optional("talk.share_targets")
     if targets is not None:
         block["share"] = {"targets": targets}
-    # MỘT giao diện soạn (27/11): mở văn bản từ đâu (danh sách "File Word đã mở", vừa tải lên…) web cũng vẽ đúng màn Soạn thảo — agent bên trái, văn bản bên
+    # MỘT giao diện soạn (27/11): mở văn bản từ đâu (danh sách "Văn bản Word", vừa tải lên…) web cũng vẽ đúng màn Soạn thảo — agent bên trái, văn bản bên
     # phải — với văn bản này; ``studio`` nói thao tác của màn đó (cùng mô tả gói góp cho màn Soạn thảo của Giấy tờ). Chỉ THÊM trường: app chưa biết ⇒ bỏ qua.
     # THUỘC HỒ SƠ NÀO (ADR 0270 mục E): tên hồ sơ như người xem thấy + lối mở; gỡ được. Hồ sơ không còn thấy ⇒ không lộ tên, chỉ còn nút gỡ.
     if d["subject_id"]:
@@ -265,7 +302,7 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
         block["record"] = {"subject_kind": d["subject_kind"], "subject_id": str(d["subject_id"]), "title": str((subj or {}).get("title") or ""),
                            "open": (subj or {}).get("open"), "detach": ui.act("word.attach", "Gỡ khỏi hồ sơ", {"document_id": str(d["id"])})}
     spec = _studio_spec()
-    block["studio"] = {"title": "Bạn cần soạn gì?", "subtitle": "Mô tả bằng lời tự nhiên — agent viết thẳng vào văn bản bên phải.", "examples": [],
+    block["studio"] = {"title": "Bạn cần soạn gì?", "subtitle": "Mô tả bằng lời tự nhiên — trợ lý viết thẳng vào văn bản.", "examples": [],
                        "doc": {k: v for k, v in spec.items() if isinstance(v, str) and k not in ("title", "module")}, "forms": spec["forms"], "kinds": []}
     blocks: list[dict[str, Any]] = [block, ui.b_text(dm.plain_text(model))]
     if extra := _review_text(model):
@@ -312,8 +349,9 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
              "notes": ["Chỉ mình bạn thấy các văn bản này.", NOTE],
              **CLIENT_OPS,
              "documents": [{"id": str(r["id"]), "title": r["title"], "version": r["version"], "updated_at": r["updated_at"].isoformat()} for r in rows]}
-    names = "\n".join(f"- {r['title']} (phiên bản {r['version']})" for r in rows[:50]) or "Chưa có văn bản nào."
-    return ui.card("Văn bản Word", [block, ui.b_text(names)], subtitle="Tải file Word lên để sửa ngay trong app", icon="doc.richtext")
+    items = [{"title": r["title"], "subtitle": f"Phiên bản {r['version']} · sửa {r['updated_at'].astimezone(zone()):%d/%m/%Y %H:%M}",
+              "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows[:50]] or [{"title": "Chưa có văn bản nào", "tone": "muted"}]
+    return ui.card("Văn bản Word", [block, ui.b_list(items, "")], subtitle="Soạn mới, hoặc tải file Word lên để sửa ngay trong app", icon="doc.richtext")
 
 
 class ListIn(Input):
@@ -423,6 +461,76 @@ async def versions(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
 
 # ── Lưu thay đổi ──
 
+SESSION = re.compile(r"[A-Za-z0-9-]{8,64}")   # mã trình sửa tự sinh mỗi lần mở văn bản
+
+
+class AutosaveIn(Input):
+    document_id: UUID = field("Văn bản", hidden=True)
+    base_version: int = field("Phiên bản đã mở", ge=1)
+    ops_json: str = field("Thay đổi (JSON)", max_length=6_000_000, audit=False)   # rỗng = nội dung lại đúng bằng phiên bản đang dùng ⇒ bỏ bản cất
+    session: str = field("Phiên sửa", max_length=64, hidden=True)
+    head_version: int = field("Phiên bản mới nhất đã biết", 0, ge=0, hidden=True)
+    over: str = field("Bản sửa dở đang thấy", "", max_length=64, hidden=True)
+
+
+def _ops(raw: str) -> list[Any]:
+    try:
+        ops = json.loads(raw)
+    except ValueError as e:
+        raise Invalid("Thay đổi không hợp lệ") from e
+    if not isinstance(ops, list):
+        raise Invalid("Thay đổi không hợp lệ")
+    return ops
+
+
+def _note(ops: list[Any], track: bool) -> str:
+    kinds = [o.get("op") for o in ops if isinstance(o, dict)]
+    parts = [f"{label} {c} đoạn" for label, c in (("sửa", kinds.count("set")), ("thêm", kinds.count("insert")), ("xoá", kinds.count("delete")),
+                                                    ("định dạng", kinds.count("para"))) if c]
+    return (", ".join(parts).capitalize() if parts else "Sửa") + (" (có theo dõi)" if track else "")
+
+
+async def _enter(ctx: Ctx, d: dict[str, Any], inp: Any) -> int:
+    """Phiên sửa ghi tiếp vào văn bản ⇒ trả PHIÊN BẢN GỐC mà danh sách thay đổi của nó so với.
+
+    ``base_version`` = phiên bản trang giấy được vẽ từ đó; ``head_version`` = phiên bản mới nhất phiên này biết (0 = chính là gốc). Một phiên sửa chốt nhiều
+    lần vẫn gửi thay đổi so với CÙNG một gốc ⇒ trình sửa không phải vẽ lại trang giấy sau mỗi lần lưu (con trỏ, hoàn tác còn nguyên).
+    Bản sửa dở của phiên KHÁC: người gọi đang thấy chính nó (``over``) ⇒ chốt thành phiên bản, phiên này lấy nó làm gốc (cùng nội dung ⇒ cùng mã đoạn);
+    không thì hai nơi cùng sửa ⇒ ``Conflict``."""
+    draft = d["draft"]
+    if d["version"] != (inp.head_version or inp.base_version) or inp.base_version > d["version"] or (draft and draft["id"] not in (inp.session, inp.over)):
+        raise Conflict("Văn bản đã có bản mới hơn (mở ở nơi khác?) — tải lại rồi sửa tiếp")
+    if draft and draft["id"] != inp.session:
+        await _seal(ctx, d)
+        return int(d["version"])
+    return int(inp.base_version)
+
+
+async def _track(ctx: Ctx, d: dict[str, Any], base: bytes) -> bool:
+    """Sửa có theo dõi không khi người sửa không chọn: theo văn bản (đang có thay đổi chưa nhận / bỏ), quyết một lần cho cả phiên sửa."""
+    return bool(d["draft"]["track"]) if d["draft"] else bool(_model(base)["revisions"])
+
+
+@m.command("autosave", resource=None, title="Tự lưu văn bản Word đang sửa", agent="deny", subject=(DOC, "document_id"))
+async def autosave(ctx: Ctx, inp: AutosaveIn) -> dict[str, Any]:
+    """Cất bản sửa dở: TOÀN BỘ thay đổi của phiên sửa so với phiên bản gốc (thay bản cất trước, không cộng dồn). Không sinh file, không sinh phiên bản.
+    Thay đổi được áp thử ngay ⇒ bản cất luôn mở lại được."""
+    d = await _doc(ctx, inp.document_id, lock=True)
+    _need_edit(ctx, d)
+    if not SESSION.fullmatch(inp.session):
+        raise Invalid("Phiên sửa không hợp lệ")
+    ops = _ops(inp.ops_json) if inp.ops_json else None
+    at = await _enter(ctx, d, inp)
+    draft = None
+    if ops or (ops is not None and at != d["version"]):
+        base = await _bytes(ctx, d["id"], at)
+        track = await _track(ctx, d, base)
+        _edited(base, ops, track, await _my_name(ctx))
+        draft = json.dumps({"id": inp.session, "base": at, "ops": ops, "track": track}, ensure_ascii=False)
+    await ctx.exec("UPDATE word.documents SET draft = %s::jsonb, updated_at = now() WHERE id = %s", (draft, d["id"]))
+    return {"document_id": d["id"], "base_version": at, "version": d["version"], "summary": "Đã tự lưu"}
+
+
 class SaveIn(Input):
     document_id: UUID = field("Văn bản", hidden=True)
     base_version: int = field("Phiên bản đã mở", ge=1)
@@ -430,36 +538,29 @@ class SaveIn(Input):
     note: str = field("Ghi chú", "", max_length=200)
     track: bool | None = field("Sửa có theo dõi", None, help="Ghi thay đổi thành thay đổi có theo dõi mang tên người sửa; trống = theo văn bản "
                                                             "(đang có thay đổi chưa xử lý ⇒ có theo dõi)")
+    session: str = field("Phiên sửa", "", max_length=64, hidden=True)   # ba ô như ``word.autosave``; trống = lưu một lần, không có phiên sửa
+    head_version: int = field("Phiên bản mới nhất đã biết", 0, ge=0, hidden=True)
+    over: str = field("Bản sửa dở đang thấy", "", max_length=64, hidden=True)
 
 
 @m.command("save", resource=None, title="Lưu thay đổi văn bản Word", agent="deny", subject=(DOC, "document_id"))
 async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
-    """Áp các thay đổi của người sửa vào ĐÚNG file của phiên bản đã mở, lưu thành phiên bản kế tiếp. Văn bản đã có bản mới hơn ⇒ ``Conflict``."""
+    """Áp các thay đổi của người sửa vào ĐÚNG file của phiên bản gốc, lưu thành phiên bản kế tiếp (chốt luôn bản sửa dở của phiên). Văn bản đã có bản mới hơn ⇒
+    ``Conflict``."""
     d = await _doc(ctx, inp.document_id, lock=True)
     _need_edit(ctx, d)
-    if d["version"] != inp.base_version:
-        raise Conflict("Văn bản đã có phiên bản mới hơn (mở ở nơi khác?) — tải lại rồi sửa tiếp")
-    try:
-        ops = json.loads(inp.ops_json)
-    except ValueError as e:
-        raise Invalid("Thay đổi không hợp lệ") from e
-    base = await _bytes(ctx, d["id"], d["version"])
-    track = inp.track
-    if track is None:
-        track = bool(_model(base)["revisions"])
-    try:
-        data = dm.apply(base, ops, track=rv.Tracker(await _my_name(ctx)) if track else None)
-        dm.read(data)   # file vừa ghi phải đọc lại được — không lưu thứ mình không mở lại được
-    except dm.BadDocx as e:
-        raise Invalid(str(e)) from e
-    n = d["version"] + 1
-    kinds = [o.get("op") for o in ops if isinstance(o, dict)]
-    parts = [f"{label} {c} đoạn" for label, c in (("sửa", kinds.count("set")), ("thêm", kinds.count("insert")), ("xoá", kinds.count("delete")),
-                                                    ("định dạng", kinds.count("para"))) if c]
-    note = inp.note.strip() or (", ".join(parts).capitalize() if parts else "Sửa") + (" (có theo dõi)" if track else "")
-    await _add_version(ctx, d["id"], n, data, _filename(d["title"]), note)
-    await ctx.exec("UPDATE word.documents SET version = %s, updated_at = now() WHERE id = %s", (n, d["id"]))
-    return {"document_id": d["id"], "version": n, "tracked": track, "summary": f"Đã lưu phiên bản {n}" + (" — sửa có theo dõi" if track else "")}
+    ops = _ops(inp.ops_json)
+    seen = d["version"]
+    at = await _enter(ctx, d, inp)
+    if not ops and d["version"] != seen:   # không sửa gì thêm trên bản sửa dở đang thấy ⇒ chỉ chốt nó
+        return {"document_id": d["id"], "base_version": at, "version": d["version"], "tracked": False, "summary": f"Đã lưu phiên bản {d['version']}"}
+    if not ops and at == d["version"]:
+        raise Invalid("Không có thay đổi nào để lưu")
+    base = await _bytes(ctx, d["id"], at)
+    track = inp.track if inp.track is not None else await _track(ctx, d, base)
+    data = _edited(base, ops, track, await _my_name(ctx))
+    n = await _bump(ctx, d, data, inp.note.strip() or _note(ops, track))
+    return {"document_id": d["id"], "base_version": at, "version": n, "tracked": track, "summary": f"Đã lưu phiên bản {n}" + (" — sửa có theo dõi" if track else "")}
 
 
 # ── Thay đổi có theo dõi: nhận / bỏ, tải phiên bản mới lên (ADR 0292) ──
@@ -476,8 +577,7 @@ async def resolve(ctx: Ctx, inp: ResolveIn) -> dict[str, Any]:
     """Như Accept / Reject của Word: áp lên ĐÚNG file của phiên bản đã mở, lưu thành phiên bản kế tiếp. Lệch phiên bản ⇒ ``Conflict`` (mã thay đổi theo file)."""
     d = await _doc(ctx, inp.document_id, lock=True)
     _need_edit(ctx, d)
-    if d["version"] != inp.base_version:
-        raise Conflict("Văn bản đã có phiên bản mới hơn — tải lại rồi làm tiếp")
+    _same_version(d, inp.base_version)
     if len(inp.ids) > 5000:
         raise Invalid("Chọn ít thay đổi hơn, hoặc để trống để xử lý tất cả")
     base = await _bytes(ctx, d["id"], d["version"])
@@ -509,8 +609,7 @@ async def upload_version(ctx: Ctx, inp: UploadVersionIn) -> dict[str, Any]:
     ⇒ so với phiên bản trước, lưu bản = phiên bản trước + mọi chỗ khác thành thay đổi có theo dõi mang tên ``changes_by`` — người nhận thấy đúng chỗ bị sửa."""
     d = await _doc(ctx, inp.document_id, lock=True)
     _need_edit(ctx, d)
-    if d["version"] != inp.base_version:
-        raise Conflict("Văn bản đã có phiên bản mới hơn — tải lại rồi tải file lên")
+    _same_version(d, inp.base_version)
     name = inp.filename.strip()
     if not name.lower().endswith(".docx"):
         raise Invalid("Chỉ nhận file Word .docx")
@@ -815,12 +914,10 @@ class RestoreIn(Input):
 async def restore(ctx: Ctx, inp: RestoreIn) -> dict[str, Any]:
     """Quay về một phiên bản cũ bằng cách THÊM phiên bản mới chép từ nó — không xoá gì."""
     d = await _doc(ctx, inp.document_id, lock=True)
-    if inp.version == d["version"]:
+    if inp.version == d["version"] and not d["draft"]:
         raise Invalid("Đây đang là phiên bản hiện hành")
-    data = await _bytes(ctx, d["id"], inp.version)
-    n = d["version"] + 1
-    await _add_version(ctx, d["id"], n, data, _filename(d["title"]), f"Khôi phục bản {inp.version}")
-    await ctx.exec("UPDATE word.documents SET version = %s, updated_at = now() WHERE id = %s", (n, d["id"]))
+    await _seal(ctx, d)   # chữ đang sửa dở không mất: thành một phiên bản trước khi quay về bản cũ
+    n = await _bump(ctx, d, await _bytes(ctx, d["id"], inp.version), f"Khôi phục bản {inp.version}")
     return {"document_id": d["id"], "version": n, "summary": f"Đã khôi phục bản {inp.version} thành phiên bản {n}"}
 
 
@@ -858,7 +955,7 @@ class FileIn(Input):
 @m.query("file", resource=None, title="File Word của văn bản", agent="deny")
 async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
     d = await _doc(ctx, inp.document_id)
-    data = await _bytes(ctx, d["id"], inp.version or d["version"])
+    data = await _bytes(ctx, d["id"], inp.version) if inp.version else await _current(ctx, d)
     return {"filename": _filename(d["title"]), "data_b64": base64.b64encode(data).decode()}
 
 
@@ -934,10 +1031,7 @@ def _studio_spec() -> dict[str, Any]:
 
 # 0231: không còn phân hệ riêng — sửa file Word là một việc của VĂN BẢN (hợp đồng, công văn, mẫu giấy tờ gắn hồ sơ — 0229), nằm cùng Giấy tờ trong phân hệ
 # "Văn bản & tài liệu" (khoá "docs"), ngay sau giấy tờ, trước kho tài liệu.
+# 23/12/2026: MỘT màn thay hai ("Sửa file Word" + "File Word đã mở" cùng là danh sách văn bản của tôi). Soạn mới ở màn "Soạn thảo".
 m.screens("docs", (
-    Screen("word_docs", "Sửa file Word", "doc.richtext", "word.home", tint="indigo"),
-    Screen("word_list", "File Word đã mở", "list.bullet", "word.list", tint="indigo",
-           open=Open("word.view", {"document_id": "id"}, "Văn bản"),
-           row_actions=(A("word.rename", "Đổi tên", bind={"document_id": "id", "title": "title"}),
-                        A("word.archive", "Cất", bind={"document_id": "id"}, style="destructive"))),
+    Screen("word_docs", "Văn bản Word", "doc.richtext", "word.home", tint="indigo", aliases=("word_list",)),
 ), rank=2)   # sau Kho tài liệu (0) và Giấy tờ (1) — thứ tự 23/11

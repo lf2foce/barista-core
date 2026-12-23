@@ -1,7 +1,6 @@
 import { splitParagraphs, type AssistResult } from "@/lib/word";
 
-// Đặt chữ trợ lý đề xuất lên TRANG GIẤY (chưa ghi file — người / màn Soạn bấm Lưu thành phiên bản). Dùng chung: trợ lý soạn (word-assist), rà soát
-// (word-review), màn Soạn (studio).
+// Đặt chữ trợ lý đề xuất lên TRANG GIẤY (trình soạn tự lưu như chữ người gõ). Dùng chung: màn Soạn thảo (studio) và rà soát (word-review).
 
 /** Đặt chữ mới cho một đoạn trên trang giấy: giữ định dạng của lượt chữ đầu (mã nguồn + kiểu), bỏ phần còn lại. */
 export function setText(p: HTMLElement, text: string) {
