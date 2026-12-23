@@ -27,6 +27,7 @@ from barista.api import (
     Money,
     NoInput,
     NotFound,
+    dong,
     entities,
     field,
     name_key,
@@ -37,7 +38,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import m, pairs
 from barista.modules.acct.cash_in import _accept
-from barista.modules.acct.common import LINE_LEFT, _vnd, locked_message, receivable_subject
+from barista.modules.acct.common import LINE_LEFT, locked_message, receivable_subject
 from barista.modules.acct.receivables import _target, void_books
 
 # ── Danh mục khoản thu / chi ──
@@ -204,7 +205,7 @@ async def _reversible_payments(ctx: Ctx, receivable_id: UUID, on: date, amount: 
            ORDER BY p.received_on DESC, p.created_at DESC, p.id DESC""", (receivable_id, on))
     available = sum(int(p["left_vnd"]) for p in payments)
     if amount > available:
-        raise Invalid(f"Đến ngày {on:%d/%m/%Y} chỉ còn {_vnd(available)} có thể đảo từ các phiếu thu của khoản này")
+        raise Invalid(f"Đến ngày {on:%d/%m/%Y} chỉ còn {dong(available)} có thể đảo từ các phiếu thu của khoản này")
     return payments
 
 
@@ -215,7 +216,7 @@ async def release(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, corr
     if t["nature"] not in ("revenue", "deferred"):   # deferred (0147): phiếu thu cùng một bút toán Nợ chưa phân bổ / Có phải thu — đảo được như doanh thu
         raise Invalid("Chỉ đảo được phiếu thu của khoản doanh thu — tiền thu hộ / cọc trả lại qua chi trả có duyệt")
     if amount <= 0 or amount > t["paid_vnd"]:
-        raise Invalid(f"Số đảo phải dương và không vượt số đã thu của {t['code']} ({_vnd(t['paid_vnd'])})")
+        raise Invalid(f"Số đảo phải dương và không vượt số đã thu của {t['code']} ({dong(t['paid_vnd'])})")
     if msg := await locked_message(ctx, t["entity_id"], on):
         raise Invalid(msg)
     if guard:   # lệnh có người bấm: nguồn chặn được; chuyển giao dịch (hệ thống) tự xử lý theo đường huỷ giao dịch của nguồn
@@ -278,7 +279,7 @@ async def _reverse_basis(ctx: Ctx, inp: ReverseReceipt) -> dict[str, str]:
         "SELECT 1 FROM acct.corrections x WHERE x.kind = 'payment_reversal' AND x.receivable_id = %s AND x.corrects = %s LIMIT 1",
         (t["id"], inp.corrects.strip()))
     if not again and inp.amount_vnd > t["paid_vnd"]:
-        raise Invalid(f"Số đảo {_vnd(inp.amount_vnd)} vượt số đã thu của {t['code']} ({_vnd(t['paid_vnd'])})")
+        raise Invalid(f"Số đảo {dong(inp.amount_vnd)} vượt số đã thu của {t['code']} ({dong(t['paid_vnd'])})")
     if not again and inp.reversed_on is not None:
         await _reversible_payments(ctx, t["id"], _day(inp.reversed_on, t["issued_on"], "đảo"), inp.amount_vnd)
     return {"Khoản phải thu": t["code"]}
@@ -299,7 +300,7 @@ async def reverse_receipt(ctx: Ctx, inp: ReverseReceipt) -> dict[str, Any]:
                                 WHERE x.kind = 'payment_reversal' AND x.receivable_id = %s AND x.corrects = %s""", (t["id"], inp.corrects.strip()))
         if done is not None:
             if int(done) != inp.amount_vnd:
-                raise Conflict(f"{t['code']}: chứng từ {inp.corrects.strip()} đã đảo {_vnd(int(done))} — khác số lần này")
+                raise Conflict(f"{t['code']}: chứng từ {inp.corrects.strip()} đã đảo {dong(int(done))} — khác số lần này")
             return {"code": t["code"], "reversed_vnd": int(done), "created": False, "summary": f"{t['code']}: đã đảo trước đó"}
     if not inp.reason.strip():
         raise Invalid("Cần lý do đảo")
@@ -307,8 +308,8 @@ async def reverse_receipt(ctx: Ctx, inp: ReverseReceipt) -> dict[str, Any]:
     paid_before = t["paid_vnd"]
     await release(ctx, t, inp.amount_vnd, reason=inp.reason.strip(), corrects=inp.corrects.strip(), on=on, guard=True)
     return {"code": t["code"], "reversed_vnd": inp.amount_vnd, "paid_vnd": t["paid_vnd"], "created": True, "subject": receivable_subject(t),
-            "changes": [{"label": "Đã thu", "before": _vnd(paid_before), "after": _vnd(t["paid_vnd"])}],
-            "summary": f"Đảo {_vnd(inp.amount_vnd)} của {t['code']} — tiền nằm ở tiền về chưa phân bổ, phân bổ lại ở Đối soát sao kê"}
+            "changes": [{"label": "Đã thu", "before": dong(paid_before), "after": dong(t["paid_vnd"])}],
+            "summary": f"Đảo {dong(inp.amount_vnd)} của {t['code']} — tiền nằm ở tiền về chưa phân bổ, phân bổ lại ở Đối soát sao kê"}
 
 
 # ── Giấy báo có: giảm số phải thu ──
@@ -335,7 +336,7 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
     ref = inp.corrects.strip()
     if ref and (done := await ctx.val("SELECT amount_vnd FROM acct.corrections WHERE kind = 'receivable_credit' AND receivable_id = %s AND corrects = %s", (t["id"], ref))):
         if int(done) != inp.amount_vnd:
-            raise Conflict(f"{t['code']}: chứng từ {ref} đã giảm {_vnd(int(done))} — khác số lần này")
+            raise Conflict(f"{t['code']}: chứng từ {ref} đã giảm {dong(int(done))} — khác số lần này")
         return {"code": t["code"], "credited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã giảm trước đó"}
     if t["nature"] != "revenue" or t["status"] == "void":
         raise Invalid(f"{t['code']}: chỉ giảm được khoản doanh thu còn hiệu lực (khoản doanh thu nhận trước: giảm giá / hoàn phí là lát C của 0147)")
@@ -345,7 +346,7 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
     if not inp.reason.strip():
         raise Invalid("Cần lý do giảm")
     if inp.amount_vnd > t["amount_vnd"]:
-        raise Invalid(f"Số giảm vượt số phải thu hiện tại của {t['code']} ({_vnd(t['amount_vnd'])})")
+        raise Invalid(f"Số giảm vượt số phải thu hiện tại của {t['code']} ({dong(t['amount_vnd'])})")
     on = _day(inp.credited_on, t["issued_on"], "ghi")
     if msg := await locked_message(ctx, t["entity_id"], on):
         raise Invalid(msg)
@@ -354,8 +355,8 @@ async def credit_receivable(ctx: Ctx, inp: CreditNote) -> dict[str, Any]:
                                   memo=f"Giảm phải thu {t['code']}: {inp.reason.strip()}")
     over = out["released_vnd"]
     return {"code": t["code"], "credited_vnd": inp.amount_vnd, "amount_vnd": out["amount_vnd"], "status": out["status"], "released_vnd": over, "created": True,
-            "subject": receivable_subject(t), "changes": [{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(out["amount_vnd"])}],
-            "summary": f"Giảm {_vnd(inp.amount_vnd)} phải thu {t['code']}" + (f" · {_vnd(over)} đã thu thừa về tiền chưa phân bổ" if over > 0 else "")}
+            "subject": receivable_subject(t), "changes": [{"label": "Số phải thu", "before": dong(t["amount_vnd"]), "after": dong(out["amount_vnd"])}],
+            "summary": f"Giảm {dong(inp.amount_vnd)} phải thu {t['code']}" + (f" · {dong(over)} đã thu thừa về tiền chưa phân bổ" if over > 0 else "")}
 
 
 # ── Điều chỉnh tăng: tăng số phải thu của CÙNG khoản ──
@@ -385,7 +386,7 @@ async def debit_receivable(ctx: Ctx, inp: DebitNote) -> dict[str, Any]:
     ref = inp.corrects.strip()
     if ref and (done := await ctx.val("SELECT amount_vnd FROM acct.corrections WHERE kind = 'receivable_debit' AND receivable_id = %s AND corrects = %s", (t["id"], ref))):
         if int(done) != inp.amount_vnd:
-            raise Conflict(f"{t['code']}: chứng từ {ref} đã tăng {_vnd(int(done))} — khác số lần này")
+            raise Conflict(f"{t['code']}: chứng từ {ref} đã tăng {dong(int(done))} — khác số lần này")
         return {"code": t["code"], "debited_vnd": int(done), "created": False, "summary": f"{t['code']}: đã tăng trước đó"}
     if t["nature"] != "revenue" or t["status"] == "void":
         raise Invalid(f"{t['code']}: chỉ tăng được khoản doanh thu còn hiệu lực — khoản đã huỷ thì lập khoản phải thu mới")
@@ -408,8 +409,8 @@ async def debit_receivable(ctx: Ctx, inp: DebitNote) -> dict[str, Any]:
                    (new, new, inp.amount_vnd, status, t["id"]))
     return {"code": t["code"], "debited_vnd": inp.amount_vnd, "amount_vnd": new, "status": status, "created": True, "subject": receivable_subject(t),
             "party_id": t["party_id"],
-            "changes": [{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(new)}],
-            "summary": f"Tăng {_vnd(inp.amount_vnd)} phải thu {t['code']} — còn phải thu {_vnd(new - t['paid_vnd'])}"}
+            "changes": [{"label": "Số phải thu", "before": dong(t["amount_vnd"]), "after": dong(new)}],
+            "summary": f"Tăng {dong(inp.amount_vnd)} phải thu {t['code']} — còn phải thu {dong(new - t['paid_vnd'])}"}
 
 
 async def reduce_receivable(ctx: Ctx, t: dict[str, Any], amount: int, *, reason: str, ref: str, on: date, lines: list[tuple[str, int]], source: str,
@@ -472,7 +473,7 @@ async def record_unapplied(ctx: Ctx, inp: Unapplied) -> dict[str, Any]:
     if line is None:
         raise NotFound("Không ghi được dòng tiền")
     await _accept(ctx, line)
-    return {"line_id": lid, "created": True, "summary": f"Ghi {_vnd(inp.amount_vnd)} tiền về chưa phân bổ — phân bổ ở Đối soát sao kê"}
+    return {"line_id": lid, "created": True, "summary": f"Ghi {dong(inp.amount_vnd)} tiền về chưa phân bổ — phân bổ ở Đối soát sao kê"}
 
 
 @m.query("unapplied", resource="acct", title="Tiền về chưa phân bổ", min_scope="all")
@@ -490,7 +491,7 @@ async def unapplied(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                            ui.col("allocated_vnd", "Đã phân bổ", "money"), ui.col("bank_ref", "Số tham chiếu NH")],
                     title="Tiền về chưa phân bổ", kpis=[ui.kpi("Chưa phân bổ", total, "money", tone="orange" if total else "green"),
                                                          ui.kpi("Sổ cái", books, "money", tone="green" if books == total else "red",
-                                                                hint="khớp" if books == total else f"chênh {_vnd(books - total)} — số dư đầu kỳ / bút toán ghi tay")],
+                                                                hint="khớp" if books == total else f"chênh {dong(books - total)} — số dư đầu kỳ / bút toán ghi tay")],
                     empty="Không có tiền nào chờ phân bổ", note="Phân bổ ở Đối soát sao kê (Ghi phiếu thu, chọn khoản).")
 
 

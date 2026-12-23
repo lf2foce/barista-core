@@ -20,11 +20,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from barista.api import Conflict, Ctx, Input, Invalid, NotFound, today
+from barista.api import Conflict, Ctx, Input, Invalid, NotFound, dong, today
 from barista.kernel import ledger
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _accept, _allocate
-from barista.modules.acct.common import _vnd, locked_message
+from barista.modules.acct.common import locked_message
 
 ENTRY_PREFIXES = ("inventory", "expense", "revenue", "payable")   # bút toán không tiền: hàng, chi phí, doanh thu, phải trả — không gì đụng tiền
 DEDUCTION_PREFIXES = ("expense", "payable")                        # bên trả giữ lại: phí (chi phí) / tiền đã trả hộ khách (giảm phải trả)
@@ -147,7 +147,7 @@ async def settle_line(ctx: Ctx, inp: SettleLine) -> dict[str, Any]:
         raise Conflict(f"Dòng sao kê {inp.bank_ref} đã ghi / đã bỏ qua — không đối soát lại")
     gross, ded = sum(i.amount_vnd for i in inp.items), sum(d.amount_vnd for d in inp.deductions)
     if gross - ded != line["amount_vnd"]:
-        raise Invalid(f"Bảng kê {_vnd(gross)} − khấu trừ {_vnd(ded)} = {_vnd(gross - ded)}, dòng sao kê {_vnd(line['amount_vnd'])} — lệch, không ghi gì")
+        raise Invalid(f"Bảng kê {dong(gross)} − khấu trừ {dong(ded)} = {dong(gross - ded)}, dòng sao kê {dong(line['amount_vnd'])} — lệch, không ghi gì")
     found = {(r["source"], r["source_ref"]): r for r in await ctx.all(
         """SELECT r.code, r.source, r.source_ref, r.status, r.entity_id, r.amount_vnd - r.paid_vnd AS rest FROM acct.receivables r
            JOIN unnest(%s::text[], %s::text[]) AS k(s, ref) ON r.source = k.s AND r.source_ref = k.ref""",

@@ -855,15 +855,6 @@ async def sweep_once() -> dict[str, int]:
     return out
 
 
-async def run_forever(interval_s: float) -> None:
-    while True:
-        try:
-            await sweep_once()
-        except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
-            log.exception("vòng dọn tệp lỗi")
-        await asyncio.sleep(interval_s)
-
-
 # ── Kiểm khôi phục + chuyển thân tệp cũ (bytea) vào kho ──
 
 async def verify(conn: Any) -> list[dict[str, str]]:
@@ -885,58 +876,6 @@ async def verify(conn: Any) -> list[dict[str, str]]:
         elif sha.hexdigest() != f["sha256"]:
             problems.append({"file_id": str(f["id"]), "problem": "sha256"})
     return problems
-
-
-async def move_bytea_into_store(conn: AsyncConnection[Any]) -> int:
-    """Bước dữ liệu của migration 042 (chạy trong CÙNG giao dịch, ngay trước SQL của nó): mọi bảng module có ``file_id`` trỏ ``core.files`` VÀ còn
-    cột ``data bytea`` ⇒ mỗi dòng chưa có ``file_id``: đẩy thân vào kho, thêm dòng sổ (module = schema của bảng), điền ``file_id``. Không biết tên
-    module — hỏi catalog. Lỗi ⇒ giao dịch hoàn, đối tượng đã đẩy thành mồ côi (vòng quét xoá); chạy lại an toàn.
-
-    Hai chốt trước khi 042 bỏ cột ``data`` (mất là mất hẳn): kho phải được CẤU HÌNH RÕ (``store()`` từ chối khi thiếu — không có thư mục mặc định
-    trong container chạy một lần), và MỖI đối tượng vừa đẩy được ĐỌC LẠI từ kho, so sha256 với thân trong DB — lệch / thiếu ⇒ ném lỗi ⇒ cả 042 hoàn."""
-    moved = 0
-    s = store()
-    cur = conn.cursor(row_factory=dict_row)
-    for schema, table, col in await _references(cur):
-        await cur.execute("""SELECT array_agg(column_name::text) AS cols FROM information_schema.columns
-                             WHERE table_schema = %s AND table_name = %s""", (schema, table))
-        cols = set(((await cur.fetchone()) or {}).get("cols") or [])
-        await cur.execute("""SELECT 1 FROM information_schema.columns WHERE table_schema = %s AND table_name = %s AND column_name = 'data'
-                             AND data_type = 'bytea'""", (schema, table))
-        if col != "file_id" or not await cur.fetchone():
-            continue
-        tbl, fcol = sql.Identifier(schema, table), sql.Identifier(col)
-        pick = sql.SQL(", ").join([sql.SQL("tenant_id"), sql.SQL("data"),
-                                   sql.SQL("filename") if "filename" in cols else sql.SQL("'tep'::text AS filename"),
-                                   sql.SQL("content_type") if "content_type" in cols else sql.SQL("'application/octet-stream'::text AS content_type"),
-                                   sql.SQL("created_by") if "created_by" in cols else sql.SQL("NULL::uuid AS created_by")])
-        await cur.execute(sql.SQL("SELECT ctid::text AS row FROM {} WHERE {} IS NULL AND data IS NOT NULL FOR UPDATE").format(tbl, fcol))
-        for (row,) in [tuple(r.values()) for r in await cur.fetchall()]:
-            await cur.execute(sql.SQL("SELECT {} FROM {} WHERE ctid = %s::tid").format(pick, tbl), (row,))
-            r = await cur.fetchone()
-            assert r is not None
-            data = bytes(r["data"])
-            digest = hashlib.sha256(data).hexdigest()
-            key = _new_key(r["tenant_id"])
-            await s.write(key, _chunks(data))
-            back = hashlib.sha256()
-            try:
-                async for c in s.read(key):
-                    back.update(c)
-            except FileNotFoundError:
-                raise RuntimeError(f"chuyển tệp {schema}.{table}: đọc lại không thấy đối tượng vừa đẩy — dừng, cột data giữ nguyên") from None
-            if back.hexdigest() != digest:
-                raise RuntimeError(f"chuyển tệp {schema}.{table}: đọc lại từ kho lệch sha256 — dừng, cột data giữ nguyên")
-            await cur.execute("""INSERT INTO core.files (tenant_id, object_key, filename, content_type, size_bytes, sha256, module, created_by)
-                                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                              (r["tenant_id"], key, fit_name(r["filename"]), r["content_type"], len(data), digest, schema,
-                               r["created_by"]))
-            fid = (await cur.fetchone() or {}).get("id")
-            await cur.execute(sql.SQL("UPDATE {} SET {} = %s WHERE ctid = %s::tid").format(tbl, fcol), (fid, row))
-            moved += 1
-    if moved:
-        log.info("đã chuyển %d thân tệp từ bytea vào kho", moved)
-    return moved
 
 
 async def upload_backups(paths: list[str]) -> int:

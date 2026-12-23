@@ -20,6 +20,7 @@ from barista.api import (
     NoInput,
     NotFound,
     can_run,
+    dong,
     entities,
     field,
     money,
@@ -28,7 +29,7 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
-from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
+from barista.modules.acct.common import LINE_LEFT, line_left
 
 
 def _source(ctx: Ctx, source: str) -> None:
@@ -1225,8 +1226,8 @@ async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
         input={"request_id": rid},
         summary=f"Đề nghị chi {inp.amount_vnd:,} đồng: {inp.reason}" + (f" — CẢNH BÁO: {'; '.join(warn[:3])}" if warn else ""),
         on_reject="acct.reject_payment",
-        preview={"title": f"Đề nghị chi {name} · {_vnd(inp.amount_vnd)}", "reason": inp.reason, "warnings": warn,
-                 "changes": [{"label": name, "after": f"{_vnd(inp.amount_vnd)} · {instruction}"}]},
+        preview={"title": f"Đề nghị chi {name} · {dong(inp.amount_vnd)}", "reason": inp.reason, "warnings": warn,
+                 "changes": [{"label": name, "after": f"{dong(inp.amount_vnd)} · {instruction}"}]},
     )
     await ctx.exec("UPDATE acct.payment_requests SET approval_id=%s WHERE id=%s", (aid, rid))
     return {"request_id": rid, "approval_id": aid}
@@ -1285,14 +1286,14 @@ async def _batch_preview(ctx: Ctx, batch: list[dict[str, Any]], total: int, reas
         name = (names.get(pid) or {}).get("name") or "Người nhận"
         seen[name] = seen.get(name, 0) + 1
         label = name if seen[name] == 1 else f"{name} ({seen[name]})"   # trùng tên khác người ⇒ nhãn vẫn riêng
-        bits = [_vnd(x["amount"])] + ([f"{x['items']} khoản"] if x["items"] > 1 else [])
+        bits = [dong(x["amount"])] + ([f"{x['items']} khoản"] if x["items"] > 1 else [])
         if len(x["entities"]) > 1:
             bits.append(f"{len(x['entities'])} lệnh chi ({', '.join(sorted(codes.get(e, '?') for e in x['entities']))})")
         rows.append({"label": label, "after": " · ".join(bits)})
     if len(rows) > PREVIEW_ROWS:
         rest = rows[PREVIEW_ROWS - 1:]
         rows = [*rows[:PREVIEW_ROWS - 1], {"label": f"Và {len(rest)} người nhận nữa", "after": "xem Lệnh chi sau khi duyệt"}]
-    head = f"Đề nghị chi {len(people)} người nhận" + (f" · {len(batch)} lệnh chi" if len(batch) != len(people) else "") + f", tổng {_vnd(total)}"
+    head = f"Đề nghị chi {len(people)} người nhận" + (f" · {len(batch)} lệnh chi" if len(batch) != len(people) else "") + f", tổng {dong(total)}"
     return {"title": head, "changes": rows, "reason": reason, "warnings": warn}
 
 

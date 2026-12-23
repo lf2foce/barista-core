@@ -103,7 +103,7 @@ Mở app là vào trợ lý (chat + thẻ, ngôn ngữ thiết kế chép từ B
 | Kho tài liệu + RAG theo quyền, giấy tờ, nguồn ngoài (Drive) | ✅ kho theo kệ, giấy tờ NĐ 30, lớp quyền nguồn ngoài (VÀ kệ) — xem `decisions/` 0015–0017 |
 | Giọng nói, ghi chú hiện trường | ✅ Siri nổi + giọng nói trực tiếp (0042), nói ghi chú hiện trường (0074 D) |
 | Chi phí / thời gian từng lượt, vết hành động | ✅ `core.ai_usage` (token, chi phí, công cụ, thời gian — 133 / 157 / 185); vết lượt ↔ người xác nhận trong nhật ký (0086) |
-| Hạn mức chi phí AI theo công ty | ❌ đã đo, chưa chặn (ROADMAP) |
+| Hạn mức chi phí AI theo công ty | ✅ trần chi theo tháng: báo quản trị ở ngưỡng, hết thì trợ lý dừng (0092); công ty không đặt trần thì không chặn |
 | Eval | ⚠️ `scripts/eval_*.py` chạy tay, chưa chạy tự động trước mỗi lần phát hành |
 
 ## 7. Đăng nhập

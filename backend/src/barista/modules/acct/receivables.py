@@ -35,7 +35,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import m
-from barista.modules.acct.common import CODE_ALPHABET, _vnd, debtor, locked_message, locked_task
+from barista.modules.acct.common import CODE_ALPHABET, debtor, locked_message, locked_task
 
 log = logging.getLogger("barista.acct")
 
@@ -225,7 +225,7 @@ async def issue_receivable(ctx: Ctx, inp: IssueReceivable) -> dict[str, Any]:
         if msg := await locked_message(ctx, eid, min(inp.issued_on or today(), today())):
             if inp.when_locked == "refuse":
                 raise Invalid(msg)
-            await locked_task(ctx, f"Chưa lập được: {inp.label}", f"{msg}. Khoản {inp.label} ({_vnd(inp.amount_vnd)}, nguồn {inp.source} "
+            await locked_task(ctx, f"Chưa lập được: {inp.label}", f"{msg}. Khoản {inp.label} ({dong(inp.amount_vnd)}, nguồn {inp.source} "
                               f"{inp.source_ref}) chưa vào sổ. Mở lại kỳ (có duyệt) rồi chạy lại việc lập khoản này, hoặc ghi tay.",
                               key=f"{inp.source}:{inp.source_ref}")
             return {"receivable_id": None, "code": None, "created": False, "blocked": msg}

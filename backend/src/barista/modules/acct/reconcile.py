@@ -13,6 +13,7 @@ from barista.api import (
     Invalid,
     NoInput,
     NotFound,
+    dong,
     entities,
     field,
     today,
@@ -20,7 +21,7 @@ from barista.api import (
 )
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _allocate, _payer_gate
-from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
+from barista.modules.acct.common import LINE_LEFT, line_left
 from barista.modules.acct.receivables import SEARCH_INVOICES, _rest, _target
 
 # ── Đối soát sao kê (họp khách 31/10 — docs/clients/<khách>, F02/F03 — quyết định 0055) ──
@@ -393,15 +394,15 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
             "Chọn “Thả sao kê” để tải tệp Excel, PDF có chữ hoặc Word. Barista đề xuất khoản phải thu cho từng dòng tiền về. "
             "Bạn có thể kiểm tra và ghi các dòng khớp đủ theo lô."),
         # "Ghi các dòng khớp đủ" chỉ có khi CHẠY ĐƯỢC (trước là nút cố định trên thanh công cụ, bấm mới báo "không có dòng nào") — khối đầu bảng mang nút
-        header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {_vnd(full_vnd)}",
+        header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {dong(full_vnd)}",
                              "Kiểm tra các khoản đã khớp trước khi ghi phiếu thu cho cả nhóm. Các dòng chỉ khớp theo số hoá đơn cần xác nhận riêng.",
                              actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ", style="primary")])] if full and inp.view in ("", "full") else None,
-        kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=_vnd(full_vnd) if full else ""),
+        kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=dong(full_vnd) if full else ""),
               ui.kpi("Lệch số tiền", sum(1 for r in kpi_rows if r["match"] in ("short", "over")), tone="orange"),
               ui.kpi("Cần người xem", sum(1 for r in kpi_rows if r["state"] in ("suggested", "amount_only", "unmatched", "settled")), tone="red",
                      hint="Đề xuất theo số hoá đơn / chỉ khớp số tiền / chưa khớp mã / khoản đã thu đủ (có thể trả trùng)"),
               *([ui.kpi("Đã vào sổ, chờ phân bổ", sum(1 for r in kpi_rows if r["state"] == "parked"), tone="purple",
-                        hint=_vnd(sum(r["amount_vnd"] for r in kpi_rows if r["state"] == "parked")) + " — đã ghi vào Tiền về chưa phân bổ")]
+                        hint=dong(sum(r["amount_vnd"] for r in kpi_rows if r["state"] == "parked")) + " — đã ghi vào Tiền về chưa phân bổ")]
                 if any(r["state"] == "parked" for r in kpi_rows) else []),
               ui.kpi("Tổng tiền chưa phân bổ", sum(r["amount_vnd"] for r in kpi_rows), "money", hint="Gồm cả tiền đã vào sổ, chờ phân bổ")],
         note="Barista đối chiếu mã chuyển khoản và số tiền. Nếu có chênh lệch, kế toán kiểm tra phần còn thiếu hoặc thừa sau khi ghi nhận số thực thu.")
@@ -441,9 +442,9 @@ async def _apply(ctx: Ctx, r: dict[str, Any], ref: str = "", confirm_payer: bool
     task = None
     if diff != 0:
         over = diff < 0
-        title = f"{who} chuyển thừa {_vnd(-diff)} — {code}" if over else f"Chênh {_vnd(diff)} — {code} ({who} trả thiếu)"
-        notes = (f"Dòng sao kê {line['received_on']:%d/%m/%Y}: {_vnd(got)}, nội dung “{line['memo']}”. "
-                 + (f"Đã ghi đủ số còn phải thu; phần thừa {_vnd(-diff)} vẫn nằm ở dòng sao kê (tiền về chưa phân bổ) — phân bổ vào khoản khác "
+        title = f"{who} chuyển thừa {dong(-diff)} — {code}" if over else f"Chênh {dong(diff)} — {code} ({who} trả thiếu)"
+        notes = (f"Dòng sao kê {line['received_on']:%d/%m/%Y}: {dong(got)}, nội dung “{line['memo']}”. "
+                 + (f"Đã ghi đủ số còn phải thu; phần thừa {dong(-diff)} vẫn nằm ở dòng sao kê (tiền về chưa phân bổ) — phân bổ vào khoản khác "
                     f"hoặc hỏi lại {who}." if over
                     else f"Đã ghi phần đã nhận. Gợi ý: {_hint(sum(rests), got, who)}. Hỏi {who} rồi xử lý phần còn lại — chưa xoá nợ."))
         task = (await ctx.call("flow.create_task", title=title[:300], notes=notes, due_on=(today()).isoformat()))["task_id"]
@@ -468,7 +469,7 @@ async def apply_line(ctx: Ctx, inp: ApplyLine) -> dict[str, Any]:
     if not rows:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     res = await _apply(ctx, rows[0], inp.code, inp.confirm_payer)
-    res["summary"] = f"Ghi {_vnd(res['amount_vnd'])} vào {res['code']}" + (
+    res["summary"] = f"Ghi {dong(res['amount_vnd'])} vào {res['code']}" + (
         " · đã giao việc xử lý chênh lệch" if res["task_id"] else "") + (
         f" · thu hộ giữa hai pháp nhân — cặp công nợ nội bộ {res['pair_key']}" if res["pair_key"] else "")
     return res
@@ -493,7 +494,7 @@ async def apply_statement(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         raise Invalid("Không có dòng nào khớp đủ để ghi")
     total = sum(d["amount_vnd"] for d in done)
     return {"applied": len(done), "total_vnd": total, "codes": [d["code"] for d in done],
-            "summary": f"Ghi {len(done)} phiếu thu, tổng {_vnd(total)}"}
+            "summary": f"Ghi {len(done)} phiếu thu, tổng {dong(total)}"}
 
 
 class IgnoreLine(Input):
@@ -509,7 +510,7 @@ async def ignore_line(ctx: Ctx, inp: IgnoreLine) -> dict[str, Any]:
         raise NotFound("Không thấy dòng sao kê đang chờ đối soát")
     if line["allocated_vnd"] or line["accepted_at"] is not None:   # 0156: đã vào sổ (kể cả khi phiếu thu đã đảo hết) ⇒ không bỏ qua được
         # tiền đã vào sổ ⇒ không "bỏ qua" được phần còn lại: phân bổ vào khoản khác; hoàn / ghi khác chờ khách chốt luật (G17)
-        raise Invalid(f"Dòng đã ghi {_vnd(line['allocated_vnd'])} — phần còn lại {_vnd(line_left(line))} là tiền về "
+        raise Invalid(f"Dòng đã ghi {dong(line['allocated_vnd'])} — phần còn lại {dong(line_left(line))} là tiền về "
                       "chưa phân bổ: phân bổ vào khoản khác (Ghi phiếu thu, chọn khoản)")
     await ctx.exec("""UPDATE acct.bank_lines SET status = 'ignored', note = %s, decided_by = core.me(), decided_at = now()
                       WHERE id = %s AND direction = 'in'""", (inp.note, inp.line_id))

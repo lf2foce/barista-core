@@ -9,39 +9,13 @@ biến thu hồi thành ngõ cụt."""
 import re
 from typing import Any, Literal
 
-from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, fold, ui
+from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, snake_from_name, ui
 from barista.modules.crm import STAGE_TONES, STAGES, m
 
 PHASES = {k: STAGES[k] for k in ("lead", "prospect", "deal", "lost")}
 TONES = {"": "Theo giai đoạn", "blue": "Xanh dương", "purple": "Tím", "green": "Xanh lá", "gray": "Xám", "orange": "Cam", "red": "Đỏ", "teal": "Xanh ngọc"}
 SETTABLE = ("lead", "prospect", "lost")
 KEY = re.compile(r"[a-z][a-z0-9_]{1,39}")   # giai đoạn người đặt tay được — Giao dịch chỉ đến từ việc tạo giao dịch thật
-
-
-def code_from_name(name: str, taken: set[str] | frozenset[str] = frozenset(), limit: int = 30) -> str:
-    """Mã do MÁY đặt từ tên (ADR 0225): chữ HOA không dấu, số, gạch nối; trùng ``taken`` ⇒ -2, -3… (cùng luật ``kernel/text.code_from_name`` — module không
-    import ``barista.kernel``; bỏ bản này khi ``barista.api`` xuất hàm đó)."""
-    words = re.findall(r"[a-z0-9]+", fold(name))
-    base = ""
-    for w in words:
-        nxt = f"{base}-{w}" if base else w
-        if len(nxt) > limit - 3:   # chừa chỗ cho hậu tố -NN
-            break
-        base = nxt
-    base = (base or (words[0][: limit - 3] if words else "ma")).upper()
-    code, i = base, 2
-    while code in taken:
-        code, i = f"{base}-{i}", i + 1
-    return code
-
-
-def _stage_key(label: str, taken: set[str]) -> str:
-    base = code_from_name(label, limit=40).lower().replace("-", "_")
-    base = base if base[:1].isalpha() else f"stage_{base}"
-    key, i = base, 2
-    while key in taken:
-        key, i = f"{base}_{i}", i + 1
-    return key
 
 
 class SaveStage(Input):
@@ -67,7 +41,7 @@ async def save_stage(ctx: Ctx, inp: SaveStage) -> dict[str, Any]:
         raise Denied("Chặng của lead là cấu hình cả công ty — cần quyền quản lý Khách hàng phạm vi cả công ty")
     if not inp.key.strip():   # máy đặt mã từ tên (0225): chặng trùng tên đã có ⇒ sửa chặng đó
         inp.key = await ctx.val("SELECT key FROM crm.stages WHERE core.vn_fold(btrim(label)) = core.vn_fold(btrim(%s)) LIMIT 1", (inp.label,)) or \
-            _stage_key(inp.label, {r["key"] for r in await ctx.all("SELECT key FROM crm.stages")})
+            snake_from_name(inp.label, {r["key"] for r in await ctx.all("SELECT key FROM crm.stages")})
     if not KEY.fullmatch(inp.key):
         raise Invalid("Mã chặng: chữ thường không dấu, số, gạch dưới; bắt đầu bằng chữ (vd interested)")
     have = await ctx.one("SELECT phase FROM crm.stages WHERE key = %s", (inp.key,))

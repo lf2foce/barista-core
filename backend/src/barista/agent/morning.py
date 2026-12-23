@@ -7,7 +7,6 @@ bằng quyền NGƯỜI, kiểm căn cứ như thẻ trong chat (0071). Nhịp: 
 mà hôm nay chưa có lượt nào thì soạn ngay cho riêng người đó.
 """
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, date, datetime
@@ -396,12 +395,3 @@ async def run_once(now: datetime | None = None) -> int:
         await prepare_tenant(t, d)
     await background.ran((t, background.MORNING) for t, _ in tenants)
     return len(tenants)
-
-
-async def run_forever(interval_s: float) -> None:
-    while True:
-        try:
-            await run_once()
-        except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
-            log.exception("vòng đề xuất buổi sáng lỗi")
-        await asyncio.sleep(interval_s)

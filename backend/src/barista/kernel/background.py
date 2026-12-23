@@ -32,12 +32,39 @@ ghi sẵn), nằm trong gói cấu hình chép giữa công ty (``admin.export_c
 việc nền "tự bật" ở công ty chưa ai quyết. Việc tự chạy cần luật ngược lại: không mặc định, không chép, trợ lý cấm, có duyệt — và thêm "lần chạy gần nhất".
 """
 
-from collections.abc import Iterable
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, LiteralString
 from uuid import UUID
 
 from barista.db import Conn, db
 from barista.kernel import registry
+
+log = logging.getLogger("barista.background")
+
+
+async def forever(step: Callable[[], Awaitable[Any]], interval_s: float, what: str) -> None:
+    """MỘT khung cho mọi vòng nền của máy chủ (phát sự kiện, webhook, vòng quét, dọn tệp, đề xuất buổi sáng): chạy ``step``, nghỉ ``interval_s`` giây, lặp
+    lại. Lượt lỗi ghi log rồi chạy lượt sau — vòng nền không chết vì một lượt lỗi; huỷ (tắt máy chủ) thì dừng."""
+    while True:
+        try:
+            await step()
+        except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
+            log.exception("%s lỗi", what)
+        await asyncio.sleep(interval_s)
+
+
+async def until_idle(step: Callable[[], Awaitable[int]], max_rounds: int) -> int:
+    """Gọi ``step`` tới khi nó báo hết việc (0) hoặc đủ ``max_rounds`` lượt; trả tổng số việc đã làm."""
+    total = 0
+    for _ in range(max_rounds):
+        n = await step()
+        total += n
+        if n == 0:
+            break
+    return total
+
 
 FROZEN_SQLSTATE = "55BF1"     # mã lỗi của bộ chặn đóng băng (``core.frozen_guard`` — migrations/base/004_company_freeze.sql)
 

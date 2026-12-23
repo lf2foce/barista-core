@@ -40,6 +40,7 @@ from barista.api import (
     field,
     flagged,
     line,
+    money,
     month_of,
     regulations,
     today,
@@ -595,7 +596,7 @@ async def obligations(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 def _num(v: Any) -> str:
-    return f"{v:,}".replace(",", ".") if isinstance(v, int) else str(v)
+    return money(v) if isinstance(v, int) else str(v)
 
 
 @m.query("regulation", resource="books", title="Bộ quy định đang áp dụng")

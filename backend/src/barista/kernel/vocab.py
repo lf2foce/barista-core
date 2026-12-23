@@ -122,8 +122,3 @@ async def terms(conn: Conn, tenant_id: UUID) -> dict[str, str]:
 
 def invalidate(tenant_id: UUID) -> None:
     _cache.pop(tenant_id, None)
-
-
-def neutral_words() -> dict[str, str]:
-    """Khoá → nhãn trung tính (cho test: công ty có nhãn riêng không được thấy các chữ này)."""
-    return {k: t.label for k, t in TERMS.items()}

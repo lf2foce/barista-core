@@ -27,6 +27,7 @@ from barista.db import db
 from barista.kernel import (
     alerts,
     auth,
+    background,
     email_login,
     events,
     executor,
@@ -75,15 +76,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await migrate(settings.owner_database_url)
     await files.check_config()   # kho tệp thiếu cấu hình ⇒ không lên (0122) — healthcheck hỏng, Swarm giữ bản cũ
     await db.open(settings.database_url, settings.owner_database_url)
-    tasks = [asyncio.create_task(events.run_forever(settings.dispatch_interval_s)), asyncio.create_task(alerts.watch_forever())]
+    tasks = [asyncio.create_task(background.forever(events.drain, settings.dispatch_interval_s, "vòng phát sự kiện")), asyncio.create_task(alerts.watch_forever())]
     if settings.leadflow_sweep_s > 0:
-        tasks.append(asyncio.create_task(sweeps.run_forever(settings.leadflow_sweep_s)))
+        tasks.append(asyncio.create_task(background.forever(sweeps.sweep_once, settings.leadflow_sweep_s, "vòng quét định kỳ")))
     if settings.webhook_interval_s > 0:   # webhook ra app từ xa (0140)
-        tasks.append(asyncio.create_task(webhooks.run_forever(settings.webhook_interval_s)))
+        tasks.append(asyncio.create_task(background.forever(webhooks.drain, settings.webhook_interval_s, "vòng gửi webhook")))
     if settings.files_sweep_s > 0:   # dọn tệp (0122): sổ mồ côi ⇒ release, quá hạn lưu ⇒ xoá, đối tượng không sổ > 1 giờ ⇒ xoá
-        tasks.append(asyncio.create_task(files.run_forever(settings.files_sweep_s)))
+        tasks.append(asyncio.create_task(background.forever(files.sweep_once, settings.files_sweep_s, "vòng dọn tệp")))
     if settings.morning_interval_s > 0:   # đề xuất buổi sáng (0074 A)
-        tasks.append(asyncio.create_task(morning.run_forever(settings.morning_interval_s)))
+        tasks.append(asyncio.create_task(background.forever(morning.run_once, settings.morning_interval_s, "vòng đề xuất buổi sáng")))
     if settings.notify_listen:   # thông báo tức thì cho app + gửi đẩy (quyết định 0044)
         tasks.append(asyncio.create_task(live.listen_forever(settings.owner_database_url)))
         tasks.append(asyncio.create_task(live.push_forever(push.sender_from_settings())))

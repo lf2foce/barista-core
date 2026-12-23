@@ -34,6 +34,7 @@ from barista.api import (
     SearchIn,
     SearchTerms,
     Workspace,
+    code_from_name,
     dong,
     field,
     fold,
@@ -174,23 +175,6 @@ async def ad_options(ctx: Ctx, inp: AdPickIn) -> list[dict[str, str]]:
 
 
 PLAN = re.compile(r"[A-Za-z0-9_-]{0,40}")
-
-
-def code_from_name(name: str, taken: set[str] | frozenset[str] = frozenset(), limit: int = 30) -> str:
-    """Mã do MÁY đặt từ tên (ADR 0225): chữ HOA không dấu, số, gạch nối; trùng ``taken`` ⇒ -2, -3… (cùng luật ``kernel/text.code_from_name`` — module không
-    import ``barista.kernel``; bỏ bản này khi ``barista.api`` xuất hàm đó)."""
-    words = re.findall(r"[a-z0-9]+", fold(name))
-    base = ""
-    for w in words:
-        nxt = f"{base}-{w}" if base else w
-        if len(nxt) > limit - 3:   # chừa chỗ cho hậu tố -NN
-            break
-        base = nxt
-    base = (base or (words[0][: limit - 3] if words else "ma")).upper()
-    code, i = base, 2
-    while code in taken:
-        code, i = f"{base}-{i}", i + 1
-    return code
 
 
 async def _member(ctx: Ctx, email: str) -> UUID:
@@ -580,10 +564,6 @@ async def spend(ctx: Ctx, inp: SpendFilter) -> dict[str, Any]:
 
 
 # ── Hợp đồng nội bộ ──
-
-class CodeInput(Input):
-    code: str
-
 
 class CampaignLookup(Input):
     code: str

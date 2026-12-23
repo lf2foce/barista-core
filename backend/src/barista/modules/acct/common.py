@@ -62,11 +62,6 @@ def line_left(line: Mapping[str, Any]) -> int:
     return int(line["amount_vnd"]) + int(line["deducted_vnd"]) - int(line["allocated_vnd"])
 
 
-def _vnd(n: int) -> str:
-    """Chỉ đổi dấu phân cách của CON SỐ — đừng .replace(",", ".") cả câu (ăn mất dấu phẩy của chữ)."""
-    return f"{n:,}".replace(",", ".") + " đ"
-
-
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # không 0/O, 1/I — khách đọc / gõ lại không nhầm
 
 

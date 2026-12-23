@@ -23,7 +23,7 @@ Gói, module, hợp đồng giữa module, điểm cắm, sự kiện: **[MODULE
      │            ▲ việc theo dõi nhiều ngày: DBOS giữ nhịp ngủ / thức, trợ lý của người phụ trách xử lý ngoại lệ
  Postgres     RLS (quyền theo dòng) · sổ cái ghi kép · outbox sự kiện · phiếu duyệt · schema dbos
      │
- Bên ngoài    Google Drive (đồng bộ tài liệu + quyền chia sẻ — chưa nối) · MISA (xuất file) · ngân hàng (lệnh chi)
+ Bên ngoài    Google Drive (gói `gdrive`: đồng bộ tài liệu + quyền chia sẻ) · MISA (xuất file) · ngân hàng (lệnh chi)
 ```
 
 ## 2. Dòng nghiệp vụ chính

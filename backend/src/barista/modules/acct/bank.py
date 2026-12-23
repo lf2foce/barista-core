@@ -34,6 +34,7 @@ from barista.api import (
     Screen,
     code_from_name,
     company_settings,
+    dong,
     entities,
     field,
     kpi,
@@ -46,7 +47,7 @@ from barista.api import (
 from barista.kernel import registry
 from barista.modules.acct import G_IN, G_OUT, G_SETUP, m
 from barista.modules.acct.cash_in import STATEMENT_COLUMNS
-from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
+from barista.modules.acct.common import LINE_LEFT, line_left
 from barista.modules.acct.reconcile import MATCH, _matched
 
 # ── Mẫu cột của tài khoản: ô dòng sao kê → danh sách tên cột trong file của ngân hàng đó (thêm vào tên cột hay gặp, không thay) ──
@@ -424,7 +425,7 @@ async def out_lines(ctx: Ctx, inp: OutFilter) -> dict[str, Any]:
         ui.col("payee", "Bên nhận"), ui.col("account", "Tài khoản"), ui.col("payout", "Lệnh chi trong hệ thống", width=240), ui.col("bank_ref", "Số tham chiếu NH"),
         ui.col("note", "Lý do bỏ qua", width=200),
     ], title=f"Tiền ra theo sao kê {since:%d/%m} – {until:%d/%m/%Y}", limit=2000, empty="Không có dòng tiền ra nào trong kỳ (nạp sao kê có cột ghi nợ)",
-        kpis=[ui.kpi("Chưa có lệnh chi", len(open_), tone="red" if open_ else "green", hint=_vnd(sum(r["amount_vnd"] for r in open_)) if open_ else "")])
+        kpis=[ui.kpi("Chưa có lệnh chi", len(open_), tone="red" if open_ else "green", hint=dong(sum(r["amount_vnd"] for r in open_)) if open_ else "")])
 
 
 class IgnoreOut(Input):
@@ -512,16 +513,16 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
     if not lines:
         blocks.append(ui.b_callout("muted", f"Chưa có tiền về ngày {d:%d/%m/%Y}", "Theo sao kê đã nạp — nạp sao kê mới ở Kế toán › Đối soát sao kê."))
     if len(by_acc) > 1 or (by_acc and "Chưa gắn tài khoản" not in by_acc):
-        blocks.append(ui.b_list([{"title": k, "badge": _vnd(v), "tone": "accent"} for k, v in sorted(by_acc.items(), key=lambda x: -x[1])],
+        blocks.append(ui.b_list([{"title": k, "badge": dong(v), "tone": "accent"} for k, v in sorted(by_acc.items(), key=lambda x: -x[1])],
                                 "Theo tài khoản"))
     if paid:
-        blocks.append(ui.b_list([{"title": f"{r['party'] or 'Bên trả'} — {_vnd(r['amount_vnd'])}",
+        blocks.append(ui.b_list([{"title": f"{r['party'] or 'Bên trả'} — {dong(r['amount_vnd'])}",
                                   "subtitle": " · ".join(x for x in [r["code"], f"hoá đơn số {r['invoice_no']}" if r["invoice_no"] else "", r["label"],
-                                                                     "đã thu đủ" if r["rest"] <= 0 else f"còn {_vnd(r['rest'])}"] if x),
+                                                                     "đã thu đủ" if r["rest"] <= 0 else f"còn {dong(r['rest'])}"] if x),
                                   "tone": "ok" if r["rest"] <= 0 else "warn", "open": {"query": "acct.receivables", "input": {"q": r["code"], "status": ""}}}
                                  for r in paid], "Đã khớp khoản phải thu"))
     if left:
-        blocks.append(ui.b_list([{"title": f"{x['payer'] or x['memo'][:60] or 'Không rõ bên chuyển'} — {_vnd(line_left(x))}",
+        blocks.append(ui.b_list([{"title": f"{x['payer'] or x['memo'][:60] or 'Không rõ bên chuyển'} — {dong(line_left(x))}",
                                   "subtitle": (f"{MATCH[h['match']]} {h['code']} · " if (h := hints.get(x["id"])) and h["code"] else "Chưa khớp khoản nào · ")
                                               + (x["memo"][:120] or ""),
                                   "tone": "bad", "open": {"query": "acct.reconcile", "input": {}}} for x in left], "Chưa ghi thu — kế toán đối soát"))
@@ -533,8 +534,8 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
 def _say_cash(o: Any) -> list[Line | None]:
     got = kpi(o, "Tiền về") or 0
     left = kpi(o, "Chưa ghi thu") or 0
-    return [line("ok", f"Hôm nay tiền về {_vnd(int(got))}", "Theo sao kê đã nạp", "Hôm nay tiền về bao nhiêu, khớp hoá đơn nào?") if got else None,
-            line("bad", f"{_vnd(int(left))} tiền về chưa ghi thu", "Kế toán đối soát (code đã gợi ý khoản phải thu) rồi ghi thu",
+    return [line("ok", f"Hôm nay tiền về {dong(int(got))}", "Theo sao kê đã nạp", "Hôm nay tiền về bao nhiêu, khớp hoá đơn nào?") if got else None,
+            line("bad", f"{dong(int(left))} tiền về chưa ghi thu", "Kế toán đối soát (code đã gợi ý khoản phải thu) rồi ghi thu",
                  "Tiền về nào chưa khớp?") if left else None]
 
 
@@ -615,8 +616,8 @@ async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                          FROM acct.bank_lines WHERE direction = 'in' AND received_on = %s AND status <> 'ignored'""", (d,))
     people = await ctx.call_system("admin.members_with_grant", resource="acct", action="read", scope="all")
     assert r is not None
-    sent = await ctx.notify([UUID(x) for x in people], kind="cash", title=f"Tiền về {d:%d/%m}: {_vnd(int(r['v']))} ({r['n']} dòng)",
-                            body=(f"Chưa ghi thu: {_vnd(int(r['open']))}." if r["open"] else "Mọi dòng đã ghi thu."),
+    sent = await ctx.notify([UUID(x) for x in people], kind="cash", title=f"Tiền về {d:%d/%m}: {dong(int(r['v']))} ({r['n']} dòng)",
+                            body=(f"Chưa ghi thu: {dong(int(r['open']))}." if r["open"] else "Mọi dòng đã ghi thu."),
                             push="Bản tin tiền về hôm qua đã có", open={"query": "acct.cash_brief", "input": {"day": d.isoformat()}},
                             key=f"acct.cash_digest:{d.isoformat()}")
     _digest_sent[key] = t
@@ -652,7 +653,7 @@ async def cash_low_alert(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     people = await ctx.call_system("admin.members_with_grant", resource="acct", action="read", scope="all")
     year, week, _ = t.isocalendar()
     sent = await ctx.notify([UUID(x) for x in people], kind="cash", title=f"Dòng tiền dự phóng âm tháng {a['month']}",
-                            body=f"Cuối tháng {a['month']} còn {_vnd(a['closing'])}. Xem khoản thu / chi từng tháng trên thẻ Dòng tiền dự phóng.",
+                            body=f"Cuối tháng {a['month']} còn {dong(a['closing'])}. Xem khoản thu / chi từng tháng trên thẻ Dòng tiền dự phóng.",
                             push="Dòng tiền dự phóng có tháng âm tiền", open={"query": "acct.cashflow", "input": {}},
                             key=f"acct.cash_low:{a['month']}:{year}-W{week:02d}")
     return {"sent": sent, "month": a["month"]}
@@ -793,25 +794,25 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
         return f"{n} · " if n else ""
 
     src_items = [{"title": f"{v['ref'] or by_pid[k]['label']} — {'; '.join(v['flags'])}",
-                  "subtitle": f"{_payee(k)}{by_pid[k]['label']} · còn phải chi {_vnd(int(by_pid[k]['left_vnd']))}" if k in by_pid else "",
+                  "subtitle": f"{_payee(k)}{by_pid[k]['label']} · còn phải chi {dong(int(by_pid[k]['left_vnd']))}" if k in by_pid else "",
                   "badge": "Chưa nên chi" if by_pid.get(k, {}).get("left_vnd", 0) > 0 else "Đã chi", "tone": "bad",
                   "open": {"query": "acct.payable_view", "input": {"payable_id": k}}} for k in visible for v in [flagged[k]]]
-    bank_items = [{"title": f"{ln['payee'] or ln['memo'][:60] or 'Không rõ bên nhận'} — {_vnd(ln['amount_vnd'])}",
+    bank_items = [{"title": f"{ln['payee'] or ln['memo'][:60] or 'Không rõ bên nhận'} — {dong(ln['amount_vnd'])}",
                    "subtitle": f"{ln['paid_on']:%d/%m/%Y} · {ln['account'] or 'chưa gắn tài khoản'} · {ln['memo'][:100]}", "tone": "bad",
                    "badge": "Chi ngoài hệ thống", "open": {"query": "acct.out_lines", "input": {}}} for ln in no_order[:30]]
-    unseen_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
+    unseen_items = [{"title": f"{p['label']} — {p['recipient_name']} {dong(p['amount_vnd'])}",
                      "subtitle": f"Chuyển {p['transferred_on']:%d/%m/%Y}, mã {p['bank_ref']} — sao kê đã nạp tới ngày đó nhưng không thấy", "tone": "warn",
                      "badge": "Chưa thấy trên sao kê", "open": {"query": "acct.payouts", "input": {}}} for p in unseen]
     stale = await ctx.all("""SELECT id, label, recipient_name, amount_vnd, status, created_at FROM acct.payouts
                              WHERE kind = 'payout' AND (status = 'unknown' OR (status = 'pending_transfer' AND created_at < now() - make_interval(days => %s)))
                              ORDER BY created_at""", (STALE_PAYOUT_DAYS,))
-    stale_items = [{"title": f"{p['label']} — {p['recipient_name']} {_vnd(p['amount_vnd'])}",
+    stale_items = [{"title": f"{p['label']} — {p['recipient_name']} {dong(p['amount_vnd'])}",
                     "subtitle": "Đang tra soát" if p["status"] == "unknown" else f"Chờ chuyển từ {p['created_at']:%d/%m} (quá {STALE_PAYOUT_DAYS} ngày)",
                     "tone": "warn", "badge": "Lệnh chi treo", "open": {"query": "acct.payouts", "input": {}}} for p in stale]
     n = len(flagged) + len(no_order) + len(unseen_items) + len(stale_items)
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Nghĩa vụ bị cảnh báo", len(flagged), tone="red" if flagged else "green"),
-        ui.kpi("Chi ngoài hệ thống", len(no_order), tone="red" if no_order else None, hint=_vnd(sum(x["amount_vnd"] for x in no_order)) if no_order else ""),
+        ui.kpi("Chi ngoài hệ thống", len(no_order), tone="red" if no_order else None, hint=dong(sum(x["amount_vnd"] for x in no_order)) if no_order else ""),
         ui.kpi("Lệnh chi chưa thấy trên sao kê", len(unseen_items), tone="orange" if unseen_items else None),
         ui.kpi("Lệnh chi treo", len(stale_items), tone="orange" if stale_items else None)])]
     if not n:

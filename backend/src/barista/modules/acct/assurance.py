@@ -24,10 +24,10 @@ mọi định nghĩa dưới đây dựng trên đúng bốn trạng thái có s
 from datetime import date, timedelta
 from typing import Any, LiteralString
 
-from barista.api import Ctx, Dim, Input, Measure, Ratio, Screen, add_months, field, today, ui
+from barista.api import Ctx, Dim, Input, Measure, Ratio, Screen, add_months, dong, field, today, ui
 from barista.modules.acct import G_REPORT, m
 from barista.modules.acct import dossier_logic as L
-from barista.modules.acct.common import LINE_LEFT, _vnd
+from barista.modules.acct.common import LINE_LEFT
 from barista.modules.acct.dossier import STATUS
 
 # Một dòng = một hồ sơ khoản lệch. ``source`` = phần đầu (trước dấu chấm) nguồn của khoản phải thu ĐẦU TIÊN hồ sơ nhắm tới — đọc từ ứng viên đã chụp trong hồ sơ
@@ -106,7 +106,7 @@ async def _period(ctx: Ctx, a: date, b: date) -> dict[str, Any]:
 def _kpis(p: dict[str, Any], when: str) -> list[dict[str, Any]]:
     return [ui.kpi(f"Tiền lệch phát hiện {when}", p.get("caught_vnd", 0), "money", hint=f"{p.get('opened', 0)} hồ sơ mở"),
             ui.kpi(f"Đã xử lý xong {when}", p.get("resolved_vnd", 0), "money", tone="green" if p.get("resolved") else None,
-                   hint=f"{p.get('resolved', 0)} hồ sơ" + (f" · xoá phần thiếu {_vnd(p['written_off_vnd'])}" if p.get("written_off_vnd") else "")),
+                   hint=f"{p.get('resolved', 0)} hồ sơ" + (f" · xoá phần thiếu {dong(p['written_off_vnd'])}" if p.get("written_off_vnd") else "")),
             ui.kpi(f"Trung vị ngày xử lý {when}", _days(p.get("median_days")), "text",
                    hint="ngày đóng − ngày mở hồ sơ" if p.get("median_days") is not None else "chưa có hồ sơ xử lý xong")]
 
@@ -148,7 +148,7 @@ async def assurance(ctx: Ctx, inp: AssuranceIn) -> dict[str, Any]:
                                    "Mở Đối soát sao kê để ghi."))
     if top:
         blocks.append(ui.b_list([{
-            "title": f"{(r['payer'] or '').strip() or 'Chưa rõ bên chuyển'} — {_vnd(r['amount_vnd'])}",
+            "title": f"{(r['payer'] or '').strip() or 'Chưa rõ bên chuyển'} — {dong(r['amount_vnd'])}",
             "subtitle": " · ".join([r["code"], L.PATTERNS.get(r["pattern"]) or r["pattern"], f"phụ trách: {r['assignee'] or 'chưa giao'}",
                                     f"hạn {r['due_on']:%d/%m/%Y}" + (f" (quá {(t - r['due_on']).days} ngày)" if r["due_on"] < t else "")]),
             "tone": "bad" if r["due_on"] < t else "warn", "open": {"query": "acct.dossier", "input": {"code": r["code"]}}} for r in top],

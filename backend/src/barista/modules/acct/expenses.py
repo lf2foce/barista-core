@@ -42,6 +42,7 @@ from barista.api import (
     Screen,
     code_from_name,
     company_settings,
+    dong,
     entities,
     field,
     name_key,
@@ -51,7 +52,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import G_OUT, G_REPORT, G_SETUP, USE_COST_OBJECTS, m
-from barista.modules.acct.common import _vnd, locked_message
+from barista.modules.acct.common import locked_message
 from barista.modules.acct.corrections import _day, _need_approval, _need_books, category_of
 from barista.modules.acct.settlements import _accounts, _balances, _lock
 from barista.modules.acct.vat import LAW, VAT_ON, split
@@ -124,7 +125,7 @@ def line_vat(amount: int, rate: str, vat: int | None) -> tuple[int | None, int]:
     bps = int(rate) * 100 if rate else None
     if vat is not None:
         if vat < 0 or vat >= amount:
-            raise Invalid(f"Tiền thuế {_vnd(vat)} phải nhỏ hơn số tiền {_vnd(amount)} (số tiền là số đã gồm thuế)")
+            raise Invalid(f"Tiền thuế {dong(vat)} phải nhỏ hơn số tiền {dong(amount)} (số tiền là số đã gồm thuế)")
         return bps, vat
     return bps, (split(amount, bps, "inclusive")[1] if bps else 0)
 
@@ -145,7 +146,7 @@ def credit_decision(*, enabled: bool, version: Any, doc_no: str, vat: int, total
     if rule.get("invoice_required") and not doc_no:
         return "in_cost", "Không có số hoá đơn mua vào — không đủ điều kiện khấu trừ, thuế nằm trong chi phí", [ref]
     if pay_account == CASH and total >= int(rule.get("noncash_from_vnd") or 0):
-        return "in_cost", f"Trả tiền mặt từ {_vnd(int(rule['noncash_from_vnd']))} trở lên — không đủ điều kiện khấu trừ, thuế nằm trong chi phí", [ref]
+        return "in_cost", f"Trả tiền mặt từ {dong(int(rule['noncash_from_vnd']))} trở lên — không đủ điều kiện khấu trừ, thuế nằm trong chi phí", [ref]
     return "input", "", [ref]
 
 
@@ -375,7 +376,7 @@ async def attach_payable_invoice(ctx: Ctx, inp: PayableInvoice) -> dict[str, Any
     bps = int(inp.vat_rate) * 100
     _, vat, total = split(base, bps, "exclusive")
     if vat <= 0 or total != inp.total_vnd:
-        raise Invalid(f"Tổng hoá đơn phải khớp {_vnd(base)} tiền gốc + {_vnd(vat)} thuế. Kiểm tra lại số tiền hoặc thuế suất.")
+        raise Invalid(f"Tổng hoá đơn phải khớp {dong(base)} tiền gốc + {dong(vat)} thuế. Kiểm tra lại số tiền hoặc thuế suất.")
     await _lock_doc(ctx, eid, pid, doc)
     await _lock(ctx, pid, eid)
     natural = f"doc:{eid}:{pid}:{doc}"
@@ -409,7 +410,7 @@ async def attach_payable_invoice(ctx: Ctx, inp: PayableInvoice) -> dict[str, Any
                       VALUES (%s,1,%s,%s,%s,%s,%s,%s,%s)""",
                    (bid, expense.split(":")[-1], expense, total, bps, vat, deductible, total - deductible))
     return {"bill_id": bid, "created": True, "total_vnd": total, "vat_vnd": vat, "input_vnd": deductible, "vat_note": note,
-            "summary": f"Đã gắn hoá đơn {doc} · phải trả {_vnd(total)} gồm {_vnd(vat)} thuế. {note or VAT_TREATMENT[treatment]}"}
+            "summary": f"Đã gắn hoá đơn {doc} · phải trả {dong(total)} gồm {dong(vat)} thuế. {note or VAT_TREATMENT[treatment]}"}
 
 
 @m.command("record_expense",
@@ -523,7 +524,7 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
               x["cost_object"], x["memo"]) for x in lines])
     return {"bill_id": bid, "journal_id": jid, "payable_id": payable_id, "total_vnd": total, "vat_vnd": vat_total, "input_vnd": sum(x["input"] for x in lines),
             "vat_treatment": treatment, "vat_note": note, "created": True, "subject": {"label": label, "open": None},
-            "summary": f"Chi phí {_vnd(total)}: {label}" + (" — ghi nợ bên bán, chi ở Phải trả & ứng" if payable_id else "")
+            "summary": f"Chi phí {dong(total)}: {label}" + (" — ghi nợ bên bán, chi ở Phải trả & ứng" if payable_id else "")
             + (f" · {note}" if note else "")}
 
 
@@ -572,9 +573,9 @@ async def cancel_expense(ctx: Ctx, inp: CancelExpense) -> dict[str, Any]:
                        (b["payable_id"], b["total_vnd"], f"cancel:{b['id']}", inp.reason.strip(), cj))
     await ctx.exec("UPDATE acct.bills SET cancelled_on = %s, cancelled_by = core.me(), cancel_reason = %s, cancel_journal_id = %s WHERE id = %s",
                    (on, inp.reason.strip(), cj, b["id"]))
-    summary = (f"Đã huỷ hoá đơn {b['doc_no']} và đảo {_vnd(b['vat_vnd'])} thuế. Khoản phải trả gốc giữ nguyên."
-               if attached else f"Huỷ phiếu chi phí {_vnd(b['total_vnd'])}: {b['memo']}")
-    return {"bill_id": b["id"], "journal_id": cj, "created": True, "subject": {"label": b["memo"] or f"Phiếu chi phí {_vnd(b['total_vnd'])}", "open": None},
+    summary = (f"Đã huỷ hoá đơn {b['doc_no']} và đảo {dong(b['vat_vnd'])} thuế. Khoản phải trả gốc giữ nguyên."
+               if attached else f"Huỷ phiếu chi phí {dong(b['total_vnd'])}: {b['memo']}")
+    return {"bill_id": b["id"], "journal_id": cj, "created": True, "subject": {"label": b["memo"] or f"Phiếu chi phí {dong(b['total_vnd'])}", "open": None},
             "summary": summary}
 
 
@@ -629,8 +630,8 @@ async def transfer_expense_entity(ctx: Ctx, inp: TransferExpense) -> dict[str, A
                            vat_vnd=x["vat_vnd"], offering_code=x["offering_code"], team_code=x["team_code"] or "", cost_object=x["cost_object"], memo=x["memo"])
                for x in lines])
     new = await _record(ctx, again, b["id"])
-    return {"bill_id": new["bill_id"], "from_bill_id": b["id"], "created": True, "subject": {"label": b["memo"] or f"Phiếu chi phí {_vnd(b['total_vnd'])}", "open": None},
-            "changes": [{"label": "Pháp nhân", "before": "", "after": inp.entity_code}], "summary": f"Chuyển phiếu {_vnd(b['total_vnd'])} sang pháp nhân {inp.entity_code}: {note}"}
+    return {"bill_id": new["bill_id"], "from_bill_id": b["id"], "created": True, "subject": {"label": b["memo"] or f"Phiếu chi phí {dong(b['total_vnd'])}", "open": None},
+            "changes": [{"label": "Pháp nhân", "before": "", "after": inp.entity_code}], "summary": f"Chuyển phiếu {dong(b['total_vnd'])} sang pháp nhân {inp.entity_code}: {note}"}
 
 
 # ── Danh sách phiếu ──

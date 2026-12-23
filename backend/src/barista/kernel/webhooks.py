@@ -284,21 +284,4 @@ async def dispatch_once(limit: int = BATCH) -> int:
 
 
 async def drain(max_rounds: int = 20) -> int:
-    total = 0
-    for _ in range(max_rounds):
-        n = await dispatch_once()
-        total += n
-        if n == 0:
-            break
-    return total
-
-
-async def run_forever(interval_s: float) -> None:
-    while True:
-        try:
-            await drain()
-        except asyncio.CancelledError:
-            raise
-        except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
-            log.exception("vòng gửi webhook lỗi")
-        await asyncio.sleep(interval_s)
+    return await background.until_idle(dispatch_once, max_rounds)

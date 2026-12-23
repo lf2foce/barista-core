@@ -30,6 +30,7 @@ from barista.api import (
     Open,
     Screen,
     SubjectRef,
+    dong,
     field,
     files,
     kpi,
@@ -40,7 +41,7 @@ from barista.api import (
     ui,
 )
 from barista.modules.acct import m
-from barista.modules.acct.common import LINE_LEFT, _vnd
+from barista.modules.acct.common import LINE_LEFT
 
 QUESTIONS = "acct.line_questions"
 PAY = "acct.pay"
@@ -80,7 +81,7 @@ async def _unclear(ctx: Ctx, only: set[UUID] | None = None) -> list[dict[str, An
 
 def _prompt(ln: dict[str, Any], account_no: str) -> str:
     out = ln["direction"] == "out"
-    parts = [f"{ln['received_on']:%d/%m/%Y}", f"{'chi ra' if out else 'nhận vào'} {_vnd(int(ln['amount_vnd']))}"]
+    parts = [f"{ln['received_on']:%d/%m/%Y}", f"{'chi ra' if out else 'nhận vào'} {dong(int(ln['amount_vnd']))}"]
     if memo := " ".join((ln["memo"] or "").split())[:120]:
         parts.append(f"nội dung “{memo}”")
     if who := (ln["payer"] or "").strip()[:80]:
@@ -93,7 +94,7 @@ def _prompt(ln: dict[str, Any], account_no: str) -> str:
 @m.query("unclear_line_options", resource="acct", title="Dòng sao kê chưa rõ", min_scope="all")
 async def unclear_line_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options([{"value": str(ln["id"]),
-                        "label": f"{ln['received_on']:%d/%m} · {'ra' if ln['direction'] == 'out' else 'vào'} {_vnd(int(ln['amount_vnd']))}"
+                        "label": f"{ln['received_on']:%d/%m} · {'ra' if ln['direction'] == 'out' else 'vào'} {dong(int(ln['amount_vnd']))}"
                                  + (f" · {' '.join((ln['memo'] or '').split())[:60]}" if (ln["memo"] or "").strip() else "")}
                        for ln in await _unclear(ctx)])
 
@@ -266,7 +267,7 @@ async def pay_link(ctx: Ctx, inp: PayLinkView) -> dict[str, Any]:
     if token and await links.matches(ctx, PAY, rid, token):
         hello = f"Kính gửi {r['party']}," if r["party"] else "Chào anh/chị,"
         blocks.append(ui.b_callout("accent", "Link thu tiền — copy gửi qua Zalo / email", "Link chỉ hiện lần này (hệ thống không lưu). Mất ⇒ gửi link mới.",
-                                   draft=f"{hello} {await ctx.company()} gửi link thanh toán {r['label']}: còn {_vnd(rest)}, hạn {r['due_on']:%d/%m/%Y}. "
+                                   draft=f"{hello} {await ctx.company()} gửi link thanh toán {r['label']}: còn {dong(rest)}, hạn {r['due_on']:%d/%m/%Y}. "
                                          f"Anh/chị mở link để quét mã chuyển khoản (không cần đăng nhập): {_web(f'/c/{token}')}"))
     for proof in await ctx.all("SELECT file_id, filename, uploaded_at FROM acct.pay_proofs WHERE receivable_id = %s ORDER BY uploaded_at DESC LIMIT 3", (rid,)):
         blocks.append(ui.b_image(await files.signed_url(ctx, proof["file_id"], 300, inline=True),

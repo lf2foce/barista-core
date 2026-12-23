@@ -18,12 +18,6 @@ export function hhmm(mins: number): string {
 
 export const snap = (mins: number, step = 15): number => Math.round(mins / step) * step;
 
-export function addDays(day: string, n: number): string {
-  const [y, m, d] = day.split("-").map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + n));
-  return t.toISOString().slice(0, 10);
-}
-
 /** "18/11" — nhãn ngắn; nhãn dài server gửi trong `days`. */
 export function shortDay(day: string): string {
   return `${day.slice(8, 10)}/${day.slice(5, 7)}`;

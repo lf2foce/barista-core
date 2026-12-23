@@ -37,6 +37,7 @@ from barista.api import (
     NoInput,
     NotFound,
     Screen,
+    dong,
     entities,
     field,
     line,
@@ -45,7 +46,7 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import G_BOOK, m
-from barista.modules.acct.common import CODE_ALPHABET, _vnd, locked_message
+from barista.modules.acct.common import CODE_ALPHABET, locked_message
 
 EQUITY = "equity:opening"
 SOURCE = "acct.opening_batch"   # nguồn bút toán sổ cái của mọi dòng đầu kỳ (và bút toán đảo lô)
@@ -342,9 +343,9 @@ def _control(inp: OpenBalances, debit: int, credit: int) -> int:
         return 0
     diffs = []
     if cd is not None and cc is not None and (cd != debit or cc != credit):
-        diffs.append(f"tổng Nợ {_vnd(debit)} / khai {_vnd(cd)}, tổng Có {_vnd(credit)} / khai {_vnd(cc)}")
+        diffs.append(f"tổng Nợ {dong(debit)} / khai {dong(cd)}, tổng Có {dong(credit)} / khai {dong(cc)}")
     if ce is not None and ce != debit - credit:
-        diffs.append(f"chênh Nợ − Có {_vnd(debit - credit)} / khai {_vnd(ce)}")
+        diffs.append(f"chênh Nợ − Có {dong(debit - credit)} / khai {dong(ce)}")
     if not diffs:
         return 0
     if inp.completeness == "full":
@@ -464,8 +465,8 @@ async def open_balances(ctx: Ctx, inp: OpenBalances) -> dict[str, Any]:
     except pg.UniqueViolation as e:
         raise Conflict(f"Lô {code} vừa được ghi ở nơi khác") from e
     head = "Chạy thử: ghi được" if inp.dry_run else "Đã ghi"
-    out["summary"] = (f"{head} {len(rows)} dòng đầu kỳ lô {code} tại {inp.cut_on:%d/%m/%Y} (Nợ {_vnd(debit)}, Có {_vnd(credit)})"
-                      + (f", chênh tổng kiểm {_vnd(diff)}" if diff else "")
+    out["summary"] = (f"{head} {len(rows)} dòng đầu kỳ lô {code} tại {inp.cut_on:%d/%m/%Y} (Nợ {dong(debit)}, Có {dong(credit)})"
+                      + (f", chênh tổng kiểm {dong(diff)}" if diff else "")
                       + (f" · khoá kỳ tới {inp.cut_on:%d/%m/%Y}" if lock_after else " · CHƯA khoá kỳ — khoá tay khi các miền của ngày này xong"))
     return out
 

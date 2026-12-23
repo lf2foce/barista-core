@@ -13,6 +13,7 @@ from barista.api import (
     Input,
     Invalid,
     NoInput,
+    dong,
     entities,
     field,
     line,
@@ -22,7 +23,7 @@ from barista.api import (
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import fee_earned
-from barista.modules.acct.common import _UUID_RE, LINE_LEFT, _misa_account, _vnd
+from barista.modules.acct.common import _UUID_RE, LINE_LEFT, _misa_account
 
 
 def _month(d: date) -> str:
@@ -69,7 +70,7 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     held_now = -await ledger.prefix_balance(ctx, "held")            # tiền đang giữ hộ người khác — trong số dư ngân hàng nhưng không phải của mình
     deposits = -await ledger.prefix_balance(ctx, "deposit")
     unapplied = -await ledger.balance(ctx, "unapplied:bank")         # tiền đã về nhưng chưa phân bổ vào khoản nào (trả thừa…)
-    parts = [f"{k} {_vnd(v)}" for k, v in (("giữ hộ", held_now), ("cọc", deposits), ("chưa phân bổ", unapplied)) if v]
+    parts = [f"{k} {dong(v)}" for k, v in (("giữ hộ", held_now), ("cọc", deposits), ("chưa phân bổ", unapplied)) if v]
     not_ours = ("Trong đó " + ", ".join(parts)) if parts else ""
     out_payout: dict[str, int] = defaultdict(int)
     # lệnh chi / chi trả đã duyệt, chờ chuyển khoản ⇒ tháng này
@@ -166,7 +167,7 @@ async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
 def _say_cashflow(o: Any) -> Any:
     """Tín hiệu bàn việc (0211 lát 2): tháng đầu tiên dự phóng âm tiền — code đọc trường ``alert`` của trang, không model."""
     a = (o or {}).get("alert")
-    return line("bad", f"Dòng tiền dự phóng âm tháng {a['month']}", f"Cuối tháng còn {_vnd(a['closing'])} — xem khoản thu / chi từng tháng",
+    return line("bad", f"Dòng tiền dự phóng âm tháng {a['month']}", f"Cuối tháng còn {dong(a['closing'])} — xem khoản thu / chi từng tháng",
                 f"Vì sao tháng {a['month']} dự phóng âm tiền, khoản chi nào lớn nhất?") if a else None
 
 

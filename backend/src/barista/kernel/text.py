@@ -72,7 +72,7 @@ def vnd_text(n: int | None) -> str:
         return f"{n / 10**9:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " tỷ"
     if n >= 10**6:
         return f"{n / 10**6:.0f} triệu"
-    return f"{n:,}".replace(",", ".") + " đ"
+    return dong(n)
 
 
 _D = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]

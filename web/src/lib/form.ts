@@ -1,4 +1,5 @@
 import { text } from "./format";
+import { httpsUrl } from "./links";
 import type { ActionSpec, FieldSpec, FormSpec, Input, Json, Manifest, Row, ScreenSpec } from "./types";
 
 /** Nút dòng chỉ hiện khi dòng thoả `when` (trình bày thôi — server vẫn kiểm lại khi chạy). */
@@ -128,14 +129,8 @@ export function resultView(spec: Pick<FormSpec, "shows"> | null, output: unknown
  */
 export function openLink(output: unknown): { url: string; host: string } | null {
   if (!output || typeof output !== "object" || Array.isArray(output)) return null;
-  const raw = (output as Record<string, unknown>).once_open_url;
-  if (typeof raw !== "string") return null;
-  try {
-    const u = new URL(raw);
-    return u.protocol === "https:" && u.hostname ? { url: u.href, host: u.hostname } : null;
-  } catch {
-    return null;
-  }
+  const u = httpsUrl((output as Record<string, unknown>).once_open_url);
+  return u ? { url: u.href, host: u.hostname } : null;
 }
 
 /** Trang gọi trực tiếp (core 0114 bổ sung 07/11) — đường TƯƠNG ĐỐI trong chính web (`/goi/<mã>`); dạng khác ⇒ null. Ưu tiên hơn `once_open_url`

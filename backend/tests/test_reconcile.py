@@ -97,8 +97,8 @@ def test_two_payments_for_one_invoice_are_counted_in_date_order() -> None:
 
 
 def test_money_text_keeps_sentence_commas() -> None:
-    from barista.modules.acct.common import _vnd
-    assert f"Ghi 2 phiếu thu, tổng {_vnd(325_200_000)}" == "Ghi 2 phiếu thu, tổng 325.200.000 đ"
+    from barista.api import dong
+    assert f"Ghi 2 phiếu thu, tổng {dong(325_200_000)}" == "Ghi 2 phiếu thu, tổng 325.200.000 đ"
 
 
 def test_same_payer_and_unit_across_contracts_never_autoselects_one() -> None:

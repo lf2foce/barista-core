@@ -26,6 +26,7 @@ from barista.api import (
     NoInput,
     NotFound,
     company_settings,
+    dong,
     entities,
     field,
     regulations,
@@ -35,7 +36,6 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
-from barista.modules.acct.common import _vnd
 
 LAW = "vn-vat"
 OUTPUT = "tax:vat_output"
@@ -278,8 +278,8 @@ async def vat_preview(ctx: Ctx, inp: PreviewVat) -> dict[str, Any]:
     if p["unverified"]:
         blocks.append(ui.b_callout("warn", "Quy tắc thuế đang là GIẢ ĐỊNH — chưa ghi sổ được",
                                    "Kế toán xác minh từng quy tắc trong bộ quy định (runbook 13) rồi mới ghi được hoá đơn.", facts=p["unverified"]))
-    posting = ([f"Nợ {r['revenue_account']} {_vnd(p['tax'])} / Có {OUTPUT} {_vnd(p['tax'])} (tách thuế khỏi doanh thu đã ghi)"] if p["price_mode"] == "inclusive"
-               else [f"Nợ {r['receivable_account']} {_vnd(p['tax'])} / Có {OUTPUT} {_vnd(p['tax'])} (phải thu tăng thêm phần thuế)"]) if p["tax"] else [
+    posting = ([f"Nợ {r['revenue_account']} {dong(p['tax'])} / Có {OUTPUT} {dong(p['tax'])} (tách thuế khỏi doanh thu đã ghi)"] if p["price_mode"] == "inclusive"
+               else [f"Nợ {r['receivable_account']} {dong(p['tax'])} / Có {OUTPUT} {dong(p['tax'])} (phải thu tăng thêm phần thuế)"]) if p["tax"] else [
         "Không có bút toán thuế (không tính thuế / thuế suất 0%) — hoá đơn vẫn vào tổng hợp kỳ"]
     blocks.append(ui.b_list([{"title": x, "tone": "accent"} for x in posting], "Bút toán khi ghi"))
     return ui.card(f"{r['code']} · {p['category_label']}", blocks, subtitle=f"Ngày lập {on:%d/%m/%Y} · số tiền khoản {PRICE[p['price_mode']].lower()} · "
@@ -422,10 +422,10 @@ async def vat_summary(ctx: Ctx, inp: VatPeriod) -> dict[str, Any]:
     if ctx.p.can("ledger", "read"):   # sổ cái là nguồn: tổng thuế trên hoá đơn phải bằng phát sinh có của tài khoản thuế đầu ra trong kỳ
         books = -sum(x["amount_vnd"] for x in await ledger.journal_lines(ctx, a, b, eid) if x["code"] == OUTPUT)
         kpis.append(ui.kpi("Sổ cái thuế đầu ra", books, "money", tone="green" if books == out_tax else "red",
-                           hint="khớp hoá đơn" if books == out_tax else f"lệch {_vnd(books - out_tax)} — bút toán ghi tay vào {OUTPUT}?"))
+                           hint="khớp hoá đơn" if books == out_tax else f"lệch {dong(books - out_tax)} — bút toán ghi tay vào {OUTPUT}?"))
         in_books = sum(x["amount_vnd"] for x in await ledger.journal_lines(ctx, a, b, eid) if x["code"] == "tax:vat_input")
         kpis.append(ui.kpi("Thuế GTGT đầu vào (phiếu chi phí)", int(inp_["tax"]), "money", tone="green" if in_books == int(inp_["tax"]) else "red",
-                           hint="khớp sổ cái" if in_books == int(inp_["tax"]) else f"sổ cái {_vnd(in_books)} — bút toán ghi tay vào tax:vat_input?"))
+                           hint="khớp sổ cái" if in_books == int(inp_["tax"]) else f"sổ cái {dong(in_books)} — bút toán ghi tay vào tax:vat_input?"))
     header = []
     if unverified:
         header.append(ui.b_callout("warn", "Có quy tắc thuế chưa xác minh", "Số trong kỳ dựa trên quy tắc giả định của bộ quy định — kế toán soát trước khi nộp.",

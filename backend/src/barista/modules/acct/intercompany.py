@@ -28,6 +28,7 @@ from barista.api import (
     NotFound,
     Screen,
     SubjectRef,
+    dong,
     entities,
     field,
     today,
@@ -36,7 +37,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import G_BOOK, m, pairs
 from barista.modules.acct.cash_in import _accept
-from barista.modules.acct.common import _vnd, line_left
+from barista.modules.acct.common import line_left
 from barista.modules.acct.corrections import _need_approval, _need_books, category_of
 
 PAIR = "acct.intercompany_pair"   # loại hồ sơ (ADR 0270): lệnh trên cặp mang khoá của dòng gốc của cặp
@@ -82,7 +83,7 @@ async def _legs(ctx: Ctx, inp: RecordPair, cr: UUID, dr: UUID, on: date, pair_ke
         for book, other, side in ((cr, dr, "cho nợ"), (dr, cr, "nợ")):
             due, owed = await pairs.position(ctx, book, other)
             if x > min(due, owed):
-                raise Invalid(f"Cấn trừ {_vnd(x)} vượt phần cấn được ở sổ bên {side} ({await _code(ctx, book)}: phải thu {_vnd(due)}, phải trả {_vnd(owed)})")
+                raise Invalid(f"Cấn trừ {dong(x)} vượt phần cấn được ở sổ bên {side} ({await _code(ctx, book)}: phải thu {dong(due)}, phải trả {dong(owed)})")
         cr_lines, dr_lines = [(cr_owed, x), (cr_due, -x)], [(dr_owed, x), (dr_due, -x)]
     return [pairs.Leg(f"acct.ic:{pair_key}:cr", cr, on, cr_lines, source, what), pairs.Leg(f"acct.ic:{pair_key}:dr", dr, on, dr_lines, source, what)]
 
@@ -123,8 +124,8 @@ async def intercompany_record(ctx: Ctx, inp: RecordPair) -> dict[str, Any]:
     pid = await pairs.record(ctx, pair_key=pair_key, kind=inp.kind, creditor=cr, debtor=dr, amount=inp.amount_vnd, on=on, line_key=key or f"auto:{pair_key}",
                              doc=inp.doc.strip(), reason=inp.reason.strip())
     return {"pair_key": pair_key, "pair_id": pid, "created": True,
-            "summary": f"{MANUAL[inp.kind]} {_vnd(inp.amount_vnd)}: {dr_code} nợ {cr_code} — cặp {pair_key}" if inp.kind != "netting"
-            else f"Cấn trừ {_vnd(inp.amount_vnd)} giữa {cr_code} và {dr_code} — cặp {pair_key}"}
+            "summary": f"{MANUAL[inp.kind]} {dong(inp.amount_vnd)}: {dr_code} nợ {cr_code} — cặp {pair_key}" if inp.kind != "netting"
+            else f"Cấn trừ {dong(inp.amount_vnd)} giữa {cr_code} và {dr_code} — cặp {pair_key}"}
 
 
 # ── Thanh toán nội bộ bằng hai dòng sao kê ──
@@ -162,12 +163,12 @@ async def intercompany_settle(ctx: Ctx, inp: SettlePair) -> dict[str, Any]:
         raise Invalid("Hai dòng cùng một pháp nhân — chuyển giữa hai tài khoản của cùng pháp nhân không phải công nợ nội bộ")
     x = int(out["amount_vnd"])
     if x > line_left(inl):
-        raise Invalid(f"Dòng tiền vào chỉ còn {_vnd(line_left(inl))} chưa phân bổ, dòng tiền ra {_vnd(x)} — hai dòng không cùng một lần chuyển")
+        raise Invalid(f"Dòng tiền vào chỉ còn {dong(line_left(inl))} chưa phân bổ, dòng tiền ra {dong(x)} — hai dòng không cùng một lần chuyển")
     await pairs.lock_pair(ctx, receiver, payer)   # đọc vị thế SAU khoá cặp: hai lượt cùng lúc không cùng vượt số còn nợ
     due, owed = await pairs.position(ctx, receiver, payer)
     r_code, p_code = await _code(ctx, receiver), await _code(ctx, payer)
     if x > due - owed:
-        raise Invalid(f"{p_code} chỉ còn nợ {r_code} {_vnd(max(0, due - owed))} theo sổ {r_code} — thanh toán {_vnd(x)} vượt số còn nợ")
+        raise Invalid(f"{p_code} chỉ còn nợ {r_code} {dong(max(0, due - owed))} theo sổ {r_code} — thanh toán {dong(x)} vượt số còn nợ")
     await pairs.refuse_locked(ctx, [(receiver, inl["received_on"]), (payer, out["received_on"])])
     await _accept(ctx, inl)   # tiền đã vào tài khoản bên nhận
     r_due = (await pairs.accounts(ctx, payer))[0]
@@ -182,7 +183,7 @@ async def intercompany_settle(ctx: Ctx, inp: SettlePair) -> dict[str, Any]:
     allocated = inl["allocated_vnd"] + x   # phần phân bổ của dòng vào cặp thanh toán — nơi ghi duy nhất của loại phân bổ này (MONEY-INVARIANTS)
     await ctx.exec("""UPDATE acct.bank_lines SET allocated_vnd = %s, status = CASE WHEN %s = amount_vnd + deducted_vnd THEN 'applied' ELSE status END,
                       decided_by = core.me(), decided_at = now() WHERE id = %s AND direction = 'in'""", (allocated, allocated, inl["id"]))
-    return {"pair_key": pair_key, "pair_id": pid, "amount_vnd": x, "summary": f"{what}: {_vnd(x)} — cặp {pair_key}"}
+    return {"pair_key": pair_key, "pair_id": pid, "amount_vnd": x, "summary": f"{what}: {dong(x)} — cặp {pair_key}"}
 
 
 @m.query("intercompany_out_options", resource="acct", title="Dòng tiền ra chờ ghép thanh toán nội bộ", min_scope="all")
@@ -192,7 +193,7 @@ async def intercompany_out_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str
                               AND NOT EXISTS (SELECT 1 FROM acct.intercompany_pairs p WHERE p.out_line_id = o.id
                                               AND NOT EXISTS (SELECT 1 FROM acct.intercompany_pairs r WHERE r.reverses_id = p.id))
                             ORDER BY o.received_on DESC LIMIT 200""")
-    return [{"value": str(r["id"]), "label": f"{r['code']} · {r['received_on']:%d/%m/%Y} · {_vnd(int(r['amount_vnd']))} · {r['memo'][:60]}"} for r in rows]
+    return [{"value": str(r["id"]), "label": f"{r['code']} · {r['received_on']:%d/%m/%Y} · {dong(int(r['amount_vnd']))} · {r['memo'][:60]}"} for r in rows]
 
 
 # ── Đảo cả cặp (kèm chuyển pháp nhân) ──
@@ -321,7 +322,7 @@ async def intercompany(ctx: Ctx, inp: ReconIn) -> dict[str, Any]:
     bad = [r for r in rows if r["state"] == "diff"]
     kpis = [ui.kpi("Cặp chưa khớp", len(bad), tone="red" if bad else "green", hint=", ".join(r["pair_key"] for r in bad[:3]))]
     kpis += [ui.kpi(f"{pair}: bên sau nợ bên trước", v["a"], "money", tone="green" if v["a"] == v["b"] else "red",
-                    hint="hai sổ khớp" if v["a"] == v["b"] else f"sổ bên sau ghi {_vnd(v['b'])}") for pair, v in sorted(per.items())]
+                    hint="hai sổ khớp" if v["a"] == v["b"] else f"sổ bên sau ghi {dong(v['b'])}") for pair, v in sorted(per.items())]
     shown = [r for r in rows if not inp.view or r["state"] == inp.view]
     return ui.table(shown, [
         ui.col("state", "Đối chiếu", "badge", labels=STATE, tones={"diff": "red", "open": "orange", "closed": "green"}),
@@ -347,8 +348,8 @@ async def intercompany_pair_view(ctx: Ctx, inp: PairRef) -> dict[str, Any]:
         raise NotFound("Không thấy cặp công nợ nội bộ")
     rows = [r for r in await reconcile_pairs(ctx) if r["pair_key"] == p["pair_key"]]
     cr, dr = await _code(ctx, p["creditor_entity_id"]), await _code(ctx, p["debtor_entity_id"])
-    facts = [f"{pairs.KIND[p['kind']]} · {dr} nợ {cr} {_vnd(int(p['amount_vnd']))} · ngày {p['posted_on']:%d/%m/%Y}"]
-    facts += [f"Sổ {r['a']} ghi {r['b']} còn nợ {_vnd(r['a_says'])}; sổ {r['b']} ghi {_vnd(r['b_says'])} — " + ("khớp" if not r["diff"] else f"chênh {_vnd(r['diff'])}")
+    facts = [f"{pairs.KIND[p['kind']]} · {dr} nợ {cr} {dong(int(p['amount_vnd']))} · ngày {p['posted_on']:%d/%m/%Y}"]
+    facts += [f"Sổ {r['a']} ghi {r['b']} còn nợ {dong(r['a_says'])}; sổ {r['b']} ghi {dong(r['b_says'])} — " + ("khớp" if not r["diff"] else f"chênh {dong(r['diff'])}")
               for r in rows]
     if p["doc"]:
         facts.append(f"Chứng từ: {p['doc']}")
@@ -363,7 +364,7 @@ async def subject_intercompany_pair(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]
     if p is None:
         raise NotFound("Không thấy cặp công nợ nội bộ")
     gone = await ctx.val("SELECT 1 FROM acct.intercompany_pairs WHERE reverses_id = %s", (p["id"],))
-    return {"title": f"Cặp {p['pair_key']} — {pairs.KIND[p['kind']]} {_vnd(int(p['amount_vnd']))}", "owner_id": p["created_by"], "team_id": None,
+    return {"title": f"Cặp {p['pair_key']} — {pairs.KIND[p['kind']]} {dong(int(p['amount_vnd']))}", "owner_id": p["created_by"], "team_id": None,
             "state": "done" if gone else "active", "open": {"query": "acct.intercompany_pair_view", "input": {"pair_id": str(p["id"])}}}
 
 

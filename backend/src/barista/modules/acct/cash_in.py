@@ -15,13 +15,14 @@ from barista.api import (
     Input,
     Invalid,
     Money,
+    dong,
     entities,
     field,
     today,
 )
 from barista.kernel import ledger
 from barista.modules.acct import m, pairs
-from barista.modules.acct.common import _vnd, line_left, locked_message, receivable_subject
+from barista.modules.acct.common import line_left, locked_message, receivable_subject
 from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
 # ── Tiền vào: một giao dịch ngân hàng = một dòng; phiếu thu = phần phân bổ của dòng (quyết định 0057) ──
@@ -50,7 +51,7 @@ async def _cash_line(ctx: Ctx, *, amount: int, received_on: date, bank_ref: str,
         if line is not None:
             rest = line_left(line)
             if line["status"] == "ignored" or rest < amount:
-                raise Conflict(f"Mã giao dịch {ref} đã ghi" + (f" — còn chưa phân bổ {_vnd(rest)}" if rest > 0 else ""))
+                raise Conflict(f"Mã giao dịch {ref} đã ghi" + (f" — còn chưa phân bổ {dong(rest)}" if rest > 0 else ""))
             return line
     try:
         async with ctx.conn.transaction():
@@ -93,11 +94,11 @@ async def _allocate(ctx: Ctx, line: dict[str, Any], ref: str, amount: int) -> di
     t = await _target(ctx, ref)
     left = line_left(line)   # 0217: khấu trừ của bên trả mở thêm phần phân bổ được
     if amount <= 0 or amount > left:
-        raise Invalid(f"Dòng tiền này chỉ còn {_vnd(left)} chưa phân bổ")
+        raise Invalid(f"Dòng tiền này chỉ còn {dong(left)} chưa phân bổ")
     if t["status"] in ("paid", "void"):
         raise Invalid(f"{ref.upper()} đang “{AR_STATUS.get(t['status'], t['status'])}”")
     if amount > _rest(t):
-        raise Invalid(f"Thu vượt số còn phải thu ({_vnd(_rest(t))})")
+        raise Invalid(f"Thu vượt số còn phải thu ({dong(_rest(t))})")
     # 0099 / ADR 0192: tiền về tài khoản pháp nhân A cho khoản phải thu của pháp nhân B = THU HỘ — một cặp công nợ nội bộ: sổ A ghi tiền về (chưa phân bổ)
     # đối ứng "phải trả B", sổ B ghi "phải thu A" đối ứng phải thu khách (phiếu thu như mọi phiếu thu); hai chân cùng mã cặp, cùng giao dịch
     ic = line["entity_id"] != t["entity_id"]
@@ -214,7 +215,7 @@ def _split_note(r: dict[str, Any]) -> str:
     parts = r.get("split") or []
     if not parts:
         return ""
-    shown = ", ".join(f"{p['code']} {_vnd(p['amount_vnd'])}" for p in parts[:6]) + (f" và {len(parts) - 6} khoản nữa" if len(parts) > 6 else "")
+    shown = ", ".join(f"{p['code']} {dong(p['amount_vnd'])}" for p in parts[:6]) + (f" và {len(parts) - 6} khoản nữa" if len(parts) > 6 else "")
     return f"Một lần chuyển cho {len(parts)} khoản (theo {r['how']}): {shown}"
 
 
@@ -235,7 +236,7 @@ async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
     if r.get("split"):   # chia nhiều khoản nhờ SỐ HOÁ ĐƠN — đề xuất, kế toán kiểm rồi chấp nhận (số hoá đơn một mình chưa đủ chắc)
         return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{_split_note(r)} — kiểm rồi chấp nhận", "tag": SPLIT_TAG}
     if match in ("short", "over"):
-        return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{MATCH[match]} {code} — chênh {_vnd(r['diff'])}. {hint}", "tag": "Lệch số tiền"}
+        return {"verdict": "mismatch", "suggest": {"code": code}, "note": f"{MATCH[match]} {code} — chênh {dong(r['diff'])}. {hint}", "tag": "Lệch số tiền"}
     if match == "settled":
         return {"verdict": "mismatch", "note": hint, "tag": "Khoản đã thu đủ"}
     line = await ctx.one("SELECT * FROM acct.bank_lines WHERE direction = 'in' AND id = %s", (line_id,))
@@ -250,12 +251,12 @@ async def _review(ctx: Ctx, line_id: UUID) -> dict[str, Any]:
     named = sorted((t for t in owed if payer and (k := name_key(t["party"] or "")) and (payer in k or k in payer)), key=gap)
     near = sorted((t for t in owed if t not in named), key=gap)
     picks = ([t for t in owed if t["code"] == code] if code else []) + named + near
-    options = [{"value": t["code"], "label": f"{t['code']} — {t['party'] or t['label']} — còn {_vnd(t['rest'])}"}
+    options = [{"value": t["code"], "label": f"{t['code']} — {t['party'] or t['label']} — còn {dong(t['rest'])}"}
                for t in list({t["code"]: t for t in picks}.values())[:ASK_OPTIONS]]
     owners = {t["owner_id"] for t in named if t["owner_id"]}
     memo = " ".join((line["memo"] or "").split())[:160]
     day = line["received_on"]
-    facts = [f"Ngày {day.day} tháng {day.month}, {day.year}", f"Nhận {_vnd(line['amount_vnd'])}", *([f"Nội dung: {memo}"] if memo else []),
+    facts = [f"Ngày {day.day} tháng {day.month}, {day.year}", f"Nhận {dong(line['amount_vnd'])}", *([f"Nội dung: {memo}"] if memo else []),
              *([f"Bên chuyển: {line['payer']}"] if line["payer"] else [])]
     return {"verdict": "missing", "note": hint or "Chưa rõ khoản phải thu", "tag": "Chưa rõ khoản",
             "ask": {"field": "code", "question": "Khoản tiền này của khách nào, đợt nào?", "facts": facts, "options": options,
@@ -312,10 +313,10 @@ async def add_statement_line(ctx: Ctx, inp: StatementLine) -> dict[str, Any]:
     return {"line_id": lid, "payment_id": res["payment_id"], "code": res["code"], "task_id": res["task_id"],
             "review": {"verdict": verdict, "tag": tag,
                        "note": ((_split_note({"split": res["parts"], "how": r.get("how") or "người chọn"}) if len(res["parts"]) > 1
-                                 else f"Ghi {_vnd(res['amount_vnd'])} vào {res['code']}")
-                                + (f" — {'thừa' if diff < 0 else 'thiếu'} {_vnd(abs(diff))}, giao việc xử lý chênh" if diff else "")
+                                 else f"Ghi {dong(res['amount_vnd'])} vào {res['code']}")
+                                + (f" — {'thừa' if diff < 0 else 'thiếu'} {dong(abs(diff))}, giao việc xử lý chênh" if diff else "")
                                 + (" — kiểm rồi chấp nhận" if split_unsure and not diff else ""))},
-            "summary": f"Nạp dòng và ghi {_vnd(res['amount_vnd'])} vào {res['code']}"}
+            "summary": f"Nạp dòng và ghi {dong(res['amount_vnd'])} vào {res['code']}"}
 
 
 class Payment(Input):
@@ -342,7 +343,7 @@ async def record_payment(ctx: Ctx, inp: Payment) -> dict[str, Any]:
     if t["status"] == "void":
         raise Invalid(f"{t['code']} đã huỷ — tiền đã về thì ghi “Tiền về chưa phân bổ”, rồi phân bổ vào khoản đúng")
     if inp.amount_vnd > _rest(t) and not inp.keep_excess:
-        raise Invalid(f"Thu vượt số còn phải thu ({_vnd(_rest(t))}) — đúng là bên trả chuyển thừa thì chọn “Giữ phần thừa chưa phân bổ”")
+        raise Invalid(f"Thu vượt số còn phải thu ({dong(_rest(t))}) — đúng là bên trả chuyển thừa thì chọn “Giữ phần thừa chưa phân bổ”")
     line = await _cash_line(ctx, amount=inp.amount_vnd, received_on=inp.received_on or today(), bank_ref=inp.bank_ref,
                             memo=f"Thu {t['code']}", entity=t["entity_id"])
     _payer_gate(line, t, inp.confirm_payer)   # dòng tiền đã nạp có ghi bên chuyển ⇒ phải là bên trả của khoản (0156)
@@ -354,6 +355,6 @@ async def record_payment(ctx: Ctx, inp: Payment) -> dict[str, Any]:
         await _accept(ctx, line)   # tiền đã vào tài khoản: cả dòng vào sổ, phần thừa nằm ở "tiền về chưa phân bổ"
     return {"payment_id": out["payment_id"] if out else None, "status": out["status"] if out else t["status"], "fee_vnd": out["fee_vnd"] if out else 0,
             "applied_vnd": take, "unapplied_vnd": excess, "line_id": line["id"], "subject": receivable_subject(t),
-            "changes": [{"label": "Đã thu", "before": _vnd(paid_before), "after": _vnd(paid_before + take)}] if take else [],
-            "summary": (f"Ghi {_vnd(take)} vào {t['code']}" if take else f"{t['code']} đã thu đủ")
-                       + (f" · thừa {_vnd(excess)} nằm ở tiền về chưa phân bổ (Đối soát sao kê)" if excess else "")}
+            "changes": [{"label": "Đã thu", "before": dong(paid_before), "after": dong(paid_before + take)}] if take else [],
+            "summary": (f"Ghi {dong(take)} vào {t['code']}" if take else f"{t['code']} đã thu đủ")
+                       + (f" · thừa {dong(excess)} nằm ở tiền về chưa phân bổ (Đối soát sao kê)" if excess else "")}

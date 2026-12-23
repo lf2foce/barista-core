@@ -6,12 +6,11 @@ BẰNG CHỨNG (mã khoản, số tiền, mã dòng) và độ chắc: ``high`` 
 ("chưa chắc" — chỉ là trùng khớp số học hoặc tên, KHÔNG phải xác nhận của bên trả). Tương quan không bao giờ được viết thành nguyên nhân.
 """
 
-from collections.abc import Iterator
 from datetime import date
 from itertools import combinations
 from typing import Any
 
-from barista.api import name_key
+from barista.api import dong, name_key
 from barista.modules.acct.bank import invoice_number, invoice_numbers_in
 
 MIN_SCORE = 30           # điểm tối thiểu để một khoản phải thu là ứng viên
@@ -30,10 +29,6 @@ PRIORITY = list(PATTERNS)          # thứ tự ưu tiên khi cùng độ chắc
 CONFIDENCE = {"high": "Chắc", "medium": "Chưa chắc", "low": "Chưa chắc (yếu)"}
 CONF_RANK = {"high": 0, "medium": 1, "low": 2}
 REF_REASONS = ("mã khoản trong nội dung", "mã riêng trong nội dung", "số hoá đơn trong nội dung")
-
-
-def vnd(n: int) -> str:
-    return f"{n:,}".replace(",", ".") + " đ"
 
 
 def _pct(bps: int) -> str:
@@ -145,7 +140,7 @@ def explain(ln: dict[str, Any], recs: list[dict[str, Any]], cands: list[dict[str
 
     # 1. khớp đủ — nội dung chỉ ra khoản, số tiền đúng bằng số còn phải thu
     if top and top["has_ref"] and left == top["rest_vnd"]:
-        add("exact", "high", f"Số tiền {vnd(left)} đúng bằng số còn phải thu của {top['code']} và nội dung chuyển khoản có {top['why'][0]}. Chỉ chờ ghi phiếu thu.",
+        add("exact", "high", f"Số tiền {dong(left)} đúng bằng số còn phải thu của {top['code']} và nội dung chuyển khoản có {top['why'][0]}. Chỉ chờ ghi phiếu thu.",
             {"receivable": top["code"], "rest_vnd": top["rest_vnd"], "received_vnd": left}, [top["code"]])
 
     # 2. một lần chuyển cho nhiều khoản — tổng các khoản còn phải thu = đúng số tiền
@@ -158,7 +153,7 @@ def explain(ln: dict[str, Any], recs: list[dict[str, Any]], cands: list[dict[str
             conf = "high" if len(subs) == 1 and all(flag[c] for c in first) and any(c["has_ref"] for c in pool if c["code"] in first) else (
                 "medium" if len(subs) == 1 else "low")
             rests = {c["code"]: c["rest_vnd"] for c in pool}
-            add("multi", conf, f"Tổng số còn phải thu của {' + '.join(first)} = {' + '.join(vnd(rests[c]) for c in first)} = {vnd(left)}, đúng số tiền về"
+            add("multi", conf, f"Tổng số còn phải thu của {' + '.join(first)} = {' + '.join(dong(rests[c]) for c in first)} = {dong(left)}, đúng số tiền về"
                 + ("" if conf == "high" else f" (trùng khớp số học — {'có ' + str(len(subs)) + ' tổ hợp khác nhau' if len(subs) > 1 else 'chưa có nội dung nào xác nhận'}; "
                                                 f"chưa phải lời xác nhận của bên trả)") + ".",
                 {"receivables": first, "rests": [rests[c] for c in first], "sum_vnd": left, "alternatives": subs[1:]}, first)
@@ -172,25 +167,25 @@ def explain(ln: dict[str, Any], recs: list[dict[str, Any]], cands: list[dict[str
             conf = "high" if sure_ref and net["kind"] == "invoice" else "medium"
             rate = f" {_pct(net['rate_bps'])}" if net["rate_bps"] else ""
             add("vat_short", conf,
-                f"Số tiền {vnd(left)} = {top['code']} ({vnd(top['rest_vnd'])}) trừ thuế GTGT{rate} ({vnd(net['tax_vnd'])}) = {vnd(net['expected_vnd'])}: "
+                f"Số tiền {dong(left)} = {top['code']} ({dong(top['rest_vnd'])}) trừ thuế GTGT{rate} ({dong(net['tax_vnd'])}) = {dong(net['expected_vnd'])}: "
                 f"dấu hiệu bên trả chuyển số CHƯA gồm thuế" + (" (thuế theo hoá đơn đã ghi)" if net["kind"] == "invoice" else " (thuế suy từ loại thuế công ty — hoá đơn chưa ghi, là giả định)")
                 + ("." if conf == "high" else "; chưa phải xác nhận của bên trả."),
                 {"receivable": top["code"], "rest_vnd": top["rest_vnd"], "tax_vnd": net["tax_vnd"], "rate_bps": net["rate_bps"], "expected_vnd": net["expected_vnd"],
                  "received_vnd": left, "tax_source": net["kind"]}, [top["code"]])
         elif 0 < diff <= fee_tolerance:
             add("fee", "medium" if top["score"] >= 40 else "low",
-                f"Thiếu {vnd(diff)} so với số còn phải thu của {top['code']} ({vnd(top['rest_vnd'])}) — nhỏ hơn ngưỡng {vnd(fee_tolerance)} nên có thể là phí chuyển khoản "
+                f"Thiếu {dong(diff)} so với số còn phải thu của {top['code']} ({dong(top['rest_vnd'])}) — nhỏ hơn ngưỡng {dong(fee_tolerance)} nên có thể là phí chuyển khoản "
                 "hoặc khoản bên trả giữ lại; chưa có chứng cứ nào nói rõ lý do.",
                 {"receivable": top["code"], "rest_vnd": top["rest_vnd"], "received_vnd": left, "diff_vnd": diff, "tolerance_vnd": fee_tolerance}, [top["code"]])
         elif diff > 0:
             ratio = round(100 * left / top["rest_vnd"], 1)
             add("partial", "high" if sure_ref else ("medium" if top["payer_match"] else "low"),
-                f"Số tiền {vnd(left)} bằng {ratio:g}% số còn phải thu của {top['code']} ({vnd(top['rest_vnd'])}); còn thiếu {vnd(diff)}. "
+                f"Số tiền {dong(left)} bằng {ratio:g}% số còn phải thu của {top['code']} ({dong(top['rest_vnd'])}); còn thiếu {dong(diff)}. "
                 "Đây là phép so số học — chưa rõ lý do bên trả chuyển thiếu.",
                 {"receivable": top["code"], "rest_vnd": top["rest_vnd"], "received_vnd": left, "diff_vnd": diff, "ratio_pct": ratio}, [top["code"]])
         else:
             add("over", "high" if sure_ref else ("medium" if top["payer_match"] else "low"),
-                f"Số tiền {vnd(left)} lớn hơn số còn phải thu của {top['code']} ({vnd(top['rest_vnd'])}) {vnd(-diff)}: ghi đủ số còn phải thu, phần thừa nằm lại ở tiền về chưa phân bổ.",
+                f"Số tiền {dong(left)} lớn hơn số còn phải thu của {top['code']} ({dong(top['rest_vnd'])}) {dong(-diff)}: ghi đủ số còn phải thu, phần thừa nằm lại ở tiền về chưa phân bổ.",
                 {"receivable": top["code"], "rest_vnd": top["rest_vnd"], "received_vnd": left, "over_vnd": -diff}, [top["code"]])
 
     # 6. tiền của pháp nhân khác — khoản của pháp nhân khác có mã trong nội dung / đúng số tiền
@@ -219,10 +214,10 @@ def explain(ln: dict[str, Any], recs: list[dict[str, Any]], cands: list[dict[str
         conf = "high" if (twin and done and payer) or (settled and twin) else ("medium" if twin or settled else "low")
         bits = []
         if twin:
-            bits.append(f"có dòng sao kê khác {twin['bank_ref'] or twin['id']} ngày {twin['received_on']:%d/%m/%Y} cùng số tiền {vnd(twin['amount_vnd'])}, cùng bên chuyển"
+            bits.append(f"có dòng sao kê khác {twin['bank_ref'] or twin['id']} ngày {twin['received_on']:%d/%m/%Y} cùng số tiền {dong(twin['amount_vnd'])}, cùng bên chuyển"
                         + (" và đã ghi vào khoản" if done else " nhưng chưa ghi"))
         if settled:
-            bits.append(f"khoản {settled['code']} nêu trong nội dung đã thu đủ ({vnd(settled['paid_vnd'])})")
+            bits.append(f"khoản {settled['code']} nêu trong nội dung đã thu đủ ({dong(settled['paid_vnd'])})")
         add("duplicate", conf, "Dấu hiệu chuyển trùng: " + "; ".join(bits) + ("." if conf == "high" else ". Chưa chắc — thanh toán định kỳ cùng số tiền cũng trông như vậy."),
             {"twin_line": str(twin["id"]) if twin else "", "twin_bank_ref": twin["bank_ref"] if twin else "", "twin_status": twin["status"] if twin else "",
              "settled_receivable": settled["code"] if settled else "", "amount_vnd": left},
@@ -263,16 +258,16 @@ def actions_for(dossier: str, ln: dict[str, Any], primary: dict[str, Any], vat_i
         acts.append({"key": "vat_follow_up", "label": "Ghi nhận chênh lệch thuế GTGT cần bên trả bù",
                      "why": "Không xoá nợ: đánh dấu phần thiếu là thuế GTGT để theo dõi tới khi bên trả bù đủ.",
                      "steps": [apply(code), _step("acct.mark_dossier", "Ghi nhận thiếu thuế GTGT cần theo dõi", code=dossier, mark="vat_follow_up",
-                                                  note=f"Bên trả chuyển số chưa gồm thuế GTGT {vnd(ev['tax_vnd'])} của {code}")], "money": True})
+                                                  note=f"Bên trả chuyển số chưa gồm thuế GTGT {dong(ev['tax_vnd'])} của {code}")], "money": True})
     elif pat in ("fee", "partial"):
         code, diff = ev["receivable"], ev["diff_vnd"]
-        acts.append({"key": "allocate_partial", "label": f"Ghi phần đã nhận vào {code}", "why": f"Ghi {vnd(ev['received_vnd'])}; còn nợ {vnd(diff)} — chưa xoá.",
+        acts.append({"key": "allocate_partial", "label": f"Ghi phần đã nhận vào {code}", "why": f"Ghi {dong(ev['received_vnd'])}; còn nợ {dong(diff)} — chưa xoá.",
                      "steps": [apply(code)], "money": True})
         if code not in vat_invoiced:
-            acts.append({"key": "settle_deduction", "label": f"Ghi nhận và xoá phần thiếu {vnd(diff)} (cần duyệt)",
+            acts.append({"key": "settle_deduction", "label": f"Ghi nhận và xoá phần thiếu {dong(diff)} (cần duyệt)",
                          "why": "Chỉ khi kế toán / bên trả xác nhận phần giữ lại là hợp lệ (phí, khấu trừ). Giảm phải thu qua giấy báo có — người duyệt khác người xin.",
-                         "steps": [apply(code), _step("acct.write_off_dossier", f"Xoá phần thiếu {vnd(diff)} của {code}", code=dossier, receivable=code, amount_vnd=diff,
-                                                      reason=f"Bên trả giữ lại {vnd(diff)} (phí / khấu trừ) — kế toán xác nhận, hồ sơ {dossier}")], "money": True,
+                         "steps": [apply(code), _step("acct.write_off_dossier", f"Xoá phần thiếu {dong(diff)} của {code}", code=dossier, receivable=code, amount_vnd=diff,
+                                                      reason=f"Bên trả giữ lại {dong(diff)} (phí / khấu trừ) — kế toán xác nhận, hồ sơ {dossier}")], "money": True,
                          "approval": True})
     elif pat == "other_entity":
         acts.append({"key": "other_entity", "label": f"Đánh dấu là tiền của pháp nhân {ev['receivable_entity']}",
@@ -291,12 +286,12 @@ def actions_for(dossier: str, ln: dict[str, Any], primary: dict[str, Any], vat_i
 def draft_ask(ln: dict[str, Any], primary: dict[str, Any], cand: dict[str, Any] | None) -> str:
     """Tin nháp hỏi bên trả, dựng bằng mẫu từ sự thật của hồ sơ. Không gửi, không có số nào ngoài hồ sơ."""
     who = (ln.get("payer") or "").strip() or "Quý khách"
-    head = (f"Kính gửi {who},\nNgày {ln['received_on']:%d/%m/%Y} chúng tôi nhận được khoản chuyển {vnd(ln['amount_vnd'])}"
+    head = (f"Kính gửi {who},\nNgày {ln['received_on']:%d/%m/%Y} chúng tôi nhận được khoản chuyển {dong(ln['amount_vnd'])}"
             + (f" (mã giao dịch {ln['bank_ref']})" if ln.get("bank_ref") else "") + (f", nội dung “{ln['memo'].strip()[:120]}”" if (ln.get("memo") or "").strip() else "") + ".")
     ev, pat = primary["evidence"], primary["pattern"]
     if pat in ("partial", "fee", "vat_short"):
-        body = (f"Khoản này đối chiếu với {ev['receivable']} (số còn phải thu {vnd(ev['rest_vnd'])}); số nhận được thấp hơn {vnd(ev['rest_vnd'] - ev['received_vnd'])}. "
-                + (f"Chúng tôi thấy chênh lệch trùng phần thuế GTGT {vnd(ev['tax_vnd'])}. " if pat == "vat_short" else "")
+        body = (f"Khoản này đối chiếu với {ev['receivable']} (số còn phải thu {dong(ev['rest_vnd'])}); số nhận được thấp hơn {dong(ev['rest_vnd'] - ev['received_vnd'])}. "
+                + (f"Chúng tôi thấy chênh lệch trùng phần thuế GTGT {dong(ev['tax_vnd'])}. " if pat == "vat_short" else "")
                 + "Anh/chị vui lòng cho biết lý do chênh lệch và thời điểm chuyển phần còn lại (hoặc chứng từ khấu trừ nếu có).")
     elif pat == "multi":
         body = (f"Chúng tôi dự kiến ghi khoản này vào {', '.join(ev['receivables'])}. Anh/chị vui lòng xác nhận đúng ý, hoặc cho biết khoản nào cần ghi.")
@@ -307,7 +302,7 @@ def draft_ask(ln: dict[str, Any], primary: dict[str, Any], cand: dict[str, Any] 
         body = (f"Khoản phải trả {ev['receivable']} thuộc pháp nhân {ev['receivable_entity']}, nhưng tiền về tài khoản pháp nhân {ev['line_entity']}. "
                 "Anh/chị vui lòng xác nhận để chúng tôi xử lý nội bộ hoặc đề nghị chuyển lại đúng tài khoản.")
     elif pat == "over":
-        body = (f"Số nhận được cao hơn số phải thanh toán của {ev['receivable']} là {vnd(ev['over_vnd'])}. Anh/chị vui lòng cho biết phần thừa dùng để thanh toán khoản nào, "
+        body = (f"Số nhận được cao hơn số phải thanh toán của {ev['receivable']} là {dong(ev['over_vnd'])}. Anh/chị vui lòng cho biết phần thừa dùng để thanh toán khoản nào, "
                 "hoặc đề nghị chúng tôi hoàn lại.")
     else:
         body = ("Hiện chúng tôi chưa xác định được khoản phải thu tương ứng. Anh/chị vui lòng cho biết mã thanh toán / số hợp đồng / số hoá đơn mà khoản chuyển này thanh toán.")
@@ -317,8 +312,3 @@ def draft_ask(ln: dict[str, Any], primary: dict[str, Any], cand: dict[str, Any] 
 def best_overdue(cands: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Ứng viên quá hạn trúng đủ mạnh để dựng hồ sơ cho dòng còn mới."""
     return next((c for c in cands if c["overdue"] and c["score"] >= OVERDUE_MIN_SCORE), None)
-
-
-def iter_codes(expl: list[dict[str, Any]]) -> Iterator[str]:
-    for e in expl[:1]:
-        yield from e["codes"]

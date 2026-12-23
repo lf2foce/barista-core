@@ -23,6 +23,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from barista.kernel.text import money
+
 REPORT = "findings_report"
 GROUPS = {"money": "Tiền quảng cáo", "leads": "Lead và người nhận", "fairness": "Chia lead có công bằng không", "process": "Quy trình bán hàng"}
 CONFIDENCE = {"high": "Cao", "medium": "Vừa", "low": "Thấp"}
@@ -131,7 +133,7 @@ def parse(raw: Any) -> Finding | None:
 
 def n_text(n: int | float) -> str:
     """12345 ⇒ "12.345"."""
-    return f"{round(n):,}".replace(",", ".")
+    return money(round(n))
 
 
 def money_text(n: int | float) -> str:

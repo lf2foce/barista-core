@@ -28,6 +28,7 @@ from barista.api import (
     NoInput,
     NotFound,
     company_settings,
+    dong,
     entities,
     field,
     regulations,
@@ -36,7 +37,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import m
-from barista.modules.acct.common import _vnd, locked_message, receivable_subject
+from barista.modules.acct.common import locked_message, receivable_subject
 from barista.modules.acct.corrections import _day, _need_approval, _need_books, reduce_receivable
 from barista.modules.acct.vat import LAW, OUTPUT, PRICE, ROUNDING, TREATMENT, VAT_ON, Rate, _category, rate_on, split
 
@@ -121,7 +122,7 @@ def _from_document(base: int, tax: int, day: date, cat: dict[str, Any] | None) -
     if tax == 0:
         if cat is None:
             raise Invalid("Thuế 0 đồng: chọn loại thuế (0% hay không chịu thuế) cho khoản")
-        raise Invalid(f"Loại thuế {cat['code']} không ra thuế 0 đồng trên giá {_vnd(base)}")
+        raise Invalid(f"Loại thuế {cat['code']} không ra thuế 0 đồng trên giá {dong(base)}")
     for r in legal_rates(day):
         if r.rate_bps and near(r.rate_bps):
             return r.treatment, r.rate_bps, r.refs
@@ -129,7 +130,7 @@ def _from_document(base: int, tax: int, day: date, cat: dict[str, Any] | None) -
         for bps, t in ((1000, "standard"), (800, "standard"), (500, "five")):
             if near(bps):
                 return t, bps, ()
-    raise Invalid(f"Thuế {_vnd(tax)} trên giá {_vnd(base)} không khớp mức thuế GTGT nào luật cho phép ngày {day:%d/%m/%Y} — kiểm lại số trên hoá đơn")
+    raise Invalid(f"Thuế {dong(tax)} trên giá {dong(base)} không khớp mức thuế GTGT nào luật cho phép ngày {day:%d/%m/%Y} — kiểm lại số trên hoá đơn")
 
 
 def _share(total: int, weights: list[int]) -> list[int]:
@@ -246,7 +247,7 @@ async def record_invoice(ctx: Ctx, inp: RecordInvoice) -> dict[str, Any]:
             if left <= 0:
                 raise Conflict(f"{r['code']} đã có hoá đơn cho toàn bộ số phải thu — sửa số bằng “Điền / sửa số hoá đơn”, hoặc huỷ hoá đơn cũ")
             if not 0 < gross <= left:
-                raise Invalid(f"{r['code']}: số trên hoá đơn {_vnd(gross)} vượt phần chưa xuất hoá đơn ({_vnd(left)})")
+                raise Invalid(f"{r['code']}: số trên hoá đơn {dong(gross)} vượt phần chưa xuất hoá đơn ({dong(left)})")
             lines.append({"r": r, "gross": gross, "base": None, "tax": 0, "added": 0, "treatment": None, "rate_bps": None, "price_mode": "exclusive",
                           "category": "", "refs": ()})
     iid = old["id"] if old is not None else uuid4()
@@ -277,11 +278,11 @@ async def record_invoice(ctx: Ctx, inp: RecordInvoice) -> dict[str, Any]:
     return {"invoice_id": iid, "invoice_no": label, "codes": [x["r"]["code"] for x in lines], "created": True, "taxed": taxed,
             "rate_bps": next(iter(rates)) if len(rates) == 1 else None,
             "base_vnd": sum(x["base"] or 0 for x in lines), "tax_vnd": tax_total, "gross_vnd": gross, "subject": receivable_subject(lines[0]["r"]),
-            "changes": [{"label": "Hoá đơn", "before": "", "after": f"{label} · {len(lines)} khoản" + (f" · thuế {_vnd(tax_total)}" if taxed else "")},
-                        *([{"label": "Số phải thu tăng (thuế cộng thêm)", "before": "", "after": _vnd(added)}] if added else [])],
+            "changes": [{"label": "Hoá đơn", "before": "", "after": f"{label} · {len(lines)} khoản" + (f" · thuế {dong(tax_total)}" if taxed else "")},
+                        *([{"label": "Số phải thu tăng (thuế cộng thêm)", "before": "", "after": dong(added)}] if added else [])],
             "summary": f"Hoá đơn {label}: " + ", ".join(x["r"]["code"] for x in lines)
-            + (f" — thuế {_vnd(tax_total)}, tổng {_vnd(gross)}" if taxed else " — chỉ ghi số (công ty chưa bật thuế GTGT đầu ra)")
-            + (f" (phải thu tăng {_vnd(added)})" if added else "")}
+            + (f" — thuế {dong(tax_total)}, tổng {dong(gross)}" if taxed else " — chỉ ghi số (công ty chưa bật thuế GTGT đầu ra)")
+            + (f" (phải thu tăng {dong(added)})" if added else "")}
 
 
 async def _taxed_lines(ctx: Ctx, inp: RecordInvoice, wants: list[InvoiceLineIn], recs: list[dict[str, Any]], done: dict[UUID, int],
@@ -315,11 +316,11 @@ async def _taxed_lines(ctx: Ctx, inp: RecordInvoice, wants: list[InvoiceLineIn],
             if mode == "exclusive":
                 base = w.base_vnd if w.base_vnd is not None else left
                 if not 0 < base <= left:
-                    raise Invalid(f"{r['code']}: giá tính thuế {_vnd(base)} vượt phần chưa xuất hoá đơn ({_vnd(left)})")
+                    raise Invalid(f"{r['code']}: giá tính thuế {dong(base)} vượt phần chưa xuất hoá đơn ({dong(left)})")
             else:
                 gross_in = w.base_vnd + tax if w.base_vnd is not None else left
                 if not 0 < gross_in <= left:
-                    raise Invalid(f"{r['code']}: tổng {_vnd(gross_in)} vượt phần chưa xuất hoá đơn ({_vnd(left)})")
+                    raise Invalid(f"{r['code']}: tổng {dong(gross_in)} vượt phần chưa xuất hoá đơn ({dong(left)})")
                 base = gross_in - tax
             treatment, bps, refs = _from_document(base, tax, on, cat)
             if r["nature"] == "deferred" and tax:
@@ -339,7 +340,7 @@ async def _taxed_lines(ctx: Ctx, inp: RecordInvoice, wants: list[InvoiceLineIn],
             else:
                 base, tax, gross_c = split(left, rate.rate_bps, mode, rate.rounding)
             if (base if mode == "exclusive" else gross_c) > left:
-                raise Invalid(f"{r['code']}: số trên hoá đơn vượt phần chưa xuất hoá đơn ({_vnd(left)})")
+                raise Invalid(f"{r['code']}: số trên hoá đơn vượt phần chưa xuất hoá đơn ({dong(left)})")
             treatment, bps, refs, category = rate.treatment, rate.rate_bps, rate.refs, cat["code"]
         out.append({"r": r, "base": base, "tax": tax, "gross": base + tax, "added": tax if mode == "exclusive" else 0, "treatment": treatment, "rate_bps": bps,
                     "price_mode": mode, "category": category, "refs": refs})
@@ -408,7 +409,7 @@ async def cancel_invoice(ctx: Ctx, inp: CancelInvoice) -> dict[str, Any]:
         for x in lines:
             t = locked[x["code"]]
             if x["added_vnd"] and t["paid_vnd"] > t["amount_vnd"] - x["added_vnd"]:
-                raise Invalid(f"{t['code']} đã thu cả phần thuế ({_vnd(t['paid_vnd'])}) — đảo phần phiếu thu vượt {_vnd(t['amount_vnd'] - x['added_vnd'])} trước rồi huỷ")
+                raise Invalid(f"{t['code']} đã thu cả phần thuế ({dong(t['paid_vnd'])}) — đảo phần phiếu thu vượt {dong(t['amount_vnd'] - x['added_vnd'])} trước rồi huỷ")
     for x in lines:
         if x["journal_id"]:
             await ledger.reverse(ctx, original_key=f"acct.invoice:{inv['id']}:{x['seq']}", key=f"acct.invoice_cancel:{inv['id']}:{x['seq']}",
@@ -425,7 +426,7 @@ async def cancel_invoice(ctx: Ctx, inp: CancelInvoice) -> dict[str, Any]:
     return {"invoice_id": inv["id"], "invoice_no": label, "codes": [x["code"] for x in lines], "reversed_tax_vnd": tax if inv["taxed"] else 0,
             "subject": receivable_subject(locked[lines[0]["code"]]) if lines else None,
             "changes": [{"label": "Hoá đơn", "before": label, "after": "Đã huỷ"}],
-            "summary": f"Huỷ hoá đơn {label} ({', '.join(x['code'] for x in lines)})" + (f" — đảo thuế {_vnd(tax)}" if inv["taxed"] and tax else "")}
+            "summary": f"Huỷ hoá đơn {label} ({', '.join(x['code'] for x in lines)})" + (f" — đảo thuế {dong(tax)}" if inv["taxed"] and tax else "")}
 
 
 class AdjustInvoice(Input):
@@ -477,7 +478,7 @@ async def adjust_invoice(ctx: Ctx, inp: AdjustInvoice) -> dict[str, Any]:
         if got == inp.reduce_vnd:
             return {"invoice_id": old["id"], "code": t["code"], "created": False, "summary": f"{t['code']}: hoá đơn điều chỉnh {adj_label} đã ghi"}
         if got is not None:
-            raise Conflict(f"Hoá đơn điều chỉnh {adj_label} đã giảm {t['code']} {_vnd(got)} — khác số {_vnd(inp.reduce_vnd)}")
+            raise Conflict(f"Hoá đơn điều chỉnh {adj_label} đã giảm {t['code']} {dong(got)} — khác số {dong(inp.reduce_vnd)}")
     if t["nature"] != "revenue":
         raise Invalid(f"{t['code']}: điều chỉnh giảm chỉ cho khoản doanh thu (doanh thu nhận trước: lát sau)")
     done = await ctx.one("""SELECT coalesce(sum(l.gross_vnd), 0)::bigint AS g, coalesce(sum(l.tax_vnd), 0)::bigint AS t FROM acct.invoice_lines l
@@ -485,7 +486,7 @@ async def adjust_invoice(ctx: Ctx, inp: AdjustInvoice) -> dict[str, Any]:
     assert done is not None
     left_gross, left_tax = line["gross_vnd"] - int(done["g"]), line["tax_vnd"] - int(done["t"])
     if inp.reduce_vnd > left_gross or inp.reduce_vnd > t["amount_vnd"]:
-        raise Invalid(f"Số giảm vượt phần còn lại của dòng hoá đơn ({_vnd(min(left_gross, t['amount_vnd']))})")
+        raise Invalid(f"Số giảm vượt phần còn lại của dòng hoá đơn ({dong(min(left_gross, t['amount_vnd']))})")
     on = _day(inp.adjusted_on, inv["issued_on"], "lập")
     if msg := await locked_message(ctx, t["entity_id"], on):
         raise Invalid(msg)
@@ -511,9 +512,9 @@ async def adjust_invoice(ctx: Ctx, inp: AdjustInvoice) -> dict[str, Any]:
                    (aid, t["id"], line["category"], line["treatment"], line["rate_bps"], base, tax, inp.reduce_vnd, line["rule_refs"], out["journal_id"], aid))
     return {"invoice_id": aid, "code": t["code"], "base_vnd": base, "tax_vnd": tax, "gross_vnd": inp.reduce_vnd, "amount_vnd": out["amount_vnd"],
             "status": out["status"], "released_vnd": out["released_vnd"], "created": True, "subject": receivable_subject(t),
-            "changes": [{"label": "Số phải thu", "before": _vnd(t["amount_vnd"]), "after": _vnd(out["amount_vnd"])}],
-            "summary": f"Điều chỉnh giảm {_vnd(inp.reduce_vnd)} (thuế {_vnd(tax)}) hoá đơn {label} của {t['code']} bằng {adj_label}"
-            + (f" · {_vnd(out['released_vnd'])} đã thu thừa về tiền chưa phân bổ" if out["released_vnd"] else "")}
+            "changes": [{"label": "Số phải thu", "before": dong(t["amount_vnd"]), "after": dong(out["amount_vnd"])}],
+            "summary": f"Điều chỉnh giảm {dong(inp.reduce_vnd)} (thuế {dong(tax)}) hoá đơn {label} của {t['code']} bằng {adj_label}"
+            + (f" · {dong(out['released_vnd'])} đã thu thừa về tiền chưa phân bổ" if out["released_vnd"] else "")}
 
 
 class SetNumber(Input):

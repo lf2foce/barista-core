@@ -14,13 +14,13 @@ from barista.api import (
     Invalid,
     NoInput,
     NotFound,
+    dong,
     field,
     today,
     ui,
 )
 from barista.kernel import ledger
 from barista.modules.acct import m, slips
-from barista.modules.acct.common import _vnd
 
 PAYOUT_STATUS = {"pending_transfer": "Chờ chuyển khoản", "transferred": "Đã chuyển", "cancelled": "Đã huỷ", "unknown": "Cần tra soát"}
 
@@ -177,14 +177,14 @@ async def request_remittance(ctx: Ctx, inp: RequestRemittance) -> dict[str, Any]
     asked = int(await ctx.val("SELECT coalesce(sum(amount_vnd), 0)::bigint FROM acct.payouts WHERE kind = 'remittance' AND account = %s AND status = 'requested'",
                               (inp.account,)) or 0)
     if inp.amount_vnd > held - asked:
-        raise Invalid(f"Số đang giữ chi được: {_vnd(max(0, held - asked))}" + (f" (đã trừ {_vnd(asked)} đang chờ duyệt)" if asked else ""))
+        raise Invalid(f"Số đang giữ chi được: {dong(max(0, held - asked))}" + (f" (đã trừ {dong(asked)} đang chờ duyệt)" if asked else ""))
     rid = await ctx.val(
         # lệnh chi trả = một dòng acct.payouts loại remittance (ADR 0269): người nhận / tài khoản nhận / lý do ở các cột chung của lệnh tiền ra
         """INSERT INTO acct.payouts (kind, status, account, recipient_name, recipient_instruction, amount_vnd, label, source, source_ref, requested_by)
            VALUES ('remittance', 'requested', %s, %s, %s, %s, %s, %s, %s, core.me()) RETURNING id""",
         (inp.account, inp.payee_name, inp.payee_bank, inp.amount_vnd, inp.reason, inp.source, inp.source_ref))
     aid = await ctx.request_approval(chain="remittance", command="acct.approve_remittance", input={"remittance_id": rid},
-                                     summary=f"Chi trả {_vnd(inp.amount_vnd)} cho {inp.payee_name}" + (f" — {inp.reason}" if inp.reason else ""),
+                                     summary=f"Chi trả {dong(inp.amount_vnd)} cho {inp.payee_name}" + (f" — {inp.reason}" if inp.reason else ""),
                                      on_reject="acct.reject_remittance")
     await ctx.exec("UPDATE acct.payouts SET approval_id = %s WHERE id = %s AND kind = 'remittance'", (aid, rid))
     return {"remittance_id": rid, "approval_id": aid}
@@ -246,7 +246,7 @@ async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]
     await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s AND kind = 'remittance'",
                    (inp.bank_ref, inp.transferred_on or today(), r["id"]))
     ctx.emit("acct.remittance_changed", remittance_id=r["id"], source=r["source"], source_ref=r["source_ref"], status="transferred")
-    return {"remittance_id": r["id"], "status": "transferred", "summary": f"Đã chuyển {_vnd(r['amount_vnd'])} cho {r['payee_name']}"}
+    return {"remittance_id": r["id"], "status": "transferred", "summary": f"Đã chuyển {dong(r['amount_vnd'])} cho {r['payee_name']}"}
 
 
 @m.query("remittances", resource="acct", title="Chi trả tiền thu hộ", min_scope="all")

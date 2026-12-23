@@ -46,7 +46,7 @@ from barista.api import (
 from barista.kernel import registry
 from barista.modules.acct import G_IN, G_SETUP, m
 from barista.modules.acct import dossier_logic as L
-from barista.modules.acct.common import LINE_LEFT, _vnd, line_left
+from barista.modules.acct.common import LINE_LEFT, line_left
 from barista.modules.acct.reconcile import FEE_TOLERANCE
 
 log = logging.getLogger("barista.acct.dossier")
@@ -201,8 +201,8 @@ async def _create(ctx: Ctx, w: dict[str, Any], ln: dict[str, Any], trigger: str)
     if owner is not None:
         await _event(ctx, did, "assigned", f"Giao cho người phụ trách theo {why}")
         who = (ln["payer"] or "").strip() or "chưa rõ bên chuyển"
-        await ctx.call_system("work.open", kind="discrepancy", owner_id=str(owner), subject_ref=code, title=f"Khoản lệch {_vnd(ln['left'])} — {who}"[:300],
-                              note=f"Tiền về {_vnd(ln['amount_vnd'])} ngày {ln['received_on']:%d/%m/%Y} chưa khớp công nợ. {primary['summary']}"[:1000])
+        await ctx.call_system("work.open", kind="discrepancy", owner_id=str(owner), subject_ref=code, title=f"Khoản lệch {dong(ln['left'])} — {who}"[:300],
+                              note=f"Tiền về {dong(ln['amount_vnd'])} ngày {ln['received_on']:%d/%m/%Y} chưa khớp công nợ. {primary['summary']}"[:1000])
     return {"code": code, "dossier_id": did, "pattern": primary["pattern"], "owner_id": owner}
 
 
@@ -255,7 +255,7 @@ async def _refresh(ctx: Ctx, w: dict[str, Any], d: dict[str, Any]) -> bool:
     await ctx.exec("""UPDATE acct.discrepancy_dossiers SET facts = %s, pattern = %s, confidence = %s, target_codes = %s, refreshed_at = now() WHERE id = %s""",
                    (Jsonb(facts), primary["pattern"], primary["confidence"], primary["codes"], d["id"]))
     if changed:
-        await _event(ctx, d["id"], "refreshed", f"Làm mới: {primary['label'].lower()} — {conf_label(primary)}; chưa ghi {_vnd(ln['left'])}")
+        await _event(ctx, d["id"], "refreshed", f"Làm mới: {primary['label'].lower()} — {conf_label(primary)}; chưa ghi {dong(ln['left'])}")
     return True
 
 
@@ -428,12 +428,12 @@ async def write_off_dossier(ctx: Ctx, inp: WriteOff) -> dict[str, Any]:
                          corrects=f"{d['code']}:{code}")
     if out.get("created", True):
         await ctx.exec("UPDATE acct.discrepancy_dossiers SET written_off_vnd = written_off_vnd + %s WHERE id = %s", (inp.amount_vnd, d["id"]))
-    await _event(ctx, d["id"], "write_off", f"Xoá {_vnd(inp.amount_vnd)} của {code} (đã duyệt): {inp.reason.strip()}", {"receivable": code, "amount_vnd": inp.amount_vnd})
+    await _event(ctx, d["id"], "write_off", f"Xoá {dong(inp.amount_vnd)} của {code} (đã duyệt): {inp.reason.strip()}", {"receivable": code, "amount_vnd": inp.amount_vnd})
     d = await _dossier(ctx, d["code"])
     closed = await _evaluate(ctx, d)
     return {"code": d["code"], "receivable": code, "credited_vnd": inp.amount_vnd, "closed": closed or "",
             "subject": {"label": f"Hồ sơ khoản lệch {d['code']}", "open": {"query": "acct.dossier", "input": {"code": d["code"]}}},
-            "summary": f"Xoá {_vnd(inp.amount_vnd)} của {code}" + (" · hồ sơ đã đóng" if closed else "")}
+            "summary": f"Xoá {dong(inp.amount_vnd)} của {code}" + (" · hồ sơ đã đóng" if closed else "")}
 
 
 class Assign(Input):
@@ -455,7 +455,7 @@ async def assign_dossier(ctx: Ctx, inp: Assign) -> dict[str, Any]:
     await _event(ctx, d["id"], "assigned", f"Giao lại cho {inp.owner_email.strip().lower()}")
     ln = d["facts"]["line"]
     await ctx.call_system("work.handoff", kind="discrepancy", owner_id=str(uid), subject_ref=d["code"],
-                          title=f"Khoản lệch {_vnd(ln['left_vnd'])} — {(ln['payer'] or '').strip() or 'chưa rõ bên chuyển'}"[:300], note=f"{ctx.p.name} giao lại hồ sơ {d['code']}.")
+                          title=f"Khoản lệch {dong(ln['left_vnd'])} — {(ln['payer'] or '').strip() or 'chưa rõ bên chuyển'}"[:300], note=f"{ctx.p.name} giao lại hồ sơ {d['code']}.")
     return {"code": d["code"], "summary": f"Đã giao {d['code']} cho {inp.owner_email.strip().lower()}"}
 
 
@@ -523,7 +523,7 @@ async def discrepancy_rules(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 @m.query("dossier_options", resource="acct", title="Hồ sơ khoản lệch đang mở")
 async def dossier_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     rows = await ctx.all("SELECT code, facts->'line'->>'left_vnd' AS left_vnd, facts->'line'->>'payer' AS payer FROM acct.discrepancy_dossiers WHERE status = 'open' ORDER BY created_at DESC LIMIT 200")
-    return [{"value": r["code"], "label": f"{r['code']} · {_vnd(int(r['left_vnd'] or 0))} · {r['payer'] or 'chưa rõ bên chuyển'}"} for r in rows]
+    return [{"value": r["code"], "label": f"{r['code']} · {dong(int(r['left_vnd'] or 0))} · {r['payer'] or 'chưa rõ bên chuyển'}"} for r in rows]
 
 
 class DossierFilter(Input):
@@ -558,7 +558,7 @@ def _say_dossiers(o: Any) -> list[Any]:
     n, late = int(kpi(o, "Đang mở") or 0), int(kpi(o, "Quá hạn xử lý") or 0)
     left = int(kpi(o, "Tiền chưa ghi") or 0)
     return [line("bad" if late else "warn", f"{n} khoản tiền về lệch công nợ cần xử lý" + (f", {late} quá hạn" if late else ""),
-                 f"{_vnd(left)} chưa ghi — hồ sơ có sẵn ứng viên, lời giải thích và việc đề xuất", "Khoản tiền về nào đang lệch công nợ, nên xử lý thế nào?") if n else None]
+                 f"{dong(left)} chưa ghi — hồ sơ có sẵn ứng viên, lời giải thích và việc đề xuất", "Khoản tiền về nào đang lệch công nợ, nên xử lý thế nào?") if n else None]
 
 
 @m.query("dossier", resource="acct", title="Hồ sơ khoản lệch")
@@ -603,7 +603,7 @@ def _fmt(v: Any) -> str:
     if isinstance(v, list):
         return ", ".join(_fmt(x) for x in v)
     if isinstance(v, int) and not isinstance(v, bool) and abs(v) >= 1000:
-        return _vnd(v)
+        return dong(v)
     return str(v)
 
 
@@ -634,7 +634,7 @@ async def discrepancy_suggestions(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]
         e = f["explanations"][0]
         late = (today() - r["due_on"]).days
         out.append({"command": step["command"], "input": step["input"], "key": f"dossier:{r['code']}",
-                    "reason": f"Hồ sơ {r['code']}: {_vnd(f['line']['left_vnd'])} tiền về chưa ghi — {e['label'].lower()} ({L.CONFIDENCE[e['confidence']].lower()})"
+                    "reason": f"Hồ sơ {r['code']}: {dong(f['line']['left_vnd'])} tiền về chưa ghi — {e['label'].lower()} ({L.CONFIDENCE[e['confidence']].lower()})"
                               + (f", quá hạn xử lý {late} ngày" if late > 0 else ""), "rank": 60 + i * 5})
     return out
 

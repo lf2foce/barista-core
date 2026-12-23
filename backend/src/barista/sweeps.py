@@ -10,7 +10,6 @@ khai ``always=`` (giữ dữ liệu nhất quán / dọn dẹp) chạy cho mọi
 (``FOR UPDATE SKIP LOCKED`` + khoá chia lead theo công ty); lượt không có gì xảy ra thì không ghi nhật ký.
 """
 
-import asyncio
 import logging
 from uuid import UUID
 
@@ -43,12 +42,3 @@ async def sweep_once() -> int:
     except Exception:   # "lần chạy gần nhất" chỉ để người xem — ghi lỗi không được làm hỏng vòng quét
         log.exception("không ghi được lần chạy gần nhất của việc nền")
     return len(jobs)
-
-
-async def run_forever(interval_s: float) -> None:
-    while True:
-        try:
-            await sweep_once()
-        except Exception:   # vòng nền không được chết vì một lượt lỗi — log.exception rồi chạy lượt sau
-            log.exception("vòng quét định kỳ lỗi")
-        await asyncio.sleep(interval_s)

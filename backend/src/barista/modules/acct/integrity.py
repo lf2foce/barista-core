@@ -7,10 +7,11 @@ from typing import Any, LiteralString
 from barista.api import (
     Ctx,
     NoInput,
+    dong,
     today,
 )
 from barista.modules.acct import m
-from barista.modules.acct.common import LINE_LEFT, _vnd
+from barista.modules.acct.common import LINE_LEFT
 
 # ── BẤT BIẾN TIỀN trên dữ liệu thật (ROADMAP A8 — cùng bộ kiểm tests/test_money_stress.py): khoản phải thu = tổng phiếu thu, trạng thái khớp
 # số; dòng sao kê phân bổ = tổng phiếu thu từ dòng, không vượt số tiền. Lệch = lỗi phần mềm (không phải sai dữ liệu người nhập) ⇒ Sức khoẻ
@@ -83,10 +84,10 @@ async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
         out.append(f"{n} nghĩa vụ / khoản ứng / thu hồi chưa tất toán")
     r = await ctx.one(f"SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 0) AS v FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     if r and r["n"]:
-        out.append(f"{r['n']} dòng tiền về chưa đối soát / chưa phân bổ hết ({_vnd(int(r['v']))})")
+        out.append(f"{r['n']} dòng tiền về chưa đối soát / chưa phân bổ hết ({dong(int(r['v']))})")
     r = await ctx.one("SELECT count(*) AS n, coalesce(sum(amount_vnd - paid_vnd), 0) AS v FROM acct.receivables WHERE status IN ('open', 'partial')")
     if r and r["n"]:
-        out.append(f"{r['n']} khoản phải thu chưa thu xong ({_vnd(int(r['v']))})")
+        out.append(f"{r['n']} khoản phải thu chưa thu xong ({dong(int(r['v']))})")
     if n := await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind = 'remittance' AND status IN ('requested', 'pending_transfer')"):
         out.append(f"{n} lệnh chi trả đang chờ duyệt / chuyển khoản")
     return out

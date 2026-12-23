@@ -235,15 +235,6 @@ async def statement(ctx: Ctx, code: str, limit: int = 200) -> list[dict[str, Any
            WHERE a.code = %s ORDER BY j.posted_on DESC, p.at DESC, p.id DESC LIMIT %s""", (code, limit))
 
 
-async def owner_balances(ctx: Ctx, prefix: str) -> list[dict[str, Any]]:
-    """Số dư các tài khoản có chủ theo tiền tố (vd 'wallet'): [{owner_user_id, name, balance}] — RLS: người phạm vi own
-    chỉ nhận dòng của mình."""
-    return await ctx.all(
-        """SELECT a.owner_user_id, u.name, coalesce(sum(p.amount_vnd), 0)::bigint AS balance
-           FROM ledger.accounts a JOIN core.users u ON u.id = a.owner_user_id LEFT JOIN ledger.postings p ON p.account_id = a.id
-           WHERE a.code LIKE %s || ':%%' GROUP BY a.owner_user_id, u.name ORDER BY u.name""", (prefix,))
-
-
 async def balances(ctx: Ctx, entity: UUID | None = None) -> list[dict[str, Any]]:
     """Số dư mọi tài khoản — cả công ty (gộp mọi pháp nhân) hoặc MỘT pháp nhân."""
     return await ctx.all(
