@@ -55,8 +55,8 @@ m.screens("sales", (
     Screen("leadflow", "Chia lead & hạn gọi", "arrow.triangle.branch", "leadflow.overview", group="Khách hàng", tint="blue", tab="Chia lead",
            desk=Desk("decide", say=lambda o: [_attn_overview(o), _attn_grace(o), _attn_overview_2(o), _attn_returned(o)], menu=True, rank=40)),
     Screen("lead_queue", "Lead chờ chia", "tray.and.arrow.down.fill", "leadflow.queue", group="Khách hàng", tint="indigo", min_scope="team",
-           desk=Desk("decide", say=_attn_queue, team_only=True, rank=50), tab="Chờ chia"),
-    Screen("lead_junk", "Lead rác", "trash", "leadflow.junked", group="Khách hàng", min_scope="team", tab_of="leadflow", tab="Lead rác", pinnable=False,
+           desk=Desk("decide", say=_attn_queue, team_only=True, menu=True, rank=50), tab="Chờ chia"),
+    Screen("lead_junk", "Lead rác", "trash", "leadflow.junked", group="Khách hàng", min_scope="team", tab_of="lead_queue", tab="Lead rác", pinnable=False,
            about="Lead đã bị loại vì số ảo, trùng hoặc lead thử; loại nhầm thì đưa lại hàng chờ ở đây.",
            row_actions=(A("leadflow.unjunk", "Đưa lại hàng chờ", bind={"lead_id": "id"}),)),
     Screen("lead_mine", "Lead của tôi — hạn liên hệ", "timer", "leadflow.mine", group="Khách hàng", tint="orange", max_scope="own", desk=Desk("do", say=_attn_mine, rank=35)),
@@ -67,12 +67,13 @@ m.screens("sales", (
 # Người phụ trách chiến dịch chia lead của chiến dịch mình (0294) — chỉ khi công ty bật
 m.screens("marketing", (
     Screen("campaign_queue", "Lead chờ tôi chia", "tray.and.arrow.down.fill", "leadflow.campaign_queue", tint="indigo", feature=CAMPAIGN_DISPATCH,
-           about="Lead của chiến dịch anh/chị phụ trách đang chờ anh/chị chọn người nhận.", desk=Desk("decide", say=_attn_campaign, rank=45)),
+           about="Lead của chiến dịch anh/chị phụ trách đang chờ anh/chị chọn người nhận.", desk=Desk("decide", say=_attn_campaign, menu=True, rank=45)),
 ), rank=15)
 
 # Màn THIẾT LẬP chia lead: khai một lần rồi ít khi mở ⇒ phân hệ Cài đặt, nhóm "Sales"
 m.screens("settings", (
-    Screen("lead_policy", "Lead đi đâu", "signpost.right", "leadflow.policy", needs_action=True, group="Sales", pinnable=False, actions=(A("leadflow.set_rule", style="primary"),)),
+    Screen("lead_policy", "Lead đi đâu", "signpost.right", "leadflow.policy", needs_action=True, group="Sales", pinnable=False,
+           about="Luật chia lead: lead của nguồn, kế hoạch nào thì ai nhận, gọi trong bao lâu, quá hạn thì thu hồi thế nào.", actions=(A("leadflow.set_rule", style="primary"),)),
     Screen("lead_members", "Thành viên [[offering|l]]", "person.3", "leadflow.members", needs_action=True, group="Sales", pinnable=False,
            actions=(A("leadflow.set_member", style="primary"),)),
 ), rank=31)

@@ -100,6 +100,12 @@ export function rowClick(spec: Pick<ScreenSpec, "row_click" | "open" | "row_acti
   return action && applies(action, row) ? { kind: "action", action } : null;
 }
 
+/** Màn không khai `row_click`, không có trang chi tiết và chỉ có MỘT nút cho dòng ⇒ bấm dòng là mở form của nút đó (rà UI 20/11: "Từ vựng" sửa được mà không ai
+ *  thấy chỗ sửa). Nút chạy NGAY (`instant`: không form, không hỏi lại) thì không: chạm để xem mà đã chạy lệnh (23/12: "Đưa lại hàng chờ", "Quên"). */
+export function tapsOnlyAction(spec: Pick<ScreenSpec, "row_click" | "open" | "row_actions">): boolean {
+  return !spec.row_click && !spec.open && spec.row_actions.length === 1 && !spec.row_actions[0].instant;
+}
+
 export function openInput(bind: Record<string, string>, row: Row): Input {
   const input: Input = {};
   for (const [field, col] of Object.entries(bind)) input[field] = row.values[col] ?? null;

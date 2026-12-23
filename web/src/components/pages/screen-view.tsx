@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
-import { applies, openInput, rowClick } from "@/lib/form";
+import { applies, openInput, rowClick, tapsOnlyAction } from "@/lib/form";
 import { ScreenFiltersContext } from "./filter-context";
 import { text, number, titleTail, toNumber } from "@/lib/format";
 import type { BoardCard, BoardViewSpec, FieldSpec, Input, Option, Page, ScreenSpec } from "@/lib/types";
@@ -162,8 +162,7 @@ export function ScreenView({
   /** Bấm một lần (server khai `row_click`): mở chi tiết / form nút mặc định; dòng không thoả `when` của nút ⇒ chỉ chọn. */
   function activateRow(row: NonNullable<typeof selectedRow>) {
     const t = rowClick(spec, row);
-    // màn không khai row_click nhưng chỉ có MỘT nút cho dòng (và không có trang chi tiết) ⇒ bấm dòng là mở nút đó (rà UI 20/11: "Từ vựng" sửa được mà không ai thấy chỗ sửa)
-    if (!t && !spec.open && spec.row_actions.length === 1 && applies(spec.row_actions[0], row)) {
+    if (tapsOnlyAction(spec) && applies(spec.row_actions[0], row)) {
       desk.openForm(spec.row_actions[0], { row, onDone: changed });
       return;
     }
@@ -380,11 +379,11 @@ export function ScreenView({
           ) : (
             // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
             <div className="shrink-0 rounded-xl border border-hairline">
-              <DataTable page={table} findable={!spec.filters.some((f) => f.key === "q" || f.label.startsWith("Tìm"))} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || (!spec.open && spec.row_actions.length === 1) ? activateRow : undefined}
+              <DataTable page={table} findable={!spec.filters.some((f) => f.key === "q" || f.label.startsWith("Tìm"))} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
                          onMore={more} />
             </div>
           )}
-          {!selectedRow && table.rows.length > 0 && spec.row_actions.length > 1 && !spec.row_click ? (
+          {!selectedRow && table.rows.length > 0 && spec.row_actions.length > 0 && !spec.row_click && !tapsOnlyAction(spec) ? (
             <p className="t12 text-muted-foreground">Bấm một dòng để xem thao tác cho dòng đó.</p>
           ) : null}
           {selectedRow ? (

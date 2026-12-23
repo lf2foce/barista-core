@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applies, buildInput, coerce, droppedScreenKeys, fixedInput, hiddenInitial, initialValues, menuChanged, prefillInput, missingRequired, openInput, rowClick, rowsOf, setCell, visibleFields } from "../form";
+import { applies, buildInput, coerce, droppedScreenKeys, fixedInput, hiddenInitial, initialValues, menuChanged, prefillInput, missingRequired, openInput, rowClick, rowsOf, setCell, tapsOnlyAction, visibleFields } from "../form";
 import { newKey, nextKey } from "../idempotency";
 import type { ActionSpec, FieldSpec, FormSpec, Json, Manifest } from "../types";
 
@@ -12,6 +12,11 @@ describe("form", () => {
     expect(applies(action({ when: { status: ["reserved", "deposited"] } }), row)).toBe(true);
     expect(applies(action({ when: { status: ["signed"] } }), row)).toBe(false);
     expect(applies(action(), row)).toBe(true);
+  });
+  it("chạm dòng mở form của nút duy nhất, nhưng không bao giờ tự chạy nút chạy ngay", () => {
+    expect(tapsOnlyAction({ open: null, row_actions: [action()] })).toBe(true);
+    expect(tapsOnlyAction({ open: null, row_actions: [action({ instant: true })] })).toBe(false);
+    expect(tapsOnlyAction({ open: null, row_actions: [action(), action()] })).toBe(false);
   });
   it("bind + preset thành giá trị cố định; bind cột thiếu ⇒ null", () => {
     expect(fixedInput(action({ bind: { code: "code", x: "missing" }, preset: { approve: true } }), row)).toEqual({ code: "D-1", x: null, approve: true });

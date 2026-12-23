@@ -3,7 +3,7 @@
 Quyết định: 0034, 0204 (luật theo kế hoạch), 0294 (người chia lead, tuổi lead, lead rác).
 
 ## Đặt luật chia (giám đốc kinh doanh / quản lý cả công ty)
-Kinh doanh › **Lead đi đâu** › *Thêm luật chia* (hoặc nhờ trợ lý soạn — thẻ đề xuất hiện câu mô tả + cảnh báo trước khi bấm). Luật có *nguồn lead* và *cách nhận* (tự chia / về hàng chờ đội điều phối), quyết định 0038. Mỗi luật có **ngày hiệu lực**; muốn đổi thì thêm luật mới hiệu lực từ ngày đó (luật cũ giữ để tra cứu,
+Cài đặt › Sales › **Lead đi đâu** › *Thêm luật chia* (hoặc nhờ trợ lý soạn — thẻ đề xuất hiện câu mô tả + cảnh báo trước khi bấm). Luật có *nguồn lead* và *cách nhận* (tự chia / về hàng chờ đội điều phối), quyết định 0038. Mỗi luật có **ngày hiệu lực**; muốn đổi thì thêm luật mới hiệu lực từ ngày đó (luật cũ giữ để tra cứu,
 lead đã chia giữ hạn cũ). Trống "Dự án" = luật chung; có dự án = luật riêng, thắng luật chung. Cùng phạm vi + cùng ngày hiệu lực không thêm được lần hai.
 - *Đội nhận lead*: gồm đội con. Trống = mọi người có vai trò được chọn.
 - *Trần lead chưa gọi / người*: người đang giữ từng đó lead mà chưa gọi sẽ bị bỏ qua khi chia. 0 = không trần.
@@ -15,13 +15,13 @@ Webhook tự động (Meta, web, Callio) sẽ gọi đúng lệnh này.
 
 ## Hàng chờ
 Lead chưa chia được (chưa có luật, không ai đủ điều kiện, mọi người chạm trần, hoặc đã thu hồi hết số lần) nằm ở hàng chờ — chỉ phạm vi **cả công ty** thấy.
-Màn **Chia lead & hạn gọi** hiện hàng chờ; *Chia lại hàng chờ* chạy lại ngay (vòng quét cũng tự thử mỗi phút). Chia tay: mở lead › Chuyển người phụ trách.
+Màn **Lead chờ chia** (nhóm Khách hàng) hiện hàng chờ; *Chia lại hàng chờ* chạy lại ngay (vòng quét cũng tự thử mỗi phút). Chia tay: mở lead › Chuyển người phụ trách.
 
 ## Người chia lead làm được gì ở hàng chờ (0294)
 - **Giao nhiều lead** (Lead chờ chia): chọn nhiều người thì chia đều; để trống người nhận thì mỗi lead giao theo gợi ý của luật. Lấy theo số lượng, nguồn, dự án hoặc chọn từng lead,
   mỗi lần tối đa 200. Mỗi người nhận một tin gộp.
-- **Loại lead rác**: số ảo, quảng cáo, trùng, lead thử. Lead sang chặng Mất với lý do "Lead rác / số ảo" (hoặc "Trùng khách"), không ai bị báo. Xem lại và **Đưa lại hàng chờ** ở Chia lead &
-  hạn gọi › tab *Lead rác*. Lead từng là rác mà quay lại thì chờ người quyết, máy không tự chia.
+- **Loại lead rác**: số ảo, quảng cáo, trùng, lead thử. Lead sang chặng Mất với lý do "Lead rác / số ảo" (hoặc "Trùng khách"), không ai bị báo. Xem lại và **Đưa lại hàng chờ** ở
+  Lead chờ chia › tab *Lead rác* (chạm một dòng để chọn, rồi bấm nút). Lead từng là rác mà quay lại thì chờ người quyết, máy không tự chia.
 - **Đổi kế hoạch** của một lead: lead đang chờ được chia lại theo luật của kế hoạch mới; lead đang có người giữ chỉ đổi mã, không rời tay ai.
 
 ## Các ô của luật chia thêm từ 0294

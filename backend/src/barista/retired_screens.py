@@ -37,7 +37,6 @@ RETIRED: frozenset[str] = frozenset({
     "kpi.mine",   # KPI & xếp hạng › KPI của tôi
     "kpi.ranking",   # KPI & xếp hạng › Xếp hạng KPI
     "leadflow.overview",   # Sales › Chia lead & hạn gọi
-    "leadflow.policy",   # Cài đặt › Lead đi đâu
     "leadflow.scorecard",   # Sales › Phản hồi lead theo người
     "mkt.ad_changes",   # Marketing › Sổ thay đổi quảng cáo
     "mkt.ad_conversions",   # Marketing › Chuyển đổi gửi về kênh

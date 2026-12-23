@@ -384,7 +384,7 @@ def _junk_summary(n: int, asked: int) -> str:
 
 @m.command("junk",
            purpose="Loại lead rác (số ảo, quảng cáo, trùng, lead thử) khỏi hàng chờ để không giao nhầm cho sale và không làm sai số lead chờ.",
-           reversible="Bấm “Đưa lại hàng chờ” ở Chia lead & hạn gọi › Lead rác",
+           reversible="Bấm “Đưa lại hàng chờ” ở Lead chờ chia › Lead rác",
            resource="leadflow", title="Loại lead rác", agent="propose", risk="low", min_scope="team")
 async def junk(ctx: Ctx, inp: JunkIn) -> dict[str, Any]:
     """Lead đang chờ trong phạm vi người gọi (RLS) ⇒ sang Mất với lý do lead rác, rời hàng chờ, không ai được báo. Khách để lại thông tin lần nữa thì lead quay
@@ -395,7 +395,7 @@ async def junk(ctx: Ctx, inp: JunkIn) -> dict[str, Any]:
 
 
 @m.command("campaign_junk", subject=("crm.lead", "lead_id"),
-           purpose="Người phụ trách chiến dịch loại lead rác của chiến dịch mình trước khi chia.", reversible="Nhờ người điều phối bấm “Đưa lại hàng chờ” ở Chia lead & hạn gọi › Lead rác",
+           purpose="Người phụ trách chiến dịch loại lead rác của chiến dịch mình trước khi chia.", reversible="Nhờ người điều phối bấm “Đưa lại hàng chờ” ở Lead chờ chia › Lead rác",
            resource="leadflow.campaign", title="Loại lead rác", agent="propose", risk="low")
 async def campaign_junk(ctx: Ctx, inp: CampaignJunkIn) -> dict[str, Any]:
     got = await ctx.call_system("leadflow.junk_leads", lead_ids=[inp.lead_id], kind=inp.kind, note=inp.note.strip(), by=ctx.p.user_id, campaign=True)
