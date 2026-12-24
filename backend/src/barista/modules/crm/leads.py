@@ -253,7 +253,7 @@ async def leads(ctx: Ctx, inp: LeadFilter) -> dict[str, Any]:
         del r["n_all"], r["n_due"]
     from barista.modules.crm import stages as pipeline  # nạp muộn: giữ thứ tự thao tác trong sổ đăng ký
 
-    names, colors = await pipeline.labels(ctx), await pipeline.tones(ctx)
+    names, colors = await pipeline.board_labels(ctx, {r["pipeline"] for r in rows}), await pipeline.tones(ctx)
     stage_list = await pipeline.stage_rows(ctx)
     lost_keys = ["lost", *(r["key"] for r in stage_list if r["phase"] == "lost")]
     idle_n = sum(1 for r in rows if r["idle_flag"])

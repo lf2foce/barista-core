@@ -102,8 +102,15 @@ async def resolve(ctx: Ctx, key: str) -> tuple[str, str | None]:
 
 
 async def labels(ctx: Ctx) -> dict[str, str]:
-    """Nhãn cho cột chặng: chặng của công ty + tên giai đoạn (lead chưa có chặng hiện theo giai đoạn)."""
+    """Tên mọi chặng của công ty + tên giai đoạn (lead chưa có chặng hiện theo giai đoạn)."""
     return {**STAGES, **{r["key"]: r["label"] for r in await stage_rows(ctx)}}
+
+
+async def board_labels(ctx: Ctx, used: set[str]) -> dict[str, str]:
+    """Nhãn cột chặng ở bảng lead, đúng thứ tự công ty khai. Kanban vẽ MỖI nhãn một cột ⇒ tên giai đoạn (lead chưa có chặng) và chặng đã tắt chỉ có mặt khi
+    ``used`` (các chặng đang có lead) cần tới; công ty chưa khai chặng nào thì dùng bốn giai đoạn."""
+    own = {r["key"]: r["label"] for r in await stage_rows(ctx) if r["active"] or r["key"] in used}
+    return {**own, **{k: v for k, v in STAGES.items() if k not in own and (k in used or not own)}}
 
 
 async def tones(ctx: Ctx) -> dict[str, str]:

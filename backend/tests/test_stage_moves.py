@@ -3,6 +3,7 @@
 làm hỏng việc ghi chăm sóc). Mỗi test dựng MỘT công ty riêng."""
 
 from barista import seed
+from barista.db import db
 from barista.kernel import executor
 from tests.conftest import ok, owner_val, q
 from tests.test_leadflow_plus import _company, _intake, _rule
@@ -58,3 +59,20 @@ async def test_the_first_contact_auto_move_follows_the_matrix_and_never_breaks_l
     lead2 = (await _intake(pp["admin"], owner_email=pp["a"].email))["lead_id"]
     got = await ok(pp["a"], "crm.log_activity", lead_id=str(lead2), kind="call", outcome="connected")
     assert got.get("stage_moved_to") and await _pipeline(lead2) == "contacting"
+
+
+async def test_leads_board_shows_only_the_company_stages_that_exist() -> None:
+    """Kanban vẽ mỗi nhãn một cột: chỉ các chặng công ty khai, đúng thứ tự — không chèn thêm bốn tên giai đoạn chung (cột luôn trống) lên trước."""
+    _tid, _, pp = await _company(seed.ALL_PACKS)
+    await _rule(pp["admin"])
+    lead = (await _intake(pp["admin"], owner_email=pp["a"].email))["lead_id"]
+    stages = [r["key"] for r in (await q(pp["admin"], "crm.stages"))["rows"]]
+
+    async def board() -> list[str]:
+        col = next(c for c in (await q(pp["admin"], "crm.leads", stage=""))["columns"] if c["key"] == "pipeline")
+        return list(col["labels"])
+
+    assert set(await board()) == set(stages) and "prospect" not in await board() and (await board())[0] == "new"
+    async with db.owner.connection() as conn:   # lead cũ chưa có chặng ⇒ hiện theo giai đoạn, có đúng một cột cho nó
+        await conn.execute("UPDATE crm.leads SET pipeline_stage = NULL, stage = 'prospect' WHERE id = %s", (lead,))
+    assert (await board())[-1] == "prospect"
