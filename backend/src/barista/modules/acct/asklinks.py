@@ -341,7 +341,7 @@ class TakeProof(Input):
 
 
 @m.command("take_pay_proof", resource="acct", title="Giữ ảnh chuyển khoản người trả gửi qua link", internal=True, agent="deny", callers=("acct",),
-           why="acct.link_upload (người cầm link thu tiền của ĐÚNG khoản này — mã khoản lấy từ link, không từ người gửi; phiên link không ghi được sổ tệp): "
+           why="acct.link_upload (người cầm link thu tiền của ĐÚNG khoản này — mã khoản lấy từ link, không từ người gửi; phiên link không ghi được bảng của Tài chính): "
                "giữ MỘT tệp ảnh / PDF ≤ 10 MB vào sổ tệp, ghi acct.pay_proofs cho khoản đó và báo người phụ trách khoản. Không ghi nhận tiền. Trả {filename}.")
 async def take_pay_proof(ctx: Ctx, inp: TakeProof) -> dict[str, Any]:
     name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "_", inp.filename.strip())[:200] or "chuyen-khoan"

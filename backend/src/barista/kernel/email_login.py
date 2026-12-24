@@ -57,7 +57,7 @@ def normalize(email: str) -> str:
     return (email or "").strip().lower()
 
 
-def _hash(row_id: UUID, code: str) -> str:
+def code_hash(row_id: UUID, code: str) -> str:
     return hashlib.sha256(f"{row_id}:{code}".encode()).hexdigest()
 
 
@@ -90,14 +90,20 @@ async def send_code(email: str, *, app: str, client_id: str | None = None, nonce
         await c.execute("""UPDATE core.login_codes SET expires_at = least(expires_at, now())
                            WHERE email = %s AND client_id IS NOT DISTINCT FROM %s AND used_at IS NULL""", (email, client_id))   # mã cũ hết hiệu lực
         await c.execute("""INSERT INTO core.login_codes (id, email, code_hash, client_id, nonce_hash, expires_at) VALUES (%s, %s, %s, %s, %s, %s)""",
-                        (row_id, email, _hash(row_id, code), client_id, _nonce_hash(nonce), datetime.now(UTC) + CODE_TTL))
-    if not mailer.configured():   # tới đây chỉ có thể là máy dev (available()): ghi mã ra log để thử
+                        (row_id, email, code_hash(row_id, code), client_id, _nonce_hash(nonce), datetime.now(UTC) + CODE_TTL))
+    post(email, code, app)
+
+
+def post(email: str, code: str, app: str) -> None:
+    """Gửi thư mã đăng nhập NỀN: trả lời ngay như với email lạ (chờ SMTP / lỗi SMTP mà lộ ra thì đo thời gian là biết email nào đã được mời — soát 12/11).
+    Dùng chung cho nhân sự và người ngoài công ty (``one_time_code``). Chưa cấu hình thư ⇒ chỉ có thể là máy dev (``available``): ghi mã ra log để thử."""
+    if not mailer.configured():
         log.warning("[dev] mã đăng nhập cho %s: %s", email, code)
         return
+    app = " ".join(app.split())[:80]
     text = (f"Mã đăng nhập {app} của bạn: {code}\n\n"
             f"Mã dùng một lần, hết hạn sau {int(CODE_TTL.total_seconds() // 60)} phút. Không ai từ hệ thống hỏi mã này — đừng đưa cho người khác.\n"
             "Nếu bạn không vừa yêu cầu đăng nhập, bỏ qua thư này.")
-    # gửi NỀN: trả lời ngay như với email lạ (chờ SMTP / lỗi SMTP mà lộ ra thì đo thời gian là biết email nào đã được mời — soát 12/11)
     task = asyncio.create_task(_send(email, f"{code} là mã đăng nhập {app}", text, _html(code, app)))
     _sending.add(task)
     task.add_done_callback(_sending.discard)
@@ -178,7 +184,7 @@ async def _check_review_code(email: str, code: str, refused: CodeRefused) -> UUI
         if not good:
             row_id = uuid.uuid4()
             await c.execute("""INSERT INTO core.login_codes (id, email, code_hash, client_id, nonce_hash, expires_at, attempts)
-                               VALUES (%s, %s, %s, NULL, NULL, now(), 1)""", (row_id, email, _hash(row_id, secrets.token_hex(8))))
+                               VALUES (%s, %s, %s, NULL, NULL, now(), 1)""", (row_id, email, code_hash(row_id, secrets.token_hex(8))))
             user = None
         else:
             await c.execute("UPDATE core.login_codes SET attempts = 0 WHERE email = %s AND attempts > 0", (email,))
@@ -203,7 +209,7 @@ async def check_code(email: str, code: str, *, client_id: str | None = None, non
         row = await cur.fetchone()
         if row is None or row["attempts"] >= MAX_ATTEMPTS or await _locked(c, email):
             raise refused
-        good = (len(code) == 6 and code.isdigit() and hmac.compare_digest(row["code_hash"], _hash(row["id"], code))
+        good = (len(code) == 6 and code.isdigit() and hmac.compare_digest(row["code_hash"], code_hash(row["id"], code))
                 and (row["nonce_hash"] is None or hmac.compare_digest(row["nonce_hash"], _nonce_hash(nonce) or "")))
         if good:
             await c.execute("UPDATE core.login_codes SET used_at = now() WHERE id = %s", (row["id"],))

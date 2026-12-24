@@ -1,5 +1,5 @@
 {
- "version": "2.29.0",
+ "version": "2.32.0",
  "names": [
   "Action",
   "Ask",
@@ -95,6 +95,7 @@
   "notify",
   "num",
   "onboard",
+  "one_time_code",
   "paper_body",
   "parse_money",
   "parse_phone",
@@ -283,6 +284,13 @@
    "compare",
    "fingerprint",
    "load"
+  ],
+  "one_time_code": [
+   "Sent",
+   "available",
+   "check",
+   "forget",
+   "send"
   ],
   "paper_body": [
    "TYPES",

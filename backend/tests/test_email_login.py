@@ -185,7 +185,7 @@ async def test_wrong_guesses_add_up_per_email_across_codes_and_paths(who: Who, o
     async with db.owner_tx() as conn:   # một mã còn sống, biết trước — đúng mã vẫn bị từ chối khi đang khoá
         row_id = uuid.uuid4()
         await conn.execute("""INSERT INTO core.login_codes (id, email, code_hash, expires_at) VALUES (%s, %s, %s, now() + interval '5 minutes')""",
-                           (row_id, email, email_login._hash(row_id, "424242")))
+                           (row_id, email, email_login.code_hash(row_id, "424242")))
     async with client() as c:
         assert (await c.post("/v1/auth/email/verify", json={"email": email, "code": "424242"})).status_code == 401
 

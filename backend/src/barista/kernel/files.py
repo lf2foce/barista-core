@@ -17,6 +17,8 @@
   qua tệp của hồ sơ). Mở luôn băm lại trong lúc đọc; lệch dấu ⇒ ghi lỗi + báo nhà vận hành.
 * **Thu hồi khác xoá:** ``release`` chỉ đánh dấu (dòng module trỏ tới tệp mất hẳn: thay bản, xoá mục); xoá thật do vòng dọn theo thời hạn lưu của
   công ty (``core.tenant_profile.file_retention_days``; trống = giữ mãi), không bao giờ khi ``legal_hold`` hay còn chỗ dùng nào trỏ tới.
+* **Người ngoài cầm link** (ADR 0298): ``put`` / ``open`` / ``read`` / ``signed_url`` / ``release`` chạy được trong phiên link, cùng luật "còn chỗ dùng mà phiên đó
+  thấy". Sổ vẫn đóng với phiên link; kernel đọc hộ. Tệp gửi vào: loại đọc từ nội dung, tối đa ``OUTSIDE_MAX``, có trần số lần theo từng link.
 * **Bản độc lập** (đóng băng, sống riêng) chỉ khi cần: ``grant`` + ``copy`` (module đích, một lần, cùng người, cùng giao dịch) — sao đối tượng ở phía
   kho, không đọc thân tệp qua ứng dụng; bản sao mang ``copied_from``.
 """
@@ -37,6 +39,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable, AsyncIterator, Iterable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -49,15 +52,17 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 
 from barista.config import settings
-from barista.kernel import alerts
-from barista.kernel.errors import Denied, Invalid, NotFound
+from barista.kernel import alerts, ratelimit
+from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx
+from barista.kernel.seat_gate import as_system
 
 log = logging.getLogger("barista.files")
 
 MB = 1024 * 1024
 CHUNK = 64 * 1024
 SIGNED_TTL_MAX = 60   # giây — link ký đi thẳng tới kho, bỏ qua kiểm quyền mỗi lần mở ⇒ rất ngắn, cấp ngay sau khi kiểm
+OUTSIDE_MAX = 10 * MB   # một tệp người ngoài gửi qua link (ADR 0298)
 GRANT_TTL = 60        # giây — quyền lấy tệp (tham chiếu / sao) sang module khác (dự phòng: cấp và dùng nằm trong cùng giao dịch của lệnh)
 NAME_MAX = 300
 BACKUP_RE = re.compile(r"^backups/[A-Za-z0-9._-]{1,200}$")
@@ -559,6 +564,25 @@ def _mod(ctx: Any) -> str:
     return sealed(ctx)[1]
 
 
+def _ledger(ctx: Ctx) -> AbstractAsyncContextManager[None]:
+    """Người ngoài cầm link (ADR 0298) không đọc được sổ tệp (``p_no_link``) — và không cần: kernel tự kiểm chỗ dùng bằng quyền của CHÍNH phiên đó (``_visible``),
+    nên riêng các câu chạm sổ chạy bằng quyền hệ thống. Người của công ty: sổ mở theo RLS như cũ, không nâng quyền."""
+    return nullcontext() if ctx.p.link_ref is None else as_system(ctx.conn, ctx.p)
+
+
+def _from_outside(ctx: Ctx, source: Source, filename: str) -> tuple[bytes, str, str]:
+    """Tệp người ngoài gửi: loại đọc từ NỘI DUNG (không tin loại máy khách khai), tên theo loại, cỡ và số lần có trần theo từng link."""
+    if not isinstance(source, bytes | bytearray | memoryview):
+        raise RuntimeError("tệp nhận qua link phải là bytes (đã có trần cỡ)")
+    data = bytes(source)
+    if len(data) > OUTSIDE_MAX:
+        raise Invalid(f"Tệp quá {OUTSIDE_MAX // MB} MB")
+    if not ratelimit.allow(f"files:{ctx.p.link_ref}", "upload"):
+        raise Conflict("Đã gửi quá nhiều tệp, mời thử lại sau")
+    kind = sniff(filename, data)
+    return data, clean_name(filename, kind), kind
+
+
 def _new_key(tenant_id: UUID) -> str:
     return f"t/{tenant_id}/{uuid4()}"
 
@@ -569,6 +593,8 @@ async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max
     ``file_id`` vào kết quả trong CÙNG giao dịch."""
     if not _mod(ctx):
         raise RuntimeError("files.put cần module đang chạy (ctx.module)")
+    if ctx.p.link_ref is not None:
+        source, filename, content_type = _from_outside(ctx, source, filename)
     limit = min(max_bytes or settings.files_max_mb * MB, settings.files_max_mb * MB)
     sha, size = hashlib.sha256(), 0
 
@@ -590,9 +616,10 @@ async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max
         await store().delete(key)
         raise Invalid("Tệp rỗng")
     digest = sha.hexdigest()
-    fid = await ctx.val("""INSERT INTO core.files (object_key, filename, content_type, size_bytes, sha256, module, created_by)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                        (key, fit_name(filename), content_type or "application/octet-stream", size, digest, _mod(ctx), ctx.p.user_id))
+    async with _ledger(ctx):
+        fid = await ctx.val("""INSERT INTO core.files (object_key, filename, content_type, size_bytes, sha256, module, created_by)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                            (key, fit_name(filename), content_type or "application/octet-stream", size, digest, _mod(ctx), ctx.p.user_id))
     return Stored(fid, digest, size)
 
 
@@ -635,10 +662,12 @@ async def _holds(ctx: Ctx, f: dict[str, Any]) -> bool:
 
 
 async def _own_row(ctx: Ctx, file_id: UUID) -> dict[str, Any]:
-    f = await ctx.one("SELECT * FROM core.files WHERE id = %s", (file_id,))   # RLS: công ty khác ⇒ không thấy
+    async with _ledger(ctx):
+        f = await ctx.one("SELECT * FROM core.files WHERE id = %s", (file_id,))   # RLS: công ty khác ⇒ không thấy
+        held = f is not None and await _holds(ctx, f)
     if f is None:
         raise NotFound("Không thấy tệp")
-    if not await _holds(ctx, f):
+    if not held:
         raise Denied(f"Tệp thuộc phân hệ khác — chỉ lấy được qua quyền lấy tệp (module {_mod(ctx) or '(không rõ)'})")
     if not await _visible(ctx, file_id):
         raise Denied("Không xem được mục chứa tệp này")
@@ -737,8 +766,11 @@ async def signed_url(ctx: Ctx, file_id: UUID, ttl: int = SIGNED_TTL_MAX, *, inli
 async def release(ctx: Ctx, file_id: UUID) -> bool:
     """Dòng module trỏ tới tệp đã mất hẳn (thay bản, xoá mục) ⇒ đánh dấu, KHÔNG xoá đối tượng; vòng dọn theo thời hạn lưu của công ty xoá sau.
     Thu hồi tin / gỡ quyền KHÔNG gọi hàm này (bản gốc vẫn phải xem được)."""
-    return bool(await ctx.exec("UPDATE core.files SET released_at = now() WHERE id = %s AND module = %s AND released_at IS NULL",
-                               (file_id, _mod(ctx))))
+    async with _ledger(ctx):
+        if ctx.p.link_ref is not None and await _visible(ctx, file_id):   # người ngoài chỉ trả lại tệp không còn chỗ nào trong module dùng
+            raise Denied("Tệp còn đang được dùng")
+        return bool(await ctx.exec("UPDATE core.files SET released_at = now() WHERE id = %s AND module = %s AND released_at IS NULL",
+                                   (file_id, _mod(ctx))))
 
 
 async def grant(ctx: Ctx, file_id: UUID, to_module: str, *, granted_to: UUID | None = None, ttl: int = GRANT_TTL) -> UUID:
