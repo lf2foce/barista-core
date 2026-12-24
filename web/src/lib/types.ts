@@ -523,6 +523,8 @@ export type CardPage = {
   tabs?: Tabs;
   /** Dashboard người dùng tự dựng (apps.open): câu kết luận máy chủ tính từ số, nút chia sẻ, ghi chú phạm vi. Có ⇒ web vẽ kiểu dashboard (đầu trang gọn, ô số 0 vẫn hiện). */
   dash?: Dash;
+  /** thẻ xuất được Excel: mọi bảng trong thẻ vào một tệp, mỗi bảng một trang tính */
+  export?: boolean;
 };
 export type Dash = { headline: { tone: string; text: string }[]; note?: string; share?: ActionSpec };
 
@@ -567,7 +569,8 @@ export type ImportReport = {
   ok: number;
   failed: number;
   unknown_columns: string[];
-  rows: { line: number; status: string; error?: string | null }[];
+  /** ``note`` (bản chạy thử): lệnh nhận dòng nhưng sẽ không ghi, kèm lý do. */
+  rows: { line: number; status: string; error?: string | null; note?: string }[];
 };
 
 // ── nhập Excel tự khớp (0226) ──

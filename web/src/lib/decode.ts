@@ -1014,6 +1014,7 @@ function decodeCard(raw: unknown): CardPage {
     ...decodeCompact(o.compact),
     ...decodeTabs(o.tabs),
     ...decodeDash(o.dash),
+    ...(o.export === true ? { export: true } : {}),
   };
 }
 

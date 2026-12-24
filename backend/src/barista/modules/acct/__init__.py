@@ -246,7 +246,7 @@ m.screens("accounting", (
 
 
 
-from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D), one-tap links (0281), intercompany pairs (0192)
+from barista.modules.acct import (  # noqa: E402, F401 — registers bank accounts / cash in-out, payables, period locks, corrections, VAT, expenses, money placed with counterparties (0182), goods books (0217), money assurance over discrepancy dossiers (0228 §D), one-tap links (0281), intercompany pairs (0192), own accounts and manual vouchers
     asklinks,
     assurance,
     bank,
@@ -262,4 +262,5 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     placements,
     settlements,
     vat,
+    vouchers,
 )

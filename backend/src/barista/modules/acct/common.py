@@ -83,7 +83,29 @@ async def debtor(ctx: Ctx, party_id: UUID | None, name: str = "", *, kind: str =
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
+# TÀI KHOẢN RIÊNG của công ty (``vouchers.py``): ``own:<số hiệu>``, theo đối tượng ``own:<số hiệu>-<mã bên>``. Số hiệu nằm trong mã ⇒ không cần ánh xạ.
+_OWN_RE = re.compile(rf"own:([0-9]{{3,8}})(?:-({_UUID_RE.pattern}))?")
+
+
+def own_code(number: str, party_id: UUID | None = None) -> str:
+    return f"own:{number}-{party_id}" if party_id else f"own:{number}"
+
+
+def own_number(code: str) -> str | None:
+    """Số hiệu của một tài khoản riêng; tài khoản nghiệp vụ ⇒ ``None``."""
+    got = _OWN_RE.fullmatch(code)
+    return got[1] if got else None
+
+
+def own_party(code: str) -> str | None:
+    """Mã bên của tài khoản riêng theo đối tượng; không có ⇒ ``None``."""
+    got = _OWN_RE.fullmatch(code)
+    return got[2] if got else None
+
+
 def _misa_account(code: str, mapping: list[dict[str, Any]]) -> str:
+    if (own := own_number(code)) is not None:
+        return own
     best = ""
     acct = "????"
     for mp in mapping:

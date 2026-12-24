@@ -284,9 +284,11 @@ export function ScreenView({
   const emptyActs = table && table.rows.length === 0 ? (table.empty_actions?.length ? table.empty_actions : spec.actions.filter((a) => a.style === "primary").slice(0, 2)) : [];
   const actionEls = spec.actions.filter((a) => !emptyActs.some((e) => e.command === a.command && e.title === a.title)).map(actionEl);
   // Xuất Excel chỉ khi bảng CÓ dòng: bảng rỗng không có gì để xuất (rà UI 20/11: 20/46 màn rỗng vẫn hiện nút)
-  const canExport = !!table && table.rows.length > 0;
+  // Thẻ khai `export` (vd bộ báo cáo tài chính): một tệp, mỗi bảng một trang tính
+  const cardExport = page?.kind === "card" && !!page.export;
+  const canExport = cardExport || (!!table && table.rows.length > 0);
   const exportButton = canExport ? (
-    <button key="xlsx" type="button" className={actionClass("default")} onClick={() => void exportXlsx()} title="Xuất bảng đang xem ra tệp Excel">
+    <button key="xlsx" type="button" className={actionClass("default")} onClick={() => void exportXlsx()} title={cardExport ? "Xuất mọi bảng trên thẻ ra một tệp Excel, mỗi bảng một trang tính" : "Xuất bảng đang xem ra tệp Excel"}>
       <FileSpreadsheet className="size-3.5" aria-hidden />
       Xuất Excel
     </button>
@@ -297,7 +299,7 @@ export function ScreenView({
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
   const bar = !dash && !inHead && !flush && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
-  const excelAt: "row" | "head" | "bar" = !table || table.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
+  const excelAt: "row" | "head" | "bar" = (!table && !cardExport) || table?.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
     // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
     <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
@@ -328,6 +330,8 @@ export function ScreenView({
       {!page && loading ? <div className="grid flex-1 place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
       {dash ? null : pageTabs}
+      {cardExport && excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
+      {cardExport && excelAt === "row" ? <div className="flex justify-end">{exportButton}</div> : null}
       {page?.kind === "card" ? (
         <CardView page={page} onChanged={changed} head={head} tabs={dash ? pageTabs : undefined}
                   controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}

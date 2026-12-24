@@ -162,8 +162,9 @@ async def test_clicking_a_number_opens_exactly_the_rows_behind_it(who: Who) -> N
 
     kt, tag = await who("ketoan"), uuid.uuid4().hex[:6].upper()
     seller = f"Bên bán {tag}"
+    category = (await q(kt, "acct.expense_category_options"))[0]["value"]   # công ty mẫu có thể đã khai danh mục riêng ở bài kiểm khác
     for n, (amount, team) in enumerate((("3tr", "KD-A"), ("5tr", ""), ("5tr", ""))):
-        await ok(kt, "acct.record_expense", bill_on=(today() - timedelta(days=n)).isoformat(), category="Chi phí marketing", amount_vnd=amount, supplier=seller,
+        await ok(kt, "acct.record_expense", bill_on=(today() - timedelta(days=n)).isoformat(), category=category, amount_vnd=amount, supplier=seller,
                  memo=f"Khoản {n}", doc_no=f"{tag}-{n}", team_code=team)
     for where, total, count in (({"supplier": [seller]}, 13_000_000, 3), ({"supplier": [seller], "team": [""]}, 10_000_000, 2), ({"supplier": [seller], "team": ["KD-A"]}, 3_000_000, 1)):
         page = await q(kt, "acct.ds_expenses", measures=["amount"], where=where, date_from=(today() - timedelta(days=5)).isoformat())

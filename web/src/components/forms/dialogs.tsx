@@ -153,13 +153,16 @@ function LegacyImportDialog({ req, initialFile }: { req: ImportRequest; initialF
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const unwritten = report?.rows.filter((l) => l.note).length ?? 0;
 
   async function run(dryRun: boolean) {
     if (!file) return;
     setBusy(true);
     try {
       const r = await api.importXlsx(req.action.command, file, dryRun);
-      setReport(r);
+      // bản nhập thật chỉ trả trạng thái: lý do "không ghi" lấy từ bản chạy thử của chính tệp này
+      const notes = new Map((dryRun ? [] : (report?.rows ?? [])).map((l) => [l.line, l.note]));
+      setReport({ ...r, rows: r.rows.map((l) => ({ ...l, note: l.note || (l.status === "ok" ? notes.get(l.line) : undefined) })) });
       setError(null);
       if (!dryRun) req.onDone?.();
     } catch (e) {
@@ -211,18 +214,19 @@ function LegacyImportDialog({ req, initialFile }: { req: ImportRequest; initialF
           <div className="flex min-h-0 flex-col gap-2">
             <div className="flex items-center gap-2">
               <span className="t16">{report.dry_run ? "Chạy thử (chưa ghi gì)" : "Đã nhập"}</span>
-              <Pill text={`${report.ok} hợp lệ`} tone="green" />
+              <Pill text={`${report.ok - unwritten} hợp lệ`} tone="green" />
+              {unwritten > 0 ? <Pill text={`${unwritten} không ghi`} tone="gray" /> : null}
               {report.failed > 0 ? <Pill text={`${report.failed} lỗi`} tone="red" /> : null}
             </div>
             {report.unknown_columns.length ? <p className="t12 text-warn">Cột không nhận ra (bỏ qua): {report.unknown_columns.join(", ")}</p> : null}
             <ul className="min-h-0 max-h-60 divide-y divide-border overflow-y-auto rounded-lg border border-border">
               {report.rows
-                .filter((l) => l.status !== "ok" || !report.dry_run)
+                .filter((l) => l.status !== "ok" || l.note || !report.dry_run)
                 .map((l) => (
                   <li key={l.line} className="t12 flex items-baseline gap-2 px-3 py-1.5">
                     <span className="t12m w-16 shrink-0">Dòng {l.line}</span>
-                    <Pill text={STATUS[l.status] ?? l.status} tone={l.status === "ok" ? "green" : l.status === "pending_approval" ? "orange" : "red"} />
-                    <span className="select-text">{l.error ?? ""}</span>
+                    <Pill text={l.note ? "Không ghi" : (STATUS[l.status] ?? l.status)} tone={l.note ? "gray" : l.status === "ok" ? "green" : l.status === "pending_approval" ? "orange" : "red"} />
+                    <span className="select-text">{l.error || l.note || ""}</span>
                   </li>
                 ))}
             </ul>
@@ -241,7 +245,7 @@ function LegacyImportDialog({ req, initialFile }: { req: ImportRequest; initialF
             className="t14m h-8 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             onClick={() => void run(false)}
           >
-            {report ? `Nhập thật ${report.ok} dòng hợp lệ` : "Nhập thật"}
+            {report ? `Nhập thật ${report.ok - unwritten} dòng hợp lệ` : "Nhập thật"}
           </button>
         </div>
       </DialogContent>

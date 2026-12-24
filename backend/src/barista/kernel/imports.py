@@ -232,6 +232,12 @@ def _reused(row: dict[str, Any]) -> bool:
     return bool(row.get("replayed")) and row["status"] in ("ok", "pending_approval")
 
 
+def _skip_note(out: Any) -> str:
+    """Lệnh nhận dòng nhưng tự nói sẽ KHÔNG ghi (``review.verdict = "skip"``) ⇒ lý do, để bản chạy thử không đếm nó như dòng sẽ vào sổ."""
+    review = out.get("review") if isinstance(out, dict) else None
+    return str(review.get("note") or "Không ghi") if isinstance(review, dict) and review.get("verdict") == "skip" else ""
+
+
 def _replay_reason(status: str) -> str:
     return "Đã gửi duyệt trước đó" if status == "pending_approval" else "Đã nhập trước đó"
 
@@ -291,7 +297,7 @@ async def _run_rows(p: Principal, op: registry.Op, command: str, mapped: list[tu
                         results.append({"line": line, "status": r.status, "error": r.error})
                     else:
                         seen[keys[line]] = ok_status
-                        results.append({"line": line, "status": ok_status, "output": jsonable(out)})
+                        results.append({"line": line, "status": ok_status, "output": jsonable(out), "note": _skip_note(out)})
         except Exception as e:   # lỗi ngoài từng dòng ⇒ Result đã phân loại (map_error), giao dịch nhập quay lui
             return map_error(e, op.input)
     else:

@@ -287,6 +287,32 @@ async def balances_on(ctx: Ctx, on: date, entity: UUID | None = None) -> list[di
            ORDER BY a.kind, a.code""", {"on": on, "e": entity})
 
 
+async def used_accounts(ctx: Ctx, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Tài khoản của công ty thuộc các loại ``kinds`` đã có bút toán: ``{code, name}``."""
+    return await ctx.all("""SELECT a.code, a.name FROM ledger.accounts a
+                            WHERE a.kind = ANY(%s) AND EXISTS (SELECT 1 FROM ledger.postings p WHERE p.account_id = a.id) ORDER BY a.code""", (list(kinds),))
+
+
+async def journal_of(ctx: Ctx, journal_id: UUID, source: str) -> dict[str, Any] | None:
+    """Đầu bút toán ``journal_id`` nếu đúng nguồn ``source``: khoá chống lặp (để đảo đúng bút toán của nguồn đó), ngày, diễn giải, số chứng từ, người ghi,
+    đã bị đảo chưa. Người không thấy sổ cả công ty (RLS) ⇒ ``None``."""
+    return await ctx.one("""SELECT j.id, j.idempotency_key AS key, j.posted_on, j.memo, j.source_ref, j.created_by,
+                                   EXISTS (SELECT 1 FROM ledger.journals r WHERE r.reverses = j.id) AS reversed
+                            FROM ledger.journals j WHERE j.id = %s AND j.source = %s""", (journal_id, source))
+
+
+async def pairs_of(ctx: Ctx, sources: tuple[str, ...], date_from: date, date_to: date, limit: int = 2000) -> list[dict[str, Any]]:
+    """Bút toán MỘT CẶP Nợ / Có của các nguồn ``sources`` trong kỳ, mới nhất trước: tài khoản và tên hai bên, số tiền, đã bị đảo chưa."""
+    return await ctx.all(
+        """SELECT j.id, j.posted_on, j.memo, j.source, j.source_ref, j.entity_id, d.code AS debit, d.name AS debit_name, c.code AS credit,
+                  c.name AS credit_name, pd.amount_vnd, EXISTS (SELECT 1 FROM ledger.journals r WHERE r.reverses = j.id) AS reversed
+           FROM ledger.journals j
+           JOIN ledger.postings pd ON pd.journal_id = j.id AND pd.amount_vnd > 0 JOIN ledger.accounts d ON d.id = pd.account_id
+           JOIN ledger.postings pc ON pc.journal_id = j.id AND pc.amount_vnd < 0 JOIN ledger.accounts c ON c.id = pc.account_id
+           WHERE j.source = ANY(%s) AND j.posted_on BETWEEN %s AND %s ORDER BY j.posted_on DESC, j.id DESC LIMIT %s""",
+        (list(sources), date_from, date_to, limit))
+
+
 async def month_totals(ctx: Ctx, date_from: date, date_to: date, kinds: tuple[str, ...], entity: UUID | None = None,
                        exclude_sources: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Phát sinh ròng (dương = nợ) theo (pháp nhân, tháng của NGÀY HẠCH TOÁN, tài khoản) cho các loại tài khoản ``kinds`` — đầu vào báo cáo kết quả

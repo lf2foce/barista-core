@@ -241,13 +241,16 @@ def detail(title: str, sections: list[dict[str, Any]], subtitle: str = "") -> di
 #   Hành động: cùng dạng với ``actions`` của trang chi tiết ({command, title, style, bind, preset, when, importable}).
 
 def card(title: str, blocks: list[dict[str, Any]], *, subtitle: str = "", icon: str = "", actions: list[dict[str, Any]] | None = None,
-         open: list[dict[str, Any]] | None = None, ask: dict[str, Any] | None = None, headline: str = "") -> dict[str, Any]:
-    """``headline``: tên thẻ DÀNH RIÊNG cho người xem (vd "A gọi cho bạn") — thẻ sống trong luồng trao đổi (0089) hiện nó thay cho tên lưu lúc chia sẻ,
+         open: list[dict[str, Any]] | None = None, ask: dict[str, Any] | None = None, headline: str = "", export: bool = False) -> dict[str, Any]:
+    """``export``: thẻ có nút Xuất Excel — mọi bảng trong thẻ vào MỘT tệp, mỗi bảng một trang tính theo thứ tự trên thẻ (``export_pages``).
+    ``headline``: tên thẻ DÀNH RIÊNG cho người xem (vd "A gọi cho bạn") — thẻ sống trong luồng trao đổi (0089) hiện nó thay cho tên lưu lúc chia sẻ,
     vì tên lưu là sự thật trung tính (không theo người xem). Trống = không khai, app giữ tên đã lưu."""
     page: dict[str, Any] = {"kind": "card", "title": title, "subtitle": subtitle, "icon": icon, "blocks": blocks,
                             "actions": actions or [], "open": open or []}
     if headline:
         page["headline"] = headline
+    if export:
+        page["export"] = True
     if ask:
         page["ask"] = ask
     return page
@@ -799,6 +802,27 @@ def _cell_value(c: dict[str, Any], v: Any, country: str | None = None) -> Any:
         except ValueError:
             return v
     return v
+
+
+def export_pages(page: Any) -> list[dict[str, Any]]:
+    """Các bảng của một trang để xuất Excel: trang bảng ⇒ chính nó; thẻ khai ``export`` ⇒ mọi bảng trong thẻ (cả hai cột của khối ``split``); khác ⇒ rỗng."""
+    if not isinstance(page, dict):
+        return []
+    if page.get("kind") == "table":
+        return [page]
+    if page.get("kind") != "card" or not page.get("export"):
+        return []
+
+    def walk(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for b in blocks:
+            if b.get("type") == "table":
+                out.append(b["page"])
+            elif b.get("type") == "split":
+                out += walk([*(b.get("left") or []), *(b.get("right") or [])])
+        return out
+
+    return walk(page["blocks"])
 
 
 def table_xlsx(page: dict[str, Any], country: str | None = None) -> bytes:

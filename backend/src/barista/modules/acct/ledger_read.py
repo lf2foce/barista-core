@@ -30,13 +30,15 @@ from uuid import UUID
 from barista.api import Conflict, Ctx, Input, Invalid, entities
 from barista.kernel import ledger
 from barista.modules.acct import m
-from barista.modules.acct.common import _UUID_RE, _misa_account
+from barista.modules.acct.common import _UUID_RE, _misa_account, own_party
 
 PAGE = 2000   # số BÚT TOÁN tối đa một trang của acct.ledger_lines (mỗi bút toán thường 2–6 dòng)
 
 
 def party_of(code: str, name: str, owner: Any) -> dict[str, Any] | None:
     """Hàm thuần: tài khoản sổ phụ ``<tiền tố>:<uuid>`` ⇒ đối tượng ``{kind, id, name, user_id}``; tài khoản khác ⇒ ``None``."""
+    if (own := own_party(code)) is not None:   # tài khoản riêng theo đối tượng (``own:131-<mã bên>``)
+        return {"kind": "own", "id": own, "name": name, "user_id": str(owner) if owner else None}
     pre, sep, rest = code.partition(":")
     if not sep or not _UUID_RE.fullmatch(rest):
         return None

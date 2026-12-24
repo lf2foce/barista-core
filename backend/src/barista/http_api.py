@@ -695,11 +695,11 @@ async def query_xlsx(name: str, request: Request, x_dev_user: DevUser = None, x_
         ui._EXPORT_XLSX.reset(token)
     if not r.ok:
         return _result(r)
-    if not isinstance(r.output, dict) or r.output.get("kind") != "table":
+    if not (pages := ui.export_pages(r.output)):
         raise HTTPException(422, "Truy vấn này không trả bảng")
     async with db.tenant_tx(p, rollback=True):   # SĐT trong file hiện theo quốc gia công ty như trên màn (0199)
         country = company_country()
-    return _xlsx(ui.table_xlsx(r.output, country), r.output.get("title") or name)
+    return _xlsx(ui.tables_xlsx(pages, country), r.output.get("title") or name)
 
 
 @app.get("/v1/options/{name}")

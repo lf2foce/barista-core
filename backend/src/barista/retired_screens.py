@@ -11,7 +11,6 @@ RETIRED: frozenset[str] = frozenset({
     "acct.expenses",   # Kế toán › Phiếu chi phí
     "acct.intercompany",   # Kế toán › Công nợ nội bộ
     "acct.line_answers",   # Kế toán › Câu hỏi dòng sao kê
-    "acct.opening_batches",   # Kế toán › Số dư đầu kỳ
     "acct.out_lines",   # Kế toán › Tiền ra theo sao kê
     "acct.remittances",   # Kế toán › Chi trả thu hộ
     "acct.slips",   # Kế toán › Uỷ nhiệm chi đã tải

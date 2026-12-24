@@ -46,7 +46,7 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import G_BOOK, m
-from barista.modules.acct.common import CODE_ALPHABET, locked_message
+from barista.modules.acct.common import CODE_ALPHABET, locked_message, own_number
 
 EQUITY = "equity:opening"
 SOURCE = "acct.opening_batch"   # nguồn bút toán sổ cái của mọi dòng đầu kỳ (và bút toán đảo lô)
@@ -70,7 +70,7 @@ def domains(kind: str) -> set[str]:
 def _account_ok(code: str) -> bool:
     if code in CONTROLLED_EXACT or code.startswith(CONTROLLED):
         return False
-    return code in ledger.ACCOUNTS or bool(re.fullmatch(r"(held|deposit):[a-z0-9_-]+", code))
+    return code in ledger.ACCOUNTS or own_number(code) is not None or bool(re.fullmatch(r"(held|deposit):[a-z0-9_-]+", code))
 
 
 # ── Khoá kỳ ──
@@ -182,7 +182,7 @@ class OpeningLine(Input):
                        placeholder="Lô nháp đang có (hoặc lô mới của hôm nay)", help="Các dòng cùng mã lô được ghi sổ cùng một lần")
     kind: str = field("Loại dòng", options=KINDS, example="Số dư tài khoản")
     account: str = field("Tài khoản sổ cái", "", max_length=80, example="cash:bank", group="Thêm chi tiết",
-                         help="Dòng số dư: mã tài khoản. Phải thu: tài khoản phải thu (trống = phải thu khách hàng). Phải trả / ứng: để trống")
+                         help="Dòng số dư: số hiệu tài khoản của công ty (211, 3411) hoặc mã tài khoản. Phải thu: tài khoản phải thu (trống = phải thu khách hàng). Phải trả / ứng: để trống")
     domain: str = field("Miền sở hữu", "", max_length=40, example="", group="Thêm chi tiết",
                         help="Khoản còn mở: module sở hữu khoản (module đó mới cấn trừ / thu được). Dòng số dư tài khoản: để trống")
     party_id: UUID | None = field("Bên nhận", None, options_query="parties.options", help="Phải trả / đang ứng: cá nhân / tổ chức trong danh mục")
@@ -212,6 +212,9 @@ async def add_opening_line(ctx: Ctx, inp: OpeningLine) -> dict[str, Any]:
     if debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
         raise Invalid("Mỗi dòng ghi đúng một bên: Dư Nợ hoặc Dư Có (số dương)")
     account, domain = inp.account.strip(), inp.domain.strip().lower()
+    if inp.kind == "account" and re.fullmatch(r"[0-9]{3,8}", account):   # số hiệu ⇒ tài khoản riêng của công ty (theo đối tượng khi có tên bên)
+        from barista.modules.acct.vouchers import open_account
+        account = await open_account(ctx, account, inp.party_id, inp.party)
     if inp.kind == "account":
         if domain:
             raise Invalid("Dòng số dư tài khoản không khai miền — miền chỉ dành cho khoản còn mở theo bên")
@@ -374,7 +377,7 @@ async def _post_line(ctx: Ctx, batch: dict[str, Any], n: int, r: dict[str, Any])
     amount = r["debit_vnd"] - r["credit_vnd"]   # dương = Nợ
     pid: UUID | None = None
     if r["kind"] == "account":
-        if r["account"] not in ledger.ACCOUNTS:   # held:… / deposit:… theo đối tượng
+        if r["account"] not in ledger.ACCOUNTS and own_number(r["account"]) is None:   # held:… / deposit:… theo đối tượng
             await ledger.ensure_account(ctx, r["account"], r["label"], "liability")
         control = r["account"]
     elif r["kind"] == "receivable":
