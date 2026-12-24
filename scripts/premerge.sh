@@ -53,6 +53,11 @@ SHIP="$(mktemp -d "${TMPDIR:-/tmp}/premerge-ship.XXXXXX")"
 export BARISTA_TEST_RUN_ID="pm$$${RANDOM}"
 PHASE="chuẩn bị"
 T0=$SECONDS
+STARTED=$(date +%s)
+# Máy Mac ngủ giữa chừng làm trượt oan: claims phiên ký trước lúc ngủ quá 5 phút khi tỉnh ⇒ DB từ chối (24/12/2026: gập nắp 15 phút, một test ra ``denied``).
+# Giữ máy thức trong lúc chạy; gập nắp khi dùng pin thì macOS vẫn ngủ ⇒ lúc trượt phải nói ra.
+if command -v caffeinate >/dev/null; then caffeinate -is -w $$ & fi
+slept() { [ "$(uname)" = Darwin ] && [ "$(sysctl -n kern.waketime | sed -E 's/^\{ sec = ([0-9]+).*/\1/')" -ge "$STARTED" ]; }
 TIMES=""
 lap() { TIMES="$TIMES  $PHASE: $((SECONDS - T_PHASE))s"$'\n'; }
 finish() {
@@ -62,7 +67,9 @@ finish() {
   echo
   [ -z "$TIMES" ] || printf '%s' "$TIMES"
   if [ "$rc" = 0 ]; then echo "premerge: ĐẠT ($((SECONDS - T0))s) — đẩy main được"
-  else echo "premerge: KHÔNG ĐẠT ở pha \"$PHASE\" (exit $rc, $((SECONDS - T0))s) — đừng đẩy main" >&2; fi
+  else echo "premerge: KHÔNG ĐẠT ở pha \"$PHASE\" (exit $rc, $((SECONDS - T0))s) — đừng đẩy main" >&2
+    if slept; then echo "premerge: máy đã NGỦ trong lúc chạy — test có thể trượt oan (phiên ký quá 5 phút bị từ chối). Chạy lại đúng lệnh này: pha đã đạt không chạy lại." >&2; fi
+  fi
 }
 trap finish EXIT
 
