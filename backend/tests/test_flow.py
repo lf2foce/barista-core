@@ -8,6 +8,7 @@ from typing import Any
 from barista.db import db
 from barista.kernel import executor
 from barista.kernel.clock import today
+from barista.kernel.executor import core_ctx
 from tests.conftest import Who, ok, owner_val, q
 from tests.test_journey import _blocks
 
@@ -57,6 +58,19 @@ async def test_editing_a_template_adds_a_version_and_open_cases_keep_theirs(who:
     assert (await q(truonga, "flow.template", key=key))["actions"] == []           # xem được, không sửa được ⇒ không hiện nút
     board = await q(await who("mkt"), "flow.board", key=key)
     assert board["open"] == []                                                      # không có quyền xem mẫu ⇒ không có nút mở mẫu
+
+
+async def test_whoever_gave_a_task_reads_its_current_due_date_from_the_task_itself(who: Who) -> None:
+    """Gói giao việc rồi hiện lại hạn (Single Origin): hạn đọc từ việc, đổi ở mục Việc thì nơi giao thấy ngay — không giữ bản chép."""
+    truonga, sale1 = await who("truonga"), await who("sale1")
+    made = await ok(truonga, "flow.create_task", title="Gọi lại bên bán", assignee_email=sale1.email, due_on=today().isoformat())
+
+    async def seen() -> dict[str, Any]:
+        async with db.tenant_tx(truonga) as conn:
+            return await executor.invoke(core_ctx(conn, truonga), "flow.subject_task", {"subject_id": made["task_id"]}, allow_internal=True)
+    assert (await seen())["due_on"] == today() and (await seen())["owner_id"] == sale1.user_id
+    await owner_val("UPDATE flow.tasks SET due_on = %s WHERE id = %s RETURNING 1", (today() + timedelta(days=5), made["task_id"]))
+    assert (await seen())["due_on"] == today() + timedelta(days=5)
 
 
 async def test_tasks_are_scoped_by_rights_and_status_rules_hold(who: Who) -> None:

@@ -66,10 +66,10 @@ m.record_files(TASK_SUBJECT, labels=("Kết quả", "Bằng chứng", "Tài li�
 async def subject_task(ctx: Ctx, inp: registry.SubjectRef) -> dict[str, Any]:
     """Việc như một ĐỐI TƯỢNG (trao đổi / cuộc gọi gắn vào — 0117). Gọi bằng quyền người hỏi ⇒ không thấy việc thì NotFound. Người phụ trách
     đối tượng = người làm (chưa ai nhận ⇒ đội)."""
-    t = await ctx.one("SELECT id, title, assignee_id, team_id, status FROM flow.tasks WHERE id = %s", (inp.subject_id,))
+    t = await ctx.one("SELECT id, title, assignee_id, team_id, status, due_on FROM flow.tasks WHERE id = %s", (inp.subject_id,))
     if t is None:
         raise NotFound("Không thấy việc")
-    return {"title": t["title"], "owner_id": t["assignee_id"], "team_id": t["team_id"],
+    return {"title": t["title"], "owner_id": t["assignee_id"], "team_id": t["team_id"], "due_on": t["due_on"],
             "state": {"done": "done", "cancelled": "cancelled"}.get(t["status"], "active"), "open": _task_open(t["id"])}
 
 
