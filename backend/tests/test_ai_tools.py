@@ -1,5 +1,6 @@
 """api 2.21: ``ai.run(tools=)`` — model của gói tự gọi công cụ khi cần, lõi giới hạn số lượt và đo cả lượt."""
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -7,6 +8,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RunUsage
 
+from barista.agent import reliability
 from barista.kernel import ai, executor
 from barista.kernel.errors import Invalid
 from tests.conftest import Who
@@ -61,3 +63,19 @@ async def test_tool_rounds_are_capped(who: Who, demo: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="max_requests"):
         await ai.run(prep, "x", instructions="x", output_type=str, category="core:lab", modules=["core"],
                      model=FunctionModel(keeps_asking), tools=[lookup], max_requests=1)
+
+
+async def test_a_silent_provider_is_cut_off(who: Who, demo: dict[str, Any]) -> None:
+    """Nhà cung cấp mở kết nối rồi im: lượt gọi bị cắt theo ``timeout_s``, không treo màn của người dùng (api 2.24). Mỗi lần gọi có hạn riêng để lõi còn thử lại."""
+    limits: list[Any] = []
+
+    async def silent(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        limits.append(info.model_settings)
+        await asyncio.sleep(30)
+        return ModelResponse(parts=[TextPart("muộn")])
+
+    prep = executor.core_prep(await who("giamdoc"), "core")
+    with pytest.raises(Exception) as failed:
+        await ai.run(prep, "Chào", instructions="x", output_type=str, category="core:lab", modules=["core"], model=FunctionModel(silent), timeout_s=.05)
+    assert reliability.classify(failed.value) == "timeout"
+    assert limits[0]["timeout"] == .05 and limits[0]["request_timeout"] == .1

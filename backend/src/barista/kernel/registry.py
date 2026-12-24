@@ -1415,6 +1415,7 @@ class Module:
     def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None) -> str:
         """Khai một GÓI GIAO DIỆN TĨNH riêng cho module (ADR 0283, api 2.3): tệp HTML chạy trong iframe sandbox khác nguồn (không giữ phiên,
         không gọi mạng trực tiếp), giao tiếp với Barista qua cầu ``postMessage`` của Web và chỉ được gọi thao tác của CHÍNH module này.
+        Web báo sáng / tối bằng ``{type: "barista.theme", dark}`` lúc mở và mỗi lần người dùng đổi (api 2.24).
         Trả khoá ``"<module>.<key>"`` để truyền vào ``ui.b_frame(...)``."""
         if not KEY.fullmatch(key):
             raise ValueError(f"giao diện {self.key}.{key}: khoá chỉ gồm chữ thường, số, gạch dưới")

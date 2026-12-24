@@ -43,6 +43,8 @@ function cleanFilename(raw: string): string {
  * - Chiếm trọn 100% khung bên phải thanh Rail (KHÔNG thanh tiêu đề trắng trên đầu).
  * - Một nút ≡ duy nhất gọn ở góc trên trái (đặt cạnh biểu tượng của app) mở trình đơn cấu hình / màn phụ / lật dạng Barista chuẩn / ẩn hiện Rail.
  * - Iframe dùng `srcDoc` + `sandbox="allow-scripts"` (KHÔNG `allow-same-origin`): không cookie, không DOM Barista, CSP `connect-src 'none'`.
+ * - `allow="fullscreen"`: gói trình chiếu phóng nội dung của nó ra toàn màn hình (trình duyệt vẫn báo và Esc luôn thoát được).
+ * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
 export function AppFrameBlock({
@@ -86,6 +88,15 @@ export function AppFrameBlock({
   const reply = useCallback((id: string, payload: { ok: boolean; output?: unknown; error?: string }) => {
     iframeRef.current?.contentWindow?.postMessage({ type: "barista.reply", id, ...payload }, "*");
   }, []);
+
+  const tellTheme = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: "barista.theme", dark: document.documentElement.classList.contains("dark") }, "*");
+  }, []);
+  useEffect(() => {
+    const seen = new MutationObserver(tellTheme);
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => seen.disconnect();
+  }, [tellTheme]);
 
   const askHostConfirm = useCallback(
     (id: string, name: string, title: string, effect: string, input: Record<string, unknown>) =>
@@ -231,7 +242,9 @@ export function AppFrameBlock({
           ref={iframeRef}
           title={block.title || block.app}
           srcDoc={html}
+          onLoad={tellTheme}
           sandbox="allow-scripts"
+          allow="fullscreen"
           className="block h-full w-full flex-1 border-0"
         />
       )}

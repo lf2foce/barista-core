@@ -1,5 +1,5 @@
 {
- "version": "2.23.0",
+ "version": "2.24.0",
  "names": [
   "Action",
   "Ask",
@@ -119,6 +119,7 @@
  ],
  "modules": {
   "ai": [
+   "image",
    "run"
   ],
   "brochure": [

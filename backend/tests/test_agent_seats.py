@@ -282,7 +282,7 @@ async def test_unknown_outcome_counts_as_spent_until_reconciled(who: Who, demo: 
 
 
 async def test_ai_run_passes_the_thinking_level_only_when_the_pack_asks(who: Who, demo: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    """api 2.20: ``ai.run(thinking="low")`` gửi đúng mức đó cho lượt model; không nêu ⇒ không gửi thiết lập nào (như trước 2.20)."""
+    """api 2.20: ``ai.run(thinking="low")`` gửi đúng mức đó cho lượt model; không nêu ⇒ không gửi mức nào. Hạn một lần gọi (api 2.24) luôn đi kèm, ngoài ra không có gì khác."""
     from barista.agent import llm
 
     seen: list[Any] = []
@@ -305,7 +305,8 @@ async def test_ai_run_passes_the_thinking_level_only_when_the_pack_asks(who: Who
     for level in ("low", None):
         assert await ai.run(prep, "x", instructions="x", output_type=str, category="core:lab", modules=["core"],
                             model=TestModel(custom_output_text="ok"), thinking=level) == "ok"
-    assert seen == [{"thinking": "low"}, None]
+    limits = {"timeout": 180.0, "request_timeout": 360.0}
+    assert seen == [{**limits, "thinking": "low"}, limits]
 
 
 async def test_ai_run_from_a_seat_prep_bills_the_delegator_and_the_seat_budget(who: Who, demo: dict[str, Any],

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic_ai import Agent, ModelSettings
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
 from pydantic_ai.embeddings import EmbeddingModel, infer_embedding_model
+from pydantic_ai.images import ImageGenerationModel, infer_image_generation_model
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.providers import Provider, infer_provider, infer_provider_class
@@ -113,6 +114,7 @@ class AIDisabled(Exception):
 
 AI_OFF = "Công ty này đã tắt trợ lý AI (dữ liệu không gửi ra nhà cung cấp model). Quản trị bật lại khi khách đã đồng ý."
 VOICE_OFF = "Tài khoản của bạn chưa được nói chuyện bằng giọng với trợ lý — dùng ô chat (gõ hoặc đọc chính tả)."   # không nêu hạng / chính sách (0193)
+IMAGE_OFF = "Bản cài này chưa có model vẽ ảnh — báo quản trị."
 
 
 def _gate(p: Principal) -> None:
@@ -223,21 +225,35 @@ def embedding_model_for(p: Principal, model: EmbeddingModel | None = None, profi
         built: EmbeddingModel = OpenAIEmbeddingModel(prof.model.split(":", 1)[1], provider=OpenAIProvider(openai_client=client))
     else:
         # embedding KHÔNG có dự phòng: vector của model khác không so được với vector đã lưu (0141) — chỉ thử lại (agent/embed.py)
-        factory: Callable[[str], Provider[Any]] = (
-            (lambda name: infer_provider_class(name)(api_key=key)) if key else infer_provider  # type: ignore[call-arg]
-        )
-        built = infer_embedding_model(prof.model, provider_factory=factory)
+        built = infer_embedding_model(prof.model, provider_factory=_providers(key))
     if len(_EMBEDDERS) >= 32:
         _EMBEDDERS.clear()
     _EMBEDDERS[ck] = built
     return built
 
 
+def image_model_for(p: Principal, model: ImageGenerationModel | None = None) -> ImageGenerationModel:
+    """Model VẼ ẢNH (``settings.image_model``): cùng công tắc AI + hạn mức như ``model_for``; bản cài không khai / nhà cung cấp chưa có khoá ⇒ ``AIDisabled``."""
+    _gate(p)
+    if model is not None:
+        return model
+    spec = settings.image_model
+    if not spec:
+        raise AIDisabled(IMAGE_OFF)
+    key = key_for(spec)
+    try:
+        return infer_image_generation_model(spec, provider_factory=_providers(key))
+    except Exception as e:
+        log.warning("không dựng được model vẽ ảnh %s (%s — chưa có khoá / sai chuỗi)", spec, type(e).__name__)
+        raise AIDisabled(IMAGE_OFF) from None
+
+
+def _providers(key: str) -> Callable[[str], Provider[Any]]:
+    return (lambda name: infer_provider_class(name)(api_key=key)) if key else infer_provider  # type: ignore[call-arg]
+
+
 def _provider_model(spec: str, key: str) -> Model:
-    factory: Callable[[str], Provider[Any]] = (
-        (lambda name: infer_provider_class(name)(api_key=key)) if key else infer_provider  # type: ignore[call-arg]
-    )
-    return infer_model(spec, provider_factory=factory)
+    return infer_model(spec, provider_factory=_providers(key))
 
 
 NO_SDK_RETRIES = ModelSettings(max_retries=0)   # thử lại do reliability lo (một chính sách) — SDK OpenAI / Anthropic mặc định tự thử 2 lần

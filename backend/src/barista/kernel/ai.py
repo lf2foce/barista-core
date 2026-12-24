@@ -1,4 +1,4 @@
-"""MỘT LƯỢT MODEL cho gói (bề mặt ``barista.api.ai`` 1.2.0 — 0149): MỘT lượt model qua công tắc AI + hạn mức tháng của công ty, ghi lượt dùng vào ``core.ai_usage`` — gói không tự dựng
+"""MỘT LƯỢT MODEL cho gói (bề mặt ``barista.api.ai`` 1.2.0 — 0149; vẽ ảnh 2.24): MỘT lượt model qua công tắc AI + hạn mức tháng của công ty, ghi lượt dùng vào ``core.ai_usage`` — gói không tự dựng
 model, không tự ghi hạn mức. Công ty tắt AI / hết hạn mức ⇒ ``Denied`` (lý do người đọc được), không gửi gì ra nhà cung cấp model."""
 
 import math
@@ -11,7 +11,7 @@ from barista.kernel.executor import Ctx, Prep
 
 async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type: type[T], category: str, modules: list[str],
                  model: Any = None, usage: Any = None, thinking: Literal["low", "medium", "high"] | None = None,
-                 tools: Sequence[Callable[..., Awaitable[Any]]] = (), max_requests: int = 3) -> T:
+                 tools: Sequence[Callable[..., Awaitable[Any]]] = (), max_requests: int = 3, timeout_s: float = 180.0) -> T:
     """``ctx``: ngữ cảnh handler, hoặc — tốt hơn cho lệnh ghi — bước chuẩn bị ``Prep`` của ``Module.command(prepare=…)`` (ADR 0200): model chạy khi KHÔNG
     giữ giao dịch / khoá dòng nào. Gọi trong handler vẫn được (lượt dùng ghi sau khi handler trả kết nối, không mượn thêm kết nối).
     ``usage``: ``RunUsage`` do bên gọi đưa vào để ĐỌC số token của lượt (vd đo chi phí của một bước) — không đưa thì lõi tự dựng.
@@ -23,6 +23,8 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     tiến trình này bằng quyền người gọi — tra dữ liệu qua ``prep.query`` / ``ctx.call``, không giữ giao dịch, không ghi. Model không cần công cụ ⇒ một
     lượt như cũ. ``max_requests``: số lượt gọi model tối đa của cả lượt (mỗi vòng gọi công cụ thêm một lượt, 2–6); vượt ⇒ ``Invalid``, không trả nửa
     chừng. Lượt dùng AI, chi phí và quyết toán ghế tính trên cả các vòng.
+    ``timeout_s`` (api 2.24): hạn của MỘT lần gọi model; kể cả thử lại thì không quá hai lần số đó. Trước đây không có hạn: nhà cung cấp mở kết nối rồi im
+    (gặp 24/12/2026, hơn 4 phút) là màn của người dùng treo theo. Việc ngắn có người đang chờ nên đặt thấp (20–30).
 
     Chỉ trong lượt có NGƯỜI (review 09/11): quyền hệ thống (vòng quét, bên nghe sự kiện, ``call_system``) mang ``ai=True`` mặc định, không có hạn
     mức của công ty và không ghi được lượt dùng theo người ⇒ từ chối, không để gói đi vòng công tắc AI / hạn mức. Chạy thử (thẻ đề xuất) ⇒ từ chối:
@@ -61,7 +63,7 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     try:
         extra: dict[str, Any] = {"tools": [Tool(f, takes_ctx=False) for f in tools]} if tools else {}
         result = await make_agent(m, instructions=instructions, output_type=output_type, **extra).run(
-            prompt, usage=used, model_settings=ModelSettings(thinking=thinking) if thinking else None,  # type: ignore[typeddict-item]
+            prompt, usage=used, model_settings=ModelSettings(timeout=timeout_s, request_timeout=2 * timeout_s, **({"thinking": thinking} if thinking else {})),  # type: ignore[typeddict-item]
             usage_limits=UsageLimits(request_limit=max_requests) if tools else None)
         ok, msgs = True, result.new_messages()
         return result.output
@@ -79,3 +81,66 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
             cost = metering.cost_usd(msgs) if ok else None
             spent = hold[1] if cost is None else math.ceil(cost * settings.ai_vnd_per_usd)
             await seat_gate.mark(p, p.seat_id, hold[0], "settle", kind="model", amount=spent)
+
+
+ASPECTS = ("1:1", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "16:9", "9:16", "21:9")
+
+
+async def image(ctx: Prep, prompt: str, *, category: str, modules: list[str], aspect: str = "1:1", references: Sequence[bytes] = (), model: Any = None) -> bytes:
+    """MỘT ẢNH do AI vẽ theo lời tả (api 2.24): cùng công tắc AI, hạn mức và sổ lượt dùng như ``run`` — gói không tự nối nhà cung cấp ảnh. Chỉ trong bước chuẩn
+    bị (``Prep``, ngoài giao dịch) của một NGƯỜI. Trả nội dung ảnh (PNG / JPEG, cạnh dài khoảng 1.300 px); gói tự cất bằng ``files.put``.
+    ``aspect``: tỷ lệ khung, một trong ``ASPECTS``. ``references``: ảnh mẫu kèm theo (sửa ảnh, giữ nhân vật). ``model``: chỉ cho test.
+    AI tắt / hết hạn mức / bản cài không có model vẽ ⇒ ``Denied``; nhà cung cấp từ chối lời tả ⇒ ``Invalid`` (đổi lời tả); quá hạn, quá tải ⇒ ``Invalid``."""
+    import asyncio
+    import time
+
+    from pydantic_ai import BinaryImage, ImageGenerationResult, ImageGenerator
+    from pydantic_ai.exceptions import ContentFilterError
+    from pydantic_ai.usage import RunUsage
+
+    from barista.agent import reliability
+    from barista.agent import usage as metering
+    from barista.agent.llm import AIDisabled, image_model_for
+    from barista.config import settings
+
+    p = ctx.p
+    if aspect not in ASPECTS:
+        raise ValueError(f"aspect phải là một trong {', '.join(ASPECTS)}")
+    if p.system or p.user_id is None or p.seat_id is not None:
+        raise Denied("Vẽ ảnh chỉ chạy trong thao tác của một người")
+    if not isinstance(ctx, Prep):
+        raise Denied("Vẽ ảnh ở bước chuẩn bị (prepare=) — ngoài giao dịch, không trong handler")
+    try:
+        m = image_model_for(p, model)
+    except AIDisabled as e:
+        raise Denied(str(e)) from None
+    images = [BinaryImage(data=b, media_type=_image_type(b)) for b in references]
+    started, used, cost, failure, name = time.monotonic(), RunUsage(), None, None, m.model_name
+
+    async def draw() -> ImageGenerationResult:
+        async with asyncio.timeout(settings.image_timeout_s):
+            return await ImageGenerator(m).generate(prompt, images=images, settings={"aspect_ratio": aspect})  # type: ignore[typeddict-item]
+
+    try:
+        got = await reliability.call_with_retry(draw, pol=reliability.policy(2), label="vẽ ảnh")
+        used.incr(got.usage)
+        used.requests, name = 1, got.model_name or name
+        try:
+            cost = got.cost().total_price
+        except Exception:   # model chưa có trong bảng giá ⇒ không báo số đoán
+            cost = None
+        return got.image.data
+    except ContentFilterError as e:
+        failure = e
+        raise Invalid("Lời tả này không vẽ được — tả lại cảnh khác, tránh người có thật và nội dung nhạy cảm") from None
+    except Exception as e:
+        failure = e
+        if reliability.classify(e) in reliability.RETRYABLE:
+            raise Invalid("Máy vẽ đang bận — thử lại sau ít phút") from None
+        raise
+    finally:
+        await metering.record(p, surface="work", category=category, modules=modules, usage=used, model=name, ok=failure is None, started=started, priced=cost, error=failure)
+
+
+def _image_type(data: bytes) -> str:
+    return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"

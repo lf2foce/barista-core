@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_api_key_file: str = ""
     llm_api_key_var: str = ""
+    # Model VẼ ẢNH cho gói (``barista.api.ai.image``, 2.24): "provider:model", khoá theo nhà cung cấp như trên; "" = bản cài không có vẽ ảnh.
+    image_model: str = "google:gemini-3.1-flash-lite-image"   # 3,5 giây, ~0,034 USD một ảnh (đo 24/12/2026); gemini-nano-banana-2.1: 17 giây, ~0,048 USD
+    image_timeout_s: float = 90.0
     # Độ bền khi gọi model (agent/reliability.py, runbook 15): lỗi TẠM (429, 5xx / quá tải, quá hạn, rớt kết nối) thử lại ở mức MỘT lần gọi model —
     # lùi theo cấp số nhân + nhiễu, theo Retry-After của nhà cung cấp; tổng số lần (kể cả lần đầu) và trần thời gian chờ có hạn. Không thử lại
     # lỗi khoá / cấu hình, nội dung bị bộ lọc an toàn chặn, yêu cầu sai.
