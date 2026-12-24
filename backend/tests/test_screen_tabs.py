@@ -32,7 +32,7 @@ async def test_the_menu_shows_one_entry_per_group_and_every_tab_stays_reachable(
     assert [t["key"] for t in by_key["cash_moves"]["tab_group"]] == ["cash_moves", "cash_brief", "unapplied", "out_lines", "line_answers"]
     assert "tab_of" not in by_key["cash_moves"]
     assert by_key["out_lines"]["tab_of"] == "cash_moves" and by_key["out_lines"]["tab_group"] == by_key["cash_moves"]["tab_group"]
-    assert {a["command"] for a in by_key["out_lines"]["row_actions"]} == {"acct.ignore_out_line"}
+    assert {a["command"] for a in by_key["out_lines"]["row_actions"]} == {"acct.ignore_out_line", "acct.record_own_transfer"}
     assert by_key["payouts"]["tab_group"][0] == {"key": "payouts", "title": "Lệnh chi"}
     assert {"transfer_slips", "remittances"} <= {t["key"] for t in by_key["payouts"]["tab_group"]}
     menu = [s["key"] for s in acct["screens"] if "tab_of" not in s]

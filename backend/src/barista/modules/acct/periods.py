@@ -3,6 +3,11 @@
 Khoá kỳ: mốc ở ``ledger.period_locks`` (sổ cái của lõi — thao tác qua ``kernel/ledger``), chặn ở trigger của DB. ``acct.lock_period`` chỉ TIẾN mốc
 (≤ hôm nay); ``acct.reopen_period`` LÙI mốc qua chuỗi duyệt ``period_reopen`` của gói (người xin không tự duyệt, trợ lý không gọi).
 
+Gói lập sổ được hỏi TRƯỚC khi khoá (ADR 0295, điểm cắm ``acct.period_lock_guard``): nhận {entity_id, entity_code, since, through}, trả {block: [chữ], warn: [chữ]}
+hoặc ``None``. ``block`` = số trên sổ SAI (khoá là khoá cái sai) ⇒ không khoá; muốn khoá vẫn phải nêu lý do và người khác duyệt (chuỗi ``period_lock_override``,
+mặc định giám đốc). ``warn`` = thiếu thông tin ⇒ vẫn khoá, câu trả lời nêu ra. Khoá theo lô đầu kỳ và ngày chuyển hệ thống không hỏi: đó là số của sổ cũ đã
+đối chiếu tổng kiểm, gói chưa có gì để kiểm.
+
 Đầu kỳ: dòng nhập (Excel / tay — ``acct.add_opening_line``) vào bản nháp dưới một MÃ LÔ; ``acct.open_balances`` kiểm rồi ghi cả lô một lần, ngày cắt
 ``D``. Hai loại dòng, hai hàng rào chống ghi đôi:
 * KHOẢN CÒN MỞ theo bên (phải thu / phải trả / ứng) — bắt buộc khai MIỀN sở hữu (module có hợp đồng sổ phụ với Tài chính: bên gọi khai trong
@@ -47,6 +52,7 @@ from barista.api import (
 from barista.kernel import ledger, registry
 from barista.modules.acct import G_BOOK, m
 from barista.modules.acct.common import CODE_ALPHABET, locked_message, own_number
+from barista.modules.acct.ledger_detail import BANK, bank_for, side_of, tag_bank
 
 EQUITY = "equity:opening"
 SOURCE = "acct.opening_batch"   # nguồn bút toán sổ cái của mọi dòng đầu kỳ (và bút toán đảo lô)
@@ -80,6 +86,16 @@ class LockPeriod(Input):
     locked_through: Day | None = field("Khoá tới hết ngày", None, example="31/10/2026", placeholder="Hết tháng trước",
                                        help="Không ghi / sửa được bút toán có ngày hạch toán từ ngày này trở về trước")
     reason: str = field("Ghi chú", "", max_length=300, example="Đã nộp số liệu tháng 10")
+    override_reason: str = field("Lý do vẫn khoá khi sổ còn lỗi", "", max_length=500, group="Thêm chi tiết", example="Chênh do số cũ, đã báo kiểm toán",
+                                 help="Chỉ cần khi hệ thống báo sổ còn lỗi: gửi người có quyền duyệt, duyệt xong mới khoá")
+
+
+async def lock_findings(ctx: Ctx, eid: UUID, since: date | None, through: date) -> tuple[list[str], list[str]]:
+    """(lỗi chặn khoá, điều cần lưu ý) mà các gói lập sổ báo cho đoạn sắp khoá — quyền hệ thống: người khoá không thấy hết dữ liệu của gói thì vẫn bị chặn."""
+    code = (await entities.names(ctx))[str(eid)]["code"]
+    parts = await ctx.plugs("acct.period_lock_guard", system=True, entity_id=eid, entity_code=code, since=since, through=through)
+    block, warn = ([str(x) for p in parts for x in p.get(k) or []] for k in ("block", "warn"))
+    return block, warn
 
 
 @m.command("lock_period", resource="acct", action="manage", title="Khoá kỳ kế toán", agent="deny")
@@ -88,9 +104,40 @@ async def lock_period(ctx: Ctx, inp: LockPeriod) -> dict[str, Any]:
     MISA của kỳ đã khoá không đổi nữa. Lùi mốc: acct.reopen_period (có duyệt)."""
     eid = await entities.resolve(ctx, inp.entity_code)
     through = inp.locked_through or today().replace(day=1) - timedelta(days=1)   # 0225: không hỏi thứ máy đoán được — mặc định khoá tới hết tháng trước
+    cur = await ledger.locked_through(ctx, eid)
+    block, warn = await lock_findings(ctx, eid, cur + timedelta(days=1) if cur else None, through) if cur is None or through > cur else ([], [])
+    if block and not inp.override_reason.strip():
+        raise Invalid(f"Chưa khoá: sổ còn {len(block)} lỗi. " + " · ".join(block[:6]) + (f" · và {len(block) - 6} lỗi khác" if len(block) > 6 else "")
+                      + ". Sửa rồi khoá lại; vẫn cần khoá thì ghi “Lý do vẫn khoá khi sổ còn lỗi” để xin duyệt")
+    if block:
+        why = inp.override_reason.strip()
+        aid = await ctx.request_approval(
+            chain="period_lock_override", command="acct.apply_lock_period", input={"entity_id": eid, "from_through": cur, "locked_through": through, "reason": why},
+            summary=f"Khoá kỳ tới {through:%d/%m/%Y} khi sổ còn {len(block)} lỗi — {why}",
+            preview={"title": f"Khoá kỳ tới hết {through:%d/%m/%Y} khi sổ còn lỗi", "reason": why, "warnings": block,
+                     "changes": [{"label": "Khoá tới hết ngày", "before": f"{cur:%d/%m/%Y}" if cur else "Chưa khoá", "after": f"{through:%d/%m/%Y}"}]})
+        return {"approval_id": aid, "status": "pending", "summary": "Sổ còn lỗi: đã gửi xin duyệt khoá kỳ"}
     old = await ledger.lock_through(ctx, entity=eid, through=through, reason=inp.reason)
-    return {"entity_id": eid, "locked_through": through, "previous": old,
-            "summary": f"Đã khoá kỳ tới hết {through:%d/%m/%Y}"}
+    return {"entity_id": eid, "locked_through": through, "previous": old, "warnings": warn,
+            "summary": f"Đã khoá kỳ tới hết {through:%d/%m/%Y}" + (f". Cần lưu ý: {' · '.join(warn[:6])}" if warn else "")}
+
+
+class ApplyLock(Input):
+    entity_id: UUID
+    from_through: date | None = None
+    locked_through: date
+    reason: str
+
+
+@m.command("apply_lock_period", resource="acct", action="manage", title="Khoá kỳ sau duyệt", internal=True, agent="deny")
+async def apply_lock_period(ctx: Ctx, inp: ApplyLock) -> dict[str, Any]:
+    """Chạy sau khi duyệt đủ: khoá dù gói lập sổ còn báo lỗi; lý do lưu cùng mốc khoá, người duyệt ở phiếu. Mốc đã đổi từ lúc xin ⇒ dừng."""
+    if not ctx.p.approved_by:
+        raise Denied("Khoá kỳ khi sổ còn lỗi cần phiếu đã được người khác duyệt")
+    if await ledger.locked_through(ctx, inp.entity_id) != inp.from_through:
+        raise Conflict("Mốc khoá đã đổi từ lúc xin — xin lại theo mốc hiện tại")
+    await ledger.lock_through(ctx, entity=inp.entity_id, through=inp.locked_through, reason=f"Khoá khi sổ còn lỗi (đã duyệt): {inp.reason}")
+    return {"entity_id": inp.entity_id, "locked_through": inp.locked_through, "summary": f"Đã khoá kỳ tới hết {inp.locked_through:%d/%m/%Y} theo phiếu duyệt"}
 
 
 @m.cutover("lock_before_cut", "Khoá kỳ kế toán tới hết ngày trước ngày chuyển", order=20, resource="acct",
@@ -183,6 +230,8 @@ class OpeningLine(Input):
     kind: str = field("Loại dòng", options=KINDS, example="Số dư tài khoản")
     account: str = field("Tài khoản sổ cái", "", max_length=80, example="cash:bank", group="Thêm chi tiết",
                          help="Dòng số dư: số hiệu tài khoản của công ty (211, 3411) hoặc mã tài khoản. Phải thu: tài khoản phải thu (trống = phải thu khách hàng). Phải trả / ứng: để trống")
+    bank_account: str = field("Tài khoản ngân hàng", "", options_query="acct.bank_account_options", max_length=40, group="Thêm chi tiết",
+                              help="Dòng số dư tiền gửi: của tài khoản ngân hàng nào — công ty có nhiều tài khoản thì mỗi tài khoản một dòng")
     domain: str = field("Miền sở hữu", "", max_length=40, example="", group="Thêm chi tiết",
                         help="Khoản còn mở: module sở hữu khoản (module đó mới cấn trừ / thu được). Dòng số dư tài khoản: để trống")
     party_id: UUID | None = field("Bên nhận", None, options_query="parties.options", help="Phải trả / đang ứng: cá nhân / tổ chức trong danh mục")
@@ -244,12 +293,16 @@ async def add_opening_line(ctx: Ctx, inp: OpeningLine) -> dict[str, Any]:
             if inp.party_id is None:
                 raise Invalid("Phải trả / đang ứng cần bên nhận trong danh mục")
             await ctx.call_as("parties.resolve_for_payment", ctx.p, party_id=inp.party_id)   # id người dùng nêu: kiểm bằng quyền người nhập (0125)
+    from barista.modules.acct.bank import bank_account
+    bank = await bank_account(ctx, inp.bank_account)
+    if bank is not None and account != BANK:
+        raise Invalid("Tài khoản ngân hàng chỉ ghi ở dòng số dư tiền gửi ngân hàng")
     lid = await ctx.val(
         """INSERT INTO acct.opening_lines (batch, kind, account, domain, party_id, party, label, ref, debit_vnd, credit_vnd, issued_on, due_on,
-                                          created_by)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, core.me()) RETURNING id""",
+                                          bank_account_id, created_by)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, core.me()) RETURNING id""",
         (batch, inp.kind, account, domain, inp.party_id, inp.party.strip(), inp.label.strip(), inp.ref.strip(), debit, credit, inp.issued_on,
-         inp.due_on))
+         inp.due_on, bank["id"] if bank else None))
     return {"line_id": lid, "batch": batch}
 
 
@@ -306,7 +359,8 @@ class OpenBalances(Input):
 
 async def _check_fences(ctx: Ctx, rows: list[dict[str, Any]], eid: UUID, cut: date) -> None:
     accounts = [r["account"] for r in rows if r["kind"] == "account"]
-    if dup := sorted({a for a in accounts if accounts.count(a) > 1}):
+    slots = [(r["account"], r["bank_account_id"]) for r in rows if r["kind"] == "account"]   # tiền gửi: mỗi tài khoản ngân hàng một dòng (0295)
+    if dup := sorted({a for a, b in slots if slots.count((a, b)) > 1 or (b is None and accounts.count(a) > 1)}):
         raise Invalid(f"Một tài khoản chỉ một dòng đầu kỳ: {', '.join(dup)}")
     if accounts:
         had = {r["account"] for r in await ctx.all(
@@ -409,6 +463,8 @@ async def _post_line(ctx: Ctx, batch: dict[str, Any], n: int, r: dict[str, Any])
     # ngày hạch toán = ngày cắt D của lô (trigger khoá kỳ kiểm D > mốc)
     jid = (await ledger.post(ctx, key=key, memo=memo, source=SOURCE, ref=batch["code"], entity=batch["entity_id"], on=batch["cut_on"],
                             lines=[(control, amount), (EQUITY, -amount)])).journal_id
+    if control == BANK:
+        await tag_bank(ctx, jid, side_of(amount), r["bank_account_id"] or await bank_for(ctx, batch["entity_id"]))
     if pid is not None:
         await ctx.exec("UPDATE acct.payables SET journal_id = %s WHERE id = %s", (jid, pid))
     await ctx.exec("UPDATE acct.opening_lines SET batch_id = %s, journal_key = %s WHERE id = %s", (batch["id"], key, r["id"]))

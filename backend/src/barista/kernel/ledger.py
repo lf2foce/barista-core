@@ -256,15 +256,17 @@ async def journal_lines(ctx: Ctx, date_from: Any, date_to: Any, entity: UUID | N
 
 async def journal_page(ctx: Ctx, date_from: date, date_to: date, entity: UUID | None, after: tuple[date, UUID] | None, limit: int) -> list[dict[str, Any]]:
     """Dòng bút toán của tối đa ``limit`` BÚT TOÁN có ngày hạch toán trong kỳ, sau con trỏ ``after`` = (ngày, mã bút toán) — trang đủ bút toán cho
-    hợp đồng đọc sổ cái của gói (0245): một bút toán không bị cắt giữa hai trang. Thứ tự (ngày hạch toán, mã bút toán)."""
+    hợp đồng đọc sổ cái của gói (0245): một bút toán không bị cắt giữa hai trang. Thứ tự (ngày hạch toán, mã bút toán). ``origin_*``: bút toán gốc mà
+    dòng thuộc về (bút toán đảo ⇒ bút toán bị đảo, ``reversal``) — để tra chi tiết (0295)."""
     return await ctx.all(
         """WITH js AS (SELECT j.id, j.posted_on FROM ledger.journals j
                        WHERE j.posted_on BETWEEN %(f)s AND %(t)s AND (%(e)s::uuid IS NULL OR j.entity_id = %(e)s)
                          AND (%(cd)s::date IS NULL OR (j.posted_on, j.id) > (%(cd)s::date, %(cj)s::uuid))
                        ORDER BY j.posted_on, j.id LIMIT %(n)s)
            SELECT j.id AS journal_id, j.posted_on, j.entity_id, j.memo, j.source, j.source_ref,
-                  a.code, a.name, a.kind, a.owner_user_id, p.amount_vnd
-           FROM js JOIN ledger.journals j ON j.id = js.id JOIN ledger.postings p ON p.journal_id = j.id JOIN ledger.accounts a ON a.id = p.account_id
+                  a.code, a.name, a.kind, a.owner_user_id, p.amount_vnd,
+                  coalesce(o.id, j.id) AS origin_id, coalesce(o.idempotency_key, j.idempotency_key) AS origin_key, o.id IS NOT NULL AS reversal
+           FROM js JOIN ledger.journals j ON j.id = js.id LEFT JOIN ledger.journals o ON o.id = j.reverses JOIN ledger.postings p ON p.journal_id = j.id JOIN ledger.accounts a ON a.id = p.account_id
            ORDER BY js.posted_on, js.id, p.amount_vnd DESC, p.id""",
         {"f": date_from, "t": date_to, "e": entity, "cd": after[0] if after else None, "cj": after[1] if after else None, "n": limit})
 
@@ -287,6 +289,19 @@ async def balances_on(ctx: Ctx, on: date, entity: UUID | None = None) -> list[di
            ORDER BY a.kind, a.code""", {"on": on, "e": entity})
 
 
+async def entry_balances(ctx: Ctx, on: date, entity: UUID | None, *, codes: tuple[str, ...], prefixes: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Số dư hết ngày ``on`` của các tài khoản nêu ra, chia theo BÚT TOÁN GỐC và chiều (bút toán đảo gộp vào bút toán nó đảo; đã triệt tiêu ⇒ không trả) — để
+    module chủ tài khoản gom tiếp theo chi tiết của mình (0295). Tổng các dòng của một tài khoản = ``balances_on``."""
+    return await ctx.all(
+        """SELECT j.entity_id, a.code, a.name, a.kind, coalesce(o.id, j.id) AS origin_id, coalesce(o.idempotency_key, j.idempotency_key) AS origin_key, false AS reversal,
+                  sum(p.amount_vnd)::bigint AS amount_vnd
+           FROM ledger.accounts a JOIN ledger.postings p ON p.account_id = a.id JOIN ledger.journals j ON j.id = p.journal_id
+           LEFT JOIN ledger.journals o ON o.id = j.reverses
+           WHERE (a.code = ANY(%(c)s) OR a.code LIKE ANY(%(p)s)) AND j.posted_on <= %(on)s AND (%(e)s::uuid IS NULL OR j.entity_id = %(e)s)
+           GROUP BY 1, 2, 3, 4, 5, 6, (p.amount_vnd > 0) = (o.id IS NULL) HAVING sum(p.amount_vnd) <> 0""",
+        {"c": list(codes), "p": [f"{x}%" for x in prefixes], "on": on, "e": entity})
+
+
 async def used_accounts(ctx: Ctx, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
     """Tài khoản của công ty thuộc các loại ``kinds`` đã có bút toán: ``{code, name}``."""
     return await ctx.all("""SELECT a.code, a.name FROM ledger.accounts a
@@ -305,6 +320,7 @@ async def entry(ctx: Ctx, journal_id: UUID) -> dict[str, Any] | None:
     """MỘT bút toán đủ đầu và dòng: ``{id, key, posted_on, at, memo, source, source_ref, entity_id, created_by, reverses, reversed_by, lines: [{code, name,
     kind, owner_user_id, amount_vnd}]}`` (dương = Nợ, Nợ trước). Người không thấy sổ cả công ty (RLS) ⇒ ``None``."""
     j = await ctx.one("""SELECT j.id, j.idempotency_key AS key, j.posted_on, j.at, j.memo, j.source, j.source_ref, j.entity_id, j.created_by, j.reverses,
+                                coalesce((SELECT o.idempotency_key FROM ledger.journals o WHERE o.id = j.reverses), j.idempotency_key) AS origin_key,
                                 (SELECT r.id FROM ledger.journals r WHERE r.reverses = j.id) AS reversed_by
                          FROM ledger.journals j WHERE j.id = %s""", (journal_id,))
     if j is None:

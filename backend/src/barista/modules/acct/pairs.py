@@ -18,6 +18,7 @@ from uuid import UUID
 from barista.api import Ctx, Invalid, NotFound
 from barista.kernel import ledger
 from barista.modules.acct.common import CODE_ALPHABET
+from barista.modules.acct.ledger_detail import tag_bank
 
 DUE, OWED = "ic_due", "ic_owed"
 PREFIXES = (DUE, OWED)
@@ -68,6 +69,7 @@ class Leg:
     lines: list[tuple[str, int]]
     source: str
     memo: str
+    bank_account: UUID | None = None   # chân có dòng tiền gửi: ra từ tài khoản ngân hàng nào (0295)
 
 
 async def post(ctx: Ctx, pair_key: str, legs: list[Leg]) -> list[ledger.Posted]:
@@ -76,8 +78,11 @@ async def post(ctx: Ctx, pair_key: str, legs: list[Leg]) -> list[ledger.Posted]:
     if len({leg.entity for leg in legs}) < 2:
         raise Invalid("Cặp công nợ nội bộ cần hai pháp nhân khác nhau")
     await refuse_locked(ctx, [(leg.entity, leg.on) for leg in legs])
-    return [await ledger.post(ctx, key=leg.key, memo=leg.memo[:300], source=leg.source, ref=pair_key, lines=leg.lines, entity=leg.entity, on=leg.on)
-            for leg in legs]
+    posted = [await ledger.post(ctx, key=leg.key, memo=leg.memo[:300], source=leg.source, ref=pair_key, lines=leg.lines, entity=leg.entity, on=leg.on)
+              for leg in legs]
+    for leg, got in zip(legs, posted, strict=True):
+        await tag_bank(ctx, got.journal_id, "out", leg.bank_account)
+    return posted
 
 
 async def record(ctx: Ctx, *, pair_key: str, kind: str, creditor: UUID, debtor: UUID, amount: int, on: date, line_key: str, doc: str = "",

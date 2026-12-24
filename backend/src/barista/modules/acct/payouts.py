@@ -21,6 +21,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import m, slips
+from barista.modules.acct.ledger_detail import bank_for, bank_note, tag_bank
 
 PAYOUT_STATUS = {"pending_transfer": "Chờ chuyển khoản", "transferred": "Đã chuyển", "cancelled": "Đã huỷ", "unknown": "Cần tra soát"}
 
@@ -34,6 +35,8 @@ class ConfirmPayout(Input):
     payout_id: UUID = field("Lệnh chi", hidden=True)
     bank_ref: str = field("Mã giao dịch ngân hàng", max_length=100)
     transferred_on: Day | None = field("Ngày chuyển", None, placeholder="Hôm nay")
+    bank_account: str = field("Chuyển từ tài khoản", "", options_query="acct.bank_account_options", max_length=40, placeholder="Theo sao kê, hoặc tài khoản duy nhất",
+                              help="Pháp nhân có nhiều tài khoản ngân hàng thì chọn, để sổ khớp với sao kê từng ngân hàng")
 
 
 async def _confirm_basis(ctx: Ctx, inp: ConfirmPayout) -> dict[str, str]:
@@ -59,13 +62,15 @@ async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
     if p["status"] not in ("pending_transfer", "unknown"):
         raise Invalid("Lệnh chi đã huỷ")
     await slips.consume(ctx, p, inp.bank_ref)   # chứng từ đang ghép phải khớp số tiền + mã giao dịch — rồi thành bằng chứng của lần chuyển này (ADR 0280)
-    await ledger.post(ctx, key=f"acct.payout:{p['id']}", memo=f"Chuyển khoản {p['label'].lower()} ({inp.bank_ref})", source="acct.payout",
+    account = await bank_for(ctx, p["entity_id"], inp.bank_account, bank_ref=inp.bank_ref)
+    got = await ledger.post(ctx, key=f"acct.payout:{p['id']}", memo=f"Chuyển khoản {p['label'].lower()} ({inp.bank_ref})", source="acct.payout",
                       ref=inp.bank_ref, lines=[("payout:clearing", p["amount_vnd"]), ("cash:bank", -p["amount_vnd"])], entity=p["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
+    await tag_bank(ctx, got.journal_id, "out", account)
     await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s AND kind = 'payout'",
                    (inp.bank_ref, inp.transferred_on or today(), p["id"]))
     ctx.emit("acct.payout_transferred", payout_id=p["id"], source=p["source"], source_ref=p["source_ref"], amount_vnd=p["amount_vnd"])
-    return {"payout_id": p["id"], "status": "transferred"}
+    return {"payout_id": p["id"], "status": "transferred", **await bank_note(ctx, p["entity_id"], account)}
 
 
 @m.query("payouts", resource="acct", title="Lệnh chi", min_scope="all")
@@ -226,6 +231,8 @@ class ConfirmRemittance(Input):
     remittance_id: UUID = field("Lệnh chi", hidden=True)
     bank_ref: str = field("Mã giao dịch ngân hàng", max_length=100)
     transferred_on: Day | None = field("Ngày chuyển", None, placeholder="Hôm nay")
+    bank_account: str = field("Chuyển từ tài khoản", "", options_query="acct.bank_account_options", max_length=40, placeholder="Theo sao kê, hoặc tài khoản duy nhất",
+                              help="Pháp nhân có nhiều tài khoản ngân hàng thì chọn, để sổ khớp với sao kê từng ngân hàng")
 
 
 async def _remit_basis(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, str]:
@@ -240,13 +247,16 @@ async def confirm_remittance(ctx: Ctx, inp: ConfirmRemittance) -> dict[str, Any]
     if r["status"] != "pending_transfer":
         raise Invalid(f"Lệnh chi đang “{REMIT_STATUS[r['status']]}”")
     await slips.consume(ctx, r, inp.bank_ref)
-    await ledger.post(ctx, key=f"acct.remit_paid:{r['id']}", memo=f"Chuyển trả {r['payee_name']} ({inp.bank_ref})", source="acct.remittance_paid",
+    account = await bank_for(ctx, r["entity_id"], inp.bank_account, bank_ref=inp.bank_ref)
+    got = await ledger.post(ctx, key=f"acct.remit_paid:{r['id']}", memo=f"Chuyển trả {r['payee_name']} ({inp.bank_ref})", source="acct.remittance_paid",
                       ref=inp.bank_ref, lines=[("payout:clearing", r["amount_vnd"]), ("cash:bank", -r["amount_vnd"])], entity=r["entity_id"],
                       on=inp.transferred_on or today())   # ngày chuyển khoản
+    await tag_bank(ctx, got.journal_id, "out", account)
     await ctx.exec("UPDATE acct.payouts SET status = 'transferred', bank_ref = %s, transferred_on = %s WHERE id = %s AND kind = 'remittance'",
                    (inp.bank_ref, inp.transferred_on or today(), r["id"]))
     ctx.emit("acct.remittance_changed", remittance_id=r["id"], source=r["source"], source_ref=r["source_ref"], status="transferred")
-    return {"remittance_id": r["id"], "status": "transferred", "summary": f"Đã chuyển {dong(r['amount_vnd'])} cho {r['payee_name']}"}
+    return {"remittance_id": r["id"], "status": "transferred", "summary": f"Đã chuyển {dong(r['amount_vnd'])} cho {r['payee_name']}",
+            **await bank_note(ctx, r["entity_id"], account)}
 
 
 @m.query("remittances", resource="acct", title="Chi trả tiền thu hộ", min_scope="all")

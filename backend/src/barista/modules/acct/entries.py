@@ -8,6 +8,7 @@ Gói lập sổ sách chỉ cần mở ``acct.entry`` với ``journal`` mà hợ
 """
 
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from barista.api import Ctx, Input, NotFound, can_run, entities, field, story, u
 from barista.kernel import ledger
 from barista.modules.acct import m
 from barista.modules.acct.common import _UUID_RE, _misa_account, own_number
+from barista.modules.acct.ledger_detail import BANK, OWN_TRANSFER, describe
 
 type Target = tuple[str, str, dict[str, Any]]   # (nhãn nút, truy vấn, đầu vào)
 type Finder = Callable[[Ctx, UUID], Awaitable[Target | None]]
@@ -53,7 +55,7 @@ ORIGINS: dict[str, Finder] = {
     **dict.fromkeys(("acct.prepare", "acct.payout", "acct.cancel", "acct.remit", "acct.remit_paid"), _payout),
     **dict.fromkeys(("acct.recognize", "acct.adjust", "acct.offset", "acct.recover", "acct.recovery_claim",
                      "acct.recovery_release"), _payable),
-    "acct.cashin": _line, "acct.deduct": _line,
+    "acct.cashin": _line, "acct.deduct": _line, OWN_TRANSFER: _line,
     "acct.invoice": _invoice, "acct.invoice_cancel": _invoice, "acct.invoice_adjust": _invoice,
     **dict.fromkeys(("acct.ar", "acct.ar_void", "acct.payment", "acct.payment_reversal", "acct.debit", "acct.credit"), _receivable),
     "acct.opening_batch": _opening, "acct.opening_batch.reverse": _opening,
@@ -83,6 +85,18 @@ async def origin(ctx: Ctx, key: str) -> Target | None:
     return found if found and can_run(ctx.p, found[1]) else None
 
 
+UNKNOWN_BANK = "Chưa rõ tài khoản ngân hàng nào"
+
+
+def _detail_text(code: str, d: dict[str, Any]) -> str:
+    """Hàm thuần: chi tiết của một dòng trên trang bút toán — khách, mã khoản, hạn; hoặc tài khoản ngân hàng."""
+    if owed := d["receivable"]:
+        return f"{(d['party'] or {}).get('name') or 'Chưa rõ khách'} · {owed['code']} · hạn {date.fromisoformat(owed['due_on']):%d/%m/%Y}"
+    if bank := d["bank"]:
+        return " ".join(x for x in (bank["label"] or bank["bank"] or bank["code"], f"({bank['account_no']})" if bank["account_no"] else "") if x)
+    return UNKNOWN_BANK if code == BANK else ""
+
+
 class EntryRef(Input):
     journal_id: UUID = field("Bút toán", hidden=True)
 
@@ -94,8 +108,10 @@ async def entry(ctx: Ctx, inp: EntryRef) -> dict[str, Any]:
     if j is None:
         raise NotFound("Không thấy bút toán này")
     mapping = await ctx.all("SELECT ledger_prefix, misa_account FROM acct.account_map")
+    origin_id, reversal = j["reverses"] or j["id"], j["reverses"] is not None
+    more = await describe(ctx, [{**r, "origin_id": origin_id, "origin_key": j["origin_key"], "reversal": reversal} for r in j["lines"]])
     rows = [{"id": i, "account": own_number(r["code"]) or _misa_account(r["code"], mapping), "name": r["name"], "debit": max(int(r["amount_vnd"]), 0) or None,
-             "credit": max(-int(r["amount_vnd"]), 0) or None} for i, r in enumerate(j["lines"])]
+             "credit": max(-int(r["amount_vnd"]), 0) or None, "detail": _detail_text(r["code"], d)} for i, (r, d) in enumerate(zip(j["lines"], more, strict=True))]
     links: list[dict[str, Any]] = []
     if got := await origin(ctx, j["key"]):
         links.append({"title": got[0], "query": got[1], "input": got[2]})
@@ -104,13 +120,15 @@ async def entry(ctx: Ctx, inp: EntryRef) -> dict[str, Any]:
             links.append({"title": label, "query": "acct.entry", "input": {"journal_id": str(other)}})
     company = (await entities.names(ctx)).get(str(j["entity_id"]), {}).get("name", "")
     by = await ctx.val("SELECT name FROM core.users WHERE id = %s", (j["created_by"],)) if j["created_by"] else None
-    blocks = [ui.b_table(ui.table(rows, [ui.col("account", "Tài khoản"), ui.col("name", "Tên tài khoản", width=300), ui.col("debit", "Nợ", "money"),
+    blocks = [ui.b_table(ui.table(rows, [ui.col("account", "Tài khoản"), ui.col("name", "Tên tài khoản", width=300),
+                                        *([ui.col("detail", "Chi tiết", width=260)] if any(r["detail"] for r in rows) else []), ui.col("debit", "Nợ", "money"),
                                         ui.col("credit", "Có", "money")]))]
     if j["reversed_by"]:
         blocks.insert(0, ui.b_callout("warn", "Bút toán này đã bị đảo", "Số của nó và của bút toán đảo triệt tiêu nhau."))
     if not links and j["key"].split(":")[0] not in NO_RECORD:
         blocks.append(ui.b_text("Bút toán do gói ngành ghi; gói chưa có trang để mở hồ sơ gốc, hoặc bạn không có quyền xem hồ sơ đó."))
-    return ui.card(j["memo"] or "Bút toán", blocks, icon="list.bullet.rectangle", open=links, subtitle=" · ".join(
+    return ui.card(j["memo"] or "Bút toán", blocks, icon="list.bullet.rectangle", open=links, actions=[
+        ui.act("acct.set_entry_bank_account", "Ghi tài khoản ngân hàng", {"journal_id": str(origin_id)})] if any(r["detail"] == UNKNOWN_BANK for r in rows) else [], subtitle=" · ".join(
         x for x in (f"{j['posted_on']:%d/%m/%Y}", f"Chứng từ {j['source_ref']}" if j["source_ref"] else "", company, f"Người ghi: {by}" if by else "") if x))
 
 

@@ -55,12 +55,12 @@ from barista.kernel import ledger
 from barista.modules.acct import G_OUT, G_REPORT, G_SETUP, USE_COST_OBJECTS, m
 from barista.modules.acct.common import locked_message
 from barista.modules.acct.corrections import _day, _need_approval, _need_books, categories, category_of
+from barista.modules.acct.ledger_detail import BANK, bank_for, tag_bank
 from barista.modules.acct.settlements import _accounts, _balances, _lock
 from barista.modules.acct.vat import LAW, VAT_ON, split
 
 INPUT = "tax:vat_input"
 CASH = "cash:on_hand"
-BANK = "cash:bank"
 ledger.declare({INPUT: ("Thuế GTGT đầu vào được khấu trừ", "asset"), CASH: ("Tiền mặt", "asset")})
 
 MODE = {"paid": "Đã trả ngay", "payable": "Ghi nợ nhà cung cấp"}
@@ -503,6 +503,8 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
         credit = pay_account
     jid = (await ledger.post(ctx, key=f"acct.bill:{bid}", memo=f"Chi phí: {label}"[:300], source="acct.bill", ref=doc_no or ref, entity=eid, on=on,
                             lines=[*debit.items(), (credit, -total)])).journal_id
+    if credit == BANK:
+        await tag_bank(ctx, jid, "out", account["id"] if account else await bank_for(ctx, eid, bank_ref=inp.bank_ref))
     if inp.mode == "payable":
         assert party is not None
         payable_id = await ctx.val(   # phiếu của nghĩa vụ = source_ref (mã phiếu chi phí); số chứng từ ở acct.bills

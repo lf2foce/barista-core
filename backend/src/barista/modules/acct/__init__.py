@@ -52,6 +52,7 @@ Pack("finance", "Tài chính",
      chains=(("settlement_payment", "Chi nghĩa vụ", ({"kind": "role", "role": "director"},)),
              ("remittance", "Chi trả tiền thu hộ / hoàn cọc", ({"kind": "role", "role": "director"},)),
              ("period_reopen", "Mở lại kỳ kế toán đã khoá", ({"kind": "role", "role": "director"},)),
+             ("period_lock_override", "Khoá kỳ khi sổ còn lỗi", ({"kind": "role", "role": "director"},)),   # 0295: gói lập sổ báo lỗi mà vẫn khoá
              # 0156: sửa khoản phải thu / đảo phiếu thu là tiền đi ngược — người khác duyệt (người xin không tự duyệt)
              ("receivable_correction", "Sửa khoản phải thu / đảo phiếu thu", ({"kind": "role", "role": "director"},)),),
      approval_rules=(("acct.credit_receivable", "receivable_correction"), ("acct.debit_receivable", "receivable_correction"),
@@ -258,6 +259,7 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     goods,
     intercompany,
     invoices,
+    ledger_detail,
     ledger_read,
     periods,
     placements,

@@ -276,7 +276,12 @@ async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    (SELECT max(l.received_on) FROM acct.bank_lines l WHERE l.direction = 'in' AND l.bank_account_id = b.id) AS last_in,
                                    (SELECT max(o.received_on) FROM acct.bank_lines o WHERE o.direction = 'out' AND o.bank_account_id = b.id) AS last_out
                             FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id ORDER BY b.active DESC, b.code""")
+    from barista.modules.acct.ledger_detail import BANK, split_balances
+    books = [r for r in await split_balances(ctx, today(), None) if r["code"] == BANK] if ctx.p.can("ledger", "read") else []
+    on_book = {r["bank"]["code"]: r["balance"] for r in books if r["bank"]}
+    unknown = sum(r["balance"] for r in books if not r["bank"])
     for r in rows:
+        r["book_vnd"] = on_book.get(r["code"], 0) if books else None
         cols = r.pop("columns") or {}
         r["format"] = " · ".join(f"{MAPPED[k].removeprefix('Cột ')}: {', '.join(v)}" for k, v in cols.items() if k in MAPPED) or "Tên cột hay gặp"
         r["state"] = "on" if r.pop("active") else "off"
@@ -285,11 +290,12 @@ async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                                                        ("signed", "signed"), ("memo", "memo"), ("party", "payer"), ("ref", "bank_ref"))})
     return ui.table(rows, [
         ui.col("code", "Mã"), ui.col("label", "Tên gọi"), ui.col("bank", "Ngân hàng"), ui.col("account_no", "Số tài khoản"), ui.col("entity", "Pháp nhân"),
-        ui.col("papers", "Giấy tờ", "badge", labels={"yes": "In trên giấy"}, tones={"yes": "blue"}),
+        ui.col("book_vnd", "Số dư trên sổ", "money"), ui.col("papers", "Giấy tờ", "badge", labels={"yes": "In trên giấy"}, tones={"yes": "blue"}),
         ui.col("format", "Mẫu cột sao kê", width=320), ui.col("last_in", "Tiền vào gần nhất", "date"), ui.col("last_out", "Tiền ra gần nhất", "date"),
         ui.col("state", "Trạng thái", "badge", labels={"on": "Đang dùng", "off": "Ngừng"}, tones={"on": "green", "off": "gray"}),
     ], title="Tài khoản ngân hàng", empty="Chưa khai tài khoản ngân hàng — thêm để nạp sao kê nhiều ngân hàng, xem tiền vào / ra theo tài khoản",
-        note="Mẫu cột là dữ liệu công ty: file sao kê của ngân hàng ghi tên cột thế nào thì khai đúng tên đó. Nạp sao kê ở màn Đối soát sao kê.")
+        note=(f"Sổ cái còn {dong(unknown)} tiền gửi chưa rõ thuộc tài khoản nào: mở bút toán đó và bấm Ghi tài khoản ngân hàng. " if unknown else "")
+        + "Mẫu cột là dữ liệu công ty: file sao kê của ngân hàng ghi tên cột thế nào thì khai đúng tên đó. Nạp sao kê ở màn Đối soát sao kê.")
 
 
 @m.query("config_bank_accounts", resource="acct", title="Cấu hình: tài khoản ngân hàng", min_scope="all", agent="deny")
@@ -335,6 +341,9 @@ async def add_out_line(ctx: Ctx, *, account: dict[str, Any] | None, entity: UUID
            VALUES ('out', %s, %s, %s, %s, %s, %s, %s, core.me(), %s)
            ON CONFLICT (tenant_id, direction, bank_ref) WHERE bank_ref <> '' DO NOTHING RETURNING id""",
         (account["id"] if account else None, entity, paid_on, amount, memo, payee, bank_ref, source))
+    if lid and account and bank_ref:
+        from barista.modules.acct.ledger_detail import tag_from_statement
+        await tag_from_statement(ctx, entity, bank_ref, account["id"])
     return {"out_line_id": lid} if lid else {"skipped": f"mã giao dịch {bank_ref} đã nạp"}
 
 
@@ -869,7 +878,8 @@ m.screens("accounting", (
            desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, slow=True, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
            tab_of="payouts", tab="Cảnh báo chi"),
     Screen("out_lines", "Tiền ra theo sao kê", "arrow.up.forward.square", "acct.out_lines", group=G_OUT, tab_of="cash_moves", tab="Tiền ra",
-           row_actions=(A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}),)),
+           row_actions=(A("acct.record_own_transfer", "Chuyển sang tài khoản khác của công ty", bind={"out_line_id": "id"}, when={"state": ["unmatched"]}),
+                        A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}))),
 ), rank=21)
 m.screens("settings", (
     Screen("bank_accounts", "Tài khoản ngân hàng", "building.columns", "acct.bank_accounts", group=G_SETUP, pinnable=False,

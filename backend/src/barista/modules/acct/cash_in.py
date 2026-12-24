@@ -23,6 +23,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import m, pairs
 from barista.modules.acct.common import line_left, locked_message, receivable_subject
+from barista.modules.acct.ledger_detail import bank_for, tag_bank
 from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
 # ── Tiền vào: một giao dịch ngân hàng = một dòng; phiếu thu = phần phân bổ của dòng (quyết định 0057) ──
@@ -69,10 +70,11 @@ async def _accept(ctx: Ctx, line: dict[str, Any]) -> None:
     """Tiền đã vào tài khoản ⇒ ghi sổ đủ số tiền MỘT lần cho dòng (chống lặp theo dòng)."""
     if line["accepted_at"] is not None:
         return
-    await ledger.post(ctx, key=f"acct.cashin:{line['id']}", memo=f"Tiền về {line['bank_ref'] or line['memo'][:60]}", source="acct.cashin",
+    got = await ledger.post(ctx, key=f"acct.cashin:{line['id']}", memo=f"Tiền về {line['bank_ref'] or line['memo'][:60]}", source="acct.cashin",
                       ref=line["bank_ref"], lines=[("cash:bank", line["amount_vnd"]), ("unapplied:bank", -line["amount_vnd"])],
                       entity=line["entity_id"],   # tiền vào tài khoản ngân hàng của pháp nhân nào ⇒ sổ pháp nhân đó (0099)
                       on=line["received_on"])     # 0119: ngày TIỀN VỀ của dòng sao kê, không phải ngày kế toán bấm
+    await tag_bank(ctx, got.journal_id, "in", line.get("bank_account_id") or await bank_for(ctx, line["entity_id"]))
     line["accepted_at"] = await ctx.val("UPDATE acct.bank_lines SET accepted_at = now() WHERE id = %s AND direction = 'in' RETURNING accepted_at", (line["id"],))
 
 

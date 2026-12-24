@@ -27,6 +27,7 @@ from barista.kernel import ledger, registry
 from barista.modules.acct import m
 from barista.modules.acct.cash_in import _accept, _cash_line
 from barista.modules.acct.common import line_left, locked_message
+from barista.modules.acct.ledger_detail import bank_for, tag_bank
 from barista.modules.acct.payouts import _owned_accounts
 
 ledger.declare({
@@ -69,6 +70,7 @@ class Place(Input):
     interest_vnd: int = 0               # open: lãi đang nợ lúc nạp; settle: lãi đối tác tính trên biên bản
     deposit_key: str = ""               # apply_deposit: deposit:<khoá> của khoản cọc khách (khoản phải thu của chính module gọi)
     bank_ref: str = ""                  # pay: mã giao dịch ngân hàng (tham chiếu bút toán)
+    bank_account: str = ""              # pay (2.29): mã / số tài khoản ngân hàng tiền đi ra; trống = suy từ sao kê cùng mã giao dịch, hoặc tài khoản duy nhất
     penalty_vnd: int = 0                # settle
     accrued_vnd: int = 0                # settle: phần lãi đã dồn được tất toán (≤ số đang dồn)
     adjustment_vnd: int = 0             # settle: đối tác trừ thêm (+) / cộng lại (−)
@@ -122,12 +124,14 @@ async def place(ctx: Ctx, inp: Place) -> dict[str, Any]:
     entity = inp.entity_id or await entities.default(ctx)
     if msg := await locked_message(ctx, entity, inp.on):
         raise Invalid(msg)
+    account = await bank_for(ctx, entity, inp.bank_account, bank_ref=inp.bank_ref) if inp.kind == "pay" else None
     await _ensure(ctx, placed, interest, inp.label)
     if inp.kind == "open":
         await ledger.ensure_account(ctx, "equity:opening", *ledger.ACCOUNTS["equity:opening"])
     posted = await ledger.post(ctx, key=key, memo=inp.label[:300], source="acct.place",
                                           ref=(inp.bank_ref or f"{inp.source}:{inp.source_ref}")[:200], lines=lines, on=inp.on, entity=entity,
                                           limits={c: v for c, v in limits.items() if any(c == x for x, _ in lines)})
+    await tag_bank(ctx, posted.journal_id, "out", account)
     return {"journal_id": posted.journal_id, "created": posted.created}
 
 

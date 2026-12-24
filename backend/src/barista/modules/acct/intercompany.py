@@ -39,6 +39,7 @@ from barista.modules.acct import G_BOOK, m, pairs
 from barista.modules.acct.cash_in import _accept
 from barista.modules.acct.common import line_left
 from barista.modules.acct.corrections import _need_approval, _need_books, category_of
+from barista.modules.acct.ledger_detail import bank_for
 
 PAIR = "acct.intercompany_pair"   # loại hồ sơ (ADR 0270): lệnh trên cặp mang khoá của dòng gốc của cặp
 MANUAL = {k: v for k, v in pairs.KIND.items() if k in ("service_invoice", "paid_on_behalf", "netting")}
@@ -64,6 +65,8 @@ class RecordPair(Input):
                                  help="Hoá đơn dịch vụ: doanh thu của bên xuất — trống = doanh thu dịch vụ")
     expense_category: str = field("Khoản chi (bên nợ)", "", options_query="acct.expense_category_options", group="Thêm chi tiết",
                                   help="Hoá đơn dịch vụ / trả hộ: chi phí của bên nợ — trống = chi phí khác")
+    bank_account: str = field("Trả từ tài khoản", "", options_query="acct.bank_account_options", max_length=40, group="Thêm chi tiết",
+                              help="Trả hộ: tiền ra từ tài khoản ngân hàng nào của bên trả")
     line_key: str = field("Mã dòng", "", max_length=200, group="Thêm chi tiết", placeholder="Máy đặt theo chứng từ",
                           help="Gửi lại cùng mã ⇒ không ghi lần hai. Trống = loại + hai pháp nhân + chứng từ")
 
@@ -75,6 +78,7 @@ async def _legs(ctx: Ctx, inp: RecordPair, cr: UUID, dr: UUID, on: date, pair_ke
     source, what = f"{pairs.SOURCE}.{inp.kind}", f"{MANUAL[inp.kind]}: {inp.reason.strip()}" + (f" ({inp.doc.strip()})" if inp.doc.strip() else "")
     income = (await category_of(ctx, inp.income_category, "in"))["account"] if inp.income_category.strip() else "revenue:services"
     expense = (await category_of(ctx, inp.expense_category, "out"))["account"] if inp.expense_category.strip() else "expense:other"
+    account = await bank_for(ctx, cr, inp.bank_account) if inp.kind == "paid_on_behalf" else None
     if inp.kind == "service_invoice":
         cr_lines, dr_lines = [(cr_due, x), (income, -x)], [(expense, x), (dr_owed, -x)]
     elif inp.kind == "paid_on_behalf":   # bên cho nợ đã trả tiền thật từ tài khoản ngân hàng; chi phí thuộc bên nợ
@@ -85,7 +89,7 @@ async def _legs(ctx: Ctx, inp: RecordPair, cr: UUID, dr: UUID, on: date, pair_ke
             if x > min(due, owed):
                 raise Invalid(f"Cấn trừ {dong(x)} vượt phần cấn được ở sổ bên {side} ({await _code(ctx, book)}: phải thu {dong(due)}, phải trả {dong(owed)})")
         cr_lines, dr_lines = [(cr_owed, x), (cr_due, -x)], [(dr_owed, x), (dr_due, -x)]
-    return [pairs.Leg(f"acct.ic:{pair_key}:cr", cr, on, cr_lines, source, what), pairs.Leg(f"acct.ic:{pair_key}:dr", dr, on, dr_lines, source, what)]
+    return [pairs.Leg(f"acct.ic:{pair_key}:cr", cr, on, cr_lines, source, what, account), pairs.Leg(f"acct.ic:{pair_key}:dr", dr, on, dr_lines, source, what)]
 
 
 @m.command("intercompany_record",
@@ -177,7 +181,8 @@ async def intercompany_settle(ctx: Ctx, inp: SettlePair) -> dict[str, Any]:
     what = f"Thanh toán nội bộ {p_code} → {r_code}"
     await pairs.post(ctx, pair_key, [
         pairs.Leg(f"acct.ic:{pair_key}:cr", receiver, inl["received_on"], [("unapplied:bank", x), (r_due, -x)], f"{pairs.SOURCE}.settlement", what),
-        pairs.Leg(f"acct.ic:{pair_key}:dr", payer, out["received_on"], [(p_owed, x), ("cash:bank", -x)], f"{pairs.SOURCE}.settlement", what)])
+        pairs.Leg(f"acct.ic:{pair_key}:dr", payer, out["received_on"], [(p_owed, x), ("cash:bank", -x)], f"{pairs.SOURCE}.settlement", what,
+                  out["bank_account_id"] or await bank_for(ctx, payer))])
     pid = await pairs.record(ctx, pair_key=pair_key, kind="settlement", creditor=receiver, debtor=payer, amount=x, on=inl["received_on"],
                        line_key=f"settle:{pair_key}", doc=inl["bank_ref"] or out["bank_ref"], reason=what, in_line=inl["id"], out_line=out["id"])
     allocated = inl["allocated_vnd"] + x   # phần phân bổ của dòng vào cặp thanh toán — nơi ghi duy nhất của loại phân bổ này (MONEY-INVARIANTS)
