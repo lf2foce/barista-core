@@ -14,6 +14,7 @@ import pytest
 
 from barista import seed
 from barista.kernel import executor, loader, regulations
+from barista.kernel.clock import today
 from barista.kernel.principal import Principal, system_principal
 from tests.conftest import ok, owner_val, q
 
@@ -69,7 +70,7 @@ def test_every_shipped_version_loads_and_cites_its_basis() -> None:
             assert all(r.basis and r.status in regulations.STATUS for r in v.obligations), (pack, v.version)
             assert all(len(p["basis"]) > 20 and p["status"] in regulations.STATUS and p["label"] for p in v.params.values()), (pack, v.version)
             assert v.params or v.obligations, (pack, v.version)
-            assert v.published_on <= date.today(), (pack, v.version)                      # ngày phát hành không ở tương lai (không lách cờ hồi tố)
+            assert v.published_on <= today(), (pack, v.version)                           # giờ công ty, không phải giờ máy chạy test; ngày phát hành không ở tương lai (không lách cờ hồi tố)
             assert not v.retroactive or v.retroactive_reason, (pack, v.version)
             if v.obligations:
                 assert v.calendar_basis, (pack, v.version)
