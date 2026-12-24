@@ -301,6 +301,19 @@ async def journal_of(ctx: Ctx, journal_id: UUID, source: str) -> dict[str, Any] 
                             FROM ledger.journals j WHERE j.id = %s AND j.source = %s""", (journal_id, source))
 
 
+async def entry(ctx: Ctx, journal_id: UUID) -> dict[str, Any] | None:
+    """MỘT bút toán đủ đầu và dòng: ``{id, key, posted_on, at, memo, source, source_ref, entity_id, created_by, reverses, reversed_by, lines: [{code, name,
+    kind, owner_user_id, amount_vnd}]}`` (dương = Nợ, Nợ trước). Người không thấy sổ cả công ty (RLS) ⇒ ``None``."""
+    j = await ctx.one("""SELECT j.id, j.idempotency_key AS key, j.posted_on, j.at, j.memo, j.source, j.source_ref, j.entity_id, j.created_by, j.reverses,
+                                (SELECT r.id FROM ledger.journals r WHERE r.reverses = j.id) AS reversed_by
+                         FROM ledger.journals j WHERE j.id = %s""", (journal_id,))
+    if j is None:
+        return None
+    j["lines"] = await ctx.all("""SELECT a.code, a.name, a.kind, a.owner_user_id, p.amount_vnd FROM ledger.postings p JOIN ledger.accounts a ON a.id = p.account_id
+                                  WHERE p.journal_id = %s ORDER BY p.amount_vnd < 0, p.id""", (journal_id,))
+    return j
+
+
 async def pairs_of(ctx: Ctx, sources: tuple[str, ...], date_from: date, date_to: date, limit: int = 2000) -> list[dict[str, Any]]:
     """Bút toán MỘT CẶP Nợ / Có của các nguồn ``sources`` trong kỳ, mới nhất trước: tài khoản và tên hai bên, số tiền, đã bị đảo chưa."""
     return await ctx.all(

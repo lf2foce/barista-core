@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1267 thao tác (365 nội bộ) · 28 bên nghe sự kiện.
+17 gói · 31 module · 1268 thao tác (365 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -31,7 +31,7 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (28 file) | 86 | 118 | 74 |
+| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (29 file) | 86 | 119 | 74 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin/` (14 file) | 47 | 61 | 15 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -67,7 +67,7 @@
 
 ### `acct` — Kế toán
 
-- **Mã:** `acct/__init__.py`, `acct/asklinks.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/expenses.py`, `acct/find.py`, `acct/goods.py`, `acct/integrity.py`, `acct/intercompany.py`, `acct/invoices.py`, `acct/ledger_read.py`, `acct/pairs.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/slips.py`, `acct/vat.py`, `acct/vietqr.py`, `acct/vouchers.py`
+- **Mã:** `acct/__init__.py`, `acct/asklinks.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/entries.py`, `acct/expenses.py`, `acct/find.py`, `acct/goods.py`, `acct/integrity.py`, `acct/intercompany.py`, `acct/invoices.py`, `acct/ledger_read.py`, `acct/pairs.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/slips.py`, `acct/vat.py`, `acct/vietqr.py`, `acct/vouchers.py`
 - **Tài nguyên quyền:** `acct`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `acct.advances_left` ← `pay`

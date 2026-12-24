@@ -3,6 +3,7 @@
 import { ChevronRight, Phone } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import * as fmt from "@/lib/format";
+import { openInput, opens } from "@/lib/form";
 import type { Column, Json, Kpi, Row, TablePage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Pill, Spinner } from "@/components/primitives";
@@ -108,8 +109,8 @@ export function DataTable({
   page,
   selected,
   onSelect,
-  onOpen,
-  onActivate,
+  onOpen: openGiven,
+  onActivate: activateGiven,
   onMore,
   findable = false,
 }: {
@@ -124,6 +125,11 @@ export function DataTable({
   /** Màn không có ô tìm phía máy chủ: bảng dài có ô lọc các dòng ĐÃ TẢI (như app Mac / iPhone). */
   findable?: boolean;
 }) {
+  const desk = useDesk();
+  // bảng tự khai đường mở dòng (server `open`, 2.27) mà nơi vẽ không giao cách mở riêng ⇒ bấm một lần là mở: bảng trong thẻ, trang mở từ một con số
+  const own = page.open && !openGiven ? (r: Row) => desk.openPage(page.open!.query, openInput(page.open!.bind, r), page.open!.title) : undefined;
+  const onOpen = openGiven ?? own, onActivate = activateGiven ?? own;
+  const canOpen = (r: Row) => !own || opens(page.open!.bind, r);
   const [busy, setBusy] = useState(false);
   const [term, setTerm] = useState("");
   // Vẽ dần (đo 18/11/2026: màn 1.000–2.000 dòng × 10+ cột = hàng chục nghìn ô DOM, trình duyệt khựng vài giây lúc mở). Dữ liệu vẫn đủ (ô số, xuất
@@ -178,13 +184,13 @@ export function DataTable({
           // bảng nhiều cột tiền: số to phải kèm tên cột (không thì "Đầu kỳ" bị đọc thành "Cuối kỳ"); chỗ còn lại nhường cột khác 0
           const others = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge");
           const rest = (moneys.length > 1 && others.length > 4 ? others.filter((x) => fmt.toNumber(x.v) !== 0) : others).slice(0, 4);
-          const on = selected === row.id;
+          const on = selected === row.id, openable = canOpen(row);
           return (
             <li key={row.id}>
               <button type="button" aria-pressed={onSelect ? on : undefined} className={cn("flex w-full flex-col gap-1 px-2 py-2.5 text-left outline-none focus-visible:bg-accent", on && "bg-primary/10")}
                 onClick={() => {
-                  if (onActivate) { onSelect?.(row.id); onActivate(row); }
-                  else if (onOpen) { onSelect?.(row.id); onOpen(row); }
+                  if (onActivate && openable) { onSelect?.(row.id); onActivate(row); }
+                  else if (onOpen && openable) { onSelect?.(row.id); onOpen(row); }
                   else onSelect?.(on ? null : row.id);
                 }}>
                 <span className="flex items-start justify-between gap-2">
@@ -216,27 +222,27 @@ export function DataTable({
         </thead>
         <tbody>
           {rows.map((row) => {
-            const on = selected === row.id;
+            const on = selected === row.id, openable = canOpen(row);
             return (
               <tr
                 key={row.id}
-                tabIndex={onSelect ? 0 : undefined}
+                tabIndex={onSelect || (onOpen && openable) ? 0 : undefined}
                 aria-selected={onSelect ? on : undefined}
                 onClick={(e) => {
-                  if (onActivate && !(e.metaKey || e.ctrlKey || e.shiftKey)) {
+                  if (onActivate && openable && !(e.metaKey || e.ctrlKey || e.shiftKey)) {
                     onSelect?.(row.id);   // vẫn chọn: thanh thao tác của dòng còn đó sau khi đóng chi tiết
                     onActivate(row);
                   } else onSelect?.(on ? null : row.id);
                 }}
-                onDoubleClick={() => !onActivate && onOpen?.(row)}   // bấm-một-lần đã mở ⇒ bấm đúp không mở lần hai
+                onDoubleClick={() => !onActivate && openable && onOpen?.(row)}   // bấm-một-lần đã mở ⇒ bấm đúp không mở lần hai
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && onOpen) onOpen(row);
+                  if (e.key === "Enter" && onOpen && openable) onOpen(row);
                   if (e.key === " " && onSelect) {
                     e.preventDefault();
                     onSelect(on ? null : row.id);
                   }
                 }}
-                className={cn("group/row outline-none focus-visible:bg-accent", onActivate ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
+                className={cn("group/row outline-none focus-visible:bg-accent", onActivate && openable ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
               >
                 {columns.map((c) => (
                   <td key={c.key} className={cn("h-10 border-b border-border/60 px-3 py-1.5 align-middle group-last/row:border-b-0", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
@@ -245,9 +251,9 @@ export function DataTable({
                 ))}
                 {onOpen ? (
                   <td className="border-b border-border/60 px-1 align-middle group-last/row:border-b-0">
-                    <button type="button" aria-label="Mở chi tiết" className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(e) => { e.stopPropagation(); onOpen(row); }}>
+                    {openable ? <button type="button" aria-label="Mở chi tiết" className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(e) => { e.stopPropagation(); onOpen(row); }}>
                       <ChevronRight className="size-4" />
-                    </button>
+                    </button> : null}
                   </td>
                 ) : null}
               </tr>

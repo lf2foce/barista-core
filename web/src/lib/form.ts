@@ -112,6 +112,11 @@ export function openInput(bind: Record<string, string>, row: Row): Input {
   return input;
 }
 
+/** Dòng có mở được không: đủ mọi giá trị mà đường mở cần. Dòng cộng dồn (số dư đầu kỳ, kết chuyển tính thêm) không có hồ sơ riêng ⇒ không bấm được. */
+export function opens(bind: Record<string, string>, row: Row): boolean {
+  return Object.values(bind).every((col) => row.values[col] !== null && row.values[col] !== undefined);
+}
+
 /**
  * Lệnh xong ⇒ thẻ kết quả nên mở (vd "Soạn bản tư vấn gửi khách" ⇒ papers.view). Ưu tiên `shows` của form nếu server công bố; chưa có ⇒ quy
  * ước theo khoá trong output (`paper_id` ⇒ giấy tờ vừa soạn).

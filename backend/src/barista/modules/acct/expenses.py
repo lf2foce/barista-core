@@ -650,7 +650,10 @@ class ExpenseFilter(Input):
 @m.query("expenses", resource="acct", title="Phiếu chi phí", min_scope="all")
 async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
     t = today()
-    a, b = inp.date_from or t.replace(day=1), inp.date_to or t
+    a, b, state = inp.date_from or t.replace(day=1), inp.date_to or t, inp.state
+    if inp.bill_id:   # mở đúng MỘT phiếu (từ con số, bút toán, ô tìm): kỳ và trạng thái của màn không được giấu nó
+        a = b = await ctx.val("SELECT bill_on FROM acct.bills WHERE id = %s", (inp.bill_id,)) or t
+        state = ""
     eid = await entities.resolve(ctx, inp.entity_code) if inp.entity_code.strip() else None
     rows = await ctx.all(
         """SELECT b.id, b.bill_on, b.supplier_name, b.doc_no, b.ref, b.memo, b.mode, b.total_vnd, b.vat_vnd, b.input_vnd, b.vat_treatment, b.vat_note,
@@ -664,7 +667,7 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
              AND b.bill_on BETWEEN %(a)s AND %(b)s AND (%(e)s::uuid IS NULL OR b.entity_id = %(e)s)
              AND (%(s)s = '' OR (%(s)s = 'active') = (b.cancelled_on IS NULL))
              AND (%(q)s = '' OR concat_ws(' ', b.supplier_name, b.doc_no, b.ref, b.memo) ILIKE '%%' || %(q)s || '%%')
-           ORDER BY b.bill_on DESC, b.created_at DESC LIMIT 2000""", {"bill_id": inp.bill_id, "a": a, "b": b, "e": eid, "s": inp.state, "q": inp.q.strip()})
+           ORDER BY b.bill_on DESC, b.created_at DESC LIMIT 2000""", {"bill_id": inp.bill_id, "a": a, "b": b, "e": eid, "s": state, "q": inp.q.strip()})
     left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id = ANY(%s)", ([r["payable_id"] for r in rows if r["payable_id"]],))} \
         if any(r["payable_id"] for r in rows) else {}
     names = await categories(ctx, "out") if rows else {}

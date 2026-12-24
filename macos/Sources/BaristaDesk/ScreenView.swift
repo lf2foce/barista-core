@@ -1858,7 +1858,11 @@ struct OpenSheet: View {
             case .table(let t)?:
                 if !t.note.isEmpty { Text(t.note).font(.t12).foregroundStyle(.secondary) }
                 if t.rows.isEmpty { EmptyState(t.empty) }
-                else { DataTable(page: t, selection: .constant([]), menu: { _ in EmptyView() }, open: { _ in }) }
+                else {
+                    DataTable(page: t, selection: .constant([]), menu: { row in
+                        if let req = t.openRow?.request(row) { Button(req.title.isEmpty ? "Mở" : req.title) { go(req) } }
+                    }, open: { row in if let req = t.openRow?.request(row) { go(req) } })
+                }
             case nil: if error == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
         }

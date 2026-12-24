@@ -252,6 +252,7 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     bank,
     corrections,
     dossier,
+    entries,
     expenses,
     find,
     goods,

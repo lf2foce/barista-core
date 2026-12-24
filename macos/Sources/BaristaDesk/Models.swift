@@ -198,6 +198,16 @@ struct OpenSpec: Decodable, Hashable {
     let query: String
     let bind: [String: String]
     let title: String
+
+    /// Trang mà một dòng của bảng mở ra. Dòng thiếu giá trị để mở (số dư đầu kỳ, kết chuyển tính thêm) không có hồ sơ riêng ⇒ `nil`, không bấm được.
+    func request(_ row: Row) -> OpenRequest? {
+        var input: Input = [:]
+        for (field, col) in bind {
+            guard let v = row.values[col], !v.isNull else { return nil }
+            input[field] = v
+        }
+        return OpenRequest(title: title, query: query, input: input)
+    }
 }
 
 // MARK: - Trang

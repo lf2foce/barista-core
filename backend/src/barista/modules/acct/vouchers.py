@@ -22,7 +22,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from barista.api import Action as A
-from barista.api import Conflict, Ctx, Day, Input, Invalid, Money, NotFound, Screen, SubjectRef, entities, field, today, ui
+from barista.api import Conflict, Ctx, Day, Input, Invalid, Money, NotFound, Open, Screen, SubjectRef, entities, field, today, ui
 from barista.kernel import ledger
 from barista.modules.acct import G_BOOK, m
 from barista.modules.acct.common import _misa_account, debtor, locked_message, own_code, own_number
@@ -218,9 +218,8 @@ async def subject_voucher(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
     v = await ledger.journal_of(ctx, inp.subject_id, SOURCE)
     if v is None:
         raise NotFound("Không thấy phiếu kế toán này")
-    day = v["posted_on"].isoformat()
     return {"title": f"Phiếu {v['source_ref']}: {v['memo']}", "owner_id": v["created_by"], "team_id": None, "state": "done" if v["reversed"] else "active",
-            "open": {"query": "acct.vouchers", "input": {"since": day, "until": day}}}
+            "open": {"query": "acct.entry", "input": {"journal_id": str(v["id"])}}}
 
 
 class VoucherFilter(Input):
@@ -249,6 +248,6 @@ async def vouchers(ctx: Ctx, inp: VoucherFilter) -> dict[str, Any]:
 m.screens("accounting", (
     Screen("vouchers", "Phiếu kế toán", "square.and.pencil", "acct.vouchers", min_scope="all", group=G_BOOK, tab_of="balances", tab="Phiếu kế toán",
            about="Bút toán kế toán tự ghi: khấu hao, phân bổ, vay, vốn góp, tài sản. Nhập được cả sổ Nhật ký chung từ Excel.",
-           actions=(A("acct.post_voucher", "Ghi phiếu", style="primary"),),
+           actions=(A("acct.post_voucher", "Ghi phiếu", style="primary"),), open=Open("acct.entry", {"journal_id": "id"}, "Bút toán"), row_click="open",
            row_actions=(A("acct.reverse_voucher", "Đảo phiếu", bind={"journal_id": "id"}, when={"state": ["posted"]}, style="destructive"),)),
 ), rank=41)

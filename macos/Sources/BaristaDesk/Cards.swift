@@ -381,12 +381,12 @@ struct CardView: View {
             // bảng của app tự ghép (0098) mang nút dòng + mở chi tiết: chuột phải / nhấn giữ một dòng ⇒ nút; nhấp đúp ⇒ mở chi tiết
             DataTable(page: t, selection: .constant([]), scrolls: false, menu: { row in
                 ForEach(t.rowActions.filter { $0.applies(to: row) }) { a in Button(a.title) { rowForm = FormRequest(action: a, row: row) } }
-                if let o = t.openRow { Divider(); Button(o.title.isEmpty ? "Mở" : o.title) { openRow(o, row) } }
-            }, open: { row in if let o = t.openRow { openRow(o, row) } },
+                if let req = t.openRow?.request(row) { Divider(); Button(req.title.isEmpty ? "Mở" : req.title) { open(req) } }
+            }, open: { row in if let req = t.openRow?.request(row) { open(req) } },
                       actions: { row in
                           var out = t.rowActions.filter { $0.applies(to: row) }
                               .map { a in RowAction(title: a.title, destructive: a.style == "destructive") { rowForm = FormRequest(action: a, row: row) } }
-                          if let o = t.openRow { out.append(RowAction(title: o.title.isEmpty ? "Mở" : o.title, destructive: false) { openRow(o, row) }) }
+                          if let req = t.openRow?.request(row) { out.append(RowAction(title: req.title.isEmpty ? "Mở" : req.title, destructive: false) { open(req) }) }
                           return out
                       },
                       limit: page.blocks.count > 1 ? (ScreenView.phone ? 5 : 8) : nil)
@@ -398,12 +398,6 @@ struct CardView: View {
 
     private func open(_ req: OpenRequest) {
         if let onOpen { onOpen(req) } else { opening = req }
-    }
-
-    private func openRow(_ o: OpenSpec, _ row: Row) {
-        var input: Input = [:]
-        for (field, col) in o.bind { input[field] = row.values[col] ?? .null }
-        open(OpenRequest(title: o.title, query: o.query, input: input))
     }
 
     @ViewBuilder private var toolbar: some View {

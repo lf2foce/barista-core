@@ -741,6 +741,8 @@ def visible_actions(p: Principal, out: Any) -> Any:
         res.pop("action")   # ô / mục bấm được (ui.field(action=) — 0251): người xem không chạy được lệnh ⇒ ô thường
     if "label" in res and isinstance(o := res.get("open"), dict) and "query" in o and not can_run(p, o["query"]):
         res.pop("open")   # ô dẫn sang trang người xem không mở được (vd màn Quản trị) ⇒ chữ thường, không lộ đường vào
+    if res.get("kind") == "table" and isinstance(o := res.get("open"), dict) and "query" in o and not can_run(p, o["query"]):
+        res.pop("open")   # đường mở của dòng bảng (ui.table(open=)): cùng luật
     return res
 
 

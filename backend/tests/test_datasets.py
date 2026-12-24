@@ -173,8 +173,8 @@ async def test_clicking_a_number_opens_exactly_the_rows_behind_it(who: Who) -> N
         got = await q(kt, kpi["drill"]["query"], **kpi["drill"]["input"])
         assert sum(r["value"] for r in got["rows"]) == total and len(got["rows"]) == got["total"] == count
     assert [r["value"] for r in got["rows"]] == [3_000_000] and got["rows"][0]["doc_no"] == f"{tag}-0"
-    bill = await q(kt, got["origin"]["query"], q=seller)
-    assert str(got["rows"][0]["open_id"]) in {str(r["id"]) for r in bill["rows"]}
+    bill = await q(kt, got["open"]["query"], **{field: str(got["rows"][0][key]) for field, key in got["open"]["bind"].items()})
+    assert [r["doc_no"] for r in bill["rows"]] == [f"{tag}-0"]                                        # bấm dòng ⇒ đúng một phiếu, ở kỳ nào cũng mở được
 
 
 async def test_source_rows_refuse_what_they_cannot_add_up_and_who_may_not_look_sees_none(who: Who) -> None:

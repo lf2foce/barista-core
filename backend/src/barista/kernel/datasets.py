@@ -274,7 +274,7 @@ async def rows(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
                     title=f"{ds.title}: dòng gốc", kpis=[ui.kpi(m.label, total, m.fmt, needs=m.needs), ui.kpi("Số dòng", len(got))], limit=MAX_ROWS,
                     empty="Không có dòng nào")
     if ds.rows.open:
-        page["origin"] = {"query": ds.rows.open[0], "field": ds.rows.open[1]}
+        page["open"] = ui.row_open(ds.rows.open[0], {ds.rows.open[1]: "open_id"}, "Hồ sơ gốc")
     return page
 
 

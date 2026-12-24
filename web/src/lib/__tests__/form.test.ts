@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { applies, buildInput, coerce, droppedScreenKeys, fixedInput, hiddenInitial, initialValues, menuChanged, prefillInput, missingRequired, openInput, rowClick, rowsOf, setCell, tapsOnlyAction, visibleFields } from "../form";
+import { applies, buildInput, coerce, droppedScreenKeys, fixedInput, hiddenInitial, initialValues, menuChanged, prefillInput, missingRequired, openInput, opens, rowClick, rowsOf, setCell, tapsOnlyAction, visibleFields } from "../form";
 import { newKey, nextKey } from "../idempotency";
-import type { ActionSpec, FieldSpec, FormSpec, Json, Manifest } from "../types";
+import type { ActionSpec, FieldSpec, FormSpec, Json, Manifest, Row } from "../types";
 
 const f = (key: string, over: Partial<FieldSpec> = {}): FieldSpec => ({ key, label: key, kind: "text", required: false, help: "", hidden: false, ...over });
 const action = (over: Partial<ActionSpec> = {}): ActionSpec => ({ command: "c", title: "t", style: "default", bind: {}, preset: {}, when: {}, importable: false, ...over });
@@ -68,6 +68,13 @@ describe("form", () => {
   });
   it("openInput lấy tham số từ cột của dòng", () => {
     expect(openInput({ lead_id: "id" }, row)).toEqual({ lead_id: "r1" });
+  });
+  it("dòng thiếu giá trị để mở thì không bấm được; chữ rỗng vẫn là một giá trị", () => {
+    const at = (values: Row["values"]) => ({ ...row, values });
+    expect(opens({ journal_id: "journal_id" }, at({ journal_id: "j1" }))).toBe(true);
+    expect(opens({ journal_id: "journal_id" }, at({ journal_id: null }))).toBe(false);
+    expect(opens({ journal_id: "journal_id" }, at({}))).toBe(false);
+    expect(opens({ account: "account", party: "who" }, at({ account: "131", who: "" }))).toBe(true);
   });
 });
 

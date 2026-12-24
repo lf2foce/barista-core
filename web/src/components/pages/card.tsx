@@ -104,7 +104,7 @@ function TableBlock({ page, onChanged, fill = false, bare = false }: { page: Tab
   const desk = useDesk();
   const [selected, setSelected] = useState<string | null>(null);
   const actions = page.row_actions ?? [];
-  const interactive = actions.length > 0 || !!page.open;
+  const interactive = actions.length > 0;   // chỉ có đường mở dòng ⇒ bấm một lần mở luôn (DataTable tự lo), không cần thanh thao tác
   const row = interactive ? (page.rows.find((r) => r.id === selected) ?? null) : null;
   const open = page.open ? (r: Row) => desk.openPage(page.open!.query, openInput(page.open!.bind, r), page.open!.title) : undefined;
   return (

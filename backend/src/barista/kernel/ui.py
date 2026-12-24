@@ -66,6 +66,11 @@ def need(resource: str | None, scope: str = "") -> str | None:
     return None if not resource else f"{resource}:{scope}" if scope else resource
 
 
+def row_open(query: str, bind: dict[str, str], title: str = "") -> dict[str, Any]:
+    """Đường mở của một dòng bảng: ``bind`` = {trường của truy vấn: khoá trong dòng}. Khoá không cần là cột đang hiện (vd mã bút toán để mở mà không vẽ)."""
+    return {"query": query, "bind": bind, "title": title}
+
+
 def col(key: str, label: str, fmt: str = "text", *, labels: dict[str, str] | None = None,
         tones: dict[str, str] | None = None, width: int | None = None, needs: Needs = None) -> dict[str, Any]:
     """``needs``: cột của một nhóm thông tin — người xem thiếu quyền ⇒ cột VÀ giá trị ``key`` của mọi dòng bị bỏ ở cửa ra (lớp 3)."""
@@ -110,18 +115,22 @@ def table(rows: list[dict[str, Any]], columns: list[dict[str, Any]], *, title: s
           kpis: list[dict[str, Any]] | None = None, empty: str = "Chưa có dữ liệu", row_key: str = "id",
           note: str = "", limit: int | None = None, views: dict[str, Any] | None = None,
           empty_actions: list[dict[str, Any]] | None = None, header: list[dict[str, Any]] | None = None,
-          paged_total: int | None = None, unavailable: dict[str, str] | None = None) -> dict[str, Any]:
+          paged_total: int | None = None, unavailable: dict[str, str] | None = None, open: dict[str, Any] | None = None) -> dict[str, Any]:
     """``empty_actions`` (``act(...)``): nút hiện dưới câu ``empty`` khi bảng không có dòng — việc nên làm tiếp (vd "Thêm người / phòng"); chỉ THÊM
     trường, app cũ chỉ hiện câu. Module chỉ khai nút người xem chạy được. ``limit``: giới hạn LIMIT của truy vấn — chạm trần thì ghi rõ để không ai tưởng đó là toàn bộ (số KPI cũng chỉ
     tính trên các dòng đang hiện). ``views``: góc nhìn khác của CÙNG các dòng (``views(...)``). ``header``: khối thẻ (``b_picker``, ``b_callout``…) vẽ
     TRÊN bảng — vd chọn mức đặt sẵn trước bảng chi tiết; chỉ THÊM trường, app chưa biết thì bỏ qua.
     ``unavailable`` (cơ chế lõi G2, rà 23/11/2026): ``{lệnh: lý do}`` — nút THANH CÔNG CỤ của màn cho lệnh đó hiện MỜ kèm lý do (vd chốt kỳ khi kỳ chưa
-    hết), thay vì để người bấm rồi mới báo lỗi. Truy vấn biết trạng thái nên truy vấn nói; lệnh vẫn tự kiểm (cửa chặn thật ở lệnh). App cũ bỏ qua."""
+    hết), thay vì để người bấm rồi mới báo lỗi. Truy vấn biết trạng thái nên truy vấn nói; lệnh vẫn tự kiểm (cửa chặn thật ở lệnh). App cũ bỏ qua.
+    ``open`` (``ui.row_open``, 2.27): mở trang của MỘT dòng — dùng cho bảng không có màn riêng (bảng trong thẻ, trang mở từ một con số); màn đã khai
+    ``Screen(open=)`` thì theo màn. Người xem không mở được truy vấn đó ⇒ cửa ra bỏ (``executor.visible_actions``)."""
     if limit is not None and len(rows) >= limit:
         cut = f"Đang hiện {limit:,} dòng đầu — lọc hẹp hơn để xem đủ.".replace(",", ".")
         note = f"{note} {cut}".strip()
     out = {"kind": "table", "title": title, "kpis": kpis or [], "columns": columns, "rows": rows, "row_key": row_key,
            "empty": empty, "note": note}
+    if open:
+        out["open"] = open
     if empty_actions and not rows:
         out["empty_actions"] = empty_actions
     if why := {k: v for k, v in (unavailable or {}).items() if v}:
