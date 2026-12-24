@@ -59,6 +59,19 @@ Huỷ giao dịch (luật duyệt: giám đốc) ⇒ trả căn, huỷ hoá đơ
 
 Tất cả là dữ liệu: quản trị đổi quyền / chuỗi duyệt / chính sách hoa hồng / trợ lý được làm gì trong app, không cần lập trình.
 
+### Việc, dự án, quy trình, luật tự động
+
+Bốn cách giao việc, một chỗ nhận: tới lượt ai thì hiện ở mục **Việc** của người đó, bấm xong ở đâu cũng là xong một việc (`flow.tasks`).
+
+| | Là gì | Ví dụ | Ở đâu |
+|---|---|---|---|
+| **Việc** | Một đầu việc, một người làm, một hạn | Gọi lại khách trước thứ Năm | Mục Việc |
+| **Dự án** (`flow.plans`, gói `project`) | Làm một lần, có đích và ngày kết thúc, nhiều việc của nhiều người | Mở bán đợt 2, triển khai phần mềm mới | Mục Dự án; bật theo công ty, tên hiện ra theo từ vựng công ty |
+| **Quy trình** (`flow.templates`, `flow.cases`) | Việc lặp lại theo mẫu, lần nào cũng đi qua từng ấy chặng | Nhận nhân viên mới | Mẫu ở Cài đặt › Mẫu quy trình |
+| **Luật tự động** (`flow.automations`) | Hệ thống tự nhắc hoặc tự tạo việc khi có sự kiện, tới ngày hoặc tới giờ | Quá ba ngày chưa gọi lại khách thì nhắc | Cài đặt › Luật tự động; công ty mới chưa có luật nào |
+
+"Kế hoạch" là tên cũ của dự án; trong code giữ tên `plan`. "Workflow" trong tài liệu kỹ thuật là workflow bền chạy bằng DBOS, xem [GLOSSARY.md](GLOSSARY.md).
+
 ## 4. Ba lớp an toàn
 
 1. **Quyền** — ma trận vai trò × tài nguyên (phạm vi + hành động), ép ở DB bằng RLS: lệnh quên lọc vẫn không lộ.
