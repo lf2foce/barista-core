@@ -344,3 +344,79 @@ async def test_0141_fresh_db_with_pgvector_gets_the_vector_column_and_index() ->
             assert bool(idx) == bool(has_vector)
     finally:
         await reset_schemas(URL)
+
+
+async def test_0295_entries_posted_before_the_upgrade_find_their_bank_account() -> None:
+    """finance/011: bút toán tiền gửi đã có lấy tài khoản ngân hàng từ hồ sơ gốc, rồi từ dòng sao kê cùng mã giao dịch, rồi từ tài khoản duy nhất của pháp
+    nhân. Không suy được thì để trống; bút toán đảo không có dòng riêng; mã giao dịch trùng ở công ty khác không dính sang."""
+    await _db()
+    try:
+        ran = await migrate(URL, until="finance/010_voucher_subject.sql")
+        assert ran[-1] == "finance/010_voucher_subject.sql"                      # sai tên thì chạy hết chuỗi, kịch bản thành rỗng
+        ta, tb, one, two, other = (uuid.uuid4() for _ in range(5))              # công ty A: pháp nhân một tài khoản + pháp nhân hai tài khoản; công ty B
+        a1, b1, b2, c1, c2 = (uuid.uuid4() for _ in range(5))
+        want: dict[str, tuple[str, uuid.UUID] | None] = {}
+        async with await AsyncConnection.connect(URL, autocommit=True) as c:
+            for t, name in ((ta, "Công ty A"), (tb, "Công ty B")):
+                await c.execute("INSERT INTO core.tenants (id, name) VALUES (%s, %s)", (t, name))
+            for t, e, code in ((ta, one, "MOT"), (ta, two, "HAI"), (tb, other, "BA")):
+                await c.execute("INSERT INTO core.legal_entities (id, tenant_id, code, name) VALUES (%s, %s, %s, %s)", (e, t, code, code))
+            for t, e, acc, code in ((ta, one, a1, "A1"), (ta, two, b1, "B1"), (ta, two, b2, "B2"), (tb, other, c1, "C1"), (tb, other, c2, "C2")):
+                await c.execute("INSERT INTO acct.bank_accounts (id, tenant_id, entity_id, code, label) VALUES (%s, %s, %s, %s, %s)", (acc, t, e, code, code))
+            ledger: dict[tuple[uuid.UUID, str], uuid.UUID] = {}
+            for t in (ta, tb):
+                for code, kind in (("cash:bank", "asset"), ("equity:opening", "equity")):
+                    ledger[t, code] = uuid.uuid4()
+                    await c.execute("INSERT INTO ledger.accounts (id, tenant_id, code, name, kind) VALUES (%s, %s, %s, %s, %s)", (ledger[t, code], t, code, code, kind))
+
+            async def post(t: uuid.UUID, e: uuid.UUID, key: str, amount: int, expect: tuple[str, uuid.UUID] | None, reverses: uuid.UUID | None = None) -> uuid.UUID:
+                jid = uuid.uuid4()
+                async with c.transaction():
+                    await c.execute("""INSERT INTO ledger.journals (id, tenant_id, entity_id, memo, source, idempotency_key, posted_on, reverses)
+                                       VALUES (%s, %s, %s, 'thử', 'acct.thu', %s, '2026-06-01', %s)""", (jid, t, e, key, reverses))
+                    for code, v in (("cash:bank", amount), ("equity:opening", -amount)):
+                        await c.execute("INSERT INTO ledger.postings (tenant_id, journal_id, account_id, amount_vnd) VALUES (%s, %s, %s, %s)",
+                                        (t, jid, ledger[t, code], v))
+                want[key] = expect
+                return jid
+
+            async def line(t: uuid.UUID, e: uuid.UUID, way: str, acc: uuid.UUID, ref: str) -> uuid.UUID:
+                lid = uuid.uuid4()
+                await c.execute("""INSERT INTO acct.bank_lines (id, tenant_id, entity_id, direction, bank_account_id, received_on, amount_vnd, bank_ref)
+                                   VALUES (%s, %s, %s, %s, %s, '2026-06-01', 5, %s)""", (lid, t, e, way, acc, ref))
+                return lid
+
+            async def payout(t: uuid.UUID, e: uuid.UUID, kind: str, ref: str) -> uuid.UUID:
+                pid = uuid.uuid4()
+                if kind == "payout":
+                    await c.execute("""INSERT INTO acct.payouts (id, tenant_id, entity_id, kind, party_id, source, source_ref, label, amount_vnd, status, bank_ref)
+                                       VALUES (%s, %s, %s, 'payout', %s, 'thu.chi', %s, 'Chi thử', 5, 'transferred', %s)""", (pid, t, e, uuid.uuid4(), ref, ref))
+                else:
+                    await c.execute("""INSERT INTO acct.payouts (id, tenant_id, entity_id, kind, account, recipient_name, recipient_instruction, label,
+                                                                 amount_vnd, status, bank_ref)
+                                       VALUES (%s, %s, %s, 'remittance', 'held:thu', 'Người nhận', 'STK', 'Chi hộ thử', 5, 'transferred', %s)""", (pid, t, e, ref))
+                return pid
+
+            first = await post(ta, one, "acct.thu:1", 5, ("in", a1))                                                # một tài khoản ⇒ biết
+            await post(ta, one, "acct.thu:1:dao", -5, None, reverses=first)
+            await post(ta, two, "acct.thu:2", 5, None)                                                              # hai tài khoản, không căn cứ ⇒ để trống
+            await post(ta, two, f"acct.cashin:{await line(ta, two, 'in', b2, 'VAO')}", 5, ("in", b2))
+            bill = await post(ta, two, "acct.bill:1", -5, ("out", b1))
+            await c.execute("""INSERT INTO acct.bills (tenant_id, entity_id, fingerprint, bill_on, mode, pay_account, total_vnd, vat_treatment, journal_id, bank_account_id)
+                               VALUES (%s, %s, 'x', '2026-06-01', 'paid', 'cash:bank', 5, 'none', %s, %s)""", (ta, two, bill, b1))
+            await line(ta, two, "out", b2, "FT1")
+            await line(ta, two, "out", b1, "FT2")
+            await post(ta, two, f"acct.payout:{await payout(ta, two, 'payout', 'FT1')}", -5, ("out", b2))
+            await post(ta, two, f"acct.remit_paid:{await payout(ta, two, 'remittance', 'FT2')}", -5, ("out", b1))
+            await post(tb, other, f"acct.payout:{await payout(tb, other, 'payout', 'FT1')}", -5, None)              # cùng mã giao dịch, công ty khác
+            await c.execute("""INSERT INTO acct.intercompany_pairs (tenant_id, pair_key, kind, creditor_entity_id, debtor_entity_id, amount_vnd, posted_on, line_key,
+                                                                    in_line_id, out_line_id)
+                               VALUES (%s, 'K1', 'settlement', %s, %s, 5, '2026-06-01', 'L1', %s, %s)""",
+                            (ta, one, two, await line(ta, one, "in", a1, "NB1"), await line(ta, two, "out", b1, "NB2")))
+            await post(ta, two, "acct.ic:K1:dr", -5, ("out", b1))
+        await migrate(URL)
+        async with await AsyncConnection.connect(URL) as c:
+            cur = await c.execute("""SELECT j.idempotency_key, e.side, e.bank_account_id FROM ledger.journals j LEFT JOIN acct.bank_entries e ON e.journal_id = j.id""")
+            assert {k: (side, acc) if side else None for k, side, acc in await cur.fetchall()} == want
+    finally:
+        await reset_schemas(URL)
