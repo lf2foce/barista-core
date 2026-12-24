@@ -33,6 +33,7 @@ from barista.api import (
     Screen,
     SearchIn,
     SearchTerms,
+    SourceRows,
     Workspace,
     code_from_name,
     dong,
@@ -1336,6 +1337,8 @@ m.dataset(
               "inbox": Measure("Tin nhắn nền tảng báo", "sum(t.inbox)"), "days": Measure("Số ngày × chiến dịch", "count(*)"),
               "ctr": Ratio("Tỷ lệ bấm (CTR)", "clicks", "impressions"), "cpl_platform": Ratio("Chi phí / lead nền tảng báo", "spend", "leads_platform", "money")},
     dates={"day": "Ngày chạy"},
+    rows=SourceRows({"day": ("Ngày", "t.day", "date"), "campaign": ("Chiến dịch", "t.campaign", "text"), "channel": ("Kênh", "t.channel", "text"),
+               "team": ("Đội chạy", "t.team", "text"), "clicks": ("Lượt bấm", "t.clicks", "number")}),
     coverage="SELECT spend_complete_through AS complete_through, spend_reliable_from AS reliable_from FROM mkt.coverage",
 )
 

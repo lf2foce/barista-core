@@ -87,6 +87,14 @@ class DrillTo:
 
 
 @dataclass(frozen=True)
+class SourceRows:
+    """DÒNG GỐC của tập (Single Origin): ``cols`` khoá → (nhãn, biểu thức trên ``t``, định dạng) — đủ để người đọc nhận ra chứng từ; ``open`` = (truy vấn,
+    trường, biểu thức mã) mở hồ sơ gốc. Cùng câu ``base``, cùng bộ lọc với phép cộng ⇒ cộng các dòng LUÔN bằng con số, lọc kiểu gì cũng mở được."""
+    cols: dict[str, tuple[str, LiteralString, str]]
+    open: tuple[str, str, LiteralString] | None = None
+
+
+@dataclass(frozen=True)
 class Dataset:
     key: str                                  # module.tên
     title: str
@@ -100,6 +108,7 @@ class Dataset:
     # ĐỘ PHỦ (0220, 1.42): SQL một dòng, cột tuỳ chọn ``complete_through`` (số đủ tới ngày) và ``reliable_from`` (từ ngày số mới đáng tin) — theo cột
     # ngày ĐẦU của tập. Trang ghi rõ khi kỳ đang xem vượt ra ngoài (không hiện số thấp giả như số thật).
     coverage: LiteralString | None = None
+    rows: SourceRows | None = None
 
     @property
     def query(self) -> str:
@@ -163,15 +172,11 @@ def _check(ds: Dataset, inp: DatasetIn) -> tuple[list[str], str]:
     return measures, dcol
 
 
-async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
-    measures, dcol = _check(ds, inp)
-    sel = [sql.SQL("({}) AS {}").format(sql.SQL(ds.dims[k].expr), sql.Identifier(k)) for k in inp.by]
-    base = list(dict.fromkeys(x for k in measures for x in _parts(ds, k)))   # chỉ số cộng cần chạy SQL (tỷ lệ ⇒ tử + mẫu)
-    sel += [sql.SQL("{} AS {}").format(sql.SQL(_sum(ds, k).expr), sql.Identifier(k)) for k in base]
+def _where(ds: Dataset, inp: DatasetIn, dcol: str) -> tuple[sql.Composed, list[Any]]:
     where: list[sql.Composable] = [sql.SQL("TRUE")]
     params: list[Any] = []
     for k, vals in inp.where.items():
-        where.append(sql.SQL("({})::text = ANY(%s)").format(sql.SQL(ds.dims[k].expr)))
+        where.append(sql.SQL("coalesce(({})::text, '') = ANY(%s)").format(sql.SQL(ds.dims[k].expr)))   # nhóm trống hiện là "" ⇒ lọc lại "" phải ra đúng nó
         params.append([str(v) for v in vals])
     if inp.date_from:
         where.append(sql.SQL("t.{} >= %s").format(sql.Identifier(dcol)))
@@ -179,8 +184,17 @@ async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
     if inp.date_before:
         where.append(sql.SQL("t.{} < %s").format(sql.Identifier(dcol)))
         params.append(inp.date_before)
+    return sql.SQL(" AND ").join(where), params
+
+
+async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
+    measures, dcol = _check(ds, inp)
+    sel = [sql.SQL("({}) AS {}").format(sql.SQL(ds.dims[k].expr), sql.Identifier(k)) for k in inp.by]
+    base = list(dict.fromkeys(x for k in measures for x in _parts(ds, k)))   # chỉ số cộng cần chạy SQL (tỷ lệ ⇒ tử + mẫu)
+    sel += [sql.SQL("{} AS {}").format(sql.SQL(_sum(ds, k).expr), sql.Identifier(k)) for k in base]
+    where, params = _where(ds, inp, dcol)
     q = sql.SQL("SELECT {sel} FROM ({base}) t WHERE {where}").format(
-        sel=sql.SQL(", ").join(sel), base=sql.SQL(ds.base), where=sql.SQL(" AND ").join(where))
+        sel=sql.SQL(", ").join(sel), base=sql.SQL(ds.base), where=where)
     if inp.by:
         q = sql.SQL("{} GROUP BY {} ORDER BY {} DESC NULLS LAST LIMIT {}").format(
             q, sql.SQL(", ").join(sql.Literal(i + 1) for i in range(len(inp.by))), sql.Literal(len(inp.by) + 1), sql.Literal(MAX_GROUPS + 1))
@@ -228,6 +242,39 @@ async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
     chart = _picture(ds, inp.by, measures, rows, named)
     if chart:
         page["header"] = [chart]   # chỉ THÊM (khối đầu bảng): hỏi "theo tháng / theo nhóm" ⇒ người THẤY hình dù trợ lý gọi thẳng truy vấn này (0220 lát 5)
+    return page
+
+
+MAX_ROWS = 2000
+
+
+async def rows(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
+    """Từng dòng gốc của MỘT con số (chỉ số đầu của ``inp``), dòng lớn trước, kèm phần đóng góp của dòng đó. Dòng đóng góp 0 thì bỏ. Quá trần ⇒ từ chối,
+    không cắt im lặng."""
+    measures, dcol = _check(ds, inp)
+    m = ds.measures[measures[0]]
+    if ds.rows is None or isinstance(m, Ratio):
+        raise Invalid(f"{ds.title}: chưa mở được dòng gốc của “{m.label}”")
+    where, params = _where(ds, inp, dcol)
+    cols: dict[str, LiteralString] = {k: c[1] for k, c in ds.rows.cols.items()}
+    if ds.rows.open:
+        cols["open_id"] = ds.rows.open[2]
+    # mỗi dòng là một nhóm riêng ⇒ dùng lại ĐÚNG biểu thức cộng của chỉ số, không viết biểu thức thứ hai cho từng dòng
+    q = sql.SQL("SELECT {sel}, {m} AS value FROM (SELECT t.*, row_number() OVER () AS row_no FROM ({base}) t WHERE {where}) t "
+                "GROUP BY t.row_no, {keys} HAVING {m} <> 0 ORDER BY abs({m}) DESC LIMIT {cap}").format(
+        sel=sql.SQL(", ").join(sql.SQL("({}) AS {}").format(sql.SQL(e), sql.Identifier(k)) for k, e in cols.items()), m=sql.SQL(m.expr),
+        base=sql.SQL(ds.base), where=where, keys=sql.SQL(", ").join(sql.SQL("({})").format(sql.SQL(e)) for e in cols.values()), cap=sql.Literal(MAX_ROWS + 1))
+    got = await ctx.all(q, params)
+    if len(got) > MAX_ROWS:
+        raise Invalid(f"{ds.title}: hơn {MAX_ROWS} dòng — lọc thêm rồi mở lại")
+    total = sum(int(r["value"]) for r in got)
+    for i, r in enumerate(got):
+        r["id"], r["value"] = i, int(r["value"])
+    page = ui.table(got, [*(ui.col(k, label, fmt) for k, (label, _, fmt) in ds.rows.cols.items()), ui.col("value", m.label, m.fmt, needs=m.needs)],
+                    title=f"{ds.title}: dòng gốc", kpis=[ui.kpi(m.label, total, m.fmt, needs=m.needs), ui.kpi("Số dòng", len(got))], limit=MAX_ROWS,
+                    empty="Không có dòng nào")
+    if ds.rows.open:
+        page["origin"] = {"query": ds.rows.open[0], "field": ds.rows.open[1]}
     return page
 
 
@@ -303,6 +350,8 @@ def _sum(ds: Dataset, k: str) -> Measure:
 
 
 def _drill(ds: Dataset, inp: DatasetIn, dcol: str, measure: str) -> dict[str, Any] | None:
+    if ds.rows is not None:
+        return ui.drill(f"{ds.query}_rows", {**inp.model_dump(mode="json", exclude_defaults=True), "measures": [measure], "by": []}, sum="value")
     d = ds.drill
     if d is None or measure not in d.measures:
         return None

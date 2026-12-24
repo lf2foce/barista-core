@@ -150,3 +150,37 @@ async def test_numbers_carry_their_provenance_and_warn_beyond_coverage(who: Who)
     block = next(b for b in page["blocks"] if b.get("type") == "kpis")
     assert block["source"]["label"] == "Chi phí quảng cáo" and block["source"]["through"] == through.isoformat()
     assert "warn" in block["source"]                                                              # không lọc kỳ ⇒ tới hôm nay ⇒ vượt độ phủ
+
+
+async def test_clicking_a_number_opens_exactly_the_rows_behind_it(who: Who) -> None:
+    """Dòng gốc (2.25): bấm ô tổng của tập khai ``rows`` ra đúng các dòng tạo nên nó với MỌI bộ lọc, cả nhóm "chưa ghi"; chỉ số tỷ lệ không có dòng gốc."""
+    import uuid
+    from datetime import timedelta
+
+    from barista.kernel.clock import today
+    from tests.conftest import ok
+
+    kt, tag = await who("ketoan"), uuid.uuid4().hex[:6].upper()
+    seller = f"Bên bán {tag}"
+    for n, (amount, team) in enumerate((("3tr", "KD-A"), ("5tr", ""), ("5tr", ""))):
+        await ok(kt, "acct.record_expense", bill_on=(today() - timedelta(days=n)).isoformat(), category="Chi phí marketing", amount_vnd=amount, supplier=seller,
+                 memo=f"Khoản {n}", doc_no=f"{tag}-{n}", team_code=team)
+    for where, total, count in (({"supplier": [seller]}, 13_000_000, 3), ({"supplier": [seller], "team": [""]}, 10_000_000, 2), ({"supplier": [seller], "team": ["KD-A"]}, 3_000_000, 1)):
+        page = await q(kt, "acct.ds_expenses", measures=["amount"], where=where, date_from=(today() - timedelta(days=5)).isoformat())
+        kpi = _kpi(page, "amount")
+        assert kpi["value"] == total and kpi["drill"]["query"] == "acct.ds_expenses_rows"
+        got = await q(kt, kpi["drill"]["query"], **kpi["drill"]["input"])
+        assert sum(r["value"] for r in got["rows"]) == total and len(got["rows"]) == got["total"] == count
+    assert [r["value"] for r in got["rows"]] == [3_000_000] and got["rows"][0]["doc_no"] == f"{tag}-0"
+    bill = await q(kt, got["origin"]["query"], q=seller)
+    assert str(got["rows"][0]["open_id"]) in {str(r["id"]) for r in bill["rows"]}
+
+
+async def test_source_rows_refuse_what_they_cannot_add_up_and_who_may_not_look_sees_none(who: Who) -> None:
+    from barista.kernel import executor
+
+    mkt = await who("mkt")
+    refused = await executor.query(mkt, "mkt.ds_spend_rows", {"measures": ["ctr"]})
+    assert refused.status != "ok" and "dòng gốc" in (refused.error or "")
+    assert (await q(await who("ketoan"), "acct.ds_expenses_rows", measures=["expense"]))["rows"]
+    assert (await q(await who("sale1"), "acct.ds_expenses_rows", measures=["expense"]))["rows"] == []          # quyền lọc ngay ở dữ liệu

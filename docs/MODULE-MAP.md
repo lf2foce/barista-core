@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1261 thao tác (364 nội bộ) · 28 bên nghe sự kiện.
+17 gói · 31 module · 1263 thao tác (364 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -31,7 +31,7 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (27 file) | 84 | 115 | 73 |
+| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (27 file) | 84 | 116 | 73 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin/` (14 file) | 47 | 61 | 15 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -50,7 +50,7 @@
 | `meet` | Gọi video | `meet` | `meet` | `modules/meet.py` | 17 | 11 | 4 |
 | `memory` | Trí nhớ | `base` | `memory` | `modules/memory.py` | 4 | 4 | 1 |
 | `mgmt` | Báo cáo quản trị | `mgmt` | `mgmt` | `modules/mgmt.py` | 2 | 3 | 0 |
-| `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 16 | 33 | 16 |
+| `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 16 | 34 | 16 |
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |

@@ -40,6 +40,7 @@ from barista.api import (
     NoInput,
     NotFound,
     Screen,
+    SourceRows,
     code_from_name,
     company_settings,
     dong,
@@ -701,7 +702,7 @@ m.dataset(
     "expenses", "Chi phí vận hành", resource="acct",
     description="Mỗi dòng gốc là một dòng phiếu chi phí còn hiệu lực (phiếu đã huỷ không tính). expense = phần ghi vào chi phí; vat_input = phần thuế đã khấu trừ.",
     base="""SELECT l.category, l.account, l.amount_vnd, l.expense_vnd, l.input_vnd, l.vat_vnd, l.offering_code, coalesce(tm.code, '') AS team, l.cost_object,
-                   b.bill_on, b.mode, b.supplier_name AS supplier, e.code AS entity
+                   b.bill_on, b.mode, b.supplier_name AS supplier, e.code AS entity, b.id AS bill_id, b.doc_no, coalesce(nullif(l.memo, ''), b.memo) AS memo
             FROM acct.bill_lines l JOIN acct.bills b ON b.id = l.bill_id JOIN core.legal_entities e ON e.id = b.entity_id
             LEFT JOIN core.teams tm ON tm.id = l.team_id WHERE b.cancelled_on IS NULL""",
     dims={"category": Dim("Khoản mục", "t.category", labels_query="acct.expense_category_options"), "account": Dim("Tài khoản chi phí", "t.account"),
@@ -712,6 +713,9 @@ m.dataset(
               "amount": Measure("Số tiền gồm thuế", "sum(t.amount_vnd)", "money"), "vat_input": Measure("Thuế đầu vào được khấu trừ", "sum(t.input_vnd)", "money"),
               "vat": Measure("Thuế GTGT trên chứng từ", "sum(t.vat_vnd)", "money"), "count": Measure("Số dòng", "count(*)")},
     dates={"bill_on": "Ngày chứng từ"},
+    rows=SourceRows({"bill_on": ("Ngày", "t.bill_on", "date"), "supplier": ("Bên bán", "t.supplier", "text"), "memo": ("Diễn giải", "t.memo", "text"),
+               "doc_no": ("Số chứng từ", "t.doc_no", "text"), "amount_vnd": ("Số tiền gồm thuế", "t.amount_vnd", "money")},
+              open=("acct.expenses", "bill_id", "t.bill_id")),
 )
 
 

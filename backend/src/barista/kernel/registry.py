@@ -1811,13 +1811,14 @@ class Module:
         scr.CONTRIB.append(scr.Contribution(into, rank, len(scr.CONTRIB), items))
 
     def dataset(self, name: str, title: str, *, resource: str, base: LiteralString, dims: dict[str, Any], measures: dict[str, Any],
-                dates: dict[str, str], description: str = "", drill: Any = None, coverage: LiteralString | None = None) -> None:
+                dates: dict[str, str], description: str = "", drill: Any = None, coverage: LiteralString | None = None, rows: Any = None) -> None:
         """TẬP DỮ LIỆU có chiều / chỉ số (0100): khai một lần, lõi nhóm / cộng trên toàn bộ dòng bằng quyền người xem — đăng ký truy vấn
         ``<module>.ds_<tên>`` (trợ lý, app tự ghép, màn đều gọi như mọi truy vấn). ``dims`` / ``measures``: ``datasets.Dim`` / ``Measure`` / ``Ratio``.
-        ``coverage``: SQL một dòng (``complete_through`` / ``reliable_from``) — độ phủ theo cột ngày đầu, trang ghi rõ khi kỳ xem vượt ra ngoài (1.42)."""
+        ``coverage``: SQL một dòng (``complete_through`` / ``reliable_from``) — độ phủ theo cột ngày đầu, trang ghi rõ khi kỳ xem vượt ra ngoài (1.42).
+        ``rows``: ``SourceRows`` — thêm truy vấn ``<module>.ds_<tên>_rows`` mở đúng các dòng gốc tạo nên một con số."""
         from barista.kernel import datasets as dsk
 
-        ds = dsk.Dataset(f"{self.key}.{name}", title, description, resource, base, dims, measures, dates, drill, coverage)
+        ds = dsk.Dataset(f"{self.key}.{name}", title, description, resource, base, dims, measures, dates, drill, coverage, rows)
         if ds.key in dsk.DATASETS:
             raise ValueError(f"tập dữ liệu {ds.key} khai hai lần")
         dsk.DATASETS[ds.key] = ds
@@ -1831,6 +1832,14 @@ class Module:
                            f"Ngày lọc kỳ: {', '.join(f'{k} ({v})' for k, v in dates.items()) or 'không có'}.")
         self.query(f"ds_{name}", resource=resource, title=f"Tổng hợp {title.lower()} theo chiều / tháng",
                    info=tuple(dict.fromkeys(str(n).partition(":")[0] for x in measures.values() if (n := getattr(x, "needs", None)))))(handler)
+        if rows is None:
+            return
+
+        async def origin(ctx: Any, inp: dsk.DatasetIn) -> dict[str, Any]:
+            return await dsk.rows(ctx, ds, inp)
+        origin.__doc__ = f"Các dòng gốc tạo nên một con số của tập {title} (cùng bộ lọc với phép cộng) — bấm vào số để mở."
+        self.query(f"ds_{name}_rows", resource=resource, title=f"{title}: dòng gốc của một con số", agent="deny",
+                   info=tuple(dict.fromkeys(str(n).partition(":")[0] for x in measures.values() if (n := getattr(x, "needs", None)))))(origin)
 
     def mode(self, key: str, rules: str, *, also: tuple[str, ...] = (), max_steps: int | None = None) -> None:
         """Một CHẾ ĐỘ trò chuyện riêng (0098 — "builder": trình tạo app): lời dặn của chế độ + công cụ thêm ngoài công cụ loại ``key``
