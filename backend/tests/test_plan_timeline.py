@@ -72,7 +72,7 @@ def _plan(lead_email: str, a: str, b: str, **extra: Any) -> dict[str, Any]:
 
 async def _ids(plan_id: Any) -> dict[str, Any]:
     async with __import__("barista.db", fromlist=["db"]).db.owner.connection() as conn:
-        cur = await conn.execute("SELECT id, title, start_on, phase, depends_on FROM flow.tasks WHERE plan_id = %s", (plan_id,))
+        cur = await conn.execute("SELECT id, title, start_on, due_on, phase, depends_on FROM flow.tasks WHERE plan_id = %s", (plan_id,))
         return {r["title"]: r for r in await cur.fetchall()}
 
 
@@ -120,7 +120,8 @@ async def test_schedule_command_rejects_cycles_cross_plan_and_late_start(who: Wh
     await ok(lead, "flow.set_task_timing", task_id=str(ads), after=[], clear_start=True)    # chọn rỗng = bỏ hết phụ thuộc
     row = (await _ids(out["plan_id"]))["Chạy quảng cáo"]
     assert row["depends_on"] == [] and row["start_on"] is None and row["phase"] == "Tăng tốc"  # phase không nêu = giữ
-    await ok(lead, "flow.set_task_timing", task_id=str(key), start_on=(today() + timedelta(days=8)).isoformat())
+    due = (await _ids(out["plan_id"]))["Chốt key visual"]["due_on"]                             # hạn thật: có thể đã lùi khỏi ngày nghỉ
+    await ok(lead, "flow.set_task_timing", task_id=str(key), start_on=due.isoformat())
     r = await executor.run(lead, "flow.adjust_task", {"task_id": str(key), "due_on": (today() + timedelta(days=3)).isoformat()})
     assert r.status == "invalid" and "trước ngày bắt đầu" in (r.error or "")                   # dời hạn về trước ngày bắt đầu bị chặn
     opts = await q(lead, "flow.plan_task_options", task_id=str(key))
@@ -140,7 +141,7 @@ async def test_plan_card_has_a_timeline_block_with_groups_milestone_today_off_da
     tl = _block(await q(lead, "flow.plan", plan_id=out["plan_id"]))
     assert tl["today"] == today().isoformat() and tl["start"] <= tl["today"] <= tl["end"]
     assert [g["title"] for g in tl["groups"]] == ["Chuẩn bị", "Chạy"]                         # có giai đoạn ⇒ nhóm theo giai đoạn, sớm trước
-    assert tl["milestones"] == [{"on": plan["due_on"], "title": "Mốc kế hoạch", "tone": "accent"}]
+    assert tl["milestones"] == [{"on": plan["due_on"], "title": "Hạn kế hoạch", "tone": "accent"}]
     items = {i["title"]: i for g in tl["groups"] for i in g["items"]}
     key, land, ads = items["Chốt key visual"], items["Landing page"], items["Chạy quảng cáo"]
     assert key["start"] == (today() + timedelta(days=1)).isoformat() and key["end"] <= plan["tasks"][0]["due_on"]   # hạn có thể lùi khỏi ngày nghỉ

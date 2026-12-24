@@ -16,6 +16,7 @@ import {
   missingRequired,
   planOf,
   setColumn,
+  blankAll,
   suggestionsToApply,
   summaryLine,
   type Mapping,
@@ -73,6 +74,7 @@ export function ImportWizard({
   const [drag, setDrag] = useState(false);
   const [allFields, setAllFields] = useState(false);
   const [picks, setPicks] = useState<Record<string, PickItem>>({});
+  const open = Object.values(picks).filter((v) => !resolutions[v.field]?.[v.key]);   // giá trị chưa chọn
   const suggested = useRef<Set<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
 
@@ -387,7 +389,14 @@ export function ImportWizard({
 
           {Object.values(picks).length ? (
             <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
-              <span className="t14m">Giá trị trong file chưa khớp danh sách — chọn một lần cho mỗi giá trị, áp cho mọi dòng</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="t14m">Giá trị trong file chưa khớp danh sách — chọn một lần cho mỗi giá trị, áp cho mọi dòng</span>
+                {open.length > 1 ? (
+                  <button type="button" className="t12m text-primary disabled:opacity-60" disabled={busy} onClick={() => void repick(blankAll(resolutions, open), overwrite)}>
+                    Bỏ trống {open.length} giá trị còn lại
+                  </button>
+                ) : null}
+              </div>
               {Object.values(picks).map((v) => {
                 const chosen = resolutions[v.field]?.[v.key] ?? "";
                 return (

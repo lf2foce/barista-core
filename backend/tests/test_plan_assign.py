@@ -298,7 +298,7 @@ async def test_cancelling_a_plan_serializes_with_task_changes(who: Who, monkeypa
 
 async def test_future_task_calendar_warnings_are_visible_on_every_entrypoint(who: Who) -> None:
     gd, a = await who("giamdoc"), await who("mkt2")
-    sunday = date(2027, 1, 10)
+    sunday = date(2030, 1, 13)   # năm chưa có lịch trong bộ
     await ok(gd, "flow.set_work_calendar", team_code="MKT", calendar="vn-ca-tuan")
     p = await ok(gd, "flow.propose_plan", title="Lịch tuần năm chưa có dữ liệu (test)",
                  tasks=[{"title": "Chủ nhật vẫn làm", "assignee_email": a.email, "due_on": sunday.isoformat()}])
@@ -308,7 +308,7 @@ async def test_future_task_calendar_warnings_are_visible_on_every_entrypoint(who
                      plan_id=p["plan_id"], due_on=sunday.isoformat())
     adjusted = await ok(gd, "flow.adjust_task", task_id=added["task_id"], due_on=sunday.isoformat())
     for result in (p, added, adjusted):
-        assert result["calendar_warnings"] and "2027" in result["summary"] and "chưa xét ngày lễ" in result["summary"]
+        assert result["calendar_warnings"] and "2030" in result["summary"] and "chưa xét ngày lễ" in result["summary"]
 
 
 async def test_plan_owner_can_remind_people_of_other_departments(who: Who) -> None:

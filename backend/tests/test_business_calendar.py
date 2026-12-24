@@ -28,11 +28,11 @@ def test_holidays_makeup_days_and_missing_years_are_explicit() -> None:
 
 
 def test_missing_year_preserves_the_selected_weekly_schedule() -> None:
-    sunday = date(2027, 1, 10)
+    sunday = date(2030, 1, 13)   # năm chưa có lịch trong bộ
     all_week = cal.next_workday("vn-ca-tuan", sunday)
     assert all_week.day == sunday and all_week.warnings
     assert "chưa xét ngày lễ" in all_week.warnings[0]
-    assert cal.next_workday("vn-public", sunday).day == date(2027, 1, 11)
+    assert cal.next_workday("vn-public", sunday).day == date(2030, 1, 14)
 
 
 async def test_cross_year_calendar_and_new_calendar_version_do_not_rewrite_existing_filings(tmp_path: Path) -> None:

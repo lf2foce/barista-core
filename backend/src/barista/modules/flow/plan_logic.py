@@ -50,6 +50,7 @@ class Row:
     percent: str = ""
     phase: str = ""            # cột giai đoạn tường minh
     notes: str = ""
+    side: str = ""             # bên thực hiện (kế hoạch làm cùng đối tác)
 
 
 @dataclass
@@ -478,8 +479,11 @@ def _schedule(tasks: list[Item], work: WorkDays) -> None:
             if d.kind == "SS" and p.start:
                 cand = work.fwd(work.add(work.fwd(p.start), d.lag) if d.lag else p.start)
             elif d.kind in ("FS", "FF", "SF") and p.due:
-                cand = work.add(work.back(p.due), 1 + d.lag) if d.lag >= -1 else work.add(work.back(p.due), d.lag)
-                cand = work.fwd(cand)
+                if t.duration == 0:   # mốc 0 ngày: rơi đúng ngày việc trước xong (như MS Project), không phải hôm sau
+                    cand = work.add(work.back(p.due), d.lag) if d.lag else p.due
+                else:
+                    cand = work.add(work.back(p.due), 1 + d.lag) if d.lag >= -1 else work.add(work.back(p.due), d.lag)
+                    cand = work.fwd(cand)
             else:
                 continue
             if d.kind in ("FF", "SF"):

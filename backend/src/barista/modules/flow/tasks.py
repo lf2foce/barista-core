@@ -45,6 +45,7 @@ from barista.modules.flow import (
     _task_open,
     _team_id,
     m,
+    moves,
 )
 from barista.modules.flow.cases import LIVE_TASK, _active_template, check_args, check_fits
 from barista.modules.flow.schedule_rules import check_schedule, fit_start
@@ -141,7 +142,8 @@ async def _check_subject(ctx: Ctx, kind: str, sid: UUID | None) -> dict[str, Any
 @m.query("task", resource="flow", title="Việc")
 async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     """Một việc: trạng thái, hạn, người làm, ghi chú; nút đổi trạng thái / giao lại theo quyền người xem; dẫn về hồ sơ / kế hoạch chứa nó."""
-    t = await ctx.one("""SELECT t.*, u.name AS who, tm.name AS team, c.title AS case_title, c.historical, pl.title AS plan_title, cb.name AS by_name
+    t = await ctx.one("""SELECT t.*, u.name AS who, tm.name AS team, c.title AS case_title, c.historical, pl.title AS plan_title, cb.name AS by_name,
+                                core.can_see('flow', pl.owner_id, pl.team_id) AS runs
                          FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id LEFT JOIN core.teams tm ON tm.id = t.team_id
                          LEFT JOIN flow.cases c ON c.id = t.case_id LEFT JOIN flow.plans pl ON pl.id = t.plan_id
                          LEFT JOIN core.users cb ON cb.id = t.created_by WHERE t.id = %s""", (inp.task_id,))
@@ -152,14 +154,17 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Trạng thái", TASK_STATUS[t["status"]], "text", tone="red" if late or t["status"] == "blocked" else None),
         ui.kpi("Hạn", f"{t['due_on']:%d/%m/%Y}" if t["due_on"] else "—", "text", tone="red" if late else None),
-        ui.kpi("Người làm", t["who"] or "Chưa ai nhận", "text"), ui.kpi("Đội", t["team"] or "—", "text")])]
+        ui.kpi("Người làm", t["who"] or "Chưa ai nhận", "text"), ui.kpi("Đội", t["team"] or "—", "text"),
+        *([ui.kpi("Bên thực hiện", t["side"], "text")] if t["side"] else [])])]
     subj = await _subject_as(ctx, t["subject_kind"], t["subject_id"]) if t["subject_kind"] else None
     if t["done_check"]:
         blocks.append(await _done_when_block(ctx, t))
     if t["status"] == "blocked" and t["blocked_reason"]:
         blocks.append(ui.b_callout("bad", "Đang kẹt", t["blocked_reason"]))
+    if t["signed_by"]:
+        blocks.append(ui.b_callout("ok", f"Đã nghiệm thu {t['signed_on']:%d/%m/%Y}", f"Người ký: {t['signed_by']}"))
     if t["notes"]:
-        blocks.append(ui.b_text(t["notes"], "Ghi chú"))
+        blocks.append(ui.b_text(t["notes"], "Tiêu chí nghiệm thu" if t["milestone"] else "Ghi chú"))
     ref = {"task_id": str(t["id"])}
     acts: list[dict[str, Any]] = []
     if ctx.p.can("flow", "write"):
@@ -171,11 +176,13 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
             if t["status"] == "todo":
                 acts.append(ui.act("flow.set_task", "Bắt đầu làm", {**ref, "status": "doing"}))
             # việc có bộ kiểm: KHÔNG có nút "Xong" — kiểm lại bằng dữ kiện, hoặc xin ngoại lệ có lý do qua duyệt (0117)
-            done = (ui.act("flow.recheck_task", "Kiểm tra lại", ref, "primary") if t["done_check"]
+            done = ((ui.act("flow.sign_milestone", "Nghiệm thu mốc", ref, "primary") if t["runs"] else None) if t["milestone"]
+                    else ui.act("flow.recheck_task", "Kiểm tra lại", ref, "primary") if t["done_check"]
                     else ui.act("flow.set_task", "Xong", {**ref, "status": "done"}, "primary"))
-            acts += [done, *([ui.act("flow.set_task", "Báo kẹt", {**ref, "status": "blocked"})] if t["status"] != "blocked" else []),
+            acts += [*([done] if done else []), *([ui.act("flow.set_task", "Báo kẹt", {**ref, "status": "blocked"})] if t["status"] != "blocked" else []),
                      *([ui.act("flow.request_override", "Xin đóng / huỷ ngoại lệ", ref)] if t["done_check"] else []),
-                     ui.act("flow.adjust_task", "Giao lại / dời hạn", ref)]
+                     ui.act("flow.adjust_task", "Giao lại / dời hạn", ref),
+                     *([ui.act("flow.move_task", "Dời cả các việc phía sau", ref)] if t["runs"] and t["due_on"] else [])]
     opens = ([{"title": f"Hồ sơ: {t['case_title']}", **_case_open(t["case_id"])}] if t["case_id"] else []) + \
             ([{"title": f"Kế hoạch: {t['plan_title']}", **_plan_open(t["plan_id"])}] if t["plan_id"] else [])
     if t["subject_kind"]:   # đối tượng nghiệp vụ: qua module chủ, bằng quyền NGƯỜI XEM — không thấy thì chỉ biết loại
@@ -195,6 +202,10 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
         blocks.append(talk)
     if kept := await record_files.block(ctx, TASK_SUBJECT, t["id"]):   # tệp của việc (ADR 0249)
         blocks.append(kept)
+    if moved := await ctx.all("""SELECT m.old_due, m.new_due, m.reason, m.side, m.at, u.name AS who FROM flow.due_moves m LEFT JOIN core.users u ON u.id = m.moved_by
+                                 WHERE m.task_id = %s ORDER BY m.id DESC LIMIT 20""", (t["id"],)):   # các lần dời hạn + lý do (ADR 0296)
+        blocks.append(ui.b_list([{"title": f"{x['old_due']:%d/%m/%Y} → {x['new_due']:%d/%m/%Y}", "subtitle": " · ".join(y for y in (
+            x["reason"], f"phát sinh từ {x['side']}" if x["side"] else "", x["who"], f"{x['at'].astimezone(zone()):%d/%m %H:%M}") if y)} for x in moved], "Đã dời hạn"))
     if changes := await history.block(ctx, TASK_SUBJECT, t["id"]):   # lịch sử thay đổi theo trường (ADR 0246)
         blocks.append(changes)
     by = f"Giao bởi {t['by_name']} · " if t["by_name"] else ""
@@ -348,7 +359,7 @@ async def _task_for_change(ctx: Ctx, task_id: UUID) -> dict[str, Any]:
         plan = await ctx.one("SELECT status FROM flow.plans WHERE id = %s", (ref["plan_id"],))
         if plan is None or plan["status"] != "open":
             raise Invalid("Kế hoạch đã đóng / huỷ — người phụ trách cần mở lại trước khi sửa việc")
-    task = await ctx.one("""SELECT t.*, p.due_on AS plan_due FROM flow.tasks t LEFT JOIN flow.plans p ON p.id = t.plan_id
+    task = await ctx.one("""SELECT t.*, p.due_on AS plan_due, p.baseline_at AS plan_baseline FROM flow.tasks t LEFT JOIN flow.plans p ON p.id = t.plan_id
                             WHERE t.id = %s FOR UPDATE OF t""", (task_id,))
     if task is None:
         raise NotFound("Không thấy việc")
@@ -365,6 +376,8 @@ class CreateTask(Input):
     plan_id: UUID | None = field("Kế hoạch", None, hidden=True)
     start_on: Day | None = field("Bắt đầu", None, placeholder="Hôm nay", help="Dòng thời gian của kế hoạch vẽ thanh từ ngày này tới hạn", group="Lịch trong kế hoạch")
     phase: str = field("Giai đoạn", "", max_length=60, help="Nhãn nhóm trên dòng thời gian của kế hoạch (vd “Chuẩn bị”)", group="Lịch trong kế hoạch")
+    side: str = field("Bên thực hiện", "", max_length=60, help="Kế hoạch làm cùng đối tác: tên bên làm việc này. Trống = việc nội bộ", group="Lịch trong kế hoạch")
+    milestone: bool = field("Là mốc nghiệm thu", False, help="Chỉ xong khi ghi người ký và ngày ký", group="Lịch trong kế hoạch")
     subject_kind: str = field("Loại đối tượng", "", hidden=True)
     subject_id: UUID | None = field("Đối tượng", None, hidden=True)
     # người gắn trên form; trợ lý không thấy (schema nhỏ — 0095; bộ kiểm hiếm, gắn là việc của người giao)
@@ -432,7 +445,7 @@ async def _assignee(ctx: Ctx, ref: str, team: UUID | None) -> UUID | None:
 async def _new_task(ctx: Ctx, *, title: str, notes: str, assignee: UUID | None, team: UUID | None, due_on: date | None, case_id: UUID | None = None,
                     plan_id: UUID | None = None, subject_kind: str = "", subject_id: UUID | None = None, check: str | None = None,
                     args: dict[str, Any] | None = None, origin: str = "", source: tuple[str, str] | None = None, start_on: date | None = None,
-                    phase: str = "") -> dict[str, Any]:
+                    phase: str = "", side: str = "", milestone: bool = False) -> dict[str, Any]:
     """MỘT đường ghi việc mới cho mọi lối vào (form, tin nhắn, module sinh việc): đội mặc định của người nhận, hồ sơ / kế hoạch còn chạy, luật hạn
     (``_due``), kiểm bằng chứng ngay nếu có bộ kiểm, báo người nhận / đội. Bên gọi đã kiểm đối tượng + bộ kiểm. RLS của người gọi chặn ghi ngoài
     phạm vi. Trả mã việc, hạn đã dời, cảnh báo lịch, tên người nhận."""
@@ -440,23 +453,25 @@ async def _new_task(ctx: Ctx, *, title: str, notes: str, assignee: UUID | None, 
         team = await ctx.home_team(assignee)
     if case_id and not await ctx.val("SELECT 1 FROM flow.cases WHERE id = %s", (case_id,)):
         raise NotFound("Không thấy hồ sơ")
-    milestone = None
+    plan_due = None
+    if milestone and (not plan_id or not due_on or check):
+        raise Invalid("Mốc nghiệm thu nằm trong một kế hoạch, có hạn, và xong khi có người ký")
     if plan_id:
         await _lock_plan(ctx, plan_id)
         plan = await ctx.one("SELECT due_on FROM flow.plans WHERE id = %s AND status = 'open'", (plan_id,))
         if plan is None:
             raise NotFound("Không thấy kế hoạch đang chạy")
-        milestone = plan["due_on"]
-    due, _, warnings = await _due(ctx, due_on, team, milestone, "")
-    start_on = fit_start(start_on, due_on, due)
+        plan_due = plan["due_on"]
+    due, _, warnings = await _due(ctx, due_on, team, plan_due, "")
+    start_on = due if milestone else fit_start(start_on, due_on, due)
     check_schedule(start_on, due, f"“{title}”: ")
     tid = await ctx.val(
         """INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, case_id, plan_id, stage_key, origin, created_by, subject_kind, subject_id,
-                                   done_check, done_args, source_kind, source_ref, start_on, phase)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, (SELECT stage_key FROM flow.cases WHERE id = %s), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                   done_check, done_args, source_kind, source_ref, start_on, phase, side, milestone)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, (SELECT stage_key FROM flow.cases WHERE id = %s), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (title, notes, assignee, team, due, case_id, plan_id, case_id, origin or ("assistant" if ctx.p.via == "agent" else "manual"),
          ctx.p.user_id, subject_kind or None, subject_id, check, Jsonb(args or {}), source[0] if source else None, source[1] if source else None,
-         start_on, phase.strip()))
+         start_on, phase.strip(), side.strip(), milestone))
     # kiểm ngay một lần: dữ kiện đã đạt sẵn ⇒ việc đóng bằng bằng chứng, tiến độ kế hoạch đúng ngay
     checked = await ctx.call_system("flow.check_task", task_id=tid) if check else {}
     who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (assignee,)) if assignee else "đội"
@@ -483,7 +498,7 @@ async def create_task(ctx: Ctx, inp: CreateTask) -> dict[str, Any]:
     check, args = await _done_when(ctx, inp.done_check, inp.done_args, inp.subject_kind, inp.subject_id)
     made = await _new_task(ctx, title=inp.title, notes=inp.notes, assignee=assignee, team=team, due_on=inp.due_on, case_id=inp.case_id,
                            plan_id=inp.plan_id, subject_kind=inp.subject_kind, subject_id=inp.subject_id, check=check, args=args,
-                           start_on=inp.start_on, phase=inp.phase)
+                           start_on=inp.start_on, phase=inp.phase, side=inp.side, milestone=inp.milestone)
     who = made["who"] if assignee else f"đội {inp.team_code}"
     # tên đối tượng chỉ vào câu tóm tắt cho NGƯỜI GIAO (đã thấy nó); thông báo cho người nhận không mang tên — họ mở việc, đối tượng hiện theo quyền họ
     about = f" — {registry.SUBJECTS[inp.subject_kind][0].lower()} {subj['title']}" if subj else ""
@@ -567,6 +582,8 @@ async def set_task(ctx: Ctx, inp: SetTask) -> dict[str, Any]:
     if t["done_check"] and inp.status == "done":   # mọi đường (nút, kéo thẻ, trợ lý, tự động hoá) qua đây; DB chặn thêm (mig 033)
         raise Invalid(f"“{t['title']}” xong khi “{registry.CHECKERS.get(t['done_check'], (t['done_check'],))[0]}” đạt — việc tự đóng khi có dữ kiện. "
                       "Bấm “Kiểm tra lại”, báo kẹt nếu vướng, hoặc xin đóng ngoại lệ (có lý do, qua duyệt)")
+    if t["milestone"] and inp.status == "done":
+        raise Invalid(f"“{t['title']}” là mốc nghiệm thu: bấm “Nghiệm thu mốc” để ghi người ký và ngày ký")
     if t["done_check"] and inp.status == "cancelled" and t["status"] != "cancelled":   # huỷ = đóng mà không làm ⇒ cùng đường duyệt ngoại lệ
         raise Invalid(f"“{t['title']}” có bộ kiểm — huỷ cần lý do và người duyệt: dùng “Xin đóng / huỷ ngoại lệ”, chọn “Huỷ việc”")
     if inp.status == "blocked" and not inp.blocked_reason.strip():
@@ -574,7 +591,7 @@ async def set_task(ctx: Ctx, inp: SetTask) -> dict[str, Any]:
     # việc chung của đội: bắt tay vào (đang làm / kẹt / xong) = nhận về mình; thành viên đội chỉ sửa được sau khi nhận (RLS, migration 125)
     assignee = ctx.p.user_id if (inp.take or (t["assignee_id"] is None and inp.status in ("doing", "blocked", "done"))) else t["assignee_id"]
     await ctx.exec(
-        """UPDATE flow.tasks SET status = %s, blocked_reason = %s, assignee_id = %s, updated_at = now(),
+        """UPDATE flow.tasks SET status = %s, blocked_reason = %s, assignee_id = %s, updated_at = now(), signed_by = '', signed_on = NULL,
                done_at = CASE WHEN %s = 'done' THEN coalesce(done_at, now()) ELSE NULL END WHERE id = %s""",
         (inp.status, inp.blocked_reason.strip() if inp.status == "blocked" else "", assignee, inp.status, inp.task_id))
     await ctx.track(TASK_SUBJECT, inp.task_id, "assignee", t["assignee_id"], assignee)
@@ -733,7 +750,7 @@ async def _due(ctx: Ctx, d: date | None, team: UUID | None, milestone: date | No
     adjusted = business_calendar.previous_workday(await _calendar_of(ctx, team), d)
     moved = adjusted.day if adjusted.day >= today() else d
     if milestone and moved > milestone:
-        raise Invalid(f"{label}hạn {moved:%d/%m/%Y} trễ hơn mốc kế hoạch {milestone:%d/%m/%Y} — dời mốc kế hoạch hoặc chia nhỏ việc")
+        raise Invalid(f"{label}hạn {moved:%d/%m/%Y} trễ hơn hạn kế hoạch {milestone:%d/%m/%Y} — dời hạn kế hoạch hoặc chia nhỏ việc")
     return moved, moved != d, adjusted.warnings
 
 
@@ -892,7 +909,9 @@ class AdjustTask(Input):
     task_id: UUID = field("Việc", hidden=True)
     assignee_email: str = field("Giao lại cho", "", options_query="flow.assignee_options", placeholder="Giữ người đang làm", help="Xếp theo khối lượng")
     due_on: Day | None = field("Hạn mới", None, placeholder="Giữ hạn cũ")
-    note: str = field("Lời nhắn", "", kind="textarea", max_length=500)
+    note: str = field("Lý do / lời nhắn", "", kind="textarea", max_length=500, help="Dời hạn của kế hoạch đã chốt hạn gốc thì phải ghi lý do")
+    side: str = field("Bên làm phát sinh", "", options_query="flow.side_options", options_with=("task_id",), placeholder="Không ghi",
+                      help="Kế hoạch làm cùng đối tác: việc dời hạn này do bên nào", group="Kế hoạch làm cùng đối tác")
     if_unchanged_since: datetime | None = field("Chỉ khi chưa ai sửa sau", None, hidden=True, agent=False,
                                                 help="Hoàn tác (0144): việc đã được sửa sau mốc này ⇒ từ chối, không đè lên thay đổi mới")
 
@@ -924,10 +943,13 @@ async def adjust_task(ctx: Ctx, inp: AdjustTask) -> dict[str, Any]:
     warnings: tuple[str, ...] = ()
     if inp.due_on is not None:
         due, _, warnings = await _due(ctx, inp.due_on, team, t["plan_due"], "")
-        if due and t["start_on"] and t["start_on"] > due:
+        if due and t["start_on"] and t["start_on"] > due and not t["milestone"]:
             raise Invalid(f"Hạn mới {due:%d/%m/%Y} trước ngày bắt đầu {t['start_on']:%d/%m/%Y} — đổi ngày bắt đầu trước (Lịch của việc)")
-    stamp = await ctx.val("UPDATE flow.tasks SET assignee_id = %s, team_id = %s, due_on = %s, updated_at = now() WHERE id = %s RETURNING updated_at",
-                          (who, team, due, inp.task_id))
+    if due != t["due_on"] and t["due_on"] and t["plan_baseline"] and not inp.note.strip():
+        raise Invalid("Kế hoạch đã chốt hạn gốc: ghi lý do dời hạn")
+    stamp = await ctx.val("""UPDATE flow.tasks SET assignee_id = %s, team_id = %s, due_on = %s, start_on = CASE WHEN milestone THEN %s ELSE start_on END, updated_at = now()
+                             WHERE id = %s RETURNING updated_at""", (who, team, due, due, inp.task_id))
+    await moves.record(ctx, t, due, reason=inp.note, side=inp.side)
     await ctx.track(TASK_SUBJECT, inp.task_id, "assignee", t["assignee_id"], who)
     await ctx.track(TASK_SUBJECT, inp.task_id, "due_on", t["due_on"], due)
     see = _plan_open(t["plan_id"]) if t["plan_id"] else TASKS_OPEN

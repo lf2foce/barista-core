@@ -8,10 +8,10 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from barista.api import Ctx, Day, Denied, Input, Invalid, Line, NoInput, NotFound, field, kpi, line, num, today, ui, zone
+from barista.api import Ctx, Day, Denied, Input, Invalid, Line, NoInput, NotFound, field, kpi, line, links, num, today, ui, zone
 from barista.kernel import packs, registry
 from barista.kernel.teams import led as led_teams
-from barista.modules.flow import PLAN_SUBJECT, REQUESTS_OPEN, _plan_open, _task_item, _team_id, _team_leads, m
+from barista.modules.flow import PLAN_SUBJECT, REQUESTS_OPEN, _plan_open, _task_item, _team_id, _team_leads, m, milestones, moves
 from barista.modules.flow.requests import _file_request
 from barista.modules.flow.schedule_rules import check_schedule, find_cycle, fit_start
 from barista.modules.flow.tasks import _calendar_note, _candidates, _check_subject, _done_when, _due, _lock_plan, _ranked
@@ -26,6 +26,7 @@ PLAN_STATUS = {"open": "Đang chạy", "done": "Xong", "cancelled": "Đã huỷ"
 RISK = {"ok": "Đúng tiến độ", "risk": "Có nguy cơ trễ", "late": "Trễ", "review": "Chờ nghiệm thu", "done": "Đã nghiệm thu", "cancelled": "Đã huỷ"}
 RISK_TONE = {"ok": "green", "risk": "orange", "late": "red", "review": "blue", "done": "gray", "cancelled": "gray"}
 MAX_PLAN_TASKS = 40
+MAX_LISTED = 15               # thẻ kế hoạch: quá số này thì danh sách chỉ hiện việc còn mở tới hạn sớm nhất
 RATE_DAYS = 14                # tốc độ xong việc tính trên 14 ngày gần nhất
 
 
@@ -36,6 +37,8 @@ class PlanTask(Input):
     due_on: Day | None = field("Hạn", None)
     start_on: Day | None = field("Bắt đầu", None, placeholder="Ngày tạo", help="Dòng thời gian vẽ thanh từ ngày này tới hạn")
     phase: str = field("Giai đoạn", "", max_length=60, help="Nhãn nhóm trên dòng thời gian (vd “Chuẩn bị”, “Chạy”) — trống = nhóm theo người làm")
+    milestone: bool = field("Là mốc nghiệm thu", False, help="Cần hạn; chỉ xong khi ghi người ký và ngày ký")
+    side: str = field("Bên thực hiện", "", max_length=60, help="Kế hoạch làm cùng đối tác: tên bên làm việc này. Trống = việc nội bộ")
     after: str = field("Chờ việc", "", max_length=600, help="Tên các việc KHÁC của kế hoạch này phải xong trước, cách nhau bằng dấu chấm phẩy (;)")
     request_team: str = field("Nhờ phòng", "", options_query="admin.team_options",
                               help="Người ngoài phạm vi giao việc của bạn ⇒ nhờ PHÒNG đó (trưởng phòng nhận, tự chia người) — để trống “Giao cho”")
@@ -48,7 +51,7 @@ class PlanTask(Input):
 class ProposePlan(Input):
     title: str = field("Kế hoạch", max_length=200, example="Chuẩn bị ra mắt [[offering|l]] mới")
     goal: str = field("Mục tiêu", "", kind="textarea", max_length=2000)
-    due_on: Day | None = field("Mốc kế hoạch", None, help="Vd ngày mở bán — việc không được hạn trễ hơn")
+    due_on: Day | None = field("Hạn kế hoạch", None, help="Vd ngày mở bán — việc không được hạn trễ hơn")
     team_code: str = field("Phòng chủ trì", "", options_query="admin.team_options", placeholder="Đội chung của những người nhận việc", group="Thêm chi tiết")
     owner_email: str = field("Phụ trách", "", options_query="flow.assignee_options", placeholder="Trưởng đội của kế hoạch (không có ⇒ người lập)", group="Thêm chi tiết")
     goal_metric: str = field("Chỉ số mục tiêu", "", options_query="flow.metric_options", placeholder="Kế hoạch chỉ là danh sách việc", group="Mục tiêu đo được")
@@ -91,7 +94,7 @@ async def propose_plan(ctx: Ctx, inp: ProposePlan) -> dict[str, Any]:
         raise Invalid(f"Không giao được cho {', '.join(outside)} — ngoài phạm vi giao việc của bạn hoặc không còn hoạt động. "
                       f"Chọn trong “Ai nên nhận việc” (flow.assignees)")
     if inp.due_on and inp.due_on < today():
-        raise Invalid(f"Mốc kế hoạch {inp.due_on:%d/%m/%Y} đã qua")
+        raise Invalid(f"Hạn kế hoạch {inp.due_on:%d/%m/%Y} đã qua")
     metric = inp.goal_metric.strip()
     if metric and metric not in registry.METRICS:
         raise Invalid(f"Không có chỉ số {metric} — chọn trong “Chỉ số mục tiêu” (flow.metrics)")
@@ -100,13 +103,15 @@ async def propose_plan(ctx: Ctx, inp: ProposePlan) -> dict[str, Any]:
     if bool(metric) != (inp.goal_target is not None):
         raise Invalid("Mục tiêu cần cả chỉ số lẫn đích (vd chỉ số “Khách đặt lịch hẹn”, đích 50)")
     if metric and not inp.due_on:
-        raise Invalid("Mục tiêu cần mốc (đạt bao nhiêu trước ngày nào)")
+        raise Invalid("Mục tiêu cần hạn kế hoạch (đạt bao nhiêu trước ngày nào)")
     checks = []
     for t in direct:   # đối tượng nghiệp vụ + điều kiện xong của từng việc: người lập phải thấy đối tượng (0117)
         await _check_subject(ctx, t.subject_kind, t.subject_id)
         checks.append(await _done_when(ctx, t.done_check, t.done_args, t.subject_kind, t.subject_id))
     if any(t.subject_kind or t.done_check for t in asks):
         raise Invalid("Việc nhờ phòng khác chưa gắn được đối tượng — trưởng phòng được nhờ gắn khi nhận")
+    if any(t.milestone and (not t.due_on or t.done_check) for t in inp.tasks) or any(t.milestone for t in asks):
+        raise Invalid("Mốc nghiệm thu cần hạn và người theo dõi trong phạm vi giao việc của bạn; mốc xong khi có người ký")
     if any(t.start_on or t.phase.strip() or t.after.strip() for t in asks):
         raise Invalid("Việc nhờ phòng khác chưa đặt được ngày bắt đầu / giai đoạn / phụ thuộc — trưởng phòng được nhờ nhận rồi mới xếp lịch")
     # phụ thuộc theo TÊN việc (tên không trùng trong kế hoạch): phải trỏ việc khác cùng kế hoạch, không vòng
@@ -133,7 +138,7 @@ async def propose_plan(ctx: Ctx, inp: ProposePlan) -> dict[str, Any]:
         warnings.extend(w for w in notices if w not in warnings)
         shifted += moved
         dues.append(d)
-        starts.append(fit_start(t.start_on, t.due_on, d))
+        starts.append(d if t.milestone else fit_start(t.start_on, t.due_on, d))
         check_schedule(starts[-1], d, f"“{t.title}”: ")
     # Kế hoạch thuộc ĐỘI làm việc (không phải đội người lập): giám đốc giao cho phòng marketing ⇒ trưởng phòng thấy và chịu trách nhiệm theo dõi
     # Phòng chủ trì trống ⇒ phòng nhận NHIỀU việc nhất (hoà ⇒ đội người lập)
@@ -155,10 +160,10 @@ async def propose_plan(ctx: Ctx, inp: ProposePlan) -> dict[str, Any]:
     made: dict[str, UUID] = {}
     for t, d, s, who, (check, args) in zip(direct, dues, starts, people, checks, strict=True):
         tid = await ctx.val("""INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, plan_id, origin, created_by, subject_kind, subject_id,
-                                                       done_check, done_args, start_on, phase)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                                       done_check, done_args, start_on, phase, milestone, side)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                             (t.title.strip(), t.notes, who, homes[who], d, pid, origin, ctx.p.user_id, t.subject_kind or None, t.subject_id,
-                             check, Jsonb(args), s, t.phase.strip()))
+                             check, Jsonb(args), s, t.phase.strip(), t.milestone, t.side.strip()))
         made[t.title.strip()] = tid
         if check:
             checked.append(tid)
@@ -183,7 +188,7 @@ async def propose_plan(ctx: Ctx, inp: ProposePlan) -> dict[str, Any]:
             "summary": f"{inp.title.strip()}: {len(inp.tasks)} việc · {len(per_person)} người"
                        + (f" · {len(set(homes.values()))} phòng" if len(set(homes.values())) > 1 else "")
                        + (f" · nhờ phòng khác {len(asks)} việc" if asks else "")
-                       + (f", mốc {inp.due_on:%d/%m/%Y}" if inp.due_on else "") + (f"; {shifted} hạn dời khỏi ngày nghỉ" if shifted else "")
+                       + (f", hạn {inp.due_on:%d/%m/%Y}" if inp.due_on else "") + (f"; {shifted} hạn dời khỏi ngày nghỉ" if shifted else "")
                        + _calendar_note(warnings)}
 
 
@@ -301,6 +306,8 @@ async def set_plan(ctx: Ctx, inp: SetPlan) -> dict[str, Any]:
     cancelled: list[UUID] = await ctx.call_system("flow.cancel_plan_tasks", plan_id=p["id"]) if inp.status == "cancelled" else []
     await ctx.exec("UPDATE flow.plans SET status = %s, closed_at = CASE WHEN %s = 'open' THEN NULL ELSE now() END, closed_note = %s WHERE id = %s",
                    (inp.status, inp.status, inp.note.strip(), p["id"]))
+    if inp.status == "cancelled":
+        await links.revoke(ctx, milestones.LINK, p["id"])
     word = {"done": "đã nghiệm thu", "cancelled": "đã huỷ", "open": "được mở lại"}[inp.status]
     await ctx.call_system("flow.notify_plan", plan_id=p["id"], skip=ctx.p.user_id, title=f"Kế hoạch “{p['title']}” {word}",
                           body=ctx.p.name + (f": {inp.note.strip()}" if inp.note.strip() else "") + (f" — {len(cancelled)} việc chưa xong đã huỷ" if cancelled else ""))
@@ -343,7 +350,7 @@ async def _goal(ctx: Ctx, plan: dict[str, Any]) -> dict[str, Any] | None:
     if value >= target:
         status, why = "met", f"Đã đạt {value}/{target} {m.unit}"
     elif due and t0 > due:
-        status, why = "late", f"Qua mốc {due:%d/%m}: mới {value}/{target} {m.unit}"
+        status, why = "late", f"Qua hạn {due:%d/%m}: mới {value}/{target} {m.unit}"
     elif (t0 - start).days >= 2 and value < expected * GOAL_BEHIND:
         status, why = "risk", f"{m.label}{where}: {value}/{target} — tới hôm nay cần khoảng {expected}, thiếu {expected - value} {m.unit}"
     else:
@@ -367,10 +374,12 @@ def _with_goal(g: dict[str, Any], goal: dict[str, Any] | None) -> dict[str, Any]
 def _progress(plan: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any]:
     """Tín hiệu tiến độ — CODE tính, trợ lý chỉ đọc và diễn giải: % xong, quá hạn, tốc độ 14 ngày, dự báo ngày xong, cờ rủi ro + lý do."""
     t0 = today()
-    live = [t for t in tasks if t["status"] != "cancelled"]
+    every = [t for t in tasks if t["status"] != "cancelled"]
+    marks = [t for t in every if t.get("milestone") and t["status"] != "done"]   # mốc chờ ký: chặn nghiệm thu, không tính vào số việc / tốc độ
+    live = [t for t in every if not t.get("milestone")]
     done = [t for t in live if t["status"] == "done"]
     remaining = len(live) - len(done)
-    overdue = [t for t in live if t["status"] != "done" and t["due_on"] and t["due_on"] < t0]
+    overdue = [t for t in every if t["status"] != "done" and t["due_on"] and t["due_on"] < t0]
     how = Counter(t.get("done_by") or "self" for t in done)   # 0117: tách đóng bằng bằng chứng / tự báo / ngoại lệ
     # việc có bộ kiểm bị huỷ (qua duyệt / huỷ cả kế hoạch) không làm mà không còn chặn tiến độ ⇒ hiện rõ, không lặng lẽ rơi khỏi tổng
     dropped = sum(1 for t in tasks if t["status"] == "cancelled" and t.get("checked"))
@@ -389,18 +398,20 @@ def _progress(plan: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, An
     if plan["status"] != "open":
         closed = f" {plan['closed_at'].astimezone(zone()):%d/%m/%Y}" if plan.get("closed_at") else ""
         risk, why = plan["status"], ("Đã nghiệm thu" if plan["status"] == "done" else "Đã huỷ") + closed + (f" — {plan['closed_note']}" if plan.get("closed_note") else "")
-    elif not remaining:
+    elif not remaining and not marks:
         risk, why = "review", "Đã xong mọi việc — người phụ trách nghiệm thu để đóng kế hoạch"
     elif overdue:
-        risk, why = "late", f"{len(overdue)} việc quá hạn: " + ", ".join(t["title"] for t in overdue[:3])
+        risk, why = "late", f"{len(overdue)} việc quá hạn: " + ", ".join(f"“{t['title']}”" for t in overdue[:3]) + (f" và {len(overdue) - 3} việc khác" if len(overdue) > 3 else "")
     elif due and t0 > due:
-        risk, why = "late", f"Đã qua mốc {due:%d/%m}, còn {remaining} việc"
+        risk, why = "late", f"Đã qua hạn {due:%d/%m}, còn " + (f"{remaining} việc" if remaining else f"{len(marks)} mốc chờ ký")
+    elif not remaining:
+        risk, why = "ok", f"Đã xong mọi việc, còn {len(marks)} mốc chờ ký: " + ", ".join(f"“{t['title']}”" for t in marks[:3])
     elif due and forecast and forecast > due:
-        risk, why = "risk", f"Tốc độ {recent} việc / {days} ngày ⇒ dự báo xong {forecast:%d/%m}, sau mốc {due:%d/%m}"
+        risk, why = "risk", f"Tốc độ {recent} việc / {days} ngày ⇒ dự báo xong {forecast:%d/%m}, sau hạn {due:%d/%m}"
     elif due and forecast is None and (due - t0).days <= 7:
-        risk, why = "risk", f"Chưa xong việc nào mà còn {(due - t0).days} ngày tới mốc {due:%d/%m}"
+        risk, why = "risk", f"Chưa xong việc nào mà còn {(due - t0).days} ngày tới hạn {due:%d/%m}"
     else:
-        risk, why = "ok", (f"Dự báo xong {forecast:%d/%m}" if forecast else "Chưa đủ dữ liệu để dự báo") + (f", mốc {due:%d/%m}" if due else "")
+        risk, why = "ok", (f"Dự báo xong {forecast:%d/%m}" if forecast else "Chưa đủ dữ liệu để dự báo") + (f", hạn kế hoạch {due:%d/%m}" if due else "")
     return {"total": len(live), "done": len(done), "remaining": remaining, "overdue": len(overdue), "forecast": forecast, "risk": risk, "why": why,
             "verified": how["evidence"], "self": how["self"], "override": how["override"], "dropped": dropped}
 
@@ -471,9 +482,11 @@ async def plan_state(ctx: Ctx, inp: PlanRef) -> dict[str, Any] | None:
 @m.query("plan_tasks", resource=None, title="Trạng thái việc của kế hoạch (để tính tiến độ)", internal=True, agent="deny", callers=("flow",),
          why="Người đã THẤY kế hoạch (RLS) có thể chỉ thấy một phần việc; tiến độ / rủi ro / nghiệm thu phải tính trên CẢ kế hoạch, nếu không "
              "phòng chủ trì thấy \"đúng tiến độ\" khi phòng khác đã trễ. Trả trạng thái, hạn, ngày xong, cách đóng (bằng chứng / tự báo / ngoại lệ, "
-             "mất căn cứ), ngày bắt đầu / ngày tạo (dựng dòng thời gian), tên phòng — KHÔNG tên việc, KHÔNG người làm.")
+             "mất căn cứ), ngày bắt đầu / ngày tạo (dựng dòng thời gian), tên phòng, tên MỐC nghiệm thu (mốc là chuyện chung của kế hoạch) — KHÔNG tên việc, "
+             "KHÔNG người làm.")
 async def plan_tasks(ctx: Ctx, inp: PlanIds) -> list[dict[str, Any]]:
-    return await ctx.all("""SELECT t.id, t.plan_id, t.status, t.due_on, t.start_on, t.created_at, t.done_at, t.done_by, t.done_check IS NOT NULL AS checked, tm.name AS team
+    return await ctx.all("""SELECT t.id, t.plan_id, t.status, t.due_on, t.start_on, t.created_at, t.done_at, t.done_by, t.done_check IS NOT NULL AS checked, tm.name AS team,
+                                   t.milestone, CASE WHEN t.milestone THEN t.title END AS mark
                             FROM flow.tasks t
                             LEFT JOIN core.teams tm ON tm.id = t.team_id WHERE t.plan_id = ANY(%s)""", (inp.plan_ids,))
 
@@ -486,7 +499,7 @@ async def _plan_view(ctx: Ctx, plan_ids: list[UUID]) -> list[dict[str, Any]]:
     seen = {r["id"]: r for r in await ctx.all("""SELECT t.id, t.title, t.assignee_id, t.phase, t.depends_on, t.plan_ref, u.name AS who FROM flow.tasks t
                                                  LEFT JOIN core.users u ON u.id = t.assignee_id WHERE t.plan_id = ANY(%s)""", (plan_ids,))}
     return [{**t, **seen[t["id"]], "seen": True} if t["id"] in seen
-            else {**t, "title": f"việc của {t['team'] or 'phòng khác'}", "assignee_id": None, "who": None, "phase": "", "depends_on": [], "plan_ref": None, "seen": False}
+            else {**t, "title": t["mark"] or f"việc của {t['team'] or 'phòng khác'}", "assignee_id": None, "who": None, "phase": "", "depends_on": [], "plan_ref": None, "seen": False}
             for t in await ctx.call_system("flow.plan_tasks", plan_ids=plan_ids)]
 
 
@@ -519,9 +532,15 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
         by_team.append({"title": name, "subtitle": f"{n_done}/{len(live)} xong" + (f" · {late} quá hạn" if late else ""),
                         "badge": "Xong" if live and n_done == len(live) else ("Trễ" if late else "Đang làm"),
                         "tone": "ok" if live and n_done == len(live) else ("bad" if late else "accent")})
-    items = [_task_item(r) for r in rows]
+    listed = [r for r in rows if not r["milestone"]]   # mốc đã có khối riêng
+    title = "Các việc" if len(rows) == len(full) else f"Các việc bạn được xem ({len(rows)}/{len(full)} — còn lại của phòng khác)"
+    if len(listed) > MAX_LISTED:   # kế hoạch dài: danh sách chỉ giữ việc còn mở tới hạn sớm nhất, đủ mọi việc ở dòng thời gian ngay trên
+        going = [r for r in listed if r["status"] in ("todo", "doing", "blocked")]
+        listed = going[:MAX_LISTED]
+        title = f"Việc tới hạn sớm nhất ({len(listed)}/{len(going)} việc còn mở)"
+    items = [_task_item(r) for r in listed]
     if len(by_team) > 1:
-        for it, r in zip(items, rows, strict=True):
+        for it, r in zip(items, listed, strict=True):
             it["subtitle"] = " · ".join(x for x in (it["subtitle"], r["team"]) if x)
     tone = {"ok": "ok", "risk": "warn", "late": "bad", "review": "accent", "done": "ok", "cancelled": "muted"}[g["risk"]]
     # Nút xử lý do CODE chọn từ tín hiệu: có việc chậm ⇒ MỘT nút nhắc cả loạt. Giao lại / dời hạn TỪNG việc nằm ở thẻ của việc đó (bấm việc trong danh sách) —
@@ -548,7 +567,15 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
         fixes.append(ui.act("flow.set_plan", "Nghiệm thu kế hoạch", {"plan_id": str(p["id"]), "status": "done"}, "primary"))
     # trao đổi của kế hoạch = luồng trên chính kế hoạch (0117) — gói Trao đổi tắt / không có quyền ⇒ thẻ vẫn mở, không có khối
     talk = await ctx.call_as_optional("talk.block", ctx.p, subject_kind=PLAN_SUBJECT, subject_id=p["id"])
-    tl = await plan_timeline(ctx, p, full)
+    data = await ctx.call_system("flow.plan_status_rows", plan_id=p["id"])
+    first = moves.first_dues(data["moves"])
+    tl = await plan_timeline(ctx, p, full, first)
+    marks = milestones.milestone_items(data, full, first, today())
+    partner = any(t["side"] for t in data["tasks"])   # kế hoạch làm cùng đối tác: việc có ghi bên thực hiện
+    ref = {"plan_id": str(p["id"])}
+    write = ctx.p.can("flow", "write")
+    if write and p["runs"] and p["status"] == "open" and (marks or partner) and not p["baseline_at"]:
+        fixes.append(ui.act("flow.baseline_plan", "Chốt hạn gốc", ref))
     # THỨ TỰ (27/11 — ba giây đầu là câu cần biết): trạng thái + nút xử lý → ô số → dòng thời gian → các việc → theo phòng → trao đổi
     return ui.card(p["title"], [
         ui.b_callout(tone, RISK[g["risk"]], g["why"].rstrip(".") + "." + remind_note if remind_note else g["why"], actions=fixes),
@@ -558,20 +585,23 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
                    ui.kpi("Tiến độ", f"{g['done']}/{g['total']} việc", "text", hint=_proof(g)),
                    ui.kpi("Quá hạn", g["overdue"], tone="red" if g["overdue"] else None),
                    ui.kpi("Dự báo xong", f"{g['forecast']:%d/%m/%Y}" if g["forecast"] else "Chưa đủ dữ liệu", "text"),
-                   ui.kpi("Mốc", f"{p['due_on']:%d/%m/%Y}" if p["due_on"] else "—", "text")]),
+                   ui.kpi("Hạn kế hoạch", f"{p['due_on']:%d/%m/%Y}" if p["due_on"] else "—", "text")]),
+        *([ui.b_list(marks, "Các mốc")] if marks else []),
         *([tl] if tl else []),
         *([ui.b_text(p["goal"], "Mục tiêu")] if p["goal"] else []),
         *([ui.b_list([{"title": r["title"], "subtitle": f"Nhờ {r['team']}" + (f" · hạn {r['due_on']:%d/%m}" if r["due_on"] else ""),
                        "badge": "Chờ nhận", "tone": "warn"} for r in pending], "Đang nhờ phòng khác")] if pending else []),
-        ui.b_list(items or [{"title": "Chưa có việc", "subtitle": ""}],
-                  "Các việc" if len(rows) == len(full) else f"Các việc bạn được xem ({len(rows)}/{len(full)} — còn lại của phòng khác)"),
+        ui.b_list(items or [{"title": "Chưa có việc", "subtitle": ""}], title),
         *([ui.b_tiles(by_team, "Theo phòng", rows=True)] if len(by_team) > 1 else []),   # hàng gọn, sau danh sách việc
         *([talk] if talk else []),
-    ], subtitle=f"{PLAN_STATUS[p['status']]} · phụ trách {p['owner'] or '—'}", icon="list.bullet.clipboard",
+    ], subtitle=f"{PLAN_STATUS[p['status']]} · phụ trách {p['owner'] or '—'}" + (f" · hạn gốc chốt {p['baseline_at'].astimezone(zone()):%d/%m/%Y}" if p["baseline_at"] else ""),
+        icon="list.bullet.clipboard",
         actions=([ui.act("flow.create_task", "Thêm việc vào kế hoạch", {"plan_id": str(p["id"])}),
+                  *([ui.act("flow.edit_plan", "Sửa kế hoạch", ref)] if p["runs"] else []),
                   ui.act("flow.import_plan", "Nhập / cập nhật từ Excel", {"plan_id": str(p["id"])}, import_only=True),
                   ui.act("flow.set_plan", "Huỷ kế hoạch", {"plan_id": str(p["id"]), "status": "cancelled"}, "destructive")] if p["status"] == "open"
-                 else [ui.act("flow.set_plan", "Mở lại kế hoạch", {"plan_id": str(p["id"]), "status": "open"})]) if ctx.p.can("flow", "write") else [],
+                 else [ui.act("flow.set_plan", "Mở lại kế hoạch", {"plan_id": str(p["id"]), "status": "open"})]) if write else [],
+        open=[{"title": "Tình hình gửi đối tác", "query": "flow.plan_report", "input": {"once_link": str(p["id"])}}] if p["runs"] and (marks or partner) else [],
         ask={"title": "Hỏi trợ lý về kế hoạch này", "prompt": f"Kế hoạch “{p['title']}”: "})
 
 
@@ -603,7 +633,7 @@ async def plans(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return ui.table(rows, [
         ui.col("risk", "", "badge", labels=RISK, tones=RISK_TONE), ui.col("title", "Kế hoạch"), ui.col("owner", "Phụ trách"),
         ui.col("progress", "Xong"), ui.col("overdue", "Quá hạn", "number"), ui.col("forecast", "Dự báo xong", "date"),
-        ui.col("due_on", "Mốc", "date"), ui.col("why", "Vì sao", width=320),
+        ui.col("due_on", "Hạn", "date"), ui.col("why", "Vì sao", width=320),
     ], kpis=[ui.kpi("Đang chạy", len(rows) - review), ui.kpi("Có nguy cơ / trễ", bad, tone="red" if bad else None),
              ui.kpi("Chờ nghiệm thu", review)],
         empty="Chưa có kế hoạch nào — nói với trợ lý: “Lên kế hoạch … giao cho đội …”", limit=200,

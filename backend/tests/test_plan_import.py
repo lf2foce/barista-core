@@ -419,7 +419,7 @@ async def test_downloadable_template_is_a_whole_sample_plan_that_maps_itself(who
     a = await _analyze(lead, data)
     got = {m["field"]: a["columns"][m["column"]]["header"] for m in a["mapping"]}
     assert got == {"code": "STT", "title": "Công việc", "assignee_email": "Người phụ trách", "start_on": "Bắt đầu", "duration": "Số ngày",
-                   "due_on": "Kết thúc / Hạn", "after": "Việc trước", "percent": "% hoàn thành", "notes": "Ghi chú"}
+                   "due_on": "Kết thúc / Hạn", "after": "Việc trước", "percent": "% hoàn thành", "side": "Bên thực hiện", "notes": "Ghi chú"}
     assert a["heading"].startswith("Dự án mẫu") and a["unmapped_required"] == []
     res = await imports.run_plan(lead, "flow.import_plan", imports.read_all(data), _plan_json(a, preset={"plan_title": a["heading"]}), dry_run=True)
     assert res.status == "ok", res.error

@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1273 thao tác (367 nội bộ) · 28 bên nghe sự kiện.
+17 gói · 31 module · 1284 thao tác (369 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -41,7 +41,7 @@
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 53 | 68 | 17 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
-| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (18 file) | 39 | 52 | 36 |
+| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (20 file) | 46 | 56 | 38 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 23 | 13 |
@@ -277,7 +277,7 @@
 
 ### `flow` — Quy trình & việc
 
-- **Mã:** `flow/__init__.py`, `flow/assign.py`, `flow/automations.py`, `flow/cases.py`, `flow/due_phrase.py`, `flow/evidence.py`, `flow/messages.py`, `flow/plan_import.py`, `flow/plan_logic.py`, `flow/plan_template.py`, `flow/plans.py`, `flow/requests.py`, `flow/schedule_rules.py`, `flow/screens.py`, `flow/starters.py`, `flow/tasks.py`, `flow/timeline.py`, `flow/timetable.py`
+- **Mã:** `flow/__init__.py`, `flow/assign.py`, `flow/automations.py`, `flow/cases.py`, `flow/due_phrase.py`, `flow/evidence.py`, `flow/messages.py`, `flow/milestones.py`, `flow/moves.py`, `flow/plan_import.py`, `flow/plan_logic.py`, `flow/plan_template.py`, `flow/plans.py`, `flow/requests.py`, `flow/schedule_rules.py`, `flow/screens.py`, `flow/starters.py`, `flow/tasks.py`, `flow/timeline.py`, `flow/timetable.py`
 - **Tài nguyên quyền:** `flow`, `flow.automations`, `flow.templates`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `flow.calendar_of` ← `schedule`
@@ -288,8 +288,10 @@
   - `flow.open_for_subject` ← `flow`
   - `flow.plan_requests` ← `flow`
   - `flow.plan_state` ← `flow`
+  - `flow.plan_status_rows` ← `flow`
   - `flow.plan_task_graph` ← `flow`
   - `flow.plan_tasks` ← `flow`
+  - `flow.push_dates` ← `flow`
   - `flow.remind_plan_tasks` ← `flow`
   - `flow.sync` ← `flow`
   - `flow.task_due` ← `flow`

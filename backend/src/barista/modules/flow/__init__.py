@@ -59,7 +59,7 @@ def _bare(text: str) -> str:
 
 def _task_item(t: dict[str, Any]) -> dict[str, Any]:
     late = t["due_on"] is not None and t["due_on"] < today() and t["status"] not in ("done", "cancelled")
-    sub = " · ".join(x for x in [t.get("who") or "đội", f"hạn {t['due_on']:%d/%m}" if t["due_on"] else "",
+    sub = " · ".join(x for x in [t.get("side") or "", t.get("who") or "đội", f"hạn {t['due_on']:%d/%m}" if t["due_on"] else "",
                                   t["blocked_reason"] if t["status"] == "blocked" else "",
                                   "chờ bằng chứng" if t.get("done_check") and t["status"] in ("todo", "doing", "blocked") else ""] if x)
     # bấm một việc ⇒ thẻ CỦA VIỆC ĐÓ (đổi trạng thái, giao lại…); thẻ việc dẫn tiếp về hồ sơ / kế hoạch chứa nó
@@ -87,6 +87,7 @@ from barista.modules.flow import (  # noqa: E402, F401
     cases,
     evidence,
     messages,
+    milestones,
     plan_import,
     plans,
     requests,

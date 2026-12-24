@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLANK, confidence, mergePicks, suggestionsToApply, dateOrders, importButton, initialMapping, missingRequired, planOf, setColumn, summaryLine } from "../import-plan";
+import { BLANK, blankAll, confidence, mergePicks, suggestionsToApply, dateOrders, importButton, initialMapping, missingRequired, planOf, setColumn, summaryLine } from "../import-plan";
 import type { ImportAnalysis, ImportMatch, ImportPlanReport } from "../types";
 
 const analysis = (over: Partial<ImportAnalysis> = {}): ImportAnalysis => ({
@@ -105,4 +105,13 @@ describe("import-plan", () => {
     expect(suggestionsToApply(g, {}, done)).toBeNull(); // không áp lại khi người đã đổi
     expect(suggestionsToApply(g, { source: { quangcao: "__blank__" } }, new Set())).toBeNull(); // người đã chọn thì không đè
   });
+});
+
+it("bỏ trống mọi giá trị còn lại mà không đè cái đã chọn", () => {
+  const res = { assignee_email: { an: "an@x.vn" } };
+  expect(blankAll(res, [{ field: "assignee_email", key: "an" }, { field: "assignee_email", key: "binh" }, { field: "source", key: "qc" }])).toEqual({
+    assignee_email: { an: "an@x.vn", binh: BLANK },
+    source: { qc: BLANK },
+  });
+  expect(res).toEqual({ assignee_email: { an: "an@x.vn" } });
 });

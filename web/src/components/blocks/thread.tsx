@@ -648,11 +648,11 @@ function OlderButton({ th }: { th: ThreadState }) {
 function Boxed({ th }: { th: ThreadState }) {
   const { t, messages, firstUnread, lastId } = th;
   const [showFiles, setShowFiles] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const focus = t.focus_id ? document.getElementById(`msg-${t.focus_id}`) : null;
-    if (focus) focus.scrollIntoView?.({ block: "nearest" });
-    else bottom.current?.scrollIntoView?.({ block: "nearest" });
+    if (focus) focus.scrollIntoView?.({ block: "nearest" });   // mở từ một tin: đưa tới đúng tin
+    else if (list.current) list.current.scrollTop = list.current.scrollHeight;   // chỉ cuộn khung tin: scrollIntoView kéo cả thẻ xuống cuối ngay khi vừa mở
   }, [lastId, t.focus_id, showFiles]);
   return (
     <section className="flex flex-col gap-2.5 rounded-xl bg-surface2 p-3" aria-label={t.title}>
@@ -673,7 +673,7 @@ function Boxed({ th }: { th: ThreadState }) {
       ) : null}
       {showFiles ? null : <>
       {messages.length === 0 ? <p className="t12 text-muted-foreground">{EMPTY}</p> : null}
-      <ul className="flex max-h-80 flex-col gap-2 overflow-y-auto pr-1">
+      <ul ref={list} className="flex max-h-80 flex-col gap-2 overflow-y-auto pr-1">
         <li className="list-none">
           <OlderButton th={th} />
         </li>
@@ -687,7 +687,6 @@ function Boxed({ th }: { th: ThreadState }) {
             </div>
           </li>
         ))}
-        <div ref={bottom} />
       </ul>
       </>}
       {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}

@@ -118,3 +118,10 @@ export function suggestionsToApply(
     }
   return any ? { ...resolutions, ...next } : null;
 }
+
+/** "Bỏ trống các giá trị còn lại": mọi giá trị chưa chọn ⇒ bỏ trống, giữ nguyên cái đã chọn (vd kế hoạch làm cùng đối tác: tên người bên kia không có trong công ty). */
+export function blankAll(res: Record<string, Record<string, string>>, open: { field: string; key: string }[]): Record<string, Record<string, string>> {
+  const next = Object.fromEntries(Object.entries(res).map(([f, m]) => [f, { ...m }]));
+  for (const v of open) (next[v.field] ??= {})[v.key] ??= BLANK;
+  return next;
+}

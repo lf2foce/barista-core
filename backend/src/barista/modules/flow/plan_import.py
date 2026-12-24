@@ -14,7 +14,7 @@ from uuid import UUID
 
 from barista.api import Ctx, ImportTable, Input, Invalid, NotFound, business_calendar, field, today, ui, zone
 from barista.kernel import imports as kernel_imports
-from barista.modules.flow import TASK_STATUS, _plan_open, m, plan_template
+from barista.modules.flow import TASK_STATUS, _plan_open, m, moves, plan_template
 from barista.modules.flow.plan_logic import Built, Item, Row, WorkDays, build, match_existing, parse_iso
 from barista.modules.flow.schedule_rules import find_cycle
 from barista.modules.flow.tasks import _calendar_of, _candidates, _lock_plan
@@ -40,8 +40,10 @@ class PlanImportRow(Input):
                                 help="Tên, email hoặc chữ viết tắt — máy khớp vào người trong công ty; để trống = chưa giao")
     after: str = field("Việc trước", "", max_length=300, help="STT / WBS / ID của việc phải xong trước: 3, 1.2, 3FS+2d, 5SS-1 — cách nhau dấu ; hoặc ,")
     percent: str = field("% hoàn thành", "", max_length=20, help="0–100 hoặc 0–1; 100 = đã xong")
+    side: str = field("Bên thực hiện", "", max_length=60, help="Kế hoạch làm cùng đối tác: tên bên làm việc này. Trống = việc nội bộ",
+                      aliases=("Bên thực hiện", "Bên phụ trách", "Bên làm", "Bên chịu trách nhiệm", "Đơn vị thực hiện"))
     phase: str = field("Giai đoạn", "", max_length=60, help="Nếu file có cột giai đoạn riêng; không thì lấy từ dòng nhóm (WBS) cha")
-    notes: str = field("Ghi chú", "", kind="textarea", max_length=4000)
+    notes: str = field("Ghi chú", "", kind="textarea", max_length=4000, aliases=("Kết quả kiểm được", "Kết quả cần đạt", "Tiêu chí", "Tiêu chí nghiệm thu", "Kết quả bàn giao"))
 
 
 class ImportPlan(Input):
@@ -78,7 +80,7 @@ async def _off_days(ctx: Ctx, cal: str, rows: list[Row]) -> WorkDays:
 
 
 def _row_of(r: PlanImportRow) -> Row:
-    return Row(r.line, r.title, r.code, r.row_id, r.level, r.start_on, r.due_on, r.duration, r.assignee_email.strip().lower(), r.after, r.percent, r.phase, r.notes)
+    return Row(r.line, r.title, r.code, r.row_id, r.level, r.start_on, r.due_on, r.duration, r.assignee_email.strip().lower(), r.after, r.percent, r.phase, r.notes, r.side)
 
 
 @m.command("import_plan", subject=("flow.plan", "plan_id"), resource="flow", title="Nhập kế hoạch từ Excel", importable=True, agent="deny",
@@ -95,7 +97,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
                                    AND created_at > now() - interval '10 minutes' ORDER BY created_at DESC LIMIT 1""", (ctx.p.user_id, inp.plan_title.strip()[:200]))
     if plan_id:
         await _lock_plan(ctx, plan_id)
-        plan = await ctx.one("SELECT id, title, due_on, team_id, owner_id, status FROM flow.plans WHERE id = %s", (plan_id,))
+        plan = await ctx.one("SELECT id, title, due_on, team_id, owner_id, status, baseline_at FROM flow.plans WHERE id = %s", (plan_id,))
         if plan is None:
             raise NotFound("Không thấy kế hoạch")
         if plan["status"] != "open":
@@ -108,7 +110,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
 
     allowed = {r["email"].lower(): r for r in await _candidates(ctx, "")}
     existing = await ctx.all(
-        """SELECT t.id, t.title, t.plan_ref, t.status, t.start_on, t.due_on, t.assignee_id, t.team_id, t.phase, t.depends_on, t.notes, u.email
+        """SELECT t.id, t.title, t.plan_ref, t.status, t.start_on, t.due_on, t.assignee_id, t.team_id, t.phase, t.depends_on, t.notes, t.side, t.milestone, t.plan_id, u.email
            FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id WHERE t.plan_id = %s AND t.status <> 'cancelled'""", (plan["id"],)) if plan else []
     out_rows: list[dict[str, Any]] = []   # dòng KHÔNG nhập được (lỗi từng dòng) — dòng nhập được báo ở ``_report``
     for t in built.tasks:
@@ -190,10 +192,10 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
             if team_id is None:
                 who = ctx.p.user_id   # chưa giao + kế hoạch không thuộc đội ⇒ người nhập giữ (ràng buộc: việc cần người hoặc đội)
         tid = await ctx.val(
-            """INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, start_on, plan_id, origin, created_by, phase, plan_ref, status, done_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'done' THEN coalesce(%s, now()) END) RETURNING id""",
+            """INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, start_on, plan_id, origin, created_by, phase, plan_ref, side, milestone, status, done_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'done' THEN coalesce(%s, now()) END) RETURNING id""",
             (c["title"], c.get("notes", ""), who, team_id, c.get("due_on"), c.get("start_on"), pid, origin, ctx.p.user_id, c.get("phase", ""),
-             c.get("plan_ref"), c.get("status", "todo"), c.get("status", "todo"), _done_at(c.get("due_on"))))
+             c.get("plan_ref"), c["side"], c["milestone"], c.get("status", "todo"), c.get("status", "todo"), _done_at(c.get("due_on"))))
         new_ids[id(t)] = tid
         op["id"] = tid
     for op in plan_ops:
@@ -215,6 +217,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
                 args.append(val)
         if sets:
             await ctx.exec(f"UPDATE flow.tasks SET {', '.join(sets)}, updated_at = now() WHERE id = %s", (*args, op["existing"]["id"]))
+        await moves.record(ctx, op["existing"], op["set"].get("due_on"), reason="Cập nhật từ file kế hoạch")
         op["id"] = op["existing"]["id"]
     real: dict[int, UUID] = {**new_ids, **{id(op["item"]): op["existing"]["id"] for op in plan_ops if op["existing"]}}
     for op in plan_ops:   # phụ thuộc: sau khi mọi việc đã có mã (cùng giao dịch; vòng đã chặn ở trên)
@@ -260,9 +263,13 @@ def _decide(t: Item, e: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
                 continue
             want.append(ids[id(d.target)] if ids.get(id(d.target)) else ("new", id(d.target)))
         deps = want
+    mark = (t.duration == 0 and t.due is not None) or bool(e and e["milestone"])
+    if mark and t.status == "done" and (e is None or e["status"] != "done"):
+        t.warnings.append("Mốc chỉ xong khi có người ký: nhập xong thì bấm “Nghiệm thu mốc”")
+        t.status = None
     if e is None:
         c: dict[str, Any] = {"title": t.title[:300], "notes": t.row.notes.strip(), "start_on": t.start, "due_on": t.due, "phase": t.phase, "plan_ref": code,
-                             "status": t.status or "todo"}
+                             "status": t.status or "todo", "side": t.row.side.strip(), "milestone": mark}
         return {"item": t, "existing": None, "action": "create", "set": c, "diff": [], "deps": deps or None, "moves": False}
     if e["status"] in ("done", "cancelled"):
         return {"item": t, "existing": e, "action": "skip", "set": {}, "diff": [], "deps": None, "moves": False, "why": "việc đã xong — giữ nguyên"}
@@ -286,10 +293,16 @@ def _decide(t: Item, e: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
         chg("assignee_email", "Người làm", e.get("email"), t.row.assignee, (e.get("email"), allowed[t.row.assignee]["name"]), True)
     if t.phase and t.phase != e["phase"]:
         chg("phase", "Giai đoạn", e["phase"], t.phase, (e["phase"] or None, t.phase))
+    if t.row.side.strip() and t.row.side.strip() != e["side"]:
+        chg("side", "Bên thực hiện", e["side"] or None, t.row.side.strip())
+    if mark and not e["milestone"]:
+        chg("milestone", "Loại", "Việc", True, ("Việc", "Mốc nghiệm thu"))
     if t.row.notes.strip() and t.row.notes.strip() != e["notes"]:
         chg("notes", "Ghi chú", e["notes"], t.row.notes.strip())
     if t.status and t.status != e["status"] and (t.status == "done" or e["status"] != "blocked"):
         chg("status", "Trạng thái", e["status"], t.status, (TASK_STATUS.get(e["status"], e["status"]), TASK_STATUS.get(t.status, t.status)))
+    if mark and "due_on" in setv:   # mốc là một ngày
+        setv["start_on"] = setv["due_on"]
     if code and code != e["plan_ref"]:
         setv["plan_ref"] = code
     new_deps_changed = False
@@ -339,7 +352,7 @@ async def _preview_gantt(ctx: Ctx, built: Built, by_item: dict[int, dict[str, An
         return None
     dated = [date.fromisoformat(i["start"]) for g in groups.values() for i in g]
     ends = [date.fromisoformat(i["end"]) for g in groups.values() for i in g if i["end"]]
-    mile = [ui.tl_milestone(plan["due_on"], "Mốc kế hoạch")] if plan.get("due_on") else []
+    mile = [ui.tl_milestone(plan["due_on"], "Hạn kế hoạch")] if plan.get("due_on") else []
     lo, hi, note = _frame(dated, [*ends, *([plan["due_on"]] if plan.get("due_on") else [])], t0)
     # giữ THỨ TỰ CỦA FILE (cột tên có mã WBS: 2.1 trước 2.2), không xếp lại theo ngày — xếp theo ngày làm 2.2 nhảy lên trước 2.1, trông như nhập lộn
     gs = [ui.tl_group(f"g{i}", name, items, subtitle="giai đoạn" if not name.startswith("Chưa xếp") else "")
@@ -374,7 +387,7 @@ async def _report(ctx: Ctx, built: Built, ops: list[dict[str, Any]], bad: list[d
     if computed:
         notes.append(f"{computed} việc có ngày do máy tính từ số ngày / việc trước — bấm vào dòng để xem.")
     if moved:
-        notes.append(f"Mốc kế hoạch dời từ {_fmt(moved[0])} sang {_fmt(moved[1])} vì file có việc hạn muộn hơn.")
+        notes.append(f"Hạn kế hoạch dời từ {_fmt(moved[0])} sang {_fmt(moved[1])} vì file có việc hạn muộn hơn.")
     notes += built.notes
     phases: dict[str, dict[str, Any]] = {}
     tasks_view = []

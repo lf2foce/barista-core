@@ -1,7 +1,7 @@
 """DÒNG THỜI GIAN CỦA KẾ HOẠCH (0222) — ngày bắt đầu, giai đoạn, phụ thuộc giữa các việc, và khối ``timeline`` (Gantt) do server dựng.
 
-* Việc có ``start_on`` (trống = ngày tạo), ``phase`` (nhãn nhóm) và ``depends_on`` (chờ việc khác CÙNG kế hoạch). Mốc kế hoạch vẫn là ``flow.plans.due_on`` —
-  không có bảng mốc / giai đoạn riêng.
+* Việc có ``start_on`` (trống = ngày tạo), ``phase`` (nhãn nhóm) và ``depends_on`` (chờ việc khác CÙNG kế hoạch). Ngày xong cả kế hoạch là ``flow.plans.due_on``;
+  mốc nghiệm thu là việc có ``milestone`` (ADR 0296), vẽ hình thoi — không có bảng mốc / giai đoạn riêng.
 * Phụ thuộc chỉ trong một kế hoạch, KHÔNG có chu trình: kiểm bằng code dưới khoá kế hoạch (``_lock_plan``) trên TOÀN BỘ đồ thị của kế hoạch (qua
   ``flow.plan_task_graph`` — người sửa có thể không thấy việc phòng khác, nhưng chu trình đi qua việc đó vẫn phải bị chặn).
 * Khối ``timeline`` (``ui.b_timeline``) chỉ hiện việc người xem THẤY (RLS) có tên / người làm; việc phòng khác chỉ còn ngày + trạng thái, tên thay bằng
@@ -96,11 +96,12 @@ def _local(ts: Any) -> date:
     return ts.astimezone(zone()).date()
 
 
-def _row(t: dict[str, Any], ids: set[str], by_id: dict[str, dict[str, Any]], t0: date) -> dict[str, Any]:
+def _row(t: dict[str, Any], ids: set[str], by_id: dict[str, dict[str, Any]], t0: date, first: date | None = None) -> dict[str, Any]:
     """Một việc ⇒ một dòng. Bắt đầu = ``start_on`` hoặc ngày tạo; chưa có hạn ⇒ ``end`` None."""
     due = t["due_on"]
     start = t.get("start_on") or (_local(t["created_at"]) if t.get("created_at") else (due or t0))
-    if due and start > due:
+    mark = bool(t.get("milestone")) and due is not None
+    if due and (mark or start > due):
         start = due
     late = due is not None and due < t0 and t["status"] not in ("done", "cancelled")
     tone = "bad" if late else SLUG[t["status"]]
@@ -112,7 +113,9 @@ def _row(t: dict[str, Any], ids: set[str], by_id: dict[str, dict[str, Any]], t0:
             flag = f"Bắt đầu {start:%d/%m} nhưng “{p['title']}” mới xong ngày {p['due_on']:%d/%m}"
             break
     dates = (f"{start:%d/%m} – {due:%d/%m}" if due and due != start else f"{due:%d/%m}") if due else f"từ {start:%d/%m} · chưa có hạn"
-    return ui.tl_item(str(t["id"]), t["title"], start, due, tone=tone, status=TASK_STATUS[t["status"]] + (" · quá hạn" if late else ""),
+    if first and due and first != due:
+        dates += f" · hạn gốc {first:%d/%m}"
+    return ui.tl_item(str(t["id"]), t["title"], start, due, kind="milestone" if mark else "bar", tone=tone, status=TASK_STATUS[t["status"]] + (" · quá hạn" if late else ""),
                       who=(t.get("who") or "") if t["seen"] else "", dates=dates, flag=flag, open=_task_open(t["id"]) if t["seen"] else None, after=after)
 
 
@@ -166,18 +169,19 @@ def _bounds(items: list[dict[str, Any]]) -> tuple[list[date], list[date]]:
     return starts, [date.fromisoformat(i["end"]) for i in items if i["end"]]
 
 
-async def plan_timeline(ctx: Ctx, plan: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Khối dòng thời gian của MỘT kế hoạch. ``tasks`` = ``_plan_view`` (việc người xem thấy + việc phòng khác ẩn tên). Không có việc ⇒ None."""
+async def plan_timeline(ctx: Ctx, plan: dict[str, Any], tasks: list[dict[str, Any]], first: dict[Any, date] | None = None) -> dict[str, Any] | None:
+    """Khối dòng thời gian của MỘT kế hoạch. ``tasks`` = ``_plan_view`` (việc người xem thấy + việc phòng khác ẩn tên). ``first``: hạn gốc của việc đã dời.
+    Không có việc ⇒ None."""
     live = [t for t in tasks if t["status"] != "cancelled"]
     if not live:
         return None
     t0 = today()
     ids = {str(t["id"]) for t in live}
     by_id = {str(t["id"]): t for t in live}
-    rows = [(t, _row(t, ids, by_id, t0)) for t in live]
+    rows = [(t, _row(t, ids, by_id, t0, (first or {}).get(t["id"]))) for t in live]
     items = [r for _, r in rows]
     starts, ends = _bounds(items)
-    mile = [ui.tl_milestone(plan["due_on"], "Mốc kế hoạch", "bad" if plan["due_on"] < t0 and plan["status"] == "open" else "accent")] if plan["due_on"] else []
+    mile = [ui.tl_milestone(plan["due_on"], "Hạn kế hoạch", "bad" if plan["due_on"] < t0 and plan["status"] == "open" else "accent")] if plan["due_on"] else []
     lo, hi, note = _frame(starts, [*ends, *([plan["due_on"]] if plan["due_on"] else [])], t0)
     return ui.b_timeline(_groups_of(rows), today=t0, start=lo, end=hi, title="Dòng thời gian", milestones=mile, off=await _off(ctx, lo, hi), note=note)
 
@@ -203,7 +207,7 @@ async def portfolio_timeline(ctx: Ctx, plans: list[dict[str, Any]], tasks: list[
         span_ends: list[date] = [*ends, *([p["due_on"]] if p["due_on"] else [])]
         e = max(span_ends) if span_ends else s
         groups.append(ui.tl_group(str(p["id"]), p["title"], items, subtitle=summary.get(p["id"], {}).get("line", ""), start=s, end=max(s, e),
-                                  milestones=[ui.tl_milestone(p["due_on"], "Mốc", "bad" if p["due_on"] < t0 else "accent")] if p["due_on"] else [],
+                                  milestones=[ui.tl_milestone(p["due_on"], "Hạn", "bad" if p["due_on"] < t0 else "accent")] if p["due_on"] else [],
                                   collapsed=True, open=_plan_open(p["id"])))
     starts, ends = _bounds(all_items) if all_items else ([], [])
     starts += [date.fromisoformat(g["start"]) for g in groups if g.get("start")]

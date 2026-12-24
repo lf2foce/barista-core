@@ -16,8 +16,8 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from barista.api import today
 
-HEADERS = ("STT", "Công việc", "Người phụ trách", "Bắt đầu", "Số ngày", "Kết thúc / Hạn", "Việc trước", "% hoàn thành", "Ghi chú")
-WIDTHS = (7, 42, 22, 13, 9, 15, 13, 13, 40)
+HEADERS = ("STT", "Công việc", "Người phụ trách", "Bắt đầu", "Số ngày", "Kết thúc / Hạn", "Việc trước", "% hoàn thành", "Bên thực hiện", "Ghi chú")
+WIDTHS = (7, 42, 22, 13, 9, 15, 13, 13, 16, 40)
 TITLE = "Dự án mẫu — sửa dòng này thành tên dự án của anh/chị"
 
 GUIDE = (
@@ -30,9 +30,10 @@ GUIDE = (
     "5. Ngày: chỉ cần ngày bắt đầu của việc đầu tiên. Các việc sau ghi Số ngày (ngày làm việc) + Việc trước — máy tự tính ngày, bỏ cuối tuần và ngày lễ.",
     "   Việc có hạn cố định thì ghi cột Kết thúc / Hạn. Ngày có sẵn trong file luôn được giữ nguyên.",
     "6. Việc trước: STT của việc phải xong trước. Nhiều việc cách nhau dấu ; (vd 2.1; 2.2). Chờ thêm vài ngày: 2.1+2d.",
-    "7. Số ngày 0 = mốc (nghiệm thu, go-live…).",
+    "7. Số ngày 0 = mốc nghiệm thu (go-live, ký biên bản…). Mốc chỉ xong khi ghi người ký và ngày ký trong Barista.",
     "8. % hoàn thành: 100 = đã xong, 30 = đang làm, để trống = chưa làm.",
-    "9. Xoá các dòng mẫu rồi điền việc của mình. File Excel / MS Project sẵn có cũng nhập được — máy tự khớp cột, anh/chị chỉ xác nhận.",
+    "9. Bên thực hiện: chỉ điền khi làm cùng đối tác (vd Bên A, Bên B, Hai Bên). Việc có ghi bên và các mốc sẽ hiện trên trang tình hình gửi đối tác; việc để trống là việc nội bộ.",
+    "10. Xoá các dòng mẫu rồi điền việc của mình. File Excel / MS Project sẵn có cũng nhập được — máy tự khớp cột, anh/chị chỉ xác nhận.",
 )
 
 
@@ -42,18 +43,18 @@ def _next_monday() -> date:
 
 
 def _rows(start: date) -> list[tuple[Any, ...]]:
-    """(STT, Công việc, Người phụ trách, Bắt đầu, Số ngày, Kết thúc / Hạn, Việc trước, % hoàn thành, Ghi chú) — dòng nhóm chỉ có STT + tên."""
+    """(STT, Công việc, Người phụ trách, Bắt đầu, Số ngày, Kết thúc / Hạn, Việc trước, % hoàn thành, Bên thực hiện, Ghi chú) — dòng nhóm chỉ có STT + tên."""
     return [
-        ("1", "Khởi động", None, None, None, None, None, None, None),
-        ("1.1", "Họp khởi động, chốt phạm vi", "Nguyễn Văn A", start, 1, None, None, None, "Việc đầu tiên ghi ngày bắt đầu — các việc sau máy tự tính"),
-        ("1.2", "Khảo sát hiện trạng", "Trần Thị B", None, 3, None, "1.1", None, None),
-        ("2", "Thực hiện", None, None, None, None, None, None, None),
-        ("2.1", "Chuẩn bị dữ liệu", "Trần Thị B", None, 5, None, "1.2", None, None),
-        ("2.2", "Cấu hình theo quy trình đã chốt", "Lê Văn C", None, 5, None, "1.2", None, "Hai việc cùng chờ 1.2 ⇒ làm song song"),
-        ("2.3", "Kiểm tra cùng người dùng", "Nguyễn Văn A", None, 3, None, "2.1; 2.2", None, "Chờ cả hai việc trước"),
-        ("3", "Bàn giao", None, None, None, None, None, None, None),
-        ("3.1", "Đào tạo người dùng", "Lê Văn C", None, 2, None, "2.3", None, None),
-        ("3.2", "Nghiệm thu", "Nguyễn Văn A", None, 0, None, "3.1", None, "Số ngày 0 = mốc"),
+        ("1", "Khởi động", None, None, None, None, None, None, None, None),
+        ("1.1", "Họp khởi động, chốt phạm vi", "Nguyễn Văn A", start, 1, None, None, None, "Hai Bên", "Việc đầu tiên ghi ngày bắt đầu — các việc sau máy tự tính"),
+        ("1.2", "Khảo sát hiện trạng", "Trần Thị B", None, 3, None, "1.1", None, "Bên B", None),
+        ("2", "Thực hiện", None, None, None, None, None, None, None, None),
+        ("2.1", "Chuẩn bị dữ liệu", "Trần Thị B", None, 5, None, "1.2", None, "Bên A", None),
+        ("2.2", "Cấu hình theo quy trình đã chốt", "Lê Văn C", None, 5, None, "1.2", None, "Bên B", "Hai việc cùng chờ 1.2 ⇒ làm song song"),
+        ("2.3", "Kiểm tra cùng người dùng", "Nguyễn Văn A", None, 3, None, "2.1; 2.2", None, "Hai Bên", "Chờ cả hai việc trước"),
+        ("3", "Bàn giao", None, None, None, None, None, None, None, None),
+        ("3.1", "Đào tạo người dùng", "Lê Văn C", None, 2, None, "2.3", None, "Bên B", None),
+        ("3.2", "Nghiệm thu", "Nguyễn Văn A", None, 0, None, "3.1", None, "Hai Bên", "Số ngày 0 = mốc nghiệm thu"),
     ]
 
 
@@ -84,7 +85,7 @@ def build() -> bytes:
                 c.number_format = "dd/mm/yyyy"
             if is_group:
                 c.font, c.fill = Font(bold=True), group
-            elif j == 9:
+            elif j == 10:
                 c.font = Font(color="7F7F7F")
     last = head_row + 200
     days = DataValidation(type="whole", operator="greaterThanOrEqual", formula1="0", allow_blank=True,

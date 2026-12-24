@@ -26,7 +26,6 @@ RETIRED: frozenset[str] = frozenset({
     "core.import_mappings",   # Cài đặt › Cách khớp cột nhập Excel
     "core.my_skills",   # Kết nối & kỹ năng › Kỹ năng
     "flow.automations",   # Cài đặt › Luật tự động
-    "flow.plans",   # Quy trình & kế hoạch › Kế hoạch
     "hr.credential_kinds",   # Cài đặt › Loại chứng chỉ
     "hr.credentials",   # Nhân sự › Chứng chỉ nhân sự
     "hr.my_credentials",   # Nhân sự › Chứng chỉ của tôi
@@ -44,14 +43,14 @@ RETIRED: frozenset[str] = frozenset({
     "mkt.cost_share_statement",   # Marketing › Bảng kê đồng chi trả
     "mkt.cost_shares",   # Marketing › Đồng chi trả
     "mkt.creatives",   # Marketing › Mẫu quảng cáo ra khách
-    "outbound.messages",   # Quy trình & kế hoạch › Hộp thư đi
+    "outbound.messages",   # Việc & kế hoạch › Hộp thư đi
     "papers.list",   # Văn bản & tài liệu › Giấy tờ & công văn
     "papers.settings_view",   # Cài đặt › Thông tin công ty trên giấy tờ
     "parties.merge_candidates",   # Kế toán › Người nghi trùng
     "schedule.find_time",   # Lịch làm việc › Tìm giờ cho nhiều người
     "schedule.kinds",   # Cài đặt › Loại lịch
     "schedule.resources",   # Cài đặt › Người & phòng
-    "work.outcomes",   # Quy trình & kế hoạch › Kết quả việc theo dõi
+    "work.outcomes",   # Việc & kế hoạch › Kết quả việc theo dõi
     # kỹ thuật / rỗng (rà 14/12): người dùng không đọc được hoặc chưa có gì để làm
     "admin.agent_groups",   # Cài đặt › Nhóm công cụ của trợ lý
     "admin.instance_update",   # Cài đặt › Bản cài
@@ -59,5 +58,5 @@ RETIRED: frozenset[str] = frozenset({
     "core.idempotency_retention",   # Cài đặt › Chống ghi trùng khi gửi lại
     "core.import_retention",   # Cài đặt › Giữ nội dung dòng nhập file
     "core.role_tools",   # Cài đặt › Công cụ trợ lý theo vai
-    "flow.board",   # Quy trình & kế hoạch › Quy trình đang chạy (mọi cột trống)
+    "flow.board",   # Việc & kế hoạch › Quy trình đang chạy (mọi cột trống)
 })
