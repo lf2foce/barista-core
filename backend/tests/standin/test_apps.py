@@ -83,6 +83,8 @@ async def test_build_block_by_block_and_open_with_the_viewers_rights(who: Who) -
 
 async def test_params_pages_and_datasets_make_a_real_app(who: Who) -> None:
     await _orders(who)
+    # một mốc tháng thì đường đổi thành cột ⇒ ca này tự ký thêm một đơn ở tháng khác TRONG NĂM NAY, không dựa vào đơn ca khác để lại
+    await helpers.signed(who, owner="sale1", amount=300_000_000, signed_on=date(today().year, 2 if today().month == 1 else 1, 10))
     gd = await who("giamdoc")
     app = await _app(gd, "Kế toán của giám đốc", [
         {"kind": "kpi", "title": "Giá trị đã ký", "source": {"dataset": "orderdesk.orders", "measures": ["value"], "where": {"status": ["signed"]},
@@ -103,7 +105,7 @@ async def test_params_pages_and_datasets_make_a_real_app(who: Who) -> None:
     assert lo and hi
     assert signed["drill"]["input"]["signed_from"] == lo.isoformat() and signed["drill"]["input"]["signed_before"] == hi.isoformat()
     chart = _blocks(page, "chart")[0]
-    assert chart["kind"] == "line" and len(chart["series"]) >= 1
+    assert chart["kind"] == "line" and len(chart["series"]) >= 1 and len(chart["labels"]) >= 2
     assert chart["labels"] == sorted(chart["labels"], key=lambda s: (s.split("/")[1], int(s.split("/")[0][1:])))   # tháng tăng dần
     # tham số ⇒ bộ lọc của màn; đổi kỳ ⇒ số theo kỳ mới; trang khác ⇒ khối + nút thanh công cụ của trang đó
     m = workspaces.manifest(gd, "", mine=await workspaces.personal(gd))
