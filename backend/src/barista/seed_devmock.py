@@ -27,6 +27,7 @@ from barista.kernel import events, executor
 from barista.kernel.clock import VN, add_months, month_of, today
 from barista.kernel.principal import Principal, system_principal
 from barista.seed import DOMAIN, _owner_rows, run, samples, seed_training, who
+from barista.seed_pay import coming_friday
 
 MARK_EMAIL = f"luong@{DOMAIN}"   # người chỉ lớp này thêm — có rồi ⇒ đã bồi
 
@@ -309,9 +310,9 @@ async def timekeeping_pay(tid: UUID, on: set[str]) -> str:
     for local, _ in STAFF:
         await run(hr, "timekeeping.enrol", person=f"{local}@{DOMAIN}", pattern_code="HC", site_code="VP", mode="punch", valid_from=first.isoformat())
     await run(chu, "timekeeping.enrol", person=f"giamdoc@{DOMAIN}", pattern_code="HC", site_code="VP", mode="exception", valid_from=first.isoformat())
-    await run(hr, "timekeeping.grant_annual_leave", year=first.year)
-    if first.year != today().year:
-        await run(hr, "timekeeping.grant_annual_leave", year=today().year)
+    friday = coming_friday()   # đơn nghỉ đang CHỜ duyệt
+    for year in range(first.year, friday.year + 1):
+        await run(hr, "timekeeping.grant_annual_leave", year=year)
     days = working_days(first, today() - timedelta(days=1), weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
     prev = [d for d in days if d < month_of(today())]
     ot_day, leave_day, unpaid_day, forgot_day = prev[-2], prev[-4], prev[-6], prev[-7]
@@ -331,7 +332,6 @@ async def timekeeping_pay(tid: UUID, on: set[str]) -> str:
         await run(lead, "core.decide", approval_id=got["approval_id"], approve=True, note="")
     got = await run(await who(tid, "sale1"), "timekeeping.request_overtime", day=ot_day.isoformat(), hours=2, reason="Hoàn thiện hồ sơ khách gấp (mẫu)")
     await run(lead, "core.decide", approval_id=got["approval_id"], approve=True, note="")
-    friday = today() + timedelta(days=(4 - today().weekday()) % 7 or 7)   # đơn nghỉ đang CHỜ duyệt
     await run(await who(tid, "sale2"), "timekeeping.request_leave", leave_type="PHEP_NAM", from_day=friday.isoformat(), reason="Về quê (mẫu)")
     got = await run(await who(tid, "sale2"), "timekeeping.request_correction", day=forgot_day.isoformat(), clock="17:20", direction="out", reason="Quên bấm ra ca (mẫu)")
     await run(lead, "core.decide", approval_id=got["approval_id"], approve=True, note="")

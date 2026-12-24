@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from barista.kernel import executor, registry
+from barista.kernel import business_calendar, executor, registry
 from barista.kernel.clock import today
 from barista.modules.flow.assign import match_people
 from barista.modules.flow.due_phrase import parse_due_phrase
@@ -198,7 +198,8 @@ async def test_one_sentence_assigns_one_task_card_with_resolved_person_date_and_
     r = await q(lead, "flow.resolve_assignment", who="chị Hạnh", due="trước thứ 6", plan="ra mắt xuân")
     assert r["status"] == "ok" and r["assignee"]["email"] == a.email and r["plan"] == {"id": str(out["plan_id"]), "title": "Ra mắt dự án Xuân (test)"}
     due = date.fromisoformat(r["due_on"])
-    assert due > today() and due.weekday() < 5 and due == parse_due_phrase("thứ 6", today())    # ngày làm việc (T6 đúng); trùng lễ thì lùi — không trong test này
+    friday = parse_due_phrase("thứ 6", today())
+    assert friday is not None and due.weekday() < 5 and due == business_calendar.previous_workday("vn-public", friday).day   # T6 trùng lễ (1/1/2027) ⇒ xong trước lễ
     assert r["due_label"].startswith("thứ")
     # trợ lý soạn MỘT thẻ đề xuất với giá trị đã giải; người bấm ⇒ tạo việc đúng người, đúng hạn, nằm trong kế hoạch
     inp = {"title": "Làm báo giá", "assignee_email": r["assignee"]["email"], "due_on": r["due_on"], "plan_id": r["plan"]["id"]}

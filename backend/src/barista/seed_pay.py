@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from barista.db import db
-from barista.kernel import imports
+from barista.kernel import business_calendar, imports
 from barista.kernel.clock import add_months, month_of, today
 from barista.kernel.principal import Principal
 from barista.seed import create_tenant, run, who
@@ -100,6 +100,15 @@ STAFF = [("truongkd", "Đặng Quốc Việt", "team_lead", "KD-A", True, 24_000
          ("nvbinh", "Phí Thị Bình", "sale", "KD-A", False, 13_000_000), ("nvchi", "Lương Bảo Chi", "staff", "KD-A", False, 11_000_000)]
 
 
+def coming_friday() -> date:
+    """Ngày của đơn nghỉ "sắp tới" trong dữ liệu mẫu: thứ Sáu kế tiếp không trùng lễ. Cuối tháng 12 ngày này sang năm sau (25/12/2026: thứ Sáu kế là 1/1)
+    ⇒ bên gọi cấp phép tới hết năm của nó, không chỉ năm nay."""
+    day = today() + timedelta(days=(4 - today().weekday()) % 7 or 7)
+    while day in business_calendar.holidays("vn-public"):
+        day += timedelta(days=7)
+    return day
+
+
 async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng Mẫu Sao Mai", *, runs: bool = True,
                  close: bool = True) -> dict[str, Any]:
     """Công ty văn phòng: Nhân sự (``nhansu``) đặt địa điểm theo IP văn phòng + giờ hành chính, gán chấm công, cấp phép năm; nhân viên kinh doanh chấm
@@ -127,7 +136,8 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
     for local, *_ in STAFF:
         await run(hr, "timekeeping.enrol", person=f"{local}@{domain}", pattern_code="HC", site_code="VP", mode="punch", valid_from=first.isoformat())
     await run(w["chu"], "timekeeping.enrol", person=f"nhansu@{domain}", pattern_code="HC", site_code="VP", mode="exception", valid_from=first.isoformat())
-    for year in range(first.year, today().year + 1):
+    friday = coming_friday()
+    for year in range(first.year, friday.year + 1):
         await run(hr, "timekeeping.grant_annual_leave", year=year)
     # lịch sử giờ chấm (như tệp xuất của máy chấm, có IP): ngày làm việc của kỳ đã chốt + đoạn đang làm dở tới hôm qua
     days = working_days(first, yesterday, weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
@@ -150,7 +160,6 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
         await run(lead, "core.decide", approval_id=got["approval_id"], approve=True, note="")
     got = await run(w["nvan"], "timekeeping.request_overtime", day=ot_day.isoformat(), hours=2, reason="Hoàn thiện hồ sơ khách gấp (mẫu)")
     await run(lead, "core.decide", approval_id=got["approval_id"], approve=True, note="")
-    friday = today() + timedelta(days=(4 - today().weekday()) % 7 or 7)
     await run(w["nvbinh"], "timekeeping.request_leave", leave_type="PHEP_NAM", from_day=friday.isoformat(), reason="Về quê (mẫu)")
     out: dict[str, Any] = {"tenant_id": tid, "domain": domain, "who": w, "closed": 0, "pushed": 0, "period": first, "ot_day": ot_day,
                            "leave_day": leave_day, "unpaid_day": unpaid_day, "forgot_day": forgot_day, "friday": friday}

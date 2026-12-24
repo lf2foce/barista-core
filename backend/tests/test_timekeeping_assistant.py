@@ -4,7 +4,6 @@ soạn đơn cho chính người hỏi (thẻ đề xuất người bấm), khô
 
 import json
 import uuid
-from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -14,7 +13,6 @@ from barista.agent import chat, desk
 from barista.config import settings
 from barista.db import db
 from barista.kernel import executor, registry
-from barista.kernel.clock import today
 from barista.kernel.principal import Principal
 from tests.conftest import owner_val
 from tests.test_assistant import Scripted, call
@@ -83,7 +81,7 @@ async def test_late_count_and_leave_left_come_from_the_card(co: dict[str, Any], 
 async def test_ask_for_friday_off_becomes_a_leave_card_the_employee_confirms(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "agent_tools", "all")
     p = co["who"]["nvchi"]
-    friday = today() + timedelta(days=(4 - today().weekday()) % 7 or 7)
+    friday = co["friday"]
     before = await owner_val("SELECT count(*) FROM timekeeping.leave_requests WHERE user_id = %s", (p.user_id,))
     events, _ = await _turn(p, "Cho tôi xin nghỉ phép thứ Sáu này",
                             [[call("timekeeping.request_leave", leave_type="PHEP_NAM", from_day=friday.isoformat(), reason="Việc gia đình")],

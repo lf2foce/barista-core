@@ -79,7 +79,7 @@ async def test_one_card_creates_the_whole_plan_and_only_for_people_in_scope(who:
     outsider = {**plan, "tasks": [{**plan["tasks"][0], "assignee_email": "sale1@sanmau.demo"}]}
     r = await executor.run(lead, "flow.propose_plan", outsider)
     assert r.status == "invalid" and "sale1@sanmau.demo" in (r.error or "")                           # ngoài phạm vi giao việc
-    late = {**plan, "tasks": [{**plan["tasks"][0], "due_on": (milestone + timedelta(days=5)).isoformat()}]}
+    late = {**plan, "tasks": [{**plan["tasks"][0], "due_on": (milestone + timedelta(days=20)).isoformat()}]}   # +20: qua hẳn kỳ nghỉ Tết
     assert (await executor.run(lead, "flow.propose_plan", late)).status == "invalid"                  # trễ hơn mốc kế hoạch
 
     out = await ok(lead, "flow.propose_plan", **plan)                                                 # người bấm ⇒ tạo hết trong một lần
