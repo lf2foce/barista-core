@@ -90,8 +90,8 @@ function FormDialog({ req }: { req: FormRequest }) {
 function PageDialog({ req }: { req: PageRequest }) {
   const { closePage, openCard } = useDesk();
   const { page, error, errorAt, loading, reload, more } = usePage(req.query, req.input);
-  // Văn bản Word và Soạn với AI cần chỗ, và cần ở lại khi đổi màn ⇒ thành một thẻ của khung làm việc, không nhốt trong hộp thoại
-  const roomy = page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || (b.type === "word" && !!b.documentId));
+  // Văn bản Word, Soạn với AI và trang dự án cần chỗ, và cần ở lại khi đổi màn ⇒ thành một thẻ của khung làm việc, không nhốt trong hộp thoại
+  const roomy = page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "project" || (b.type === "word" && !!b.documentId));
   const card = roomy && page ? { id: cardId(req.query, req.input), kind: "page" as const, title: page.title || req.title, query: req.query, input: req.input, page } : null;
   const moved = useRef(false);
   useEffect(() => {

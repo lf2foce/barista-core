@@ -21,7 +21,7 @@ async def test_goal_is_measured_flags_risk_and_feeds_the_owner_morning_and_the_s
     await owner_val("UPDATE flow.plans SET created_at = now() - interval '10 days' WHERE id = %s RETURNING 1", (pid,))   # nửa đường, số còn thấp
     card = await q(lead, "flow.plan", plan_id=pid)
     callout = next(b for b in card["blocks"] if b.get("type") == "callout")
-    assert callout["title"] == "Có nguy cơ trễ" and "cần khoảng 250" in callout["text"]
+    assert callout["title"] == "Mục tiêu đang chậm" and "cần khoảng 250" in callout["text"]
     assert any(r["id"] == pid and r["risk"] == "risk" for r in (await q(lead, "flow.plans"))["rows"])
     # gợi ý CHƯA cắt theo trần 3 thẻ / ngày (trần do test_morning kiểm): kế hoạch của test khác trong cùng DB có thể xếp trên
     cards = [c for c in await morning.suggestions(lead) if (c.get("input") or {}).get("plan_id") == str(pid)]
@@ -42,11 +42,11 @@ async def test_goal_met_turns_green_and_finished_tasks_without_the_number_are_no
     tid = await owner_val("SELECT id FROM flow.tasks WHERE plan_id = %s", (out["plan_id"],))
     await ok(a, "flow.set_task", task_id=str(tid), status="done")
     callout = next(b for b in (await q(gd, "flow.plan", plan_id=out["plan_id"]))["blocks"] if b.get("type") == "callout")
-    assert callout["title"] != "Chờ nghiệm thu" and "mục tiêu chưa đạt" in callout["text"]                # xong việc ≠ xong mục tiêu
+    assert callout["title"] == "Xong mọi việc, chưa đạt mục tiêu"                # xong việc ≠ xong mục tiêu
     await owner_val("UPDATE flow.plans SET goal_target = 1 WHERE id = %s RETURNING 1", (out["plan_id"],))   # dữ liệu mẫu đã có lịch hẹn ⇒ đạt
     card = await q(gd, "flow.plan", plan_id=out["plan_id"])
     assert next(b for b in card["blocks"] if b.get("type") == "kpis")["items"][0]["tone"] == "green"
-    assert next(b for b in card["blocks"] if b.get("type") == "callout")["title"] == "Chờ nghiệm thu"
+    assert next(b for b in card["blocks"] if b.get("type") == "callout")["title"] == "Xong mọi việc, chờ nghiệm thu"
 
 
 async def test_company_wide_numbers_need_a_company_wide_grant_and_unmet_goals_cannot_be_accepted(who: Who) -> None:

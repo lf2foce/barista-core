@@ -49,7 +49,7 @@ export function ImportWizard({
 }: {
   command: string;
   title: string;
-  /** Lệnh nhập cả bảng: giá trị cấp lệnh của nút đã bấm (vd kế hoạch đích) — gửi kèm mọi lần chạy thử / nhập. */
+  /** Lệnh nhập cả bảng: giá trị cấp lệnh của nút đã bấm (vd dự án đích) — gửi kèm mọi lần chạy thử / nhập. */
   preset?: Record<string, unknown>;
   onDone?: () => void;
   onClose: () => void;
@@ -117,7 +117,7 @@ export function ImportWizard({
         dateOrders: dateOrders(a?.dates ?? [], chosenOrder),
         overwrite: ow,
         remember: rem,
-        // kế hoạch mới (không chọn kế hoạch đích) ⇒ gửi tên người đã xác nhận ở bản xem trước
+        // dự án mới (không chọn dự án đích) ⇒ gửi tên người đã xác nhận ở bản xem trước
         preset: a?.table && !fixed.plan_id && planTitle.trim() ? { ...fixed, plan_title: planTitle.trim() } : fixed,
       }),
     [a, mapping, chosenOrder, planTitle, fixed],
@@ -571,7 +571,7 @@ export function ImportWizard({
             disabled={busy || !report || report.summary.create + report.summary.update === 0 || report.unresolved.length > 0}
             onClick={() => void commit()}
           >
-            {report?.plan_view ? (report.summary.create + report.summary.update ? `Nhập kế hoạch (${report.summary.create + report.summary.update} việc)` : "Không có gì để nhập") : importButton(report)}
+            {report?.plan_view ? (report.summary.create + report.summary.update ? `Nhập dự án (${report.summary.create + report.summary.update} việc)` : "Không có gì để nhập") : importButton(report)}
           </button>
         ) : null}
       </div>

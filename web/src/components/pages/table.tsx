@@ -26,7 +26,7 @@ export function KpiRow({ kpis: all, inset = false, dash = false, onChanged }: { 
       ? "grid-cols-[repeat(auto-fit,minmax(min(150px,calc(50%-5px)),1fr))] @max-[469px]:[&>*:last-child:nth-child(odd)]:col-span-2"
       : "grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%-5px)),1fr))] @max-[559px]:[&>*:last-child:nth-child(odd)]:col-span-2")}>
       {kpis.map((k) => {
-        const box = cn("flex min-w-0 flex-col gap-1 text-left", dash ? "rounded-[14px] p-3.5 sm:p-4" : "rounded-xl p-3 sm:p-3.5", inset ? "bg-surface2" : "border border-hairline bg-surface");
+        const box = cn("flex min-w-0 flex-col gap-1 text-left", "rounded-[var(--panel-r)]", dash ? "p-3.5 sm:p-4" : "p-3 sm:p-3.5", inset ? "bg-panel" : "border border-panel-line bg-surface");
         const body = (
           <>
             <span className="t12 flex items-center gap-1 text-muted-foreground">

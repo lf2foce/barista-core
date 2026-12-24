@@ -7,15 +7,15 @@ import type { Page } from "@/lib/types";
  * Khung thẻ của khung làm việc (CardFrame) và nội dung TỰ VẼ KHUNG (0231): khối soạn với AI có đầu ngăn + viền riêng ⇒ thẻ bọc ngoài không vẽ đầu /
  * viền nữa (tránh lồng hai lớp), mà giao bốn nút của khung (tải lại · phóng to · ghim · đóng) cho khối đặt vào góc đầu của nó.
  */
-type FrameShell = { actions: ReactNode; setBare: (bare: boolean) => void; setTitle: (title: string) => void };
+type FrameShell = { actions: ReactNode; back?: (() => void) | null; setBare: (bare: boolean) => void; setTitle: (title: string) => void };
 
 const FrameCtx = createContext<FrameShell | null>(null);
 
 export const FrameShellProvider = FrameCtx.Provider;
 
-/** Trang tự vẽ khung: thẻ có khối soạn với AI, một văn bản Word đang mở, hoặc khung giao diện riêng của gói (ADR 0283). Một chỗ định nghĩa — dùng cho cả phân hệ một màn (FullFrame) lẫn thẻ trong khung làm việc. */
+/** Trang tự vẽ khung: thẻ có khối soạn với AI, một dự án (0297), một văn bản Word đang mở, hoặc khung giao diện riêng của gói (ADR 0283). Một chỗ định nghĩa — dùng cho cả phân hệ một màn (FullFrame) lẫn thẻ trong khung làm việc. */
 export function isSelfFramed(page: Page | null | undefined): boolean {
-  return page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "studio" || b.type === "frame" || (b.type === "word" && !!b.documentId));
+  return page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "project" || b.type === "studio" || b.type === "frame" || (b.type === "word" && !!b.documentId));
 }
 
 /** Trang chỉ có khối Lịch: khối đã có khung + thanh công cụ riêng ⇒ màn trọn khung không bọc thêm thẻ, bộ lọc của màn lên hàng tên màn. */
@@ -34,6 +34,11 @@ export function useBareFrame(bare: boolean): void {
 /** Nút của khung để khối tự vẽ khung đặt vào đầu của nó; ngoài khung làm việc (hoặc thẻ bọc còn tự vẽ đầu) ⇒ null. */
 export function useFrameActions(): ReactNode | null {
   return useContext(FrameCtx)?.actions ?? null;
+}
+
+/** Thẻ đang chiếm TRỌN ngăn của phân hệ một màn (không hàng thẻ phía trên) ⇒ lối quay về danh sách, khối tự đặt nút ở đầu của nó; chỗ khác ⇒ null. */
+export function useFrameBack(): (() => void) | null {
+  return useContext(FrameCtx)?.back ?? null;
 }
 
 /** Đổi tên thẻ (tab của khung làm việc) khi nội dung vừa được đổi tên. */

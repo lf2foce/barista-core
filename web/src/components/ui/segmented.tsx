@@ -15,7 +15,7 @@ export function Segmented<K extends string>({ items, value, onChange, label, siz
   className?: string;
 }) {
   return (
-    <div className={cn("no-scrollbar flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-full bg-surface2 p-0.5", className)} role="tablist" aria-label={label}>
+    <div className={cn("no-scrollbar flex w-fit max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-full bg-foreground/[0.06] p-0.5", className)} role="tablist" aria-label={label}>
       {items.map((it) => {
         const on = it.key === value;
         return (

@@ -52,8 +52,20 @@ export function CanvasView() {
   }
   if (pageMode && hero) {
     return (
-      <div className="relative flex h-full min-h-0 flex-col bg-surface">
+      <div className="relative flex h-full min-h-0 flex-col bg-canvas">
         <CardFrame key={hero.id} item={hero} page />
+      </div>
+    );
+  }
+  // phân hệ một màn đang mở một thẻ TỰ VẼ KHUNG (vd một dự án): thẻ là cả ngăn, một thanh trên cùng có nút về danh sách — không hàng thẻ, không khung lồng khung
+  if (solo && !chat.builder && hero?.kind === "card" && isSelfFramed(hero.card.page)) {
+    const back = () => {
+      desk.openScreen(solo.screen);
+      desk.closeItem(hero.id);
+    };
+    return (
+      <div className="relative flex h-full min-h-0 flex-col bg-canvas">
+        <CardFrame key={hero.id} item={hero} inCanvasView back={back} />
       </div>
     );
   }
@@ -105,7 +117,8 @@ function CanvasHeader() {
   const menu = useMenuScreens();
   const inbox = chat.builder ? null : desk.manifest?.inbox;
   const inWorkspace = desk.section.kind === "workspace";
-  const title = chat.builder ? "Xem trước app" : solo ? solo.ws.title : "";
+  // phân hệ một màn: khi đang mở thêm thẻ (vd một dự án) thì hàng thẻ là đường quay lại màn — tên phân hệ chỉ hiện lúc chưa có thẻ nào
+  const title = chat.builder ? "Xem trước app" : solo && !desk.canvas.length ? solo.ws.title : "";
   // hẹp (< 980px) trong phân hệ: không có cột danh sách màn bên cạnh ⇒ tên phân hệ ở đầu khung là nút mở menu các màn
   const showMenu = !chat.builder && !solo && inWorkspace && menu.screens.length > 1;
   const tabs = !title && desk.canvas.length > 0;
@@ -138,7 +151,7 @@ function CanvasHeader() {
           <XCircle className="size-[18px]" />
         </button>
       ) : null}
-      {!title && menu.screens.length ? (
+      {!title && !solo && menu.screens.length ? (
         <ScreenMenu title={menu.title} screens={menu.screens} trigger={<Plus className="size-4" aria-hidden />} label="Mở thêm màn" align="end"
                     className={cn(headerBtn, showMenu && "max-[979px]:hidden")} />
       ) : null}
@@ -217,7 +230,7 @@ function iconOfCard(c: ChatCard): string {
 /** Thẻ lớn: mặt thẻ bo 20, viền mảnh, không đổ bóng; đầu thẻ = ô biểu tượng + tên + nút đóng. */
 /** `onClose`: thay hành vi nút đóng (vd ngăn kiểm tra cạnh cuộc trò chuyện chỉ ẩn ngăn, không đóng thẻ). */
 /** `page`: màn của phân hệ xem trọn màn — không viền / bo thẻ, không nút phóng to / đóng (màn là cả ngăn); hẹp thì có nút về cột bên trái như đầu khung. */
-export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvasView = false, page = false }: { item: CanvasItem; onClose?: () => void; closeLabel?: string; inCanvasView?: boolean; page?: boolean }) {
+export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvasView = false, page = false, back = null }: { item: CanvasItem; back?: (() => void) | null; onClose?: () => void; closeLabel?: string; inCanvasView?: boolean; page?: boolean }) {
   const desk = useDesk();
   const st = itemStyle(item);
   // nội dung tự vẽ khung (khối soạn với AI — 0231) ⇒ thẻ không vẽ đầu / viền, chỉ giao các nút cho khối (không lồng hai lớp khung)
@@ -234,7 +247,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
           : `Trợ lý mở${item.card.subtitle ? ` · ${item.card.subtitle}` : ""}${item.card.page?.kind === "table" ? ` → ${item.card.page.rows.length} dòng` : ""}`;
   const actions = (
     <>
-      {inCanvasView && !page ? (
+      {inCanvasView && !page && !back ? (
         <button type="button" onClick={desk.toggleCanvasMax} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={desk.canvasMax ? "Thu nhỏ" : "Phóng to"} aria-pressed={desk.canvasMax} title={desk.canvasMax ? "Thu nhỏ (Esc)" : "Phóng to — thẻ chiếm trọn màn hình"}>
           {desk.canvasMax ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </button>
@@ -259,32 +272,33 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   const head = useMemo(() => (bare ? null : { tools, setSub: setOwnSub }), [bare, tools]);
   // cùng một cây (section › [đầu] › nội dung) ở cả hai kiểu ⇒ đổi kiểu không dựng lại nội dung (không tải lại màn)
   return (
-    <FrameShellProvider value={{ actions: bare ? actions : null, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
+    <FrameShellProvider value={{ actions: bare ? actions : null, back, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
       {/* điện thoại: CẢ thẻ cuộn (đầu thẻ + bộ lọc trôi đi theo) — đầu thẻ ghim cố định ăn mất nửa màn hình nhỏ, bảng chỉ còn vài dòng */}
-      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && (page ? "gap-3 bg-surface p-3 max-sm:overflow-y-auto min-[980px]:px-6 min-[980px]:py-4"
-                                                                                : "gap-3 rounded-[20px] border border-border bg-surface p-3 max-sm:overflow-y-auto min-[980px]:p-4"))} aria-label={st.title}>
+      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "on-canvas gap-3.5 max-sm:overflow-y-auto",
+                               !bare && (page ? "p-3 min-[980px]:px-6 min-[980px]:py-4" : "px-1 pt-1 min-[980px]:px-2"))} aria-label={st.title}>
         {bare ? null : (
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[auto_minmax(220px,1fr)_auto_auto]">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto]">
+            <div className="flex min-w-0 items-center gap-2.5">
             {page ? (
-              <span className="flex items-center gap-2">
+              <>
                 {desk.railHidden ? <RailToggle /> : null}
                 <button type="button" onClick={() => desk.setNarrowShowsCanvas(false)} className="grid size-8 shrink-0 place-items-center rounded-full border border-border bg-surface hover:bg-accent min-[980px]:hidden" aria-label="Về cột bên trái" title="Về cột bên trái">
                   <ChevronLeft className="size-4" />
                 </button>
-                <IconTile icon={st.icon} tint={st.tint} />
-              </span>
-            ) : <IconTile icon={st.icon} tint={st.tint} />}
-            <div className="min-w-0">
-              <h3 className="t16 truncate">{st.title}</h3>
+              </>
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <h3 className="t20 truncate">{st.title}</h3>
               <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p>
             </div>
-            <div ref={setTools} className="col-span-3 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden @min-[760px]:col-span-1 @min-[760px]:col-start-3 @min-[760px]:row-start-1 @min-[760px]:justify-end" />
-            <div className="col-start-3 row-start-1 flex shrink-0 items-center @min-[760px]:col-start-4">{actions}</div>
+            </div>
+            <div ref={setTools} className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden @min-[760px]:col-span-1 @min-[760px]:col-start-2 @min-[760px]:row-start-1 @min-[760px]:justify-end" />
+            <div className="col-start-2 row-start-1 flex shrink-0 items-center @min-[760px]:col-start-3">{actions}</div>
           </div>
         )}
         <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible",
                          // vạch cuộn nằm sát mép thẻ (bù đúng lề của thẻ)
-                         !bare && (page ? "-mx-3 px-3 min-[980px]:-mx-6 min-[980px]:px-6" : "-mx-3 px-3 min-[980px]:-mx-4 min-[980px]:px-4"))}>
+                         !bare && (page ? "-mx-3 px-3 min-[980px]:-mx-6 min-[980px]:px-6" : "-mx-1 px-1 pb-3 min-[980px]:-mx-2 min-[980px]:px-2"))}>
           <FrameHeadProvider value={head}>
             <FrameContent item={item} />
           </FrameHeadProvider>
@@ -327,7 +341,7 @@ function FrameContent({ item }: { item: CanvasItem }) {
   const desk = useDesk();
   if (item.kind === "screen") return <ScreenView spec={item.spec} refresh={item.rev} onChanged={() => void desk.refreshInbox()} />;
   const card = item.card;
-  if (card.kind === "proposal") return <ProposalBody card={card} />;
+  if (card.kind === "proposal") return <div className="sheet"><ProposalBody card={card} /></div>;
   const spec = desk.screenFor(card.query ?? "");
   // cùng truy vấn với một màn ghim ⇒ có luôn bộ lọc, nút thao tác dòng, xuất Excel của màn đó
   if (spec) return <ScreenView spec={spec} initialFilters={card.input ?? {}} initialPage={card.page ?? null} onChanged={() => void desk.refreshInbox()} />;
@@ -383,7 +397,7 @@ function StaticPage({ page, onChanged, onMore }: { onMore?: () => Promise<void>;
       <KpiRow kpis={page.kpis} inset />
       {page.note ? <ClampNote text={page.note} /> : null}
       <HeaderCharts page={page} />
-      {page.rows.length ? <div className="overflow-auto rounded-xl border border-hairline"><DataTable page={page} onMore={onMore} /></div> : <Empty text={page.empty} />}
+      {page.rows.length ? <div className="overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"><DataTable page={page} onMore={onMore} /></div> : <Empty text={page.empty} />}
     </div>
   );
 }
@@ -435,7 +449,7 @@ function ProposalBody({ card }: { card: ChatCard }) {
   }
   return (
     <div className="flex flex-col gap-3">
-      {card.brief ? <BriefView brief={card.brief} className="rounded-xl bg-surface2 px-3 py-2.5" /> : null}
+      {card.brief ? <BriefView brief={card.brief} className="rounded-[var(--panel-r)] bg-panel px-3.5 py-3" /> : null}
       <FormBody
         key={card.id}
         action={{ command: card.command ?? "", title: "Xác nhận", style: "primary", bind: {}, preset: {}, when: {}, importable: false }}

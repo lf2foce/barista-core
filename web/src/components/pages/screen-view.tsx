@@ -17,6 +17,7 @@ import { usePage } from "@/hooks/use-page";
 import { Callout } from "@/components/blocks/misc";
 import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
+import { RowList } from "@/components/blocks/row-list";
 import { SoloScreenFrame, useFullFrame } from "@/components/desk/full-frame";
 import { FrameHeadProvider, isCalendarPage, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
 import { selectClass } from "@/components/forms/form-body";
@@ -282,7 +283,8 @@ export function ScreenView({
     );
   // bảng TRỐNG mà nút chính đã nằm giữa màn (ô trống) ⇒ không lặp lại trên hàng lệnh (rà 25/11/2026: Hàng ôm hiện cùng một nút hai lần)
   const emptyActs = table && table.rows.length === 0 ? (table.empty_actions?.length ? table.empty_actions : spec.actions.filter((a) => a.style === "primary").slice(0, 2)) : [];
-  const actionEls = spec.actions.filter((a) => !emptyActs.some((e) => e.command === a.command && e.title === a.title)).map(actionEl);
+  const upActs = spec.actions.filter((a) => !emptyActs.some((e) => e.command === a.command && e.title === a.title));
+  const actionEls = upActs.map(actionEl);
   // Xuất Excel chỉ khi bảng CÓ dòng: bảng rỗng không có gì để xuất (rà UI 20/11: 20/46 màn rỗng vẫn hiện nút)
   // Thẻ khai `export` (vd bộ báo cáo tài chính): một tệp, mỗi bảng một trang tính
   const cardExport = page?.kind === "card" && !!page.export;
@@ -297,9 +299,17 @@ export function ScreenView({
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
-  const bar = !dash && !inHead && !flush && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
+  // phân hệ một màn mà màn là danh sách / bảng ⇒ nội dung đứng thẳng trên nền, mặt trắng duy nhất là chính bảng; không có ô lọc thì nút của màn lên đầu ngăn
+  const open = full && !flush && !selfFramed && !side && (!page || page.kind === "table");
+  const actsUp = open && primary.length === 0 && !panel;
+  const bar = !dash && !inHead && !flush && !selfFramed && !actsUp && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
-  const excelAt: "row" | "head" | "bar" = (!table && !cardExport) || table?.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
+  const excelAt: "row" | "head" | "bar" | "up" = actsUp ? "up" : (!table && !cardExport) || table?.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
+  // góc nhìn của CÙNG các dòng; chỉ một góc thì không có gì để chọn
+  const alt = [...(table?.views?.board ? [{ key: "board", title: "Kanban" }] : []), ...(table?.views?.calendar ? [{ key: "calendar", title: "Lịch" }] : []),
+               ...(table?.views?.timeline ? [{ key: "timeline", title: "Dòng thời gian" }] : [])];
+  const views = alt.length ? [{ key: "table", title: table?.views?.rows ? "Danh sách" : "Bảng" }, ...alt] : [];
+  const viewPick = views.length ? <Segmented label="Góc nhìn" size={open ? "md" : "sm"} value={mode} onChange={setMode} items={views} /> : null;
   const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
     // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
     <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
@@ -320,8 +330,8 @@ export function ScreenView({
         {inHead ? null : primary.map((f) => renderFilter(f))}
         {inHead || flush ? null : panel}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {tools || flush ? null : askEl}
-          {inHead || flush ? null : actionEls}
+          {tools || flush || actsUp ? null : askEl}
+          {inHead || flush || actsUp ? null : actionEls}
           {excelAt === "bar" ? exportButton : null}
         </div>
       </div>
@@ -344,16 +354,13 @@ export function ScreenView({
             b.type === "picker" ? <PickerBlock key={i} block={b} onChanged={changed} />
             : b.type === "callout" ? <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: changed })} />
             : null)}
-          <KpiRow kpis={table.kpis} inset />
+          {table.views?.rows ? null : <KpiRow kpis={table.kpis} inset />}{/* danh sách đã gom nhóm kèm số đếm */}
           <HeaderCharts page={table} />
           {table.note ? <ClampNote text={table.note} /> : null}
           {/* hàng ngay TRÊN bảng: góc nhìn (nếu có) bên trái, Xuất Excel bên phải — nút thuộc về cái bảng nó xuất. Không có góc nhìn ⇒ `excelAt` */}
           {excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
-          <div className={cn("flex flex-wrap items-center justify-between gap-2", (excelAt !== "row" || (!table.views && !canExport)) && "hidden")}>
-            {table.views ? (
-              <Segmented label="Góc nhìn" size="sm" value={mode} onChange={setMode}
-                         items={[{ key: "table", title: "Bảng" }, ...(table.views.board ? [{ key: "board", title: "Kanban" }] : []), ...(table.views.calendar ? [{ key: "calendar", title: "Lịch" }] : []), ...(table.views.timeline ? [{ key: "timeline", title: "Dòng thời gian" }] : [])]} />
-            ) : <span />}
+          <div className={cn("flex flex-wrap items-center justify-between gap-2", (excelAt !== "row" || (open ? !canExport : !table.views && !canExport)) && "hidden")}>
+            {views.length && !open ? viewPick : <span />}
             {exportButton}
           </div>
           {table.rows.length === 0 ? (
@@ -370,14 +377,16 @@ export function ScreenView({
               />
             </div>
           ) : mode === "timeline" && table.views?.timeline ? (
-            <TimelineBlock data={table.views.timeline} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} />
+            <div className="sheet"><TimelineBlock data={table.views.timeline} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} /></div>
           ) : mode === "calendar" && table.views?.calendar ? (
-            <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-hairline">
+            <div className={"min-h-0 flex-1 overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"}>
               <Agenda rows={table.rows} spec={table.views.calendar} onOpen={spec.open ? openRow : undefined} />
             </div>
+          ) : table.views?.rows ? (
+            <RowList page={table} view={table.views.rows} onOpen={spec.open ? (spec.row_click ? activateRow : openRow) : undefined} />
           ) : (
             // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
-            <div className="shrink-0 rounded-xl border border-hairline">
+            <div className={"shrink-0 rounded-[var(--panel-r)] border border-panel-line bg-surface"}>
               <DataTable page={table} findable={!spec.filters.some((f) => f.key === "q" || f.label.startsWith("Tìm"))} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
                          onMore={more} />
             </div>
@@ -386,7 +395,7 @@ export function ScreenView({
             <p className="t12 text-muted-foreground">Bấm một dòng để xem thao tác cho dòng đó.</p>
           ) : null}
           {selectedRow ? (
-            <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
               <span className="t12 text-muted-foreground">Dòng đang chọn:</span>
               {spec.row_actions.filter((a) => applies(a, selectedRow)).map((a) => (
                 <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => desk.openForm(a, { row: selectedRow, onDone: changed })}>{a.title}</button>
@@ -418,7 +427,7 @@ export function ScreenView({
   // KHÔNG đặt min-h-0 / flex-1 theo chiều dọc ở đây: hàng phải cao BẰNG nội dung thì cột lọc (sticky) mới dính suốt chiều cuộn — bó vào chiều cao khung cuộn thì nó chỉ dính được một màn rồi trôi mất
   const body = side ? (
     <div className="flex w-full flex-col gap-3 md:flex-row md:gap-4">
-      <aside className="flex shrink-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
+      <aside className="flex shrink-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={() => setSideOpen((v) => !v)} aria-expanded={sideOpen} className="t12m rounded px-1 text-left text-foreground md:pointer-events-none md:text-muted-foreground">
             Bộ lọc<ChevronDown className={cn("ml-1 inline size-3.5 text-muted-foreground transition-transform md:hidden", sideOpen && "rotate-180")} aria-hidden />
@@ -435,7 +444,7 @@ export function ScreenView({
   // đầu thẻ chỉ một màn nhận (màn này) ⇒ cây con (thẻ lồng, chi tiết…) thấy null
   const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{body}</ScreenFiltersContext.Provider></FrameHeadProvider>;
   // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI / khung app riêng) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
-  return full && !selfFramed ? <SoloScreenFrame flush={flush} tools={flush ? <>{panel}{askEl}{actionEls}</> : null}>{framed}</SoloScreenFrame> : framed;
+  return full && !selfFramed ? <SoloScreenFrame flush={flush} center={open ? viewPick : null} tools={flush ? <>{panel}{askEl}{actionEls}</> : actsUp ? <>{excelAt === "up" ? exportButton : null}{askEl}{[...upActs].sort((a, b) => Number(a.style === "primary") - Number(b.style === "primary")).map(actionEl)}</> : null}>{framed}</SoloScreenFrame> : framed;
 }
 
 function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; stacked?: boolean }) {

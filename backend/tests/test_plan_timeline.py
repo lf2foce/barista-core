@@ -91,7 +91,7 @@ async def test_plan_tasks_carry_start_phase_and_dependencies(who: Who) -> None:
         r = await executor.run(lead, "flow.propose_plan", {**plan, "title": plan["title"] + needle, "tasks": tasks})
         assert r.status == "invalid" and needle in (r.error or ""), (r.status, r.error)
     await bad({"i": 0, "after": "Chạy quảng cáo"}, "vòng")                                   # A chờ C, C chờ B, B chờ A
-    await bad({"i": 0, "after": "Không có việc này"}, "không có trong kế hoạch")
+    await bad({"i": 0, "after": "Không có việc này"}, "không có trong dự án")
     await bad({"i": 1, "after": "Landing page"}, "chính nó")
     await bad({"i": 0, "start_on": (today() + timedelta(days=11)).isoformat()}, "sau hạn")
 
@@ -108,7 +108,7 @@ async def test_schedule_command_rejects_cycles_cross_plan_and_late_start(who: Wh
     r = await run(key, after=[str(ads)])                                                       # key chờ ads, ads chờ landing, landing chờ key
     assert r.status == "invalid" and "vòng" in (r.error or "")
     r = await run(key, after=[str(others["Landing page"]["id"])])
-    assert r.status == "invalid" and "CÙNG kế hoạch" in (r.error or "")
+    assert r.status == "invalid" and "CÙNG dự án" in (r.error or "")
     r = await run(key, after=[str(key)])
     assert r.status == "invalid"
     r = await run(key, start_on=(today() + timedelta(days=11)).isoformat())                    # hạn của key là +10
@@ -141,7 +141,7 @@ async def test_plan_card_has_a_timeline_block_with_groups_milestone_today_off_da
     tl = _block(await q(lead, "flow.plan", plan_id=out["plan_id"]))
     assert tl["today"] == today().isoformat() and tl["start"] <= tl["today"] <= tl["end"]
     assert [g["title"] for g in tl["groups"]] == ["Chuẩn bị", "Chạy"]                         # có giai đoạn ⇒ nhóm theo giai đoạn, sớm trước
-    assert tl["milestones"] == [{"on": plan["due_on"], "title": "Hạn kế hoạch", "tone": "accent"}]
+    assert tl["milestones"] == [{"on": plan["due_on"], "title": "Hạn dự án", "tone": "accent"}]
     items = {i["title"]: i for g in tl["groups"] for i in g["items"]}
     key, land, ads = items["Chốt key visual"], items["Landing page"], items["Chạy quảng cáo"]
     assert key["start"] == (today() + timedelta(days=1)).isoformat() and key["end"] <= plan["tasks"][0]["due_on"]   # hạn có thể lùi khỏi ngày nghỉ
@@ -179,11 +179,12 @@ async def test_timeline_respects_who_may_see_what(who: Who) -> None:
     assert "Kế hoạch riêng tư (test)" not in titles and "Kế hoạch riêng tư (test)" not in {r["title"] for r in page["rows"]}
 
 
-async def test_plans_screen_has_a_timeline_view_next_to_board_and_calendar(who: Who) -> None:
+async def test_plans_screen_is_a_list_with_a_timeline_view(who: Who) -> None:
     lead, a, b = await who("mkt"), await who("mkt2"), await who("mkt3")
     out = await ok(lead, "flow.propose_plan", **{**_plan(lead.email, a.email, b.email), "title": "Kế hoạch trên màn (test)"})
     page = await q(lead, "flow.plans")
-    assert {"board", "calendar", "timeline"} <= set(page["views"])
+    assert set(page["views"]) == {"rows", "timeline"}
+    assert "Đang vướng" in {k["label"] for k in page["kpis"]}   # câu nhắc "… dự án đang vướng" ở Trợ lý / Việc đọc ô này (_attn_plans)
     tl = page["views"]["timeline"]
     g = next(x for x in tl["groups"] if x["key"] == str(out["plan_id"]))
     assert g["collapsed"] and g["open"]["query"] == "flow.plan" and g["start"] <= g["end"] and len(g["items"]) == 3 and g["milestones"]

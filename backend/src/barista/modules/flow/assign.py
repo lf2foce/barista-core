@@ -1,11 +1,11 @@
-"""GIAO VIỆC TỪ MỘT CÂU NÓI (0222) — "giao chị Lan làm báo giá trước thứ 6 (trong kế hoạch …)".
+"""GIAO VIỆC TỪ MỘT CÂU NÓI (0222) — "giao chị Lan làm báo giá trước thứ 6 (trong dự án …)".
 
 Trợ lý KHÔNG tự đoán email / ngày: ``flow.resolve_assignment`` do CODE hiểu ba mảnh của câu rồi trả đúng một kết quả (hoặc nói rõ vì sao chưa chắc):
 
 * người nhận — khớp tên (bỏ dấu, bỏ "anh / chị / em / bạn…") TRONG số người người hỏi giao được (``_candidates``: phạm vi ``flow`` của chính họ). Tên khớp nhiều
   người ⇒ ``ambiguous`` kèm danh sách (trợ lý hỏi lại); không ai khớp ⇒ ``not_found`` (không có trong phạm vi giao việc — không gợi ý người ngoài phạm vi).
 * hạn — ``due_phrase.parse_due_phrase`` theo NGÀY CÔNG TY (múi giờ công ty), rồi qua đúng luật hạn của việc (``_due``: rơi ngày nghỉ ⇒ lùi về ngày làm việc trước).
-* kế hoạch — tên kế hoạch đang chạy người hỏi THẤY (RLS), khớp không dấu; trống = việc lẻ.
+* dự án — tên dự án đang chạy người hỏi THẤY (RLS), khớp không dấu; trống = việc lẻ.
 
 Sau đó trợ lý soạn MỘT ``flow.create_task`` (thẻ đề xuất, người bấm một lần) với ``assignee_email`` / ``due_on`` / ``plan_id`` đã giải — quyền không đổi: người giao
 không giao được cho ai ngoài phạm vi, RLS vẫn chặn ghi ngoài phạm vi, trợ lý chỉ đề xuất.
@@ -54,13 +54,13 @@ class ResolveIn(Input):
     due: str = field("Hạn (đúng lời người dùng nói)", "", max_length=80, example="trước thứ 6",
                      help="Giữ NGUYÊN lời ("
                           "“mai”, “thứ 6”, “cuối tuần”, “20/11”, “tuần sau thứ 3”) — code đổi ra ngày theo múi giờ công ty, đừng tự tính")
-    plan: str = field("Kế hoạch (tên)", "", max_length=200, help="Tên hoặc một phần tên kế hoạch đang chạy nếu người dùng nêu — trống = việc lẻ")
+    plan: str = field("Dự án (tên)", "", max_length=200, help="Tên hoặc một phần tên dự án đang chạy nếu người dùng nêu — trống = việc lẻ")
 
 
-@m.query("resolve_assignment", resource="flow", title="Hiểu câu giao việc (người nhận · hạn · kế hoạch)", agent="allow")
+@m.query("resolve_assignment", resource="flow", title="Hiểu câu giao việc (người nhận · hạn · dự án)", agent="allow")
 async def resolve_assignment(ctx: Ctx, inp: ResolveIn) -> dict[str, Any]:
     """Bước TRƯỚC ``flow.create_task`` khi người dùng giao việc bằng lời ("giao chị Lan làm báo giá trước thứ 6"): đổi tên → email (chỉ trong phạm vi giao
-    việc của người hỏi), lời về hạn → ngày (múi giờ công ty, luật ngày nghỉ của đội người nhận), tên kế hoạch → mã (chỉ kế hoạch người hỏi thấy).
+    việc của người hỏi), lời về hạn → ngày (múi giờ công ty, luật ngày nghỉ của đội người nhận), tên dự án → mã (chỉ dự án người hỏi thấy).
     ``status``: ``ok`` ⇒ dùng ``assignee.email`` / ``due_on`` / ``plan.id`` vào ``flow.create_task`` rồi DỪNG; ``ambiguous`` ⇒ hỏi lại người dùng chọn trong
     ``candidates``; ``not_found`` / ``invalid`` ⇒ nói đúng ``issues``, không tự chọn người / ngày khác."""
     issues: list[str] = []
@@ -107,10 +107,10 @@ async def resolve_assignment(ctx: Ctx, inp: ResolveIn) -> dict[str, Any]:
         exact = [r for r in rows if str(r["id"]) == inp.plan.strip()]
         hits = exact or [r for r in rows if fold(r["title"]).strip() == fold(inp.plan).strip()] or [r for r in rows if all(x in _tokens(r["title"]) for x in want)]
         if not hits:
-            bad("not_found", f"Không thấy kế hoạch đang chạy nào tên “{inp.plan.strip()}” trong phạm vi anh/chị xem — tạo việc lẻ hoặc hỏi lại tên")
+            bad("not_found", f"Không thấy dự án đang chạy nào tên “{inp.plan.strip()}” trong phạm vi anh/chị xem — tạo việc lẻ hoặc hỏi lại tên")
         elif len(hits) > 1:
             out["candidates"] = [*out["candidates"], *({"plan": r["title"], "plan_id": str(r["id"])} for r in hits[:8])]
-            bad("ambiguous", f"Có {len(hits)} kế hoạch khớp “{inp.plan.strip()}” — hỏi lại người dùng chọn kế hoạch nào")
+            bad("ambiguous", f"Có {len(hits)} dự án khớp “{inp.plan.strip()}” — hỏi lại người dùng chọn dự án nào")
         else:
             out["plan"] = {"id": str(hits[0]["id"]), "title": hits[0]["title"]}
     out["status"] = status

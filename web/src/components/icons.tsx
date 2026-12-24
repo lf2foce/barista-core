@@ -105,6 +105,7 @@ const MAP: Record<string, LucideIcon> = {
   "play.rectangle": MonitorPlay,
   "photo.stack": Images,
   "flag.checkered": Flag,
+  "flag.fill": Flag,
   "person.3.sequence": UsersRound,
   "checkmark.seal": CheckCheck,
   "checkmark.seal.fill": CheckCheck,

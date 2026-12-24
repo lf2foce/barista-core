@@ -3,6 +3,7 @@
 import { Check, CloudAlert, Copy, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { clock, pillStyle } from "@/lib/format";
+import { roomColor } from "@/lib/talk";
 import { cn } from "@/lib/utils";
 
 /** Nhãn trạng thái server gửi (badge) — viên thuốc tô nhạt theo tông. */
@@ -24,6 +25,18 @@ export function Initials({ name, size = 34 }: { name: string; size?: number }) {
       aria-hidden
     >
       {letter}
+    </span>
+  );
+}
+
+/** Người giữ việc trong một dòng: hai chữ cuối của tên trên nền màu cố định theo tên (nhìn màu là biết cùng một người); chưa giao ai ⇒ vòng nét đứt. */
+export function PersonDot({ name, size = 26 }: { name: string; size?: number }) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const style = { width: size, height: size, fontSize: size * 0.4 };
+  if (!words.length) return <span title="Chưa giao ai" className="grid shrink-0 place-items-center rounded-full border border-dashed border-muted-foreground/70 text-muted-foreground" style={style}>?</span>;
+  return (
+    <span title={name} className="grid shrink-0 place-items-center rounded-full font-semibold leading-none text-white" style={{ ...style, background: `color-mix(in oklab, ${roomColor(name)} 86%, black)` }}>
+      {words.slice(-2).map((w) => w[0].toLocaleUpperCase("vi")).join("")}
     </span>
   );
 }
@@ -110,7 +123,7 @@ export function LoadError({ message, at, onRetry, busy = false, compact = false 
     );
   }
   return (
-    <div role="alert" className="flex flex-col items-center gap-2 rounded-[14px] bg-surface2 px-4 py-10 text-center">
+    <div role="alert" className="flex flex-col items-center gap-2 rounded-[var(--panel-r)] bg-panel px-4 py-10 text-center">
       <CloudAlert className="size-7 text-bad" aria-hidden />
       <p className="t16">Chưa tải được</p>
       <p className="t14 max-w-prose text-muted-foreground select-text">{message}</p>

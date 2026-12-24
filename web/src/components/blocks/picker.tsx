@@ -36,7 +36,7 @@ export function PickerBlock({ block, onChanged }: { block: PickerData; onChanged
   }
 
   return (
-    <section className="flex flex-col gap-2.5 rounded-xl border border-hairline bg-surface p-3.5" aria-label={block.title}>
+    <section className="flex flex-col gap-2.5 rounded-[var(--panel-r)] border border-panel-line bg-surface p-3.5" aria-label={block.title}>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="t16">{block.title}</h3>
         <Pill text={active ? active.title : block.custom} tone={active ? "green" : "orange"} />

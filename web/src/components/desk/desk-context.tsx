@@ -20,7 +20,7 @@ export type CanvasItem = ({ id: string; kind: "card"; card: ChatCard } | { id: s
 export type FormRequest = { id: number; action: ActionSpec; row: Row | null; initial?: Input; onDone?: (message: string, output?: Json) => void };
 export type PageRequest = { id: number; title: string; query: string; input: Input };
 export type ImportRequest = { id: number; action: ActionSpec; onDone?: () => void };
-export type ToastState = { id: number; text: string; isError: boolean; undo?: UndoSpec };
+export type ToastState = { id: number; text: string; isError: boolean; undo?: UndoSpec; undone?: () => void };
 
 /** Mục đang chọn ở cột "Tin nhắn" (kiểu app chat: cột luôn là danh sách, bên phải hiện thứ đang chọn): không chọn ⇒ bên phải là
  * khung làm việc; "notices" ⇒ hộp thông báo; "thread" ⇒ cuộc trò chuyện cỡ lớn (+ ngăn kiểm tra tuỳ chọn). */
@@ -114,7 +114,8 @@ type DeskValue = {
   closeImport: (id: number) => void;
   // thông báo
   toast: ToastState | null;
-  show: (text: string, isError?: boolean, undo?: UndoSpec) => void;
+  /** `undone`: hoàn tác xong thì gọi, để màn đang mở đọc lại dữ liệu. */
+  show: (text: string, isError?: boolean, undo?: UndoSpec, undone?: () => void) => void;
   inboxCount: number;
   /** Tăng mỗi khi một lệnh chạy xong ở bất kỳ đâu (``refreshInbox``) — bàn việc tải lại theo số này. */
   changes: number;
@@ -217,9 +218,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const lastNotice = useRef(-1); // empty inbox (0) still has a baseline
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const show = useCallback((text: string, isError = false, undo?: UndoSpec) => {
+  const show = useCallback((text: string, isError = false, undo?: UndoSpec, undone?: () => void) => {
     const id = seq++;
-    setToast({ id, text, isError, ...(undo ? { undo } : {}) });
+    setToast({ id, text, isError, ...(undo ? { undo, undone } : {}) });
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast((t) => (t?.id === id ? null : t)), undo ? 8000 : 3500);   // có nút Hoàn tác ⇒ ở lâu hơn một chút
   }, []);
@@ -550,7 +551,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       })();
       return;
     }
-    // lệnh nhập cả bảng (vd nhập kế hoạch từ Excel) không có form: nút mở thẳng màn Nhập từ Excel, dù nút nằm trên thẻ / màn / hộp thoại nào
+    // lệnh nhập cả bảng (vd nhập dự án từ Excel) không có form: nút mở thẳng màn Nhập từ Excel, dù nút nằm trên thẻ / màn / hộp thoại nào
     if (action.import_only) {
       const done = opts.onDone;
       setImports((i) => [...i, { id: seq++, action, onDone: done ? () => done("") : undefined }]);

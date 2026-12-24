@@ -1,9 +1,9 @@
-"""MẪU EXCEL "Nhập kế hoạch" (27/11/2026) — thay mẫu tự sinh (12 cột, một dòng ví dụ một ô) bằng một kế hoạch mẫu TRỌN VẸN để người điền — và trợ lý AI
+"""MẪU EXCEL "Nhập dự án" (27/11/2026) — thay mẫu tự sinh (12 cột, một dòng ví dụ một ô) bằng một dự án mẫu TRỌN VẸN để người điền — và trợ lý AI
 đọc file — thấy ngay cách viết: dòng nhóm = giai đoạn, mã WBS 1 / 1.1, người phụ trách, số ngày làm việc, việc trước, % hoàn thành, mốc 0 ngày.
 
 * Chỉ các cột người hay dùng; tên cột ĐÚNG nhãn trường của lệnh nhập ⇒ máy tự khớp chắc chắn. Cột kỹ thuật của MS Project (ID, Cấp) vẫn nhận khi nhập file
   MS Project, chỉ không có trong mẫu.
-* Dòng 1 = tên dự án (máy lấy làm tên kế hoạch khi nhập). Trang "Hướng dẫn" là câu chữ thường, KHÔNG phải bảng (máy nhập không nhầm là trang dữ liệu).
+* Dòng 1 = tên dự án. Trang "Hướng dẫn" là câu chữ thường, KHÔNG phải bảng (máy nhập không nhầm là trang dữ liệu).
 * Ngày ví dụ tính từ thứ Hai tới ⇒ mẫu tải hôm nào cũng là ngày sắp tới. Tên người là giả — người điền thay bằng người trong công ty.
 """
 from datetime import date, timedelta
@@ -21,9 +21,9 @@ WIDTHS = (7, 42, 22, 13, 9, 15, 13, 13, 16, 40)
 TITLE = "Dự án mẫu — sửa dòng này thành tên dự án của anh/chị"
 
 GUIDE = (
-    "CÁCH ĐIỀN KẾ HOẠCH",
+    "CÁCH ĐIỀN DỰ ÁN",
     "",
-    "1. Dòng 1 của trang “Kế hoạch” là tên dự án — khi nhập thành tên kế hoạch.",
+    "1. Dòng 1 của trang “Dự án” là tên dự án.",
     "2. Mỗi dòng một việc. Dòng chỉ có STT + tên (không người, không ngày) là GIAI ĐOẠN; các việc STT con bên dưới (1.1, 1.2…) thuộc giai đoạn đó.",
     "3. STT: 1, 1.1, 1.2, 2, 2.1… Giữ nguyên STT khi sửa file rồi nhập lại — máy cập nhật đúng việc cũ, không tạo trùng, không xoá việc file bỏ đi.",
     "4. Người phụ trách: tên, email hoặc tên viết tắt của người trong công ty. Để trống = chưa giao. Tên máy chưa nhận ra thì hỏi anh/chị chọn một lần.",
@@ -59,11 +59,11 @@ def _rows(start: date) -> list[tuple[Any, ...]]:
 
 
 def build() -> bytes:
-    """Mẫu nhập kế hoạch (tải ở màn nhập: "Chưa có file? Tải mẫu Excel")."""
+    """Mẫu nhập dự án (tải ở màn nhập: "Chưa có file? Tải mẫu Excel")."""
     wb = Workbook()
     ws = wb.active
     assert ws is not None
-    ws.title = "Kế hoạch"
+    ws.title = "Dự án"
     ws["A1"] = TITLE
     ws["A1"].font = Font(bold=True, size=14)
     line = Side(style="thin", color="BFBFBF")

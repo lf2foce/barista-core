@@ -53,7 +53,7 @@ export function Board({
           key={col.key}
           role="listitem"
           aria-label={`${col.title}, ${col.items.length} thẻ`}
-          className={cn("flex w-[248px] shrink-0 flex-col gap-2 rounded-xl border-[1.5px] p-2.5 transition-colors", target === col.key ? "border-primary/60 bg-primary/10" : "border-transparent bg-surface2")}
+          className={cn("flex w-[248px] shrink-0 flex-col gap-2 rounded-xl border-[1.5px] p-2.5 transition-colors", target === col.key ? "border-primary/60 bg-primary/10" : "border-transparent bg-foreground/[0.045]")}
           onDragOver={(e) => {
             if (!canMove) return;
             e.preventDefault();

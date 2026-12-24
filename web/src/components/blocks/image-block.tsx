@@ -33,7 +33,7 @@ export function ImageBlock({ src, caption, alt, note }: { src: string; caption: 
 
   if (!src || failed) {
     return (
-      <div className="t14 grid min-h-32 place-items-center rounded-xl bg-surface2 p-4 text-center text-muted-foreground">
+      <div className="t14 grid min-h-32 place-items-center rounded-[var(--panel-r)] bg-panel p-4 text-center text-muted-foreground">
         {failed ? "Link ảnh đã hết hạn hoặc không tải được — bấm tải lại thẻ" : note || "Chưa có ảnh"}
       </div>
     );

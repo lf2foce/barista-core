@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-17 gói · 31 module · 1284 thao tác (369 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1284 thao tác (369 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -21,6 +21,7 @@
 | `meet` | Gọi video | năng lực | — | `meet` |
 | `mgmt` | Báo cáo quản trị | năng lực | — | `mgmt` |
 | `pay` | Lương & thù lao | năng lực | `directory`, `finance`, `hr` | `pay` |
+| `project` | Dự án | năng lực | — | `project` |
 | `schedule` | Lịch & nguồn lực | năng lực (luôn bật) | — | `schedule` |
 | `talk` | Trao đổi | năng lực | — | `talk` |
 | `timekeeping` | Chấm công | năng lực | `hr` | `timekeeping` |
@@ -41,7 +42,7 @@
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 53 | 68 | 17 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
-| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (20 file) | 46 | 56 | 38 |
+| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 46 | 56 | 38 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 23 | 13 |
@@ -56,6 +57,7 @@
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 25 | 31 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
+| `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
@@ -277,7 +279,7 @@
 
 ### `flow` — Quy trình & việc
 
-- **Mã:** `flow/__init__.py`, `flow/assign.py`, `flow/automations.py`, `flow/cases.py`, `flow/due_phrase.py`, `flow/evidence.py`, `flow/messages.py`, `flow/milestones.py`, `flow/moves.py`, `flow/plan_import.py`, `flow/plan_logic.py`, `flow/plan_template.py`, `flow/plans.py`, `flow/requests.py`, `flow/schedule_rules.py`, `flow/screens.py`, `flow/starters.py`, `flow/tasks.py`, `flow/timeline.py`, `flow/timetable.py`
+- **Mã:** `flow/__init__.py`, `flow/assign.py`, `flow/automations.py`, `flow/cases.py`, `flow/due_phrase.py`, `flow/evidence.py`, `flow/messages.py`, `flow/milestones.py`, `flow/moves.py`, `flow/plan_health.py`, `flow/plan_import.py`, `flow/plan_logic.py`, `flow/plan_template.py`, `flow/plans.py`, `flow/requests.py`, `flow/schedule_rules.py`, `flow/screens.py`, `flow/starters.py`, `flow/tasks.py`, `flow/timeline.py`, `flow/timetable.py`
 - **Tài nguyên quyền:** `flow`, `flow.automations`, `flow.templates`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `flow.calendar_of` ← `schedule`
@@ -513,6 +515,10 @@
   - `pay.record_work` ← `timekeeping`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `pay.record_work` → `work_log`
+
+### `project` — Dự án
+
+- **Tài nguyên quyền:** —
 
 ### `schedule` — Lịch & nguồn lực
 

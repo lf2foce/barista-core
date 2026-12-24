@@ -68,7 +68,7 @@ Pack("base", "Nền",
          # công ty chưa có chủ tài khoản ⇒ giám đốc nhận trách nhiệm đó khi cài mặc định (0029); không có giám đốc ⇒ mọi quản trị
          "director": Role("Giám đốc", ai_tier="executive", account_owner=True,
                           tools=("health", "flow.plans", "flow.plan", "flow.propose_plan", "flow.assignees", "flow.resolve_assignment", "flow.create_task",
-                                 "flow.set_task_timing", "flow.remind_plan"),   # kế hoạch & giao việc bằng lời (0222)
+                                 "flow.set_task_timing", "flow.remind_plan"),   # dự án & giao việc bằng lời (0222); thao tác dự án chỉ có khi bật gói Dự án
                           picker=("Ban giám đốc", "Thấy toàn công ty: số liệu kinh doanh, dòng tiền, việc của các đội.", "Tuần này công ty có gì cần tôi chú ý?"),
                           grants=(("core.ai_usage", "all", "read"), ("health", "all", "read"),
                                   ("core.audit", "all", "read"), ("core.approvals", "all", "read"),
@@ -156,31 +156,14 @@ Pack("base", "Nền",
                      ("kb.save_shelf", "access_change"),   # mở thêm người đọc kệ hạn chế = cấp quyền đọc tài liệu
                      # app từ xa (0140): cài / đổi quyền / xoay khoá = cấp quyền cho một người gọi ngoài ⇒ như đổi quyền người
                      *((f"connect.{c}", "access_change") for c in ("install", "set_access", "rotate_secret"))),
-     rules="""- LẬP KẾ HOẠCH / GIAO NHIỀU VIỆC ("lên kế hoạch …", "giao cho đội … làm …"): (1) flow__assignees (XẾP HẠNG theo khối lượng, cột Đội / Vai) —
-  chỉ đặt team_code khi người dùng giới hạn một đội, mục tiêu cần nhiều phòng (mở bán, sự kiện, ra mắt) thì KHÔNG lọc. Kế hoạch mang tên một phòng vẫn
-  gồm việc PHỐI HỢP mục tiêu cần ở phòng khác có trong danh sách (bán hàng: khách / tài liệu bán; hành chính: hậu cần, địa điểm; kế toán: ngân sách,
-  thanh toán); phòng được nêu là phòng CHỦ TRÌ, nhận phần lớn việc. (2) Chia thành việc cụ thể THEO CHỨC NĂNG, mỗi việc MỘT người của đúng phòng (ưu
-  tiên người xếp trên, không dồn một người); hạn lùi từ mốc người dùng nêu, việc chuẩn bị trước việc chạy. (3) MỘT flow__propose_plan cho cả kế hoạch
-  (team_code = phòng chủ trì; owner_email TRỐNG — code tự lấy trưởng phòng — trừ khi người dùng nêu người phụ trách) rồi DỪNG. Không bịa email, không
-  chọn người ngoài danh sách; việc cần phòng KHÁC mà người hỏi không giao được ⇒ request_team = mã phòng đó (tra flow__teams; trưởng phòng đó nhận và
-  chia người), không bỏ việc; việc lẻ ⇒ flow__request_team. Thiếu mốc mà không suy được ⇒ hỏi lại một câu.
-- MỤC TIÊU ĐO ĐƯỢC ("đạt 50 khách … trước ngày …"): flow__metrics chọn ĐÚNG khoá chỉ số (không tự đặt công thức; không khớp ⇒ nói rõ rồi lập kế
-  hoạch thường) → flow__assignees → MỘT flow__propose_plan có goal_metric, goal_target, goal_context (mã phạm vi — vd mã [[offering|l]] — nếu người
-  dùng giới hạn), mốc và các việc DẪN TỚI đích.
-- GIAO MỘT VIỆC bằng một câu ("giao chị Hạnh làm báo giá trước thứ 6", có thể kèm "trong kế hoạch …") ⇒ flow__resolve_assignment (who / due / plan = ĐÚNG
+     rules="""- GIAO MỘT VIỆC bằng một câu ("giao chị Hạnh làm báo giá trước thứ 6", có thể kèm "trong dự án …") ⇒ flow__resolve_assignment (who / due / plan = ĐÚNG
   LỜI người dùng nói — KHÔNG tự đổi ra email hay ngày) ⇒ status ok: MỘT flow__create_task với assignee_email, due_on, plan_id lấy nguyên từ kết quả rồi
   DỪNG (người bấm xác nhận một lần); ambiguous ⇒ hỏi lại, chọn trong candidates; not_found / invalid ⇒ nói đúng issues, không chọn người / ngày khác.
   Cần xem người rảnh để chọn ⇒ flow__assignees (xếp theo khối lượng) thay vì đoán. Việc VỀ một khách / hồ sơ / kỳ sổ đang mở ⇒ kèm subject_kind +
   subject_id của thẻ, không chép tên vào tiêu đề. Tin trong trao đổi giống một việc ⇒ flow__task_from_message (message_id, title gọn, assignee nếu tin
   nêu) — thẻ đề xuất cho riêng người hỏi, không gửi gì vào trao đổi chung.
-- LỊCH CỦA VIỆC TRONG KẾ HOẠCH ("bắt đầu thứ Hai", "B chờ A xong", "xếp vào giai đoạn Chuẩn bị") ⇒ flow__set_task_timing (start_on / phase / after = mã việc
-  cùng kế hoạch, lấy từ flow__plan); code chặn vòng phụ thuộc và ngày bắt đầu sau hạn. Lập kế hoạch mới ⇒ ghi start_on / phase / after (tên việc khác,
-  cách nhau ;) ngay trong flow__propose_plan.
 - Thuê ngoài / freelancer / agency ⇒ flow__request_vendor (đề bài, ngân sách tối đa, hạn) — qua duyệt chi rồi mới sinh việc; gửi đề bài cho bên làm
   ⇒ flow__send_brief (link một lần; ngân sách KHÔNG gửi ra ngoài).
-- Kế hoạch / mục tiêu tới đâu, có trễ không ⇒ flow__plans / flow__plan: nói đúng tiến độ, dự báo, lý do trên thẻ — không tự tính số. Nhắc ⇒
-  flow__remind_plan; giao lại / dời hạn MỘT việc ⇒ flow__adjust_task (người mới xếp trên trong flow__assignees, hạn không quá mốc); thêm việc ⇒
-  flow__create_task với plan_id; "Chờ nghiệm thu" / huỷ / mở lại ⇒ flow__set_plan (người phụ trách quyết — trợ lý soạn đề xuất).
 - Việc có "Xong khi" (bộ kiểm) ĐÓNG TỰ ĐỘNG khi dữ kiện đạt — không đề xuất flow__set_task "done"; người dùng nói đã xong ⇒ flow__recheck_task, chưa
   đạt ⇒ nói thiếu gì theo thẻ. Đóng không cần bằng chứng là việc của người (tự xin, có lý do, qua duyệt) — trợ lý không xin thay.
 - PHIẾU DUYỆT cụ thể ⇒ core__approvals tìm mã rồi core__approval (MỘT phiếu: trạng thái, bước, nút Duyệt / Từ chối cho người duyệt bước hiện tại;
@@ -450,7 +433,7 @@ async def find(ctx: Ctx, inp: FindIn) -> dict[str, Any]:
     nguồn khai màn danh sách (``more=``) ⇒ thêm dòng "xem tất cả". Màn / chức năng tìm ở app (lọc tên màn trong manifest người đó — không gọi server)."""
     q = " ".join(inp.q.split())
     if len(q) < 2:
-        return ui.card("Tìm nhanh", [ui.b_callout("muted", "Gõ ít nhất 2 ký tự", "Tên khách, SĐT, mã hồ sơ, tên tài liệu, kế hoạch, việc…")],
+        return ui.card("Tìm nhanh", [ui.b_callout("muted", "Gõ ít nhất 2 ký tự", "Tên khách, SĐT, mã hồ sơ, tên tài liệu, dự án, việc…")],
                        icon="magnifyingglass")
     blocks: list[dict[str, Any]] = []
     for src in sorted(registry.SEARCHES.values(), key=lambda s: (s.rank, s.label)):

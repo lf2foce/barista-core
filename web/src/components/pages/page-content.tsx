@@ -40,7 +40,7 @@ export function PageContent({
           <KpiRow kpis={page.kpis} inset />
           {page.note ? <ClampNote text={page.note} /> : null}
           {page.rows.length ? (
-            <div className="max-h-[60vh] overflow-auto rounded-xl border border-hairline"><DataTable page={page} onMore={onMore} /></div>
+            <div className="max-h-[60vh] overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"><DataTable page={page} onMore={onMore} /></div>
           ) : (
             <Empty text={page.empty} />
           )}

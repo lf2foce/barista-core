@@ -7,7 +7,7 @@ import { PlanStatus, type PlanView } from "@/components/public/plan-status";
 
 // Trang người ngoài mở từ link (core 0064 / 0075): không đăng nhập, chỉ thấy ĐÚNG một yêu cầu. Câu trả lời / file gửi bên gửi yêu cầu — bên đó nhận
 // mới thành căn cứ. recipient / due_on trống ⇒ không hiện (mọi yêu cầu đi qua năng lực chung asks — 0075 / 0077).
-// Link thu tiền (ADR 0281, output kind "pay") vẽ ở PayRequest; tình hình kế hoạch (ADR 0296, kind "plan") vẽ ở PlanStatus. Mục "choice_file": bấm chọn + chụp ảnh trong CÙNG một thẻ (vd hỏi một dòng sao kê).
+// Link thu tiền (ADR 0281, output kind "pay") vẽ ở PayRequest; tình hình dự án (ADR 0296, kind "plan") vẽ ở PlanStatus. Mục "choice_file": bấm chọn + chụp ảnh trong CÙNG một thẻ (vd hỏi một dòng sao kê).
 
 type Item = { id: string; kind: "file" | "choice" | "text" | "choice_file"; prompt: string; options: string[]; answer: string; files: number; done: boolean };
 type View = { company: string; title: string; note: string; open: boolean; items: Item[]; recipient?: string; due_on?: string | null };

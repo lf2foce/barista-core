@@ -14,6 +14,8 @@ import type {
   ComposerTurn,
   ActionSpec,
   AskSpec,
+  ProjectData,
+  ProjectTask,
   Block,
   BoardColumn,
   CardPage,
@@ -372,6 +374,7 @@ export function decodeTimeline(raw: unknown): TimelineData | null {
       subtitle: str(go.subtitle),
       ...(day(go.start) && day(go.end) ? { start: day(go.start), end: day(go.end) } : {}),
       collapsed: go.collapsed === true,
+      ...(typeof go.done === "number" ? { done: go.done } : {}),
       open: decodeOpen(go.open),
       milestones: miles(go.milestones),
       items: arr(go.items)
@@ -405,13 +408,49 @@ export function decodeTimeline(raw: unknown): TimelineData | null {
   };
 }
 
+/** Trang dự án (ADR 0297): dung thứ như mọi khối — trường thiếu có mặc định, nút sai hình thì bỏ. */
+export function decodeProject(o: Obj): ProjectData {
+  const act = (v: unknown): ActionSpec | null => (isObj(v) && typeof v.command === "string" ? decodeAction(v) : null);
+  const task = (v: unknown): ProjectTask => {
+    const x = obj(v);
+    return { title: str(x.title), who: str(x.who), when: str(x.when) || str(x.on), tone: str(x.tone), milestone: x.milestone === true, open: decodeOpen(x.open) };
+  };
+  const metric = isObj(o.metric) ? obj(o.metric) : null;
+  const tick = obj(o.tick);
+  return {
+    title: str(o.title),
+    text: str(o.text),
+    tone: str(o.tone, "muted"),
+    goal: str(o.goal),
+    metric: metric ? { label: str(metric.label), unit: str(metric.unit), value: int(metric.value), target: int(metric.target), expected: int(metric.expected), status: str(metric.status) } : null,
+    actions: arr(o.actions).map(act).filter((a) => a !== null),
+    note: str(o.note),
+    milestones: arr(o.milestones).map((m) => {
+      const x = obj(m);
+      return { title: str(x.title), due: str(x.due_on), days: str(x.days), state: str(x.state), label: str(x.label), tone: str(x.tone), wait: str(x.wait), first: str(x.first_on), open: decodeOpen(x.open) };
+    }),
+    stuck: arr(o.stuck).map((g) => {
+      const x = obj(g);
+      return { holder: str(x.holder), items: arr(x.items).map(task), more: int(x.more) };
+    }),
+    nextTitle: str(o.next_title, "Sắp tới"),
+    next: arr(o.next).map(task),
+    nextMore: int(o.next_more),
+    add: act(o.add),
+    tick: str(tick.command) && str(tick.id_key) && str(tick.column_key)
+      ? { move: { command: str(tick.command), id_key: str(tick.id_key), column_key: str(tick.column_key) }, value: str(tick.value), ids: arr(tick.ids).map((x) => str(x)) } : null,
+  };
+}
+
 function decodeViews(raw: unknown): TableViews | null {
   if (!raw || typeof raw !== "object") return null;
   const o = obj(raw);
   const b = o.board ? obj(o.board) : null;
   const c = o.calendar ? obj(o.calendar) : null;
   const mv = b?.move ? obj(b.move) : null;
+  const l = o.rows ? obj(o.rows) : null;
   return {
+    rows: l ? { title: str(l.title), note: str(l.note), group: str(l.group), who: str(l.who), progress: str(l.progress), when: str(l.when) } : null,
     board: b
       ? {
           by: str(b.by),
@@ -784,6 +823,8 @@ function decodeBlockBody(raw: unknown): Block {
         const t = decodeTimeline(o);
         return t ? { type: "timeline", ...t } : { type: "unknown" };
       }
+      case "project":
+        return { type: "project", ...decodeProject(o) };
       case "thread":
         return { type: "thread", ...decodeThread(o) };
       case "chart": {

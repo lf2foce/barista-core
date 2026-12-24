@@ -2,7 +2,7 @@
 (chỉ người tạo được việc) và dấu "Đã tạo việc" (chỉ người THẤY việc đó — RLS của ``flow.tasks`` lúc đọc). ``talk`` không biết ``flow``; ``flow`` đọc tin
 qua hợp đồng hẹp ``talk.message_ref`` bằng quyền của đúng người đang hỏi.
 
-* Việc mang đối tượng NGHIỆP VỤ của luồng (khách, giao dịch… ⇒ ``subject_*``; hồ sơ / kế hoạch ⇒ cột riêng). Phòng, tin riêng không có đối tượng
+* Việc mang đối tượng NGHIỆP VỤ của luồng (khách, giao dịch… ⇒ ``subject_*``; hồ sơ / dự án ⇒ cột riêng). Phòng, tin riêng không có đối tượng
   nghiệp vụ ⇒ việc không có đối tượng. Việc nhớ tin gốc (``source_kind = 'talk.message'``) để dẫn ngược lại.
 * Người nhận phải ĐỌC ĐƯỢC trao đổi đó (kiểm bằng quyền của chính họ, nạp lại từ DB) — giao việc không thành cửa sau để xem tin.
 * Tiêu đề việc ai thấy việc cũng đọc được ⇒ chỉ điền sẵn chữ tin khi luồng nằm trên một đối tượng (việc mang chính đối tượng đó); tin riêng / phòng

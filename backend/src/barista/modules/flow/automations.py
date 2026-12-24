@@ -74,7 +74,7 @@ class Outcome(NamedTuple):
     job: dict[str, Any] | None = None
 
 
-m.trigger("flow.plan_closed", "Kế hoạch đóng (xong / huỷ)", {"status": "Trạng thái"}, open=("flow.plan", {"plan_id": "plan_id"}))
+m.trigger("flow.plan_closed", "Dự án đóng (xong / huỷ)", {"status": "Trạng thái"}, open=("flow.plan", {"plan_id": "plan_id"}))
 
 
 @dataclass(frozen=True)

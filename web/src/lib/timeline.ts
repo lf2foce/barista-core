@@ -2,8 +2,9 @@ import type { TimelineData, TimelineGroup, TimelineItem } from "./types";
 
 // Dòng thời gian (0222): phần TOÁN VẼ (ngày → vị trí) — mọi dữ kiện (ngày, nhóm, mốc, ngày nghỉ, phụ thuộc) do server gửi, ở đây không tính nghiệp vụ.
 
-export const ROW_H = 32;
-export const HEAD_H = 40;
+export const ROW_H = 36;
+export const GROUP_H = 44;
+export const HEAD_H = 46;
 const DAY_MS = 86_400_000;
 
 export function dayNumber(iso: string): number {
@@ -15,16 +16,16 @@ export function daysBetween(a: string, b: string): number {
   return dayNumber(b) - dayNumber(a);
 }
 
-/** Số điểm ảnh một ngày: vừa khung ~960px nhưng không hẹp hơn 10 / rộng hơn 32 (kế hoạch dài ⇒ cuộn ngang). */
-export function pxPerDay(spanDays: number): number {
-  return Math.max(10, Math.min(32, Math.round(960 / Math.max(1, spanDays))));
+/** Số điểm ảnh một ngày: vừa bề rộng đang có (`avail`) nhưng không hẹp hơn 10 / rộng hơn 48 (dự án dài ⇒ cuộn ngang). */
+export function pxPerDay(spanDays: number, avail = 960): number {
+  return Math.max(10, Math.min(48, Math.floor(avail / Math.max(1, spanDays))));
 }
 
 export type Range = { start: string; days: number; px: number; width: number };
 
-export function rangeOf(t: Pick<TimelineData, "start" | "end">): Range {
+export function rangeOf(t: Pick<TimelineData, "start" | "end">, avail?: number): Range {
   const days = daysBetween(t.start, t.end) + 1;
-  const px = pxPerDay(days);
+  const px = pxPerDay(days, avail);
   return { start: t.start, days, px, width: days * px };
 }
 
@@ -51,7 +52,7 @@ export function flatten(groups: TimelineGroup[], opened: Record<string, boolean>
   for (const g of groups) {
     const open = opened[g.key] ?? !g.collapsed;
     out.push({ kind: "group", group: g, open, y });
-    y += ROW_H;
+    y += GROUP_H;
     if (open) {
       for (const item of g.items) {
         out.push({ kind: "item", item, group: g, y });
@@ -97,12 +98,36 @@ export function weekTicks(r: Range): { x: number; label: string; month: boolean 
   return out;
 }
 
-/** Câu đọc cho trình đọc màn hình: một dòng việc nói đủ tên, người làm, ngày, trạng thái, cảnh báo. */
-/** Chữ cạnh thanh: chỉ NGƯỜI LÀM (ngắn — trục đã nói ngày); việc chưa giao thì ngày. Đủ người · ngày · trạng thái ở ``itemLabel`` (rê chuột / trình đọc). */
-export function barText(i: TimelineItem): string {
-  return i.who || i.dates;
+/** Vạch mốc chung của cả trục: mốc nghiệm thu trong các nhóm + mốc riêng của khối (hạn dự án). Nhãn ngắn ("MỐC 2") hoặc ngày; chỗ chật (sát nhãn trước hoặc
+ *  sát "Hôm nay") thì giữ vạch, bỏ nhãn — tên đủ vẫn có khi rê chuột. */
+export type Mark = { on: string; x: number; label: string; title: string; tone: string };
+const LABEL_GAP = 62;
+
+export function marksOf(t: TimelineData, r: Range): Mark[] {
+  const all = [...t.groups.flatMap((g) => g.items.filter((i) => i.kind === "milestone" && i.end).map((i) => ({ on: i.end!, title: i.title, tone: i.tone }))), ...t.milestones]
+    .filter((m) => m.on >= t.start && m.on <= t.end)
+    .sort((a, b) => a.on.localeCompare(b.on));
+  const now = t.today >= t.start && t.today <= t.end ? xOf(r, t.today) + r.px / 2 : -LABEL_GAP;
+  let last = -LABEL_GAP;
+  return all.map((m) => {
+    const x = xOf(r, m.on) + r.px / 2;
+    const room = x - last >= LABEL_GAP && Math.abs(x - now) >= LABEL_GAP;
+    if (room) last = x;
+    const short = m.title.split(/[.:–—-]/)[0].trim();
+    return { ...m, x, label: room ? (short.length <= 9 && short ? short : `${m.on.slice(8)}/${m.on.slice(5, 7)}`) : "" };
+  });
 }
 
+/** Việc đã xong: server tô "ok" cho việc xong / mốc đã ký. */
+export const isDone = (i: TimelineItem): boolean => i.tone === "ok";
+
+/** "x/y" của một nhóm: server gửi `done` thì đếm trên việc (không tính mốc); không gửi ⇒ chỉ số dòng. */
+export function countOf(g: TimelineGroup): { text: string; share: number } {
+  const n = g.items.filter((i) => i.kind === "bar").length;
+  return g.done === undefined ? { text: String(g.items.length), share: 0 } : { text: `${g.done}/${n}`, share: n ? Math.min(1, g.done / n) : 0 };
+}
+
+/** Câu đọc cho trình đọc màn hình + chữ khi rê chuột: tên, người làm, ngày, trạng thái, cảnh báo. */
 export function itemLabel(i: TimelineItem): string {
   return [i.title, i.who, i.kind === "milestone" ? `mốc ${i.dates}` : i.dates, i.status, i.flag].filter(Boolean).join(", ");
 }

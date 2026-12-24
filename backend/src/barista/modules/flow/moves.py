@@ -1,5 +1,5 @@
-"""HẠN GỐC & DỜI HẠN (ADR 0296) — mỗi lần dời hạn một việc trong kế hoạch là một dòng ``flow.due_moves`` (chỉ ghi nối tiếp): từ ngày nào, sang ngày nào, vì sao,
-bên nào làm phát sinh, dời theo việc nào. Hạn gốc KHÔNG lưu riêng: là ``old_due`` của lần dời đầu tiên sau khi kế hoạch chốt hạn gốc (``plans.baseline_at``).
+"""HẠN GỐC & DỜI HẠN (ADR 0296) — mỗi lần dời hạn một việc trong dự án là một dòng ``flow.due_moves`` (chỉ ghi nối tiếp): từ ngày nào, sang ngày nào, vì sao,
+bên nào làm phát sinh, dời theo việc nào. Hạn gốc KHÔNG lưu riêng: là ``old_due`` của lần dời đầu tiên sau khi dự án chốt hạn gốc (``plans.baseline_at``).
 
 Phép dời cả chuỗi (``push``) là hàm thuần: chỉ việc BỊ ĐỤNG mới lùi, lùi theo ngày làm việc, giữ nguyên độ dài; khoảng trống sẵn có giữa hai việc được dùng hết trước,
 và hai việc vốn xếp chồng nhau thì giữ đúng độ chồng đó.
@@ -18,7 +18,7 @@ OPEN = ("todo", "doing", "blocked")
 
 
 async def record(ctx: Ctx, t: dict[str, Any], new_due: date | None, *, reason: str = "", side: str = "", root: UUID | None = None) -> bool:
-    """Ghi một lần dời hạn của việc ``t`` (dòng việc TRƯỚC khi sửa) trong cùng giao dịch. Việc ngoài kế hoạch, đặt hạn lần đầu, bỏ hạn, hạn không đổi ⇒ không ghi."""
+    """Ghi một lần dời hạn của việc ``t`` (dòng việc TRƯỚC khi sửa) trong cùng một lần ghi. Việc ngoài dự án, đặt hạn lần đầu, bỏ hạn, hạn không đổi ⇒ không ghi."""
     if not t.get("plan_id") or t["due_on"] is None or new_due is None or new_due == t["due_on"]:
         return False
     await ctx.exec("""INSERT INTO flow.due_moves (plan_id, task_id, old_due, new_due, reason, side, root_id, moved_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",

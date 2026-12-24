@@ -110,7 +110,7 @@ async def test_admin_edits_the_vocabulary_and_everyone_including_the_assistant_r
     text = await chat.instructions(sale)
     assert "Công ty gọi thứ khách quan tâm và công ty bán là “Gói dịch vụ”" in text and not neutral_hits(text)
     assert not neutral_hits(json.dumps(await _surfaces(sale), ensure_ascii=False))
-    assert (await q(admin, "admin.vocabulary"))["rows"][0]["set"] == "Công ty đặt"
+    assert {r["id"]: r["set"] for r in (await q(admin, "admin.vocabulary"))["rows"]}["offering"] == "Công ty đặt"
     await ok(admin, "admin.set_term", term="offering", label="")                      # bỏ chữ riêng ⇒ về mặc định
     assert (await seed.who(tid, "sale1", d)).vocab == {}
 

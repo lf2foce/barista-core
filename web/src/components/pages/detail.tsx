@@ -44,7 +44,7 @@ export function DetailView({ page, onClose, onChanged }: { page: DetailPage; onC
   const content = isDoc ? <Markdown text={documentText} /> : page.sheet ? <>{sections.slice(0, 1)}<SheetView sheet={page.sheet} onChanged={onChanged} />{sections.slice(1)}</> : sections;
 
   return (
-    <div className={cn("flex flex-col gap-4", isDoc && "max-w-[720px]")}>
+    <div className={cn("sheet flex flex-col gap-4", isDoc && "mx-auto w-full max-w-[720px]")}>
       {page.subtitle ? <p className="t14 select-text text-muted-foreground">{page.subtitle}</p> : null}
       {page.ask || page.actions.length || page.links.length || page.external || isDoc ? (
         <div className="flex flex-wrap items-center gap-2">

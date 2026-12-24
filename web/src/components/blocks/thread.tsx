@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, AtSign, Bell, BellOff, CircleCheck, CornerUpLeft, FileText, Files as FilesIcon, ListPlus, MessagesSquare, MoreHorizontal, Paperclip, Pencil, Pin, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, BellOff, CircleCheck, CornerUpLeft, FileText, Files as FilesIcon, ListPlus, MoreHorizontal, Paperclip, Pencil, Pin, Plus, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
@@ -279,12 +279,12 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   };
 }
 
-function Body({ text }: { text: string }) {
+function Body({ text, mine }: { text: string; mine: boolean }) {
   return (
     <>
       {splitMentions(text).map((p, i) =>
         p.mention ? (
-          <span key={i} className="font-medium text-primary">
+          <span key={i} className={mine ? "font-semibold" : "font-medium text-primary"}>
             {p.text}
           </span>
         ) : (
@@ -506,12 +506,12 @@ function Marks({ th, m }: { th: ThreadState; m: ThreadMsg }) {
   );
 }
 
-function Stamp({ m, fill }: { m: ThreadMsg; fill: boolean }) {
+function Stamp({ m }: { m: ThreadMsg }) {
   return (
     <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground/80">
       {m.pinned ? <Pin className="size-2.5" aria-label="Đã ghim" /> : null}
       <time dateTime={m.at} title={fmt.datetime(m.at)}>
-        {fill ? stamp(m.at) : fmt.datetime(m.at)}
+        {stamp(m.at)}
       </time>
       {m.edited ? <span>· đã sửa</span> : null}
     </span>
@@ -519,7 +519,7 @@ function Stamp({ m, fill }: { m: ThreadMsg; fill: boolean }) {
 }
 
 /** Bong bóng tin: trả lời trích dẫn, chữ (tin thu hồi vẽ nhạt), tệp, thẻ, cảm xúc, giờ. */
-function Bubble({ th, m, incoming }: { th: ThreadState; m: ThreadMsg; incoming: string }) {
+function Bubble({ th, m }: { th: ThreadState; m: ThreadMsg }) {
   return (
     <>
       <Reply m={m} />
@@ -528,13 +528,13 @@ function Bubble({ th, m, incoming }: { th: ThreadState; m: ThreadMsg; incoming: 
           <p
             id={`msg-${m.id}`}
             className={cn(
-              "t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[14px] px-2.5 py-1.5",
-              m.recalled ? "border border-dashed border-border bg-transparent text-muted-foreground" : m.mine ? "bg-primary/15" : incoming,
+              "t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-[7px]",
+              m.recalled ? "border border-dashed border-border bg-transparent text-muted-foreground" : m.mine ? "bg-primary text-primary-foreground" : "bg-incoming",
               m.mentions_me && !m.recalled && "ring-[1.5px] ring-warn/70",
               th.t.focus_id === m.id && "ring-2 ring-primary/60",
             )}
           >
-            {m.recalled ? m.body : <Body text={m.body} />}
+            {m.recalled ? m.body : <Body text={m.body} mine={m.mine} />}
           </p>
         ) : (
           <span id={`msg-${m.id}`} />
@@ -568,9 +568,9 @@ function FilesButton({ th, open, onClick }: { th: ThreadState; open: boolean; on
   if (!th.t.files) return null;
   return (
     <button type="button" onClick={onClick} aria-pressed={open} title="Ảnh, tài liệu, link đã gửi"
-            className={cn("t12m inline-flex h-7 items-center gap-1 rounded-lg border px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            className={cn("t12m inline-flex h-7 items-center gap-1 rounded-full border px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           open ? "border-primary/40 bg-primary/12 text-primary" : "border-border bg-surface hover:bg-accent")}>
-      <FilesIcon className="size-3.5" aria-hidden /> {th.t.files.title || "Tệp"}
+      <FilesIcon className="size-3.5" aria-hidden /> Tệp đã gửi
     </button>
   );
 }
@@ -578,15 +578,15 @@ function FilesButton({ th, open, onClick }: { th: ThreadState; open: boolean; on
 /** "Tóm tắt" (0115) kiểu Messenger: CHỈ hiện khi có nhiều tin chưa đọc (đọc không kịp mới cần tóm tắt) — một dải trên luồng, bấm ⇒ câu hỏi do server soạn
  *  gửi cho trợ lý RIÊNG của người bấm (trả lời không vào luồng chung). Đọc kịp thì không có nút; cần tìm lại thì dùng ô tìm. */
 const CATCH_UP_MIN = 5;
-function CatchUp({ th }: { th: ThreadState }) {
+function CatchUp({ th, boxed = false }: { th: ThreadState; boxed?: boolean }) {
   const unread = th.messages.filter((m) => !m.mine && !m.recalled && m.id > th.t.last_read).length;
   if (!th.t.assist.length || unread < CATCH_UP_MIN) return null;
   return (
-    <div className="flex items-center gap-2 border-b border-hairline bg-primary/6 px-4 py-1.5">
+    <div className={cn("flex items-center gap-2 bg-primary/6 px-4 py-1.5", boxed ? "rounded-xl" : "border-b border-hairline")}>
       <span className="t12 min-w-0 flex-1 text-muted-foreground">{unread} tin chưa đọc</span>
       <button type="button" onClick={() => th.askPrivately(th.t.assist[0].prompt)} title="Trợ lý tóm tắt — chỉ anh/chị thấy"
               className="t12m inline-flex h-7 items-center gap-1 rounded-lg px-2 text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring">
-        <Sparkles className="size-3.5" aria-hidden /> Tóm tắt cho tôi
+        Tóm tắt cho tôi
       </button>
     </div>
   );
@@ -645,53 +645,71 @@ function OlderButton({ th }: { th: ThreadState }) {
   );
 }
 
+/** Các tin của luồng: tin liền nhau của cùng một người gộp thành một lượt nói, tên + ảnh chỉ ở tin đầu (như iMessage). MỘT cách vẽ cho khung chat và khối trong thẻ. */
+function Messages({ th }: { th: ThreadState }) {
+  const { t, messages, firstUnread } = th;
+  const direct = isDirect(t);
+  return (
+    <ul className="flex flex-col gap-1">
+      {messages.map((m, i) => {
+        const prev = messages[i - 1];
+        const next = messages[i + 1];
+        const first = i === 0 || prev.author !== m.author || m.id === firstUnread || !!m.reply;
+        // giờ chỉ ghi ở tin cuối của lượt nói, hoặc khi tin sau cách quá 5 phút
+        const last = !next || next.author !== m.author || Date.parse(next.at) - Date.parse(m.at) > 5 * 60_000;
+        return (
+          <li key={m.id} className={cn("group flex flex-col", first && i > 0 && "pt-2")}>
+            {m.id === firstUnread ? <Divider /> : null}
+            <div className={cn("flex items-start gap-2", m.mine ? "justify-end pl-10" : "pr-10")}>
+              {!m.mine && !direct ? <span className="w-7 shrink-0 pt-[18px]">{first ? <Initials name={m.author} size={28} /> : null}</span> : null}
+              <div className={cn("flex min-w-0 max-w-[640px] flex-col", m.mine ? "items-end" : "items-start")}>
+                {!m.mine && first && !direct ? <span className="t12m pb-0.5 text-muted-foreground">{m.author}</span> : null}
+                <Bubble th={th} m={m} />
+                {last || m.pinned || m.edited ? <Stamp m={m} /> : null}
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Luồng nằm trong thẻ: cùng tin, cùng ô nhập với màn Tin nhắn — không khung xám bọc ngoài; chưa có tin thì chỉ còn ô nhập. */
 function Boxed({ th }: { th: ThreadState }) {
-  const { t, messages, firstUnread, lastId } = th;
+  const { t, messages, lastId } = th;
   const [showFiles, setShowFiles] = useState(false);
-  const list = useRef<HTMLUListElement>(null);
+  const sentFiles = t.has_more || messages.some((m) => m.attachments.length > 0);   // chưa ai gửi tệp thì không cần nút
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const focus = t.focus_id ? document.getElementById(`msg-${t.focus_id}`) : null;
     if (focus) focus.scrollIntoView?.({ block: "nearest" });   // mở từ một tin: đưa tới đúng tin
     else if (list.current) list.current.scrollTop = list.current.scrollHeight;   // chỉ cuộn khung tin: scrollIntoView kéo cả thẻ xuống cuối ngay khi vừa mở
   }, [lastId, t.focus_id, showFiles]);
   return (
-    <section className="flex flex-col gap-2.5 rounded-xl bg-surface2 p-3" aria-label={t.title}>
-      <div className="flex items-center gap-1.5">
-        <MessagesSquare className="size-4 text-primary" aria-hidden />
-        <h3 className="t16">{t.title}</h3>
-        {messages.length ? <span className="t12 text-muted-foreground">{messages.length}</span> : null}
-        <span className="flex-1" />
-        <FilesButton th={th} open={showFiles} onClick={() => setShowFiles((v) => !v)} />
+    <section className="flex min-w-0 flex-col gap-3" aria-label={t.title}>
+      <div className="flex min-h-8 items-center gap-1.5">
+        <h3 className="t16 flex-1">{t.title}</h3>
+        {sentFiles ? <FilesButton th={th} open={showFiles} onClick={() => setShowFiles((v) => !v)} /> : null}
         <BlockActions th={th} />
       </div>
-      <CatchUp th={th} />
+      <CatchUp th={th} boxed />
+      <div className="sheet flex min-w-0 flex-col gap-3">
       {showFiles && t.files ? (
         <ThreadFiles files={t.files} className="max-h-96" onClose={() => setShowFiles(false)} onJump={(id) => {
           setShowFiles(false);
           th.jumpTo(id);
         }} />
-      ) : null}
-      {showFiles ? null : <>
-      {messages.length === 0 ? <p className="t12 text-muted-foreground">{EMPTY}</p> : null}
-      <ul ref={list} className="flex max-h-80 flex-col gap-2 overflow-y-auto pr-1">
-        <li className="list-none">
+      ) : messages.length ? (
+        <div ref={list} className="max-h-[50vh] overflow-y-auto" role="log" aria-label={`Trao đổi: ${t.subject_title}`}>
           <OlderButton th={th} />
-        </li>
-        {messages.map((m) => (
-          <li key={m.id} className={cn("group flex flex-col", m.mine ? "items-end" : "items-start")}>
-            {m.id === firstUnread ? <Divider /> : null}
-            {!m.mine ? <span className="t12m text-muted-foreground">{m.author}</span> : null}
-            <div className={cn("flex max-w-[85%] flex-col", m.mine ? "items-end" : "items-start")}>
-              <Bubble th={th} m={m} incoming="bg-surface" />
-              <Stamp m={m} fill={false} />
-            </div>
-          </li>
-        ))}
-      </ul>
-      </>}
+          <Messages th={th} />
+        </div>
+      ) : null}
       {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
       {t.can_post ? <Composer th={th} /> : null}
       {th.error ? <ErrorLine>{th.error}</ErrorLine> : null}
+      </div>
     </section>
   );
 }
@@ -699,9 +717,9 @@ function Boxed({ th }: { th: ThreadState }) {
 /** Chỗ trên hàng tiêu đề của khung tin nhắn mà luồng đặt nút chuông vào (messages.tsx vẽ + cấp, thread.tsx đổ vào bằng portal). */
 export const ThreadHeadSlot = createContext<HTMLElement | null>(null);
 
-/** Luồng chiếm cả cột: tin liền nhau của cùng một người gộp thành một lượt nói — tên + ảnh chỉ ở tin đầu (như iMessage / Lark). */
+/** Luồng chiếm cả cột: tin cuộn, ô nhập ghim đáy. */
 function Filled({ th }: { th: ThreadState }) {
-  const { t, messages, firstUnread, lastId } = th;
+  const { t, messages, lastId } = th;
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -724,50 +742,31 @@ function Filled({ th }: { th: ThreadState }) {
       ) : null}
       <Pinned th={th} />
       <CatchUp th={th} />
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" role="log" aria-label={`Trao đổi: ${t.subject_title}`}>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4" role="log" aria-label={`Trao đổi: ${t.subject_title}`}>
+        <div className="flex min-h-full flex-col py-3.5">
         <OlderButton th={th} />
         {messages.length === 0 ? (
-          <p className="t12 text-muted-foreground">{isRoom(t) ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên." : direct ? "Chưa có tin nào — chỉ hai người đọc được cuộc này." : EMPTY}</p>
+          <p className="t14 m-auto max-w-[32ch] py-8 text-center text-muted-foreground">{isRoom(t) ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên." : direct ? "Chưa có tin nào — chỉ hai người đọc được cuộc này." : EMPTY}</p>
         ) : null}
-        <ul className="flex flex-col gap-1">
-          {messages.map((m, i) => {
-            const prev = messages[i - 1];
-            const first = i === 0 || prev.author !== m.author || m.id === firstUnread || !!m.reply;
-            return (
-              <li key={m.id} className={cn("group flex flex-col", first && i > 0 && "pt-2")}>
-                {m.id === firstUnread ? <Divider /> : null}
-                <div className={cn("flex items-start gap-2", m.mine ? "justify-end pl-10" : "pr-10")}>
-                  {!m.mine && !direct ? <span className="w-7 shrink-0 pt-[18px]">{first ? <Initials name={m.author} size={28} /> : null}</span> : null}
-                  <div className={cn("flex min-w-0 max-w-[640px] flex-col", m.mine ? "items-end" : "items-start")}>
-                    {!m.mine && first && !direct ? <span className="t12m pb-0.5 text-muted-foreground">{m.author}</span> : null}
-                    <Bubble th={th} m={m} incoming="bg-incoming" />
-                    <Stamp m={m} fill />
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <Messages th={th} />
         {t.has_newer ? (
           <button type="button" className="t12m mx-auto mt-2 flex items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 hover:bg-accent" onClick={th.jumpLatest}>
             <ArrowDown className="size-3.5" aria-hidden /> Về tin mới nhất
           </button>
         ) : null}
+        </div>
       </div>
-      <div className="flex flex-col gap-1.5 border-t border-hairline bg-bar px-3 py-2.5">
+      <div className="flex flex-col gap-1.5 px-4 pb-4 pt-1">
         {th.error ? <ErrorLine>{th.error}</ErrorLine> : null}
         {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
-        {t.can_post ? <Composer th={th} pill /> : !t.notice ? <p className="t12 text-muted-foreground">Bạn chỉ xem được trao đổi này.</p> : null}
+        {t.can_post ? <Composer th={th} /> : !t.notice ? <p className="t12 text-muted-foreground">Bạn chỉ xem được trao đổi này.</p> : null}
       </div>
     </div>
   );
 }
 
-const circle = "grid size-8 shrink-0 place-items-center rounded-full bg-foreground/[0.06] text-muted-foreground outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring";
-const square = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
-
-/** Ô nhập cùng kiểu ô hỏi trợ lý: ô bo tròn, nút tròn — một ngôn ngữ cho mọi chỗ gõ tin. */
-function Composer({ th, pill = false }: { th: ThreadState; pill?: boolean }) {
+/** Ô nhập kiểu iMessage, một kiểu cho mọi chỗ nhắn tin: nút + (gửi tệp, nhắc tên) · ô bo tròn · nút gửi nằm trong ô, chỉ hiện khi đã có chữ. */
+function Composer({ th }: { th: ThreadState }) {
   const { t, draft, setDraft, mentions, setMentions, sending, replyTo, editing } = th;
   const room = isRoom(t);
   const direct = isDirect(t);
@@ -799,95 +798,71 @@ function Composer({ th, pill = false }: { th: ThreadState; pill?: boolean }) {
         </div>
       ) : null}
       <div className="flex items-end gap-2">
-        {!direct && !editing ? (
+        {!editing && (!direct || t.can_attach) ? (
           <DropdownMenu>
-            <DropdownMenuTrigger
-              className={pill ? circle : square}
-              aria-label={room ? "Nhắc tên — người trong phòng" : "Nhắc tên — chỉ nhắc được người xem được hồ sơ này"}
-              title={room ? "Nhắc tên — người trong phòng" : "Nhắc tên — chỉ nhắc được người xem được hồ sơ này"}
-            >
-              <AtSign className="size-4" />
+            <DropdownMenuTrigger disabled={sending} aria-label="Gửi tệp hoặc nhắc tên" title="Gửi tệp hoặc nhắc tên"
+                                 className="mb-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-foreground/[0.07] text-muted-foreground outline-none hover:bg-foreground/12 focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-foreground/12">
+              <Plus className="size-[18px]" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="max-h-72 w-60">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{room ? "Người trong phòng" : "Người xem được hồ sơ"}</DropdownMenuLabel>
-                {people.length === 0 ? <DropdownMenuItem disabled>Không còn ai để nhắc</DropdownMenuItem> : null}
-                {people.map((p) => (
-                  <DropdownMenuItem key={p.value} onClick={() => setMentions((ms) => [...ms, p])}>
-                    {p.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
+            <DropdownMenuContent align="start" className="max-h-80 w-64">
+              {t.can_attach ? (
+                <DropdownMenuItem className="t14 min-h-9 gap-2 px-2.5" onClick={() => fileInput.current?.click()}
+                                  title={`${t.file_kinds}${t.file_max ? `, tối đa ${Math.round(t.file_max / (1024 * 1024))} MB` : ""}. Chữ đang gõ thành chú thích.`}>
+                  <Paperclip className="size-4" aria-hidden />Gửi tệp
+                </DropdownMenuItem>
+              ) : null}
+              {!direct ? (
+                <DropdownMenuGroup>
+                  {/* chỉ nhắc được người vốn xem được hồ sơ / người trong phòng — server lọc sẵn */}
+                  <DropdownMenuLabel>Nhắc tên</DropdownMenuLabel>
+                  {people.length === 0 ? <DropdownMenuItem disabled>Không còn ai để nhắc</DropdownMenuItem> : null}
+                  {people.map((p) => (
+                    <DropdownMenuItem key={p.value} className="t14 min-h-9 px-2.5" onClick={() => setMentions((ms) => [...ms, p])}>{p.label}</DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-        {t.can_attach && !editing ? (
-          <>
-            <button
-              type="button"
-              className={pill ? circle : square}
-              onClick={() => fileInput.current?.click()}
-              disabled={sending}
-              aria-label="Gửi tệp"
-              title={`Gửi tệp — ${t.file_kinds}${t.file_max ? `, tối đa ${Math.round(t.file_max / (1024 * 1024))} MB` : ""}. Chữ đang gõ thành chú thích.`}
-            >
-              <Paperclip className="size-4" />
-            </button>
-            <input
-              ref={fileInput}
-              type="file"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void th.sendFile(f);
-              }}
-            />
-          </>
-        ) : null}
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void th.send();
-            } else if (e.key === "Escape" && (editing || replyTo)) th.cancel();
+        <input
+          ref={fileInput}
+          type="file"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void th.sendFile(f);
           }}
-          onPaste={(e) => {
-            const f = Array.from(e.clipboardData.files)[0];
-            if (f && t.can_attach && !editing) {
-              e.preventDefault();
-              void th.sendFile(f);
-            }
-          }}
-          rows={1}
-          placeholder={editing ? "Sửa tin…" : room ? "Nhắn vào phòng…" : direct ? `Nhắn cho ${t.subject_title}…` : "Nhắn trên hồ sơ này…"}
-          aria-label="Nội dung tin nhắn"
-          className={cn(
-            "t14 max-h-32 min-h-8 flex-1 resize-none border border-input bg-field outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30",
-            pill ? "rounded-[18px] px-3 py-[6px]" : "rounded-lg px-2.5 py-1.5",
-          )}
         />
-        <button
-          type="button"
-          onClick={() => void th.send()}
-          disabled={sending || empty}
-          className={cn("grid size-8 shrink-0 place-items-center text-white transition-colors", pill ? "rounded-full" : "rounded-lg", empty ? "bg-muted-foreground/30" : "bg-primary hover:bg-primary/90")}
-          aria-label={editing ? "Lưu tin đã sửa (Enter)" : "Gửi tin (Enter)"}
-          title={editing ? "Lưu (Enter)" : "Gửi (Enter)"}
-        >
-          <ArrowUp className="size-4" strokeWidth={2.5} />
-        </button>
-        <button
-          type="button"
-          className={pill ? circle : square}
-          aria-label="Hỏi trợ lý riêng về trao đổi này"
-          title="Hỏi trợ lý riêng — muốn mọi người cùng thấy thì bấm chia sẻ dưới câu trả lời"
-          onClick={() => th.askPrivately()}
-        >
-          <Sparkles className="size-4" />
-        </button>
+        <div className="relative min-w-0 flex-1">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void th.send();
+              } else if (e.key === "Escape" && (editing || replyTo)) th.cancel();
+            }}
+            onPaste={(e) => {
+              const f = Array.from(e.clipboardData.files)[0];
+              if (f && t.can_attach && !editing) {
+                e.preventDefault();
+                void th.sendFile(f);
+              }
+            }}
+            rows={1}
+            placeholder={editing ? "Sửa tin…" : room ? "Nhắn vào phòng…" : direct ? `Nhắn cho ${t.subject_title}…` : `Nhắn về ${t.kind_label ? t.kind_label.charAt(0).toLocaleLowerCase("vi") + t.kind_label.slice(1) : "hồ sơ"} này…`}
+            aria-label="Nội dung tin nhắn"
+            className="t14 block max-h-32 min-h-9 w-full resize-none rounded-[18px] border border-input bg-field py-[7px] pl-3.5 pr-10 outline-none [field-sizing:content] focus-visible:border-ring"
+          />
+          {!empty ? (
+            <button type="button" onClick={() => void th.send()} disabled={sending} aria-label={editing ? "Lưu tin đã sửa (Enter)" : "Gửi tin (Enter)"} title={editing ? "Lưu (Enter)" : "Gửi (Enter)"}
+                    className="absolute bottom-1 right-1 grid size-7 place-items-center rounded-full bg-primary text-white outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+              <ArrowUp className="size-4" strokeWidth={2.5} />
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

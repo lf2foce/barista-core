@@ -30,7 +30,7 @@ from barista.modules.flow.tasks import _candidates, _due, _lock_plan
 
 async def _file_request(ctx: Ctx, *, title: str, notes: str, team_code: str, due_on: date | None, plan_id: UUID | None,
                         milestone: date | None) -> UUID:
-    """NHỜ PHÒNG (0074 C): ghi yêu cầu cho PHÒNG (không chỉ định người), hạn theo lịch của phòng đó + mốc kế hoạch, báo trưởng phòng."""
+    """NHỜ PHÒNG (0074 C): ghi yêu cầu cho PHÒNG (không chỉ định người), hạn theo lịch của phòng đó + mốc dự án, báo trưởng phòng."""
     team = await _team_id(ctx, team_code)
     if team is None:
         raise NotFound(f"Không có phòng {team_code}")
@@ -48,7 +48,7 @@ class RequestTeam(Input):
     notes: str = field("Ghi chú", "", kind="textarea", max_length=2000)
     team_code: str = field("Nhờ phòng", options_query="admin.team_options")
     due_on: Day | None = field("Hạn", None)
-    plan_id: UUID | None = field("Kế hoạch", None, hidden=True)
+    plan_id: UUID | None = field("Dự án", None, hidden=True)
 
 
 @m.command("request_team", subject=("flow.request", "request_id"), resource="flow", title="Nhờ phòng khác")
@@ -58,7 +58,7 @@ async def request_team(ctx: Ctx, inp: RequestTeam) -> dict[str, Any]:
     if inp.plan_id:
         plan = await ctx.one("SELECT due_on FROM flow.plans WHERE id = %s AND status = 'open'", (inp.plan_id,))
         if plan is None:
-            raise NotFound("Không thấy kế hoạch đang chạy")
+            raise NotFound("Không thấy dự án đang chạy")
         milestone = plan["due_on"]
     rid = await _file_request(ctx, title=inp.title.strip(), notes=inp.notes, team_code=inp.team_code, due_on=inp.due_on, plan_id=inp.plan_id,
                               milestone=milestone)
@@ -95,14 +95,14 @@ async def _open_request(ctx: Ctx, request_id: UUID) -> dict[str, Any]:
 
 @m.command("accept_request", subject=("flow.request", "request_id"), resource="flow", title="Nhận việc phòng khác nhờ")
 async def accept_request(ctx: Ctx, inp: AcceptRequest) -> dict[str, Any]:
-    """Trưởng phòng nhận: giao cho người trong phòng (theo phạm vi của mình) ⇒ thành việc thật (vào kế hoạch nếu có), báo người nhờ + người nhận."""
+    """Trưởng phòng nhận: giao cho người trong phòng (theo phạm vi của mình) ⇒ thành việc thật (vào dự án nếu có), báo người nhờ + người nhận."""
     r = await _open_request(ctx, inp.request_id)
     milestone = None
-    if r["plan_id"]:   # cùng khoá với đóng / mở kế hoạch — không nhận việc vào kế hoạch vừa đóng
+    if r["plan_id"]:   # cùng khoá với đóng / mở dự án — không nhận việc vào dự án vừa đóng
         await _lock_plan(ctx, r["plan_id"])
         state = await ctx.call_system("flow.plan_state", plan_id=r["plan_id"])
         if not state or state["status"] != "open":
-            raise Invalid("Kế hoạch của yêu cầu này đã đóng / huỷ — không cần nhận nữa")
+            raise Invalid("Dự án của yêu cầu này đã đóng / huỷ — không cần nhận nữa")
         milestone = state["due_on"]
     allowed = {x["email"]: x for x in await _candidates(ctx, r["team_code"])}
     who = allowed.get(inp.assignee_email.strip().lower())
@@ -111,7 +111,7 @@ async def accept_request(ctx: Ctx, inp: AcceptRequest) -> dict[str, Any]:
     home = await ctx.home_team(who["id"])
     due = (await _due(ctx, inp.due_on, home, milestone, ""))[0] if inp.due_on else r["due_on"]
     if due and milestone and due > milestone:
-        raise Invalid(f"Hạn {due:%d/%m/%Y} trễ hơn mốc kế hoạch {milestone:%d/%m/%Y}")
+        raise Invalid(f"Hạn {due:%d/%m/%Y} trễ hơn mốc dự án {milestone:%d/%m/%Y}")
     tid = await ctx.val("""INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, plan_id, origin, created_by)
                            VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s) RETURNING id""",
                         (r["title"], r["notes"], who["id"], home, due, r["plan_id"], ctx.p.user_id))
@@ -152,7 +152,7 @@ class RequestVendor(Input):
     budget_vnd: Money = field("Ngân sách tối đa", ge=1, example="30.000.000")
     due_on: Day = field("Hạn bàn giao")
     vendor_name: str = field("Đơn vị / freelancer (nếu đã có)", "", max_length=200)
-    plan_id: UUID | None = field("Kế hoạch", None, hidden=True)
+    plan_id: UUID | None = field("Dự án", None, hidden=True)
 
 
 @m.command("request_vendor", subject=("flow.request", "request_id"),
@@ -165,7 +165,7 @@ async def request_vendor(ctx: Ctx, inp: RequestVendor) -> dict[str, Any]:
     if inp.plan_id:
         plan = await ctx.one("SELECT due_on FROM flow.plans WHERE id = %s AND status = 'open'", (inp.plan_id,))
         if plan is None:
-            raise NotFound("Không thấy kế hoạch đang chạy")
+            raise NotFound("Không thấy dự án đang chạy")
         milestone = plan["due_on"]
     home = await ctx.home_team(ctx.p.user_id)
     due, _, _ = await _due(ctx, inp.due_on, home, milestone, "")

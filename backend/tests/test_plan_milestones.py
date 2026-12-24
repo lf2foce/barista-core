@@ -63,13 +63,13 @@ def test_milestone_state_says_why() -> None:
     ms = _t("M", milestone=True, due_on=D(2027, 1, 15))
     late = _t("Gửi dữ liệu", side="Bên A", due_on=D(2027, 1, 8))
     fine = _t("Cấu hình", side="Bên B", due_on=D(2027, 1, 14))
-    assert milestones.state(ms, [], t0) == ("ready", "Đủ điều kiện, chờ ký", None)
-    assert milestones.state(ms, [fine], t0) == ("ok", "Còn 1 việc", None)
+    assert milestones.state(ms, [], t0) == ("ready", "Đủ điều kiện, chờ ký", [])
+    assert milestones.state(ms, [fine], t0) == ("ok", "Còn 1 việc", [])
     key, why, by = milestones.state(ms, [late, fine], t0)
-    assert key == "risk" and by == late and why == "“Gửi dữ liệu” (Bên A) quá hạn 08/01"
+    assert key == "risk" and by == [late] and why == "“Gửi dữ liệu” (Bên A) quá hạn 08/01"
     assert milestones.state(ms, [{**fine, "due_on": D(2027, 1, 20)}], t0)[0] == "risk"        # việc trước xếp hạn sau mốc
-    assert milestones.state(ms, [fine], D(2027, 1, 18)) == ("late", "Quá hẹn 3 ngày, còn 1 việc", None)
-    assert milestones.state({**ms, "status": "done", "signed_by": "Bà C", "signed_on": D(2027, 1, 15)}, [], t0) == ("signed", "15/01/2027 · Bà C", None)
+    assert milestones.state(ms, [fine], D(2027, 1, 18)) == ("late", "Quá hẹn 3 ngày, còn 1 việc", [fine])
+    assert milestones.state({**ms, "status": "done", "signed_by": "Bà C", "signed_on": D(2027, 1, 15)}, [], t0) == ("signed", "15/01/2027 · Bà C", [])
 
 
 def test_one_late_task_shakes_the_nearest_milestone_only() -> None:
@@ -338,7 +338,7 @@ async def test_excel_carries_sides_milestones_and_moved_dates(who: Who) -> None:
     assert t["Ký chặng 1"]["milestone"] and t["Ký chặng 1"]["status"] == "todo" and t["Gửi file"]["side"] == "Bên A" and not t["Gửi file"]["milestone"]
     await load(book(_day(12)), {"plan_id": str(pid)}, False)
     move = await owner_val("SELECT jsonb_agg(jsonb_build_array(old_due, new_due, reason)) FROM flow.due_moves WHERE plan_id = %s", (pid,))
-    assert move == [[_day(10), _day(12), "Cập nhật từ file kế hoạch"]]
+    assert move == [[_day(10), _day(12), "Cập nhật từ file Excel"]]
 
 
 @pytest.mark.parametrize("year_day", [D(2027, 2, 8), D(2027, 4, 16), D(2027, 7, 27), D(2027, 11, 24)])

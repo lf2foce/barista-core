@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Diamond } from "lucide-react";
 
-// Trang tình hình kế hoạch gửi đối tác (ADR 0296): mở bằng link, không đăng nhập, chỉ đọc. Máy chủ đã lọc: chỉ mốc và việc có ghi bên thực hiện, không người làm,
+// Trang tình hình dự án gửi đối tác (ADR 0296): mở bằng link, không đăng nhập, chỉ đọc. Máy chủ đã lọc: chỉ mốc và việc có ghi bên thực hiện, không người làm,
 // không ghi chú nội bộ. Trang chỉ vẽ, không tính lại trạng thái.
 
 type Tone = "ok" | "accent" | "muted" | "warn" | "bad";
@@ -55,7 +55,7 @@ export function PlanStatus({ view }: { view: PlanView }) {
       <header className="flex flex-col gap-1">
         <p className="t12m text-muted-foreground">{view.company}</p>
         <h1 className="t20">{view.title}</h1>
-        <p className="t14 text-muted-foreground">{view.closed ? "Kế hoạch đã khép lại" : `Tình hình tới ngày ${dm(view.as_of, true)}`}</p>
+        <p className="t14 text-muted-foreground">{view.closed ? "Dự án đã khép lại" : `Tình hình tới ngày ${dm(view.as_of, true)}`}</p>
       </header>
       {view.total ? (
         <div className="flex flex-col gap-2">
@@ -102,7 +102,7 @@ export function PlanStatus({ view }: { view: PlanView }) {
         <button type="button" onClick={() => setAll(true)} className="t14m self-start text-primary">Xem cả {view.moves.length} lần dời hạn</button>
       ) : null}
       <p className="t12 text-muted-foreground">
-        {view.baseline_on ? `Hạn gốc chốt ngày ${dm(view.baseline_on, true)}. ` : ""}Trang tự cập nhật theo kế hoạch của {view.company}, chỉ để xem.
+        {view.baseline_on ? `Hạn gốc chốt ngày ${dm(view.baseline_on, true)}. ` : ""}Trang tự cập nhật theo dự án của {view.company}, chỉ để xem.
       </p>
     </>
   );

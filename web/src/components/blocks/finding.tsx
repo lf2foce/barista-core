@@ -17,7 +17,7 @@ export function FindingCard({ tone, title, badge, text, facts, evidence, actions
   const [open, setOpen] = useState<Evidence | null>(null);
   const c = tone === "muted" ? "var(--muted-foreground)" : cardToneVar(tone);
   return (
-    <div className="flex overflow-hidden rounded-xl bg-surface2">
+    <div className="flex overflow-hidden rounded-[var(--panel-r)] bg-panel">
       <span className="w-1 shrink-0" style={{ background: c }} aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3.5">
         <div className="flex items-baseline gap-2">

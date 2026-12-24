@@ -38,7 +38,7 @@ export type FieldSpec = {
   placeholder?: string;
   /** Ô lọc CHÍNH của màn (server khai / mặc định 2 ô đầu không gấp — rà bố cục 18/11): nằm ngoài hàng đầu; ô còn lại vào nút "Bộ lọc". */
   primary?: boolean;
-  fields?: FieldSpec[]; // kind "rows": ô con của mỗi dòng (vd các việc của kế hoạch: việc · người nhận · hạn)
+  fields?: FieldSpec[]; // kind "rows": ô con của mỗi dòng (vd các việc của dự án: việc · người nhận · hạn)
 };
 
 export type ActionSpec = {
@@ -55,7 +55,7 @@ export type ActionSpec = {
   importable: boolean;
   /** NHẬN TỆP (ADR 0262): đuôi tệp nhận, cách dấu phẩy ("pdf,xml,jpg") — nút mở hộp chọn / thả NHIỀU tệp, mỗi tệp một lượt `POST /v1/uploads/{command}`. */
   upload?: string;
-  /** Lệnh nhập CẢ BẢNG (vd nhập kế hoạch từ Excel): không có form "nhập một" — nút mở thẳng màn Nhập từ Excel, `preset` đi kèm file. */
+  /** Lệnh nhập CẢ BẢNG (vd nhập dự án từ Excel): không có form "nhập một" — nút mở thẳng màn Nhập từ Excel, `preset` đi kèm file. */
   import_only?: boolean;
   /** Đường HTTP RIÊNG của gói cho lệnh này (vd chấm công: máy chủ đọc địa chỉ mạng của kết nối) — trống ⇒ `/v1/commands/{command}`. */
   route?: string;
@@ -177,10 +177,12 @@ export type TimelineGroup = {
   key: string;
   title: string;
   subtitle: string;
-  /** thanh tóm tắt cả nhóm ở hàng tiêu đề (vd cả kế hoạch) */
+  /** thanh tóm tắt cả nhóm ở hàng tiêu đề (vd cả dự án) */
   start?: string;
   end?: string;
   collapsed: boolean;
+  /** số việc đã xong (api 2.31) ⇒ hiện "x/y" và tô phần đã xong của thanh tóm tắt; thiếu ⇒ chỉ hiện số dòng */
+  done?: number;
   open?: OpenRef;
   milestones: TimelineMilestone[];
   items: TimelineItem[];
@@ -194,6 +196,27 @@ export type TimelineData = {
   milestones: TimelineMilestone[];
   off: { from: string; to: string; kind: string }[];
   note: string;
+};
+/** Trang dự án (ADR 0297): server tính sẵn dự án vướng gì, ai giữ, mốc nào, mấy ngày tới có gì — web chỉ bố cục. Danh sách việc lấy từ khối `timeline` cùng thẻ. */
+export type ProjectTask = { title: string; who: string; when: string; tone: string; milestone: boolean; open?: OpenRef };
+export type ProjectMark = { title: string; due: string; days: string; state: string; label: string; tone: string; wait: string; first: string; open?: OpenRef };
+export type ProjectData = {
+  title: string;
+  text: string;
+  tone: string;
+  goal: string;
+  metric: { label: string; unit: string; value: number; target: number; expected: number; status: string } | null;
+  /** nút nhắc / nghiệm thu… do server chọn theo tình hình; `note` nói bấm thì tin đi tới ai */
+  actions: ActionSpec[];
+  note: string;
+  milestones: ProjectMark[];
+  stuck: { holder: string; items: ProjectTask[]; more: number }[];
+  nextTitle: string;
+  next: ProjectTask[];
+  nextMore: number;
+  add: ActionSpec | null;
+  /** Chạm vòng tròn là xong: cùng lệnh với kéo thẻ sang cột "Xong" (`BoardMove`), `ids` = việc người xem đóng được bằng một chạm */
+  tick: { move: BoardMove; value: string; ids: string[] } | null;
 };
 /** Lịch kiểu app lịch (0240) — server tính hết: ai ở làn nào, màu theo loại, mục nào kéo được bằng lệnh nào; app chỉ vẽ lưới giờ + xếp mục chồng giờ. */
 export type CalendarLink = { title: string; query: string; input: Input };
@@ -271,7 +294,9 @@ export type CalendarData = {
   empty: string;
   note: string;
 };
-export type TableViews = { board: BoardViewSpec | null; calendar: CalendarViewSpec | null; timeline: TimelineData | null };
+/** Danh sách hồ sơ thay lưới cột (0297): mỗi giá trị là khoá một cột; rỗng = không có phần đó. */
+export type RowsViewSpec = { title: string; note: string; group: string; who: string; progress: string; when: string };
+export type TableViews = { rows: RowsViewSpec | null; board: BoardViewSpec | null; calendar: CalendarViewSpec | null; timeline: TimelineData | null };
 
 export type TablePage = {
   kind: "table";
@@ -480,6 +505,7 @@ export type Block = (
   | ({ type: "thread" } & ThreadBlockData)
   | ({ type: "chart" } & ChartData)
   | ({ type: "timeline" } & TimelineData)
+  | ({ type: "project" } & ProjectData)
   | ({ type: "calendar" } & CalendarData)
   | { type: "finding"; tone: string; title: string; badge: string; text: string; facts: string[]; evidence: Evidence[]; actions: ActionSpec[] }
   | { type: "choices"; title: string; questions: Question[]; submit: string; prefix: string }
@@ -617,7 +643,7 @@ export type ImportAnalysis = {
   dates: ImportDateInfo[];
   locale: { country: string; timezone: string; date_order: "dmy" | "mdy" };
   key: { fields: string[]; update: boolean } | null;
-  /** Lệnh nhập cả bảng: các trường cấp lệnh màn nhập được đặt sẵn (vd kế hoạch đích). */
+  /** Lệnh nhập cả bảng: các trường cấp lệnh màn nhập được đặt sẵn (vd dự án đích). */
   table?: { preset: string[] } | null;
   /** Tên bảng đoán được (dòng tên báo cáo phía trên tiêu đề, hoặc tên file). */
   heading?: string;
@@ -631,7 +657,7 @@ export type ImportPlan = {
   date_orders: Record<string, string>;
   overwrite: boolean;
   remember: boolean;
-  /** Lệnh nhập cả bảng: giá trị cấp lệnh (plan_id của kế hoạch đích, plan_title khi tạo mới). */
+  /** Lệnh nhập cả bảng: giá trị cấp lệnh (plan_id của dự án đích, plan_title khi tạo mới). */
   preset?: Record<string, string>;
 };
 export type ImportUnresolved = {
@@ -667,7 +693,7 @@ export type ImportPlanReport = {
   overwrite: boolean;
   dates: ImportDateInfo[];
   key: { fields: string[]; update: boolean } | null;
-  /** Lệnh nhập cả bảng: lưu ý cả file + bản xem trước kết quả (kế hoạch, Gantt). */
+  /** Lệnh nhập cả bảng: lưu ý cả file + bản xem trước kết quả (dự án, Gantt). */
   notes?: string[];
   plan_view?: PlanImportView | null;
   pending_approval?: boolean;

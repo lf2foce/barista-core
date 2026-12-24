@@ -3,7 +3,7 @@
 
 * Bộ kiểm cùng họ với mục hồ sơ (``registry.CHECKERS``, ``Module.checker``), đọc ĐỐI TƯỢNG của việc, chạy bằng quyền hệ thống (``consumes("check")``)
   như hồ sơ. Kết quả: đạt / mới một phần / chưa đạt / CHƯA KIỂM ĐƯỢC (gói tắt, bộ kiểm không còn) — chỉ "đạt" đóng việc.
-* Đánh thức: ``subject.changed`` của module chủ đối tượng + vòng quét đối soát (sự kiện có thể lỡ). Mỗi lần kiểm khoá kế hoạch rồi khoá dòng việc
+* Đánh thức: ``subject.changed`` của module chủ đối tượng + vòng quét đối soát (sự kiện có thể lỡ). Mỗi lần kiểm khoá dự án rồi khoá dòng việc
   (cùng thứ tự với sửa việc) và đọc lại trạng thái ⇒ hai lượt kiểm đồng thời chỉ đóng một lần, phát một sự kiện.
 * Người không bấm "Xong" được (``set_task`` + DB chặn); kiểm lại ngay bằng ``recheck_task``; đóng không cần bằng chứng = NGOẠI LỆ có lý do, qua chuỗi
   duyệt ``task_override`` (dữ liệu), ghi người xin + người duyệt + lý do.
@@ -24,12 +24,12 @@ from barista.modules.flow.tasks import CHECK_STATUS, TaskRef, _lock_plan, _task_
 log = logging.getLogger("barista.flow.evidence")
 RECHECK_DAYS = 30           # việc đã đóng bằng bằng chứng còn được kiểm lại 30 ngày — sau đó là lịch sử, không báo mất căn cứ nữa
 OPEN = ("todo", "doing", "blocked")
-# việc cần kiểm: đang mở, hoặc vừa đóng bằng bằng chứng (còn trong cửa sổ kiểm lại), và KHÔNG thuộc kế hoạch đã nghiệm thu / huỷ (việc con của kế
+# việc cần kiểm: đang mở, hoặc vừa đóng bằng bằng chứng (còn trong cửa sổ kiểm lại), và KHÔNG thuộc dự án đã nghiệm thu / huỷ (việc con của kế
 # hoạch đóng không đổi nữa — để chúng trong danh sách thì vòng quét chọn lại mãi mà không làm gì). Dùng chung cho vòng quét và bên nghe sự kiện.
 WATCHED: LiteralString = """done_check IS NOT NULL AND (status IN ('todo', 'doing', 'blocked')
                              OR (status = 'done' AND done_by = 'evidence' AND done_at > now() - interval '30 days'))
                          AND (plan_id IS NULL OR plan_id IN (SELECT p.id FROM flow.plans p WHERE p.status = 'open'))"""
-BATCH = 50   # việc mỗi lượt quét — một giao dịch giữ tối đa chừng ấy khoá (kế hoạch + dòng việc), lấy theo một thứ tự cố định
+BATCH = 50   # việc mỗi lượt quét — một giao dịch giữ tối đa chừng ấy khoá (dự án + dòng việc), lấy theo một thứ tự cố định
 
 
 def _label(check: str) -> str:
@@ -59,7 +59,7 @@ async def _check(ctx: Ctx, task_id: UUID) -> dict[str, int]:
     if ref is None:
         return {}
     if ref["plan_id"]:
-        await _lock_plan(ctx, ref["plan_id"])   # cùng thứ tự khoá với sửa việc / đóng kế hoạch
+        await _lock_plan(ctx, ref["plan_id"])   # cùng thứ tự khoá với sửa việc / đóng dự án
     t = await ctx.one("""SELECT t.*, p.status AS plan_status FROM flow.tasks t LEFT JOIN flow.plans p ON p.id = t.plan_id
                          WHERE t.id = %s FOR UPDATE OF t""", (task_id,))
     if t is None or not t["done_check"]:
@@ -67,7 +67,7 @@ async def _check(ctx: Ctx, task_id: UUID) -> dict[str, int]:
     is_open = t["status"] in OPEN
     watched = t["status"] == "done" and t["done_by"] == "evidence" and t["done_at"] > datetime.now(zone()) - timedelta(days=RECHECK_DAYS)
     if t["plan_status"] not in (None, "open") or not (is_open or watched):
-        # kế hoạch đã đóng / huỷ (việc con không đổi — 0073) hoặc việc không còn cần theo dõi: vẫn đẩy mốc kiểm để không bị chọn lại mãi
+        # dự án đã đóng / huỷ (việc con không đổi — 0073) hoặc việc không còn cần theo dõi: vẫn đẩy mốc kiểm để không bị chọn lại mãi
         await ctx.exec("UPDATE flow.tasks SET checked_at = now() WHERE id = %s", (task_id,))
         return {}
     status, value = await _run_checker(ctx, t)
@@ -80,7 +80,7 @@ async def _check(ctx: Ctx, task_id: UUID) -> dict[str, int]:
         ctx.emit("flow.task_done", task_id=task_id, plan_id=t["plan_id"], done_by="evidence")
         return {"closed": 1}
     if watched and status in ("missing", "received"):
-        # căn cứ mất ⇒ việc TỰ MỞ LẠI (tiến độ kế hoạch phản ánh ngay), ghi mốc mất căn cứ; MỘT thông báo cho người làm + người giao cho lần
+        # căn cứ mất ⇒ việc TỰ MỞ LẠI (tiến độ dự án phản ánh ngay), ghi mốc mất căn cứ; MỘT thông báo cho người làm + người giao cho lần
         # mở lại này, không im lặng (0094). Có lại căn cứ ⇒ lượt kiểm sau đóng lại như thường.
         await ctx.exec("""UPDATE flow.tasks SET status = 'todo', done_at = NULL, evidence_lost_at = now(), updated_at = now() WHERE id = %s""",
                        (task_id,))
@@ -107,7 +107,7 @@ async def check_task(ctx: Ctx, inp: CheckTaskIn) -> dict[str, int]:
                  + " AND (checked_at IS NULL OR checked_at < now() - interval '30 minutes')")
 async def check_tasks(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     """Vòng quét đối soát (quyền hệ thống): sự kiện có thể lỡ / gói không phát sự kiện ⇒ mỗi 30 phút kiểm lại việc chờ bằng chứng. Chọn việc ĐANG MỞ
-    trước, rồi việc đã đóng bằng bằng chứng, cũ nhất trước, tối đa ``BATCH``; xử lý theo thứ tự khoá cố định (kế hoạch, rồi việc) như bên nghe sự
+    trước, rồi việc đã đóng bằng bằng chứng, cũ nhất trước, tối đa ``BATCH``; xử lý theo thứ tự khoá cố định (dự án, rồi việc) như bên nghe sự
     kiện ⇒ hai lượt chồng nhau không khoá chéo. Lượt không đổi gì trả toàn 0 ⇒ không ghi nhật ký."""
     out = {"closed": 0, "reopened": 0}
     for r in await ctx.all("SELECT id FROM (SELECT id, plan_id FROM flow.tasks WHERE " + WATCHED
@@ -135,7 +135,7 @@ async def check_tasks(ctx: Ctx, inp: NoInput) -> dict[str, int]:
 @m.on("subject.changed")
 async def wake_checked_tasks(ctx: Ctx, event: Event) -> None:
     """Dữ kiện của đối tượng đổi ⇒ kiểm lại các việc chờ bằng chứng về ĐÚNG đối tượng đó (không quét cả công ty). Sự kiện không phải điều kiện xong.
-    Cùng thứ tự khoá với vòng quét (kế hoạch, rồi việc)."""
+    Cùng thứ tự khoá với vòng quét (dự án, rồi việc)."""
     for r in await ctx.all("SELECT id FROM flow.tasks WHERE subject_kind = %s AND subject_id = %s AND " + WATCHED
                            + " ORDER BY plan_id NULLS FIRST, id LIMIT %s", (event.payload["kind"], event.payload["id"], BATCH)):
         await ctx.call_system("flow.check_task", task_id=r["id"])
@@ -186,7 +186,7 @@ def _overridable(t: dict[str, Any]) -> None:
            description="Việc có bộ kiểm mà dữ kiện không thể vào hệ thống, hoặc không cần làm nữa: ghi lý do, trưởng nhóm (chuỗi duyệt “Đóng việc "
                        "không cần bằng chứng”) duyệt thì việc đóng / huỷ, ghi rõ ai xin, ai duyệt, vì sao. Trợ lý không xin thay.")
 async def request_override(ctx: Ctx, inp: OverrideIn) -> dict[str, Any]:
-    t = await _task_for_change(ctx, inp.task_id)   # khoá + kế hoạch còn mở + RLS: chỉ người sửa được việc mới xin
+    t = await _task_for_change(ctx, inp.task_id)   # khoá + dự án còn mở + RLS: chỉ người sửa được việc mới xin
     _overridable(t)
     reason = inp.reason.strip()
     if len(reason) < 10:

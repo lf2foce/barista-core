@@ -1,4 +1,4 @@
-"""NHẬP KẾ HOẠCH TỪ EXCEL (0222 §15/11) — phần THUẦN: hiểu cả bảng việc của một file kế hoạch. Không DB, không module khác ⇒ test độc lập.
+"""NHẬP DỰ ÁN TỪ EXCEL (0222 §15/11) — phần THUẦN: hiểu cả bảng việc của một file. Không DB, không module khác ⇒ test độc lập.
 
 Dòng của file tham chiếu nhau nên phải nhìn CẢ file mới hiểu được:
 
@@ -50,7 +50,7 @@ class Row:
     percent: str = ""
     phase: str = ""            # cột giai đoạn tường minh
     notes: str = ""
-    side: str = ""             # bên thực hiện (kế hoạch làm cùng đối tác)
+    side: str = ""             # bên thực hiện (dự án làm cùng đối tác)
 
 
 @dataclass
@@ -318,7 +318,7 @@ def descendants(it: Item) -> list[Item]:
     return out
 
 
-# ── bản dựng cả kế hoạch ──
+# ── bản dựng cả dự án ──
 
 def build(rows: list[Row], work: WorkDays) -> Built:
     ignored: list[tuple[int, str]] = []
@@ -515,7 +515,7 @@ def _schedule(tasks: list[Item], work: WorkDays) -> None:
 # ── khớp với việc đã có (nhập lại) ──
 
 def match_existing(tasks: list[Item], existing: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
-    """Việc trong file ↔ việc đã có của kế hoạch. ``existing``: {id, title, plan_ref, ...}. Ba lượt, mỗi việc đã có chỉ nhận một dòng:
+    """Việc trong file ↔ việc đã có của dự án. ``existing``: {id, title, plan_ref, ...}. Ba lượt, mỗi việc đã có chỉ nhận một dòng:
     (1) cùng mã + cùng tên; (2) cùng tên (duy nhất ở cả hai phía) — mã đổi / dòng dịch chỗ; (3) cùng mã dạng WBS có dấu chấm hoặc mã chữ (không phải STT 1, 2, 3 chạy số
     — chèn dòng làm lệch) nhưng tên đổi ⇒ đổi tên. Trả ({id(Item): việc đã có}, việc đã có không còn trong file)."""
     taken: set[Any] = set()

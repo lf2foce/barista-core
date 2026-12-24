@@ -38,22 +38,22 @@ async def test_find_reaches_documents_plans_and_tasks_and_follows_shelf_rights(w
     plan = await ok(gd, "flow.propose_plan", title=f"Kế hoạch tìm {tag}", team_code="MKT",
                     tasks=[{"title": f"Việc tìm {tag}", "assignee_email": (await who("mkt2")).email}])
     found = _groups(await q(gd, "core.find", q=tag))
-    assert found["Kế hoạch"][0]["open"] == {"query": "flow.plan", "input": {"plan_id": str(plan["plan_id"])}}
+    assert found["Dự án"][0]["open"] == {"query": "flow.plan", "input": {"plan_id": str(plan["plan_id"])}}
     assert found["Việc"][0]["title"] == f"Việc tìm {tag}"
     groups = list(_groups(await q(gd, "core.find", q=tag)))
-    assert groups.index("Tài liệu") < groups.index("Kế hoạch") < groups.index("Việc")   # nhóm Khách có thể khớp phần số của tag
+    assert groups.index("Tài liệu") < groups.index("Dự án") < groups.index("Việc")   # nhóm Khách có thể khớp phần số của tag
 
 
 async def test_tables_declare_other_views_of_the_same_rows(who: Who) -> None:
     """Bảng ↔ Kanban ↔ Lịch (0087) ↔ Dòng thời gian (0222): server khai góc nhìn trên CÙNG các dòng; kéo thẻ chỉ ở bảng có lệnh (khách → crm.set_stage), cột cần hỏi thêm
-    (Mất ⇒ lý do) mở form; bảng tiền / kế hoạch chỉ xem."""
+    (Mất ⇒ lý do) mở form; bảng tiền chỉ xem."""
     leads = await q(await who("truonga"), "crm.leads")
     board = leads["views"]["board"]
     assert board["by"] == "pipeline" and board["move"]["command"] == "crm.set_stage" and "lost" in board["move"]["form_columns"]   # 0153: cột = chặng của công ty
     assert leads["views"]["calendar"]["date"] == "next_follow_up"
     assert "move" not in (await q(await who("ketoan"), "acct.receivables"))["views"]["board"]
     plans = await q(await who("giamdoc"), "flow.plans")
-    assert set(plans["views"]) == {"board", "calendar", "timeline"} and "move" not in plans["views"]["board"]   # 0222: + dòng thời gian
+    assert set(plans["views"]) == {"rows", "timeline"}   # 0297: dự án xem theo danh sách và dòng thời gian, không Kanban
 
 
 def _tag() -> str:

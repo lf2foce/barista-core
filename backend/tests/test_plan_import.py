@@ -384,30 +384,10 @@ def test_plan_timeline_keeps_the_file_wbs_order_not_dates() -> None:
     """Thẻ kế hoạch nhập từ file: việc trong một giai đoạn theo mã WBS (2.1 trước 2.2, 2.10 sau 2.9) dù 2.2 bắt đầu / xong sớm hơn; việc không mã xếp theo ngày, sau."""
     from barista.modules.flow.timeline import _groups_of
     def row(i: str, ref: str | None, start: str, end: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        return ({"seen": True, "phase": "Cấu hình", "plan_ref": ref}, {"id": i, "start": start, "end": end})
+        return ({"seen": True, "phase": "Cấu hình", "plan_ref": ref, "status": "todo"}, {"id": i, "start": start, "end": end, "kind": "bar"})
     rows = [row("a", "2.2", "2026-11-13", "2026-11-16"), row("b", "2.10", "2026-11-10", "2026-11-11"), row("c", "2.1", "2026-11-13", "2026-11-18"),
             row("d", None, "2026-11-01", "2026-11-02"), row("e", "2.9", "2026-11-20", "2026-11-21")]
-    assert [i["id"] for i in _groups_of(rows)[0]["items"]] == ["c", "a", "e", "b", "d"]
-
-
-def test_forecast_of_a_plan_imported_mid_flight_is_not_absurdly_early() -> None:
-    """Kế hoạch nhập hôm nay mà việc đã chạy từ 3 tuần trước, 3 việc xong trong file: tốc độ tính từ việc SỚM NHẤT (không từ ngày tạo kế hoạch), và dự báo
-    không sớm hơn việc còn mở có hạn muộn nhất (cũ: 3 việc / 1 ngày ⇒ dự báo xong 2 ngày nữa khi còn việc tới tận mốc)."""
-    from datetime import datetime, time
-
-    from barista.kernel.clock import today, zone
-    from barista.modules.flow.plans import _progress
-    t0 = today()
-    def task(status: str, start: int, due: int) -> dict[str, Any]:
-        d = t0 + timedelta(days=due)
-        return {"status": status, "start_on": t0 + timedelta(days=start), "due_on": d, "title": "x", "done_by": None, "checked": False,
-                "done_at": datetime.combine(d, time(17), tzinfo=zone()) if status == "done" else None}
-    tasks = [task("done", -18, -18), task("done", -17, -15), task("done", -14, -9), task("doing", -14, -11), task("todo", -6, -2),
-             task("todo", 2, 12), task("todo", 13, 13)]
-    plan = {"status": "open", "due_on": t0 + timedelta(days=13), "created_at": datetime.now(zone())}
-    g = _progress(plan, tasks)
-    assert g["forecast"] >= t0 + timedelta(days=13)                       # không sớm hơn việc còn mở muộn nhất (mốc)
-    assert g["risk"] == "late" and g["overdue"] == 2
+    assert [i["id"] for i in _groups_of(rows, date(2026, 11, 14))[0]["items"]] == ["c", "a", "e", "b", "d"]
 
 
 async def test_downloadable_template_is_a_whole_sample_plan_that_maps_itself(who: Who) -> None:

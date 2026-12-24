@@ -2,7 +2,7 @@
 
 - Vai đặt theo VIỆC, phòng là ĐỘI: sales admin nhập liệu nhưng không sửa quyền; trưởng phòng (is_lead) thấy việc cả phòng, nhân viên chỉ thấy của mình.
 - Giao việc theo danh sách ứng viên CODE xếp hạng (khối lượng thật, kể cả việc người giao không thấy); lệnh lập kế hoạch từ chối người ngoài danh sách.
-- Một kế hoạch = một thẻ đề xuất, bấm một lần ra kế hoạch + mọi việc; hạn rơi ngày nghỉ lùi về ngày làm việc liền trước; tiến độ / dự báo / cờ rủi ro do code tính.
+- Một kế hoạch = một thẻ đề xuất, bấm một lần ra kế hoạch + mọi việc; hạn rơi ngày nghỉ lùi về ngày làm việc liền trước; tiến độ / đang vướng / cờ rủi ro do code tính.
 """
 
 import asyncio
@@ -97,10 +97,10 @@ async def test_progress_signals_are_computed_and_surface_to_the_manager(who: Who
                    tasks=[{"title": f"Việc {i}", "assignee_email": a.email} for i in range(4)])
     card = await q(lead, "flow.plan", plan_id=out["plan_id"])
     callout = next(b for b in card["blocks"] if b.get("type") == "callout")
-    assert callout["title"] == "Có nguy cơ trễ" and "Chưa xong việc nào" in callout["text"]           # 4 việc, chưa xong gì, 5 ngày tới mốc
+    assert callout["title"] == "Còn 5 ngày, chưa xong việc nào" and "Đã xong 0 trong 4 việc" in callout["text"]
     await owner_val("UPDATE flow.tasks SET due_on = %s WHERE plan_id = %s AND title = 'Việc 0' RETURNING 1", (t0 - timedelta(days=1), out["plan_id"]))
     card = await q(lead, "flow.plan", plan_id=out["plan_id"])
-    assert next(b for b in card["blocks"] if b.get("type") == "callout")["title"] == "Trễ"
+    assert next(b for b in card["blocks"] if b.get("type") == "callout")["title"] == "1 việc quá hạn"
     listing = await q(lead, "flow.plans")
     assert any(r["id"] == out["plan_id"] and r["risk"] == "late" for r in listing["rows"])
     assert any(i["query"] == "flow.plans" for i in await desk.attention(lead))                   # màn đầu trợ lý nhắc
@@ -115,7 +115,7 @@ async def test_director_plan_belongs_to_the_working_team_and_its_lead(who: Who) 
                                      JOIN core.teams t ON t.id = p.team_id WHERE p.id = %s""", (out["plan_id"],))
     assert (owner, team) == (lead.email, "MKT")                                                      # đội chung của người nhận + trưởng đội phụ trách
     assert any(r["id"] == out["plan_id"] for r in (await q(lead, "flow.plans"))["rows"])              # trưởng phòng thấy để theo dõi
-    notes = await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title LIKE %s", (lead.user_id, "%phụ trách kế hoạch “Kế hoạch giám đốc giao (test)”%"))
+    notes = await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title LIKE %s", (lead.user_id, "%phụ trách dự án “Kế hoạch giám đốc giao (test)”%"))
     assert notes == 1
     r = await executor.run(gd, "flow.propose_plan", {"title": "Phụ trách ngoài (test)", "owner_email": "khong-co@sanmau.demo",
                                                     "tasks": [{"title": "X", "assignee_email": a.email}]})
@@ -136,7 +136,7 @@ async def test_cross_department_plan_is_visible_to_every_participant_with_progre
     assert next(b for b in mine["blocks"] if b.get("type") == "list")["title"].startswith("Các việc bạn được xem (1/3")
     await owner_val("UPDATE flow.tasks SET due_on = %s WHERE plan_id = %s AND title = 'Mời khách cũ' RETURNING 1", (today() - timedelta(days=1), out["plan_id"]))
     callout = next(b for b in (await q(lead, "flow.plan", plan_id=out["plan_id"]))["blocks"] if b.get("type") == "callout")
-    assert callout["title"] == "Trễ" and "việc của Team Kinh doanh A" in callout["text"]                    # thấy phòng khác trễ, không lộ tên việc
+    assert callout["title"] == "1 việc quá hạn" and "Team Kinh doanh A giữ 1 việc quá hạn" in callout["text"]   # thấy phòng nào giữ việc trễ, không lộ tên việc
     card = await q(gd, "flow.plan", plan_id=out["plan_id"])
     tiles = next(b for b in card["blocks"] if b.get("type") == "tiles")
     assert {t["title"] for t in tiles["items"]} == {"Marketing", "Hành chính – Nhân sự", "Team Kinh doanh A"}
@@ -156,10 +156,10 @@ async def test_late_plan_card_offers_remind_reassign_and_add_and_they_follow_the
     card = await q(lead, "flow.plan", plan_id=pid)
     acts = next(b for b in card["blocks"] if b.get("type") == "callout")["actions"]
     assert [x["command"] for x in acts] == ["flow.remind_plan"]                                       # MỘT nút nhắc; giao lại / dời hạn ở thẻ của từng việc
-    assert card["blocks"][0]["type"] == "callout"                                                     # câu trạng thái đứng đầu thẻ
+    assert [b["type"] for b in card["blocks"][:2]] == ["project", "callout"]                           # trang dự án, rồi câu trạng thái cho app chưa biết khối này
     task_card = await q(lead, "flow.task", task_id=str(late_id))
     assert "flow.adjust_task" in str(task_card)                                                       # việc trễ: giao lại / dời hạn ngay trên thẻ việc
-    assert card["actions"][0]["command"] == "flow.create_task" and card["ask"]["prompt"].startswith("Kế hoạch")
+    assert card["actions"][0]["command"] == "flow.create_task" and card["ask"]["prompt"].startswith("Dự án")
 
     r = await ok(lead, "flow.remind_plan", plan_id=pid)
     assert (r["people"], r["tasks"]) == (1, 1)                                                      # chỉ người có việc chậm
@@ -181,7 +181,7 @@ async def test_late_plan_card_offers_remind_reassign_and_add_and_they_follow_the
     assert r.status == "invalid"
     board = await q(a, "flow.tasks")
     item = next(i for c in board["blocks"][1]["columns"] for i in c["items"] if i["title"] == "Việc thêm C")
-    assert item["subtitle"].startswith("Kế hoạch Kế hoạch chậm") and item["open"]["query"] == "flow.task"   # bấm ⇒ thẻ của việc
+    assert item["subtitle"].startswith("Dự án Kế hoạch chậm") and item["open"]["query"] == "flow.task"   # bấm ⇒ thẻ của việc
     card = await q(a, "flow.task", **item["open"]["input"])
     assert card["open"][0]["query"] == "flow.plan"                                                      # thẻ việc dẫn về kế hoạch
 
@@ -209,7 +209,7 @@ async def test_plan_lifecycle_review_close_cancel_reopen(who: Who) -> None:
         await ok(p, "flow.set_task", task_id=str(tid), status="done")
     card = await q(lead, "flow.plan", plan_id=pid)
     callout = next(b for b in card["blocks"] if b.get("type") == "callout")
-    assert callout["title"] == "Chờ nghiệm thu" and any(x["command"] == "flow.set_plan" for x in callout["actions"])   # hết việc ≠ tự đóng
+    assert callout["title"] == "Xong mọi việc, chờ nghiệm thu" and any(x["command"] == "flow.set_plan" for x in callout["actions"])   # hết việc ≠ tự đóng
     assert any(r["id"] == pid and r["risk"] == "review" for r in (await q(lead, "flow.plans"))["rows"])
     assert (await executor.run(a, "flow.set_plan", {"plan_id": pid, "status": "done"})).status == "denied"          # người nhận việc không đóng thay
     await ok(lead, "flow.set_plan", plan_id=pid, status="done", note="Đủ ấn phẩm")
@@ -220,7 +220,7 @@ async def test_plan_lifecycle_review_close_cancel_reopen(who: Who) -> None:
     r = await ok(lead, "flow.set_plan", plan_id=pid, status="cancelled")
     assert "huỷ 1 việc" in r["summary"]                                                                                # việc phòng khác (lead không thấy) cũng huỷ theo
     assert await owner_val("SELECT status FROM flow.tasks WHERE plan_id = %s AND title = 'Việc thêm sau'", (pid,)) == "cancelled"
-    assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title = %s", (sale.user_id, "Kế hoạch “Kế hoạch vòng đời (test)” đã huỷ")) == 1
+    assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title = %s", (sale.user_id, "Dự án “Kế hoạch vòng đời (test)” đã huỷ")) == 1
 
 
 async def test_one_due_date_rule_everywhere_with_calendars_per_team(who: Who) -> None:
@@ -345,7 +345,7 @@ async def test_plan_owner_tracks_other_departments_without_reading_their_tasks(w
     assert (await executor.run(lead, "flow.set_plan", {"plan_id": out["plan_id"], "status": "done"})).status == "invalid"   # còn việc mở
     await ok(lead, "flow.set_plan", plan_id=out["plan_id"], status="cancelled")
     assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title LIKE %s",
-                           (sale.user_id, "Kế hoạch “Kế hoạch nhiều phòng%đã huỷ")) == 1                # người làm phòng khác vẫn được báo
+                           (sale.user_id, "Dự án “Kế hoạch nhiều phòng%đã huỷ")) == 1                # người làm phòng khác vẫn được báo
 
 
 

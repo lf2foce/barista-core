@@ -26,7 +26,7 @@ import { Callout, ListBlock, StageList, StepStrip, TilesBlock } from "@/componen
 import { FindingCard } from "@/components/blocks/finding";
 import { RecordFilesBlock } from "@/components/blocks/record-files";
 import { ThreadBlock } from "@/components/blocks/thread";
-import { CalendarBlock, ComposerBlock, DashboardEditor, StudioBlock, WordDocBlock } from "@/components/blocks/lazy";
+import { CalendarBlock, ComposerBlock, DashboardEditor, ProjectBlock, StudioBlock, WordDocBlock } from "@/components/blocks/lazy";
 import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
 import { KpiRow, DataTable } from "./table";
@@ -111,8 +111,8 @@ function TableBlock({ page, onChanged, fill = false, bare = false }: { page: Tab
     <div className={cn("flex flex-col gap-2", fill && "min-h-[260px] flex-1")}>
       {page.note ? <ClampNote text={page.note} /> : null}
       {/* trong ô lưới (fill): hộp cuộn KHÔNG góp chiều cao cho hàng (absolute) ⇒ hàng cao bằng ô còn lại, bảng cuộn bên trong */}
-      <div className={cn(fill ? "relative min-h-0 flex-1" : !bare && "rounded-xl border border-hairline")}>
-        <div className={cn(fill ? "absolute inset-0 overflow-auto rounded-xl border border-hairline" : "rounded-[inherit]")}>
+      <div className={cn(fill ? "relative min-h-0 flex-1" : !bare && "rounded-[var(--panel-r)] border border-panel-line bg-surface")}>
+        <div className={cn(fill ? "absolute inset-0 overflow-auto rounded-xl border border-panel-line" : "rounded-[inherit]")}>
           {page.rows.length ? (
             interactive ? <DataTable page={page} selected={selected} onSelect={setSelected} onOpen={open} /> : <DataTable page={page} />
           ) : (
@@ -121,7 +121,7 @@ function TableBlock({ page, onChanged, fill = false, bare = false }: { page: Tab
         </div>
       </div>
       {row ? (
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl bg-surface2 px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2" role="toolbar" aria-label="Thao tác cho dòng đang chọn">
           <span className="t12 text-muted-foreground">Dòng đang chọn:</span>
           {actions.filter((a) => applies(a, row)).map((a) => (
             <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => desk.openForm(a, { row, onDone: onChanged })}>{a.title}</button>
@@ -228,6 +228,12 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   // Lịch (0240): khối tự vẽ thanh điều hướng + lưới giờ — chiếm trọn thẻ
   const calendar = page.blocks.find((b) => b.type === "calendar");
   if (calendar?.type === "calendar") return <CalendarBlock block={calendar} onChanged={onChanged} />;
+  // Trang dự án (ADR 0297): khối tự bố cục tổng quan · việc · dòng thời gian · trao đổi & tệp; các khối thường còn lại là bản cho app chưa vẽ được và cho trợ lý
+  const project = page.blocks.find((b) => b.type === "project");
+  if (project?.type === "project") {
+    const timeline = page.blocks.find((b) => b.type === "timeline");
+    return <ProjectBlock block={project} page={page} timeline={timeline?.type === "timeline" ? timeline : null} onChanged={onChanged} />;
+  }
   // dashboard của app tự ghép (0175): mọi khối thuộc app ⇒ có nút "Sắp xếp" — kéo thả thứ tự / bề rộng rồi lưu bằng apps.layout
   const arrange = onChanged ? layoutOf(page.blocks) : null;
   if (editing && arrange)
@@ -282,7 +288,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               {o.title ?? o.query}
             </button>
           ))}
-          {/* nút huỷ / xoá: CUỐI hàng, chữ nhỏ mờ (đỏ khi rê) — không là nút nổi nhất đầu thẻ (27/11: "Huỷ kế hoạch" đỏ đứng ngay hàng đầu); vẫn hỏi lại trước khi chạy */}
+          {/* nút huỷ / xoá: CUỐI hàng, chữ nhỏ mờ (đỏ khi rê) — không là nút nổi nhất đầu thẻ (27/11: nút huỷ đỏ đứng ngay hàng đầu); vẫn hỏi lại trước khi chạy */}
           {removeButtons}
         </div>
       ) : null}
@@ -342,11 +348,11 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </div>
             ) : <KpiRow key={i} kpis={b.items} inset={!dash} dash={dash} onChanged={onChanged} />;
           case "steps":
-            return <Section key={i} title={b.title}><StepStrip steps={b.steps} /></Section>;
+            return <Section key={i} title={b.title}><div className="sheet"><StepStrip steps={b.steps} /></div></Section>;
           case "stages":
             return <Section key={i} title={b.title}><StageList stages={b.stages} /></Section>;
           case "brief":
-            return <BriefView key={i} brief={b} className="rounded-xl bg-surface2 px-3 py-2.5" />;
+            return <BriefView key={i} brief={b} className="rounded-[var(--panel-r)] bg-panel px-3.5 py-3" />;
           case "callout":
             return <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: onChanged })} />;
           case "finding":
@@ -358,8 +364,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
             if (b.attach) {   // khối "Tệp" của hồ sơ (ADR 0249): cùng danh sách + gắn tệp
               return (
                 <RecordFilesBlock key={i} title={b.title} items={b.items} attach={b.attach} onChanged={onChanged}
-                  onOpen={(q, input, title) => desk.openPage(q, input, title)}
-                  onAsk={(q) => { desk.select({ kind: "assistant" }); chat.send(q); }} />
+                  onOpen={(q, input, title) => desk.openPage(q, input, title)} />
               );
             }
             return (
@@ -380,12 +385,12 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </Section>
             );
           case "text":
-            return <Section key={i} title={b.title}><Markdown text={b.markdown} /></Section>;
+            return <Section key={i} title={b.title}><div className="sheet"><Markdown text={b.markdown} /></div></Section>;
           case "image":
             return <ImageBlock key={i} src={b.src} caption={b.caption} alt={b.alt} note={b.note} />;
           case "frame":
             return (
-              <div key={i} className="flex items-center justify-between rounded-xl border border-hairline bg-surface2 px-3 py-2">
+              <div key={i} className="flex items-center justify-between rounded-[var(--panel-r)] border border-panel-line bg-panel px-3 py-2">
                 <span className="t12 text-muted-foreground">Đang xem dạng Barista chuẩn (dự phòng).</span>
                 <button type="button" className={actionClass("primary") + " h-7 text-[12px]"} onClick={() => setPlainMode(false)}>
                   Mở lại giao diện riêng
@@ -420,7 +425,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
           case "table":
             if (fill) {   // trong ô lưới cạnh biểu đồ: thẻ có khung + tiêu đề trong khung như biểu đồ, cùng chiều cao hàng, bảng cuộn bên trong
               return (
-                <section key={i} className="flex h-full min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4">
+                <section key={i} className="flex h-full min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4">
                   {b.page.title ? <h3 className="t14m">{b.page.title}</h3> : null}
                   <TableBlock page={b.page} onChanged={onChanged} fill />
                   <SourceLine source={b.source} />
@@ -429,7 +434,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
             }
             if (dash) {   // cùng khung với biểu đồ ⇒ cả trang một nhịp
               return (
-                <section key={i} className="flex min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4">
+                <section key={i} className="flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4">
                   {b.page.title ? <h3 className="t14m">{b.page.title}</h3> : null}
                   <TableBlock page={b.page} onChanged={onChanged} bare />
                   <SourceLine source={b.source} />
@@ -451,14 +456,14 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
           case "timeline":
             return (
               <Section key={i} title={b.title}>
-                <TimelineBlock data={b} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} />
+                <div className="sheet"><TimelineBlock data={b} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} /></div>
               </Section>
             );
           case "thread":
             // luồng này đang mở ở khung trò chuyện bên cạnh ⇒ không hiện một luồng hai lần
             if (desk.talkOpenSubject === b.subject_id) {
               return (
-                <p key={i} className="t12 flex items-center gap-2 rounded-xl bg-surface2 px-3 py-2.5 text-muted-foreground">
+                <p key={i} className="t12 flex items-center gap-2 rounded-[var(--panel-r)] bg-panel px-3 py-2.5 text-muted-foreground">
                   <MessagesSquare className="size-4" aria-hidden />
                   Trao đổi về hồ sơ này đang mở bên cạnh
                 </p>
@@ -468,7 +473,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
           case "later":   // chỗ chờ của khối tải sau — cùng khung với khối thật để thẻ không nhảy bố cục nhiều khi khối về
             return (
               <Section key={i} title={b.title}>
-                <div className="t12 flex h-24 items-center justify-center gap-2 rounded-[14px] border border-hairline bg-surface2 text-muted-foreground" role="status" aria-live="polite">
+                <div className="t12 flex h-24 items-center justify-center gap-2 rounded-[var(--panel-r)] border border-panel-line bg-panel text-muted-foreground" role="status" aria-live="polite">
                   <Spinner className="size-4" /> Đang tải…
                 </div>
               </Section>

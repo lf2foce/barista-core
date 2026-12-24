@@ -26,7 +26,7 @@ LINK = "https://meet.google.com/abc-defg-hij"
 @pytest.fixture(scope="module")
 async def co() -> tuple[Any, str]:
     d = f"w{uuid.uuid4().hex[:6]}.demo"
-    return await seed.create_tenant(f"Công ty việc {d}", d, people=PEOPLE, packs=("talk", "meet")), d
+    return await seed.create_tenant(f"Công ty việc {d}", d, people=PEOPLE, packs=("talk", "meet", "project")), d
 
 
 async def _people(co: tuple[Any, str]) -> dict[str, Principal]:

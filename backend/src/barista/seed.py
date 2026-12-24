@@ -179,11 +179,11 @@ BANK_ACCOUNTS = [
     {"code": "NHB-MN", "label": "Ngân hàng Mẫu B — pháp nhân MN", "bank": "Ngân hàng Mẫu B", "account_no": "0202000456", "entity_code": "MN",
      "col_date": "Booking Date", "col_signed": "Amount", "col_memo": "Description", "col_ref": "Reference", "col_party": "Counterparty"},
 ]
-ALL_PACKS = ("crm", "kpi", "finance", "marketing", "talk", "training", "hr")   # công ty mẫu trong TEST: đủ gói của lõi
+ALL_PACKS = ("crm", "kpi", "finance", "marketing", "talk", "training", "hr", "project")   # công ty mẫu trong TEST: đủ gói của lõi
 #                                                                     (+ gói đã cài có phần mẫu — ``samples()``, ``sample_packs()``)
 # Công ty mẫu mặc định (``--profile sample``): gói của lõi; gói đã cài tự khai mình thuộc hồ sơ nào (``PROFILES`` của phần mẫu — ``profile_packs``),
 # gói khác công ty bật thêm ở Gói & ứng dụng nếu bản cài cung cấp
-SAMPLE_PACKS = ("crm", "kpi", "finance", "marketing", "talk", "hr")
+SAMPLE_PACKS = ("crm", "kpi", "finance", "marketing", "talk", "hr", "project")
 
 
 SAMPLE_GROUP = "barista.seed_samples"   # gói ngoài lõi góp phần mẫu vào CÔNG TY MẪU (đội, người, dữ liệu) — điểm vào ``<khoá gói> = "<module>"``

@@ -34,7 +34,7 @@ export function ChartGrid({ blocks, onChanged }: { blocks: (ChartData & { edit?:
 
 export function ChartCard({ block }: { block: ChartData & { source?: BlockSource; why?: string; edit?: ActionSpec } }) {
   return (
-    <figure className="group/why flex min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
+    <figure className="group/why flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
       {block.title || block.why ? (
         <div className="flex min-w-0 items-start gap-2">
           {block.title ? <figcaption className="t14m min-w-0 flex-1">{block.title}</figcaption> : <span className="flex-1" />}

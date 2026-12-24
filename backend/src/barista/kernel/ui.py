@@ -154,11 +154,18 @@ def table(rows: list[dict[str, Any]], columns: list[dict[str, Any]], *, title: s
 
 
 def views(*, board: dict[str, Any] | None = None, calendar: dict[str, Any] | None = None,
-          timeline: dict[str, Any] | None = None) -> dict[str, Any]:
+          timeline: dict[str, Any] | None = None, rows: dict[str, Any] | None = None) -> dict[str, Any]:
     """Góc nhìn khác của CÙNG các dòng bảng (0087) — app đổi Bảng ↔ Kanban ↔ Lịch không cần truy vấn mới; server khai bảng nào hợp góc nào.
     ``timeline`` (0222) = một khối ``b_timeline`` server dựng sẵn (không tham chiếu cột — dòng thời gian có hàng riêng: việc của từng kế hoạch);
-    app chưa biết góc này thì không hiện tab, bảng vẫn như cũ."""
-    return {k: v for k, v in (("board", board), ("calendar", calendar), ("timeline", timeline)) if v}
+    app chưa biết góc này thì không hiện tab, bảng vẫn như cũ. ``rows`` (``rows_view``, 0297): cách vẽ mặc định THAY lưới cột — mỗi dòng một hồ sơ; app
+    chưa biết thì vẽ bảng cột như thường."""
+    return {k: v for k, v in (("rows", rows), ("board", board), ("calendar", calendar), ("timeline", timeline)) if v}
+
+
+def rows_view(title: str, *, note: str = "", group: str = "", who: str = "", progress: str = "", when: str = "") -> dict[str, Any]:
+    """Danh sách hồ sơ đọc như danh sách của iPhone thay cho lưới cột (bảng ít dòng, mỗi dòng một câu tình hình — vd dự án). Mỗi tham số là KHOÁ một cột
+    của bảng: ``note`` câu phụ dưới tên, ``group`` cột badge để gom nhóm (thứ tự nhóm = thứ tự dòng server xếp), ``progress`` chữ "xong/tổng", ``when`` ngày."""
+    return {"title": title, "note": note, "group": group, "who": who, "progress": progress, "when": when}
 
 
 def board_view(by: str, title: str, subtitle: str = "", move: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -578,9 +585,10 @@ def tl_item(id: str, title: str, start: date, end: date | None, *, kind: str = "
 
 
 def tl_group(key: str, title: str, items: list[dict[str, Any]], *, subtitle: str = "", start: date | None = None, end: date | None = None,
-             milestones: list[dict[str, Any]] | None = None, collapsed: bool = False, open: dict[str, Any] | None = None) -> dict[str, Any]:
+             milestones: list[dict[str, Any]] | None = None, collapsed: bool = False, open: dict[str, Any] | None = None,
+             done: int | None = None) -> dict[str, Any]:
     """Một nhóm dòng (giai đoạn / người / kế hoạch). ``start`` / ``end``: thanh TÓM TẮT cả nhóm vẽ ở hàng tiêu đề (vd cả kế hoạch); ``collapsed``: gấp sẵn;
-    ``open``: bấm tiêu đề nhóm ⇒ mở trang này (vd thẻ kế hoạch)."""
+    ``open``: bấm tiêu đề nhóm ⇒ mở trang này (vd thẻ kế hoạch). ``done`` (api 2.31): số dòng đã xong ⇒ app hiện "x/y" và tô phần đã xong của thanh tóm tắt."""
     out: dict[str, Any] = {"key": key, "title": title, "subtitle": subtitle, "items": items}
     if start and end:
         out["start"], out["end"] = start.isoformat(), end.isoformat()
@@ -590,6 +598,8 @@ def tl_group(key: str, title: str, items: list[dict[str, Any]], *, subtitle: str
         out["collapsed"] = True
     if open:
         out["open"] = open
+    if done is not None:
+        out["done"] = done
     return out
 
 

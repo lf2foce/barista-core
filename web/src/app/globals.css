@@ -43,6 +43,8 @@
   --color-surface: var(--surface);
   --color-surface2: var(--surface2);
   --color-hairline: var(--hairline);
+  --color-panel: var(--panel);
+  --color-panel-line: var(--panel-line);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
@@ -109,6 +111,10 @@
   --input: rgb(0 0 0 / 0.14);
   --ring: #007aff;
   --radius: 0.75rem;
+  /* mặt của một khối nội dung (ADR 0297): khối nằm TRONG mặt trắng (hộp thoại, thẻ trong chat) thì xám nhạt + viền mảnh; nằm thẳng trên nền xám thì trắng, không viền */
+  --panel: var(--surface2);
+  --panel-line: var(--hairline);
+  --panel-r: 14px;
   --sidebar: var(--bar);
   --sidebar-foreground: #1c1c1e;
   --sidebar-primary: #007aff;
@@ -303,3 +309,8 @@ select:not([multiple]):not([size]) {
 ::highlight(word-review-active) {
   background-color: color-mix(in oklab, var(--warn) 24%, transparent);
 }
+
+/* Nền xám là mặt bàn, mặt trắng là nội dung — không khung lồng khung (ADR 0297). Khối chỉ dùng bg-panel / border-panel-line / rounded-[var(--panel-r)];
+   khối không có mặt riêng (chữ, dòng thời gian, giấy tờ) bọc bằng .sheet — trong hộp trắng thì .sheet không vẽ gì. */
+.on-canvas { --panel: var(--surface); --panel-line: transparent; --panel-r: 20px; }
+.on-canvas .sheet { --panel: var(--surface2); --panel-line: var(--hairline); --panel-r: 14px; background: var(--surface); border-radius: 20px; padding: 16px 18px; }

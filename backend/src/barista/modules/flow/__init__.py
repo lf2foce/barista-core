@@ -19,7 +19,7 @@ m = Module("flow", "Quy trình & việc", pack="base", resources={"flow": "Hồ 
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật từng việc ở Quản trị › Việc tự chạy
 REMINDERS = m.background("reminders", "Nhắc việc đến hạn, báo hồ sơ kẹt, đẩy việc nhờ chưa ai nhận",
                          help="Mỗi sáng mỗi người nhận một thông báo gộp việc tới hạn / quá hạn; hồ sơ kẹt chặng quá hạn thành việc cho đội được báo; việc nhờ "
-                              "phòng khác chưa ai nhận được đẩy lên trưởng đội; mục tiêu kế hoạch được đo lại và báo người phụ trách.")
+                              "phòng khác chưa ai nhận được đẩy lên trưởng đội; mục tiêu dự án được đo lại và báo người phụ trách.")
 AUTOMATIONS = m.background("automations", "Chạy luật tự động hoá (Nếu… thì…)",
                            help="Luật tự động công ty đã đặt và bật sẽ tự chạy khi có sự kiện, tới ngày hoặc theo lịch: gửi thông báo, tạo việc, soạn đề "
                                 "xuất, chạy lệnh được phép — bằng quyền người đặt luật. Tắt: luật vẫn lưu, không luật nào chạy.")
@@ -30,8 +30,14 @@ TASK_STATUS = {"todo": "Cần làm", "doing": "Đang làm", "blocked": "Kẹt", 
 TASK_TONE = {"todo": "muted", "doing": "accent", "blocked": "bad", "done": "ok", "cancelled": "muted"}
 STAGE_TONE = {"done": "ok", "current": "accent", "todo": "muted", "stopped": "bad"}
 TASKS_OPEN = {"query": "flow.tasks", "input": {}}
-# Kế hoạch và việc là ĐỐI TƯỢNG (0117): trao đổi / cuộc gọi gắn vào, quyền thấy = quyền thấy kế hoạch / việc (hàm thấy-được ở DB, mig 033)
+# Dự án và việc là ĐỐI TƯỢNG (0117): trao đổi / cuộc gọi gắn vào, quyền thấy = quyền thấy dự án / việc (hàm thấy-được ở DB, mig 033)
 PLAN_SUBJECT, TASK_SUBJECT = "flow.plan", "flow.task"
+PROJECT = ("project",)   # thao tác của dự án chỉ có khi công ty bật gói Dự án (modules/project.py); việc lẻ không cần
+
+
+def project_on(ctx: Ctx) -> bool:
+    """Công ty có bật gói Dự án không (``packs`` None = ngữ cảnh không giới hạn gói) — cho chỗ dùng chung của module: gợi ý buổi sáng, tìm nhanh, thẻ việc."""
+    return ctx.p.packs is None or PROJECT[0] in ctx.p.packs
 
 
 def _plan_open(plan_id: Any) -> dict[str, Any]:
@@ -62,7 +68,7 @@ def _task_item(t: dict[str, Any]) -> dict[str, Any]:
     sub = " · ".join(x for x in [t.get("side") or "", t.get("who") or "đội", f"hạn {t['due_on']:%d/%m}" if t["due_on"] else "",
                                   t["blocked_reason"] if t["status"] == "blocked" else "",
                                   "chờ bằng chứng" if t.get("done_check") and t["status"] in ("todo", "doing", "blocked") else ""] if x)
-    # bấm một việc ⇒ thẻ CỦA VIỆC ĐÓ (đổi trạng thái, giao lại…); thẻ việc dẫn tiếp về hồ sơ / kế hoạch chứa nó
+    # bấm một việc ⇒ thẻ CỦA VIỆC ĐÓ (đổi trạng thái, giao lại…); thẻ việc dẫn tiếp về hồ sơ / dự án chứa nó
     return {"id": str(t["id"]), "title": t["title"], "subtitle": sub, "badge": TASK_STATUS[t["status"]],
             "tone": "bad" if late or t["status"] == "blocked" else TASK_TONE[t["status"]], "open": _task_open(t["id"])}
 

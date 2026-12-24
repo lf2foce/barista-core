@@ -53,7 +53,7 @@ export function StageList({ stages }: { stages: Stage[] }) {
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">
       {stages.map((st) => (
-        <div key={st.key} className={cn("flex flex-col gap-2 rounded-xl border p-3", st.state === "current" ? "border-primary/50 bg-primary/10" : "border-transparent bg-surface2")}>
+        <div key={st.key} className={cn("flex flex-col gap-2 rounded-[var(--panel-r)] border p-3.5", st.state === "current" ? "border-primary/50 bg-primary/10" : "border-transparent bg-panel")}>
           <div className="flex items-center gap-1.5">
             <StateIcon state={st.state} />
             <span className="t14m line-clamp-1">{st.name}</span>
@@ -93,7 +93,7 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
   if (quiet && !open && (text || facts.length)) {
     const line = [text, ...facts].filter(Boolean).join(" · ");
     return (
-      <div className="flex min-w-0 flex-col gap-0.5 rounded-xl p-3" style={{ background: `color-mix(in oklab, ${c} 6%, transparent)` }}>
+      <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: "var(--panel)" }}>
         {title ? <p className="t14m">{title}</p> : null}
         <div className="t12 flex min-w-0 items-baseline gap-1.5 text-muted-foreground">
           <p className="min-w-0 flex-1 truncate" title={line}>{line}</p>
@@ -103,7 +103,7 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
     );
   }
   return (
-    <div className="flex flex-col gap-2 rounded-xl p-3" style={{ background: `color-mix(in oklab, ${c} ${tone === "muted" ? 6 : 9}%, transparent)` }}>
+    <div className="flex flex-col gap-2 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: tone === "muted" || !tone ? "var(--panel)" : `color-mix(in oklab, ${c} 9%, var(--surface))` }}>
       <p className="t14m" style={{ color: tone === "muted" ? undefined : c }}>{title}</p>
       {text ? <p className="t14 select-text">{text}</p> : null}
       {facts.map((f, i) => (
@@ -132,7 +132,7 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
 
 export function ListBlock({ items, onOpen, onAsk }: { items: ListItem[]; onOpen: (q: string, input: Input, title?: string) => void; onAsk: (q: string) => void }) {
   return (
-    <ul className="divide-y divide-border rounded-xl bg-surface2 px-3">
+    <ul className="divide-y divide-border rounded-[var(--panel-r)] bg-panel px-3.5">
       {items.map((it, i) => {
         const inner = (
           <>
@@ -213,7 +213,7 @@ export function TilesBlock({ items, onOpen, rows = false }: { items: Tile[]; row
             {t.subtitle ? <span className="t12 line-clamp-4 text-left text-muted-foreground">{t.subtitle}</span> : null}
           </>
         );
-        const cls = "flex min-h-[150px] flex-col items-start gap-2 rounded-xl bg-surface2 p-3.5";
+        const cls = "flex min-h-[150px] flex-col items-start gap-2 rounded-[var(--panel-r)] bg-panel p-3.5";
         return t.open ? (
           <button key={i} type="button" className={cn(cls, "outline-none hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring")} onClick={() => onOpen(t.open!.query, t.open!.input, t.title)}>
             {inner}

@@ -133,7 +133,10 @@ function Toast() {
       const r = await api.command(undo.command, undo.input, newKey());
       const st = undoOutcome(r.status, r.error);
       show(st.message, st.phase === "failed");
-      if (st.phase === "undone") void refreshInbox();
+      if (st.phase === "undone") {
+        void refreshInbox();
+        toast.undone?.();
+      }
     } catch (e) {
       show(e instanceof Error ? e.message : "Không hoàn tác được", true);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeBlock, decodeTable, decodeTimeline } from "@/lib/decode";
-import { arrows, barBox, barText, flatten, itemLabel, rangeOf, ROW_H, weekTicks, xOf } from "@/lib/timeline";
+import { arrows, barBox, countOf, flatten, GROUP_H, itemLabel, marksOf, pxPerDay, rangeOf, ROW_H, weekTicks, xOf } from "@/lib/timeline";
 
 const raw = {
   type: "timeline",
@@ -64,7 +64,7 @@ describe("dòng thời gian (0222)", () => {
     expect(arrows(closed, r)[0]).toMatchObject({ pre: "a", next: "b" });   // biết mũi tên của việc nào — rê chuột vào việc đó thì tô đậm
     const open = flatten(t.groups, { g1: true });
     expect(arrows(open, r)).toHaveLength(2);
-    expect(open.at(-1)!.y).toBe((open.length - 1) * ROW_H);
+    expect(open.at(-1)!.y).toBe(2 * GROUP_H + 3 * ROW_H);
   });
 
   it("trục có vạch thứ Hai; câu đọc cho trình đọc màn hình đủ người, ngày, trạng thái, cảnh báo", () => {
@@ -74,10 +74,40 @@ describe("dòng thời gian (0222)", () => {
   });
 });
 
-describe("chữ cạnh thanh", () => {
-  it("chỉ người làm (trục đã nói ngày); chưa giao ⇒ ngày", () => {
-    const base = { id: "x", title: "Việc", start: "2026-11-09", end: "2026-11-10", tone: "accent", status: "", flag: "", after: [], kind: "task" } as const;
-    expect(barText({ ...base, who: "Lý Thu Trang", dates: "09/11 – 10/11 · ngày tính từ số ngày / việc trước" } as never)).toBe("Lý Thu Trang");
-    expect(barText({ ...base, who: "", dates: "09/11 – 10/11" } as never)).toBe("09/11 – 10/11");
+describe("đầu trục và số đếm (0297)", () => {
+  it("mốc có nhãn ngắn; sát mốc trước hoặc sát hôm nay thì bỏ nhãn, giữ vạch", () => {
+    const mark = (id: string, end: string, title: string) => ({ id, title, start: end, end, kind: "milestone", tone: "muted" });
+    const t = decodeTimeline({ ...raw, milestones: [{ on: "2026-12-05", title: "Hạn dự án" }], groups: [{ key: "g", title: "Mốc", items: [mark("m1", "2026-11-17", "MỐC 1. Khảo sát"), mark("m2", "2026-11-27", "MỐC 2. Dữ liệu")] }] })!;
+    const marks = marksOf(t, rangeOf(t, 560));
+    expect(marks.map((m) => m.label)).toEqual(["", "MỐC 2", "Hạn dự án"]);
+    expect(marks[0].title).toBe("MỐC 1. Khảo sát");
+  });
+
+  it("vừa bề rộng đang có, không hẹp quá 10 điểm một ngày", () => {
+    expect(pxPerDay(28, 560)).toBe(20);
+    expect(pxPerDay(200, 560)).toBe(10);
+    expect(pxPerDay(5, 960)).toBe(48);
+  });
+
+  it("x/y đếm việc, không đếm mốc; server không gửi thì chỉ số dòng", () => {
+    const g = decodeTimeline(raw)!.groups[0];
+    expect(countOf(g)).toEqual({ text: "3", share: 0 });
+    expect(countOf({ ...g, done: 1 })).toEqual({ text: "1/3", share: 1 / 3 });
+  });
+});
+
+describe("trang dự án (0297)", () => {
+  it("giải mã khối: nút, mốc, việc vướng, đánh dấu xong; trường thiếu có mặc định", () => {
+    const tick = { command: "x.set", id_key: "task_id", column_key: "status", value: "done", ids: ["a"] };
+    const b = decodeBlock({ type: "project", title: "3 mốc đang vướng", tone: "bad", actions: [{ command: "x.y", title: "Nhắc" }, { title: "hỏng" }], milestones: [{ title: "Mốc 1", due_on: "2027-01-15", days: "còn 22 ngày", first_on: null }],
+      stuck: [{ holder: "Bên A", items: [{ title: "Rà dữ liệu", when: "trễ 2 ngày", tone: "bad", open: { query: "q.x", input: { id: "1" } } }], more: 2 }], next: [{ title: "Họp", on: "Mai", milestone: true }], next_title: "7 ngày tới", tick });
+    expect(b).toMatchObject({ type: "project", title: "3 mốc đang vướng", metric: null, add: null, nextTitle: "7 ngày tới", nextMore: 0 });
+    if (b.type !== "project") return;
+    expect(b.actions.map((a) => a.title)).toEqual(["Nhắc"]);
+    expect(b.milestones[0]).toMatchObject({ due: "2027-01-15", first: "" });
+    expect(b.stuck[0].items[0]).toMatchObject({ when: "trễ 2 ngày", open: { query: "q.x" } });
+    expect(b.next[0]).toMatchObject({ when: "Mai", milestone: true });
+    expect(b.tick).toMatchObject({ move: { command: "x.set", id_key: "task_id" }, value: "done", ids: ["a"] });
+    expect(decodeBlock({ type: "project" })).toMatchObject({ milestones: [], stuck: [], tick: null });
   });
 });

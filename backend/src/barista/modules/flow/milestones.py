@@ -1,10 +1,10 @@
-"""KẾ HOẠCH LÀM CÙNG ĐỐI TÁC (ADR 0296): mốc nghiệm thu, chốt hạn gốc, dời cả chuỗi, trang tình hình gửi bên kia.
+"""DỰ ÁN LÀM CÙNG ĐỐI TÁC (ADR 0296): mốc nghiệm thu, chốt hạn gốc, dời cả chuỗi, trang tình hình gửi bên kia.
 
 * **Mốc nghiệm thu** là một việc có ``milestone`` (tệp biên bản, trao đổi, việc trước dùng lại của việc). Nó chỉ xong khi ghi người ký + ngày ký, và máy tự nói mốc
   đang đúng hẹn, có nguy cơ hay đủ điều kiện ký, từ các việc nó chờ.
 * **Bên thực hiện** (``side``) là tên một bên, trống = việc nội bộ. Trang gửi đối tác CHỈ có mốc và việc có ghi bên: thẻ xem trước trong Barista và trang đối tác mở
   dựng từ một hàm (``plan_status``), nên thấy ở thẻ thế nào thì bên kia thấy đúng thế.
-* **Dời cả chuỗi** đụng tới việc của phòng khác ⇒ chỉ người phụ trách / quản lý kế hoạch, ghi qua hợp đồng nội bộ ``push_dates``.
+* **Dời cả chuỗi** đụng tới việc của phòng khác ⇒ chỉ người phụ trách / quản lý dự án, ghi qua hợp đồng nội bộ ``push_dates``.
 """
 
 from datetime import date, timedelta
@@ -13,7 +13,7 @@ from uuid import UUID
 
 from barista.api import Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, business_calendar, field, links, today, ui, zone
 from barista.config import settings
-from barista.modules.flow import PLAN_SUBJECT, TASK_SUBJECT, _plan_open, _task_open, m, moves
+from barista.modules.flow import PLAN_SUBJECT, PROJECT, TASK_SUBJECT, _plan_open, m, moves
 from barista.modules.flow.moves import OPEN, Node, push
 from barista.modules.flow.plan_logic import WorkDays
 from barista.modules.flow.tasks import TaskRef, _calendar_of, _candidates, _lock_plan, _task_for_change
@@ -35,13 +35,13 @@ async def _work(ctx: Ctx, days: list[date]) -> WorkDays:
 
 
 async def _run_plan(ctx: Ctx, plan_id: UUID, *, still_open: bool = True) -> dict[str, Any]:
-    """Khoá kế hoạch rồi kiểm người gọi có quyền GHI kế hoạch (phụ trách / quản lý). Thấy kế hoạch qua một việc của mình thì chưa đủ."""
+    """Khoá dự án rồi kiểm người gọi có quyền GHI dự án (phụ trách / quản lý). Thấy dự án qua một việc của mình thì chưa đủ."""
     await _lock_plan(ctx, plan_id)
     p = await ctx.one("SELECT * FROM flow.plans WHERE id = %s FOR UPDATE", (plan_id,))
     if p is None:
-        raise Denied("Chỉ người phụ trách hoặc quản lý kế hoạch làm được việc này")
+        raise Denied("Chỉ người phụ trách hoặc quản lý dự án làm được việc này")
     if still_open and p["status"] != "open":
-        raise Invalid("Kế hoạch đã đóng / huỷ: mở lại trước")
+        raise Invalid("Dự án đã đóng / huỷ: mở lại trước")
     return p
 
 
@@ -66,28 +66,28 @@ def blockers(ms: dict[str, Any], by: dict[Any, dict[str, Any]], after: dict[Any,
     return sorted(out, key=lambda t: (t["due_on"] or date.max, t["title"]))
 
 
-def state(ms: dict[str, Any], waits: list[dict[str, Any]], t0: date, claimed: frozenset[Any] = frozenset()) -> tuple[str, str, dict[str, Any] | None]:
-    """(trạng thái, vì sao, việc làm mốc lung lay) của một mốc. ``claimed``: việc đã nằm sau lưng một mốc SỚM hơn còn mở — trễ thì mốc đó báo, mốc xa không báo lại
+def state(ms: dict[str, Any], waits: list[dict[str, Any]], t0: date, claimed: frozenset[Any] = frozenset()) -> tuple[str, str, list[dict[str, Any]]]:
+    """(trạng thái, vì sao, các việc làm mốc lung lay) của một mốc. ``claimed``: việc đã nằm sau lưng một mốc SỚM hơn còn mở — trễ thì mốc đó báo, mốc xa không báo lại
     (một việc trễ tuần này không làm mốc sáu tháng sau thành "có nguy cơ")."""
     if ms["status"] == "done":
-        return "signed", " · ".join(x for x in (f"{ms['signed_on']:%d/%m/%Y}" if ms["signed_on"] else "", ms["signed_by"]) if x), None
+        return "signed", " · ".join(x for x in (f"{ms['signed_on']:%d/%m/%Y}" if ms["signed_on"] else "", ms["signed_by"]) if x), []
     due = ms["due_on"]
     left = f"còn {len(waits)} việc" if waits else ""
-    if due and due < t0:
-        return "late", f"Quá hẹn {(t0 - due).days} ngày" + (f", {left}" if left else ", chờ ký"), None
-    if not waits:
-        return "ready", "Đủ điều kiện, chờ ký", None
     bad = [t for t in waits if t["due_on"] and ((t["due_on"] < t0 and t["id"] not in claimed) or (due and t["due_on"] > due))]
+    if due and due < t0:
+        return "late", f"Quá hẹn {(t0 - due).days} ngày" + (f", {left}" if left else ", chờ ký"), bad
+    if not waits:
+        return "ready", "Đủ điều kiện, chờ ký", []
     if bad:
         t = bad[0]
         who = f" ({t['side']})" if t["side"] else ""
         what = "quá hạn" if t["due_on"] < t0 else "xếp hạn sau mốc,"
-        return "risk", f"“{t['title']}”{who} {what} {t['due_on']:%d/%m}" + (f" và {len(bad) - 1} việc khác" if len(bad) > 1 else ""), t
-    return "ok", left[:1].upper() + left[1:], None
+        return "risk", f"“{t['title']}”{who} {what} {t['due_on']:%d/%m}" + (f" và {len(bad) - 1} việc khác" if len(bad) > 1 else ""), bad
+    return "ok", left[:1].upper() + left[1:], []
 
 
-def marks_of(tasks: list[dict[str, Any]], t0: date) -> list[tuple[dict[str, Any], str, str, dict[str, Any] | None]]:
-    """Mọi mốc của kế hoạch theo ngày: (mốc, trạng thái, vì sao, việc làm mốc lung lay). ``tasks`` = cả kế hoạch."""
+def marks_of(tasks: list[dict[str, Any]], t0: date) -> list[tuple[dict[str, Any], str, str, list[dict[str, Any]]]]:
+    """Mọi mốc của dự án theo ngày: (mốc, trạng thái, vì sao, các việc làm mốc lung lay). ``tasks`` = cả dự án."""
     by = {t["id"]: t for t in tasks}
     after = {t["id"]: list(t["depends_on"]) for t in tasks}
     claimed: set[Any] = set()
@@ -99,19 +99,6 @@ def marks_of(tasks: list[dict[str, Any]], t0: date) -> list[tuple[dict[str, Any]
     return out
 
 
-def milestone_items(data: dict[str, Any], view: list[dict[str, Any]], first: dict[Any, date], t0: date) -> list[dict[str, Any]]:
-    """Các mốc trên thẻ kế hoạch (hàm thuần). ``data`` = ``plan_status_rows`` (cả kế hoạch, để tính đúng); ``view`` = ``_plan_view`` (việc phòng khác đã che tên):
-    câu "vì sao" chỉ dùng tên trong ``view``."""
-    seen = {t["id"]: t for t in view}
-    rows = [{**t, "title": seen[t["id"]]["title"], "seen": seen[t["id"]]["seen"]} for t in data["tasks"] if t["id"] in seen]
-    items = []
-    for ms, key, why, _ in marks_of(rows, t0):
-        moved = first.get(ms["id"])
-        sub = " · ".join(x for x in (f"{ms['due_on']:%d/%m/%Y}" if ms["due_on"] else "", f"hạn gốc {moved:%d/%m}" if moved and moved != ms["due_on"] else "", why) if x)
-        items.append({"title": ms["title"], "subtitle": sub, "badge": STATE[key], "tone": STATE_TONE[key], **({"open": _task_open(ms["id"])} if ms["seen"] else {})})
-    return items
-
-
 # ── nghiệm thu mốc ──
 
 class SignMilestone(Input):
@@ -121,10 +108,10 @@ class SignMilestone(Input):
     note: str = field("Ghi chú", "", kind="textarea", max_length=1000, help="Việc còn tồn, số biên bản. Biên bản đã ký thì đính vào Tệp của mốc")
 
 
-@m.command("sign_milestone", subject=("flow.task", "task_id"), resource="flow", title="Nghiệm thu mốc", agent="deny",
-           purpose="Ghi ai ký, ký ngày nào. Mốc xong và kế hoạch tính tiếp từ đó.", reversible="Mở lại mốc ở thẻ của mốc")
+@m.command("sign_milestone", needs=PROJECT, subject=("flow.task", "task_id"), resource="flow", title="Nghiệm thu mốc", agent="deny",
+           purpose="Ghi ai ký, ký ngày nào. Mốc xong và dự án tính tiếp từ đó.", reversible="Mở lại mốc ở thẻ của mốc")
 async def sign_milestone(ctx: Ctx, inp: SignMilestone) -> dict[str, Any]:
-    """Chỉ người phụ trách / quản lý kế hoạch. Còn việc chưa xong thì phải ghi việc tồn: nghiệm thu có điều kiện vẫn là chuyện thật, nhưng không được im lặng."""
+    """Chỉ người phụ trách / quản lý dự án. Còn việc chưa xong thì phải ghi việc tồn: nghiệm thu có điều kiện vẫn là chuyện thật, nhưng không được im lặng."""
     t = await _task_for_change(ctx, inp.task_id)
     if not t["milestone"]:
         raise Invalid("Đây là việc thường, không phải mốc nghiệm thu")
@@ -149,31 +136,31 @@ async def sign_milestone(ctx: Ctx, inp: SignMilestone) -> dict[str, Any]:
     return {"task_id": t["id"], "summary": f"“{t['title']}” đã nghiệm thu {on:%d/%m/%Y}, người ký {who}"}
 
 
-# ── chốt hạn gốc · sửa kế hoạch ──
+# ── chốt hạn gốc · sửa dự án ──
 
 class BaselineIn(Input):
-    plan_id: UUID = field("Kế hoạch", hidden=True)
+    plan_id: UUID = field("Dự án", hidden=True)
 
 
-@m.command("baseline_plan", subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Chốt hạn gốc",
-           effect="Hạn đang có của mọi việc thành hạn gốc. Từ giờ dời hạn phải ghi lý do.",
-           purpose="Làm khi hai bên vừa ký kế hoạch, hoặc vừa ký lại ngày mốc.")
+@m.command("baseline_plan", needs=PROJECT, subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Chốt hạn gốc",
+           effect="Hạn đang có của mọi việc thành hạn gốc. Từ giờ dời hạn phải ghi lý do.", reversible="Chốt lại lúc nào cũng được; các lần dời cũ vẫn nằm trong lịch sử",
+           purpose="Làm khi hai bên vừa ký dự án, hoặc vừa ký lại ngày mốc.")
 async def baseline_plan(ctx: Ctx, inp: BaselineIn) -> dict[str, Any]:
     """Chốt lần nữa được (ký phụ lục mới): hạn gốc tính lại từ lúc đó, các lần dời cũ vẫn còn trong lịch sử."""
     p = await _run_plan(ctx, inp.plan_id)
     await ctx.exec("UPDATE flow.plans SET baseline_at = clock_timestamp() WHERE id = %s", (p["id"],))
-    return {"plan_id": p["id"], "summary": f"Đã chốt hạn gốc của kế hoạch “{p['title']}”" + (" (chốt lại)" if p["baseline_at"] else "")}
+    return {"plan_id": p["id"], "summary": f"Đã chốt hạn gốc của dự án “{p['title']}”" + (" (chốt lại)" if p["baseline_at"] else "")}
 
 
 class EditPlan(Input):
-    plan_id: UUID = field("Kế hoạch", hidden=True)
-    title: str = field("Tên kế hoạch", "", max_length=200, placeholder="Giữ tên cũ")
+    plan_id: UUID = field("Dự án", hidden=True)
+    title: str = field("Tên dự án", "", max_length=200, placeholder="Giữ tên cũ")
     goal: str | None = field("Mục tiêu", None, kind="textarea", max_length=2000, placeholder="Giữ như cũ")
-    due_on: Day | None = field("Ngày xong cả kế hoạch", None, placeholder="Giữ ngày cũ", help="Không sớm hơn việc còn mở có hạn muộn nhất")
+    due_on: Day | None = field("Ngày xong cả dự án", None, placeholder="Giữ ngày cũ", help="Không sớm hơn việc còn mở có hạn muộn nhất")
     owner_email: str = field("Phụ trách", "", options_query="flow.assignee_options", placeholder="Giữ người đang phụ trách")
 
 
-@m.command("edit_plan", subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Sửa kế hoạch")
+@m.command("edit_plan", needs=PROJECT, subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Sửa dự án")
 async def edit_plan(ctx: Ctx, inp: EditPlan) -> dict[str, Any]:
     """Đổi tên, mục tiêu, ngày xong, người phụ trách. Ô trống thì giữ nguyên."""
     p = await _run_plan(ctx, inp.plan_id)
@@ -190,8 +177,8 @@ async def edit_plan(ctx: Ctx, inp: EditPlan) -> dict[str, Any]:
     goal = p["goal"] if inp.goal is None else inp.goal.strip()
     await ctx.exec("UPDATE flow.plans SET title = %s, goal = %s, due_on = %s, owner_id = %s WHERE id = %s", (title, goal, due, owner, p["id"]))
     if owner != p["owner_id"] and owner != ctx.p.user_id:
-        await ctx.notify([owner], kind="task", title=f"Anh/chị phụ trách kế hoạch “{title}”", body=f"{ctx.p.name} giao", open=_plan_open(p["id"]))
-    return {"plan_id": p["id"], "summary": f"Đã sửa kế hoạch “{title}”"}
+        await ctx.notify([owner], kind="task", title=f"Anh/chị phụ trách dự án “{title}”", body=f"{ctx.p.name} giao", open=_plan_open(p["id"]))
+    return {"plan_id": p["id"], "summary": f"Đã sửa dự án “{title}”"}
 
 
 # ── dời cả chuỗi ──
@@ -203,15 +190,15 @@ class MoveTask(Input):
     side: str = field("Bên làm phát sinh", "", options_query="flow.side_options", options_with=("task_id",), placeholder="Không ghi")
 
 
-@m.command("move_task", subject=("flow.task", "task_id"), resource="flow", title="Dời cả các việc phía sau",
+@m.command("move_task", needs=PROJECT, subject=("flow.task", "task_id"), resource="flow", title="Dời cả các việc phía sau",
            effect="Các việc và mốc đang chờ việc này lùi theo số ngày làm việc bị đụng. Mỗi người nhận một thông báo.",
            purpose="Một việc chậm kéo theo việc khác: dời một lần, ghi một lý do.")
 async def move_task(ctx: Ctx, inp: MoveTask) -> dict[str, Any]:
-    """Dời hạn một việc và đẩy mọi việc phía sau bị đụng. Việc còn khoảng trống thì không đẩy; việc đã xong thì giữ nguyên. Chỉ người phụ trách / quản lý kế hoạch,
+    """Dời hạn một việc và đẩy mọi việc phía sau bị đụng. Việc còn khoảng trống thì không đẩy; việc đã xong thì giữ nguyên. Chỉ người phụ trách / quản lý dự án,
     vì chuỗi có thể đi qua việc của phòng khác. Trả số việc đã lùi và ngày mới của từng mốc."""
     t = await _task_for_change(ctx, inp.task_id)
     if not t["plan_id"] or t["due_on"] is None:
-        raise Invalid("Chỉ dời được cả chuỗi với việc có hạn trong một kế hoạch")
+        raise Invalid("Chỉ dời được cả chuỗi với việc có hạn trong một dự án")
     if t["status"] not in OPEN:
         raise Invalid("Việc đã xong / đã huỷ")
     if not inp.reason.strip():
@@ -225,7 +212,7 @@ async def move_task(ctx: Ctx, inp: MoveTask) -> dict[str, Any]:
         bits.append(f"{got['pushed']} việc phía sau lùi theo")
     bits += [f"{x['title']}: {x['old']:%d/%m} → {x['new']:%d/%m}" for x in got["milestones"]]
     if got["plan_due"] and got["plan_due"] != plan["due_on"]:
-        bits.append(f"cả kế hoạch xong {got['plan_due']:%d/%m/%Y}")
+        bits.append(f"cả dự án xong {got['plan_due']:%d/%m/%Y}")
     return {"task_id": t["id"], "pushed": got["pushed"], "summary": " · ".join(bits)}
 
 
@@ -239,8 +226,9 @@ class PushDates(Input):
 
 
 @m.command("push_dates", resource=None, title="Lùi hạn các việc phía sau", internal=True, agent="deny", callers=("flow",),
-           why="move_task, sau khi kiểm người gọi có quyền GHI kế hoạch (khoá dòng qua RLS): lùi hạn việc nêu tên và mọi việc phía sau bị đụng, kể cả việc phòng "
-               "khác. Trả số việc, tên + ngày của MỐC (ai thấy kế hoạch cũng thấy mốc); không trả tên việc hay người làm của phòng khác.")
+           why="move_task, sau khi kiểm người gọi có quyền GHI dự án (khoá dòng qua RLS): lùi hạn việc nêu tên và mọi việc phía sau bị đụng, kể cả việc phòng "
+               "khác. Trả số việc, tên + ngày của MỐC (ai thấy dự án cũng thấy mốc); không trả tên việc hay người làm của phòng khác. "
+               "[id: chính người gọi — by do move_task điền từ ctx.p.user_id]")
 async def push_dates(ctx: Ctx, inp: PushDates) -> dict[str, Any]:
     root = await ctx.one("SELECT plan_id FROM flow.tasks WHERE id = %s", (inp.task_id,))
     if root is None:
@@ -279,9 +267,9 @@ async def push_dates(ctx: Ctx, inp: PushDates) -> dict[str, Any]:
     return {"due": due, "pushed": len(changed) - 1, "milestones": sorted(marks, key=lambda x: x["new"]), "plan_due": plan_due}
 
 
-@m.query("side_options", resource="flow", title="Các bên của kế hoạch")
+@m.query("side_options", needs=PROJECT, resource="flow", title="Các bên của dự án")
 async def side_options(ctx: Ctx, inp: TaskRef) -> list[dict[str, str]]:
-    """Tên các bên đã ghi trên việc của kế hoạch chứa việc này."""
+    """Tên các bên đã ghi trên việc của dự án chứa việc này."""
     return [{"value": r["side"], "label": r["side"]} for r in await ctx.all(
         """SELECT DISTINCT o.side FROM flow.tasks t JOIN flow.tasks o ON o.plan_id = t.plan_id WHERE t.id = %s AND o.side <> '' ORDER BY o.side""", (inp.task_id,))]
 
@@ -289,16 +277,16 @@ async def side_options(ctx: Ctx, inp: TaskRef) -> list[dict[str, str]]:
 # ── trang tình hình ──
 
 class PlanIdIn(Input):
-    plan_id: UUID = field("Kế hoạch", hidden=True)
+    plan_id: UUID = field("Dự án", hidden=True)
 
 
 ROWS: LiteralString = """SELECT id, title, status, phase, side, start_on, due_on, done_at, depends_on, milestone, signed_by, signed_on FROM flow.tasks
                          WHERE plan_id = %s AND status <> 'cancelled' ORDER BY due_on NULLS LAST, plan_ref, created_at"""
 
 
-@m.query("plan_status_rows", resource=None, title="Việc và lần dời hạn của cả kế hoạch", internal=True, agent="deny", callers=("flow",),
-         why="Trạng thái mốc và hạn gốc phải tính trên CẢ kế hoạch. Bên gọi: thẻ kế hoạch (sau khi người xem đã thấy kế hoạch qua RLS; tên việc phòng khác bị che trước khi "
-             "trả ra), sign_milestone / edit_plan / trang tình hình (sau khi kiểm quyền ghi kế hoạch hoặc cầm link của ĐÚNG kế hoạch). Trả tên việc, bên, ngày, trạng thái, "
+@m.query("plan_status_rows", resource=None, title="Việc và lần dời hạn của cả dự án", internal=True, agent="deny", callers=("flow",),
+         why="Trạng thái mốc và hạn gốc phải tính trên CẢ dự án. Bên gọi: thẻ dự án (sau khi người xem đã thấy dự án qua RLS; tên việc phòng khác bị che trước khi "
+             "trả ra), sign_milestone / edit_plan / trang tình hình (sau khi kiểm quyền ghi dự án hoặc cầm link của ĐÚNG dự án). Trả tên việc, bên, ngày, trạng thái, "
              "người ký, các lần dời; không người làm, không ghi chú, không trao đổi. [id: plan_id bên gọi đã kiểm]")
 async def plan_status_rows(ctx: Ctx, inp: PlanIdIn) -> dict[str, Any]:
     return {"plan": await ctx.one("SELECT id, title, status, due_on, baseline_at FROM flow.plans WHERE id = %s", (inp.plan_id,)),
@@ -314,8 +302,8 @@ def status_of(data: dict[str, Any], company: str, t0: date) -> dict[str, Any]:
     shared = {t["id"] for t in tasks if t["side"] or t["milestone"]}
     first = moves.first_dues(data["moves"])
     marks = []
-    for t, key, why, by_task in marks_of(tasks, t0):
-        if by_task is not None and by_task["id"] not in shared:
+    for t, key, why, bad in marks_of(tasks, t0):
+        if key == "risk" and bad[0]["id"] not in shared:
             why = "Có việc chậm ảnh hưởng tới mốc"
         marks.append({"title": t["title"], "due_on": t["due_on"], "first_on": first.get(t["id"], t["due_on"]), "state": key, "label": STATE[key], "tone": STATE_TONE[key], "why": why})
     work = [t for t in tasks if t["side"] and not t["milestone"]]
@@ -343,7 +331,7 @@ def status_of(data: dict[str, Any], company: str, t0: date) -> dict[str, Any]:
 async def _status(ctx: Ctx, plan_id: UUID) -> dict[str, Any]:
     data = await ctx.call_system("flow.plan_status_rows", plan_id=plan_id)
     if data["plan"] is None or data["plan"]["status"] == "cancelled":
-        raise NotFound("Kế hoạch không còn")
+        raise NotFound("Dự án không còn")
     return status_of(data, await ctx.company(), today())
 
 
@@ -365,20 +353,20 @@ def minutes(s: dict[str, Any]) -> str:
 
 
 class StatusView(Input):
-    once_link: str = field("Kế hoạch", hidden=True, max_length=200)   # "<mã kế hoạch>" hoặc "<mã kế hoạch>:<mã link>" ngay sau khi tạo link
+    once_link: str = field("Dự án", hidden=True, max_length=200)   # "<mã dự án>" hoặc "<mã dự án>:<mã link>" ngay sau khi tạo link
 
 
-@m.query("plan_report", resource="flow", title="Tình hình gửi đối tác")
+@m.query("plan_report", needs=PROJECT, resource="flow", title="Tình hình gửi đối tác")
 async def plan_report(ctx: Ctx, inp: StatusView) -> dict[str, Any]:
     """Đúng những gì đối tác thấy qua link, cộng biên bản tuần để chép gửi: các mốc, việc đang chờ từng bên, việc tuần tới, hạn đã dời vì sao. Người phụ trách / quản lý."""
     pid_s, _, token = inp.once_link.partition(":")
     try:
         pid = UUID(pid_s)
     except ValueError as e:
-        raise NotFound("Không thấy kế hoạch") from e
+        raise NotFound("Không thấy dự án") from e
     p = await ctx.one("SELECT id, core.can_see('flow', owner_id, team_id) AS runs FROM flow.plans WHERE id = %s", (pid,))
     if p is None or not p["runs"]:
-        raise NotFound("Không thấy kế hoạch (hoặc bạn không phụ trách)")
+        raise NotFound("Không thấy dự án (hoặc bạn không phụ trách)")
     s = await _status(ctx, pid)
     live = await links.current(ctx, LINK, pid)
     ref = {"plan_id": str(pid)}
@@ -410,7 +398,7 @@ async def plan_report(ctx: Ctx, inp: StatusView) -> dict[str, Any]:
            ([ui.act("flow.baseline_plan", "Chốt lại hạn gốc" if s["baseline_on"] else "Chốt hạn gốc", ref)] if not s["closed"] else []) + \
            ([ui.act("flow.unshare_plan", "Tắt link", ref, "destructive")] if live else []) if ctx.p.can("flow", "write") else []
     return ui.card(s["title"], blocks, subtitle=f"Tính tới {s['as_of']:%d/%m/%Y}" + (f" · hạn gốc chốt {s['baseline_on']:%d/%m/%Y}" if s["baseline_on"] else " · chưa chốt hạn gốc"),
-                   icon="person.2.badge.gearshape", actions=acts, open=[{"title": "Mở kế hoạch", **_plan_open(pid)}])
+                   icon="person.2.badge.gearshape", actions=acts, open=[{"title": "Mở dự án", **_plan_open(pid)}])
 
 
 def _task_line(t: dict[str, Any], side: bool = False) -> dict[str, Any]:
@@ -420,8 +408,8 @@ def _task_line(t: dict[str, Any], side: bool = False) -> dict[str, Any]:
             "badge": "Quá hạn" if t["late"] else ("Đang làm" if t["doing"] else "Chưa làm"), "tone": "bad" if t["late"] else ("accent" if t["doing"] else "muted")}
 
 
-@m.command("share_plan", subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Tạo link gửi đối tác", agent="deny", shows=("flow.plan_report", "once_link"),
-           effect="Ai có link đều xem được trang tình hình, không cần đăng nhập. Link cũ của kế hoạch này ngừng chạy.",
+@m.command("share_plan", needs=PROJECT, subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Tạo link gửi đối tác", agent="deny", shows=("flow.plan_report", "once_link"),
+           effect="Ai có link đều xem được trang tình hình, không cần đăng nhập. Link cũ của dự án này ngừng chạy.",
            reversible="Tắt link bất cứ lúc nào")
 async def share_plan(ctx: Ctx, inp: BaselineIn) -> dict[str, Any]:
     """Trang chỉ đọc: mốc, việc có ghi bên thực hiện, hạn đã dời. Không người làm, không ghi chú, không trao đổi, không việc nội bộ."""
@@ -430,14 +418,14 @@ async def share_plan(ctx: Ctx, inp: BaselineIn) -> dict[str, Any]:
     return {"once_link": f"{p['id']}:{token}", "summary": f"Đã tạo link tình hình của “{p['title']}”"}
 
 
-@m.command("unshare_plan", subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Tắt link gửi đối tác", agent="deny", reversible="Tạo link mới")
+@m.command("unshare_plan", needs=PROJECT, subject=(PLAN_SUBJECT, "plan_id"), resource="flow", title="Tắt link gửi đối tác", agent="deny", reversible="Tạo link mới")
 async def unshare_plan(ctx: Ctx, inp: BaselineIn) -> dict[str, Any]:
     p = await _run_plan(ctx, inp.plan_id, still_open=False)
     if not await links.revoke(ctx, LINK, p["id"]):
-        raise Invalid("Kế hoạch chưa có link nào")
+        raise Invalid("Dự án chưa có link nào")
     return {"summary": f"Đã tắt link của “{p['title']}”"}
 
 
-@m.query("link_view", resource="flow", title="Tình hình kế hoạch (đối tác xem qua link)", public=LINK, agent="deny")
+@m.query("link_view", needs=PROJECT, resource="flow", title="Tình hình dự án (đối tác xem qua link)", public=LINK, agent="deny")
 async def link_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return await _status(ctx, await ctx.val("SELECT core.link_ref()"))

@@ -88,14 +88,14 @@ Quan hệ không phải một cây ánh xạ 1–1: một Pack có nhiều Modul
 | Từ | Trong code / thiết kế | Nghĩa và ranh giới |
 |---|---|---|
 | Việc | `flow.tasks` | Đơn vị hành động giao cho người / đội. Tên gọi chung “việc” trên giao diện không có nghĩa mọi nguồn cùng nằm trong bảng này |
-| Kế hoạch | `flow.plans` | Mục tiêu / mốc và các đầu việc phối hợp, có thể xuyên phòng |
+| Dự án | `flow.plans`, gói `project` (0297) | Công việc có đích và hạn chung, gồm nhiều việc của nhiều người, có thể xuyên phòng hoặc làm cùng đối tác. Việc trong dự án là CÙNG một `flow.tasks`: người được giao vẫn thấy ở mục Việc. Trong code giữ tên `plan` |
 | Hồ sơ theo chặng | `flow.cases` | Tiến trình có mẫu, chặng và mục kiểm / bằng chứng |
 | Việc nhờ | `flow.requests` | Giao tiếp nhận / từ chối / bàn giao giữa phòng, khác task nội bộ thông thường |
 | Việc theo dõi | `work.items` | Trách nhiệm kiểm điều kiện qua nhiều ngày, có thức theo sự kiện, thử lại và xử lý ngoại lệ. Loại việc do gói khai (`Module.work_kind`); loại `case` của gói nền = trợ lý cầm một hồ sơ theo chặng (0142) |
 | Workflow bền | DBOS + trạng thái nghiệp vụ | Giữ nhịp chờ / tiếp tục / phục hồi; trạng thái nghiệp vụ vẫn ở bảng của module. Không đồng nghĩa một lượt chat dài |
 | Bộ kiểm | Checker / `Module.checker` | Code đọc dữ kiện để đánh giá điều kiện nghiệp vụ. Sự kiện chỉ kích kiểm lại, không tự chứng minh hoàn thành |
 | Xong khi (điều kiện xong) | `flow.tasks.done_check` / `done_when` (0117) | Việc gắn một bộ kiểm đọc đối tượng của việc: chỉ đóng khi bộ kiểm báo đạt, người không bấm "Xong"; căn cứ mất ⇒ việc mở lại. Tuỳ chọn từng việc — việc không có bộ kiểm vẫn tự báo |
-| Cách đóng việc | `flow.tasks.done_by`: `self` / `evidence` / `override` | Tự báo · có bằng chứng (bộ kiểm đạt) · ngoại lệ (đóng không cần bằng chứng, qua chuỗi duyệt, ghi ai xin, ai duyệt, vì sao). Tiến độ kế hoạch đếm tách ba loại |
+| Cách đóng việc | `flow.tasks.done_by`: `self` / `evidence` / `override` | Tự báo · có bằng chứng (bộ kiểm đạt) · ngoại lệ (đóng không cần bằng chứng, qua chuỗi duyệt, ghi ai xin, ai duyệt, vì sao). Tiến độ dự án đếm tách ba loại |
 | Căn cứ | Basis | Tập dữ kiện / phiên bản làm cơ sở cho đề xuất hoặc quyết định; thay đổi thì phải kiểm lại theo luật |
 | Vết | Trace | Liên kết các bước để truy nguyên. Không tự bảo đảm chống lặp |
 | Khoá chống lặp | Idempotency key | Nhận diện cùng một yêu cầu / tác động để thử lại không sinh tác động thứ hai; vẫn cần xử lý đồng thời ở ranh giới ghi |

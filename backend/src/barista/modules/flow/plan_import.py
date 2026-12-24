@@ -1,11 +1,11 @@
-"""NHẬP KẾ HOẠCH TỪ EXCEL (0222 §15/11) — ``flow.import_plan``: cả file kế hoạch là MỘT lần gọi (``ImportTable``), qua đúng màn nhập tự khớp (0226).
+"""NHẬP DỰ ÁN TỪ EXCEL (0222 §15/11) — ``flow.import_plan``: cả file dự án là MỘT lần gọi (``ImportTable``), qua đúng màn nhập tự khớp (0226).
 
 Phần hiểu file (WBS → giai đoạn, việc trước, số ngày → ngày, khớp việc đã có) là hàm thuần ở ``plan_logic``; ở đây chỉ nạp dữ liệu (lịch công ty, việc đã có, người giao được),
-kiểm quyền, GHI (kế hoạch mới nếu chưa chọn kế hoạch, việc mới, việc cập nhật, phụ thuộc) và trả bản xem trước. Chạy thử = chính lệnh này trong điểm lưu.
+kiểm quyền, GHI (dự án mới nếu chưa chọn dự án, việc mới, việc cập nhật, phụ thuộc) và trả bản xem trước. Chạy thử = chính lệnh này trong điểm lưu.
 
 * Nhập lại file đã sửa ⇒ CẬP NHẬT việc cũ (khớp theo mã dòng + tên, rồi tên, rồi mã WBS): đổi ngày / người / giai đoạn / việc trước / tên / ghi chú / trạng thái theo file
-  (ô trống = giữ nguyên). Việc đã xong / huỷ giữ nguyên. Việc trong kế hoạch mà file không còn nhắc tới KHÔNG bị xoá — chỉ liệt kê.
-* Ngày trong file giữ nguyên (kể cả đã qua — kế hoạch đang chạy có việc quá hạn là thật), KHÔNG dời theo ngày nghỉ; ngày thiếu mới tính, theo lịch làm việc công ty.
+  (ô trống = giữ nguyên). Việc đã xong / huỷ giữ nguyên. Việc trong dự án mà file không còn nhắc tới KHÔNG bị xoá — chỉ liệt kê.
+* Ngày trong file giữ nguyên (kể cả đã qua — dự án đang chạy có việc quá hạn là thật), KHÔNG dời theo ngày nghỉ; ngày thiếu mới tính, theo lịch làm việc công ty.
 """
 
 from datetime import date, datetime, time, timedelta
@@ -14,14 +14,14 @@ from uuid import UUID
 
 from barista.api import Ctx, ImportTable, Input, Invalid, NotFound, business_calendar, field, today, ui, zone
 from barista.kernel import imports as kernel_imports
-from barista.modules.flow import TASK_STATUS, _plan_open, m, moves, plan_template
+from barista.modules.flow import PROJECT, TASK_STATUS, _plan_open, m, moves, plan_template
 from barista.modules.flow.plan_logic import Built, Item, Row, WorkDays, build, match_existing, parse_iso
 from barista.modules.flow.schedule_rules import find_cycle
 from barista.modules.flow.tasks import _calendar_of, _candidates, _lock_plan
 from barista.modules.flow.timeline import _frame, _off
 
 MAX_IMPORT_TASKS = 500
-# "Tải mẫu Excel" ở màn nhập: kế hoạch mẫu trọn vẹn (giai đoạn, WBS, việc trước, số ngày, mốc) thay mẫu tự sinh một dòng — người và trợ lý AI đọc là hiểu cách điền
+# "Tải mẫu Excel" ở màn nhập: dự án mẫu trọn vẹn (giai đoạn, WBS, việc trước, số ngày, mốc) thay mẫu tự sinh một dòng — người và trợ lý AI đọc là hiểu cách điền
 kernel_imports.TEMPLATES["flow.import_plan"] = plan_template.build
 
 
@@ -40,20 +40,20 @@ class PlanImportRow(Input):
                                 help="Tên, email hoặc chữ viết tắt — máy khớp vào người trong công ty; để trống = chưa giao")
     after: str = field("Việc trước", "", max_length=300, help="STT / WBS / ID của việc phải xong trước: 3, 1.2, 3FS+2d, 5SS-1 — cách nhau dấu ; hoặc ,")
     percent: str = field("% hoàn thành", "", max_length=20, help="0–100 hoặc 0–1; 100 = đã xong")
-    side: str = field("Bên thực hiện", "", max_length=60, help="Kế hoạch làm cùng đối tác: tên bên làm việc này. Trống = việc nội bộ",
+    side: str = field("Bên thực hiện", "", max_length=60, help="Dự án làm cùng đối tác: tên bên làm việc này. Trống = việc nội bộ",
                       aliases=("Bên thực hiện", "Bên phụ trách", "Bên làm", "Bên chịu trách nhiệm", "Đơn vị thực hiện"))
     phase: str = field("Giai đoạn", "", max_length=60, help="Nếu file có cột giai đoạn riêng; không thì lấy từ dòng nhóm (WBS) cha")
     notes: str = field("Ghi chú", "", kind="textarea", max_length=4000, aliases=("Kết quả kiểm được", "Kết quả cần đạt", "Tiêu chí", "Tiêu chí nghiệm thu", "Kết quả bàn giao"))
 
 
 class ImportPlan(Input):
-    plan_id: UUID | None = field("Kế hoạch", None, hidden=True, placeholder="Tạo kế hoạch mới từ file")
-    plan_title: str = field("Tên kế hoạch", "", hidden=True, max_length=200)
+    plan_id: UUID | None = field("Dự án", None, hidden=True, placeholder="Tạo dự án mới từ file")
+    plan_title: str = field("Tên dự án", "", hidden=True, max_length=200)
     tasks: list[PlanImportRow] = field("Các việc")
 
 
 def _done_at(due: Any) -> datetime | None:
-    """Giờ xong của việc file ghi ĐÃ XONG: cuối ngày hạn nếu hạn đã qua (việc xong từ trước, không phải lúc nhập — tính tốc độ / dự báo của kế hoạch theo
+    """Giờ xong của việc file ghi ĐÃ XONG: cuối ngày hạn nếu hạn đã qua (việc xong từ trước, không phải lúc nhập — tính tốc độ / dự báo của dự án theo
     ngày làm thật); hạn hôm nay / tương lai / không có ⇒ None (= lúc nhập)."""
     d = due if isinstance(due, date) else parse_iso(due) if isinstance(due, str) else None
     return datetime.combine(d, time(17, 0), tzinfo=zone()) if d and d < today() else None
@@ -83,25 +83,25 @@ def _row_of(r: PlanImportRow) -> Row:
     return Row(r.line, r.title, r.code, r.row_id, r.level, r.start_on, r.due_on, r.duration, r.assignee_email.strip().lower(), r.after, r.percent, r.phase, r.notes, r.side)
 
 
-@m.command("import_plan", subject=("flow.plan", "plan_id"), resource="flow", title="Nhập kế hoạch từ Excel", importable=True, agent="deny",
+@m.command("import_plan", needs=PROJECT, subject=("flow.plan", "plan_id"), resource="flow", title="Nhập dự án từ Excel", importable=True, agent="deny",
            import_table=ImportTable("tasks", preset=("plan_id", "plan_title")))
 async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
-    """Nhập một bảng việc (WBS, hạng mục, bắt đầu / kết thúc, số ngày, người phụ trách, việc trước, % hoàn thành) thành kế hoạch — hoặc cập nhật kế hoạch đã chọn từ
+    """Nhập một bảng việc (WBS, hạng mục, bắt đầu / kết thúc, số ngày, người phụ trách, việc trước, % hoàn thành) thành dự án — hoặc cập nhật dự án đã chọn từ
     file đã sửa. Không bao giờ xoá việc. Người nhận phải thuộc phạm vi giao việc của người nhập."""
     if not 1 <= len(inp.tasks) <= MAX_IMPORT_TASKS:
         raise Invalid(f"File cần 1–{MAX_IMPORT_TASKS} dòng việc")
     plan: dict[str, Any] | None = None
     plan_id = inp.plan_id
-    if plan_id is None and inp.plan_title.strip():   # bấm đúp / nhập lại ngay: kế hoạch cùng tên chính người này vừa tạo ⇒ cập nhật nó, không sinh bản thứ hai
+    if plan_id is None and inp.plan_title.strip():   # bấm đúp / nhập lại ngay: dự án cùng tên chính người này vừa tạo ⇒ cập nhật nó, không sinh bản thứ hai
         plan_id = await ctx.val("""SELECT id FROM flow.plans WHERE created_by = %s AND status = 'open' AND lower(title) = lower(%s)
                                    AND created_at > now() - interval '10 minutes' ORDER BY created_at DESC LIMIT 1""", (ctx.p.user_id, inp.plan_title.strip()[:200]))
     if plan_id:
         await _lock_plan(ctx, plan_id)
         plan = await ctx.one("SELECT id, title, due_on, team_id, owner_id, status, baseline_at FROM flow.plans WHERE id = %s", (plan_id,))
         if plan is None:
-            raise NotFound("Không thấy kế hoạch")
+            raise NotFound("Không thấy dự án")
         if plan["status"] != "open":
-            raise Invalid("Kế hoạch đã đóng / huỷ — mở lại trước khi nhập")
+            raise Invalid("Dự án đã đóng / huỷ — mở lại trước khi nhập")
     cal = await _calendar_of(ctx, None)
     rows = [_row_of(r) for r in inp.tasks]
     built: Built = build(rows, await _off_days(ctx, cal, rows))
@@ -134,7 +134,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
             continue
         plan_ops.append(op)
 
-    # ---- chu trình trên CẢ đồ thị kế hoạch (kể cả việc ngoài file / việc người nhập không thấy) ----
+    # ---- chu trình trên CẢ đồ thị dự án (kể cả việc ngoài file / việc người nhập không thấy) ----
     graph: dict[Any, list[Any]] = {}
     if plan:
         for g in await ctx.call_system("flow.plan_task_graph", plan_id=plan["id"]):
@@ -159,10 +159,10 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
         homes = [await ctx.home_team(people[t.row.assignee]["id"]) for t in ok_tasks if t.row.assignee]
         top = max(set(homes), key=homes.count) if homes else None
         team = top or await ctx.home_team(ctx.p.user_id)
-        # người phụ trách = NGƯỜI NHẬP file (họ cầm kế hoạch này — vd quản lý dự án nhập kế hoạch nhiều phòng), không phải trưởng nhóm của phòng
-        # có nhiều việc nhất (27/11: nhập kế hoạch triển khai, cột "Phụ trách" ra một trưởng nhóm không liên quan). Đổi người phụ trách sau: sửa kế hoạch.
+        # người phụ trách = NGƯỜI NHẬP file (họ cầm dự án này — vd quản lý dự án nhập dự án nhiều phòng), không phải trưởng nhóm của phòng
+        # có nhiều việc nhất (27/11: nhập dự án triển khai, cột "Phụ trách" ra một trưởng nhóm không liên quan). Đổi người phụ trách sau: sửa dự án.
         owner = ctx.p.user_id
-        title = inp.plan_title.strip() or "Kế hoạch nhập từ Excel"
+        title = inp.plan_title.strip() or "Dự án nhập từ Excel"
         pid = await ctx.val("INSERT INTO flow.plans (title, goal, owner_id, team_id, due_on, created_by) VALUES (%s, '', %s, %s, %s, %s) RETURNING id",
                             (title[:200], owner, team, max(due_all) if due_all else None, ctx.p.user_id))
         plan = {"id": pid, "title": title, "due_on": max(due_all) if due_all else None, "team_id": team, "owner_id": owner}
@@ -190,7 +190,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
         if who is None:
             team_id = plan["team_id"] or await ctx.home_team(ctx.p.user_id)
             if team_id is None:
-                who = ctx.p.user_id   # chưa giao + kế hoạch không thuộc đội ⇒ người nhập giữ (ràng buộc: việc cần người hoặc đội)
+                who = ctx.p.user_id   # chưa giao + dự án không thuộc đội ⇒ người nhập giữ (ràng buộc: việc cần người hoặc đội)
         tid = await ctx.val(
             """INSERT INTO flow.tasks (title, notes, assignee_id, team_id, due_on, start_on, plan_id, origin, created_by, phase, plan_ref, side, milestone, status, done_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'done' THEN coalesce(%s, now()) END) RETURNING id""",
@@ -217,7 +217,7 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
                 args.append(val)
         if sets:
             await ctx.exec(f"UPDATE flow.tasks SET {', '.join(sets)}, updated_at = now() WHERE id = %s", (*args, op["existing"]["id"]))
-        await moves.record(ctx, op["existing"], op["set"].get("due_on"), reason="Cập nhật từ file kế hoạch")
+        await moves.record(ctx, op["existing"], op["set"].get("due_on"), reason="Cập nhật từ file Excel")
         op["id"] = op["existing"]["id"]
     real: dict[int, UUID] = {**new_ids, **{id(op["item"]): op["existing"]["id"] for op in plan_ops if op["existing"]}}
     for op in plan_ops:   # phụ thuộc: sau khi mọi việc đã có mã (cùng giao dịch; vòng đã chặn ở trên)
@@ -240,10 +240,10 @@ async def import_plan(ctx: Ctx, inp: ImportPlan) -> dict[str, Any]:
         elif op["action"] == "update" and op["moves"]:
             per_changed[uid] = per_changed.get(uid, 0) + 1
     for uid, n in per_new.items():
-        await ctx.notify([uid], kind="task", title=f"Kế hoạch “{plan['title']}”: {n} việc giao cho anh/chị", body=f"{ctx.p.name} nhập từ file kế hoạch",
+        await ctx.notify([uid], kind="task", title=f"Dự án “{plan['title']}”: {n} việc giao cho anh/chị", body=f"{ctx.p.name} nhập từ file Excel",
                          push=f"Anh/chị có {n} việc mới", open=_plan_open(pid))
     for uid, n in per_changed.items():
-        await ctx.notify([uid], kind="task", title=f"Kế hoạch “{plan['title']}”: {n} việc của anh/chị đổi lịch", body=f"{ctx.p.name} cập nhật từ file kế hoạch",
+        await ctx.notify([uid], kind="task", title=f"Dự án “{plan['title']}”: {n} việc của anh/chị đổi lịch", body=f"{ctx.p.name} cập nhật từ file Excel",
                          open=_plan_open(pid))
     if is_new:
         ctx.emit("flow.plan_created", plan_id=pid, tasks=len(plan_ops))
@@ -322,7 +322,7 @@ def _decide(t: Item, e: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
 
 async def _preview_gantt(ctx: Ctx, built: Built, by_item: dict[int, dict[str, Any]], plan: dict[str, Any], names: dict[str, str],
                          missing: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Gantt của kế hoạch SAU khi nhập (bản xem trước): đúng khối ``timeline`` của thẻ kế hoạch — nhóm theo giai đoạn, mũi tên việc trước, mốc kế hoạch, ngày nghỉ.
+    """Gantt của dự án SAU khi nhập (bản xem trước): đúng khối ``timeline`` của thẻ dự án — nhóm theo giai đoạn, mũi tên việc trước, mốc dự án, ngày nghỉ.
     Thanh tô theo việc sẽ làm gì: thêm mới / cập nhật (nhãn trạng thái nói rõ), lỗi đỏ, giữ nguyên xám."""
     t0 = today()
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -330,7 +330,7 @@ async def _preview_gantt(ctx: Ctx, built: Built, by_item: dict[int, dict[str, An
         op = by_item.get(id(t))
         action = "invalid" if t.error or op is None else op["action"]
         e = (op or {}).get("existing") or {}
-        t_start, t_due = t.start or e.get("start_on"), t.due or e.get("due_on")   # kế hoạch SAU khi nhập: ô file bỏ trống thì giữ ngày đang có
+        t_start, t_due = t.start or e.get("start_on"), t.due or e.get("due_on")   # dự án SAU khi nhập: ô file bỏ trống thì giữ ngày đang có
         start = t_start or t_due or t0
         tone = {"create": "accent", "update": "ok", "skip": "muted", "invalid": "bad"}[action]
         what = {"create": "Thêm mới", "update": "Cập nhật: " + ", ".join(d["field"] for d in (op or {}).get("diff", [])[:3]), "skip": "Giữ nguyên", "invalid": "Lỗi"}[action]
@@ -343,7 +343,7 @@ async def _preview_gantt(ctx: Ctx, built: Built, by_item: dict[int, dict[str, An
             item["kind"] = "milestone"
             item["start"] = t.due.isoformat() if t.due else item["start"]
         groups.setdefault(t.phase or "Chưa xếp giai đoạn", []).append(item)
-    for n, e in enumerate(missing[:60]):   # việc còn trong kế hoạch mà file không nhắc tới: vẫn nằm đó (xám), không bị xoá
+    for n, e in enumerate(missing[:60]):   # việc còn trong dự án mà file không nhắc tới: vẫn nằm đó (xám), không bị xoá
         s0 = e["start_on"] or e["due_on"] or t0
         item = ui.tl_item(f"x{n}", e["title"], s0, e["due_on"], tone="muted", status="Không còn trong file — giữ nguyên",
                           who=names.get((e.get("email") or "").lower(), ""), dates=f"hạn {e['due_on']:%d/%m}" if e["due_on"] else "chưa có hạn")
@@ -352,12 +352,12 @@ async def _preview_gantt(ctx: Ctx, built: Built, by_item: dict[int, dict[str, An
         return None
     dated = [date.fromisoformat(i["start"]) for g in groups.values() for i in g]
     ends = [date.fromisoformat(i["end"]) for g in groups.values() for i in g if i["end"]]
-    mile = [ui.tl_milestone(plan["due_on"], "Hạn kế hoạch")] if plan.get("due_on") else []
+    mile = [ui.tl_milestone(plan["due_on"], "Hạn dự án")] if plan.get("due_on") else []
     lo, hi, note = _frame(dated, [*ends, *([plan["due_on"]] if plan.get("due_on") else [])], t0)
     # giữ THỨ TỰ CỦA FILE (cột tên có mã WBS: 2.1 trước 2.2), không xếp lại theo ngày — xếp theo ngày làm 2.2 nhảy lên trước 2.1, trông như nhập lộn
     gs = [ui.tl_group(f"g{i}", name, items, subtitle="giai đoạn" if not name.startswith("Chưa xếp") else "")
           for i, (name, items) in enumerate(groups.items())]
-    return ui.b_timeline(gs, today=t0, start=lo, end=hi, title="Kế hoạch sau khi nhập", milestones=mile, off=await _off(ctx, lo, hi), note=note)
+    return ui.b_timeline(gs, today=t0, start=lo, end=hi, title="Dự án sau khi nhập", milestones=mile, off=await _off(ctx, lo, hi), note=note)
 
 
 async def _report(ctx: Ctx, built: Built, ops: list[dict[str, Any]], bad: list[dict[str, Any]], missing: list[dict[str, Any]], plan: dict[str, Any], is_new: bool, cal: str,
@@ -387,7 +387,7 @@ async def _report(ctx: Ctx, built: Built, ops: list[dict[str, Any]], bad: list[d
     if computed:
         notes.append(f"{computed} việc có ngày do máy tính từ số ngày / việc trước — bấm vào dòng để xem.")
     if moved:
-        notes.append(f"Hạn kế hoạch dời từ {_fmt(moved[0])} sang {_fmt(moved[1])} vì file có việc hạn muộn hơn.")
+        notes.append(f"Hạn dự án dời từ {_fmt(moved[0])} sang {_fmt(moved[1])} vì file có việc hạn muộn hơn.")
     notes += built.notes
     phases: dict[str, dict[str, Any]] = {}
     tasks_view = []

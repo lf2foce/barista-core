@@ -6,7 +6,7 @@ import { Pill } from "@/components/primitives";
 import { decodeTimeline } from "@/lib/decode";
 import type { ImportPlanReport, PlanImportView } from "@/lib/types";
 
-// Bản xem trước khi nhập KẾ HOẠCH từ Excel (ADR 0222 §15/11): kế hoạch sẽ trông thế nào SAU khi nhập — Gantt đúng khối của thẻ kế hoạch (server dựng: giai đoạn, mũi tên
+// Bản xem trước khi nhập DỰ ÁN từ Excel (ADR 0222 §15/11): dự án sẽ trông thế nào SAU khi nhập — Gantt đúng khối của trang dự án (server dựng: giai đoạn, mũi tên
 // việc trước, ngày tính từ số ngày, mốc, ngày nghỉ), việc nào thêm / đổi / giữ nguyên, lưu ý, việc không còn trong file. Chỉ vẽ; mọi phép hiểu file làm ở server.
 
 const ACTION: Record<
@@ -42,19 +42,19 @@ export function PlanImportPreview({
     <div className="flex flex-col gap-3">
       {view.target.new ? (
         <label className="flex items-center gap-2">
-          <span className="t14m shrink-0">Kế hoạch mới:</span>
+          <span className="t14m shrink-0">Dự án mới:</span>
           <input
-            aria-label="Tên kế hoạch mới"
+            aria-label="Tên dự án mới"
             className={INPUT}
             value={title}
             maxLength={200}
             onChange={(e) => onTitle(e.target.value)}
-            placeholder="Tên kế hoạch"
+            placeholder="Tên dự án"
           />
         </label>
       ) : (
         <p className="t14">
-          <span className="t14m">Cập nhật kế hoạch:</span> {view.target.title}
+          <span className="t14m">Cập nhật dự án:</span> {view.target.title}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -74,11 +74,11 @@ export function PlanImportPreview({
           </span>
         ) : null}
       </div>
-      {/* NHÌN LÀ HIỂU (27/11): tên kế hoạch · số việc · Gantt rồi nút Nhập. Câu tóm tắt + ghi chú cách máy tính ngày gấp vào "Máy đã làm gì" — cần mới mở */}
+      {/* NHÌN LÀ HIỂU (27/11): tên dự án · số việc · Gantt rồi nút Nhập. Câu tóm tắt + ghi chú cách máy tính ngày gấp vào "Máy đã làm gì" — cần mới mở */}
       {gantt ? (
         <div
           className="max-h-[360px] overflow-auto rounded-xl"
-          aria-label="Kế hoạch sau khi nhập"
+          aria-label="Dự án sau khi nhập"
         >
           <TimelineBlock data={gantt} onOpen={() => undefined} />
         </div>
@@ -100,7 +100,7 @@ export function PlanImportPreview({
       {view.missing.length ? (
         <p className="t12 rounded-lg border border-border px-3 py-2">
           <span className="t14m">
-            {view.missing.length} việc có trong kế hoạch nhưng không còn trong
+            {view.missing.length} việc có trong dự án nhưng không còn trong
             file — giữ nguyên, không xoá:
           </span>{" "}
           <span className="select-text text-muted-foreground">
