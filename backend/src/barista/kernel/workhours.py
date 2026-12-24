@@ -59,15 +59,15 @@ def next_open(at: datetime, h: Hours) -> datetime:
 def add_working_minutes(at: datetime, minutes: int, h: Hours) -> datetime:
     """Hạn = ``at`` + ``minutes`` phút LÀM VIỆC. 0 phút = ngay lúc đồng hồ bắt đầu chạy."""
     cur = next_open(at, h)
-    left = minutes
+    left = timedelta(minutes=minutes)
     while True:
         w = _window(cur, h)
         assert w is not None
-        room = int((w[1] - cur).total_seconds() // 60)
+        room = w[1] - cur   # tính cả giây lẻ: cắt tròn phút ở mỗi lần đóng cửa / qua nửa đêm (ca 24 giờ) làm hạn trễ tới một phút
         if left <= room:
-            return cur + timedelta(minutes=left)
+            return cur + left
         left -= room
-        cur = next_open(w[1] + timedelta(seconds=1), h)
+        cur = next_open(w[1], h)
 
 
 def is_open(at: datetime, h: Hours) -> bool:

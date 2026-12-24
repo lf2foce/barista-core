@@ -74,6 +74,7 @@ def test_working_clock_skips_nights_and_sundays() -> None:
     fri_evening = _vn(2026, 11, 6, 17, 50)       # 06/11/2026 là thứ Sáu
     assert add_working_minutes(fri_evening, 5, h) == _vn(2026, 11, 6, 17, 55)
     assert add_working_minutes(fri_evening, 20, h) == _vn(2026, 11, 7, 8, 40)    # 10 phút còn lại + 10 phút sáng T7
+    assert add_working_minutes(fri_evening + timedelta(seconds=40), 20, h) == _vn(2026, 11, 7, 8, 40) + timedelta(seconds=40)
     sat_evening = _vn(2026, 11, 7, 19, 0)
     assert next_open(sat_evening, h) == _vn(2026, 11, 9, 8, 30)                  # bỏ Chủ nhật
     assert add_working_minutes(sat_evening, 15, h) == _vn(2026, 11, 9, 8, 45)
@@ -87,6 +88,9 @@ def test_working_hours_must_be_sane() -> None:
     with pytest.raises(ValueError):
         Hours((), 0, 1440)
     assert add_working_minutes(_vn(2026, 11, 8, 3, 0), 30, Hours((1, 2, 3, 4, 5, 6, 7), 0, 1440)) == _vn(2026, 11, 8, 3, 30)
+    # giây lẻ không mất khi qua nửa đêm (ca 24 giờ)
+    late = _vn(2026, 11, 8, 23, 52) + timedelta(seconds=40)
+    assert add_working_minutes(late, 30, Hours((1, 2, 3, 4, 5, 6, 7), 0, 1440)) == late + timedelta(minutes=30)
 
 
 # ── Chia ──
