@@ -187,6 +187,32 @@ async def test_money_lands_on_the_bank_account_it_moved_through(co: dict[str, An
     assert [r["bank"]["code"] for r in mine] == ["NHA", "NHA"] and sum(r["amount_vnd"] for r in mine) == 0
 
 
+async def test_a_receipt_typed_in_first_takes_the_bank_account_of_the_statement_line_loaded_later(co: dict[str, Any]) -> None:
+    kt, was = co["kt"], await _banks(co)
+
+    async def typed(amount: int) -> str:
+        ref = f"FI{uuid.uuid4().hex[:8]}"
+        await ok(kt, "acct.record_payment", code=await _issue(kt, "Khách Dung", amount, issued=today(), due=today()), amount_vnd=amount, bank_ref=ref)
+        return ref
+
+    async def statement(ref: str, amount: int, account: str) -> None:
+        out = await ok(kt, "acct.add_statement_line", received_on=today().isoformat(), amount_vnd=amount, memo="thu", bank_ref=ref, bank_account=account)
+        assert out["review"]["verdict"] == "duplicate"                              # không ghi tiền lần hai
+
+    ref = await typed(4_000_000)
+    assert _moved(was, await _banks(co)) == {"?": 4_000_000}
+    await statement(ref, 4_000_000, "NHB")
+    assert _moved(was, await _banks(co)) == {"NHB": 4_000_000}
+    await statement(ref, 4_000_000, "NHA")                                          # đã biết tài khoản ⇒ dòng nạp sau không đổi được
+    ref = await typed(3_000_000)
+    jid = await owner_val("""SELECT j.id FROM ledger.journals j JOIN acct.bank_lines l ON j.idempotency_key = 'acct.cashin:' || l.id WHERE l.bank_ref = %s""", (ref,))
+    await ok(kt, "acct.set_entry_bank_account", journal_id=str(jid), bank_account="NHA")
+    await statement(ref, 3_000_000, "NHB")                                          # kế toán đã ghi tài khoản khác ⇒ giữ
+    assert _moved(was, await _banks(co)) == {"NHB": 4_000_000, "NHA": 3_000_000}
+    await ok(kt, "acct.set_entry_bank_account", journal_id=str(jid), bank_account="NHB")   # và vẫn sửa lại được
+    assert _moved(was, await _banks(co)) == {"NHB": 7_000_000}
+
+
 async def test_an_entity_with_one_bank_account_needs_no_choice(co: dict[str, Any]) -> None:
     was = await _banks(co, "HAI")
     await ok(co["kt"], "acct.record_expense", category="van_phong_ct", amount_vnd=2_000_000, ref=uuid.uuid4().hex[:8], entity_code="HAI")

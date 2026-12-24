@@ -23,7 +23,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import m, pairs
 from barista.modules.acct.common import line_left, locked_message, receivable_subject
-from barista.modules.acct.ledger_detail import bank_for, tag_bank
+from barista.modules.acct.ledger_detail import bank_for, tag_bank, tag_receipt_from_statement
 from barista.modules.acct.receivables import AR_STATUS, _rest, _target
 
 # ── Tiền vào: một giao dịch ngân hàng = một dòng; phiếu thu = phần phân bổ của dòng (quyết định 0057) ──
@@ -299,6 +299,8 @@ async def add_statement_line(ctx: Ctx, inp: StatementLine) -> dict[str, Any]:
         (inp.received_on, inp.amount_vnd, inp.memo.strip(), inp.payer.strip(), inp.bank_ref.strip(), source, eid,
          account["id"] if account else None))
     if lid is None:   # cùng giao dịch đã nạp (sao kê tuần rồi sao kê tháng chồng kỳ) ⇒ không nạp, không ghi phiếu thu lần hai
+        if account:
+            await tag_receipt_from_statement(ctx, eid, inp.bank_ref, account["id"])
         return {"skipped": f"mã giao dịch {inp.bank_ref} đã nạp", "review": {"verdict": "duplicate", "note": f"Mã giao dịch {inp.bank_ref} đã nạp trước đó",
                                                                            "tag": "Đã nạp trước đó"}}
     if not code:

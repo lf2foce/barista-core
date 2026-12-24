@@ -125,6 +125,22 @@ async def tag_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank_account
         await tag_bank(ctx, jid, "out", bank_account_id)
 
 
+async def tag_receipt_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank_account_id: UUID) -> None:
+    """Chiều tiền vào: phiếu thu ghi tay trước rồi mới nạp sao kê ⇒ dòng sao kê trùng mã giao dịch nên bị bỏ qua, chỉ lấy tài khoản của nó điền vào chỗ còn
+    trống. Kế toán đã ghi tài khoản khác ở bút toán thì giữ cả hai như cũ."""
+    lid = await ctx.val("""SELECT id FROM acct.bank_lines WHERE direction = 'in' AND bank_ref = %s AND entity_id = %s AND bank_account_id IS NULL FOR UPDATE""",
+                        (bank_ref.strip(), entity))
+    if lid is None:
+        return
+    j = await ledger.journal(ctx, f"acct.cashin:{lid}")
+    known = await ctx.val("SELECT bank_account_id FROM acct.bank_entries WHERE journal_id = %s AND side = 'in'", (j["id"],)) if j else None
+    if known not in (None, bank_account_id):
+        return
+    await ctx.exec("UPDATE acct.bank_lines SET bank_account_id = %s WHERE id = %s", (bank_account_id, lid))
+    if j:
+        await tag_bank(ctx, j["id"], "in", bank_account_id)
+
+
 async def banks_of(ctx: Ctx, journals: Iterable[UUID]) -> dict[tuple[UUID, str], dict[str, Any]]:
     """{(bút toán gốc, phía): {code, label, bank, account_no}} — thiếu = chưa rõ tài khoản."""
     ids = list(set(journals))
