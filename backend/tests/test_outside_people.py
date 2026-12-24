@@ -5,6 +5,7 @@
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +14,8 @@ import pytest
 
 from barista import seed
 from barista.db import db
-from barista.kernel import email_login, files, links, mailer, one_time_code, ratelimit
+from barista.kernel import email_login, files, links, mailer, one_time_code, ratelimit, registry
+from barista.kernel.clock import today
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.principal import Principal
 from tests.conftest import ok, owner_val
@@ -36,9 +38,9 @@ def outbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[Outbox]:
     yield sent
 
 
-async def _company() -> Principal:
+async def _company(packs: tuple[str, ...] = ("books",)) -> Principal:
     d = f"{uuid.uuid4().hex[:6]}.ngoai.test"
-    tid = await seed.create_tenant("Trung tâm (test)", d, packs=("books",), people=[("kt1", "Kế toán Một", "bookkeeper", "KT", False)])
+    tid = await seed.create_tenant("Trung tâm (test)", d, packs=packs, people=[("kt1", "Kế toán Một", "bookkeeper", "KT", False)])
     return await seed.who(tid, "kt1", d)
 
 
@@ -218,3 +220,26 @@ async def test_what_a_guest_sends_is_bounded(photos: None, monkeypatch: pytest.M
             await files.put(ctx, PNG, "a.png", "image/png")
         with pytest.raises(Conflict):
             await files.put(ctx, PNG, "a.png", "image/png")
+
+
+# ── liên hệ vừa xác minh là của ai ──
+
+async def test_a_proved_contact_finds_the_person_and_their_wards_without_creating_anyone(monkeypatch: pytest.MonkeyPatch) -> None:
+    p, mail = await _company(("books", "directory")), _mail()
+    monkeypatch.setattr(registry, "FAMILY_CALLERS", {**registry.FAMILY_CALLERS, "identity": {"asks"}})
+    async with as_module(p, "asks") as ctx:
+        async def find(value: str) -> dict[str, list[UUID]]:
+            return await ctx.call_system("parties.family_by_contact", kind="email", value=value)
+
+        people = "SELECT count(*) FROM parties.parties"
+        before = await ctx.val(people)
+        assert await find(mail) == {"party_ids": [], "ward_ids": []} and await ctx.val(people) == before      # không thấy thì không tạo
+        mum = (await ctx.call_system("parties.ensure_person", name="Mẹ Mẫu", identifiers=[{"kind": "email", "value": mail}], source="test"))["party_id"]
+        other = (await ctx.call_system("parties.ensure_person", name="Người khác", identifiers=[{"kind": "email", "value": _mail()}], source="test"))["party_id"]
+        kid, stranger = [(await ctx.call_system("parties.add_dependant_for", guardian_party_id=g, name=n, born_on=today() - timedelta(days=9 * 365)))["party_id"]
+                         for g, n in ((mum, "Bé Mẫu"), (other, "Bé nhà khác"))]
+        got = await find(f" {mail.upper()} ")
+        assert got == {"party_ids": [mum], "ward_ids": [kid]} and stranger not in got["ward_ids"]
+    await owner_val("UPDATE parties.relations SET ended_on = core.today() WHERE party_id = %s RETURNING 1", (mum,))
+    async with as_module(p, "asks") as ctx:
+        assert await ctx.call_system("parties.family_by_contact", kind="email", value=mail) == {"party_ids": [mum], "ward_ids": []}   # thôi giám hộ thì thôi thấy

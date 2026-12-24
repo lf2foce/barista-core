@@ -183,7 +183,7 @@ def test_core_services_open_to_outside_packs_are_families_not_names():
             "acct.issue_receivable", "acct.void_receivables", "acct.receivables_for", "acct.balances_for", "acct.request_remittance",
             "work.open", "work.wake",
             # 1.14 (hai gói nữa rời lõi): định danh, đồng ý, đặt lịch, sổ công, nhật ký cuộc gọi
-            "parties.ensure_person", "parties.add_dependant_for", "parties.call_consent", "parties.consent_summary", "parties.consent_summaries",
+            "parties.ensure_person", "parties.add_dependant_for", "parties.family_by_contact", "parties.call_consent", "parties.consent_summary", "parties.consent_summaries",
             "parties.record_contact_consent", "schedule.book", "schedule.release", "schedule.resources_for", "pay.record_work",
             "crm.leads_for_phones", "crm.record_call", "crm.offering_by_code",
             # 1.16 (0186 — lõi thôi nêu tên module của gói ngành): nghĩa vụ & chi, tiền đặt tại đối tác, tra cứu sổ, cơ cấu, lead thành thương vụ, số gộp

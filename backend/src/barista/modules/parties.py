@@ -1567,6 +1567,26 @@ async def birthdays_soon(ctx: Ctx, inp: BirthdaysIn) -> list[dict[str, Any]]:
     return [{"party_ids": await _cluster(ctx, r["party_id"]), "next_on": r["next_on"]} for r in rows]
 
 
+class ContactOwner(Input):
+    kind: Literal["email", "phone"]
+    value: str = field("Liên hệ", max_length=200, audit=False)
+
+
+@m.query("family_by_contact", resource="parties", title="Người có một liên hệ và người họ đang giám hộ", internal=True, agent="deny", family="identity",
+         why="Gói khai consumes(\"identity\") cho NGƯỜI NGOÀI CÔNG TY xem phần của chính họ ở web riêng (vd người giám hộ xem phần của người mình giám hộ — ADR 0298): bên gọi đưa liên hệ mà "
+             "người đó VỪA chứng minh là của mình (barista.api.one_time_code), không bao giờ đưa liên hệ người khác gõ hộ. Chỉ đọc: khớp đúng liên hệ đã chuẩn hoá, không "
+             "tạo người, không ghi nghi trùng (khác ensure_person). Trả mã định danh của người đó và của những người họ ĐANG giám hộ (guardian_of còn hiệu lực), kể cả "
+             "định danh đã gộp; không tên, không liên hệ, không ngày sinh. Không thấy ⇒ hai danh sách rỗng.")
+async def family_by_contact(ctx: Ctx, inp: ContactOwner) -> dict[str, list[UUID]]:
+    hit = await ctx.val("""SELECT i.party_id FROM parties.identifiers i JOIN parties.parties p ON p.id = i.party_id
+                           WHERE i.kind = %s AND i.value = %s AND p.kind = 'person'""", (inp.kind, normalized(inp.kind, inp.value)))
+    if hit is None:
+        return {"party_ids": [], "ward_ids": []}
+    mine = await _cluster(ctx, hit)
+    wards = await ctx.all("SELECT DISTINCT related_party_id AS id FROM parties.relations WHERE kind = 'guardian_of' AND ended_on IS NULL AND party_id = ANY(%s)", (mine,))
+    return {"party_ids": mine, "ward_ids": list(dict.fromkeys([x for w in wards for x in await _cluster(ctx, w["id"])]))}
+
+
 @m.query("match_contacts", resource="parties", title="Liên hệ hiện hành để khớp khoá tra cứu", internal=True, agent="deny", callers=("crm",),
          why="crm giữ SĐT chính của khách làm KHOÁ TRA CỨU (một SĐT = một khách, tìm theo số) và băm liên hệ gửi chuyển đổi quảng cáo (crm.lead_match_keys): cả "
              "hai phải theo liên hệ HIỆN HÀNH ở danh mục (ADR 0270 — crm không giữ bản chép email; SĐT chính khớp lại khi nghe parties.contact_changed). Trả CHỈ "

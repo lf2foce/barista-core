@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1287 thao tác (369 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1288 thao tác (370 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -55,7 +55,7 @@
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 25 | 31 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 26 | 32 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
@@ -492,6 +492,7 @@
   - `parties.ensure_counterparty` → `identity`
   - `parties.ensure_member` → `identity`
   - `parties.ensure_person` → `identity`
+  - `parties.family_by_contact` → `identity`
   - `parties.identity_facts` → `identity`
   - `parties.invoice_seller` → `identity`
   - `parties.names` → `identity`
