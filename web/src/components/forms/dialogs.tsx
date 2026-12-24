@@ -73,7 +73,7 @@ function FormDialog({ req }: { req: FormRequest }) {
           onOpenSimilar={(id, title) => openPage("kb.document", { document_id: id }, title)}
           onDone={(m, output, spec) => {
             closeForm(req.id);
-            show(m, false, undoOfOutput(output) ?? undefined);   // lệnh có Hoàn tác ⇒ báo kèm nút Hoàn tác
+            show(m, false, undoOfOutput(output) ?? undefined, () => req.onDone?.(""));   // lệnh có Hoàn tác ⇒ báo kèm nút Hoàn tác; hoàn tác xong thẻ đang mở đọc lại
             req.onDone?.(m, output);
             if (menuChanged(output)) void reloadManifest();   // xoá app / đưa dashboard vào menu… ⇒ menu đổi ngay, tab của màn đã mất tự đóng
             // lệnh có thẻ kết quả (vd soạn bản tư vấn căn ⇒ giấy tờ vừa soạn) ⇒ mở luôn, nổi trên cùng (form có thể mở từ một hộp chi tiết)

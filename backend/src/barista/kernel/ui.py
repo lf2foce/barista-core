@@ -372,14 +372,17 @@ def _rule(op: Any, fixed: set[str]) -> dict[str, Any]:
 
 
 def act(command: str, title: str, preset: dict[str, Any] | None = None, style: str = "default", *,
-        values: dict[str, Any] | None = None, import_only: bool = False, basis: str = "", confirm: str = "") -> dict[str, Any]:
+        values: dict[str, Any] | None = None, import_only: bool = False, basis: str = "", confirm: str = "", current: bool = False) -> dict[str, Any]:
     """Nút gọi một lệnh (form mở sẵn các trường ``preset`` — cố định, ẩn). ``values``: ô ĐIỀN SẴN mà người vẫn thấy + sửa được (vd tiêu đề việc lấy
-    từ tin nhắn) — như phần trợ lý soạn sẵn trên thẻ đề xuất. Quyền / duyệt vẫn do executor — app chỉ vẽ."""
+    từ tin nhắn) — như phần trợ lý soạn sẵn trên thẻ đề xuất. ``current``: ``values`` là giá trị ĐANG CÓ của bản ghi (form sửa) ⇒ app vẽ ô
+    chữ thường, không vẽ như gợi ý của máy. Quyền / duyệt vẫn do executor — app chỉ vẽ."""
     out = {"command": command, "title": title, "style": style, "bind": {}, "preset": preset or {}, "when": {}, "importable": False}
     if import_only:
         out["import_only"] = True   # chỉ THÊM trường: nút mở thẳng màn "Nhập từ Excel" (lệnh nhập cả bảng — không có form nhập một)
     if values:
         out["values"] = values   # chỉ THÊM trường (bất biến 7): app cũ bỏ qua ⇒ form trống như trước
+        if current:
+            out["current"] = True
     if confirm:
         out["confirm"] = confirm   # câu hỏi lại của nút không có ô nào để điền (vd "Cấp số và khoá nội dung…") — nút tự nêu thắng luật chung
     elif not import_only and (op := _command_of(command)) is not None:

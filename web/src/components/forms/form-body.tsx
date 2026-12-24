@@ -159,7 +159,7 @@ export function FormBody({
         const vk = new Set(s.fields.filter((f) => !f.hidden && !(f.key in fx)).map((f) => f.key));
         // chip máy đoán: ô server điền sẵn (`values` của nút) + ô người gọi truyền vào (không tính `preset`); hộp trong thẻ đề xuất vẽ ô thường
         if (!embedded) {
-          const guessed = [...Object.keys(action.values ?? {}), ...Object.keys(initial).filter((k) => !(k in action.preset))];
+          const guessed = [...(action.current ? [] : Object.keys(action.values ?? {})), ...Object.keys(initial).filter((k) => !(k in action.preset))];
           const chip: Record<string, Chip> = {};
           for (const k of guessed) {
             const f = s.fields.find((x) => x.key === k);

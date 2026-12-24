@@ -537,7 +537,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         try {
           const r = await api.command(action.command, { ...fixedInput(action, opts.row ?? null), ...(opts.initial ?? {}) }, newKey(), action.route, action.basis);
           if (r.status === "ok") {
-            show(r.replayed ? "Đã gửi trước đó — không chạy lại" : `Đã xong: ${action.title}`, false, undoOfOutput(r.output) ?? undefined);
+            show(r.replayed ? "Đã gửi trước đó — không chạy lại" : `Đã xong: ${action.title}`, false, undoOfOutput(r.output) ?? undefined, () => opts.onDone?.(""));
             opts.onDone?.(`Đã xong: ${action.title}`, r.output);
             if (menuChanged(r.output)) void reloadManifest();
             // lệnh một chạm có thẻ kết quả (vd "Soạn đề nghị thanh toán" ⇒ giấy vừa soạn / giấy nháp đang có) ⇒ mở luôn, như khi chạy từ form

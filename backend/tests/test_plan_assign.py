@@ -181,7 +181,7 @@ async def test_late_plan_card_offers_remind_reassign_and_add_and_they_follow_the
     assert r.status == "invalid"
     board = await q(a, "flow.tasks")
     item = next(i for c in board["blocks"][1]["columns"] for i in c["items"] if i["title"] == "Việc thêm C")
-    assert item["subtitle"].startswith("Dự án Kế hoạch chậm") and item["open"]["query"] == "flow.task"   # bấm ⇒ thẻ của việc
+    assert "Dự án Kế hoạch chậm" in item["subtitle"] and item["open"]["query"] == "flow.task"   # bấm ⇒ thẻ của việc
     card = await q(a, "flow.task", **item["open"]["input"])
     assert card["open"][0]["query"] == "flow.plan"                                                      # thẻ việc dẫn về kế hoạch
 
@@ -362,7 +362,9 @@ async def test_clicking_a_task_opens_the_task_with_the_actions_the_viewer_may_ta
     mine = await ok(truonga, "flow.create_task", title="Việc mở được (test)", assignee_email=sale2.email, notes="Gọi trước 10h")
     card = await q(sale2, "flow.task", task_id=str(mine["task_id"]))
     assert card["title"] == "Việc mở được (test)" and any(b.get("title") == "Ghi chú" for b in card["blocks"])
-    assert [x["title"] for x in card["actions"]] == ["Bắt đầu làm", "Xong", "Báo kẹt", "Giao lại / dời hạn"]
+    buttons = [x["title"] for x in card["actions"]]
+    assert buttons[:5] == ["Bắt đầu làm", "Xong", "Báo kẹt", "Giao lại / dời hạn", "Sửa việc"] and "Huỷ việc" not in buttons   # được giao thì báo kẹt, không tự huỷ
+    assert [x["title"] for x in card["actions"] if x.get("instant")] == ["Bắt đầu làm", "Xong"]             # một chạm, không mở form
     team = await ok(truonga, "flow.create_task", title="Việc chung mở được (test)", team_code="KD-A")
     assert [x["title"] for x in (await q(sale2, "flow.task", task_id=str(team["task_id"])))["actions"]] == ["Nhận việc"]
     case_card = await q(truonga, "flow.case", case_id=str(await owner_val("SELECT id FROM flow.cases WHERE status = 'open' LIMIT 1")))

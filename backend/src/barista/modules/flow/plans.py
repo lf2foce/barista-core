@@ -44,7 +44,16 @@ from barista.modules.flow import (
 from barista.modules.flow.plan_health import RISK, RISK_TONE, TONE, standing
 from barista.modules.flow.requests import _file_request
 from barista.modules.flow.schedule_rules import check_schedule, find_cycle, fit_start
-from barista.modules.flow.tasks import _calendar_note, _candidates, _check_subject, _done_when, _due, _lock_plan, _ranked
+from barista.modules.flow.tasks import (
+    _calendar_note,
+    _candidates,
+    _check_subject,
+    _done_when,
+    _due,
+    _lock_plan,
+    _ranked,
+    _task_for_change,
+)
 from barista.modules.flow.timeline import plan_timeline, portfolio_timeline
 
 m.record_files(PLAN_SUBJECT, labels=("Hợp đồng", "Biên bản nghiệm thu", "Tài liệu"))   # tệp của dự án (ADR 0249)
@@ -575,6 +584,37 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
                  else [ui.act("flow.set_plan", "Mở lại dự án", {"plan_id": str(p["id"]), "status": "open"})]) if write else [],
         open=[{"title": "Gửi đối tác", "query": "flow.plan_report", "input": {"once_link": str(p["id"])}}] if p["runs"] and (marks or partner) else [],
         ask={"title": "Hỏi trợ lý về dự án này", "prompt": f"Dự án “{p['title']}”: "})
+
+
+@m.query("plan_options", needs=PROJECT, resource="flow", title="Dự án đang chạy")
+async def plan_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
+    return [{"value": str(r["id"]), "label": r["title"] + (f" · hạn {r['due_on']:%d/%m}" if r["due_on"] else "")}
+            for r in await ctx.all("SELECT id, title, due_on FROM flow.plans WHERE status = 'open' ORDER BY due_on NULLS LAST, created_at DESC LIMIT 200")]
+
+
+class AddToPlan(Input):
+    task_id: UUID = field("Việc", hidden=True)
+    plan_id: UUID = field("Dự án", options_query="flow.plan_options")
+
+
+@m.command("add_to_plan", needs=PROJECT, subject=("flow.task", "task_id"), resource="flow", title="Đưa vào dự án", risk="low")
+async def add_to_plan(ctx: Ctx, inp: AddToPlan) -> dict[str, Any]:
+    """Đưa một việc lẻ đang mở vào một dự án đang chạy: vẫn là việc đó, giữ người làm, hạn, trao đổi và tệp."""
+    await _lock_plan(ctx, inp.plan_id)   # khoá dự án trước khoá dòng việc, như mọi đường ghi khác
+    p = await ctx.one("SELECT title, due_on FROM flow.plans WHERE id = %s AND status = 'open'", (inp.plan_id,))
+    if p is None:
+        raise NotFound("Không thấy dự án đang chạy")
+    t = await _task_for_change(ctx, inp.task_id)
+    if t["plan_id"]:
+        raise Invalid("Việc này đã nằm trong một dự án")
+    if t["case_id"]:
+        raise Invalid("Việc này thuộc một hồ sơ theo quy trình, đi theo hồ sơ đó")
+    if t["status"] not in moves.OPEN:
+        raise Invalid("Việc đã xong / đã huỷ")
+    if t["due_on"] and p["due_on"] and t["due_on"] > p["due_on"]:
+        raise Invalid(f"Việc hạn {t['due_on']:%d/%m/%Y}, trễ hơn hạn dự án {p['due_on']:%d/%m/%Y}: dời hạn việc trước")
+    await ctx.exec("UPDATE flow.tasks SET plan_id = %s, updated_at = now() WHERE id = %s", (inp.plan_id, inp.task_id))
+    return {"task_id": inp.task_id, "plan_id": inp.plan_id, "summary": f"“{t['title']}” đã vào dự án “{p['title']}”"}
 
 
 @m.query("plans", needs=PROJECT, resource="flow", title="Dự án")

@@ -265,8 +265,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   function act(a: ActionSpec) {
     desk.openForm(a, {
       initial: a.preset,
-      onDone: (msg) => {
-        desk.show(msg);
+      onDone: () => {   // openForm đã báo kết quả (kèm Hoàn tác nếu có) — báo lại ở đây là đè mất nút đó
         void refresh();
         if (t.thread_id) void api.command("talk.cards_changed", { thread_id: t.thread_id }, newKey()).catch(() => undefined);
       },

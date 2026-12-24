@@ -29,7 +29,7 @@ Pack("project", "Dự án",
   cách nhau ;) ngay trong flow__propose_plan.
 - Dự án / mục tiêu tới đâu, có trễ không ⇒ flow__plans / flow__plan: nói đúng câu tình hình, ai đang giữ việc nào và các mốc trên thẻ — không tự tính số, không đoán ngày xong. Nhắc ⇒
   flow__remind_plan; giao lại / dời hạn MỘT việc ⇒ flow__adjust_task (người mới xếp trên trong flow__assignees, hạn không quá mốc); thêm việc ⇒
-  flow__create_task với plan_id; "Chờ nghiệm thu" / huỷ / mở lại ⇒ flow__set_plan (người phụ trách quyết — trợ lý soạn đề xuất).
+  flow__create_task với plan_id; việc lẻ đã có ⇒ flow__add_to_plan; "Chờ nghiệm thu" / huỷ / mở lại ⇒ flow__set_plan (người phụ trách quyết — trợ lý soạn đề xuất).
 """)
 
 m = Module("project", "Dự án", pack="project")

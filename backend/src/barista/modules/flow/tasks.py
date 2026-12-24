@@ -51,6 +51,7 @@ from barista.modules.flow import (
 from barista.modules.flow.cases import LIVE_TASK, _active_template, check_args, check_fits
 from barista.modules.flow.schedule_rules import check_schedule, fit_start
 
+WAITING = "Đang chờ"   # nhãn của việc tới ngày nhưng việc phải xong trước còn mở
 REMIND_FROM_HOUR = 8   # nhắc việc đến hạn từ 8 giờ sáng (giờ công ty)
 
 
@@ -59,6 +60,8 @@ class TaskRef(Input):
 
 
 # Lịch sử thay đổi theo trường (ADR 0246): "ai đổi hạn / giao lại việc này"
+m.tracks(TASK_SUBJECT, "title", "Tên việc")
+m.tracks(TASK_SUBJECT, "notes", "Ghi chú", empty="không ghi")
 m.tracks(TASK_SUBJECT, "assignee", "Người làm", fmt="person", empty="Đội (chưa ai nhận)")
 m.tracks(TASK_SUBJECT, "due_on", "Hạn", fmt="date", empty="không hạn")
 m.record_files(TASK_SUBJECT, labels=("Kết quả", "Bằng chứng", "Tài liệu tham khảo"))   # tệp của việc (ADR 0249)
@@ -140,11 +143,35 @@ async def _check_subject(ctx: Ctx, kind: str, sid: UUID | None) -> dict[str, Any
     return subj
 
 
+def _status_act(title: str, ref: dict[str, str], status: str, style: str = "default", *, take: bool = False) -> dict[str, Any]:
+    """Nút đổi trạng thái MỘT CHẠM: điền sẵn cả hai ô còn lại của lệnh, nếu không app mở một form hỏi "Kẹt vì" khi người ta chỉ bấm Xong."""
+    return ui.act("flow.set_task", title, {**ref, "status": status, "blocked_reason": "", "take": take}, style)
+
+
+async def _waiting(ctx: Ctx, rows: list[dict[str, Any]]) -> dict[UUID, list[str]]:
+    """Việc chưa bắt tay mà việc phải xong trước còn mở ⇒ {mã việc: [đang chờ việc nào, ai giữ]}. Trạng thái đọc trên cả dự án (việc trước có thể của
+    phòng khác); tên việc và người làm chỉ hiện khi người xem thấy việc đó (RLS), không thì chỉ nói phòng nào."""
+    ask = [r for r in rows if r["plan_id"] and r["depends_on"] and r["status"] == "todo"]
+    if not ask:
+        return {}
+    going = {t["id"]: t for t in await ctx.call_system("flow.plan_tasks", plan_ids=list({r["plan_id"] for r in ask})) if t["status"] in moves.OPEN}
+    seen = {r["id"]: r for r in await ctx.all("""SELECT t.id, t.title, t.assignee_id, u.name AS who FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
+                                                 WHERE t.id = ANY(%s)""", (list({d for r in ask for d in r["depends_on"] if d in going}),))}
+
+    def name(d: UUID) -> str:
+        if s := seen.get(d):
+            return f"“{s['title']}”" + (f" ({s['who']})" if s["who"] and s["assignee_id"] != ctx.p.user_id else "")
+        return f"“{going[d]['mark']}”" if going[d]["mark"] else f"việc của {going[d]['team'] or 'phòng khác'}"
+
+    out = {r["id"]: [name(d) for d in r["depends_on"] if d in going] for r in ask}
+    return {k: v for k, v in out.items() if v}
+
+
 @m.query("task", resource="flow", title="Việc")
 async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     """Một việc: trạng thái, hạn, người làm, ghi chú; nút đổi trạng thái / giao lại theo quyền người xem; dẫn về hồ sơ / dự án chứa nó."""
     t = await ctx.one("""SELECT t.*, u.name AS who, tm.name AS team, c.title AS case_title, c.historical, pl.title AS plan_title, cb.name AS by_name,
-                                core.can_see('flow', pl.owner_id, pl.team_id) AS runs
+                                core.can_see('flow', pl.owner_id, pl.team_id) AS runs, EXISTS (SELECT 1 FROM flow.plans WHERE status = 'open') AS some_plan
                          FROM flow.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id LEFT JOIN core.teams tm ON tm.id = t.team_id
                          LEFT JOIN flow.cases c ON c.id = t.case_id LEFT JOIN flow.plans pl ON pl.id = t.plan_id
                          LEFT JOIN core.users cb ON cb.id = t.created_by WHERE t.id = %s""", (inp.task_id,))
@@ -162,6 +189,9 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
         blocks.append(await _done_when_block(ctx, t))
     if t["status"] == "blocked" and t["blocked_reason"]:
         blocks.append(ui.b_callout("bad", "Đang kẹt", t["blocked_reason"]))
+    if waits := (await _waiting(ctx, [t])).get(t["id"]):
+        blocks.append(ui.b_callout("muted", "Đang chờ việc khác", f"Việc này làm được khi xong {waits[0]}." if len(waits) == 1 else "Việc này làm được khi xong:",
+                                   facts=waits if len(waits) > 1 else None))
     if t["signed_by"]:
         blocks.append(ui.b_callout("ok", f"Đã nghiệm thu {t['signed_on']:%d/%m/%Y}", f"Người ký: {t['signed_by']}"))
     if t["notes"]:
@@ -170,20 +200,28 @@ async def task(ctx: Ctx, inp: TaskRef) -> dict[str, Any]:
     acts: list[dict[str, Any]] = []
     if ctx.p.can("flow", "write"):
         if t["status"] in ("done", "cancelled"):
-            acts.append(ui.act("flow.set_task", "Mở lại", {**ref, "status": "todo"}))
+            acts.append(_status_act("Mở lại", ref, "todo"))
         elif t["assignee_id"] is None:
-            acts.append(ui.act("flow.set_task", "Nhận việc", {**ref, "status": "doing", "take": True}, "primary"))
+            acts.append(_status_act("Nhận việc", ref, "doing", "primary", take=True))
         else:
             if t["status"] == "todo":
-                acts.append(ui.act("flow.set_task", "Bắt đầu làm", {**ref, "status": "doing"}))
+                acts.append(_status_act("Bắt đầu làm", ref, "doing"))
             # việc có bộ kiểm: KHÔNG có nút "Xong" — kiểm lại bằng dữ kiện, hoặc xin ngoại lệ có lý do qua duyệt (0117)
             done = ((ui.act("flow.sign_milestone", "Nghiệm thu mốc", ref, "primary") if t["runs"] else None) if t["milestone"]
                     else ui.act("flow.recheck_task", "Kiểm tra lại", ref, "primary") if t["done_check"]
-                    else ui.act("flow.set_task", "Xong", {**ref, "status": "done"}, "primary"))
-            acts += [*([done] if done else []), *([ui.act("flow.set_task", "Báo kẹt", {**ref, "status": "blocked"})] if t["status"] != "blocked" else []),
+                    else _status_act("Xong", ref, "done", "primary"))
+            acts += [*([done] if done else []), *([ui.act("flow.set_task", "Báo kẹt", {**ref, "status": "blocked", "take": False})] if t["status"] != "blocked" else []),
                      *([ui.act("flow.request_override", "Xin đóng / huỷ ngoại lệ", ref)] if t["done_check"] else []),
                      ui.act("flow.adjust_task", "Giao lại / dời hạn", ref),
-                     *([ui.act("flow.move_task", "Dời cả các việc phía sau", ref)] if t["runs"] and t["due_on"] else [])]
+                     *([ui.act("flow.move_task", "Dời cả các việc phía sau", ref)] if t["plan_id"] and t["runs"] and t["due_on"] else [])]
+        manages = ctx.p.has_scope("flow", "team")
+        if t["status"] in moves.OPEN and (t["runs"] or not t["milestone"]) and (t["assignee_id"] or manages):   # việc chung chưa ai nhận: người trong đội chỉ nhận được
+            acts.append(ui.act("flow.edit_task", "Sửa việc", ref, values={"title": t["title"], "notes": t["notes"]}, current=True))
+            if not t["plan_id"] and not t["case_id"] and t["some_plan"] and project_on(ctx):
+                acts.append(ui.act("flow.add_to_plan", "Đưa vào dự án", ref))
+            # việc của hồ sơ theo chặng đi theo hồ sơ; việc có bộ kiểm huỷ qua duyệt. Người chỉ được giao thì báo kẹt, không tự huỷ việc của người khác
+            if not t["case_id"] and not t["done_check"] and (t["runs"] or t["created_by"] == ctx.p.user_id or manages):
+                acts.append(_status_act("Huỷ việc", ref, "cancelled", "destructive"))
     opens = ([{"title": f"Hồ sơ: {t['case_title']}", **_case_open(t["case_id"])}] if t["case_id"] else []) + \
             ([{"title": f"Dự án: {t['plan_title']}", **_plan_open(t["plan_id"])}] if t["plan_id"] and project_on(ctx) else [])
     if t["subject_kind"]:   # đối tượng nghiệp vụ: qua module chủ, bằng quyền NGƯỜI XEM — không thấy thì chỉ biết loại
@@ -575,7 +613,8 @@ class SetTask(Input):
 
 # auto=True (ADR 0246): luật tự động được đổi trạng thái việc (vd quá hạn 14 ngày ⇒ Kẹt / Huỷ) — rủi ro thấp, người đảo được bằng chính lệnh này;
 # việc có bộ kiểm vẫn không đóng tay được (chặn ở dưới + DB)
-@m.command("set_task", subject=("flow.task", "task_id"), resource="flow", title="Đổi trạng thái việc", risk="low", auto=True)
+@m.command("set_task", subject=("flow.task", "task_id"), resource="flow", title="Đổi trạng thái việc", risk="low", auto=True,
+           reversible="Bấm Hoàn tác, hoặc đổi lại trạng thái ở thẻ việc")
 async def set_task(ctx: Ctx, inp: SetTask) -> dict[str, Any]:
     """Kéo thẻ trên bảng = lệnh này. Chỉ thấy (nên chỉ đổi được) việc trong phạm vi của mình — RLS."""
     t = await _task_for_change(ctx, inp.task_id)
@@ -597,10 +636,12 @@ async def set_task(ctx: Ctx, inp: SetTask) -> dict[str, Any]:
         (inp.status, inp.blocked_reason.strip() if inp.status == "blocked" else "", assignee, inp.status, inp.task_id))
     await ctx.track(TASK_SUBJECT, inp.task_id, "assignee", t["assignee_id"], assignee)
     took = " · bạn nhận việc này" if assignee != t["assignee_id"] else ""
-    # chạm nhầm vòng tròn "xong" là chuyện hay gặp ⇒ trả về đúng trạng thái trước (người nhận giữ nguyên). Mốc đã ký thì không: chữ ký đã gỡ, phải ký lại.
+    if inp.status == "cancelled" and t["status"] != "cancelled" and assignee and assignee != ctx.p.user_id:   # việc biến khỏi danh sách của họ ⇒ phải nói
+        await ctx.notify([assignee], kind="task", title=f"Việc “{t['title']}” đã huỷ", body=f"{ctx.p.name} huỷ", open=_task_open(inp.task_id))
+    # chạm nhầm nút "xong" / "huỷ" là chuyện hay gặp ⇒ trả về đúng trạng thái trước (người nhận giữ nguyên). Mốc đã ký thì không: chữ ký đã gỡ, phải ký lại.
     undo = ({"command": "flow.set_task", "title": f"Hoàn tác: “{t['title']}” về {TASK_STATUS[t['status']]}",
              "input": {"task_id": str(inp.task_id), "status": t["status"], "blocked_reason": t["blocked_reason"], "if_unchanged_since": stamp.isoformat()}}
-            if inp.status == "done" and t["status"] not in ("done", "cancelled") else None)
+            if inp.status in ("done", "cancelled") and t["status"] not in ("done", "cancelled") else None)
     return {"task_id": inp.task_id, "status": inp.status, "summary": f"{t['title']} → {TASK_STATUS[inp.status]}{took}", **({"undo": undo} if undo else {})}
 
 
@@ -627,22 +668,27 @@ async def tasks(ctx: Ctx, inp: TasksIn) -> dict[str, Any]:
     # việc dự án CHƯA TỚI LƯỢT chỉ đếm: một dự án giao cả chục việc trải nhiều tháng, dồn hết vào đây thì việc hôm nay chìm mất. Tới lượt trong 7 ngày là tự hiện.
     later = [r for r in rows if r["plan_id"] and r["status"] == "todo" and (r["start_on"] or r["due_on"] or t0) > t0 + timedelta(days=TURN_DAYS)]
     rows = [r for r in rows if r not in later]
+    # tới ngày nhưng việc phải xong trước còn mở: vẫn để ở đây (không giấu việc của ai), nói rõ đang chờ gì và xếp sau việc làm được ngay
+    waits = await _waiting(ctx, rows)
+    rows.sort(key=lambda r: r["id"] in waits)
     cols = []
     for key in ("todo", "doing", "blocked", "done"):
         items = []
         for r in (x for x in rows if x["status"] == key):
-            it = _task_item(r)
-            if r["case_title"] or r["plan_title"]:
-                it["subtitle"] = f"{r['case_title'] or 'Dự án ' + r['plan_title']} · {it['subtitle']}"
-            if r["assignee_id"] is None:
-                it["badge"] = "Chưa ai nhận"
+            it, held = _task_item(r, me=ctx.p.user_id if mine else None), waits.get(r["id"])
+            # thẻ hẹp, chữ dài bị cắt ở cuối ⇒ thứ cần để làm (chờ gì, hạn nào) đứng trước tên dự án
+            it["subtitle"] = " · ".join(x for x in (f"Chờ {held[0]}" + (f" và {len(held) - 1} việc khác" if len(held) > 1 else "") if held else "", it["subtitle"],
+                                                    r["case_title"] or (f"Dự án {r['plan_title']}" if r["plan_title"] else "")) if x)
+            # tên cột đã nói trạng thái ⇒ nhãn chỉ dành cho điều cột không nói
+            it["badge"] = "Chưa ai nhận" if r["assignee_id"] is None else WAITING if held else "Quá hạn" if key != "done" and r["due_on"] and r["due_on"] < t0 else ""
             items.append(it)
         cols.append({"key": key, "title": TASK_STATUS[key] + (" (7 ngày)" if key == "done" else ""), "subtitle": "", "tone": TASK_TONE[key], "items": items})
     late = sum(1 for r in rows if r["due_on"] and r["due_on"] < t0 and r["status"] not in ("done",))
     today_n = sum(1 for r in rows if r["due_on"] == t0 and r["status"] != "done")
     blocked = sum(1 for r in rows if r["status"] == "blocked")
     return ui.card("Việc của tôi" if mine else "Việc của đội", [
-        ui.b_kpis([ui.kpi("Cần làm", sum(1 for r in rows if r["status"] in ("todo", "doing")), hint=f"{today_n} việc hạn hôm nay" if today_n else ""),
+        ui.b_kpis([ui.kpi("Cần làm", sum(1 for r in rows if r["status"] in ("todo", "doing") and r["id"] not in waits),
+                          hint=" · ".join(x for x in (f"{today_n} việc hạn hôm nay" if today_n else "", f"{len(waits)} việc đang chờ việc khác" if waits else "") if x)),
                    ui.kpi("Quá hạn", late, tone="red" if late else None), ui.kpi("Kẹt", blocked, tone="red" if blocked else None)]),
         {"type": "board", "title": "", "columns": cols,
          "move": {"command": "flow.set_task", "id_key": "task_id", "column_key": "status", "form_columns": ["blocked"]}},
@@ -706,6 +752,14 @@ def _attn_tasks(o: Any) -> Line | None:
 def _attn_tasks_2(o: Any) -> Line | None:
     return (line("warn", f"{num(kpi(o, 'Kẹt'))} việc đang kẹt", "Xem ai cần gỡ giúp")
             if kpi(o, "Kẹt") else None)
+
+
+def _attn_tasks_3(o: Any) -> Line | None:
+    """Còn việc làm được ngay thì nói, kể cả khi chưa quá hạn: không có câu này, mục Việc xếp cả bảng việc vào "mục khác ổn" và người làm tưởng hết việc."""
+    if not (n := kpi(o, "Cần làm")):
+        return None
+    todo = next(b for b in o["blocks"] if b["type"] == "board")["columns"][0]["items"]
+    return line("accent", f"{num(n)} việc cần làm", f"Trước hết: {todo[0]['title']}" if todo and todo[0]["badge"] != WAITING else "")
 DEFAULT_CALENDAR = "vn-public"   # công ty chưa đặt lịch làm việc (flow.work_calendars) ⇒ lịch hành chính 5 ngày (0068)
 
 
@@ -916,6 +970,27 @@ async def source_readable(ctx: Ctx, kind: str | None, ref: str | None, user_id: 
         return await ctx.call_as_optional("talk.message_ref", who, message_id=int(ref)) is not None
     except NotFound:
         return False
+
+
+class EditTask(Input):
+    task_id: UUID = field("Việc", hidden=True)
+    title: str = field("Tên việc", "", max_length=300, placeholder="Giữ tên cũ")
+    notes: str | None = field("Ghi chú", None, kind="textarea", max_length=4000, placeholder="Giữ như cũ")
+
+
+@m.command("edit_task", subject=(TASK_SUBJECT, "task_id"), resource="flow", title="Sửa việc", risk="low", reversible="Sửa lại được; chữ cũ còn trong lịch sử thay đổi")
+async def edit_task(ctx: Ctx, inp: EditTask) -> dict[str, Any]:
+    """Đổi tên và ghi chú của một việc. Ô trống thì giữ nguyên. Người làm và hạn đổi bằng “Giao lại / dời hạn”."""
+    t = await _task_for_change(ctx, inp.task_id)
+    if t["status"] not in moves.OPEN:
+        raise Invalid("Việc đã xong / đã huỷ: mở lại rồi sửa")
+    if t["milestone"] and not await ctx.val("SELECT core.can_see('flow', owner_id, team_id) FROM flow.plans WHERE id = %s", (t["plan_id"],)):
+        raise Invalid("Mốc nghiệm thu là điều hai bên đã thống nhất: chỉ người phụ trách dự án sửa")
+    title, notes = inp.title.strip() or t["title"], t["notes"] if inp.notes is None else inp.notes.strip()
+    await ctx.exec("UPDATE flow.tasks SET title = %s, notes = %s, updated_at = now() WHERE id = %s", (title, notes, inp.task_id))
+    await ctx.track(TASK_SUBJECT, inp.task_id, "title", t["title"], title)
+    await ctx.track(TASK_SUBJECT, inp.task_id, "notes", t["notes"], notes)
+    return {"task_id": inp.task_id, "summary": f"Đã sửa việc “{title}”"}
 
 
 class AdjustTask(Input):

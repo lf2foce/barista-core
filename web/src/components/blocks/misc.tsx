@@ -1,6 +1,7 @@
 "use client";
 
 import { BrandLogo, hasBrandLogo } from "@/components/brand-logos";
+import { ClampNote } from "@/components/clamp-note";
 import { Check, ChevronRight, Circle, CircleDot, Clock, Lock, X } from "lucide-react";
 import * as fmt from "@/lib/format";
 import { cardToneVar } from "@/lib/format";
@@ -90,7 +91,15 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
   const code = !/\s/.test(draft);   // một địa chỉ hay một mã (link phòng họp, địa chỉ lịch, Client ID) để chép đi: không gọi là tin nhắn
   const link = /^https?:\/\/[^\s,]+$/.test(draft);
   const [open, setOpen] = useState(false);
-  if (quiet && !open && (text || facts.length)) {
+  if (quiet && text && !facts.length) {   // chỉ một câu: "Xem thêm" chỉ hiện khi chữ thật sự bị cắt
+    return (
+      <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: "var(--panel)" }}>
+        {title ? <p className="t14m">{title}</p> : null}
+        <ClampNote text={text} />
+      </div>
+    );
+  }
+  if (quiet && !open && facts.length) {
     const line = [text, ...facts].filter(Boolean).join(" · ");
     return (
       <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: "var(--panel)" }}>

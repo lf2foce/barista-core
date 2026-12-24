@@ -110,7 +110,7 @@ async def test_a_project_task_shows_up_in_my_work_when_its_turn_comes_and_is_the
 
     items, note = await _mine(a)
     due = items["Việc hôm nay (test dự án)"]
-    assert due["subtitle"].startswith(f"Dự án {title}") and due["open"] == {"query": "flow.task", "input": {"task_id": ids["Việc hôm nay (test dự án)"]}}   # CHÍNH việc đó
+    assert due["subtitle"] == f"hạn {today():%d/%m} · Dự án {title}" and due["badge"] == "" and due["open"] == {"query": "flow.task", "input": {"task_id": ids["Việc hôm nay (test dự án)"]}}   # CHÍNH việc đó
     assert "Việc quá hạn (test dự án)" in items and items["Việc xa đã bắt tay (test dự án)"]["column"] == "doing"
     assert "Việc xa (test dự án)" not in items and "việc dự án chưa tới lượt" in note                       # chưa tới lượt: chỉ đếm
     lines = [s["lines"] for g in (await desk.desk(a))["groups"] for s in g["sections"] if s["screen"]["key"] == "tasks"]
@@ -127,6 +127,55 @@ async def test_a_project_task_shows_up_in_my_work_when_its_turn_comes_and_is_the
     assert bar["tone"] == "ok"
     assert set(block["tick"]["ids"]) == {ids[t] for t in ids if t != "Việc hôm nay (test dự án)"}           # việc đã xong thì không còn
     assert any(i["title"] == "Việc quá hạn (test dự án)" for s in block["stuck"] for i in s["items"])
+
+
+async def test_a_task_waiting_for_another_says_so_and_goes_below_what_can_be_done_now(who: Who) -> None:
+    lead, a = await who("mkt"), await who("mkt2")
+    out = await ok(lead, "flow.propose_plan", title="Dự án có việc chờ (test)", team_code="MKT", due_on=_day(30), tasks=[
+        {"title": "Việc sau (test chờ)", "assignee_email": a.email, "due_on": _day(1), "after": "Việc trước (test chờ)"},
+        {"title": "Việc trước (test chờ)", "assignee_email": lead.email, "due_on": _day(3)}, {"title": "Việc rảnh tay (test chờ)", "assignee_email": a.email, "due_on": _day(4)}])
+    ids = await owner_val("SELECT jsonb_object_agg(title, id) FROM flow.tasks WHERE plan_id = %s", (out["plan_id"],))
+    items, _ = await _mine(a)
+    held = items["Việc sau (test chờ)"]
+    assert held["badge"] == "Đang chờ" and held["subtitle"].startswith("Chờ ")
+    order = [t for t in items if t.endswith("(test chờ)")]
+    assert order == ["Việc rảnh tay (test chờ)", "Việc sau (test chờ)"]                                    # hạn muộn hơn nhưng làm được ngay ⇒ đứng trên
+    assert "Đang chờ việc khác" in str((await q(a, "flow.task", task_id=ids["Việc sau (test chờ)"]))["blocks"])
+    lines = [x["title"] for g in (await desk.desk(a))["groups"] for s in g["sections"] if s["screen"]["key"] == "tasks" for x in s["lines"]]
+    assert any(x.endswith(" việc cần làm") for x in lines)                                                 # chưa quá hạn cũng hiện ở mục Việc, không nằm trong "mục khác ổn"
+    assert "“Việc trước (test chờ)”" in str((await q(lead, "flow.task", task_id=ids["Việc sau (test chờ)"]))["blocks"])   # thấy việc đó thì thấy tên
+
+    await ok(lead, "flow.set_task", task_id=ids["Việc trước (test chờ)"], status="done")
+    items, _ = await _mine(a)
+    assert items["Việc sau (test chờ)"]["badge"] == ""
+    assert "Đang chờ việc khác" not in str((await q(a, "flow.task", task_id=ids["Việc sau (test chờ)"]))["blocks"])
+
+
+async def test_a_loose_task_can_be_edited_put_in_a_project_and_cancelled(who: Who) -> None:
+    lead, a = await who("mkt"), await who("mkt2")
+    plan = (await ok(lead, "flow.propose_plan", title="Dự án nhận việc lẻ (test)", team_code="MKT", due_on=_day(10), tasks=[{"title": "Việc đầu (test lẻ)", "assignee_email": a.email}]))["plan_id"]
+    tid = (await ok(lead, "flow.create_task", title="Goi khach (test lẻ)", notes="cũ", assignee_email=a.email, due_on=_day(20)))["task_id"]
+
+    await ok(a, "flow.edit_task", task_id=tid, title="Gọi khách (test lẻ)")                                 # người làm sửa được chữ
+    card = await q(lead, "flow.task", task_id=tid)
+    assert card["title"] == "Gọi khách (test lẻ)" and "cũ" in str(card["blocks"])                           # ô trống thì giữ
+    acts = {x["title"]: x for x in card["actions"]}
+    assert acts["Sửa việc"]["values"] == {"title": "Gọi khách (test lẻ)", "notes": "cũ"} and acts["Sửa việc"]["current"] and acts["Huỷ việc"]["instant"] and "Dời cả các việc phía sau" not in acts
+    assert {"Đưa vào dự án"} <= set(acts) and str(plan) in str(await q(lead, "flow.plan_options"))
+
+    late = await executor.run(lead, "flow.add_to_plan", {"task_id": tid, "plan_id": plan})
+    assert late.status == "invalid" and "trễ hơn hạn dự án" in late.error                                   # việc không muộn hơn hạn dự án
+    await ok(lead, "flow.adjust_task", task_id=tid, due_on=_day(5))
+    await ok(lead, "flow.add_to_plan", task_id=tid, plan_id=plan)
+    page = await q(lead, "flow.plan", plan_id=plan)
+    assert page["blocks"][0]["total"] == 2 and "Gọi khách (test lẻ)" in str(page["blocks"])
+    assert (await executor.run(lead, "flow.add_to_plan", {"task_id": tid, "plan_id": plan})).status == "invalid"
+
+    back = (await ok(lead, "flow.set_task", task_id=tid, status="cancelled"))["undo"]
+    assert await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND title = %s", (a.user_id, "Việc “Gọi khách (test lẻ)” đã huỷ")) == 1
+    assert (await executor.run(lead, "flow.edit_task", {"task_id": tid, "title": "x"})).status == "invalid"
+    await ok(lead, back["command"], **back["input"])
+    assert await owner_val("SELECT status FROM flow.tasks WHERE id = %s", (tid,)) == "todo"
 
 
 async def test_without_the_pack_there_is_no_project_but_tasks_still_work(who: Who) -> None:

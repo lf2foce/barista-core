@@ -8,13 +8,13 @@ from barista.modules.flow import TASK_STATUS, m, project_on
 from barista.modules.flow.cases import LIVE_TASK
 from barista.modules.flow.plans import PLAN_STATUS
 from barista.modules.flow.requests import _attn_requests
-from barista.modules.flow.tasks import _attn_needs_action, _attn_tasks, _attn_tasks_2
+from barista.modules.flow.tasks import _attn_needs_action, _attn_tasks, _attn_tasks_2, _attn_tasks_3
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("work", "Việc",   # các màn việc mở từ mục "Việc" (bàn việc); dự án là phân hệ riêng của gói Dự án (ADR 0297)
                        "rectangle.split.3x1", (
     Screen("tasks", "Việc của tôi", "checkmark.circle.fill", "flow.tasks", tint="green",
-           desk=Desk("do", say=lambda o: [_attn_tasks(o), _attn_tasks_2(o)], rank=120)),
+           desk=Desk("do", say=lambda o: [_attn_tasks(o), _attn_tasks_2(o), _attn_tasks_3(o)], rank=120)),
     Screen("stuck", "Hồ sơ kẹt", "exclamationmark.triangle.fill", "flow.needs_action", tint="red", min_scope="team",
            desk=Desk("decide", say=_attn_needs_action, rank=110)),
     Screen("flow_board", "Quy trình đang chạy", "rectangle.split.3x1.fill", "flow.board", tint="indigo"),

@@ -57,6 +57,8 @@ export type ActionSpec = {
   upload?: string;
   /** Lệnh nhập CẢ BẢNG (vd nhập dự án từ Excel): không có form "nhập một" — nút mở thẳng màn Nhập từ Excel, `preset` đi kèm file. */
   import_only?: boolean;
+  /** `values` là giá trị đang có của bản ghi (form sửa): vẽ ô chữ thường, không vẽ như gợi ý của máy. */
+  current?: boolean;
   /** Đường HTTP RIÊNG của gói cho lệnh này (vd chấm công: máy chủ đọc địa chỉ mạng của kết nối) — trống ⇒ `/v1/commands/{command}`. */
   route?: string;
   /** CĂN CỨ người xem đang thấy (0071 / 0251): gửi lại nguyên chữ ở tiêu đề `X-Expect-Basis` khi chạy — số đã đổi ⇒ server trả `conflict`. */
