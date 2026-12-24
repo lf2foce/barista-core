@@ -2,7 +2,6 @@
 executor (``chat.outcome_of``, MỘT nguồn), và lời dặn của trợ lý nhắc tới nhãn đó thay vì một mẫu câu cố định."""
 
 import uuid
-from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -70,7 +69,7 @@ async def co() -> dict[str, Any]:
 async def test_leave_card_does_not_claim_the_request_was_sent(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "agent_tools", "all")
     p = co["who"]["nvchi"]
-    friday = today() + timedelta(days=(4 - today().weekday()) % 7 or 7)
+    friday = co["friday"]   # thứ Sáu kế tiếp không trùng lễ (cuối tháng 12: 1/1 là ngày lễ, đơn bị từ chối)
     _, events, _ = await _turn(p, "Cho tôi xin nghỉ phép thứ Sáu này",
                             [[call("timekeeping.request_leave", leave_type="PHEP_NAM", from_day=friday.isoformat(), reason="Việc gia đình")], "Soạn rồi."])
     card = next(e["card"] for e in events if e["type"] == "card" and e["card"]["kind"] == "proposal")

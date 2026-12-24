@@ -8,7 +8,7 @@ from uuid import UUID
 
 from barista.api import Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, field, today, ui, zone
 from barista.modules.timekeeping import REQUEST_STATUS, m
-from barista.modules.timekeeping.common import enrolments, holidays, labour_rule, member, names
+from barista.modules.timekeeping.common import days_off, enrolments, holiday_gap, labour_rule, member, names
 from barista.modules.timekeeping.sheet import _minutes, working_days
 
 
@@ -51,7 +51,7 @@ async def request_leave(ctx: Ctx, inp: RequestLeave) -> dict[str, Any]:
         raise NotFound("Không có loại nghỉ này")
     e = (await enrolments(ctx, inp.from_day, [user])).get(str(user))
     weekdays = list(e["weekdays"]) if e else [1, 2, 3, 4, 5]
-    days = working_days(inp.from_day, to, weekdays=weekdays, holidays=holidays(inp.from_day, to))
+    days = working_days(inp.from_day, to, weekdays=weekdays, holidays=days_off(inp.from_day, to, weekdays))
     n = Decimal("0.5") if inp.half_day else Decimal(len(days))
     if not days:
         raise Invalid("Khoảng này không có ngày làm việc nào (ngày nghỉ tuần / ngày lễ)")
@@ -69,7 +69,8 @@ async def request_leave(ctx: Ctx, inp: RequestLeave) -> dict[str, Any]:
     aid = await ctx.request_approval(chain="leave", command="timekeeping.approve_leave", input={"request_id": str(rid)},
                                      summary=f"{lt['name']} {n:g} ngày ({span})", on_reject="timekeeping.reject_leave")
     await ctx.exec("UPDATE timekeeping.leave_requests SET approval_id=%s WHERE id=%s", (aid, rid))
-    return {"request_id": rid, "approval_id": aid, "days": float(n), "summary": f"Đã gửi đơn {lt['name'].lower()} {n:g} ngày ({span}) — chờ quản lý duyệt"}
+    return {"request_id": rid, "approval_id": aid, "days": float(n), "summary": f"Đã gửi đơn {lt['name'].lower()} {n:g} ngày ({span}) — chờ quản lý duyệt"
+                                                                    + (f". {gap}: số ngày nghỉ có thể tính dư" if (gap := holiday_gap(to)) else "")}
 
 
 class RequestRef(Input):

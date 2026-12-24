@@ -297,7 +297,7 @@ async def _party(tid: UUID, email: str) -> str:
 async def timekeeping_pay(tid: UUID, on: set[str]) -> str:
     """Chấm công theo IP văn phòng (tháng trước đã chốt; tháng này tới hôm qua có giờ muộn / ngoài mạng / quên bấm ra), nghỉ phép + làm thêm, rồi Lương: hợp đồng,
     người phụ thuộc, lương tháng theo công, kỳ nháp + kỳ chạy bóng — như ``seed_pay.office`` nhưng trên công ty mẫu này."""
-    from barista.modules.timekeeping.common import holidays
+    from barista.modules.timekeeping.common import days_off
     from barista.modules.timekeeping.sheet import working_days
     if "timekeeping" not in on:
         return "bỏ qua: gói timekeeping tắt"
@@ -313,7 +313,7 @@ async def timekeeping_pay(tid: UUID, on: set[str]) -> str:
     friday = coming_friday()   # đơn nghỉ đang CHỜ duyệt
     for year in range(first.year, friday.year + 1):
         await run(hr, "timekeeping.grant_annual_leave", year=year)
-    days = working_days(first, today() - timedelta(days=1), weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
+    days = working_days(first, today() - timedelta(days=1), weekdays=[1, 2, 3, 4, 5], holidays=days_off(first, today(), [1, 2, 3, 4, 5]))
     prev = [d for d in days if d < month_of(today())]
     ot_day, leave_day, unpaid_day, forgot_day = prev[-2], prev[-4], prev[-6], prev[-7]
     outside = {("sale2", prev[-3]), ("sale2", prev[-8]), ("sale2", days[-2]), ("sale1", days[-1])}

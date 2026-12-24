@@ -6,6 +6,7 @@ from uuid import UUID
 
 from barista.api import Ctx, NotFound, regulations
 from barista.modules.timekeeping import LABOUR
+from barista.modules.timekeeping.sheet import compensation_days
 
 
 async def member(ctx: Ctx, email: str) -> dict[str, Any]:
@@ -73,6 +74,31 @@ def holidays(start: date, end: date) -> dict[str, str]:
                 out[hit["date"]] = hit["label"]
         d += timedelta(days=1)
     return out
+
+
+def compensated(start: date, end: date) -> dict[str, dict[str, Any]]:
+    """Ngày lễ có luật NGHỈ BÙ (phiên bản ``vn-labour`` khai ``compensate_from_weekdays``) để tính ngày bù trong khoảng — đọc lùi 14 ngày vì lễ cuối
+    tháng trước có thể bù sang đầu tháng này. Phiên bản không khai ⇒ rỗng (năm 2026: danh sách đã ghi sẵn)."""
+    out: dict[str, dict[str, Any]] = {}
+    for iso, label in holidays(start - timedelta(days=14), end).items():
+        v = regulations.version_on(LABOUR, date.fromisoformat(iso))
+        need = v.params["PUBLIC_HOLIDAYS"]["value"].get("compensate_from_weekdays") if v is not None else None
+        if need:
+            out[iso] = {"label": label, "from_weekdays": need}
+    return out
+
+
+def days_off(start: date, end: date, weekdays: list[int]) -> dict[str, str]:
+    """Ngày lễ + ngày nghỉ bù theo lịch làm ``weekdays`` trong khoảng — số ngày của một đơn nghỉ không trừ vào những ngày này."""
+    return {**{k: v for k, v in compensation_days(compensated(start, end), weekdays).items() if k >= start.isoformat()}, **holidays(start, end)}
+
+
+def holiday_gap(day: date) -> str:
+    """Câu báo khi bộ quy định hiệu lực ngày ``day`` CHƯA có danh sách ngày lễ của năm đó (năm mới, chưa cập nhật); rỗng = đã có, hoặc trước bộ đầu tiên."""
+    v = regulations.version_on(LABOUR, day)
+    if v is None or any(h["date"].startswith(f"{day.year}-") for h in v.params["PUBLIC_HOLIDAYS"]["value"]["dates"]):
+        return ""
+    return f"Chưa có danh sách ngày lễ năm {day.year}"
 
 
 def labour_rule(code: str, on: date) -> dict[str, Any] | None:

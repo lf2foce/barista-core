@@ -46,9 +46,10 @@ def _inputs(*, law: dict[str, Any], terms: dict[str, Any] | None = None, entries
 
 def test_shipped_rules_load_with_sources_and_all_wait_for_the_accountant() -> None:
     regulations.reload()
-    for pack in ("vn-payroll", "vn-labour"):
+    shipped = {"vn-payroll": ["2026-01-01", "2026-07-01", "2027-01-01", "2027-02-01"], "vn-labour": ["2026-01-01", "2026-07-01", "2027-01-01"]}
+    for pack, versions in shipped.items():
         vs = regulations.packs()[pack]
-        assert [v.version for v in vs] == ["2026-01-01", "2026-07-01"], pack
+        assert [v.version for v in vs] == versions, pack
         for v in vs:
             assert v.sources and v.status == "assumption"
             for code, p in v.params.items():
@@ -61,6 +62,21 @@ def test_shipped_rules_load_with_sources_and_all_wait_for_the_accountant() -> No
     assert mixed["PIT_FLAT_10"]["ref"].startswith("vn-payroll@2026-07-01") and mixed["INSURANCE_BASE"]["ref"].startswith("vn-payroll@2026-01-01")
     holidays = {d["date"] for d in regulations.version_on("vn-labour", date(2026, 11, 1)).params["PUBLIC_HOLIDAYS"]["value"]["dates"]}  # type: ignore[union-attr]
     assert "2026-11-24" in holidays and "2026-09-02" in holidays
+
+
+def test_2027_minimum_wage_and_accident_fund_follow_the_work_month() -> None:
+    """NĐ 399/2026 (lương tối thiểu từ 01/01/2027) và NĐ 424/2026 (quỹ tai nạn lao động 0,3% từ 01/02/2027): theo THÁNG CÔNG, không theo ngày chi."""
+    dec, jan, feb = (law_on(pay, end) for pay, end in ((date(2027, 1, 5), date(2026, 12, 31)), (date(2027, 2, 5), date(2027, 1, 31)),
+                                                      (date(2027, 3, 5), date(2027, 2, 28))))
+    assert dec["REGIONAL_MIN_WAGE"]["I"] == 5_310_000 and dec["PIT_PROGRESSIVE"]["ref"].startswith("vn-payroll@2027-01-01")   # thuế theo ngày chi
+    assert [jan["REGIONAL_MIN_WAGE"][z] for z in ("I", "II", "III", "IV")] == [5_700_000, 5_080_000, 4_450_000, 4_040_000]
+    assert (dec["SI_EMPLOYER"]["rate_bps"], jan["SI_EMPLOYER"]["rate_bps"], feb["SI_EMPLOYER"]["rate_bps"]) == (1750, 1750, 1730)
+    same = {c for c in feb if {k: v for k, v in feb[c].items() if k != "ref"} == {k: v for k, v in dec[c].items() if k != "ref"}}
+    assert set(feb) - same == {"REGIONAL_MIN_WAGE", "SI_EMPLOYER"}                          # hai văn bản, hai chỗ đổi — không lỡ tay chỗ khác
+    out = {k: engine.compute(_inputs(law=_verified(law))) for k, law in (("jan", jan), ("feb", feb))}
+    base = 20_000_000   # lương đóng bảo hiểm của phiếu mẫu
+    fund = {k: next(x["amount_vnd"] for x in o["lines"] if x["component"] == "SI_EMPLOYER") for k, o in out.items()}
+    assert fund == {"jan": base * 175 // 1000, "feb": base * 173 // 1000}
 
 
 def test_progressive_brackets() -> None:

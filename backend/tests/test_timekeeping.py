@@ -15,11 +15,11 @@ from httpx import ASGITransport, AsyncClient
 
 from barista import seed_pay
 from barista.db import db
-from barista.kernel import executor, registry
+from barista.kernel import business_calendar, executor, registry
 from barista.kernel.agent_policy import risk_of
 from barista.kernel.clock import VN, today
 from barista.kernel.principal import Principal
-from barista.modules.timekeeping import sheet
+from barista.modules.timekeeping import common, sheet
 from tests.conftest import edge, ok, owner_val, q
 
 HC = {"weekdays": [1, 2, 3, 4, 5], "starts": "08:00", "ends": "17:00", "break_minutes": 60, "grace_minutes": 5}
@@ -76,6 +76,53 @@ def test_day_rules_late_absent_leave_holiday_and_overtime_classes() -> None:
     assert day(mon, [("in", "08:00"), ("out", "18:00")], ot=120)["ot_minutes"] == 60            # chỉ phần thật làm ngoài lịch
     assert day(sat, [("in", "08:00"), ("out", "12:00")], ot=240)["ot_class"] == "ot.200"
     assert day(date(2026, 9, 2), [("in", "08:00"), ("out", "12:00")], ot=240, holidays={"2026-09-02": "x"})["ot_class"] == "ot.300"
+
+
+OFFICE, SIX, PART = [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6], [2, 4]
+
+
+def _off(start: date, end: date, weekdays: list[int]) -> set[str]:
+    return {k for k in common.days_off(start, end, weekdays) if date.fromisoformat(k).isoweekday() in weekdays}
+
+
+def test_2027_holidays_and_compensatory_days_follow_each_pattern() -> None:
+    year = (date(2027, 1, 1), date(2027, 12, 31))
+    legal = set(common.holidays(*year))
+    assert len(legal) == 13 and {"2027-07-27", "2027-11-24"} <= legal                          # Luật 52/2026: 11 ngày + 27/7 + 24/11
+    # Thứ Hai–Sáu: đúng bằng lịch nghỉ công bố (kể cả 9–10/2 bù Tết, 3/5 bù 1/5) — hai nguồn khác nhau phải khớp nhau
+    published = {d.isoformat() for d in business_calendar.holidays("vn-public") if d.year == 2027 and d.isoweekday() <= 5}
+    assert _off(*year, OFFICE) == published
+    assert _off(*year, OFFICE) - legal == {"2027-02-09", "2027-02-10", "2027-05-03"}
+    assert _off(*year, SIX) - legal == {"2027-02-09"}                                          # làm cả thứ Bảy: chỉ Chủ nhật 7/2 trùng ngày nghỉ tuần
+    assert _off(*year, PART) - legal == set()                                                  # hai buổi mỗi tuần: ngày không xếp ca không phải ngày nghỉ tuần
+    assert common.compensated(date(2026, 1, 1), date(2026, 12, 31)) == {}                       # 2026 giữ nguyên (danh sách ghi sẵn ngày bù)
+    # lễ cuối tháng bù sang tháng sau: tháng sau đọc lùi vẫn thấy
+    late = {"2027-01-30": {"label": "Tết", "from_weekdays": 5}, "2027-01-31": {"label": "Tết", "from_weekdays": 5}}
+    assert sheet.compensation_days(late, OFFICE) == {"2027-02-01": "Nghỉ bù Tết", "2027-02-02": "Nghỉ bù Tết"}
+
+
+def test_february_2027_sheet_pays_tet_and_classes_overtime() -> None:
+    first, last = date(2027, 2, 1), date(2027, 2, 28)
+    hol, comp = common.holidays(first, last), common.compensated(first, last)
+    def month(pattern: dict[str, Any], start: date = date(2026, 1, 1), ot: dict[str, int] | None = None) -> dict[str, Any]:
+        seg = [{"from": start, "mode": "exception", "pattern": pattern}]
+        return sheet.month_sheet(first, until=last, segments=seg, holidays=hol, punches=[], leave={}, overtime=ot or {}, eligible=comp)
+    # không chấm giờ nào ở chế độ theo giờ vào / ra: ngày lễ + ngày bù vẫn có lương, không ai bị tính vắng những ngày đó
+    punch = sheet.month_sheet(first, until=last, segments=[{"from": date(2026, 1, 1), "mode": "punch", "pattern": HC}], holidays=hol, punches=[], leave={},
+                              overtime={}, eligible=comp)
+    rest = {d["day"] for d in punch["days"] if d["status"] == "holiday"}
+    assert rest == {"2027-02-04", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10"} and punch["totals"]["absent_days"] == 15
+    t = month(HC, ot={"2027-02-06": 60, "2027-02-08": 60, "2027-02-09": 60, "2027-02-11": 60, "2027-02-13": 60})["totals"]
+    assert (t["std_days"], t["paid_days"], t["holiday_days"]) == (20, 20.0, 5)
+    assert t["ot"] == {"ot.300": 120, "ot.200": 120, "ot.150": 60}                             # ngày bù 9/2 = ngày nghỉ tuần (200%), ngày lễ 300%
+    assert month({**HC, "weekdays": SIX})["totals"]["holiday_days"] == 5                        # 4, 5, 6, 8/2 + bù 9/2
+    joined = month(HC, start=date(2027, 2, 9))                                                 # vào làm sau lễ: không có ngày bù của lễ trước khi vào
+    assert joined["totals"]["holiday_days"] == 0 and joined["totals"]["worked_days"] == 14
+
+
+def test_a_year_without_a_holiday_list_is_said_not_guessed() -> None:
+    assert common.holiday_gap(date(2026, 12, 1)) == common.holiday_gap(date(2027, 12, 31)) == common.holiday_gap(date(2025, 6, 1)) == ""
+    assert common.holiday_gap(date(2031, 1, 1)) == "Chưa có danh sách ngày lễ năm 2031"
 
 
 # ── Cấu trúc ──
@@ -227,6 +274,14 @@ async def test_leave_needs_balance_and_someone_else_and_overtime_has_caps(co: di
         async with db.owner_tx() as conn:   # tự duyệt đơn của mình: DB từ chối
             await conn.execute("UPDATE timekeeping.leave_requests SET status = 'approved', approved_by = ARRAY[user_id] WHERE status = 'requested'")
 
+
+
+async def test_leave_over_tet_2027_skips_holidays_and_compensatory_days(co: dict[str, Any]) -> None:
+    hr = co["who"]["nhansu"]   # đơn không lương, không đụng số dư phép của ai
+    r = await ok(hr, "timekeeping.request_leave", leave_type="KHONG_LUONG", from_day="2027-02-03", to_day="2027-02-11")
+    assert r["days"] == 2.0                                                                 # chỉ 3/2 và 11/2; 4–8/2 là lễ, 9–10/2 nghỉ bù
+    r = await executor.run(hr, "timekeeping.request_leave", {"leave_type": "KHONG_LUONG", "from_day": "2027-05-03"})
+    assert r.status == "invalid" and "không có ngày làm việc" in r.error                    # bù 1/5 (thứ Bảy)
 
 
 # ── Sửa sau review 10/11 ──

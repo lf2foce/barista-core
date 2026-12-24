@@ -21,11 +21,28 @@ def _days(start: date, end: date) -> list[date]:
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
+def compensation_days(eligible: dict[str, dict[str, Any]], weekdays: list[int]) -> dict[str, str]:
+    """Ngày NGHỈ BÙ theo lịch làm của một người (BLLĐ Đ111 khoản 3): ngày lễ trùng ngày nghỉ hằng tuần ⇒ nghỉ bù ngày làm việc kế tiếp chưa phải ngày lễ /
+    ngày bù. ``eligible`` = ngày lễ của các phiên bản quy định có luật nghỉ bù {ngày: {label, from_weekdays}}; lịch làm dưới ``from_weekdays`` ngày mỗi
+    tuần không tính (ngày không xếp ca không phải ngày nghỉ hằng tuần). Thứ Hai–Sáu và thứ Hai–Bảy ra ngày bù khác nhau."""
+    out: dict[str, str] = {}
+    for iso, h in sorted(eligible.items()):
+        d = date.fromisoformat(iso)
+        if d.isoweekday() in weekdays or len(set(weekdays)) < int(h["from_weekdays"]):
+            continue
+        while d.isoweekday() not in weekdays or d.isoformat() in eligible or d.isoformat() in out:
+            d += timedelta(days=1)
+        out[d.isoformat()] = f"Nghỉ bù {h['label']}"
+    return out
+
+
 def day_sheet(day: date, *, pattern: dict[str, Any], mode: str, holidays: dict[str, str], punches: list[dict[str, Any]],
-              leave: dict[str, Any] | None, ot_minutes: int) -> dict[str, Any]:
-    """Một ngày của một người. ``punches``: [{at: datetime giờ công ty, direction, flagged}] của ĐÚNG ngày này; ``leave``: {type, paid_by, fraction} hoặc None."""
+              leave: dict[str, Any] | None, ot_minutes: int, compensation: dict[str, str] | None = None) -> dict[str, Any]:
+    """Một ngày của một người. ``punches``: [{at: datetime giờ công ty, direction, flagged}] của ĐÚNG ngày này; ``leave``: {type, paid_by, fraction} hoặc None.
+    ``compensation``: ngày nghỉ bù — hưởng lương như ngày lễ, nhưng làm thêm tính như ngày nghỉ hằng tuần (NĐ 145/2020 Đ55 khoản 3)."""
     iso = day.isoformat()
-    holiday = holidays.get(iso, "")
+    legal = holidays.get(iso, "")
+    holiday = legal or (compensation or {}).get(iso, "")
     scheduled = day.isoweekday() in pattern["weekdays"] and not holiday
     start, end = _minutes(pattern["starts"]), _minutes(pattern["ends"])
     span = end - start - int(pattern["break_minutes"])
@@ -79,7 +96,7 @@ def day_sheet(day: date, *, pattern: dict[str, Any], mode: str, holidays: dict[s
             out["status"] = "leave"
     # làm thêm: chỉ phần ĐÃ DUYỆT; theo giờ chấm thì không quá giờ làm thực tế ngoài lịch (ngày nghỉ / lễ: cả giờ làm)
     if ot_minutes:
-        kind = "holiday" if holiday else ("weekday" if day.isoweekday() in pattern["weekdays"] else "rest")
+        kind = "holiday" if legal else ("weekday" if day.isoweekday() in pattern["weekdays"] and not holiday else "rest")
         beyond = out["worked_minutes"] - (span if kind == "weekday" else 0)
         got = ot_minutes if mode == "exception" else max(0, min(ot_minutes, beyond))
         if got:
@@ -99,17 +116,19 @@ def segment_on(segments: list[dict[str, Any]], day: date) -> dict[str, Any] | No
 
 
 def month_sheet(month: date, *, until: date, segments: list[dict[str, Any]], holidays: dict[str, str], punches: list[dict[str, Any]],
-                leave: dict[str, dict[str, Any]], overtime: dict[str, int]) -> dict[str, Any]:
+                leave: dict[str, dict[str, Any]], overtime: dict[str, int], eligible: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Một tháng của một người tới ngày ``until`` (bảng công đang chạy) hoặc cuối tháng (chốt). ``segments``: các dòng cách chấm [{from, pattern, mode}]
     xếp theo ngày — mỗi ngày tính theo dòng hiệu lực ngày đó (đổi giữa tháng, nghỉ việc = ``off`` giữa tháng vẫn giữ những ngày đã làm). Ngày trước dòng
     đầu tiên / dòng ``off``: không tính công. ``std_days`` = ngày công CHUẨN của cả tháng theo lịch (ngày làm việc trong tuần, kể cả ngày lễ hưởng lương,
-    kể cả ngày trước khi vào làm / sau khi nghỉ — theo lịch của dòng gần nhất): mẫu số của lương theo ngày công (review 10/11). Trả {days, totals}."""
+    kể cả ngày trước khi vào làm / sau khi nghỉ — theo lịch của dòng gần nhất): mẫu số của lương theo ngày công (review 10/11). ``eligible``: ngày lễ có luật
+    nghỉ bù, đọc lùi trước đầu tháng (``compensation_days``) — chỉ bù ngày lễ người đó đã đang chấm công. Trả {days, totals}."""
     first = month.replace(day=1)
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     by_day: dict[str, list[dict[str, Any]]] = {}
     for p in punches:
         at: datetime = p["at"]
         by_day.setdefault(at.date().isoformat(), []).append(p)
+    mine = {iso: h for iso, h in (eligible or {}).items() if (at_ := segment_on(segments, date.fromisoformat(iso))) and at_["mode"] != "off"}
     days = []
     std = 0
     for d in _days(first, last):
@@ -120,7 +139,7 @@ def month_sheet(month: date, *, until: date, segments: list[dict[str, Any]], hol
             continue
         iso = d.isoformat()
         days.append(day_sheet(d, pattern=live["pattern"], mode=live["mode"], holidays=holidays, punches=by_day.get(iso, []), leave=leave.get(iso),
-                              ot_minutes=int(overtime.get(iso, 0))))
+                              ot_minutes=int(overtime.get(iso, 0)), compensation=compensation_days(mine, live["pattern"]["weekdays"])))
     t: dict[str, Any] = {"std_days": std, "paid_days": 0.0, "unpaid_days": 0.0, "worked_days": 0, "absent_days": 0, "holiday_days": 0, "late_count": 0,
                          "late_minutes": 0, "early_count": 0, "missing_out": 0, "incomplete": [], "unreviewed": 0, "leave": {}, "ot": {}, "ot_not_worked": 0}
     for x in days:

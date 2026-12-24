@@ -114,7 +114,7 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
     """Công ty văn phòng: Nhân sự (``nhansu``) đặt địa điểm theo IP văn phòng + giờ hành chính, gán chấm công, cấp phép năm; nhân viên kinh doanh chấm
     theo giờ vào / ra (nhập lịch sử như tệp máy chấm, có IP), trưởng đội xét giờ có cờ + duyệt đơn; tháng trước đã chốt cả công ty ⇒ công sang Lương;
     Lương: lương tháng theo ngày công, làm thêm, bảo hiểm, thuế luỹ tiến (người phụ thuộc)."""
-    from barista.modules.timekeeping.common import holidays
+    from barista.modules.timekeeping.common import days_off
     from barista.modules.timekeeping.sheet import working_days
 
     tid = await create_tenant(name, domain, people=[("chu", "Ngô Thanh Bình", "admin", "QT", True), *OFFICE, ("nhansu", "Trịnh Thu Trang", "hr_officer", "HCNS", True),
@@ -131,7 +131,7 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
     # qua là đoạn đang làm dở. Trước đây luôn lấy tháng trước ⇒ ngày 1 mọi "việc tháng này" rơi vào kỳ chốt, kỳ không chốt đủ người (01/12/2026).
     yesterday = today() - timedelta(days=1)
     first = add_months(month_of(today()), -1)
-    while len(working_days(add_months(first, 1), yesterday, weekdays=[1, 2, 3, 4, 5], holidays=holidays(add_months(first, 1), today()))) < 2:
+    while len(working_days(add_months(first, 1), yesterday, weekdays=[1, 2, 3, 4, 5], holidays=days_off(add_months(first, 1), today(), [1, 2, 3, 4, 5]))) < 2:
         first = add_months(first, -1)
     for local, *_ in STAFF:
         await run(hr, "timekeeping.enrol", person=f"{local}@{domain}", pattern_code="HC", site_code="VP", mode="punch", valid_from=first.isoformat())
@@ -140,7 +140,7 @@ async def office(domain: str = OFFICE_DOMAIN, name: str = "Công ty Văn phòng 
     for year in range(first.year, friday.year + 1):
         await run(hr, "timekeeping.grant_annual_leave", year=year)
     # lịch sử giờ chấm (như tệp xuất của máy chấm, có IP): ngày làm việc của kỳ đã chốt + đoạn đang làm dở tới hôm qua
-    days = working_days(first, yesterday, weekdays=[1, 2, 3, 4, 5], holidays=holidays(first, today()))
+    days = working_days(first, yesterday, weekdays=[1, 2, 3, 4, 5], holidays=days_off(first, today(), [1, 2, 3, 4, 5]))
     prev = [d for d in days if d < add_months(first, 1)]
     ot_day, leave_day, unpaid_day, forgot_day = prev[-2], prev[-4], prev[-6], prev[-7]
     outside = {("nvbinh", prev[-3]), ("nvbinh", prev[-8]), ("nvbinh", days[-2]), ("nvan", days[-1])}

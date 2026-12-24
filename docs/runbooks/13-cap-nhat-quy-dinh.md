@@ -11,7 +11,7 @@ Quyết định: 0067; phát hành an toàn (hợp đồng mã, hồi tố, so s
    - nghĩa vụ mới / bãi bỏ ⇒ thêm / xoá phần tử `obligations` (mã giữ nguyên nếu là cùng nghĩa vụ — kỳ cũ / mới nối được với nhau);
    - áp cho một nhóm khách ⇒ `when` trên dữ kiện `profile` (cần dữ kiện mới ⇒ thêm vào `profile` kèm `options` + `default`);
    - ngưỡng / mức ⇒ `params`;
-   - ngày lễ KHÔNG nằm ở đây — xem mục Lịch nghỉ lễ bên dưới (0068).
+   - ngày nghỉ của cơ quan nhà nước KHÔNG nằm ở đây — xem mục Lịch nghỉ lễ bên dưới (0068); ngày lễ HƯỞNG LƯƠNG của người lao động thì có (`vn-labour`).
 3. Mỗi quy tắc ghi `basis`: số hiệu văn bản + điều / khoản / điểm. Cập nhật `summary` (một câu: đổi gì) và `sources`.
 4. `status`: `assumption` cho tới khi người có chuyên môn soát; soát xong ⇒ `verified` + `verified_by` ("Tên — dd/mm/yyyy").
 5. Kiểm: `cd backend && uv run pytest -q tests/test_regulations.py tests/test_pay_statutory.py tests/test_books.py` (nạp mọi file: sai cấu trúc / thiếu căn cứ / hai quy tắc
@@ -36,6 +36,11 @@ Lịch tách khỏi luật: `backend/src/barista/calendars/vn-public/<năm>/<ng�
 `sources` (link văn bản chính thức), `basis`, `status`. Chép file năm trước, sửa ngày theo thông báo chính thức, chạy `tests/test_business_calendar.py`.
 Năm chưa có lịch: giữ lịch tuần của bản gần nhất của cùng lịch, không dùng lại ngày lễ năm cũ; hiện cảnh báo "chưa có lịch năm …".
 Với `vn-public` vẫn nghỉ thứ Bảy / Chủ nhật; `vn-ca-tuan` vẫn làm cả tuần. Nạp lịch không đổi hạn các kỳ đã mở hoặc việc đã giao.
+
+**Mỗi năm phải thêm CẢ HAI chỗ** khi Bộ Nội vụ công bố lịch nghỉ năm sau: `calendars/vn-public/<năm>/` (hạn nộp, việc) và `vn-labour/<năm>-01-01.json`
+(chấm công, lương, đơn nghỉ). Ở `vn-labour` chỉ ghi ngày lễ theo luật; ngày nghỉ bù do `compensate_from_weekdays` tính theo lịch làm của từng người
+(thứ Hai–Sáu khác thứ Hai–Bảy). Làm thêm ngày bù tính như ngày nghỉ hằng tuần. Năm chưa có danh sách: Bảng công báo rõ và không cho chốt tháng.
+Việc đã biết phải làm: `vn-payroll/2028-01-01.json` trả quỹ tai nạn lao động về 0,5% (NĐ 424/2026).
 
 ## Bổ sung nghĩa vụ / đổi hạn một kỳ
 

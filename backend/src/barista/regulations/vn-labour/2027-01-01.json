@@ -1,0 +1,110 @@
+{
+  "pack": "vn-labour",
+  "title": "Thời giờ làm việc, nghỉ lễ, nghỉ phép — Việt Nam (Bộ luật Lao động)",
+  "version": "2027-01-01",
+  "effective_from": "2027-01-01",
+  "published_on": "2026-12-25",
+  "status": "assumption",
+  "verified_by": "",
+  "summary": "CHỜ KẾ TOÁN / NHÂN SỰ XÁC MINH TỪNG QUY TẮC. So với 2026-07-01: ngày nghỉ lễ, Tết hưởng lương của năm 2027 (13 ngày: thêm 27/7 và 24/11 theo Luật 52/2026/QH16, hiệu lực 01/03/2027); ngày nghỉ bù không ghi sẵn nữa mà tính theo lịch làm của từng người (lễ trùng ngày nghỉ hằng tuần ⇒ nghỉ bù ngày làm việc kế tiếp). Trần làm thêm giờ, phép năm giữ nguyên. Tách khỏi lịch cơ quan hành chính (calendars/vn-public).",
+  "sources": [
+    {
+      "ref": "Bộ luật Lao động 45/2019/QH14 Điều 105–107 (giờ làm, giờ đêm, làm thêm), 111–115 (nghỉ hằng tuần, lễ, phép năm) — bản chép lại trên hethongphapluat.com, chưa đối chiếu Công báo"
+    },
+    {
+      "ref": "Thông báo 11483/TB-BNV ngày 09/10/2026 của Bộ Nội vụ, mục 1, 2, 4 (nghỉ Tết Âm lịch và Quốc khánh 2027) — đọc toàn văn bản chép lại: https://hethongphapluat.com/thong-bao-11483-tb-bnv-e9811f128cafa2bd9c7863dab28fa376.html"
+    },
+    {
+      "ref": "Luật 52/2026/QH16 (thông qua 21/11/2026, hiệu lực 01/03/2027) bổ sung 27/7 và 24/11 vào khoản 1 Điều 112 BLLĐ — https://moj.gov.vn/portal/tin-tuc/chi-tiet/bo-sung-2-ngay-nghi-uoc-huong-nguyen-luong-toy2w9952f.html ; https://lsvn.vn/nang-so-ngay-nghi-huong-nguyen-luong-cua-nguoi-lao-dong-len-13-ngay-nam-a182947.html"
+    },
+    {
+      "ref": "Bộ Nội vụ trả lời về làm thêm ngày nghỉ bù (khoản 3 Điều 55 NĐ 145/2020: trả như ngày nghỉ hằng tuần) — https://lsvn.vn/cach-tinh-luong-lam-them-gio-vao-ngay-nghi-bu-a177747.html"
+    }
+  ],
+  "params": {
+    "PUBLIC_HOLIDAYS": {
+      "label": "Ngày nghỉ lễ, Tết hưởng nguyên lương của người lao động (nghỉ bù khi lễ trùng ngày nghỉ hằng tuần: tính theo lịch làm của từng người)",
+      "value": {
+        "compensate_from_weekdays": 5,
+        "dates": [
+          {
+            "date": "2027-01-01",
+            "label": "Tết Dương lịch"
+          },
+          {
+            "date": "2027-02-04",
+            "label": "Tết Âm lịch"
+          },
+          {
+            "date": "2027-02-05",
+            "label": "Tết Âm lịch"
+          },
+          {
+            "date": "2027-02-06",
+            "label": "Tết Âm lịch"
+          },
+          {
+            "date": "2027-02-07",
+            "label": "Tết Âm lịch"
+          },
+          {
+            "date": "2027-02-08",
+            "label": "Tết Âm lịch"
+          },
+          {
+            "date": "2027-04-16",
+            "label": "Giỗ Tổ Hùng Vương"
+          },
+          {
+            "date": "2027-04-30",
+            "label": "Ngày Chiến thắng"
+          },
+          {
+            "date": "2027-05-01",
+            "label": "Quốc tế Lao động"
+          },
+          {
+            "date": "2027-07-27",
+            "label": "Ngày Thương binh, liệt sĩ"
+          },
+          {
+            "date": "2027-09-02",
+            "label": "Quốc khánh"
+          },
+          {
+            "date": "2027-09-03",
+            "label": "Quốc khánh (ngày liền kề)"
+          },
+          {
+            "date": "2027-11-24",
+            "label": "Ngày Văn hoá Việt Nam"
+          }
+        ]
+      },
+      "basis": "BLLĐ Đ112 khoản 1 (sửa bởi Luật 52/2026/QH16): 13 ngày. Tết Âm lịch 2 ngày cuối năm Bính Ngọ + 3 ngày đầu năm Đinh Mùi và Quốc khánh 02–03/9 theo phương án của công chức, TB 11483/TB-BNV khuyến khích doanh nghiệp áp dụng; doanh nghiệp được chọn 1 + 4 hoặc 3 + 2, và 01/9 thay cho 03/9 (CÂU HỎI cho nhân sự từng công ty). Nghỉ bù: Đ111 khoản 3, áp cho lịch làm từ 5 ngày mỗi tuần (lịch ít ngày hơn: CÂU HỎI cho nhân sự). Giỗ Tổ 16/4 = mùng 10 tháng Ba âm lịch. Chờ xác minh",
+      "status": "assumption",
+      "verified_by": ""
+    },
+    "OT_CAPS": {
+      "label": "Trần làm thêm giờ: ≤ 50% giờ làm bình thường trong ngày, ≤ 40 giờ/tháng, ≤ 200 giờ/năm (ngành được liệt kê ≤ 300 giờ/năm — dữ kiện của công ty)",
+      "value": {
+        "day_ratio_bps": 5000,
+        "month_hours": 40,
+        "year_hours": 200
+      },
+      "basis": "BLLĐ Đ107 khoản 2 (bản chép lại); NQ 17/2022/UBTVQH15 từng nâng tạm 60 giờ/tháng, 300 giờ/năm tới 31/12/2022 (đã hết hiệu lực — theo bài tổng hợp). Làm thêm cần người lao động đồng ý. Chờ xác minh",
+      "status": "assumption",
+      "verified_by": ""
+    },
+    "ANNUAL_LEAVE": {
+      "label": "Phép năm: 12 ngày làm việc / năm đủ 12 tháng (điều kiện bình thường), thêm 1 ngày mỗi đủ 5 năm; chưa đủ năm thì theo tỉ lệ tháng",
+      "value": {
+        "days": 12,
+        "extra_every_years": 5
+      },
+      "basis": "BLLĐ Đ113 khoản 1, 2 và Đ114 (bản chép lại). Nghề nặng nhọc / người khuyết tật 14–16 ngày: chưa có trong bộ này. Chờ xác minh",
+      "status": "assumption",
+      "verified_by": ""
+    }
+  }
+}

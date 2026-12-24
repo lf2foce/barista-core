@@ -14,7 +14,7 @@ from uuid import UUID
 
 from barista.api import Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, field, today, ui, zone
 from barista.modules.timekeeping import MODES, m
-from barista.modules.timekeeping.common import holidays, month_end, names, segments
+from barista.modules.timekeeping.common import compensated, holiday_gap, holidays, month_end, names, segments
 from barista.modules.timekeeping.leave import balance
 from barista.modules.timekeeping.punches import MonthIn, month_of_input
 from barista.modules.timekeeping.sheet import month_sheet
@@ -45,7 +45,7 @@ async def sheets(ctx: Ctx, month: date, users: list[UUID] | None, *, until: date
                               WHERE r.user_id=ANY(%s) AND r.status='approved' AND r.from_day<=%s AND r.to_day>=%s""", (ids, last, first))
     ots = await ctx.all("""SELECT user_id,day,sum(minutes)::int AS minutes FROM timekeeping.overtime_requests WHERE user_id=ANY(%s) AND status='approved'
                            AND day BETWEEN %s AND %s GROUP BY 1,2""", (ids, first, last))
-    hol = holidays(first, last)
+    hol, comp = holidays(first, last), compensated(first, last)
     out: dict[str, dict[str, Any]] = {}
     for key, segs_ in segs.items():
         mine = [{"at": p["at"].astimezone(zone()), "direction": p["direction"], "flagged": bool(p["flags"]) and p["decision"] is None}
@@ -58,8 +58,8 @@ async def sheets(ctx: Ctx, month: date, users: list[UUID] | None, *, until: date
                 d += timedelta(days=1)
         overtime = {r["day"].isoformat(): r["minutes"] for r in ots if str(r["user_id"]) == key}
         inputs = {"month": first.isoformat(), "segments": [{**sg, "from": sg["from"].isoformat()} for sg in segs_], "holidays": hol, "leave": leave,
-                  "overtime": overtime, "punches": [{**p, "at": p["at"].isoformat()} for p in mine]}
-        got = month_sheet(first, until=until or last, segments=segs_, holidays=hol, punches=mine, leave=leave, overtime=overtime)
+                  "overtime": overtime, "punches": [{**p, "at": p["at"].isoformat()} for p in mine], **({"eligible": comp} if comp else {})}
+        got = month_sheet(first, until=until or last, segments=segs_, holidays=hol, punches=mine, leave=leave, overtime=overtime, eligible=comp)
         current = [sg for sg in segs_ if sg["mode"] != "off"][-1]
         out[key] = {"enrolment": current, **got, "inputs_hash": _digest(inputs)}
     return out
@@ -104,7 +104,7 @@ async def my_month(ctx: Ctx, inp: MonthIn) -> dict[str, Any]:
                                     hint=f"Đã trừ {float(bal['pending']):g} ngày đang chờ duyệt" if bal["pending"] else "")]))
     rows = [{"id": d["day"], "day": d["day"], "status": d["status"], "in": d["first_in"], "out": d["last_out"], "late": d["late_minutes"] or None,
              "leave": d["leave_type"], "ot": round(d["ot_minutes"] / 60, 2) or None,
-             "flags": ", ".join(str(DAY_FLAGS.get(f, f)) for f in d["flags"])}
+             "flags": ", ".join([*([d["holiday"]] if d["holiday"] else []), *(str(DAY_FLAGS.get(f, f)) for f in d["flags"])])}
             for d in reversed(days)]
     blocks.append(ui.b_table(ui.table(rows, [ui.col("day", "Ngày", "date"), ui.col("status", "Công", "badge", labels=STATUS,
                                                                                   tones={"work": "green", "leave": "blue", "absent": "red", "holiday": "purple", "incomplete": "orange",
@@ -161,7 +161,8 @@ async def timesheet(ctx: Ctx, inp: TeamMonth) -> dict[str, Any]:
         title=f"Bảng công tháng {month:%m/%Y}", limit=2000, empty="Chưa ai được gán giờ làm",
         kpis=[ui.kpi("Người", len(rows)), ui.kpi("Ngày chờ xét", sum(r["pending"] for r in rows), tone="orange" if any(r["pending"] for r in rows) else None),
               ui.kpi("Chưa xác nhận", sum(r["state"] == "closed" for r in rows))],
-        note="Giờ công, không tiền lương. Chốt tháng cần xét hết giờ chấm có cờ và xử lý đơn đang chờ",
+        note=(f"{gap}: ngày lễ đang bị tính như ngày thường, chưa chốt được. " if (gap := holiday_gap(month)) else "")
+             + "Giờ công, không tiền lương. Chốt tháng cần xét hết giờ chấm có cờ và xử lý đơn đang chờ",
     )
 
 
@@ -181,6 +182,8 @@ async def close_period(ctx: Ctx, inp: ClosePeriod) -> dict[str, Any]:
     month = month_of_input(inp.month)
     if month_end(month) >= today():
         raise Invalid("Chỉ chốt tháng đã qua")
+    if gap := holiday_gap(month):   # chốt là bất biến: thiếu ngày lễ thì người nghỉ lễ thành vắng mặt, trừ lương
+        raise Invalid(f"{gap} — cập nhật bộ quy định lao động trước khi chốt")
     team = await _team(ctx, inp.team_code)
     if team is None and not ctx.p.has_scope("timekeeping", "all"):
         raise Denied("Chốt cả công ty cần quyền chấm công cả công ty — chọn đội của anh/chị")
