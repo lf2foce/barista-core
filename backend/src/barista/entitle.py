@@ -11,6 +11,7 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 
+import barista.modules  # noqa: F401 — nạp mọi module để registry đủ (như seed)
 from barista.config import settings
 from barista.db import db
 from barista.kernel import packs, registry
