@@ -7,6 +7,8 @@ Gọi sang gói không bắt buộc ⇒ ``ctx.call_optional`` (gói tắt ⇒ No
 """
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from barista.db import Conn
@@ -15,6 +17,7 @@ from barista.kernel.errors import NotFound
 
 TTL_S = 30.0   # bật / tắt gói hiệu lực trên mọi tiến trình trong ≤ 30 giây (trong tiến trình đổi: ngay)
 _cache: dict[UUID, tuple[float, frozenset[str]]] = {}
+_changing: dict[Conn, frozenset[str]] = {}   # giao dịch ĐANG đổi gói (``changing``): chỉ kết nối của nó thấy gói vừa ghi
 
 
 class PackOff(NotFound):
@@ -73,7 +76,20 @@ def invalidate(tenant_id: UUID) -> None:
     _cache.pop(tenant_id, None)
 
 
+@contextmanager
+def changing(conn: Conn, on: frozenset[str]) -> Iterator[None]:
+    """Trong khối này, lời gọi lồng trên ĐÚNG kết nối ``conn`` thấy gói đang bật là ``on`` (gói vừa ghi, chưa chốt giao dịch) — để cài mặc định của gói vừa
+    bật. Không ghi vào bộ nhớ đệm chung: request khác cùng tiến trình chưa thấy, giao dịch hỏng thì không để lại dấu."""
+    _changing[conn] = on
+    try:
+        yield
+    finally:
+        _changing.pop(conn, None)
+
+
 async def enabled(conn: Conn, tenant_id: UUID) -> frozenset[str]:
+    if (now := _changing.get(conn)) is not None:
+        return now
     hit = _cache.get(tenant_id)
     if hit and time.monotonic() - hit[0] < TTL_S:
         return hit[1]

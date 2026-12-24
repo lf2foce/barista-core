@@ -67,7 +67,7 @@ async def set_pack(ctx: Ctx, inp: SetPack) -> dict[str, Any]:
         label = registry.pack_title(inp.pack)
         if not inp.enabled:
             raise Invalid(f"Gói “{label}” luôn bật cho mọi công ty — không tắt được")
-        installed = await install_defaults(ctx, InstallDefaults(packs=[inp.pack]))
+        installed = await _install(ctx, [inp.pack])
         return {"pack": inp.pack, "enabled": True, "installed": installed, "menu": True,
                 "summary": f"Gói “{label}” luôn bật" + (f" — {installed['summary']}" if installed["summary"] else "")}
     # khoá theo công ty TRƯỚC khi đọc: hai quản trị cùng lúc tắt "Bán hàng" và bật "Tài chính" ⇒ người sau thấy thay đổi của người trước
@@ -86,7 +86,7 @@ async def set_pack(ctx: Ctx, inp: SetPack) -> dict[str, Any]:
         for p in order or [inp.pack]:
             await ctx.exec("INSERT INTO core.tenant_packs (pack, enabled_by) VALUES (%s, core.me()) ON CONFLICT DO NOTHING", (p,))
             # mỗi gói mang theo cấu hình mặc định (vai, quyền, đội, chuỗi duyệt, mẫu quy trình) — chỉ thêm phần còn thiếu (0059)
-            done[p] = await install_defaults(ctx, InstallDefaults(packs=[p]))
+            done[p] = await _install(ctx, [p])
         ctx.after_commit(_forget(ctx.p.tenant_id))
         also = [p for p in done if p != inp.pack]
         extra = "; ".join(f"{registry.pack_title(p)}: {done[p]['summary']}" for p in also if done[p]["summary"])
@@ -107,6 +107,16 @@ async def set_pack(ctx: Ctx, inp: SetPack) -> dict[str, Any]:
 
 class InstallDefaults(Input):
     packs: list[str]
+
+
+async def _install(ctx: Ctx, packs_: list[str]) -> dict[str, Any]:
+    """Người bấm quyết BẬT GÓI NÀO (quyền quản trị, đã kiểm ở cửa); phần mặc định là lời khai của gói trong mã nguồn ⇒ cài bằng quyền hệ thống mang tên người
+    bấm, như lúc tạo công ty (``seed.create_tenant``). Cài bằng quyền người bấm thì hụt: phiên của họ chưa có gói vừa bật, và chưa chắc họ giữ quyền
+    của gói đó (vd quản trị bật Tài chính). Quyền mở rộng thẩm quyền của gói đã cài vẫn chờ chủ tài khoản (0059) — vòng cài giữ, không theo người chạy."""
+    with packs.changing(ctx.conn, frozenset(await _enabled(ctx))):
+        out = await executor.invoke(ctx, "admin.install_defaults", {"packs": packs_}, as_principal=system_principal(ctx.p.tenant_id, ctx.p.user_id),
+                                    allow_internal=True, trusted=True)
+    return dict(out)
 
 
 async def _blockers(ctx: Ctx, pack: str) -> list[str]:
@@ -323,7 +333,7 @@ async def install_missing_defaults(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Người bấm (trợ lý không làm thay): ``admin.install_defaults`` cho MỌI gói đang bật — chỉ thêm mục chưa từng cài; quyền mở rộng thẩm quyền của gói
     đã cài vẫn chờ chủ tài khoản; chỗ công ty đã đổi giữ nguyên."""
     on = await _enabled(ctx)
-    out = await install_defaults(ctx, InstallDefaults(packs=["base", *sorted(on - {"base"})]))
+    out = await _install(ctx, ["base", *sorted(on - {"base"})])
     ctx.after_commit(_forget(ctx.p.tenant_id))
     return {**out, "summary": out["summary"] or "Mặc định của các gói đang bật đã cài đủ — không thêm gì"}
 
