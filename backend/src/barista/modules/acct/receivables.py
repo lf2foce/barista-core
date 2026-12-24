@@ -727,7 +727,7 @@ m.dataset(
             FROM acct.receivables WHERE status <> 'void'""",
     dims={"collect": Dim("Tình trạng thu", "t.collect", labels={"late": "Quá hạn", "due": "Chưa tới hạn", "done": "Đã thu xong"}),
           "status": Dim("Trạng thái", "t.status", labels=AR_STATUS), "nature": Dim("Bản chất", "t.nature", labels=NATURE),
-          "party": Dim("Bên trả", "t.party"), "category": Dim("Mục khoản thu", "t.category"), "due_month": Dim("Tháng tới hạn", "to_char(t.due_on, 'YYYY-MM')", month=True),
+          "party": Dim("Bên trả", "t.party"), "category": Dim("Mục khoản thu", "t.category", labels_query="acct.income_category_options"), "due_month": Dim("Tháng tới hạn", "to_char(t.due_on, 'YYYY-MM')", month=True),
           "issued_month": Dim("Tháng phát sinh", "to_char(t.issued_on, 'YYYY-MM')", month=True)},
     measures={"count": Measure("Số khoản", "count(*)"), "amount": Measure("Phải thu", "sum(t.amount_vnd)", "money"),
               "paid": Measure("Đã thu", "sum(t.paid_vnd)", "money"), "remaining": Measure("Còn lại", "sum(t.remaining_vnd)", "money")},

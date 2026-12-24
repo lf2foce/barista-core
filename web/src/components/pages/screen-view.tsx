@@ -32,7 +32,7 @@ import { TimelineBlock } from "@/components/blocks/timeline";
 import { PickerBlock } from "@/components/blocks/picker";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
-import { allowsEmpty, filterKey, recall, remember } from "@/lib/remembered-filters";
+import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/remembered-filters";
 import { splitFilters } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
 import { UploadButton } from "./upload-button";
@@ -59,7 +59,7 @@ export function ScreenView({
   // lựa chọn lọc người này dùng lần trước (rà vai 18/11/2026) — chỉ khi mở màn từ menu: mở từ chat / ô số mang đầu vào riêng thì không nhớ, không ghi
   const own = spec.filters.filter((fs) => !(fs.key in (spec.input ?? {})));
   const memoKey =
-    desk.manifest && !initialPage && !Object.keys(initialFilters).length ? filterKey(desk.manifest.tenant.id, desk.manifest.user.id, spec.query) : null;
+    desk.manifest && !initialPage && !Object.keys(initialFilters).length ? filterKey(desk.manifest.tenant.id, desk.manifest.user.id, spec.query, spec.input?.app_id) : null;
   const [filters, setFilters] = useState<Input>(() => {
     const f: Input = { ...(spec.input ?? {}) }; // đầu vào cố định của màn (0098); thẻ mở từ chat mang đầu vào riêng ⇒ ghi đè
     for (const [k, v] of Object.entries(initialFilters)) if (v !== null) f[k] = v;
@@ -192,7 +192,9 @@ export function ScreenView({
     }),
     [filters],
   );
-  const side = !!spec.filters_side && spec.filters.some((f) => !f.group);
+  // dashboard tự dựng: bộ lọc nằm cùng hàng tên (cột lọc riêng cho 1–4 ô bỏ trống cả chiều cao màn, đẩy số sang phải)
+  const dash = page?.kind === "card" && !!page.dash;
+  const side = !dash && spec.query !== "apps.open" && !!spec.filters_side && spec.filters.some((f) => !f.group);
   const head = useFrameHead();
   const tools = head?.tools ?? null;
   // tiêu đề server gửi mang kỳ / phạm vi ("Sổ giao dịch · năm 2026") ⇒ phần riêng thành phụ đề đầu thẻ (trước đây bị bỏ, chỉ hiện tên menu)
@@ -226,17 +228,18 @@ export function ScreenView({
   // chỉ MỘT ô lọc chính (vd Kỳ) mới lên hàng tên thẻ; từ hai ô trở lên thì xuống hàng riêng dưới tên — trước đây tới ba ô + hai nút cùng chen hàng
   // tên làm tên thẻ bị bóp (rà giao diện 23/11/2026: Khoản phải thu, Tiền vào / ra theo tài khoản)
   // Màn CÓ nút lệnh ⇒ cũng xuống hàng riêng: lọc trái, lệnh phải, một hàng — lọc + lệnh + Excel chen hàng tên làm gãy dòng (rà 25/11/2026: Phí CĐT, Hàng ôm, Cá nhân & tổ chức)
-  const inHead = !!tools && primary.length <= 1 && spec.actions.length === 0;
+  const inHead = !dash && !!tools && primary.length <= 1 && spec.actions.length === 0;
   const showAsk = !!spec.ask && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
+  const askNow = () => {
+    if (spec.ask!.mode !== "builder") return desk.ask(spec.ask!.prompt);
+    chat.openBuilder({ prompt: spec.ask!.prompt, appId: spec.ask!.app_id });
+    // mở trình tạo chuyển khung sang cột Trợ lý — nói rõ để người đang ở cột giữa không tưởng bấm không ra gì (rà UI 20/11)
+    desk.show(spec.ask!.app_id ? "Đã mở trình sửa app — nói với trợ lý điều cần đổi" : "Đã mở trình tạo app — nói với trợ lý bạn muốn xem gì, làm gì", false);
+  };
   const askEl = showAsk && spec.ask ? (
     // nút của MÀN (vd "Tạo app" / "Sửa app" ⇒ trình tạo — 0098); đang sửa đúng app này trong trình tạo thì không cần. Trên đầu thẻ: nút phụ (viền), không giành mắt với số
     <button key="ask" type="button" className={cn(actionClass(spec.ask.app_id || tools ? "default" : "primary"), tools && !spec.ask.app_id && "[&>svg]:text-primary")}
-            onClick={() => {
-              if (spec.ask!.mode !== "builder") return desk.ask(spec.ask!.prompt);
-              chat.openBuilder({ prompt: spec.ask!.prompt, appId: spec.ask!.app_id });
-              // mở trình tạo chuyển khung sang cột Trợ lý — nói rõ để người đang ở cột giữa không tưởng bấm không ra gì (rà UI 20/11)
-              desk.show(spec.ask!.app_id ? "Đã mở trình sửa app — nói với trợ lý điều cần đổi" : "Đã mở trình tạo app — nói với trợ lý bạn muốn xem gì, làm gì", false);
-            }}
+            onClick={askNow}
             title={spec.ask.mode === "builder" ? "Mở trình tạo app" : "Nói với trợ lý điều bạn cần"}>
       {spec.ask.app_id ? <Pencil className="size-3.5" aria-hidden /> : <Sparkles className="size-3.5" aria-hidden />}
       {spec.ask.title}
@@ -288,13 +291,22 @@ export function ScreenView({
       Xuất Excel
     </button>
   ) : null;
-  const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{inHead ? panel : null}{askEl}{inHead ? actionEls : null}</>, tools) : null;
+  const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{inHead ? panel : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
-  const bar = !inHead && !flush && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
+  const bar = !dash && !inHead && !flush && !selfFramed && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
   const excelAt: "row" | "head" | "bar" = !table || table.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
+  const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
+    // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
+    <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
+               onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: k })); }} />
+  ) : null;
+  const clear = spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
+    <button key="clear" type="button" onClick={() => setFilters(clearedFilters(spec, filters, page && "tabs" in page ? page.tabs?.param : undefined))}
+            className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
+  ) : null;
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {headTools}
@@ -315,12 +327,12 @@ export function ScreenView({
       {error ? <LoadError message={error} at={errorAt} busy={loading} compact={!!page} onRetry={() => void reload()} /> : null}
       {!page && loading ? <div className="grid flex-1 place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
-      {(page?.kind === "card" || page?.kind === "table") && page.tabs ? (
-        // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
-        <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
-                   onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: k })); }} />
+      {dash ? null : pageTabs}
+      {page?.kind === "card" ? (
+        <CardView page={page} onChanged={changed} head={head} tabs={dash ? pageTabs : undefined}
+                  controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}
+                  onAskEdit={dash && showAsk && spec.ask?.app_id ? askNow : undefined} />
       ) : null}
-      {page?.kind === "card" ? <CardView page={page} onChanged={changed} head={head} /> : null}
       {table ? (
         <>
           {/* khối đầu bảng: "chọn mức" và CẢNH BÁO (kèm nút việc nên làm) — trước đây khối cảnh báo bị bỏ qua lặng lẽ nên nút trên đó không bao giờ hiện (rà UI 20/11) */}
@@ -407,10 +419,7 @@ export function ScreenView({
           <button type="button" onClick={() => setSideOpen((v) => !v)} aria-expanded={sideOpen} className="t12m rounded px-1 text-left text-foreground md:pointer-events-none md:text-muted-foreground">
             Bộ lọc<ChevronDown className={cn("ml-1 inline size-3.5 text-muted-foreground transition-transform md:hidden", sideOpen && "rotate-180")} aria-hidden />
           </button>
-          {spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
-            <button type="button" onClick={() => setFilters(Object.fromEntries(spec.filters.filter((f) => f.default !== undefined && f.default !== null).map((f) => [f.key, f.default!])) as Input)}
-                    className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
-          ) : null}
+          {clear}
         </div>
         <div className={cn("flex-col gap-3 md:flex", sideOpen ? "flex" : "hidden")}>{shownFilters.filter((f) => !f.group).map((f) => renderFilter(f, true))}</div>
       </aside>

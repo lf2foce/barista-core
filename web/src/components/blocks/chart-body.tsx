@@ -223,11 +223,11 @@ function Combo({ block }: { block: ChartData }) {
               dataKey={`s${index}`}
               name={series.name}
               stroke={chartColor(series.tone, index)}
-              strokeWidth={2.2}
+              strokeWidth={series.points ? 0 : 2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              dot={{ r: 3, strokeWidth: 0, fill: chartColor(series.tone, index) }}
-              activeDot={{ r: 4, strokeWidth: 0, fill: chartColor(series.tone, index) }}
+              dot={{ r: series.points ? 5 : 3, strokeWidth: 0, fill: chartColor(series.tone, index) }}
+              activeDot={{ r: series.points ? 6 : 4, strokeWidth: 0, fill: chartColor(series.tone, index) }}
               connectNulls={false}
             />
           ))}
@@ -404,9 +404,11 @@ function HBar({ block }: { block: ChartData }) {
     const i = st?.activeTooltipIndex;
     if (clickable && i !== null && i !== undefined && i !== "") pickAt(Number(i));
   };
+  const lines = block.labels.length * Math.max(1, block.series.length), base = lines * 34 + 8;
   return (
-    <ChartContainer config={config} className="aspect-auto w-full" style={{ height: block.labels.length * 34 * Math.max(1, block.series.length) + 8 }}>
-      <BarChart data={rows} layout="vertical" margin={{ top: 0, right: endPad(block), left: 0, bottom: 0 }} barCategoryGap={6} onMouseMove={onMouseMove} onMouseLeave={onMouseLeave} onClick={onClick} style={clickable ? { cursor: "pointer" } : undefined}>
+    // thẻ cao hơn (đứng cạnh biểu đồ khác) ⇒ các thanh giãn ra theo thẻ, tới một mức vẫn đọc như một nhóm
+    <ChartContainer config={config} minHeight={base} className="aspect-auto w-full flex-1" style={{ minHeight: base, maxHeight: lines * 62 + 8 }}>
+      <BarChart data={rows} layout="vertical" margin={{ top: 0, right: endPad(block), left: 0, bottom: 0 }} barCategoryGap="20%" onMouseMove={onMouseMove} onMouseLeave={onMouseLeave} onClick={onClick} style={clickable ? { cursor: "pointer" } : undefined}>
         <defs>
           {block.series.map((s, i) => (
             <linearGradient key={i} id={`${id}-h${i}`} x1="0" y1="0" x2="1" y2="0">
@@ -419,7 +421,7 @@ function HBar({ block }: { block: ChartData }) {
         <YAxis type="category" dataKey="label" tickLine={false} axisLine={false} width={labelWidth(block.labels)} tick={(p: { x?: number | string; y?: number | string; payload?: { value?: unknown } }) => <CategoryTick {...p} width={labelWidth(block.labels)} />} />
         <Tooltip cursor={false} content={(p) => (p.active && p.label !== undefined ? <Pop block={block} label={String(p.label)} /> : null)} />
         {block.series.map((s, i) => (
-          <Bar key={i} dataKey={`s${i}`} name={s.name} fill={`url(#${id}-h${i})`} radius={4} barSize={20} isAnimationActive={intro}>
+          <Bar key={i} dataKey={`s${i}`} name={s.name} fill={`url(#${id}-h${i})`} radius={4} maxBarSize={28} isAnimationActive={intro}>
             {rows.map((_, ri) => (
               <Cell key={ri} fillOpacity={dimmed(sel, ri, active)} />
             ))}

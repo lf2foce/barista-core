@@ -31,7 +31,7 @@ export function EditButton({ edit, onChanged, className }: { edit: ActionSpec; o
 export function EditFrame({ edit, onChanged, children }: { edit?: ActionSpec; onChanged?: () => void; children: ReactNode }) {
   if (!edit) return <>{children}</>;
   return (
-    <div className="group relative">
+    <div className="group relative flex min-w-0 flex-col [&>*:first-child]:flex-1">
       {children}
       <EditButton edit={edit} onChanged={onChanged} />
     </div>

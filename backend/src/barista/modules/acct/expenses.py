@@ -53,7 +53,7 @@ from barista.api import (
 from barista.kernel import ledger
 from barista.modules.acct import G_OUT, G_REPORT, G_SETUP, USE_COST_OBJECTS, m
 from barista.modules.acct.common import locked_message
-from barista.modules.acct.corrections import _day, _need_approval, _need_books, category_of
+from barista.modules.acct.corrections import _day, _need_approval, _need_books, categories, category_of
 from barista.modules.acct.settlements import _accounts, _balances, _lock
 from barista.modules.acct.vat import LAW, VAT_ON, split
 
@@ -666,7 +666,9 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
            ORDER BY b.bill_on DESC, b.created_at DESC LIMIT 2000""", {"bill_id": inp.bill_id, "a": a, "b": b, "e": eid, "s": inp.state, "q": inp.q.strip()})
     left = {r["id"]: int(r["left_vnd"]) for r in await _balances(ctx, "p.id = ANY(%s)", ([r["payable_id"] for r in rows if r["payable_id"]],))} \
         if any(r["payable_id"] for r in rows) else {}
+    names = await categories(ctx, "out") if rows else {}
     for r in rows:
+        r["categories"] = ", ".join(names[c]["label"] if c in names else c for c in (r["categories"] or "").split(", "))
         r["owed_vnd"] = left.get(r["payable_id"]) if r["payable_id"] and not r["cancelled_on"] else None
     live = [r for r in rows if r["state"] == "active"]
     empty = "Không có phiếu chi phí khớp với bộ lọc trong kỳ này."
@@ -702,7 +704,7 @@ m.dataset(
                    b.bill_on, b.mode, b.supplier_name AS supplier, e.code AS entity
             FROM acct.bill_lines l JOIN acct.bills b ON b.id = l.bill_id JOIN core.legal_entities e ON e.id = b.entity_id
             LEFT JOIN core.teams tm ON tm.id = l.team_id WHERE b.cancelled_on IS NULL""",
-    dims={"category": Dim("Khoản mục", "t.category"), "account": Dim("Tài khoản chi phí", "t.account"),
+    dims={"category": Dim("Khoản mục", "t.category", labels_query="acct.expense_category_options"), "account": Dim("Tài khoản chi phí", "t.account"),
           "month": Dim("Tháng", "to_char(t.bill_on, 'YYYY-MM')", month=True), "supplier": Dim("Bên bán", "t.supplier"),
           "entity": Dim("Pháp nhân", "t.entity"), "team": Dim("Bộ phận", "t.team"), "offering": Dim("[[offering]]", "t.offering_code"),
           "cost_object": Dim("Đối tượng chi phí", "t.cost_object"), "mode": Dim("Thanh toán", "t.mode", labels=MODE)},

@@ -2,8 +2,8 @@ import { compactMoney, number } from "./format";
 
 // Khối "chart" (kernel/ui.py): server tính số, web chỉ vẽ (Charts.swift). null ⇒ KHÔNG vẽ và KHÔNG thành 0 — "không đo được" khác "bằng 0".
 
-/** `as` / `axis` chỉ có ở biểu đồ "combo" (0166): cột hay đường, trục trái hay phải. */
-export type ChartSeries = { name: string; values: (number | null)[]; tone?: string; as?: "bar" | "line"; axis?: "left" | "right"; x?: (number | null)[] };
+/** `as` / `axis` chỉ có ở biểu đồ "combo" (0166): cột hay đường, trục trái hay phải. `points`: chuỗi đường chỉ chấm điểm, không nối (trục là nhóm, không phải thời gian). */
+export type ChartSeries = { name: string; values: (number | null)[]; tone?: string; as?: "bar" | "line"; axis?: "left" | "right"; x?: (number | null)[]; points?: boolean };
 /** `pick` (0173): bấm nhãn i ⇒ bộ lọc `param` của màn = `values[i]` (bấm lại: bỏ lọc). */
 export type ChartPick = { param: string; values: string[] };
 export type ChartData = { title: string; kind: string; unit: string; unit_right?: string; labels: string[]; series: ChartSeries[]; note: string; pick?: ChartPick };

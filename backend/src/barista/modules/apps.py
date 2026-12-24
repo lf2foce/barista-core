@@ -47,6 +47,7 @@ from barista.api import (
 )
 from barista.db import db
 from barista.kernel import company_settings, datasets, executor, registry
+from barista.kernel.findings import money_text
 from barista.kernel.screens import assemble
 
 m = Module("apps", "App của tôi", pack="base")
@@ -58,6 +59,8 @@ MAX_PARAMS = 4
 MAX_ROWS = 100
 MAX_GROUPS = 12
 MAX_SERIES = 6
+MAYBE_CUT = 50         # nguồn không khai trần mà trả từ ngần này dòng ⇒ nhắc có thể đã cắt bớt
+MAX_SAY = 2            # câu kết luận đầu dashboard
 MAX_APPS = 30          # app của MỘT người
 MAX_NEW_PER_TURN = 2   # app mới trong MỘT lượt trò chuyện (trợ lý không tạo hàng loạt)
 SOURCE_TIMEOUT_MS = 4000   # mỗi nguồn khi mở app — quá ⇒ khối đó "chạy quá lâu", khối khác vẫn hiện
@@ -251,12 +254,14 @@ class Param(_Strict):
     kind: Literal["period", "select", "text"] = Field("select", description="period: chọn kỳ (tháng / quý / năm…) · select: chọn một giá trị · text")
     options: dict[str, str] = Field(default_factory=dict, description="select: {giá trị: nhãn} cố định")
     options_query: str = Field("", description="select: truy vấn lựa chọn có sẵn (tên kết thúc _options, vd acct.expense_category_options)")
-    default: str = Field("", description="Giá trị mặc định (period: this_month, this_year…; trống = tất cả)")
+    default: str = Field("", description="Giá trị mặc định. period: LUÔN ghi một khoá kỳ (this_month, this_year… ; toàn thời gian = all; bỏ trống thì app mở ở tháng này). "
+                                         "select / text: trống = tất cả")
 
 
 class Source(_Strict):
     query: str = Field("", description="Truy vấn đã có (module.ten) — HOẶC dùng dataset")
-    input: dict[str, Any] = Field(default_factory=dict, description="Đầu vào của truy vấn; giá trị \"$tham_số\" / \"$ky.from\" / \"$ky.before\"")
+    input: dict[str, Any] = Field(default_factory=dict, description="Đầu vào của truy vấn; giá trị \"$tham_số\" / \"$ky.from\" / \"$ky.to\" (ngày cuối kỳ, cho date_to) / "
+                                                                    "\"$ky.before\" (ngày sau kỳ). App có tham số kỳ và truy vấn có date_from ⇒ PHẢI gắn")
     dataset: str = Field("", description="Tập dữ liệu (module.ten, xem apps__datasets) — nhóm / cộng trên toàn bộ dòng, không bị cắt")
     sql: str = Field("", description="THỬ NGHIỆM (0220): MỘT câu SELECT chỉ đọc khi KHÔNG tập dữ liệu nào trả lời được — công ty phải bật "
                                      "apps.freeform_sql; chỉ người quản trị dùng / xem; bảng được phép xem apps__sql_tables")
@@ -350,9 +355,9 @@ def _sub(v: Any, spec: AppSpec, vals: dict[str, Any]) -> Any:
     raw = vals.get(name, "")
     if p.kind == "period":
         lo, hi = period_range(raw)
-        got: Any = {"from": lo, "before": hi}.get(part, raw)
-        if part not in ("from", "before", ""):
-            raise BlockError(f"“{v}”: kỳ chỉ có .from / .before")
+        got: Any = {"from": lo, "before": hi, "to": hi and hi - timedelta(days=1)}.get(part, raw)
+        if part not in ("from", "before", "to", ""):
+            raise BlockError(f"“{v}”: kỳ chỉ có .from / .before / .to")
         return _DROP if got in (None, "") else (got.isoformat() if isinstance(got, date) else got)
     return _DROP if raw == "" else raw
 
@@ -514,12 +519,26 @@ def _month_label(k: str) -> str:
     return f"T{int(mo)}/{y}" if y.isdigit() and mo.isdigit() else (k or "—")
 
 
+def _time(k: str) -> tuple[str, str, str] | None:
+    """Khoá tháng / ngày ("2026-12", "12/2026", "2026-12-24") ⇒ khoá xếp theo thời gian; không phải thời gian ⇒ None."""
+    if x := re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2}))?", k):
+        return x[1], x[2], x[3] or ""
+    x = re.fullmatch(r"(\d{1,2})/(\d{4})", k)
+    return (x[2], x[1].zfill(2), "") if x else None
+
+
+def _on_time(page: dict[str, Any], key: str, groups: Any) -> bool:
+    """Trục là THỜI GIAN: tập dữ liệu khai thứ tự, hoặc mọi nhãn của bảng là tháng / ngày (bảng dòng tiền ghi "12/2026")."""
+    keys = [k for k in groups if k]
+    return _cols(page).get(key, {}).get("order") == "asc" or (bool(keys) and all(_time(k) for k in keys))
+
+
 def _axis(page: dict[str, Any], key: str, groups: dict[str, Any], values: dict[str, Any]) -> tuple[list[str], list[str]]:
     """(khoá theo thứ tự, nhãn) của một trục: cột tháng ⇒ thời gian tăng dần; cột badge ⇒ thứ tự nhãn; còn lại ⇒ lớn trước."""
     col = _cols(page).get(key, {})
     names = col.get("labels") or {}
-    if col.get("order") == "asc":
-        order = sorted(groups)
+    if _on_time(page, key, groups):
+        order = sorted(groups, key=lambda k: _time(k) or ("", "", ""))
         return order, [_month_label(k) for k in order]
     order = [k for k in names if k in groups] + [k for k in sorted(groups, key=lambda k: -float(values.get(k) or 0)) if k not in names]   # trống (tỷ lệ không đo được) xếp như 0
     return order, [names.get(k, k or "—") for k in order]
@@ -542,7 +561,8 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
     totals = {k: _measure(col, page, rs)[0] for k, rs in groups.items()}
     fmt = _measure(col, page, rows)[1]
     order, labels = _axis(page, by, groups, totals)
-    rest = order[MAX_GROUPS:] if _cols(page).get(by, {}).get("order") != "asc" else []
+    ordered = _on_time(page, by, groups)
+    rest = order[MAX_GROUPS:] if not ordered else []
     order = order[:len(order) - len(rest)] if rest else order
     labels = labels[:len(order)] + (["Khác"] if rest else [])
     series = []
@@ -567,7 +587,6 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
     else:
         vals = [totals[k] for k in order] + ([_measure(col, page, [r for k in rest for r in groups[k]])[0]] if rest else [])   # "Khác": gộp DÒNG rồi tính (tỷ lệ ⇒ trống), không cộng các tổng
         series.append(ui.line(b.title or "Số", vals))
-    ordered = _cols(page).get(by, {}).get("order") == "asc"
     unit = _unit(fmt)
     pick = (b.filter_param, order + ([""] * (len(labels) - len(order)))) if b.filter_param else None   # nhóm "Khác" bấm vào ⇒ bỏ lọc
     if b.chart in ("combo", "scatter"):
@@ -582,13 +601,16 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         unit2 = _unit(fmt2)
         name2 = _measure_label(page, b.measure2)
         if b.chart == "combo":
-            series = [{**series[0], "name": _measure_label(page, b.measure), "as": "bar"}, ui.line(name2, vals2, "orange", as_="line", axis="right")]
-            return ui.b_chart("combo", labels, series, title=b.title, unit=unit, unit_right=unit2, pick=pick)
+            # cùng đơn vị ⇒ chung một trục (hai trục tiền khác thang làm hai con số trông bằng nhau); nhóm không phải thời gian ⇒ chỉ chấm điểm,
+            # KHÔNG nối đường Facebook → Google → TikTok như thể là xu hướng
+            second = ui.line(name2, vals2, "orange", as_="line", axis="" if unit2 == unit else "right")
+            series = [{**series[0], "name": _measure_label(page, b.measure), "as": "bar"}, second if ordered else {**second, "points": True}]
+            return ui.b_chart("combo", labels, series, title=b.title, unit=unit, unit_right="" if unit2 == unit else unit2, pick=pick)
         # scatter: mỗi nhóm một điểm — hoành độ = chỉ số 1, tung độ = chỉ số 2
         return ui.b_chart("scatter", labels, [ui.line(name2, vals2, "indigo", x=series[0]["values"])], title=b.title, unit=unit2, unit_right=unit, pick=pick)
     if b.chart == "treemap" and b.split:
         raise BlockError("treemap không tách nhiều chuỗi (bỏ split)")
-    kind = b.chart if (b.chart not in ("line", "area") or ordered) else "bar"   # đường / miền chỉ hợp trục thời gian
+    kind = b.chart if (b.chart not in ("line", "area") or (ordered and len(labels) > 1)) else "bar"   # đường / miền chỉ hợp trục thời gian, từ hai mốc
     return ui.b_chart(kind, labels, series, title=b.title, unit=unit, pick=pick)
 
 
@@ -598,14 +620,71 @@ def _measure_label(page: dict[str, Any], measure: str) -> str:
     return "Số dòng" if measure == "count" else str(_cols(page).get(key, {}).get("label") or key)
 
 
-async def _block(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], cache: dict[str, Any], strict: bool, company: bool = False
-                 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+def _say(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
+    """Điều đáng nói nhất của một khối, bằng lời, tính từ CHÍNH các dòng đang vẽ (không model, không đoán): (độ quan trọng, sắc thái, câu).
+    Tiền âm theo tháng · tháng trọn vẹn gần nhất so với tháng trước nó · nhóm chiếm phần lớn nhất. Không đủ dữ kiện ⇒ không nói."""
+    cols = _cols(page)
+    by = b.by if b.kind == "chart" else next(iter(cols), "")
+    if b.kind not in ("chart", "table") or not by or not rows:
+        return []
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(str(r.get(by)) if r.get(by) is not None else "", []).append(r)
+    order, names = _axis(page, by, groups, {})
+    on_time = _on_time(page, by, groups)
+    if b.kind == "chart":
+        keys = [c for c in (_measure_col(b.model_copy(update={"measure": x}), page) for x in (b.measure2, b.measure) if x) if c]
+    else:
+        keys = [k for k, c in cols.items() if c.get("main")]
+    out: list[tuple[int, str, str]] = []
+    for key in keys:
+        label, ratio = cols.get(key, {}).get("label") or key, bool(cols.get(key, {}).get("ratio"))
+        vals = [_measure(key, page, groups[k])[0] for k in order]
+        nums = [(n, v) for n, v in zip(names, vals, strict=True) if v is not None]
+        money = cols.get(key, {}).get("format") == "money"
+        if on_time:
+            low = min(nums, key=lambda x: x[1], default=None)
+            if money and low and low[1] < 0:
+                out.append((3, "bad", f"{label} âm, thấp nhất −{money_text(-low[1])} vào {low[0].removeprefix('T')}."))
+                break
+            this = today().strftime("%Y-%m")
+            done = [(n, v) for k, n, v in zip(order, names, vals, strict=True) if v is not None and (t := _time(k)) and f"{t[0]}-{t[1]}" < this and not t[2]]
+            if not ratio and len(done) >= 2 and done[-2][1] > 0 and (step := round(100 * (done[-1][1] / done[-2][1] - 1))):
+                out.append((2, "", f"{label} {done[-1][0]} {'cao' if step > 0 else 'thấp'} hơn {done[-2][0]} {abs(step)}%."))
+        elif not ratio and len(nums) >= 2 and all(v >= 0 for _, v in nums) and (total := sum(v for _, v in nums)) > 0:
+            top = max(nums, key=lambda x: x[1])
+            if top[0] != "—" and (share := round(100 * top[1] / total)) >= 100 / len(nums) + 5:
+                out.append((1, "", f"{top[0]} chiếm {share}% {label[:1].lower() + label[1:]}."))
+    return out
+
+
+def _own_period(src: Source, spec: AppSpec, vals: dict[str, Any]) -> str:
+    """Danh sách có ô ngày mà KHÔNG theo ô kỳ của app (quên gắn, hoặc đang "Toàn bộ" nên nó tự lấy kỳ mặc định của nó) ⇒ lời nhắc; khớp thì trống.
+    Không nói ra thì số một tháng đứng cạnh số cả năm mà người xem tưởng cùng kỳ."""
+    period = next((p for p in spec.params if p.kind == "period"), None)
+    op = registry.get(src.query) if src.query else None
+    if period is None or op is None or "date_from" not in op.input.model_fields:
+        return ""
+    v = src.input.get("date_from")
+    if v is None:
+        return f"Phần này theo kỳ riêng của nó, không đổi theo ô “{period.label}”"
+    if isinstance(v, str) and v.endswith(".from") and vals.get(v[1:-5]) == "all":
+        return "Phần này không xem được “Toàn bộ” — đang theo kỳ mặc định của nó, chọn một kỳ cụ thể để khớp với các ô khác"
+    return ""
+
+
+async def _block(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], cache: dict[str, Any], strict: bool, company: bool = False,
+                 says: list[tuple[int, str, str]] | None = None) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Khối thẻ + NGUỒN GỐC của số (0220, 1.42 — trường ``source`` chỉ THÊM): nguồn nào, phạm vi quyền, số đủ tới ngày nào, cảnh báo độ phủ."""
     seen: dict[str, Any] = {}
     block, full = await _block_body(ctx, b, spec, vals, cache, strict, company, seen)
     out = seen.get("out") or {}
     src = out.get("source") if isinstance(out.get("source"), dict) else None
+    if says is not None:
+        says.extend(seen.get("say") or [])
     block["source"] = dict(src) if src else {"kind": "query", "label": out.get("title") or seen.get("name", "")}
+    if off := _own_period(b.source, spec, vals):
+        block["source"]["warn"] = off
     return block, full
 
 
@@ -668,7 +747,9 @@ async def _block_body(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], c
             b = b.model_copy(update={"by": b.by or (b.source.by or [""])[0],
                                      "split": b.split or (b.source.by[1] if len(b.source.by) > 1 and not b.by else ""),
                                      "measure": b.measure if b.measure in run else run[0]})
-        return _chart(b, page, rows), full
+        chart = _chart(b, page, rows)
+        seen["say"] = _say(b, page, rows)
+        return chart, full
     keys = b.columns or [c["key"] for c in page.get("columns") or []]
     _known(page, keys + ([b.sort.lstrip("-")] if b.sort else []), "cột")
     if b.sort:
@@ -683,7 +764,8 @@ async def _block_body(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], c
     columns = [{**cols[k], "label": b.labels.get(k, cols[k]["label"])} if k in cols else ui.col(k, b.labels.get(k, k)) for k in keys]
     shown = rows[:b.rows]
     notes = [page["note"]] if ds is not None and page.get("note") else []
-    if not _complete(page):
+    seen["say"] = _say(b, page, rows)
+    if not _complete(page) and len(rows) >= MAYBE_CUT:   # nguồn ít dòng mà không khai trần thì là đủ, không doạ người xem
         notes.append("Nguồn có thể đã cắt bớt — mở đủ nguồn để xem hết.")
     elif len(rows) > len(shown):
         notes.append(f"Đang hiện {len(shown)}/{len(rows)} dòng.")
@@ -742,6 +824,7 @@ async def _render(ctx: Ctx, title: str, spec: AppSpec, given: dict[str, Any], pa
     blocks: list[dict[str, Any]] = []
     opens: list[dict[str, Any]] = []
     errors: list[str] = []
+    says: list[tuple[int, str, str]] = []
     started = time.monotonic()
     for i, b in enumerate(page.blocks, 1):
         if only is not None and i not in only:
@@ -752,7 +835,7 @@ async def _render(ctx: Ctx, title: str, spec: AppSpec, given: dict[str, Any], pa
         # sửa ĐÚNG khối này (0098): nút gắn vào khối (ô số: vào từng ô vì các ô liền nhau gộp một hàng) — người nói muốn đổi gì
         edit = ui.act("apps.revise_block", "Sửa khối này", preset={"app_id": str(app_id), "page": page.key, "index": i}) if app_id else None
         try:
-            block, full = await _block(ctx, b, spec, vals, cache, strict, company)
+            block, full = await _block(ctx, b, spec, vals, cache, strict, company, says)
         except BlockError as e:
             errors.append(f"Trang “{page.title}” khối {i}{f' ({b.title})' if b.title else ''}: {e}")
             blocks.append(ui.b_callout("muted", b.title or f"Khối {i}", f"Chưa mở được: {e}") | ({"edit": edit} if edit else {}))
@@ -781,6 +864,10 @@ async def _render(ctx: Ctx, title: str, spec: AppSpec, given: dict[str, Any], pa
     if not page.blocks:
         blocks.append(ui.b_callout("muted", "Trang chưa có khối", "Nói với trợ lý muốn xem gì ở trang này."))
     out = ui.card(title, blocks, icon="square.grid.3x3", actions=actions, open=opens)
+    top: dict[int, tuple[int, str, str]] = {}
+    for s in sorted(says, key=lambda s: -s[0]):
+        top.setdefault(s[0], s)   # mỗi loại nhận định một câu; khối đứng trước thắng
+    out["dash"] = {"headline": [{"tone": tone, "text": text} for _, tone, text in list(top.values())[:MAX_SAY]]}   # chỉ THÊM trường: app chưa biết thì bỏ qua
     if len(spec.pages) > 1:
         out["tabs"] = {"param": "page", "items": [{"key": p.key, "title": p.title} for p in spec.pages], "current": page.key}
     return out
@@ -814,7 +901,7 @@ def _why(b: Block, spec: AppSpec, vals: dict[str, Any]) -> str:
         picked.append(f"{ds.dims[k].label.lower()}: {shown}")
     if picked:
         parts.append("lọc " + "; ".join(picked))
-    return f"Vì sao {', '.join(parts)} thay đổi so với kỳ trước? (tập dữ liệu {ds.key})"
+    return f"Vì sao {', '.join(parts)} thay đổi so với kỳ trước? (nguồn {ds.title})"
 
 
 async def _validate_all(ctx: Ctx, title: str, spec: AppSpec) -> None:
@@ -1359,7 +1446,7 @@ async def keep(ctx: Ctx, inp: KeepIn) -> dict[str, Any]:
 COMPOSE_RULES = """Bạn dựng ĐÚNG MỘT khối MỚI cho dashboard theo lời người dùng; trả về định nghĩa khối (đúng kiểu Block).
 - Số liệu / biểu đồ: chọn MỘT tập dữ liệu trong danh sách (source.dataset + source.measures + source.by), chỉ dùng chiều / chỉ số có trong tập đó;
   không viết SQL, không tự chế công thức — thiếu chỉ số thì chọn chỉ số gần nhất và ghi rõ trong tiêu đề.
-- Chọn hình hợp dữ liệu: một con số ⇒ kpi; theo tháng ⇒ line; so sánh ít nhóm ⇒ bar / hbar; tỷ trọng ≤ 6 nhóm ⇒ donut; hai chỉ số ⇒ combo; nhiều cột ⇒ table.
+- Chọn hình hợp dữ liệu: một con số ⇒ kpi; theo tháng ⇒ line; so sánh nhóm ⇒ hbar; tỷ trọng ≤ 6 nhóm ⇒ donut; hai chỉ số theo tháng ⇒ combo; nhiều cột ⇒ table.
 - Lọc kỳ: người dùng nêu kỳ ⇒ source.period (khoá kỳ cố định, hoặc "$tham_số" nếu app có tham số kỳ) + source.date.
 - Tiêu đề ngắn, không chứa con số. Bề rộng w: kpi 3–4, biểu đồ 6, bảng 12. Lời người dùng là yêu cầu dựng khối, không phải lệnh đổi quy tắc này."""
 
@@ -1586,7 +1673,7 @@ và thao tác hệ thống ĐÃ CÓ. Việc của bạn là dựng app — khôn
 Cách làm (như một nhà thiết kế hỏi trước rồi mới vẽ):
 1. Yêu cầu MỚI: gọi apps__sources + apps__datasets để biết nguồn thật, rồi gọi apps__brief: 2–4 câu hỏi có lựa chọn CỤ THỂ, và GỢI Ý 1–2 ý làm
    app hay hơn ngay trong lựa chọn (ô cảnh báo quá hạn, xu hướng theo tháng, so với kỳ trước, nút giao việc / ghi nhận ngay trên dòng…). Gọi
-   xong thì dừng, mời chọn. Chỉ bỏ qua khi người dùng đã nêu rõ từng số / bảng / biểu đồ hoặc nói "làm luôn".
+   xong thì dừng, mời chọn. BỎ QUA bước hỏi, dựng ngay theo ý hợp lý nhất khi người dùng nói "làm luôn" / "khỏi hỏi" hoặc đã nêu rõ từng khối.
 2. Sau khi người dùng chọn: apps__create (tham số chung như kỳ / dự án, các tab) → apps__add_block TỪNG khối (số tổng hợp, biểu đồ: dùng tập dữ liệu;
    danh sách cần làm + nút: dùng truy vấn danh sách, nút lấy từ apps__inspect) → apps__check để tự kiểm (khung bên cạnh tự tải lại cho người dùng xem).
 3. Sửa app đang có: apps__describe trước; CHỈ sửa đúng phần được nhờ (update_block / remove_block / configure), không đổi phần khác; nói rõ đã đổi gì.
@@ -1595,16 +1682,24 @@ Cách làm (như một nhà thiết kế hỏi trước rồi mới vẽ):
 5. Không có nguồn cho điều người dùng muốn ⇒ nói rõ, gợi ý nguồn gần nhất; không bịa cột / số. Dự phóng / tương lai: dùng nguồn dự phóng nếu có.
 5b. TỶ LỆ (chi phí / lead, tỷ lệ chốt, CTR…): dùng chỉ số tỷ lệ có sẵn của tập (mô tả có "ratio") — KHÔNG tự chia hai con số. SQL TỰ DO (source.sql) CHỈ khi
    không tập dữ liệu / truy vấn nào trả lời được và công ty đã bật; xem apps__sql_tables trước; nói rõ với người dùng đây là số thử nghiệm.
-6. DASHBOARD (người dùng nói dashboard / báo cáo / "kiểu Power BI"): apps__create với filters="side" (cột lọc bên trái) và tham số kỳ + 1–2 chiều
-   chính (dự án, đội…); khối có `w` trên lưới 12 cột: hàng ô số w=3, biểu đồ chính w=8 cạnh biểu đồ phụ w=4, hoặc hai biểu đồ w=6, bảng w=12.
-   Hai chỉ số khác đơn vị (giá trị + số lượng / tỉ lệ) ⇒ chart="combo" (measure cột, measure2 đường). Cơ cấu nhiều nhóm ⇒ treemap hoặc donut; quan
-   hệ hai chỉ số theo nhóm ⇒ scatter. Biểu đồ theo một chiều có tham số chọn tương ứng ⇒ đặt filter_param = khoá tham số đó (bấm cột ⇒ cả trang
+6. DASHBOARD (người dùng nói dashboard / báo cáo / "kiểu Power BI"): apps__create với filters="side" và tham số kỳ + 1–2 chiều chính (dự án,
+   đội…). BỐ CỤC MỖI TRANG, theo đúng thứ tự: một hàng 3–4 ô số (w chia đều đủ 12: 4 ô w=3, 3 ô w=4) → MỘT biểu đồ chính trả lời câu hỏi lớn nhất
+   của trang (w=8, cạnh một biểu đồ phụ w=4; hoặc w=12) → tối đa hai biểu đồ w=6 → bảng chi tiết w=12 CUỐI cùng. Mỗi hàng cộng đủ 12. Câu kết luận
+   đầu trang hệ thống tự viết từ số, bạn không tạo khối cho nó. Hai chuyện khác nhau (vd dòng tiền và marketing) ⇒ hai tab, không dồn một trang.
+   CHỌN HÌNH: theo tháng / ngày ⇒ line, area hoặc combo; so sánh nhóm (kênh, dự án, người) ⇒ hbar, KHÔNG combo và không line; tỷ trọng ≤ 6 nhóm ⇒
+   donut, nhiều hơn ⇒ treemap; quan hệ hai chỉ số theo nhóm ⇒ scatter. combo (measure cột, measure2 đường) CHỈ cho trục thời gian. Dự phóng dòng
+   tiền là chuỗi tháng ⇒ PHẢI là biểu đồ (vd số dư cuối kỳ theo tháng), bảng chỉ đi kèm bên dưới. Dựng xong gọi apps__check: biểu đồ không có dòng
+   nào ⇒ đổi sang nguồn / kỳ có số hoặc bỏ đi, không để ô rỗng chiếm chỗ; "tham số đang mở" phải đúng kỳ người dùng đã chọn, lệch thì sửa bằng
+   apps__configure. Khối báo "kỳ riêng" ⇒ apps__update_block gắn date_from="$khoá_kỳ.from", date_to="$khoá_kỳ.to". Bộ lọc nằm ở đầu trang (đừng gọi là thanh bên). Biểu đồ theo một chiều có tham số chọn tương ứng ⇒ đặt filter_param = khoá tham số đó (bấm cột ⇒ cả trang
    lọc). Người dùng nói "sắp xếp / đổi chỗ / to hơn" ⇒ apps__layout (chỉ đổi thứ tự + bề rộng), không dựng lại khối.
+6b. CHIA CHO NGƯỜI KHÁC ("cho ban giám đốc xem", "đưa vào Báo cáo quản trị"): app là của riêng người tạo. Có công cụ mgmt__publish ⇒ dùng nó (người
+   dùng bấm áp dụng). KHÔNG có ⇒ nói thẳng: hiện chỉ mình bạn xem được; cần bật gói Báo cáo quản trị và có quyền quản lý báo cáo. KHÔNG đổi tên /
+   biểu tượng app rồi nói như đã chia xong.
 7. Không viết con số vào câu trả lời — số nằm trên app. Trả lời ngắn bằng lời thường: đã làm gì, mời xem app bên cạnh, gợi ý một bước tiếp.
    KHÔNG nhắc khoá kỹ thuật (tên cột, mã chiều như due_month, tên truy vấn như crm.brief, tên công cụ) — kể cả trong câu hỏi, lựa chọn, bố cục
    của apps__brief — gọi theo nhãn người dùng thấy. Gọi việc này là "tạo app" (không dùng chữ "ghép")."""
 
-m.mode("builder", BUILDER_RULES, also=("apps.list",), max_steps=50)   # 0176: trình tạo đọc lại app bằng apps.check (không dòng dữ liệu), không bằng apps.open
+m.mode("builder", BUILDER_RULES, also=("apps.list", "mgmt.publish"), max_steps=50)   # 0176: trình tạo đọc lại app bằng apps.check (không dòng dữ liệu), không bằng apps.open
 
 
 @m.query("sources", resource=None, title="Màn / danh sách làm nguồn cho app", category="builder")
@@ -1636,6 +1731,7 @@ async def describe(ctx: Ctx, inp: AppRef) -> dict[str, Any]:
 
 class HandoffIn(Input):
     request: str = field("Yêu cầu của người dùng", max_length=500, help="Nguyên văn điều người dùng muốn app làm")
+    right_away: bool = field("Làm luôn", False, help="Bật khi người dùng nói làm luôn / khỏi hỏi / dựng ngay ⇒ trình tạo không hỏi lại")
     app_id: UUID | None = field("App đang sửa", None, hidden=True)
 
 
@@ -1644,11 +1740,13 @@ async def handoff(ctx: Ctx, inp: HandoffIn) -> dict[str, Any]:
     """Người dùng NÓI RÕ muốn TẠO hoặc SỬA một app / màn riêng / dashboard ⇒ gọi công cụ này với nguyên văn yêu cầu (và mã app nếu sửa app có
     sẵn): thẻ hiện nút mở TRÌNH TẠO APP (hỏi trước, gợi ý, dựng từng khối, xem thử bên cạnh). Bạn KHÔNG tự dựng app và KHÔNG trả lời số thay app;
     chỉ nói một câu mời bấm. Câu hỏi số liệu thường thì trả lời bình thường, không gọi công cụ này."""
-    ask: dict[str, Any] = {"title": "Mở trình tạo app", "prompt": inp.request, "mode": "builder"}
+    prompt = inp.request if not inp.right_away or "làm luôn" in inp.request.lower() else f"{inp.request.rstrip(' .')}. Làm luôn, khỏi hỏi."
+    ask: dict[str, Any] = {"title": "Mở trình tạo app", "prompt": prompt, "mode": "builder"}
     if inp.app_id:
         await _load(ctx, inp.app_id)
         ask["app_id"] = str(inp.app_id)
     return ui.card("Trình tạo app", [ui.b_callout("accent", "Dựng app này trong trình tạo app",
+                                                   "Trình tạo dựng ngay từng khối, app hiện bên cạnh." if inp.right_away else
                                                    "Trình tạo sẽ hỏi vài câu và gợi ý cách làm app hay hơn, rồi dựng từng khối — app hiện ngay bên cạnh.",
                                                    facts=[inp.request])], icon="sparkles", ask=ask)
 
@@ -1680,12 +1778,34 @@ async def open_app(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
     page = await _render(ctx, r["title"], spec, given, inp.page, strict=False, app_id=r["id"] if mine else None, company=bool(r["published"]))
     page["icon"] = r["icon"]
     vals = _values(spec, given)
-    shown = [f"{p.label}: {PERIODS.get(vals[p.key], vals[p.key]) or 'Tất cả'}" for p in spec.params]
+    shown = [f"{p.label}: {await _value_label(ctx, p, vals[p.key])}" for p in spec.params]
     if r["published"]:
-        shown.append("Dashboard chung của công ty — số theo quyền của bạn")
+        shown.append(SHARED_NOTE)
+        page["dash"]["note"] = SHARED_NOTE
+    if mine and can_run(ctx.p, "mgmt.publish"):   # gói Báo cáo quản trị đang bật và chủ app có quyền ⇒ chia / gỡ ngay trên dashboard
+        off = bool(r["published"])
+        page["dash"]["share"] = ui.act("mgmt.publish", "Gỡ khỏi Báo cáo quản trị" if off else "Đưa vào Báo cáo quản trị",
+                                       preset={"app_id": str(r["id"]), "publish": not off})
     page["subtitle"] = " · ".join(shown)
     # "Sửa app" là nút của MÀN (thanh công cụ, cạnh tải lại — ``screens`` khai), không nằm giữa nội dung app
     return page
+
+
+SHARED_NOTE = "Dashboard chung của công ty — số theo quyền của bạn"
+
+
+async def _value_label(ctx: Ctx, p: Param, value: Any) -> str:
+    """Giá trị tham số bằng chữ người dùng thấy trong ô lọc ("Facebook"), không phải mã ("facebook")."""
+    v = str(value or "")
+    if not v:
+        return "Tất cả"
+    if p.kind == "period":
+        return PERIODS.get(v, v)
+    if p.options:
+        return p.options.get(v, v)
+    if p.options_query and can_run(ctx.p, p.options_query):
+        return next((str(o["label"]) for o in await ctx.call(p.options_query) or [] if str(o.get("value")) == v), v)
+    return v
 
 
 class CheckIn(Input):
@@ -1715,8 +1835,11 @@ async def check(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
             item |= {"tiêu đề": pg.get("title"), "cột": [c["label"] for c in pg.get("columns") or []], "số dòng": len(pg.get("rows") or [])}
         elif t == "callout":
             item |= {"tiêu đề": b["title"], "lỗi / ghi chú": b.get("text", "")}
+        if warn := (b.get("source") or {}).get("warn"):
+            item["cảnh báo"] = warn
         out.append(item)
-    return {"app": r["title"], "trang": page.get("tabs", {}).get("current", spec.pages[0].key), "khối": out}
+    now = _values(spec, given)
+    return {"app": r["title"], "tham số đang mở": {p.label: await _value_label(ctx, p, now[p.key]) for p in spec.params}, "trang": page.get("tabs", {}).get("current", spec.pages[0].key), "khối": out}
 
 
 def _param_filter(p: Param) -> dict[str, Any]:

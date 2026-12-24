@@ -20,13 +20,22 @@ function store(): Store | null {
   }
 }
 
-export const filterKey = (tenant: string, user: string, query: string) => `${PREFIX}${tenant}:${user}:${query}`;
+/** Mọi app tự dựng chung truy vấn `apps.open` ⇒ thêm mã app, không thì kỳ chọn ở dashboard này áp sang dashboard kia. */
+export const filterKey = (tenant: string, user: string, query: string, app?: unknown) => `${PREFIX}${tenant}:${user}:${query}${typeof app === "string" && app ? `:${app}` : ""}`;
 
 /** Danh sách cố định có mặc định cụ thể (vd Kỳ) chỉ nhận các lựa chọn server khai.
  * Danh sách tra cứu có thể được xoá nếu trường cho phép trống. */
 export function allowsEmpty(f: FieldSpec): boolean {
   if (f.options?.some(o => o.value === "")) return true;
   return !f.required && (f.default == null || f.default === "");
+}
+
+/** "Xoá lọc": về mặc định server khai, nhưng GIỮ đầu vào cố định của màn (vd mã app — thiếu là máy chủ từ chối) và tab đang xem. */
+export function clearedFilters(spec: { input?: Input | null; filters: FieldSpec[] }, current: Input, tab?: string): Input {
+  const out: Input = { ...(spec.input ?? {}) };
+  for (const f of spec.filters) if (out[f.key] === undefined && f.default !== undefined && f.default !== null) out[f.key] = f.default;
+  if (tab && current[tab] !== undefined) out[tab] = current[tab];
+  return out;
 }
 
 /** Lựa chọn đã nhớ — chỉ ô lọc màn còn khai (ô đã bỏ / đổi tên thì quên). */

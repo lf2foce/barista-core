@@ -6,7 +6,7 @@ import {
 import { SortableContext, sortableKeyboardCoordinates, useSortable, type SortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Check, GripVertical, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { indexAfter, layoutInput, move, type Layout, type Tile } from "@/lib/arrange";
 import { newKey } from "@/lib/idempotency";
@@ -156,7 +156,7 @@ export function DashboardEditor({ page, layout, blocks, selected, onSelect, onRe
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={(e: DragStartEvent) => setDragging(String(e.active.id))}
                       onDragOver={(e) => setOver(e.over ? String(e.over.id) : null)} onDragEnd={onDragEnd} onDragCancel={() => { setDragging(null); setOver(null); }}>
             <SortableContext items={tiles.map((t) => t.id)} strategy={stay}>
-              <div className="@container min-w-0">
+              <div className="@container/board min-w-0">
                 <div className="grid grid-cols-12 gap-3">
                   {tiles.map((t) => {
                     const block = byId.get(t.id);
@@ -183,7 +183,7 @@ export function DashboardEditor({ page, layout, blocks, selected, onSelect, onRe
             </DragOverlay>
           </DndContext>
           {target && state ? (
-            <aside className="flex min-w-0 flex-col rounded-[14px] border border-hairline bg-surface p-3 @min-[760px]:sticky @min-[760px]:top-0" aria-label="Bảng sửa khối">
+            <aside className="flex min-w-0 flex-col rounded-[14px] border border-hairline bg-surface p-3 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:max-h-[60dvh] max-sm:overflow-y-auto max-sm:rounded-b-none max-sm:rounded-t-[20px] max-sm:border-border max-sm:pb-[calc(12px+env(safe-area-inset-bottom))] @min-[760px]:sticky @min-[760px]:top-0" aria-label="Bảng sửa khối">
               <DesignPane state={state} title={target.index ? `Khối ${target.index}` : "Khối mới"} onClose={() => onSelect(null)} />
             </aside>
           ) : null}
@@ -228,6 +228,8 @@ function SortableTile({ tile, selected, dropSide, onSelect, onWidth, onRevise, o
   // KÉO MÉP PHẢI để đổi bề rộng (kiểu Power BI): bắt dính lưới 12 cột, hiện số cột khi kéo, thả ⇒ lưu một lần. Bàn phím: ← → trên tay nắm mép, Enter lưu.
   const [live, setLive] = useState<number | null>(null);
   const node = useRef<HTMLDivElement | null>(null);
+  // khối vừa thêm nằm cuối trang ⇒ cuộn tới, không để người dùng tưởng bấm không ra gì
+  useEffect(() => { if (selected) node.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [selected]);
   const w = live ?? tile.w;
   const colsAt = (clientX: number): number => {
     const el = node.current, grid = el?.parentElement;
@@ -264,14 +266,14 @@ function SortableTile({ tile, selected, dropSide, onSelect, onWidth, onRevise, o
     <div
       ref={(el) => { setNodeRef(el); node.current = el; }}
       style={{ transform: CSS.Translate.toString(transform), transition, gridColumn: `span ${w} / span ${w}` }}
-      className={cn("@container/tile relative flex min-w-0 flex-col gap-1.5 rounded-[20px] p-1.5 @max-[480px]:![grid-column:span_12/span_12]",
-                    selected || dropSide ? "bg-primary/6 ring-2 ring-primary" : "ring-1 ring-border hover:ring-primary/50", isDragging && "opacity-40")}
+      className={cn("@container/tile relative flex min-w-0 flex-col gap-1.5 rounded-[20px] p-1.5 @max-[480px]/board:![grid-column:span_12/span_12]",
+                    selected || dropSide ? "bg-primary/6 ring-2 ring-primary" : "hover:ring-1 hover:ring-primary/50", isDragging && "opacity-40")}
     >
       {dropSide ? <span aria-hidden className={cn("absolute inset-y-2 w-1 rounded-full bg-primary", dropSide === "before" ? "-left-2" : "-right-2")} /> : null}
       <span role="slider" tabIndex={0} aria-label={`Bề rộng ${tile.title}`} aria-valuemin={2} aria-valuemax={12} aria-valuenow={w}
             aria-valuetext={`${w}/12 cột`} title="Kéo mép để đổi bề rộng (← → rồi Enter bằng bàn phím)" onPointerDown={startResize} onKeyDown={keyResize}
             onBlur={() => setLive(null)}
-            className="group/edge absolute inset-y-3 -right-1.5 z-10 flex w-3 cursor-col-resize touch-none items-center justify-center outline-none @max-[480px]:hidden">
+            className="group/edge absolute inset-y-3 -right-1.5 z-10 flex w-3 cursor-col-resize touch-none items-center justify-center outline-none @max-[480px]/board:hidden">
         <span className={cn("h-10 w-1 rounded-full transition-colors", live !== null ? "bg-primary" : "bg-border group-hover/edge:bg-primary/60 group-focus-visible/edge:bg-primary")} />
       </span>
       {live !== null ? (
@@ -282,8 +284,8 @@ function SortableTile({ tile, selected, dropSide, onSelect, onWidth, onRevise, o
                 className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-md text-muted-foreground hover:bg-accent active:cursor-grabbing">
           <GripVertical className="size-4" aria-hidden />
         </button>
-        <button type="button" onClick={onSelect} className="t12m min-w-0 flex-1 truncate text-left text-muted-foreground hover:text-foreground @max-[200px]/tile:sr-only" title="Chọn trường cho khối này">
-          {tile.title}
+        <button type="button" onClick={onSelect} className="h-7 min-w-0 flex-1" title="Chọn trường cho khối này">
+          <span className="sr-only">{tile.title}</span>
         </button>
         {onRevise ? (
           <button type="button" onClick={onRevise} aria-label="Nhờ AI sửa khối này" title="Nhờ AI sửa khối này" className="@max-[260px]/tile:hidden grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">

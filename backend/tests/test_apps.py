@@ -192,3 +192,107 @@ async def test_builder_ideas_follow_what_each_role_can_read(who: Who) -> None:
         assert edit["mode"] == "edit" and edit["ideas"] and all(i["text"].startswith("Thêm") for i in edit["ideas"])
     finally:
         await ok(gd, "apps.delete", app_id=app["app_id"])
+
+
+# ── Dashboard dễ đọc (rà 24/12/2026) ──
+
+def _flow(n: int = 4) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    rows = [{"m": m, "o": o, "c": c} for m, o, c in [("12/2026", -21_000_000, -112_000_000), ("01/2027", -112_000_000, -239_000_000),
+                                                      ("02/2027", -239_000_000, -239_000_000), ("03/2027", -239_000_000, -200_000_000)][:n]]
+    return {"kind": "table", "rows": rows, "total": n, "columns": [{"key": "m", "label": "Tháng", "format": "text"}, {"key": "o", "label": "Đầu kỳ", "format": "money"},
+                                                                   {"key": "c", "label": "Cuối kỳ", "format": "money", "main": True}]}, rows
+
+
+def test_month_labels_of_a_list_source_run_in_time_order() -> None:
+    from barista.modules.apps import Block, _chart, _say
+
+    page, rows = _flow()
+    b = Block.model_validate({"kind": "chart", "source": {"query": "acct.cashflow"}, "by": "m", "measure": "sum:c", "chart": "line"})
+    chart = _chart(b, page, list(reversed(rows)))
+    assert chart["kind"] == "line" and chart["labels"] == ["12/2026", "01/2027", "02/2027", "03/2027"]
+    assert _say(b, page, rows) == [(3, "bad", "Cuối kỳ âm, thấp nhất −239 triệu đồng vào 01/2027.")]
+    table = Block.model_validate({"kind": "table", "source": {"query": "acct.cashflow"}})
+    assert _say(table, page, rows) == _say(b, page, rows)          # bảng nói bằng cột chính, không phải cột tiền đầu tiên
+
+
+def test_combo_over_groups_draws_points_not_a_trend_line() -> None:
+    from barista.modules.apps import Block, _chart, _say
+
+    rows = [{"k": "facebook", "v": 90, "n": 111}, {"k": "google", "v": 46, "n": 126}, {"k": "tiktok", "v": 20, "n": 80}]
+    page = {"kind": "table", "rows": rows, "total": 3, "columns": [{"key": "k", "label": "Kênh", "format": "badge", "labels": {"facebook": "Facebook"}},
+                                                                   {"key": "v", "label": "Chi phí", "format": "money"}, {"key": "n", "label": "Lead", "format": "number"}]}
+    b = Block.model_validate({"kind": "chart", "source": {"query": "x.y"}, "by": "k", "measure": "sum:v", "measure2": "sum:n", "chart": "combo"})
+    chart = _chart(b, page, rows)
+    assert chart["series"][1]["points"] is True and chart["series"][1]["axis"] == "right"
+    assert (1, "", "Facebook chiếm 58% chi phí.") in _say(b, page, rows)
+    page2, flow = _flow()
+    same = _chart(b.model_copy(update={"by": "m", "measure": "sum:o", "measure2": "sum:c"}), page2, flow)
+    assert "points" not in same["series"][1] and "axis" not in same["series"][1] and "unit_right" not in same    # cùng đơn vị ⇒ chung một trục
+
+
+def test_headline_compares_only_finished_months(monkeypatch: Any) -> None:
+    import datetime as dt
+
+    from barista.modules import apps
+
+    monkeypatch.setattr(apps, "today", lambda: dt.date(2026, 12, 24))
+    rows = [{"m": "2026-10", "v": 100}, {"m": "2026-11", "v": 112}, {"m": "2026-12", "v": 5}]
+    page = {"kind": "table", "rows": rows, "total": 3, "columns": [{"key": "m", "label": "Tháng", "format": "text", "order": "asc"}, {"key": "v", "label": "Chi phí", "format": "money"}]}
+    b = apps.Block.model_validate({"kind": "chart", "source": {"query": "x.y"}, "by": "m", "measure": "sum:v", "chart": "line"})
+    assert apps._say(b, page, rows) == [(2, "", "Chi phí T11/2026 cao hơn T10/2026 12%.")]     # tháng 12 còn dở, không đem so
+    assert apps._say(b, page, rows[1:]) == []
+
+
+async def test_handoff_keeps_do_it_now(who: Who) -> None:
+    gd = await who("giamdoc")
+    now = await q(gd, "apps.handoff", request="Dashboard dòng tiền cho giám đốc", right_away=True)
+    assert now["ask"]["prompt"] == "Dashboard dòng tiền cho giám đốc. Làm luôn, khỏi hỏi."
+    assert (await q(gd, "apps.handoff", request="Dashboard dòng tiền"))["ask"]["prompt"] == "Dashboard dòng tiền"
+
+
+async def test_cashflow_dashboard_opens_with_a_headline_and_a_share_button_only_when_allowed(who: Who) -> None:
+    gd = await who("giamdoc")
+    app = await ok(gd, "apps.create", title="Dòng tiền rà 24/12")
+    try:
+        await ok(gd, "apps.add_block", app_id=app["app_id"],
+                 block={"kind": "chart", "title": "Số dư cuối kỳ", "source": {"query": "acct.cashflow"}, "by": "month", "measure": "sum:closing", "chart": "line"})
+        page = await q(gd, "apps.open", app_id=app["app_id"])
+        chart = _blocks(page, "chart")[0]
+        assert chart["kind"] == "line" and len(chart["labels"]) == 4
+        assert isinstance(page["dash"]["headline"], list)
+        can = "mgmt" in (gd.packs or ())
+        assert ("share" in page["dash"]) == can
+        if can:
+            assert page["dash"]["share"]["preset"] == {"app_id": app["app_id"], "publish": True}
+    finally:
+        await ok(gd, "apps.delete", app_id=app["app_id"])
+
+
+async def test_all_time_period_and_company_labels(who: Who) -> None:
+    from barista.modules.apps import AppSpec, Block, _chart, _sub
+
+    gd = await who("giamdoc")
+    app = await ok(gd, "apps.create", title="Chi phí rà 24/12", params=[{"key": "ky", "label": "Kỳ", "kind": "period", "default": "all"}])
+    try:
+        for b in ({"kind": "chart", "title": "Theo khoản mục", "source": {"dataset": "acct.expenses", "measures": ["expense"], "by": ["category"], "period": "$ky"},
+                   "by": "category", "measure": "expense", "chart": "hbar"},
+                  {"kind": "table", "title": "Khoản chi", "source": {"query": "acct.expenses", "input": {"date_from": "$ky.from"}}, "columns": ["supplier_name", "categories"]}):
+            await ok(gd, "apps.add_block", app_id=app["app_id"], block=b)
+        page = await q(gd, "apps.open", app_id=app["app_id"])
+        chart, table = _blocks(page, "chart")[0], next(b for b in page["blocks"] if b["type"] == "table")
+        assert "Chi phí marketing" in chart["labels"] and "marketing" not in chart["labels"]
+        assert "warn" not in chart["source"] and "Toàn bộ" in table["source"]["warn"]     # danh sách tự lấy tháng này ⇒ phải nói
+        assert "marketing" not in {r["categories"] for r in table["page"]["rows"]}
+        assert (await q(gd, "apps.check", app_id=app["app_id"]))["tham số đang mở"] == {"Kỳ": "Toàn bộ"}
+        fixed = await q(gd, "apps.open", app_id=app["app_id"], ky="this_year")
+        assert all("warn" not in b["source"] for b in fixed["blocks"] if b.get("source"))
+        await ok(gd, "apps.add_block", app_id=app["app_id"], block={"kind": "table", "title": "Quên gắn kỳ", "source": {"query": "acct.expenses"}})
+        loose = (await q(gd, "apps.check", app_id=app["app_id"], ky="this_year"))["khối"]
+        assert [("cảnh báo" in x) for x in loose] == [False, False, True] and "“Kỳ”" in loose[2]["cảnh báo"]     # AI đọc được mà tự gắn
+    finally:
+        await ok(gd, "apps.delete", app_id=app["app_id"])
+    spec = AppSpec.model_validate({"params": [{"key": "ky", "label": "Kỳ", "kind": "period"}], "pages": [{"key": "main", "title": "A"}]})
+    assert _sub("$ky.to", spec, {"ky": "last_year"}).endswith("-12-31") and _sub("$ky.before", spec, {"ky": "last_year"}).endswith("-01-01")
+    page, rows = _flow()
+    one = Block.model_validate({"kind": "chart", "source": {"query": "acct.cashflow"}, "by": "m", "measure": "sum:c", "chart": "line"})
+    assert _chart(one, page, rows[:1])["kind"] == "bar"     # một mốc thời gian ⇒ cột, không phải một chấm trơ

@@ -37,6 +37,17 @@ export const isGridRow = (r: Row): boolean => r.cells.length > 1;
 export const MIN_CELL = 360;
 const TWO_UP = 2 * MIN_CELL + 24;   // hai ô + khoảng cách
 
+/** Hàng xếp chưa đủ 12 cột (vd bỏ bớt một khối) ⇒ giãn các ô theo tỉ lệ cho kín hàng, không để lỗ trống bên phải. */
+export function fillSpans(ws: number[]): number[] {
+  const sum = ws.reduce((a, b) => a + b, 0);
+  if (!ws.length || sum >= GRID_COLUMNS) return ws;
+  const exact = ws.map((w) => (w * GRID_COLUMNS) / sum), out = exact.map(Math.floor);
+  // cột lẻ còn lại trao cho ô bị làm tròn xuống nhiều nhất: 4 + 5 ⇒ 5 + 7, không thành 6 + 6
+  const byLoss = out.map((_, i) => i).sort((a, b) => exact[b] - out[b] - (exact[a] - out[a]));
+  for (const i of byLoss.slice(0, GRID_COLUMNS - out.reduce((a, b) => a + b, 0))) out[i] += 1;
+  return out;
+}
+
 /**
  * Bề rộng mỗi ô theo bề rộng CÓ SẴN của vùng chứa (không theo cửa sổ): mọi ô đủ ``MIN_CELL`` thì giữ bố cục của máy chủ (``w``); không thì hai ô một hàng (ô lẻ cuối
  * chiếm cả hàng), vùng còn hẹp hơn thì mỗi ô một hàng. ``width`` ≤ 0 (chưa đo) ⇒ giữ nguyên. Hàm thuần.

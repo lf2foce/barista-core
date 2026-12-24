@@ -5,8 +5,8 @@ import { Check, MessagesSquare, Sparkles } from "lucide-react";
 import type { ChartData } from "@/lib/chart";
 import type { Block } from "@/lib/types";
 import { ChartCard, ChartGrid } from "@/components/blocks/chart";
-import { SourceLine } from "@/components/pages/source-line";
-import { isGridRow, layoutRows, type Placed } from "@/lib/layout";
+import { SourceLine, SourcesGathered, SourcesLine } from "@/components/pages/source-line";
+import { fillSpans, isGridRow, layoutRows, type Placed } from "@/lib/layout";
 import { layoutOf } from "@/lib/arrange";
 import { DesignProvider } from "./block-panel";
 import type { Selection } from "./dashboard-editor";
@@ -37,8 +37,9 @@ import { useLater } from "@/hooks/use-later";
 import { shownKpis } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { applies, openInput } from "@/lib/form";
-import type { ActionSpec, Question, Row, TablePage } from "@/lib/types";
+import type { ActionSpec, Kpi, Question, Row, TablePage } from "@/lib/types";
 import { EditFrame } from "./edit-block";
+import { DashHead, EditMenu } from "./dash-head";
 import { ResponsiveGrid } from "./responsive-grid";
 import { ClampNote } from "@/components/clamp-note";
 
@@ -99,7 +100,7 @@ function ChoicesBlock({ block, onSend }: { block: { questions: Question[]; submi
 
 /** Bảng trong thẻ. Có `row_actions` / `open` (app tự ghép — 0098) ⇒ chọn dòng như trên màn: nút của dòng (server đã lọc theo quyền), mở
  *  chi tiết. Không có ⇒ chỉ xem như trước. */
-function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChanged?: () => void; fill?: boolean }) {
+function TableBlock({ page, onChanged, fill = false, bare = false }: { page: TablePage; onChanged?: () => void; fill?: boolean; bare?: boolean }) {
   const desk = useDesk();
   const [selected, setSelected] = useState<string | null>(null);
   const actions = page.row_actions ?? [];
@@ -110,7 +111,7 @@ function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChan
     <div className={cn("flex flex-col gap-2", fill && "min-h-[260px] flex-1")}>
       {page.note ? <ClampNote text={page.note} /> : null}
       {/* trong ô lưới (fill): hộp cuộn KHÔNG góp chiều cao cho hàng (absolute) ⇒ hàng cao bằng ô còn lại, bảng cuộn bên trong */}
-      <div className={cn(fill ? "relative min-h-0 flex-1" : "rounded-xl border border-hairline")}>
+      <div className={cn(fill ? "relative min-h-0 flex-1" : !bare && "rounded-xl border border-hairline")}>
         <div className={cn(fill ? "absolute inset-0 overflow-auto rounded-xl border border-hairline" : "rounded-[inherit]")}>
           {page.rows.length ? (
             interactive ? <DataTable page={page} selected={selected} onSelect={setSelected} onOpen={open} /> : <DataTable page={page} />
@@ -136,7 +137,7 @@ function TableBlock({ page, onChanged, fill = false }: { page: TablePage; onChan
 type Segment = { i: number; block: Block; charts?: (ChartData & { edit?: ActionSpec })[]; row?: Placed[]; solo?: ChartData & { edit?: ActionSpec } };
 
 /** Khối có `w` (0166) nằm cùng hàng trên lưới 12 cột; khối biểu đồ liền nhau KHÔNG có `w` gộp thành một lưới 1–2 cột; khối khác giữ nguyên chỗ. */
-function segments(blocks: Block[]): Segment[] {
+function segments(blocks: Block[], dash = false): Segment[] {
   const out: Segment[] = [];
   for (const r of layoutRows(blocks)) {
     if (isGridRow(r)) {
@@ -150,7 +151,7 @@ function segments(blocks: Block[]): Segment[] {
       if (b.w === undefined && last?.charts && last.block.w === undefined) last.charts.push(b);
       else if (b.w !== undefined) out.push({ i: index, block: b, solo: b });   // có `w` mà đứng một mình: chiếm trọn hàng (w=12) — không bị lưới 2 cột bó nửa
       else out.push({ i: index, block: b, charts: [b] });
-    } else if (b.type === "kpis" && last?.block.type === "kpis" && !last.row && b.w === undefined && last.block.w === undefined && shownKpis([...last.block.items, ...b.items]).length <= 6) {
+    } else if (b.type === "kpis" && last?.block.type === "kpis" && !last.row && b.w === undefined && last.block.w === undefined && (dash ? (x: Kpi[]) => x : shownKpis<Kpi>)([...last.block.items, ...b.items]).length <= 6) {
       last.block = { ...last.block, items: [...last.block.items, ...b.items] };   // hai khối ô số liền nhau mà ít ô ⇒ một hàng, không xếp chồng từng ô một
     } else out.push({ i: index, block: b });
   }
@@ -167,13 +168,18 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 /** Thẻ khối (kind "card"): server ghép trang từ khối có kiểu, web chỉ vẽ. Khối lạ ⇒ bỏ qua. `onChanged`: trang chứa thẻ tải lại sau thao tác. */
+/** `controls` / `tabs` / `onAskEdit`: chỉ dashboard tự dựng (`page.dash`) — bộ lọc, tab của màn và nút "nhờ AI sửa" nằm chung đầu trang của dashboard. */
 /** `head`: đầu thẻ của khung làm việc (màn ngoài cùng trao) — có thì phụ đề thành phụ đề đầu thẻ, nút hỏi trợ lý lên hàng tên thẻ (nhỏ, phụ). */
-export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPage; onClose?: () => void; onChanged?: () => void; head?: FrameHead | null }) {
+export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, onAskEdit }: {
+  page: CardPage; onClose?: () => void; onChanged?: () => void; head?: FrameHead | null; controls?: React.ReactNode; tabs?: React.ReactNode; onAskEdit?: () => void;
+}) {
   const page = useLater(raw);   // khối tải sau: phần nhanh vẽ ngay, phần nặng thay vào khi về (theo thứ tự khối)
   const desk = useDesk();
   const chat = useChat();
   const tools = head?.tools ?? null;
-  useFrameSub(tools ? head : null, page.subtitle);
+  const dash = !!page.dash;
+  // bộ lọc đứng ngay đầu dashboard ⇒ không đọc lại chúng thành câu phụ đề
+  useFrameSub(tools ? head : null, dash && controls ? (page.dash?.note ?? null) : page.subtitle);
 
   async function move(move: BoardMove, columns: BoardColumn[], card: BoardCard, column: string): Promise<boolean> {
     if (needsForm(move, column)) {
@@ -228,7 +234,7 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
     return (
       <DashboardEditor key={JSON.stringify(arrange.tiles)} page={arrange.page} layout={arrange} blocks={page.blocks} selected={editing.selected}
                        onSelect={(sel) => setEditing({ selected: sel })} onReload={() => onChanged?.()} onExit={() => setEditing(null)}
-                       render={(b) => (b.type === "chart" ? <ChartCard block={b} /> : blockView(0, b, true))} />
+                       render={(b) => <SourcesGathered value={dash}>{b.type === "chart" ? <ChartCard block={b} /> : blockView(0, b, true)}</SourcesGathered>} />
     );
 
   const askButton = page.ask ? (
@@ -238,8 +244,27 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
       {page.ask.title}
     </button>
   ) : null;
-  const content = (
-    <div className={cn("flex flex-col gap-4", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
+  const pageButtons = page.actions.filter((a) => a.style !== "destructive").map((a) => (
+    <button key={a.command + a.title} type="button" className={actionClass(a.style)} onClick={() => desk.openForm(a, { onDone: onChanged })}>
+      {a.title}
+    </button>
+  ));
+  const removeButtons = page.actions.filter((a) => a.style === "destructive").map((a) => (
+    <button key={a.command + a.title} type="button" onClick={() => desk.openForm(a, { onDone: onChanged })}
+            className="t12 ml-auto rounded-md px-2 py-1 text-muted-foreground outline-none hover:bg-bad/10 hover:text-bad focus-visible:ring-2 focus-visible:ring-ring">
+      {a.title}
+    </button>
+  ));
+  const editMenu = dash && onChanged ? (
+    <EditMenu onHand={arrange ? () => setEditing({ selected: null }) : undefined} onAsk={onAskEdit} share={page.dash?.share} onChanged={onChanged} />
+  ) : null;
+  const top = dash ? (
+    <>
+      {tools && editMenu ? createPortal(editMenu, tools) : null}
+      <DashHead page={page} title={!tools} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
+    </>
+  ) : (
+    <>
       {page.subtitle && !tools ? <p className="t14 select-text text-muted-foreground">{page.subtitle}</p> : null}
       {tools && askButton ? createPortal(askButton, tools) : null}
       {(page.ask && !tools) || page.actions.length || page.open.length || arrange ? (
@@ -251,38 +276,35 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
             </button>
           ) : null}
           {tools ? null : askButton}
-          {page.actions.filter((a) => a.style !== "destructive").map((a) => (
-            <button key={a.command + a.title} type="button" className={actionClass(a.style)} onClick={() => desk.openForm(a, { onDone: onChanged })}>
-              {a.title}
-            </button>
-          ))}
+          {pageButtons}
           {page.open.map((o, i) => (
             <button key={i} type="button" className={actionClass("default")} onClick={() => desk.openPage(o.query, o.input, o.title)}>
               {o.title ?? o.query}
             </button>
           ))}
           {/* nút huỷ / xoá: CUỐI hàng, chữ nhỏ mờ (đỏ khi rê) — không là nút nổi nhất đầu thẻ (27/11: "Huỷ kế hoạch" đỏ đứng ngay hàng đầu); vẫn hỏi lại trước khi chạy */}
-          {page.actions.filter((a) => a.style === "destructive").map((a) => (
-            <button key={a.command + a.title} type="button" onClick={() => desk.openForm(a, { onDone: onChanged })}
-                    className="t12 ml-auto rounded-md px-2 py-1 text-muted-foreground outline-none hover:bg-bad/10 hover:text-bad focus-visible:ring-2 focus-visible:ring-ring">
-              {a.title}
-            </button>
-          ))}
+          {removeButtons}
         </div>
       ) : null}
-      {segments(page.blocks).map(({ i, block: b, charts, row, solo }) => {
+    </>
+  );
+  const content = (
+    <SourcesGathered value={dash}>
+    <div className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
+      {top}
+      {segments(page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
         if (solo) return <EditFrame key={i} edit={solo.edit} onChanged={onChanged}><ChartCard block={solo} /></EditFrame>;
         if (row) {
           // hàng chỉ gồm ô số ⇒ xếp bằng flex-wrap (mỗi ô ≥ 170px): hẹp thì xuống hàng, KHÔNG cắt số / nhãn; hàng có biểu đồ ⇒ lưới 12 cột
           if (row.every((c) => c.block.type === "kpis")) {
             return (
-              <div key={i} className="flex flex-wrap gap-3 [&>*]:min-w-[170px] [&>*]:flex-1">
+              <div key={i} className={cn("flex flex-wrap gap-3 [&>*]:flex-1", dash ? "[&>*]:min-w-[136px]" : "[&>*]:min-w-[170px]")}>
                 {row.map(({ index, block: cell }) => <div key={index} className="flex flex-col [&>*]:flex-1">{blockView(index, cell)}</div>)}
               </div>
             );
           }
           return (
-            <ResponsiveGrid key={i} ws={row.map((c) => c.block.w ?? 12)}>
+            <ResponsiveGrid key={i} ws={fillSpans(row.map((c) => c.block.w ?? 12))}>
               {(spans) => row.map(({ index, block: cell }, k) => (
                 <div key={index} className="grid-cell flex min-w-0 flex-col [&>*]:flex-1" style={{ gridColumn: `span ${spans[k]} / span ${spans[k]}` }}>
                   {cell.type === "chart" ? <EditFrame edit={cell.edit} onChanged={onChanged}><ChartCard block={cell} /></EditFrame> : blockView(index, cell, true)}
@@ -295,7 +317,18 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
         if (b.edit && b.type !== "kpis") return <EditFrame key={i} edit={b.edit} onChanged={onChanged}>{blockView(i, { ...b, edit: undefined })}</EditFrame>;
         return blockView(i, b);
       })}
+      {dash ? (
+        <footer className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <SourcesLine blocks={page.blocks} />
+          {page.open.map((o, i) => (
+            <button key={i} type="button" className="t12m rounded text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => desk.openPage(o.query, o.input, o.title)}>
+              {o.title ?? o.query}
+            </button>
+          ))}
+        </footer>
+      ) : null}
     </div>
+    </SourcesGathered>
   );
   return arrange ? <DesignProvider open={(t) => setEditing({ selected: t.index ?? "new" })}>{content}</DesignProvider> : content;
 
@@ -303,11 +336,11 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
         switch (b.type) {
           case "kpis":
             return b.source ? (
-              <div key={i} className="flex min-w-0 flex-col gap-1.5">
-                <KpiRow kpis={b.items} inset onChanged={onChanged} />
+              <div key={i} className="flex min-w-0 flex-col gap-1.5 [&>*:first-child]:flex-1">
+                <KpiRow kpis={b.items} inset={!dash} dash={dash} onChanged={onChanged} />
                 <SourceLine source={b.source} />
               </div>
-            ) : <KpiRow key={i} kpis={b.items} inset onChanged={onChanged} />;
+            ) : <KpiRow key={i} kpis={b.items} inset={!dash} dash={dash} onChanged={onChanged} />;
           case "steps":
             return <Section key={i} title={b.title}><StepStrip steps={b.steps} /></Section>;
           case "stages":
@@ -390,6 +423,15 @@ export function CardView({ page: raw, onClose, onChanged, head }: { page: CardPa
                 <section key={i} className="flex h-full min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4">
                   {b.page.title ? <h3 className="t14m">{b.page.title}</h3> : null}
                   <TableBlock page={b.page} onChanged={onChanged} fill />
+                  <SourceLine source={b.source} />
+                </section>
+              );
+            }
+            if (dash) {   // cùng khung với biểu đồ ⇒ cả trang một nhịp
+              return (
+                <section key={i} className="flex min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4">
+                  {b.page.title ? <h3 className="t14m">{b.page.title}</h3> : null}
+                  <TableBlock page={b.page} onChanged={onChanged} bare />
                   <SourceLine source={b.source} />
                 </section>
               );

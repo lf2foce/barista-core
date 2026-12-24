@@ -162,7 +162,7 @@ async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
         *[ui.col(x["key"], x["label"], "money") for x in extra if x["kind"] == "in"],
         *[ui.col(x["key"], x["label"], "money") for x in extra if x["kind"] == "out"],
         ui.col("out_payout", "Phải trả & lệnh chi chờ", "money"), ui.col("out_remit", "Trả tiền thu hộ", "money"),
-        ui.col("net", "Ròng", "money"), ui.col("closing", "Cuối kỳ", "money"),
+        ui.col("net", "Ròng", "money"), {**ui.col("closing", "Số dư cuối kỳ", "money"), "main": True},   # ``main``: con số người đọc cần trước (điện thoại in to cột này)
     ], title="Dòng tiền dự phóng", row_key="id", kpis=[
         ui.kpi("Tiền hiện có", opening, "money", tone=None if p["grounded"] else "orange", hint=" · ".join(x for x in ("" if p["grounded"] else UNGROUNDED, p["not_ours"]) if x)),
         ui.kpi("Thấp nhất trong kỳ", low, "money", tone="red" if low < 0 else "green" if p["grounded"] else None), *p["extra_kpis"],
@@ -170,6 +170,7 @@ async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
         ui.line("Ròng trong tháng", [r["net"] for r in rows], "blue", as_="bar"), ui.line("Cuối kỳ", [r["closing"] for r in rows], "orange", as_="line")],
         title="Tiền ròng và số dư cuối kỳ", unit="vnd")] if p["grounded"] else None)
     # ADD-only (bất biến 7): tháng đầu tiên âm tiền {month, closing} hoặc None — tín hiệu bàn việc + bản tin buổi sáng đọc trường này
+    page["total"] = len(rows)   # mỗi tháng một dòng, luôn đủ ⇒ dashboard vẽ được biểu đồ từ bảng này
     page["alert"] = {"month": neg["month"], "closing": int(neg["closing"])} if neg else None
     return page
 

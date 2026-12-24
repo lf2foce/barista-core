@@ -146,6 +146,8 @@ export type Column = {
   labels?: Record<string, string>;
   tones?: Record<string, string>;
   width?: number;
+  /** Con số người đọc cần trước (vd "Cuối kỳ"): điện thoại in to cột này thay vì cột tiền đầu tiên. */
+  main?: boolean;
 };
 
 /** Góc nhìn khác của CÙNG các dòng bảng (0087) — server khai bảng nào hợp Kanban (cột trạng thái) / Lịch (cột ngày). */
@@ -519,7 +521,10 @@ export type CardPage = {
   ask: AskSpec | null;
   compact?: Compact;
   tabs?: Tabs;
+  /** Dashboard người dùng tự dựng (apps.open): câu kết luận máy chủ tính từ số, nút chia sẻ, ghi chú phạm vi. Có ⇒ web vẽ kiểu dashboard (đầu trang gọn, ô số 0 vẫn hiện). */
+  dash?: Dash;
 };
+export type Dash = { headline: { tone: string; text: string }[]; note?: string; share?: ActionSpec };
 
 export type Page = TablePage | DetailPage | CardPage;
 

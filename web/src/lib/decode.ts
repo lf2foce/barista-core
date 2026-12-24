@@ -17,6 +17,7 @@ import type {
   Block,
   BoardColumn,
   CardPage,
+  Dash,
   Column,
   Compact,
   DetailOriginal,
@@ -186,6 +187,7 @@ function decodeColumn(raw: unknown): Column {
     labels: o.labels ? stringMap(o.labels) : undefined,
     tones: o.tones ? stringMap(o.tones) : undefined,
     width: typeof o.width === "number" ? o.width : undefined,
+    ...(o.main === true ? { main: true } : {}),
   };
 }
 
@@ -801,6 +803,7 @@ function decodeBlockBody(raw: unknown): Block {
               tone: optStr(so.tone),
               ...(so.as === "bar" || so.as === "line" ? { as: so.as } : {}),
               ...(so.axis === "left" || so.axis === "right" ? { axis: so.axis } : {}),
+              ...(so.points === true ? { points: true } : {}),
               ...(Array.isArray(so.x) ? { x: arr(so.x).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null)) } : {}),
             };
           }),
@@ -1010,7 +1013,15 @@ function decodeCard(raw: unknown): CardPage {
     ask: decodeAsk(ask),
     ...decodeCompact(o.compact),
     ...decodeTabs(o.tabs),
+    ...decodeDash(o.dash),
   };
+}
+
+function decodeDash(raw: unknown): { dash?: Dash } {
+  if (!raw || typeof raw !== "object") return {};
+  const d = obj(raw);
+  const headline = arr(d.headline).map(obj).filter((h) => typeof h.text === "string" && h.text).map((h) => ({ tone: str(h.tone), text: str(h.text) }));
+  return { dash: { headline, ...(typeof d.note === "string" && d.note ? { note: d.note } : {}), ...(d.share ? { share: decodeAction(d.share) } : {}) } };
 }
 
 /** Nút "hỏi trợ lý" của trang; `mode` (vd "builder" — trình tạo app, 0098) + `app_id` chỉ thêm khi có. */

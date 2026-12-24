@@ -11,27 +11,28 @@ import { EditButton } from "./edit-block";
 import { WhyButton } from "./why-button";
 import { ChartCard } from "@/components/blocks/chart";
 
-export function KpiRow({ kpis: all, inset = false, onChanged }: { kpis: Kpi[]; inset?: boolean; onChanged?: () => void }) {
+/** `dash`: ô số của dashboard tự dựng — "hôm nay tiền về 0" là tin cần thấy nên ô 0 vẫn hiện, ô trải kín chỗ để thẳng hàng với biểu đồ bên dưới. */
+export function KpiRow({ kpis: all, inset = false, dash = false, onChanged }: { kpis: Kpi[]; inset?: boolean; dash?: boolean; onChanged?: () => void }) {
   const desk = useDesk();
-  const kpis = fmt.shownKpis(all);   // chưa có gì thì ẩn: ô 0 / trống không vẽ, cả hàng 0 thì không có hàng
+  const kpis = dash ? all : fmt.shownKpis(all);   // chưa có gì thì ẩn: ô 0 / trống không vẽ, cả hàng 0 thì không có hàng
   if (!kpis.length) return null;
   return (
     // một, hai ô số thì gọn (tối đa 280px mỗi ô — nửa màn cho một con số trông trống, rà 25/11 + 23/12); ≤ 6 ô thì giãn đều cùng một hàng khi đủ rộng (không để ô thứ năm rơi xuống hàng riêng — rà UI 18/11);
     // hẹp (điện thoại) vẫn ÍT NHẤT hai cột — ô tối thiểu là min(150px, nửa hàng), không để mỗi ô một hàng đẩy bảng xuống mấy màn (rà bố cục 18/11)
     // hai cột (thẻ hẹp hơn chỗ cho ba ô) mà số ô lẻ ⇒ ô cuối trải hết hàng, không để nửa hàng trống
     <div className="@container flex w-full min-w-0 flex-col self-stretch">
-    <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? "grid-cols-1 sm:grid-cols-[minmax(0,280px)]" : kpis.length === 2 ? "grid-cols-2 sm:grid-cols-[repeat(2,minmax(0,280px))]" : kpis.length <= 6
+    <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? (dash ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-[minmax(0,280px)]") : kpis.length === 2 && !dash ? "grid-cols-2 sm:grid-cols-[repeat(2,minmax(0,280px))]" : kpis.length <= 6
       ? "grid-cols-[repeat(auto-fit,minmax(min(150px,calc(50%-5px)),1fr))] @max-[469px]:[&>*:last-child:nth-child(odd)]:col-span-2"
       : "grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%-5px)),1fr))] @max-[559px]:[&>*:last-child:nth-child(odd)]:col-span-2")}>
       {kpis.map((k) => {
-        const box = cn("flex min-w-0 flex-col gap-1 rounded-xl p-3 text-left sm:p-3.5", inset ? "bg-surface2" : "border border-hairline bg-surface");
+        const box = cn("flex min-w-0 flex-col gap-1 text-left", dash ? "rounded-[14px] p-3.5 sm:p-4" : "rounded-xl p-3 sm:p-3.5", inset ? "bg-surface2" : "border border-hairline bg-surface");
         const body = (
           <>
             <span className="t12 flex items-center gap-1 text-muted-foreground">
               <span className="line-clamp-2 [overflow-wrap:anywhere]" title={k.label}>{k.label}</span>
               {k.drill ? <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden /> : null}
             </span>
-            <span className={cn("t20 tnum [overflow-wrap:anywhere]", fmt.toneClass(k.tone))}>{fmt.kpi(k)}</span>
+            <span className={cn("t20 tnum [overflow-wrap:anywhere]", dash && "sm:text-[26px] sm:leading-[1.2]", fmt.toneClass(k.tone))}>{fmt.kpi(k)}</span>
             {k.hint ? <span className="t12 line-clamp-2 text-muted-foreground/80">{k.hint}</span> : null}
           </>
         );
@@ -53,7 +54,7 @@ export function KpiRow({ kpis: all, inset = false, onChanged }: { kpis: Kpi[]; i
         );
         // "Vì sao?" (0220 lát 7): nút riêng ở góc dưới ô số (không lồng trong nút mở dòng gốc)
         const withWhy = k.why ? (
-          <div key={k.label} className="relative flex flex-col [&>*:first-child]:flex-1">
+          <div key={k.label} className="group/why relative flex flex-col [&>*:first-child]:flex-1">
             {cell}
             <WhyButton prompt={k.why} className="absolute bottom-2 right-2" />
           </div>
@@ -172,8 +173,11 @@ export function DataTable({
           // cột tên là tiêu đề của dòng, dù bảng xếp ngày / giờ đứng trước ("Chốt số cuối ngày", không phải "13:30–14:00")
           const head = cells.find((x) => x.c.key === "title" || x.c.key === "name") ?? cells.find((x) => !["badge", "money", "number", "percent", "date", "datetime"].includes(x.c.format ?? "")) ?? cells[0];
           const chips = cells.filter((x) => x.c.format === "badge" && x.text !== head?.text);
-          const money = cells.find((x) => x.c.format === "money");
-          const rest = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge").slice(0, 4);
+          const moneys = cells.filter((x) => x.c.format === "money");
+          const money = fmt.leadMoney(moneys);
+          // bảng nhiều cột tiền: số to phải kèm tên cột (không thì "Đầu kỳ" bị đọc thành "Cuối kỳ"); chỗ còn lại nhường cột khác 0
+          const others = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge");
+          const rest = (moneys.length > 1 && others.length > 4 ? others.filter((x) => fmt.toNumber(x.v) !== 0) : others).slice(0, 4);
           const on = selected === row.id;
           return (
             <li key={row.id}>
@@ -185,7 +189,12 @@ export function DataTable({
                 }}>
                 <span className="flex items-start justify-between gap-2">
                   <span className="t14m min-w-0 break-words">{head?.text}</span>
-                  {money ? <span className="t14m shrink-0 tabular-nums">{money.text}</span> : null}
+                  {money ? (
+                    <span className="flex shrink-0 flex-col items-end">
+                      <span className={cn("t14m tabular-nums", (fmt.toNumber(money.v) ?? 0) < 0 && "text-bad")}>{money.text}</span>
+                      {moneys.length > 1 && money.c.label ? <span className="t12 text-muted-foreground">{money.c.label}</span> : null}
+                    </span>
+                  ) : null}
                 </span>
                 {chips.length ? <span className="flex flex-wrap gap-1">{chips.map((x) => <Cell key={x.c.key} c={x.c} v={x.v} />)}</span> : null}
                 {rest.length ? <span className="t12 text-muted-foreground">{rest.map((x) => `${x.c.label ? `${x.c.label}: ` : ""}${x.text}`).join(" · ")}</span> : null}

@@ -6,6 +6,7 @@ import { WhyButton } from "@/components/pages/why-button";
 import { SourceLine } from "@/components/pages/source-line";
 import type { ActionSpec, BlockSource } from "@/lib/types";
 import { chartBodyHeight, hasChartData, type ChartData } from "@/lib/chart";
+import { cn } from "@/lib/utils";
 import { ClampNote } from "@/components/clamp-note";
 import { ChartBody } from "./lazy";
 
@@ -31,13 +32,13 @@ export function ChartGrid({ blocks, onChanged }: { blocks: (ChartData & { edit?:
   );
 }
 
-export function ChartCard({ block }: { block: ChartData & { source?: BlockSource; why?: string } }) {
+export function ChartCard({ block }: { block: ChartData & { source?: BlockSource; why?: string; edit?: ActionSpec } }) {
   return (
-    <figure className="flex min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
+    <figure className="group/why flex min-w-0 flex-col gap-3 rounded-[14px] border border-hairline bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
       {block.title || block.why ? (
         <div className="flex min-w-0 items-start gap-2">
           {block.title ? <figcaption className="t14m min-w-0 flex-1">{block.title}</figcaption> : <span className="flex-1" />}
-          {block.why ? <WhyButton prompt={block.why} /> : null}
+          {block.why ? <WhyButton prompt={block.why} className={cn("-my-0.5", block.edit && "group-hover:mr-[68px]")} /> : null}
         </div>
       ) : null}
       {hasChartData(block) ? (
@@ -45,9 +46,9 @@ export function ChartCard({ block }: { block: ChartData & { source?: BlockSource
           <ChartBody block={block} />
         </div>
       ) : (
-        <p className="t12 flex min-h-[120px] items-center justify-center gap-1.5 text-muted-foreground">
+        <p className="t12 flex min-h-[88px] flex-1 items-center justify-center gap-1.5 text-muted-foreground">
           <ChartColumn className="size-4" aria-hidden />
-          Chưa đo được — chưa có dữ liệu đủ tin cậy
+          {block.labels.length ? "Chưa đo được — chưa có dữ liệu đủ tin cậy" : "Không có dữ liệu trong kỳ đang xem"}
         </p>
       )}
       {block.note ? <ClampNote text={block.note} /> : null}

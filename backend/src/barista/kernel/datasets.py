@@ -36,6 +36,7 @@ class Dim:
     label: str
     expr: LiteralString                       # biểu thức trên t (vd "t.project_code", "to_char(t.signed_on, 'YYYY-MM')")
     labels: dict[str, str] | None = None      # giá trị → nhãn (cột badge)
+    labels_query: str | None = None          # nhãn nằm trong danh mục mỗi công ty tự đặt ⇒ tên truy vấn trả [{value, label}] (cùng tài nguyên với tập)
     month: bool = False                       # giá trị dạng YYYY-MM ⇒ xếp tăng dần, biểu đồ đường được
 
 
@@ -202,7 +203,8 @@ async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
     first = ds.measures[measures[0]]
     if inp.by and isinstance(first, Ratio):   # SQL xếp theo tử / mẫu; chỉ số đầu là tỷ lệ ⇒ xếp lại theo tỷ lệ (nhóm không đo được xuống cuối)
         rows.sort(key=lambda r: (r[measures[0]] is None, -(r[measures[0]] or 0)))
-    cols = [ui.col(k, ds.dims[k].label, "badge" if ds.dims[k].labels else "text", labels=ds.dims[k].labels) for k in inp.by]
+    named = {k: ds.dims[k].labels or await _catalog(ctx, ds.dims[k], [r[k] for r in rows]) for k in inp.by}
+    cols = [ui.col(k, ds.dims[k].label, "badge" if named[k] else "text", labels=named[k]) for k in inp.by]
     for c, k in zip(cols, inp.by, strict=True):
         if ds.dims[k].month:
             c["order"] = "asc"   # chiều tháng: biểu đồ / bảng theo thứ tự thời gian
@@ -223,16 +225,24 @@ async def run(ctx: Ctx, ds: Dataset, inp: DatasetIn) -> dict[str, Any]:
                     note=f"Số trong phạm vi {scope} — tính trên toàn bộ dòng, không cắt.")
     page["total"] = len(rows)
     page["source"] = await provenance(ctx, ds, inp, dcol, scope)
-    chart = _picture(ds, inp.by, measures, rows)
+    chart = _picture(ds, inp.by, measures, rows, named)
     if chart:
         page["header"] = [chart]   # chỉ THÊM (khối đầu bảng): hỏi "theo tháng / theo nhóm" ⇒ người THẤY hình dù trợ lý gọi thẳng truy vấn này (0220 lát 5)
     return page
 
 
+async def _catalog(ctx: Ctx, dim: Dim, values: list[str]) -> dict[str, str]:
+    """Mã → tên theo danh mục của công ty, giữ thứ tự các dòng (nhóm lớn trước). Mã không còn trong danh mục ⇒ để nguyên mã."""
+    if not dim.labels_query or not values:
+        return {}
+    names = {str(o["value"]): str(o["label"]) for o in await ctx.call(dim.labels_query) or []}
+    return {v: names[v] for v in dict.fromkeys(values) if v in names}
+
+
 CHART_GROUPS = 12
 
 
-def _picture(ds: Dataset, by: list[str], measures: list[str], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _picture(ds: Dataset, by: list[str], measures: list[str], rows: list[dict[str, Any]], named: dict[str, dict[str, str]]) -> dict[str, Any] | None:
     """Hình đi kèm bảng tổng hợp MỘT chiều (≥ 2 nhóm): chiều tháng ⇒ đường theo thời gian, còn lại ⇒ thanh ngang nhóm lớn trước (≤ 12 nhóm — nhiều
     hơn thì bảng mới là thứ cần đọc). Chỉ vẽ chỉ số ĐẦU (các chỉ số khác đơn vị khác nhau không chung một trục). Chốt chặn tối thiểu, không phải bộ
     luật chọn hình — muốn hình khác thì ghép khối (app tự ghép)."""
@@ -246,7 +256,7 @@ def _picture(ds: Dataset, by: list[str], measures: list[str], rows: list[dict[st
         return None
     else:
         shown = rows
-    names = dim.labels or {}
+    names = named.get(by[0]) or {}
 
     def label(v: str) -> str:
         if dim.month:

@@ -31,6 +31,11 @@ export function shownKpis<K extends { value: Json | null }>(kpis: K[]): K[] {
   return kpis.filter((k) => !isBlank(k.value));
 }
 
+/** Số tiền in to của một dòng trên điện thoại: cột server khai `main`, không có thì cột tiền đầu tiên. */
+export function leadMoney<X extends { c: { main?: boolean } }>(moneys: X[]): X | undefined {
+  return moneys.find((x) => x.c.main) ?? moneys[0];
+}
+
 /** Cột còn hiện: bỏ cột mà MỌI dòng đều trống (null / "" / "—"). Số 0 vẫn là dữ liệu của cột (một dòng có thể 0, dòng khác không). */
 export function shownColumns<C extends { key: string }>(columns: C[], rows: { values: Record<string, Json> }[]): C[] {
   if (!rows.length) return columns;
