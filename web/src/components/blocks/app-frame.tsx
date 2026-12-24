@@ -42,7 +42,9 @@ function cleanFilename(raw: string): string {
  * Khung giao diện riêng có hộp cát của gói (ADR 0283, kiểu MCP Apps):
  * - Chiếm trọn 100% khung bên phải thanh Rail (KHÔNG thanh tiêu đề trắng trên đầu).
  * - Một nút ≡ duy nhất gọn ở góc trên trái (đặt cạnh biểu tượng của app) mở trình đơn cấu hình / màn phụ / lật dạng Barista chuẩn / ẩn hiện Rail.
- * - Iframe dùng `srcDoc` + `sandbox="allow-scripts"` (KHÔNG `allow-same-origin`): không cookie, không DOM Barista, CSP `connect-src 'none'`.
+ * - Iframe dùng `srcDoc` + `sandbox` KHÔNG `allow-same-origin`: không cookie, không DOM Barista. Luật chặn mạng do core ghi ngay trong trang
+ *   (`_sealed_frame`); tự chuyển trang ra ngoài bị `frame-src` của web chặn (next.config.ts). `allow-forms`: form tự xử lý bằng script chạy được,
+ *   gửi thật thì vẫn bị `form-action 'none'` chặn.
  * - `allow="fullscreen"`: gói trình chiếu phóng nội dung của nó ra toàn màn hình (trình duyệt vẫn báo và Esc luôn thoát được).
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
@@ -243,7 +245,7 @@ export function AppFrameBlock({
           title={block.title || block.app}
           srcDoc={html}
           onLoad={tellTheme}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-forms"
           allow="fullscreen"
           className="block h-full w-full flex-1 border-0"
         />

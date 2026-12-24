@@ -86,7 +86,8 @@ export function downstreamHeaders(upstream: Headers, timing?: BffTiming): Header
   const h = new Headers();
   // nosniff: tệp người dùng gửi (trao đổi — 0115) giữ đúng kiểu server đã nhận diện, trình duyệt không đoán lại thành HTML
   // x-barista-error: mã lỗi máy đọc của core (vd not_member) — app quyết theo mã, không theo chữ
-  for (const name of ["content-type", "content-disposition", "x-content-type-options", "x-barista-error"]) {
+  // content-security-policy: core chỉ gắn cho khung giao diện riêng của gói (mở thẳng địa chỉ khung ⇒ vẫn là hộp cát, không cầm phiên)
+  for (const name of ["content-type", "content-disposition", "content-security-policy", "x-content-type-options", "x-barista-error"]) {
     const v = upstream.get(name);
     if (v) h.set(name, v);
   }

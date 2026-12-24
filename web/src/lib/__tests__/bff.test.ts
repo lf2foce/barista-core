@@ -58,6 +58,7 @@ describe("BFF: header gửi core", () => {
     expect(serverTiming(null, { bff: 1, "x;y": 2, bad: Number.NaN })).toBe("bff;dur=1.0");   // tên lạ / số hỏng bị bỏ
   });
   it("tệp trong trao đổi: giữ nosniff để trình duyệt không đoán lại kiểu", () => {
+    expect(downstreamHeaders(new Headers({ "content-security-policy": "sandbox" })).get("content-security-policy")).toBe("sandbox");
     const h = downstreamHeaders(new Headers({ "content-type": "image/png", "x-content-type-options": "nosniff" }));
     expect(h.get("x-content-type-options")).toBe("nosniff");
   });

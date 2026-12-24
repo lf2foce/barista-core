@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -409,10 +410,22 @@ async def command(request: Request, name: str, body: Annotated[dict[str, Any], B
 
 # ── Khung giao diện riêng có hộp cát của gói (ADR 0283, api 2.3): HTML tĩnh không cầm phiên, không gọi mạng trực tiếp;
 # cầu nối chỉ cho phép khung của ``module`` gọi thao tác công khai thuộc CHÍNH ``module`` đó (chặn chéo module phía server).
-APP_FRAME_CSP = (
+APP_FRAME_RULES = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    "img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 )
+# Tiêu đề phản hồi chỉ có tác dụng khi mở THẲNG địa chỉ khung: ``sandbox`` ⇒ trang mang nguồn riêng, không gọi được API kèm phiên của người mở.
+APP_FRAME_CSP = f"{APP_FRAME_RULES}; frame-ancestors 'self'; sandbox allow-scripts allow-forms"
+_DOCTYPE = re.compile(r"\A\s*<!doctype[^>]*>", re.IGNORECASE)
+
+
+def _sealed_frame(html: str) -> str:
+    """Ghi luật chặn mạng VÀO trang: app nạp khung bằng ``srcdoc`` (chữ, không phải địa chỉ) nên tiêu đề CSP không theo vào khung (rà 24/12/2026: mã trong
+    khung gọi mạng và tải ảnh ngoài được). Thẻ đứng ngay sau doctype — trước mọi thẻ khác của gói, nên không script nào chạy trước luật. Khung tự
+    chuyển sang trang ngoài thì luật trong trang không chặn được: trang chủ của web chặn bằng ``frame-src`` (web/next.config.ts)."""
+    body = html.removeprefix("\ufeff")
+    found = _DOCTYPE.match(body)
+    return f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{APP_FRAME_RULES}">{body[found.end():] if found else body}'
 
 
 def _check_bridge_op(p: principal.Principal, module: str, name: str, kind: str) -> registry.Op:
@@ -440,7 +453,7 @@ async def app_frame(module: str, key: str, request: Request, x_dev_user: DevUser
         if grant is None or "read" not in grant.actions:
             raise HTTPException(403, "Bạn không có quyền mở khung giao diện này")
     return Response(
-        content=spec.path.read_bytes(),
+        content=_sealed_frame(spec.path.read_text(encoding="utf-8")),
         media_type="text/html; charset=utf-8",
         headers={
             "Content-Security-Policy": APP_FRAME_CSP,

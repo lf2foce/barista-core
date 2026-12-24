@@ -1,6 +1,6 @@
 """Khung giao diện riêng có hộp cát của gói (ADR 0283, api 2.3):
 - ``Module.app_ui`` + ``ui.b_frame`` khai tệp HTML tĩnh của gói;
-- ``GET /v1/app-frames/{module}/{key}`` trả HTML với CSP ``connect-src 'none'`` (không gọi mạng trực tiếp, không cầm phiên);
+- ``GET /v1/app-frames/{module}/{key}`` trả HTML đã ghi sẵn luật chặn mạng (app nạp bằng srcdoc, tiêu đề CSP không theo vào khung); mở thẳng ⇒ hộp cát;
 - ``POST /v1/app-bridge/{module}/queries|commands/{name}`` chặn cứng mọi thao tác nằm ngoài ``module`` sở hữu khung (403).
 """
 
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from barista.http_api import APP_FRAME_CSP, app
+from barista.http_api import APP_FRAME_CSP, APP_FRAME_RULES, _sealed_frame, app
 from barista.kernel import registry, ui
 from tests.conftest import Who
 
@@ -28,6 +28,13 @@ def test_b_frame_validates_key_and_emits_expected_shape() -> None:
     }
     with pytest.raises(ValueError):
         ui.b_frame("bad-key")
+
+
+@pytest.mark.parametrize("html", ["<!DOCTYPE html>\n<html lang='vi'><head><script>x</script></head></html>", "\ufeff <!doctype html><p>a", "<script>x</script>", "<!-- <head> --><!doctype html><head></head>"])
+def test_sealed_frame_puts_the_rules_before_any_tag(html: str) -> None:
+    out = _sealed_frame(html)
+    assert out.lower().startswith("<!doctype html><meta http-equiv=") and out.index("<meta http-equiv") < min(i for i in (out.find("<script"), out.find("<p"), out.find("<head>"), len(out)) if i > 0)
+    assert '"' not in APP_FRAME_RULES     # nằm trong thuộc tính content="…"
 
 
 async def test_app_frame_csp_and_bridge_blocks_cross_module_calls(who: Who, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -47,7 +54,8 @@ async def test_app_frame_csp_and_bridge_blocks_cross_module_calls(who: Who, tmp_
         assert r.status_code == 200
         assert "Hello Sandbox" in r.text
         assert r.headers.get("content-security-policy") == APP_FRAME_CSP
-        assert "connect-src 'none'" in (r.headers.get("content-security-policy") or "")
+        assert "sandbox allow-scripts allow-forms" in APP_FRAME_CSP and "allow-same-origin" not in APP_FRAME_CSP
+        assert r.text.startswith(f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{APP_FRAME_RULES}">')
 
         # 2. Cầu nối cho phép gọi truy vấn của CHÍNH module flow
         ok_q = await client.post("/v1/app-bridge/flow/queries/flow.tasks", headers=headers, json={})
