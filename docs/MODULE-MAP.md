@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1326 thao tác (374 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1326 thao tác (374 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -264,7 +264,7 @@
   - `crm.offering_options` ← —
 - **Cắm vào:** `core.story`, `schedule.calendar_items`, `schedule.markers`, `schedule.quick_add`
 - **Sự kiện phát:** `crm.customer_renamed`, `crm.lead_assigned`, `crm.lead_created`, `crm.lead_outcome_recorded`, `crm.lead_stage_changed`, `subject.changed`
-- **Nghe sự kiện:** `core.document_opened` → `crm.document_opened`, `parties.contact_changed` → `crm.follow_party_contacts`, `parties.party_renamed` → `crm.follow_party_name`
+- **Nghe sự kiện:** `core.document_opened` → `crm.document_opened`, `parties.contact_changed` → `crm.follow_party_contacts`, `parties.party_renamed` → `crm.follow_party_name`, `compose.piece_opened` → `crm.piece_opened`
 - **Cò tự động hoá:** `crm.lead_assigned`, `crm.lead_created`, `crm.lead_stage_changed`
 - **Chỉ số:** `crm.metric_appointments`, `crm.metric_calls`, `crm.metric_connected`, `crm.metric_leads`
 - **Tìm nhanh:** `crm.search_customers`

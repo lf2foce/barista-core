@@ -401,16 +401,27 @@ async def record_consent(ctx: Ctx, inp: ContactConsent) -> dict[str, Any]:
     return {"lead_id": inp.lead_id, "summary": f"{c['name']}: {CONSENT_LABEL[inp.purpose].lower()} — {'đồng ý' if inp.granted else 'không đồng ý'}"}
 
 
-@m.on("core.document_opened", version=1, reads=("customer_kind", "customer_id", "title", "send_id"))
-async def document_opened(ctx: Ctx, event: Event) -> None:
-    """Khách mở LẦN ĐẦU một tài liệu làm riêng cho họ (sự kiện của cửa chia sẻ chung — ADR 0299) ⇒ báo người phụ trách khách: "khách đã mở". Lượt mở sau không báo
-    (số lượt mở ở hộp Chia sẻ của tài liệu). Không ghi vào dòng chăm sóc: khách tự mở không phải sale chăm (không làm sai hạn gọi / số chăm sóc)."""
-    p = event.payload
-    if p["customer_kind"] != "crm.lead" or not p["customer_id"]:
-        return
-    lead = await ctx.one("SELECT l.id, l.owner_id, c.name FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s", (p["customer_id"],))
+async def _tell_owner(ctx: Ctx, lead_id: Any, title: str, *, kind: str, key: Any) -> None:
+    """Khách vừa mở tài liệu làm riêng cho họ ⇒ báo người phụ trách. Không ghi vào dòng chăm sóc: khách tự mở không phải sale chăm (không làm sai hạn gọi / số chăm sóc)."""
+    lead = await ctx.one("SELECT l.id, l.owner_id, c.name FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s", (lead_id,))
     if lead is None or lead["owner_id"] is None:
         return
-    await ctx.notify([lead["owner_id"]], kind="document_opened", title=f"{lead['name']} đã mở “{str(p['title'])[:120]}”",
+    await ctx.notify([lead["owner_id"]], kind=kind, title=f"{lead['name']} đã mở “{title[:120]}”",
                      body="Khách vừa mở tài liệu anh/chị gửi. Lúc này gọi lại là đúng lúc.",
-                     open={"query": "crm.journey", "input": {"lead_id": str(lead["id"])}}, key=f"document_opened:{p['send_id']}")
+                     open={"query": "crm.journey", "input": {"lead_id": str(lead["id"])}}, key=f"{kind}:{key}")
+
+
+@m.on("core.document_opened", version=1, reads=("customer_kind", "customer_id", "title", "send_id"))
+async def document_opened(ctx: Ctx, event: Event) -> None:
+    """Khách mở LẦN ĐẦU một tài liệu (sự kiện của cửa chia sẻ chung — ADR 0299). Lượt mở sau không báo (số lượt mở ở hộp Chia sẻ của tài liệu)."""
+    p = event.payload
+    if p["customer_kind"] == "crm.lead" and p["customer_id"]:
+        await _tell_owner(ctx, p["customer_id"], str(p["title"]), kind="document_opened", key=p["send_id"])
+
+
+@m.on("compose.piece_opened", needs=("compose",))
+async def piece_opened(ctx: Ctx, event: Event) -> None:
+    """Gói Ấn phẩm trước bản 1.1.0 tự chia link và phát sự kiện này. Bỏ hàm khi mọi bản cài đã ghim bản 1.1.0 trở lên (ADR 0299)."""
+    p = event.payload
+    if p.get("customer_kind") == "crm.lead" and p.get("customer_id") and p.get("first"):
+        await _tell_owner(ctx, p["customer_id"], str(p.get("title") or "ấn phẩm"), kind="piece_opened", key=p.get("share_id"))
