@@ -308,3 +308,19 @@ async def test_a_frame_calls_only_the_core_operations_it_declared(who: Who, tmp_
 
 def test_page_images_survive_bad_files() -> None:
     assert base64.b64encode(_pdf()) and sharing._stem("Hợp đồng.docx") == "Hợp đồng" and sharing._stem("Bản v1. nháp cuối") == "Bản v1. nháp cuối"
+
+
+async def test_company_library_shows_by_shelf_and_leaves_only_with_the_send_right(who: Who, drawn: list[str]) -> None:
+    gd, sale = await who("giamdoc"), await who("sale1")
+    title, secret = f"Chính sách {uuid.uuid4().hex[:6]}", f"Lương {uuid.uuid4().hex[:6]}"
+    a = (await ok(gd, "kb.add_document", title=title, body="# Phạm vi\nÁp dụng toàn công ty."))["document_id"]
+    b = (await ok(gd, "kb.add_document", title=secret, shelf="management", body="Nội bộ ban giám đốc."))["document_id"]
+    seen = {d["id"]: d for d in (await q(sale, "core.documents", kinds=["kb.document"], limit=200))["documents"]}
+    assert seen[str(a)]["title"] == title and not seen[str(a)]["mine"] and str(b) not in seen
+    doc = {"kind": "kb.document", "id": str(a)}
+    assert (await q(sale, "core.document_page", **doc))["pages"] == 2 and drawn[-1].endswith(".docx")
+    assert (await q(gd, "core.document_people", **doc))["seen_by"]
+    assert (await executor.run(gd, "core.share_document", {**doc, "emails": [sale.email]})).status == "invalid"      # quyền đi theo kệ, không chia riêng
+    assert (await executor.run(sale, "core.share_document", {**doc, "emails": ["khach@example.com"]})).status == "denied"
+    assert (await ok(gd, "core.share_document", **doc, emails=["khach@example.com"]))["sent"]
+    assert (await executor.query(sale, "core.document_page", {"kind": "kb.document", "id": str(b)})).status == "not_found"

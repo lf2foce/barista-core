@@ -448,9 +448,11 @@ def b_image(src: str, *, caption: str = "", alt: str = "", note: str = "", needs
     return gated({"type": "image", "src": src, "caption": caption, "alt": alt or caption, "note": note}, needs)
 
 
-def _frame_uses(app: str) -> tuple[str, ...]:
+def _frame_may(app: str) -> dict[str, list[str]]:
+    """Thứ khung được nhờ thêm (khai ở ``Module.app_ui``): thao tác của lõi (``uses``), tên miền ngoài (``visits``); không khai ⇒ không gửi khoá đó."""
     from barista.kernel import registry
-    return registry.APP_UIS[app].uses if app in registry.APP_UIS else ()
+    spec = registry.APP_UIS.get(app)
+    return {k: list(v) for k, v in (("uses", spec.uses), ("visits", spec.visits)) if v} if spec else {}
 
 
 def b_frame(app: str, *, title: str = "", height: int = 0, start: dict[str, Any] | None = None, needs: Needs = None) -> dict[str, Any]:
@@ -464,7 +466,7 @@ def b_frame(app: str, *, title: str = "", height: int = 0, start: dict[str, Any]
     module, key = app.split(".", 1)
     return gated(
         {"type": "frame", "app": app, "module": module, "src": f"/v1/app-frames/{module}/{key}", "title": title, "height": max(0, int(height)),
-         **({"start": start} if start else {}), **({"uses": list(uses)} if (uses := _frame_uses(app)) else {})},
+         **({"start": start} if start else {}), **_frame_may(app)},
         needs,
     )
 

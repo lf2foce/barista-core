@@ -16,6 +16,7 @@
 import asyncio
 import base64
 import difflib
+import io
 import json
 import logging
 import re
@@ -36,6 +37,7 @@ from barista.api import (
     Day,
     Denied,
     DocType,
+    DocumentFind,
     Input,
     Invalid,
     Module,
@@ -407,6 +409,53 @@ async def original(ctx: Ctx, inp: OriginalRef) -> dict[str, Any]:
         raise NotFound("Tài liệu này không có file gốc")
     f = await files.open(ctx, fid)   # tên / loại ở sổ tệp (một nguồn — ADR 0269)
     return {"filename": f.filename, "content_type": f.content_type, "data_b64": base64.b64encode(await f.read()).decode()}
+
+
+# ── Tài liệu kho ở màn Tệp (ADR 0299): thấy theo kệ như mọi nơi khác; gửi ra ngoài cần quyền Gửi tài liệu ra ngoài ──
+
+@m.document("kb.document", "Kho công ty", copy="document_copy", seen_by="ai đọc được kệ thì xem được tài liệu này")
+async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
+    """Tài liệu trên các kệ người hỏi đọc được (RLS); bản đã bị thay không hiện, để không ai gửi nhầm bản cũ."""
+    rows = await ctx.all(f"""SELECT d.id, d.title, d.updated_at, d.file_id, d.source_kind, s.name AS shelf FROM kb.documents d
+                             LEFT JOIN kb.shelves s ON s.tenant_id = d.tenant_id AND s.key = d.shelf
+                             WHERE {STATE_SQL} <> 'superseded' AND (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(d.title), core.vn_fold(%(q)s)) > 0)
+                             ORDER BY d.updated_at DESC, d.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['updated_at'].isoformat()}:{r['file_id'] or ''}", "mine": False, "about": r["shelf"] or "",
+             "source": r["source_kind"] if r["source_kind"] in OUTSIDE else "", "open": {"query": "kb.document", "input": {"document_id": str(r["id"])}}} for r in rows]
+
+
+class CopyIn(Input):
+    document_id: UUID = field("Tài liệu", hidden=True)
+    original: bool = field("Kèm bản sửa được", False, hidden=True)
+
+
+@m.query("document_copy", resource="kb.common", title="Bản cố định của tài liệu kho", agent="deny")
+async def document_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
+    """File gốc nếu có; tài liệu chỉ có chữ thì dựng thành một file Word."""
+    d = await ctx.one("SELECT title, body, file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
+    if d is None:
+        raise NotFound("Không thấy tài liệu (hoặc bạn không được đọc kệ này)")
+    if d["file_id"] is not None:
+        return {"title": d["title"], "original": await original(ctx, OriginalRef(document_id=inp.document_id))}
+    data = await asyncio.to_thread(_as_docx, d["title"], d["body"])
+    return {"title": d["title"], "original": {"filename": files.clean_name(f"{d['title'][:150]}.docx", DOCX), "content_type": DOCX, "data_b64": base64.b64encode(data).decode()}}
+
+
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _as_docx(title: str, body: str) -> bytes:
+    from docx import Document
+
+    doc, out = Document(), io.BytesIO()
+    doc.add_heading(title, 1)
+    for line in reflow(body).split("\n"):
+        if head := re.match(r"(#{1,4})\s+(.+)", line):
+            doc.add_heading(head[2], len(head[1]) + 1)
+        elif line.strip():
+            doc.add_paragraph(line.strip())
+    doc.save(out)
+    return out.getvalue()
 
 
 class DocRef(Input):

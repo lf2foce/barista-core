@@ -18,8 +18,12 @@ from collections import OrderedDict
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from typing import Any, Literal
 from uuid import UUID
+
+from pydantic import BaseModel
+from pydantic import Field as PField
 
 from barista import pageshot
 from barista.db import db
@@ -53,6 +57,7 @@ RECORD_FILE = "core.record_file"
 SEND_OUT = m.setting("send_documents_out", "Cho gửi tài liệu cho người ngoài công ty", default=True,
                      help="Bật: người có quyền gửi được tài liệu cho khách, đối tác bằng email; họ mở bằng mã gửi vào hộp thư của mình. Tắt: không ai gửi mới được và mọi link đã gửi ngừng mở.")
 DAYS, MAX_PEOPLE = 14, 20
+FIND_MAX = 200                       # trần một lần hỏi module (registry.DocumentFind)
 DEVICE_HOURS = 8
 GONE = "Link không còn hiệu lực. Mời liên hệ người gửi để nhận link mới."
 TAKES = {"none": "Chỉ xem", "pdf": "Tải bản PDF", "original": "Tải cả bản sửa được"}
@@ -67,18 +72,18 @@ async def _find(ctx: Ctx, kind: str, who: Principal, *, q: str = "", ids: list[U
         rows = await ctx.call_as(d.find, who, q=q, ids=ids, limit=limit)
     except (packs.PackOff, Denied, NotFound):
         return []
-    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext", "")} for r in rows]
+    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", "")} for r in rows]
 
 
 async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, Any] | None:
     return next(iter(await _find(ctx, kind, who, ids=[doc_id], limit=1)), None) if kind in registry.DOCUMENTS else None
 
 
-@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="record_file_copy")
+@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="record_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này")
 async def documents_record_file(ctx: Ctx, inp: registry.DocumentFind) -> list[dict[str, Any]]:
     """Tệp trên mọi hồ sơ người hỏi thấy (RLS của core.record_files), gắn sau hiện trước."""
     rows = await ctx.all("""SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id
-                            WHERE (%(ids)s::uuid[] IS NULL OR r.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(lower(f.filename), lower(%(q)s)) > 0)
+                            WHERE (%(ids)s::uuid[] IS NULL OR r.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(f.filename), core.vn_fold(%(q)s)) > 0)
                             ORDER BY r.added_at DESC, r.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
     titles: dict[tuple[str, UUID], str] = {}
     for key in {(r["subject_kind"], r["subject_id"]) for r in rows}:
@@ -114,23 +119,35 @@ async def record_file_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
 
 # ── Màn Tệp: mọi tài liệu của tôi ──
 
+class Named(BaseModel):
+    kind: str = PField(max_length=120)
+    id: UUID
+
+
 class DocumentsIn(Input):
     q: str = field("Tìm theo tên", "", max_length=200)
+    kinds: list[str] | None = field("Chỉ các loại này", None, hidden=True, max_length=40)
+    refs: list[Named] | None = field("Đúng các tài liệu này", None, hidden=True, max_length=500, help="Bỏ qua ``limit``; tài liệu người hỏi không còn thấy thì không có trong kết quả")
     limit: int = field("Số dòng", 60, ge=1, le=200)
 
 
 @m.query("documents", resource=None, title="Mọi tài liệu của tôi", agent="deny", category="core")
 async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
     """Tài liệu ở mọi gói đang bật mà người hỏi thấy, mới sửa trước; kèm số người đang được chia để biết tài liệu nào đang ở bên ngoài."""
-    rows = [r for kind in registry.DOCUMENTS for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit)]
+    kinds = [k for k in registry.DOCUMENTS if inp.kinds is None or k in inp.kinds]
+    if inp.refs is None:
+        rows = [r for kind in kinds for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit)]
+    else:
+        wanted = {kind: list(dict.fromkeys(r.id for r in inp.refs if r.kind == kind)) for kind in kinds}
+        rows = [r for kind, ids in wanted.items() for part in batched(ids, FIND_MAX, strict=False) for r in await _find(ctx, kind, ctx.p, q=inp.q, ids=list(part), limit=FIND_MAX)]
     rows.sort(key=lambda r: (r["kind"], r["id"]))
-    rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:inp.limit]
+    rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:None if inp.refs is not None else inp.limit]
     inside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_shares WHERE shared_by = core.me() AND revoked_at IS NULL GROUP BY 1, 2")}
     outside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_sends WHERE revoked_at IS NULL AND expires_at > now() GROUP BY 1, 2")}
     return {"documents": [{**r, "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
-            "kinds": [{"kind": d.kind, "label": d.label} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
+            "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
             "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
 
 
@@ -296,8 +313,8 @@ async def sort_recipients(ctx: Ctx, inp: ShareIn) -> dict[str, Any]:
     staff = {r["email"]: r for r in await ctx.all("""SELECT u.id, u.email, u.name FROM core.users u JOIN core.memberships x ON x.user_id = u.id
                                                      WHERE x.tenant_id = core.tenant() AND x.active AND u.email = ANY(%s)""", (emails,))}
     outside = [e for e in emails if e not in staff]
-    if staff and inp.kind == RECORD_FILE:
-        raise Invalid(f"{next(iter(staff.values()))['name']} làm cùng công ty: ai xem được hồ sơ thì đã xem được tệp này, nên không cần chia sẻ riêng")
+    if staff and (rule := registry.DOCUMENTS[inp.kind].seen_by):
+        raise Invalid(f"{next(iter(staff.values()))['name']} làm cùng công ty: {rule}, nên không chia sẻ riêng")
     if outside:
         await _may_send(ctx, doc, outside[0])
     return {"document": doc, "outside": outside, "inside": [{"id": str(r["id"]), "email": r["email"], "name": r["name"]} for e, r in staff.items() if r["id"] != ctx.p.user_id]}
@@ -532,7 +549,7 @@ async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
     return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc["stamp"]) for r in sends], "colleagues": staff,
             "may_send": on and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": "" if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
-            "inside_ok": inp.kind != RECORD_FILE, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
+            "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
 
 
 @m.query("shared_with_me", resource=None, title="Tài liệu đồng nghiệp chia sẻ với tôi", agent="deny", category="core")

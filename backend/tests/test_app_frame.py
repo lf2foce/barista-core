@@ -72,3 +72,14 @@ async def test_app_frame_csp_and_bridge_blocks_cross_module_calls(who: Who, tmp_
         # 4. Gọi thao tác nội bộ (internal=True) bị chặn 404
         bad_int = await client.post("/v1/app-bridge/flow/commands/flow.module_task", headers=headers, json={})
         assert bad_int.status_code == 404
+
+
+def test_frame_says_which_outside_sites_it_may_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = tmp_path / "a.html"
+    html.write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setattr(registry, "APP_UIS", {})
+    from barista.modules.flow import m as flow
+    for bad in ("https://example.com", "example", "*.example.com", "example.com/x"):
+        with pytest.raises(ValueError):
+            flow.app_ui("links", html, visits=(bad,))
+    assert ui.b_frame(flow.app_ui("links", html, visits=("docs.example.com",)))["visits"] == ["docs.example.com"]

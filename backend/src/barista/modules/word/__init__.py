@@ -962,10 +962,10 @@ async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
 
 # ── Chia sẻ (ADR 0299): văn bản tự hiện ở màn Tệp, người khác xem qua bản cố định dưới đây ──
 
-@m.document(DOC, "Văn bản Word", copy="document_copy")
+@m.document(DOC, "Văn bản Word", copy="document_copy", ext="docx", start="word.home")
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
     rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s))
-                            AND (%(q)s = '' OR strpos(lower(title), lower(%(q)s)) > 0) ORDER BY updated_at DESC, id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+                            AND (%(q)s = '' OR strpos(core.vn_fold(title), core.vn_fold(%(q)s)) > 0) ORDER BY updated_at DESC, id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
     return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['version']}:{r['updated_at'].timestamp()}", "mine": True, "ext": "docx",
              "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows]
 

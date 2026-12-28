@@ -497,7 +497,7 @@ export type Block = (
   /** Ảnh trong thẻ (ui.b_image): `src` link ký ngắn hạn / đường /v1/…; trống ⇒ hiện `note` */
   | { type: "image"; src: string; caption: string; alt: string; note: string }
   /** Khung giao diện riêng có hộp cát của gói (ADR 0283 — ui.b_frame): iframe sandbox khác nguồn + cầu postMessage */
-  | { type: "frame"; app: string; module: string; src: string; title: string; height: number; uses?: string[]; start?: Record<string, unknown> }
+  | { type: "frame"; app: string; module: string; src: string; title: string; height: number; uses?: string[]; visits?: string[]; start?: Record<string, unknown> }
   /** Chia hai cột (ui.b_split): mỗi cột là danh sách khối; `ratio` "a:b"; màn hẹp ⇒ xếp dọc */
   | { type: "split"; left: Block[]; right: Block[]; ratio: string }
   /** Ghi âm (tổng đài — 0149): `src` là đường /v1/… của core (qua BFF), quyền kiểm mỗi lần tải */

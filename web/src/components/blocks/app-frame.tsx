@@ -17,6 +17,7 @@ type FrameBlock = {
   title: string;
   height: number;
   uses?: string[];
+  visits?: string[];
   start?: Record<string, unknown>;
 };
 
@@ -24,6 +25,7 @@ type BridgeReq =
   | { type: "barista.query"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "barista.command"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "barista.open"; query: string; input?: Record<string, unknown>; title?: string }
+  | { type: "barista.visit"; url: string }
   | { type: "barista.download"; id?: string; filename: string; base64: string; mime?: string };
 
 type PendingConfirm = {
@@ -52,7 +54,7 @@ function cleanFilename(raw: string): string {
  * - `allow="fullscreen"`: gói trình chiếu phóng nội dung của nó ra toàn màn hình (trình duyệt vẫn báo và Esc luôn thoát được).
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Dữ liệu mở đầu (`barista.start`) gửi một lần lúc khung tải xong; `barista.open`: khung nhờ Barista mở một trang khác (người dùng thấy trang đó bằng
- *   quyền của mình, khung không đọc được nội dung).
+ *   quyền của mình, khung không đọc được nội dung). `barista.visit`: mở thẻ trình duyệt mới tới một trang ngoài, chỉ những tên miền gói đã khai (`visits`).
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
 export function AppFrameBlock({
@@ -153,6 +155,12 @@ export function AppFrameBlock({
         return;
       }
 
+      if (msg.type === "barista.visit") {
+        const url = URL.canParse(String(msg.url)) ? new URL(String(msg.url)) : null;
+        if (url?.protocol === "https:" && !url.username && !url.port && (block.visits ?? []).includes(url.hostname)) window.open(url.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+
       if (msg.type !== "barista.query" && msg.type !== "barista.command") return;
       const id = String(msg.id || "");
       const name = String(msg.name || "");
@@ -207,7 +215,7 @@ export function AppFrameBlock({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [askHostConfirm, block.module, block.uses, desk, onChanged, reply]);
+  }, [askHostConfirm, block.module, block.uses, block.visits, desk, onChanged, reply]);
 
   const wrapClass = full
     ? "relative flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"

@@ -757,6 +757,7 @@ function decodeBlockBody(raw: unknown): Block {
         return {
           type: "frame", app, module: mod, src, title: str(o.title), height: typeof o.height === "number" ? Math.max(0, o.height) : 0,
           uses: arr(o.uses).map((n) => str(n)).filter((n) => /^core\.[a-z_]+$/.test(n)),
+          visits: arr(o.visits).map((n) => str(n)).filter((n) => /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(n)),
           start: o.start && typeof o.start === "object" && !Array.isArray(o.start) ? (o.start as Record<string, unknown>) : undefined,
         };
       }

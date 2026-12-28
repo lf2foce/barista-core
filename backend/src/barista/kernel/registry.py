@@ -553,6 +553,7 @@ class AppUI:
     title: str = ""
     resource: str | None = None
     uses: tuple[str, ...] = ()
+    visits: tuple[str, ...] = ()
 
 
 APP_UIS: dict[str, AppUI] = {}
@@ -583,6 +584,9 @@ class DocumentKind:
     label: str
     find: str
     copy: str
+    seen_by: str = ""
+    ext: str = ""
+    start: str = ""
 
 
 DOCUMENTS: dict[str, DocumentKind] = {}
@@ -1439,29 +1443,34 @@ class Module:
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
-    def document(self, kind: str, label: str, *, copy: str):
+    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = ""):
         """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
         Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?}``: chỉ tài liệu
         người đó thấy, mới sửa trước. ``stamp`` đổi khi nội dung đổi; ``mine`` = họ là người giữ (được gửi ra ngoài không cần quyền riêng).
         ``copy``: tên truy vấn của module nhận ``{document_id, original}``, trả BẢN CỐ ĐỊNH ``{title, original?: {filename, content_type, data_b64}, view?: {content_type, data_b64}}``.
         Tài liệu vốn là một tệp ⇒ chỉ trả ``original``, lõi tự dựng bản xem. Tài liệu có cách vẽ riêng (vd slide) ⇒ trả ``view`` là PDF / ảnh, và chỉ dựng ``original``
-        (bản sửa được) khi được hỏi. ``unfilled`` (tuỳ chọn): số chỗ còn để trống chờ điền; khác 0 thì không gửi ra ngoài công ty được."""
+        (bản sửa được) khi được hỏi. ``unfilled`` (tuỳ chọn): số chỗ còn để trống chờ điền; khác 0 thì không gửi ra ngoài công ty được.
+        ``seen_by``: tài liệu đã có luật xem của nơi giữ nó (hồ sơ, kệ) ⇒ câu nói ai xem được; loại này không chia riêng cho đồng nghiệp, chỉ gửi ra ngoài.
+        ``ext``: đuôi tệp để vẽ biểu tượng khi từng dòng không tự nêu. ``start``: truy vấn mở nơi tạo tài liệu mới loại này ⇒ có trong nút Tạo mới của màn Tệp."""
         if kind.split(".")[0] != self.key or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", kind):
             raise ValueError(f"module {self.key}: loại tài liệu phải dạng {self.key}.<loại>, không phải {kind}")
         if kind in DOCUMENTS:
             raise ValueError(f"loại tài liệu {kind} khai hai lần")
         find = f"documents_{kind.split('.')[1]}"
-        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}")
+        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start)
         return self.query(find, resource=None, title=f"Tài liệu: {label}", internal=True, agent="deny", family="document")
 
-    def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = ()) -> str:
+    def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = (), visits: tuple[str, ...] = ()) -> str:
         """Khai một GÓI GIAO DIỆN TĨNH riêng cho module (ADR 0283, api 2.3): tệp HTML chạy trong iframe sandbox khác nguồn (không giữ phiên,
         không gọi mạng trực tiếp), giao tiếp với Barista qua cầu ``postMessage`` của Web và chỉ được gọi thao tác của CHÍNH module này.
         Web báo sáng / tối bằng ``{type: "barista.theme", dark}`` lúc mở và mỗi lần người dùng đổi (api 2.24).
         ``uses`` (2.34): thao tác của LÕI mà khung được gọi thêm — chỉ những thao tác lõi đã mở cho khung (``FRAME_OPS``: chia sẻ tài liệu).
+        ``visits`` (2.34): tên miền ngoài mà khung được nhờ Web mở ở thẻ mới (``{type: "barista.visit", url}``, chỉ https, đúng từng tên miền) — vd lối tắt tới Google Drive.
         Trả khoá ``"<module>.<key>"`` để truyền vào ``ui.b_frame(...)``."""
         if bad := [u for u in uses if u not in FRAME_OPS]:
             raise ValueError(f"giao diện {self.key}.{key}: lõi không mở cho khung các thao tác {bad}")
+        if bad := [v for v in visits if not re.fullmatch(r"([a-z0-9-]+\.)+[a-z]{2,}", v)]:
+            raise ValueError(f"giao diện {self.key}.{key}: tên miền không hợp lệ {bad}")
         if not KEY.fullmatch(key):
             raise ValueError(f"giao diện {self.key}.{key}: khoá chỉ gồm chữ thường, số, gạch dưới")
         full = f"{self.key}.{key}"
@@ -1472,7 +1481,7 @@ class Module:
             raise ValueError(f"giao diện {full}: phải trỏ tới tệp .html có thật ({p})")
         if p.stat().st_size > APP_UI_MAX_BYTES:
             raise ValueError(f"giao diện {full}: tệp quá {APP_UI_MAX_BYTES // (1024 * 1024)} MB")
-        APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource, tuple(uses))
+        APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource, tuple(uses), tuple(visits))
         return full
 
     def checker(self, name: str, label: str, subject: str, args: str = ""):
