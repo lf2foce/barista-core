@@ -125,13 +125,14 @@ async def test_task_assignee_and_due_date_history_on_the_task_card(who: Who) -> 
     sale1, sale2, truonga = await who("sale1"), await who("sale2"), await who("truonga")
     due, later = today() + timedelta(days=4), today() + timedelta(days=11)
     task = (await ok(truonga, "flow.create_task", title="Gửi bảng giá", assignee_email=sale1.email, due_on=due.isoformat()))["task_id"]
+    due = await owner_val("SELECT due_on FROM flow.tasks WHERE id = %s", (uuid.UUID(task),))   # hạn trúng ngày nghỉ được dời khi giao (1/1, Tết)
     await ok(truonga, "flow.adjust_task", task_id=task, assignee_email=sale2.email, due_on=later.isoformat())
     page = await q(sale2, "flow.task", task_id=task)
     block = _history_block(page)
     assert block is not None
     titles = {i["title"] for i in block["items"]}
     assert f"Người làm: {sale1.name} → {sale2.name}" in titles
-    assert any(t.startswith(f"Hạn: {_day(due)} → ") for t in titles)        # hạn mới có thể dời qua ngày nghỉ — chỉ chốt hạn cũ
+    assert any(t.startswith(f"Hạn: {_day(due)} → ") for t in titles)        # hạn mới cũng có thể dời — chỉ chốt hạn cũ
 
 
 def test_declarations_are_owned_by_the_subjects_module() -> None:
