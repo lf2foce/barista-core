@@ -388,3 +388,20 @@ async def test_percentage_allocations_preserve_tax_money_and_replay(co: dict[str
     result = await owner_val("""SELECT json_agg(json_build_array(cost_object,amount_vnd,vat_vnd) ORDER BY line_no)
                                 FROM acct.bill_lines WHERE bill_id=%s""", (saved["bill_id"],))
     assert result == [["CT-01", 3_666_301, 333_300], ["CT-02", 7_333_702, 666_701]]
+
+
+async def test_two_suppliers_with_one_name_and_two_tax_codes_stay_apart(co: dict[str, Any]) -> None:
+    """Hoá đơn cùng tên bên bán, khác mã số thuế ⇒ hai bên bán, hai khoản phải trả; chỉ ghi tên thì không đoán."""
+    kt = await who(co, "ketoan")
+
+    async def bill(**inp: Any) -> executor.Result:
+        return await executor.run(kt, "acct.record_expense", {"category": "van_phong", "amount_vnd": 1_000_000, "mode": "payable",
+                                                              "supplier": "Công ty Bán Trùng Tên", "ref": uuid.uuid4().hex[:8], **inp})
+
+    made = [await bill(supplier_tax_code=x) for x in ("0100000011", "0100000012")]
+    assert [r.status for r in made] == ["ok", "ok"], [r.error for r in made]
+    sellers = [await owner_val("SELECT supplier_id FROM acct.bills WHERE id = %s", (r.output["bill_id"],)) for r in made]
+    assert sellers[0] != sellers[1]
+    guess = await bill()
+    assert guess.status == "invalid" and "mã số thuế" in (guess.error or "")
+    assert (await bill(supplier=str(sellers[1]))).status == "ok"   # chọn đúng bên trong danh mục

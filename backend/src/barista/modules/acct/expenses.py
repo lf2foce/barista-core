@@ -279,9 +279,12 @@ async def _supplier(ctx: Ctx, inp: RecordExpense) -> dict[str, Any] | None:
         pid = None
     if pid is None:
         key = f"{name_key(raw)}:{inp.supplier_kind}"
-        if not inp.supplier_tax_code.strip() and (old := await ctx.val(
-                "SELECT supplier_id FROM acct.bills WHERE supplier_key = %s AND supplier_id IS NOT NULL ORDER BY created_at LIMIT 1", (key,))):
-            pid = old
+        seen = [] if inp.supplier_tax_code.strip() else await ctx.all(
+            "SELECT DISTINCT supplier_id FROM acct.bills WHERE supplier_key = %s AND supplier_id IS NOT NULL LIMIT 2", (key,))
+        if len(seen) > 1:
+            raise Invalid(f"Đã có phiếu của nhiều bên bán cùng tên “{raw}”. Chọn đúng bên bán hoặc ghi mã số thuế")
+        if seen:
+            pid = seen[0]["supplier_id"]
         else:
             pid = (await ctx.call_system("parties.ensure_supplier", name=raw, kind=inp.supplier_kind, tax_code=inp.supplier_tax_code))["party_id"]
         party = await ctx.call_system("parties.resolve_for_payment", party_id=pid)

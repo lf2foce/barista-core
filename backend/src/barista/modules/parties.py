@@ -28,6 +28,7 @@ from barista.api import (
     can_run,
     dong,
     field,
+    name_key,
     parse_phone,
     phone_display,
     regulations,
@@ -185,25 +186,36 @@ class SupplierIn(Input):
     tax_code: str = ""
 
 
-async def _ensure_org(ctx: Ctx, inp: SupplierIn, source: str) -> dict[str, Any]:
-    """Khớp mã số thuế (định danh tax_code) ⇒ bên đó; không mã ⇒ TỔ CHỨC đang dùng có cùng tên chuẩn hoá (cá nhân không khớp theo tên — dễ trùng
-    người khác); không thấy ⇒ tạo bên mới hiện trong danh mục chọn, kèm mã số thuế nếu có. Một nơi cho bên bán (``ensure_supplier``) và bên nợ
-    (``ensure_counterparty``)."""
-    from barista.api import name_key
+async def _has_tax_code(ctx: Ctx, party_id: UUID) -> bool:
+    """Bên này (kể cả định danh đã gộp vào nó) đã có mã số thuế nào chưa."""
+    return bool(await ctx.val("SELECT 1 FROM parties.identifiers WHERE kind = 'tax_code' AND party_id = ANY(%s) LIMIT 1", (await _cluster(ctx, party_id),)))
 
+
+async def _ensure_org(ctx: Ctx, inp: SupplierIn, source: str) -> dict[str, Any]:
+    """Khớp mã số thuế (định danh tax_code) ⇒ bên đó. Không thì xét TỔ CHỨC đang dùng có cùng tên chuẩn hoá (cá nhân không khớp theo tên — dễ trùng người
+    khác); đã nêu mã số thuế ⇒ bỏ các bên ĐÃ CÓ mã khác, tên giống không thắng được mã. Còn đúng một ⇒ bên đó, và nhận luôn mã vừa nêu (lần sau mã khác là
+    bên khác); còn nhiều ⇒ từ chối, không đoán; không còn ⇒ tạo bên mới hiện trong danh mục chọn, kèm mã số thuế nếu có. Một nơi cho bên bán
+    (``ensure_supplier``) và bên nợ (``ensure_counterparty``)."""
     name, tax = inp.name.strip(), "".join(inp.tax_code.split())
     if not name:
         raise Invalid("Cần tên bên đối tác")
     if tax and not all(c.isdigit() or c == "-" for c in tax):
         raise Invalid(f"Mã số thuế “{inp.tax_code}” chỉ gồm chữ số (và gạch nối chi nhánh)")
+    if inp.kind == "organization":   # hai nơi cùng lúc thêm một tên mới: xếp hàng, không sinh hai hồ sơ
+        await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('parties.org:' || core.tenant()::text || ':' || %s, 0))", (name_key(name),))
     if tax and (got := await ctx.one("""SELECT p.id, p.display_name FROM parties.identifiers i JOIN parties.parties p ON p.id = i.party_id
                                         WHERE i.kind = 'tax_code' AND i.value = %s""", (tax,))):
         return {"party_id": got["id"], "name": got["display_name"], "created": False}
     if inp.kind == "organization":
-        key = name_key(name)
-        for r in await ctx.all("SELECT p.id, p.display_name FROM parties.parties p WHERE p.kind = 'organization' AND " + ACTIVE + " ORDER BY p.created_at, p.id"):
-            if name_key(r["display_name"]) == key:
-                return {"party_id": r["id"], "name": r["display_name"], "created": False}
+        same = [r for r in await ctx.all("SELECT p.id, p.display_name FROM parties.parties p WHERE p.kind = 'organization' AND " + ACTIVE)
+                if name_key(r["display_name"]) == name_key(name) and not (tax and await _has_tax_code(ctx, r["id"]))]
+        if len(same) > 1:
+            raise Invalid(f"Có {len(same)} tổ chức cùng tên “{name}” trong danh mục, chưa biết là bên nào. Chọn đúng bên, hoặc ghi mã số thuế cho từng hồ sơ; "
+                          "nếu là một bên thì gộp các hồ sơ lại")
+        if same:
+            if tax:
+                await ctx.exec("INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, 'tax_code', %s, %s)", (same[0]["id"], tax, source))
+            return {"party_id": same[0]["id"], "name": same[0]["display_name"], "created": False}
     pid = await ctx.val("INSERT INTO parties.parties (kind, display_name) VALUES (%s, %s) RETURNING id", (inp.kind, name))
     if tax:
         await ctx.exec("INSERT INTO parties.identifiers (party_id, kind, value, source) VALUES (%s, 'tax_code', %s, %s)", (pid, tax, source))
@@ -218,8 +230,9 @@ async def _ensure_org(ctx: Ctx, inp: SupplierIn, source: str) -> dict[str, Any]:
     agent="deny",
     callers=("acct",),
     why="acct.record_expense (kế toán đã qua quyền Kế toán cả công ty) ghi bên bán của phiếu chi phí / hoá đơn mua vào theo TÊN và MÃ SỐ THUẾ người "
-    "nhập ghi trên dòng (không phải mã người). Khớp mã số thuế (định danh tax_code) ⇒ bên đó; không mã ⇒ TỔ CHỨC đang dùng có cùng tên chuẩn hoá "
-    "(cá nhân không khớp theo tên — dễ trùng người khác); không thấy ⇒ tạo bên mới hiện trong danh mục chọn, kèm mã số thuế nếu có. Trả CHỈ "
+    "nhập ghi trên dòng (không phải mã người). Khớp mã số thuế (định danh tax_code) ⇒ bên đó; không thì TỔ CHỨC đang dùng DUY NHẤT có cùng tên chuẩn hoá "
+    "và không mang mã số thuế khác (cá nhân không khớp theo tên — dễ trùng người khác); nhiều bên cùng tên ⇒ từ chối; không thấy ⇒ tạo bên mới hiện "
+    "trong danh mục chọn, kèm mã số thuế nếu có. Trả CHỈ "
     "{party_id, name, created} — không liên hệ, không bên khác.",
 )
 async def ensure_supplier(ctx: Ctx, inp: SupplierIn) -> dict[str, Any]:
@@ -236,11 +249,45 @@ async def ensure_supplier(ctx: Ctx, inp: SupplierIn) -> dict[str, Any]:
     why="Gói khai consumes(\"identity\") ghi BÊN ĐỐI TÁC của đối tượng nó theo tên + mã số thuế (vd thoả thuận nhận hàng với đối tác — 0182, người có quyền ghi thoả thuận); "
     "acct.issue_receivable / add_opening_line (người nhập đã qua quyền Kế toán hoặc gói nguồn) ghi BÊN NỢ của khoản phải thu theo mã người; nơi chỉ có "
     "TÊN (file nhập, gói ngoài lõi, số dư đầu kỳ, chạy bù khoản cũ — 0177) thì acct hỏi qua đây cùng quy tắc khớp với ensure_supplier: mã số thuế ⇒ bên đó; "
-    "không mã ⇒ TỔ CHỨC đang dùng có cùng tên chuẩn hoá (cá nhân không khớp theo tên); không thấy ⇒ tạo bên mới. Trả CHỈ {party_id, name, created} — "
-    "không liên hệ, không bên khác.",
+    "không thì TỔ CHỨC đang dùng DUY NHẤT có cùng tên chuẩn hoá và không mang mã số thuế khác (cá nhân không khớp theo tên); nhiều bên cùng tên ⇒ từ chối; "
+    "không thấy ⇒ tạo bên mới. Trả CHỈ {party_id, name, created} — không liên hệ, không bên khác.",
 )
 async def ensure_counterparty(ctx: Ctx, inp: SupplierIn) -> dict[str, Any]:
     return await _ensure_org(ctx, inp, "acct.receivable")
+
+
+class SameCounterparty(Input):
+    party_id: UUID
+    known_as: str = ""
+    other_id: UUID | None = None
+    name: str = ""
+    tax_code: str = ""
+
+
+@m.query(
+    "same_counterparty",
+    resource="parties",
+    title="Có phải cùng một bên",
+    internal=True,
+    agent="deny",
+    callers=("acct",),
+    why="acct.issue_receivable được gọi lại: bên nợ lần này nêu (mã, hoặc tên + mã số thuế) có phải bên đã ghi trên khoản cũ không. CHỈ đọc, không tạo hồ sơ; "
+    "trả đúng / sai, không trả dữ liệu của bên nào."
+    " [id: module gọi tự có — party_id là bên nợ của khoản phải thu acct đang giữ]",
+)
+async def same_counterparty(ctx: Ctx, inp: SameCounterparty) -> bool:
+    """Cùng quy tắc danh tính với ``_ensure_org``: mã hồ sơ (đi qua con trỏ gộp) → mã số thuế → tên. ``known_as`` = tên lúc ghi chứng từ, để đổi tên sau đó
+    không thành bên khác."""
+    root = await _root(ctx, inp.party_id)
+    if inp.other_id is not None:
+        return await _root(ctx, inp.other_id) == root
+    if tax := "".join(inp.tax_code.split()):
+        if owner := await ctx.val("SELECT party_id FROM parties.identifiers WHERE kind = 'tax_code' AND value = %s", (tax,)):
+            return await _root(ctx, owner) == root
+        if await _has_tax_code(ctx, root):
+            return False
+    now = await ctx.val("SELECT display_name FROM parties.parties WHERE id = %s", (inp.party_id,))
+    return name_key(inp.name) in (name_key(inp.known_as), name_key(now))
 
 
 class PartyOn(Input):
