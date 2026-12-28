@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1288 thao tác (370 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1316 thao tác (373 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -39,13 +39,13 @@
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/story.py` | 53 | 68 | 17 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 82 | 18 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 57 | 38 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
-| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 23 | 13 |
+| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 25 | 14 |
 | `kpi` | KPI & xếp hạng | `kpi` | `kpi` | `modules/kpi.py` | 4 | 6 | 2 |
 | `leadflow` | Chia lead & hạn xử lý | `crm` | `leadflow` | `modules/leadflow/` (8 file) | 31 | 32 | 23 |
 | `meet` | Gọi video | `meet` | `meet` | `modules/meet.py` | 17 | 11 | 4 |
@@ -62,7 +62,7 @@
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
-| `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 12 | 12 | 3 |
+| `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 12 | 14 | 4 |
 | `work` | Việc theo dõi | `base` | `work` | `modules/work.py` | 6 | 5 | 3 |
 
 ## Từng module
@@ -200,7 +200,7 @@
 
 ### `core` — Lõi
 
-- **Tài nguyên quyền:** `core.admin`, `core.ai_policy`, `core.ai_skills`, `core.ai_tools`, `core.ai_usage`, `core.approvals`, `core.audit`, `core.operator`, `core.seats`, `ledger`
+- **Tài nguyên quyền:** `core.admin`, `core.ai_policy`, `core.ai_skills`, `core.ai_tools`, `core.ai_usage`, `core.approvals`, `core.audit`, `core.operator`, `core.seats`, `core.send_out`, `ledger`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `core.default_ai_tier` ← `admin`
   - `core.default_role_ai_tier` ← `admin`
@@ -210,7 +210,7 @@
 - **Gọi họ thao tác bằng quyền hệ thống:** `follow_up`
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
   - `core.story` ← `crm.plug_story`, `flow.plug_story`, `papers.plug_story`, `parties.plug_story`, `talk.plug_story`
-- **Sự kiện phát:** `core.import_row_answered`, `subject.changed`
+- **Sự kiện phát:** `core.document_opened`, `core.import_row_answered`, `subject.changed`
 - **Nghe sự kiện:** `core.import_row_answered` → `core.recheck_answered_row`
 - **Đối tượng:** `core.import_batch`, `core.import_question`, `core.seat`
 - **Bộ kiểm:** `core.import_answered`
@@ -263,7 +263,7 @@
   - `crm.offering_options` ← —
 - **Cắm vào:** `core.story`, `schedule.calendar_items`, `schedule.markers`, `schedule.quick_add`
 - **Sự kiện phát:** `crm.customer_renamed`, `crm.lead_assigned`, `crm.lead_created`, `crm.lead_outcome_recorded`, `crm.lead_stage_changed`, `subject.changed`
-- **Nghe sự kiện:** `parties.contact_changed` → `crm.follow_party_contacts`, `parties.party_renamed` → `crm.follow_party_name`, `compose.piece_opened` → `crm.piece_opened`
+- **Nghe sự kiện:** `core.document_opened` → `crm.document_opened`, `parties.contact_changed` → `crm.follow_party_contacts`, `parties.party_renamed` → `crm.follow_party_name`
 - **Cò tự động hoá:** `crm.lead_assigned`, `crm.lead_created`, `crm.lead_stage_changed`
 - **Chỉ số:** `crm.metric_appointments`, `crm.metric_calls`, `crm.metric_connected`, `crm.metric_leads`
 - **Tìm nhanh:** `crm.search_customers`

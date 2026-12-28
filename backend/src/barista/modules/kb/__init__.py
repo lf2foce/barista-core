@@ -419,7 +419,8 @@ async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]
     rows = await ctx.all(f"""SELECT d.id, d.title, d.updated_at, d.file_id, d.source_kind, s.name AS shelf FROM kb.documents d
                              LEFT JOIN kb.shelves s ON s.tenant_id = d.tenant_id AND s.key = d.shelf
                              WHERE {STATE_SQL} <> 'superseded' AND (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(d.title), core.vn_fold(%(q)s)) > 0)
-                             ORDER BY d.updated_at DESC, d.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+                             AND (%(src)s::text IS NULL OR CASE WHEN d.source_kind = ANY(%(far)s) THEN d.source_kind ELSE '' END = %(src)s)
+                             ORDER BY d.updated_at DESC, d.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit, "src": inp.source, "far": list(OUTSIDE)})
     return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['updated_at'].isoformat()}:{r['file_id'] or ''}", "mine": False, "about": r["shelf"] or "",
              "source": r["source_kind"] if r["source_kind"] in OUTSIDE else "", "open": {"query": "kb.document", "input": {"document_id": str(r["id"])}}} for r in rows]
 

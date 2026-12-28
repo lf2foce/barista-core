@@ -4,7 +4,9 @@
 * ĐỒNG NGHIỆP (email là thành viên công ty này) xem BẢN ĐANG LÀM: mỗi lần mở, lõi kiểm lượt chia còn sống rồi dựng trang xem bằng quyền NGƯỜI CHIA. Luật đọc của
   module không bị nới ⇒ người xem không chạm được phần riêng của người soạn (trao đổi với trợ lý, ghi chú người nói), người chia mất quyền thì người xem mất theo.
 * NGƯỜI NGOÀI (mọi email khác) xem một BẢN CỐ ĐỊNH ở kho tệp: mỗi email một link có hạn, mở bằng mã 6 số gửi vào chính email đó (``one_time_code``, ADR 0298).
-  Chuyển link cho người khác thì người đó không có mã. Người gửi nghỉ việc / không còn thấy tài liệu, tài liệu bị xoá, thu hồi, hết hạn ⇒ lần mở kế tiếp dừng.
+  Chuyển link cho người khác thì người đó không có mã.
+* LINK MỞ (``anyone``): khách chỉ dùng Zalo thì không có email ⇒ một link ai cầm cũng xem được, có hạn, thu hồi được. Công ty phải tự bật (``OPEN_LINK``, mặc định tắt); tắt thì mọi link
+  loại này đã gửi ngừng mở. Chỉ tài liệu của chính người tạo link: tệp của hồ sơ và kho công ty luôn phải gửi theo email. Cả hai kiểu: người gửi nghỉ việc / không còn thấy tài liệu, tài liệu bị xoá, thu hồi, hết hạn ⇒ lần mở kế tiếp dừng.
 * GỬI RA NGOÀI LÀ QUYỀN RIÊNG: tài liệu mình giữ thì gửi được; của người khác và tệp của hồ sơ cần ``core.send_out``; công ty tắt hẳn được (``SEND_OUT``).
 * XEM = ẢNH TRANG (``pageshot``). Người chỉ được xem không cầm tệp nào.
 """
@@ -12,6 +14,7 @@
 import asyncio
 import base64
 import hashlib
+import io
 import logging
 import secrets
 from collections import OrderedDict
@@ -47,6 +50,7 @@ from barista.kernel.executor import Ctx, Prep
 from barista.kernel.executor import query as run_query
 from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.principal import Principal
+from barista.kernel.registry import EventPayload
 from barista.kernel.seat_gate import as_system
 
 log = logging.getLogger("barista.sharing")
@@ -56,6 +60,9 @@ PATH = "/v1/shared"
 RECORD_FILE = "core.record_file"
 SEND_OUT = m.setting("send_documents_out", "Cho gửi tài liệu cho người ngoài công ty", default=True,
                      help="Bật: người có quyền gửi được tài liệu cho khách, đối tác bằng email; họ mở bằng mã gửi vào hộp thư của mình. Tắt: không ai gửi mới được và mọi link đã gửi ngừng mở.")
+OPEN_LINK = m.setting("open_document_links", "Cho tạo link ai có cũng xem được", default=False,
+                      help="Bật: người giữ tài liệu tạo được link không cần email, để gửi khách qua Zalo; ai có link đều xem được tới khi hết hạn hoặc bị thu hồi. Tắt: không tạo được link mới và "
+                           "mọi link loại này đã gửi ngừng mở. Chỉ có tác dụng khi công ty cho gửi tài liệu ra ngoài.")
 DAYS, MAX_PEOPLE = 14, 20
 FIND_MAX = 200                       # trần một lần hỏi module (registry.DocumentFind)
 DEVICE_HOURS = 8
@@ -66,20 +73,20 @@ Take = Literal["none", "pdf", "original"]
 
 # ── Hỏi module: người này có những tài liệu nào ──
 
-async def _find(ctx: Ctx, kind: str, who: Principal, *, q: str = "", ids: list[UUID] | None = None, limit: int = 60) -> list[dict[str, Any]]:
+async def _find(ctx: Ctx, kind: str, who: Principal, *, q: str = "", ids: list[UUID] | None = None, limit: int = 60, source: str | None = None) -> list[dict[str, Any]]:
     d = registry.DOCUMENTS[kind]
     try:
-        rows = await ctx.call_as(d.find, who, q=q, ids=ids, limit=limit)
+        rows = await ctx.call_as(d.find, who, q=q, ids=ids, limit=limit, source=source)
     except (packs.PackOff, Denied, NotFound):
         return []
-    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", "")} for r in rows]
+    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", "")} for r in rows if source is None or r.get("source", "") == source]
 
 
 async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, Any] | None:
     return next(iter(await _find(ctx, kind, who, ids=[doc_id], limit=1)), None) if kind in registry.DOCUMENTS else None
 
 
-@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="record_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này")
+@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="attached_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này")
 async def documents_record_file(ctx: Ctx, inp: registry.DocumentFind) -> list[dict[str, Any]]:
     """Tệp trên mọi hồ sơ người hỏi thấy (RLS của core.record_files), gắn sau hiện trước."""
     rows = await ctx.all("""SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id
@@ -111,8 +118,8 @@ async def viewable(filename: str, content_type: str, data: bytes) -> dict[str, s
         raise Invalid(str(e)) from e
 
 
-@m.query("record_file_copy", resource=None, title="Bản cố định của một tệp hồ sơ", agent="deny")
-async def record_file_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
+@m.query("attached_file_copy", resource=None, title="Bản cố định của một tệp hồ sơ", agent="deny")
+async def attached_file_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
     f = await ctx.call("core.file_body", record_file_id=inp.document_id)
     return {"title": f["filename"], "original": {k: f[k] for k in ("filename", "content_type", "data_b64")}}
 
@@ -129,17 +136,20 @@ class DocumentsIn(Input):
     kinds: list[str] | None = field("Chỉ các loại này", None, hidden=True, max_length=40)
     refs: list[Named] | None = field("Đúng các tài liệu này", None, hidden=True, max_length=500, help="Bỏ qua ``limit``; tài liệu người hỏi không còn thấy thì không có trong kết quả")
     limit: int = field("Số dòng", 60, ge=1, le=200)
+    source: str | None = field("Nơi lưu bản gốc", None, hidden=True, max_length=40, help="Trống = mọi nơi; \"\" = Barista; \"gdrive\" = Google Drive")
+    mine: bool = field("Chỉ tài liệu của tôi", False, hidden=True, help="Lọc trước khi cắt số dòng: kho công ty hay tệp hồ sơ nhiều đến đâu cũng không đẩy tài liệu của mình ra khỏi danh sách")
 
 
 @m.query("documents", resource=None, title="Mọi tài liệu của tôi", agent="deny", category="core")
 async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
     """Tài liệu ở mọi gói đang bật mà người hỏi thấy, mới sửa trước; kèm số người đang được chia để biết tài liệu nào đang ở bên ngoài."""
-    kinds = [k for k in registry.DOCUMENTS if inp.kinds is None or k in inp.kinds]
+    kinds = [k for k, d in registry.DOCUMENTS.items() if (inp.kinds is None or k in inp.kinds) and not (inp.mine and d.seen_by)]
     if inp.refs is None:
-        rows = [r for kind in kinds for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit)]
+        rows = [r for kind in kinds for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit, source=inp.source)]
     else:
         wanted = {kind: list(dict.fromkeys(r.id for r in inp.refs if r.kind == kind)) for kind in kinds}
-        rows = [r for kind, ids in wanted.items() for part in batched(ids, FIND_MAX, strict=False) for r in await _find(ctx, kind, ctx.p, q=inp.q, ids=list(part), limit=FIND_MAX)]
+        rows = [r for kind, ids in wanted.items() for part in batched(ids, FIND_MAX, strict=False) for r in await _find(ctx, kind, ctx.p, q=inp.q, ids=list(part), limit=FIND_MAX, source=inp.source)]
+    rows = [r for r in rows if r["mine"] or not inp.mine]
     rows.sort(key=lambda r: (r["kind"], r["id"]))
     rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:None if inp.refs is not None else inp.limit]
     inside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
@@ -296,6 +306,16 @@ class ShareIn(DocRef):
     days: int = field("Người ngoài mở được (ngày)", DAYS, ge=1, le=links.MAX_DAYS)
 
 
+async def _no_open_link(ctx: Ctx, doc: dict[str, Any]) -> str:
+    """Vì sao KHÔNG tạo được link ai có cũng xem được cho tài liệu này ("" = tạo được)."""
+    on, open_on = await _switches(ctx)
+    if not on:
+        return "Công ty đang tắt việc gửi tài liệu ra ngoài"
+    if not open_on:
+        return "Công ty chưa cho tạo link ai có cũng xem được. Quản trị bật ở Cài đặt công ty"
+    return "" if doc["mine"] else "Tài liệu này không phải của riêng bạn nên chỉ gửi được theo email"
+
+
 async def _may_send(ctx: Ctx, doc: dict[str, Any], email: str) -> None:
     if not await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT):
         raise Denied(f"Công ty đang tắt việc gửi tài liệu ra ngoài, nên chưa gửi được cho {email}")
@@ -385,17 +405,59 @@ async def share_document(ctx: Ctx, inp: ShareIn) -> dict[str, Any]:
             old = await ctx.all("SELECT id FROM core.document_sends WHERE doc_kind = %s AND doc_id = %s AND email = %s AND revoked_at IS NULL", (inp.kind, inp.id, email))
             for r in old:      # gửi lại cùng người ⇒ lượt mới thay lượt cũ, không để hai link cùng sống
                 await _stop(ctx, r["id"])
-            sid = await ctx.val("""INSERT INTO core.document_sends (doc_kind, doc_id, title, email, note, take, view_file_id, original_file_id, stamp, expires_at, mail_state)
-                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s), %s) RETURNING id""",
-                                (inp.kind, inp.id, fixed.title[:300], email, note, inp.take, view_id, original_id, fixed.stamp, inp.days, _mail_state()))
+            sid = await _record(ctx, doc, fixed, view_id, original_id, email=email, note=note, take=inp.take, days=inp.days)
             made.append({"id": str(sid), "email": email, "url": await _issue(ctx, sid, email, fixed.title, note, inp.days)})
-            await _event(ctx, sid, "sent")
     names = [u["name"] for u in to["inside"]]
     said = [f"{len(names)} đồng nghiệp xem được" if len(names) > 1 else f"{names[0]} xem được"] if names else []
     said += [f"đã gửi {len(made)} người ngoài công ty"] if made else []
     if not said:
         raise Invalid("Đó là email của chính bạn")
     return {"shared": to["inside"], "sent": made, "mailed": bool(made) and mailer.configured(), "summary": f"“{doc['title']}”: {', '.join(said)}"}
+
+
+async def _record(ctx: Ctx, doc: dict[str, Any], f: _Fixed, view_id: UUID | None, original_id: UUID | None, *, email: str = "", label: str = "", note: str = "", take: str, days: int) -> UUID:
+    """Một lượt gửi ra ngoài. Không ``email`` ⇒ link mở."""
+    who, cid = doc.get("customer") or ("", None)
+    sid: UUID = await ctx.val("""INSERT INTO core.document_sends (doc_kind, doc_id, title, email, anyone, label, customer_kind, customer_id, note, take, view_file_id, original_file_id, stamp, expires_at, mail_state)
+                                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s), %s) RETURNING id""",
+                              (doc["kind"], UUID(doc["id"]), f.title[:300], email, not email, label, who, cid, note, take, view_id, original_id, f.stamp, days, _mail_state() if email else "off"))
+    await _event(ctx, sid, "sent")
+    return sid
+
+
+class LinkIn(DocRef):
+    label: str = field("Gửi cho", "", max_length=120, help="Chỉ để bạn nhớ link này gửi ai, người nhận không thấy", example="Chị Lan")
+    take: Take = field("Người xem được tải", "none", options=TAKES)
+    days: int = field("Link dùng được (ngày)", DAYS, ge=1, le=links.MAX_DAYS)
+
+
+@m.query("target_of_link", resource=None, title="Tài liệu tạo được link mở không", agent="deny")
+async def target_of_link(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
+    doc = await _one(ctx, inp.kind, inp.id, ctx.p)
+    if doc is None:
+        raise NotFound("Không thấy tài liệu này (chỉ chia sẻ được tài liệu bạn tự mở được)")
+    if why := await _no_open_link(ctx, doc):
+        raise Denied(why)
+    return doc
+
+
+async def prepare_link(prep: Prep, inp: LinkIn) -> _Fixed:
+    return await _fixed(prep.p, await prep.query("core.target_of_link", kind=inp.kind, id=inp.id), inp.take)
+
+
+@m.command("make_open_link", resource=None, title="Tạo link ai có cũng xem được", prepare=prepare_link, agent="deny", category="core",
+           purpose="Gửi khách không dùng email, vd qua Zalo.", reversible="Thu hồi lúc nào cũng được; tệp họ đã tải về máy thì không lấy lại được")
+async def make_open_link(ctx: Ctx, inp: LinkIn) -> dict[str, Any]:
+    """Một link tới bản cố định lúc này, ai cầm cũng xem được, không nhập mã. Link chỉ hiện một lần."""
+    doc, f = await target_of_link(ctx, inp), ctx.prepared
+    if doc["stamp"] != f.stamp:
+        raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và tạo lại.")
+    sid = await _record(ctx, doc, f, *await _store(ctx, f), label=inp.label.strip(), take=inp.take, days=inp.days)
+    return {"id": str(sid), "url": await _issue(ctx, sid, "", f.title, "", inp.days), "days": inp.days, "summary": f"Đã tạo link xem “{doc['title']}”, dùng được {inp.days} ngày"}
+
+
+def _to(s: dict[str, Any]) -> str:
+    return s["email"] or s["label"] or "Người có link"
 
 
 def _mail_state() -> str:
@@ -410,7 +472,7 @@ async def _issue(ctx: Ctx, send_id: UUID, email: str, title: str, note: str, day
     from barista.kernel import web
 
     url = web.public_url(f"{PATH}/{await links.issue(ctx, LINK, send_id, days=days)}")
-    if mailer.configured() and not ctx.preview:
+    if email and mailer.configured() and not ctx.preview:
         company = str(await ctx.val("SELECT name FROM core.tenants WHERE id = core.tenant()") or "")
         me = await ctx.one("SELECT name, email FROM core.users WHERE id = core.me()") or {"name": "", "email": ""}
         until = shown(datetime.now(UTC)).astimezone(zone()).date().toordinal() + days
@@ -481,21 +543,23 @@ async def _send(ctx: Ctx, send_id: UUID) -> dict[str, Any]:
 async def revoke_send(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
     s = await _send(ctx, inp.send_id)
     await _stop(ctx, s["id"])
-    return {"summary": f"{s['email']} không mở được “{s['title']}” nữa"}
+    return {"summary": f"{_to(s)} không mở được “{s['title']}” nữa"}
 
 
-@m.query("send_target", resource=None, title="Tài liệu của một lượt gửi", agent="deny")
-async def send_target(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
+@m.query("target_of_send", resource=None, title="Tài liệu của một lượt gửi", agent="deny")
+async def target_of_send(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
     s = await _send(ctx, inp.send_id)
     doc = await _one(ctx, s["doc_kind"], s["doc_id"], ctx.p)
     if doc is None:
         raise NotFound("Tài liệu gốc không còn, nên không có bản mới để gửi")
-    await _may_send(ctx, doc, s["email"])
+    if s["anyone"] and (why := await _no_open_link(ctx, doc)):
+        raise Denied(why)
+    await _may_send(ctx, doc, _to(s))
     return {"document": doc, "take": s["take"]}
 
 
 async def prepare_refresh(prep: Prep, inp: SendRef) -> _Fixed:
-    got = await prep.query("core.send_target", send_id=inp.send_id)
+    got = await prep.query("core.target_of_send", send_id=inp.send_id)
     return await _fixed(prep.p, got["document"], got["take"])
 
 
@@ -503,14 +567,14 @@ async def prepare_refresh(prep: Prep, inp: SendRef) -> _Fixed:
            purpose="Tài liệu đã sửa, muốn người nhận mở link cũ là thấy bản mới.", reversible="Sửa tiếp rồi bấm lại thì link đổi theo")
 async def refresh_send(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
     s, f = await _send(ctx, inp.send_id), ctx.prepared
-    current = await send_target(ctx, inp)
+    current = await target_of_send(ctx, inp)
     if f.stamp != current["document"]["stamp"] or current["take"] != s["take"]:
         raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và gửi lại.")
     view_id, original_id = await _store(ctx, f)
     await ctx.exec("UPDATE core.document_sends SET title = %s, view_file_id = %s, original_file_id = %s, stamp = %s, taken_at = now() WHERE id = %s", (f.title[:300], view_id, original_id, f.stamp, s["id"]))
     await _event(ctx, s["id"], "refreshed")
     await _drop(ctx, s["view_file_id"], s["original_file_id"])
-    return {"summary": f"{s['email']} mở link cũ sẽ thấy bản mới"}
+    return {"summary": f"{_to(s)} mở link cũ sẽ thấy bản mới"}
 
 
 class RenewIn(SendRef):
@@ -520,21 +584,27 @@ class RenewIn(SendRef):
 @m.command("renew_send", resource=None, title="Tạo link mới cho người nhận", agent="deny", category="core", purpose="Link hết hạn hoặc thất lạc; người nhận cần link khác.",
            reversible="Thu hồi được lúc nào cũng được; link cũ ngừng ngay")
 async def renew_send(ctx: Ctx, inp: RenewIn) -> dict[str, Any]:
-    await send_target(ctx, inp)      # tài liệu còn đó và mình còn được gửi nó đi
+    await target_of_send(ctx, inp)      # tài liệu còn đó và mình còn được gửi nó đi
     s = await _send(ctx, inp.send_id)
-    await ctx.exec("UPDATE core.document_sends SET expires_at = now() + make_interval(days => %s), mail_state = %s WHERE id = %s", (inp.days, _mail_state(), s["id"]))
+    await ctx.exec("UPDATE core.document_sends SET expires_at = now() + make_interval(days => %s), mail_state = %s WHERE id = %s", (inp.days, "off" if s["anyone"] else _mail_state(), s["id"]))
     url = await _issue(ctx, s["id"], s["email"], s["title"], s["note"], inp.days)
-    return {"url": url, "mailed": mailer.configured(), "summary": f"Đã tạo link mới cho {s['email']}, mở được {inp.days} ngày"}
+    return {"url": url, "mailed": not s["anyone"] and mailer.configured(), "summary": f"Đã tạo link mới cho {_to(s)}, mở được {inp.days} ngày"}
 
 
 # ── Ai đang xem được gì ──
 
-_SEND_COLS = "id, doc_kind, doc_id, title, email, take, stamp, taken_at, created_at, expires_at, expires_at <= now() AS expired, mail_state, opens, first_opened_at, last_opened_at, downloads"
+_SEND_COLS = "id, doc_kind, doc_id, title, email, anyone, label, take, stamp, taken_at, created_at, expires_at, expires_at <= now() AS expired, mail_state, opens, first_opened_at, last_opened_at, downloads"
 
 
-def _said(r: dict[str, Any], now_stamp: str | None) -> dict[str, Any]:
+async def _switches(ctx: Ctx) -> tuple[bool, bool]:
+    """(được gửi ra ngoài, được dùng link mở)."""
+    on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
+    return on, on and await company_settings.enabled(ctx.conn, ctx.p.tenant_id, OPEN_LINK)
+
+
+def _said(r: dict[str, Any], now_stamp: str | None, switches: tuple[bool, bool]) -> dict[str, Any]:
     return {**{k: v for k, v in r.items() if k not in ("doc_kind", "doc_id", "stamp")}, "id": str(r["id"]), "kind": r["doc_kind"], "document_id": str(r["doc_id"]), "take_label": TAKES[r["take"]],
-            "old": now_stamp is not None and now_stamp != r["stamp"], "gone": now_stamp is None}
+            "old": now_stamp is not None and now_stamp != r["stamp"], "gone": now_stamp is None, "paused": not switches[r["anyone"]]}
 
 
 @m.query("document_people", resource=None, title="Ai đang xem được tài liệu này", agent="deny")
@@ -546,10 +616,11 @@ async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
                               WHERE s.doc_kind = %s AND s.doc_id = %s AND s.shared_by = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at""", (inp.kind, inp.id))
     sends = await ctx.all(f"SELECT {_SEND_COLS} FROM core.document_sends WHERE doc_kind = %s AND doc_id = %s AND revoked_at IS NULL ORDER BY created_at DESC", (inp.kind, inp.id))
     staff = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id = u.id WHERE x.tenant_id = core.tenant() AND x.active AND u.id <> core.me() ORDER BY u.name LIMIT 300""")
-    on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
-    return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc["stamp"]) for r in sends], "colleagues": staff,
+    switches = await _switches(ctx)
+    on = switches[0]
+    return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc["stamp"], switches) for r in sends], "colleagues": staff,
             "may_send": on and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": "" if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
-            "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
+            "no_open_link": await _no_open_link(ctx, doc), "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
 
 
 @m.query("shared_with_me", resource=None, title="Tài liệu đồng nghiệp chia sẻ với tôi", agent="deny", category="core")
@@ -582,7 +653,8 @@ async def sent_documents(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for e in await ctx.all("""SELECT send_id, what, device, at FROM (SELECT e.*, row_number() OVER (PARTITION BY send_id ORDER BY at DESC) AS n FROM core.document_send_events e
                               WHERE send_id = ANY(%s)) x WHERE n <= 12 ORDER BY at DESC""", ([r["id"] for r in rows],)):
         events.setdefault(str(e["send_id"]), []).append({"what": e["what"], "device": e["device"], "at": e["at"]})
-    return {"sends": [{**_said(r, now.get((r["doc_kind"], str(r["doc_id"])))), "label": registry.DOCUMENTS[r["doc_kind"]].label if r["doc_kind"] in registry.DOCUMENTS else "", "events": events.get(str(r["id"]), [])}
+    switches = await _switches(ctx)
+    return {"sends": [{**_said(r, now.get((r["doc_kind"], str(r["doc_id"]))), switches), "kind_label": registry.DOCUMENTS[r["doc_kind"]].label if r["doc_kind"] in registry.DOCUMENTS else "", "events": events.get(str(r["id"]), [])}
                       for r in rows]}
 
 
@@ -591,8 +663,8 @@ async def sent_documents(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 async def _row(ctx: Ctx) -> dict[str, Any]:
     r = await ctx.one("SELECT * FROM core.document_sends WHERE id = core.link_ref() AND revoked_at IS NULL AND expires_at > now()")
     async with as_system(ctx.conn, ctx.p):      # phiên link không đọc được cài đặt công ty: hỏi thẳng sẽ ra mặc định "bật"
-        on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
-    if r is None or not on:
+        switches = await _switches(ctx)
+    if r is None or not switches[r["anyone"]]:
         raise NotFound(GONE)
     return dict(r)
 
@@ -612,7 +684,7 @@ def _digest(token: str) -> bytes:
 
 async def _viewer(ctx: Ctx, device: str) -> dict[str, Any]:
     r = await _row(ctx)
-    if not await _known(ctx, device):
+    if not r["anyone"] and not await _known(ctx, device):
         raise Denied("Mời nhập mã gửi tới email của bạn")
     return r
 
@@ -621,14 +693,29 @@ class DeviceIn(Input):
     device: str = field("Phiên của thiết bị", "", max_length=100, hidden=True, audit=False)
 
 
+class DocumentOpened(EventPayload):
+    """Người ngoài mở LẦN ĐẦU một tài liệu được gửi. Lượt mở sau không phát (đếm ở lượt gửi)."""
+    send_id: UUID = field("Lượt gửi")
+    doc_kind: str = field("Loại tài liệu")
+    doc_id: UUID = field("Tài liệu")
+    title: str = field("Tên tài liệu")
+    sent_by: UUID = field("Người gửi")
+    customer_kind: str = field("Loại khách", help="Tài liệu làm riêng cho một khách (vd crm.lead); rỗng = không gắn khách")
+    customer_id: UUID | None = field("Khách")
+
+
+m.event("core.document_opened", "Người ngoài mở tài liệu được gửi", DocumentOpened, version=1)
+
+
 class OpenIn(DeviceIn):
+    count: bool = field("Tính một lượt mở", True, hidden=True)
     seen_as: str = field("Máy đang mở", "", max_length=60, hidden=True)
 
 
 @m.command("link_open", resource=None, title="Người ngoài mở tài liệu được gửi", public=LINK, agent="deny", purpose="Người cầm link mở tài liệu đã gửi cho họ.",
            reversible="Chỉ đọc bản đã gửi và ghi một lượt mở")
 async def link_open(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
-    """Chưa nhập mã: chỉ nói công ty nào gửi và mã đi về hộp thư nào (che bớt). Đã nhập mã trên máy này: tên tài liệu và quyền tải."""
+    """Chưa nhập mã: chỉ nói công ty nào gửi và mã đi về hộp thư nào (che bớt). Đã nhập mã trên máy này, hoặc link mở: tên tài liệu và quyền tải."""
     r = await _row(ctx)
     async with as_system(ctx.conn, ctx.p):
         who = await ctx.one("""SELECT u.name, t.name AS company, EXISTS (SELECT 1 FROM core.memberships x WHERE x.tenant_id = t.id AND x.user_id = u.id AND x.active) AS works
@@ -636,13 +723,16 @@ async def link_open(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
         sender = await ctx.principal_of(r["sent_by"]) if who and who["works"] else None
     # người gửi nghỉ việc / hết quyền xem, tài liệu bị xoá hay gỡ khỏi hồ sơ ⇒ link dừng theo
     doc = await _one(ctx, r["doc_kind"], r["doc_id"], sender) if sender is not None else None
-    if who is None or sender is None or doc is None or not (doc["mine"] or sender.can("core.send_out", "write")):
+    if who is None or sender is None or doc is None or not (doc["mine"] or (not r["anyone"] and sender.can("core.send_out", "write"))):
         raise NotFound(GONE)
-    base = {"company": who["company"], "sender": who["name"], "email": _mask(r["email"]), "known": await _known(ctx, inp.device), "until": r["expires_at"]}
+    base = {"company": who["company"], "sender": who["name"], "anyone": r["anyone"], "email": _mask(r["email"]) if r["email"] else "", "known": r["anyone"] or await _known(ctx, inp.device), "until": r["expires_at"]}
     if not base["known"]:
         return base
-    await ctx.exec("UPDATE core.document_sends SET opens = opens + 1, first_opened_at = coalesce(first_opened_at, now()), last_opened_at = now() WHERE id = %s", (r["id"],))
-    await _event(ctx, r["id"], "open", inp.seen_as)
+    if inp.count:
+        n = await ctx.val("UPDATE core.document_sends SET opens = opens + 1, first_opened_at = coalesce(first_opened_at, now()), last_opened_at = now() WHERE id = %s RETURNING opens", (r["id"],))
+        await _event(ctx, r["id"], "open", inp.seen_as)
+        if n == 1:
+            ctx.emit("core.document_opened", send_id=r["id"], doc_kind=r["doc_kind"], doc_id=r["doc_id"], title=r["title"], sent_by=r["sent_by"], customer_kind=r["customer_kind"], customer_id=r["customer_id"])
     return {**base, "title": r["title"], "note": r["note"], "take": r["take"], "viewable": r["view_file_id"] is not None, "original": r["original_file_id"] is not None, "sent_at": r["taken_at"]}
 
 
@@ -650,6 +740,8 @@ async def link_open(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
            reversible="Mã tự hết hạn sau 10 phút")
 async def link_code(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     r = await _row(ctx)
+    if r["anyone"]:
+        raise Invalid("Link này không cần mã")
     async with as_system(ctx.conn, ctx.p):
         company = str(await ctx.val("SELECT name FROM core.tenants WHERE id = %s", (ctx.p.tenant_id,)) or "")
     sent = await one_time_code.send(ctx, r["email"], app=company)
@@ -731,6 +823,16 @@ async def link_body(ctx: Ctx, inp: TakeIn) -> dict[str, Any]:
     return {"filename": f.filename, "content_type": f.content_type, "data_b64": base64.b64encode(await f.read()).decode()}
 
 
+def _cover(page: bytes) -> bytes:
+    """Ảnh bìa 1200×630 từ trang đầu: trang ngang lấy giữa, trang đứng lấy phần trên (tiêu đề)."""
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(page)) as im:
+        out = io.BytesIO()
+        ImageOps.fit(im.convert("RGB"), (1200, 630), centering=(0.5, 0.5 if im.width >= im.height else 0.0)).save(out, "JPEG", quality=84)
+    return out.getvalue()
+
+
 def _routes() -> None:
     from barista.kernel import web
 
@@ -754,7 +856,8 @@ def _routes() -> None:
             if e.status_code == 404:
                 return gone()
             raise
-        r = await web.run(p, "core.link_open", {"device": device_of(request), "seen_as": sharing_page.device(request.headers.get("user-agent", ""))}, quiet=True)
+        agent = request.headers.get("user-agent", "")      # máy dựng xem trước link (Zalo, Facebook…) không phải khách đang xem
+        r = await web.run(p, "core.link_open", {"device": device_of(request), "seen_as": sharing_page.device(agent), "count": not sharing_page.ROBOTS.search(agent)}, quiet=True)
         if not r.ok:
             return gone()
         d = r.output
@@ -764,7 +867,8 @@ def _routes() -> None:
                 _, pages, size = await outside_page(p, device_of(request), 1)
             except OpError:
                 log.warning("không dựng được trang xem của một tài liệu đã gửi", exc_info=True)
-        return web.Response(sharing_page.document(token, d, pages, size) if d["known"] else sharing_page.door(token, d), media_type="text/html; charset=utf-8", headers=sharing_page.HEADERS)
+        cover = web.public_url(f"{PATH}/{token}/cover.jpg") if d["anyone"] and pages else ""
+        return web.Response(sharing_page.document(token, d, pages, size, cover) if d["known"] else sharing_page.door(token, d), media_type="text/html; charset=utf-8", headers=sharing_page.HEADERS)
 
     @m.route("POST", PATH + "/{token}/code", public="xin mã vào đúng email đã được gửi tài liệu; trần gửi thư do lõi giữ (one_time_code)")
     async def http_code(token: str) -> web.JSONResponse:
@@ -789,6 +893,14 @@ def _routes() -> None:
         except OpError as e:
             raise web.HTTPException(404, str(e)) from e
         return web.Response(img, media_type="image/webp", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @m.route("GET", PATH + "/{token}/cover.jpg", public="ảnh bìa của link ai có cũng xem được, cho Zalo / Facebook hiện khi dán link; link theo email không có (không lộ nội dung trước khi nhập mã)")
+    async def http_cover(token: str) -> web.Response:
+        try:
+            img, _, _ = await outside_page(await visitor(token, "page"), "", 1)
+        except OpError as e:
+            raise web.HTTPException(404, GONE) from e
+        return web.Response(await asyncio.to_thread(_cover, img), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
     @m.route("GET", PATH + "/{token}/take/{what}", public="tải bản người gửi cho phép tải: mã link + phiên của thiết bị đã nhập mã")
     async def http_take(token: str, what: str, request: web.Request) -> web.Response:

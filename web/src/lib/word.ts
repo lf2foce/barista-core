@@ -28,6 +28,7 @@ export type WordPage = { w: number; h: number; ml: number; mr: number; mt: numbe
 export type WordDocRef = { id: string; title: string; version: number; updatedAt: string };
 export type WordOps = { home: string; view: string; save: string; autosave: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string; attach: string; resolve: string };
 export type WordData = {
+  /** Loại tài liệu ở hộp Chia sẻ chung (ADR 0299); rỗng (máy chủ cũ) ⇒ không vẽ nút. */ kind: string;
   documentId: string; title: string; version: number; editable: boolean; page: WordPage; blocks: WordBlock[]; notes: string[];
   docxUrl: string; pdfUrl: string; documents: WordDocRef[];
   /** Tên thao tác + đường tải lên do máy chủ gửi (web không viết cứng tên thao tác của gói). */
@@ -122,7 +123,7 @@ export function decodeWord(x: unknown): WordData {
   const ops = obj(o.ops);
   const op = (v: unknown): string => (/^[a-z_]+\.[a-z_]+$/.test(str(v)) ? str(v) : "");
   return {
-    documentId: str(o.document_id), title: str(o.title), version: Math.trunc(num(o.version)), editable: o.editable === true,
+    kind: op(o.document_kind), documentId: str(o.document_id), title: str(o.title), version: Math.trunc(num(o.version)), editable: o.editable === true,
     page: { w: num(pg.w, 595.3), h: num(pg.h, 841.9), ml: num(pg.ml, 72), mr: num(pg.mr, 72), mt: num(pg.mt, 72), mb: num(pg.mb, 72) },
     blocks: arr(o.blocks).map((b) => block(b, 0)).filter((b): b is WordBlock => b !== null),
     notes: arr(o.notes).map(str).filter(Boolean), docxUrl: str(o.docx_url), pdfUrl: str(o.pdf_url),

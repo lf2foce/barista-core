@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Check, CircleAlert, Copy, Download, FileDown, FileSpreadsheet, Link2, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X,
+  CircleAlert, Copy, Download, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
@@ -54,7 +54,7 @@ function splitSlides(blocks: ComposerItem[]): ComposerItem[][] {
  *    chế độ Slide tách từng khung 16:9 riêng có số trang, nút sửa khối chỉ hiện nhẹ khi bấm vào khối. */
 export function ComposerPaper({
   doc, live, busy, title, docs, frameActions, onClose,
-  onRevise, onEdit, onRemove, onRefresh, onRestore, onExport, onDownload, onLayout, onSlot, onCover, onShare, onUnshare, onDuplicate,
+  onRevise, onEdit, onRemove, onRefresh, onRestore, onExport, onDownload, onLayout, onSlot, onCover, onShare, onDuplicate,
 }: {
   doc: ComposerData; live: LiveTurn | null; busy: string | null; title: string;
   docs: React.ReactNode; frameActions: React.ReactNode; onClose: () => void;
@@ -68,15 +68,13 @@ export function ComposerPaper({
   onLayout: (template: string) => void;
   onSlot: (block: string, slot: string) => void;
   onCover: (block: string) => void;
-  onShare: (recipient: string, days: number) => Promise<string | null>;
-  onUnshare: (id: string) => void;
+  onShare: () => void;
   onDuplicate: (leadId: string) => Promise<void>;
 }) {
   const locked = !!busy || !!live;
   const blocks = live?.blocks ?? doc.blocks;
   const ready = doc.blocks.length > 0 && !live?.blocks;
   const brandHex = `#${doc.brand.color || "1F4E79"}`;
-  const activeShares = doc.shares.filter((x) => x.active).length;
   const hasLayout = !live?.blocks && !doc.layout.html && !!doc.layout.template && doc.layout.sections.length > 0;
   const hasCover = hasLayout && doc.layout.sections.some((s) => s.kind === "cover");
   const slideKind = paperOf(doc) === "deck";
@@ -129,7 +127,11 @@ export function ComposerPaper({
                   <span className="@max-xl:sr-only">{f.label}</span>
                 </button>
               ))}
-              <SharePopover doc={doc} locked={locked} activeCount={activeShares} onShare={onShare} onUnshare={onUnshare} />
+              {doc.document_kind ? (
+                <button type="button" disabled={locked} onClick={onShare} title="Chia sẻ cho đồng nghiệp hoặc khách" className={cn(actionClass("default"), "h-8 px-2.5 text-[12px]")}>
+                  <Users className="size-3.5" aria-hidden /><span className="@max-xl:sr-only">Chia sẻ</span>
+                </button>
+              ) : null}
               <MoreMenu doc={doc} locked={locked} docs={docs} onRefresh={onRefresh} onLayout={onLayout} onDuplicate={onDuplicate} />
             </>
           ) : (
@@ -345,76 +347,6 @@ function VersionsPopover({ doc, locked, onRestore, onDownload }: {
               ))}
             </ul>
           </section>
-        ) : null}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function SharePopover({ doc, locked, activeCount, onShare, onUnshare }: {
-  doc: ComposerData; locked: boolean; activeCount: number;
-  onShare: (recipient: string, days: number) => Promise<string | null>; onUnshare: (id: string) => void;
-}) {
-  const [recipient, setRecipient] = useState("");
-  const [days, setDays] = useState(30);
-  const [url, setUrl] = useState("");
-  const [copied, setCopied] = useState(false);
-  const blocked = doc.stats.flagged > 0 || doc.stats.placeholders > 0;
-  return (
-    <Popover>
-      <PopoverTrigger
-        className={cn(actionClass("default"), "h-8 px-2.5 text-[12px]")}
-        title="Gửi khách link xem trang web của bản này (có hạn, thu hồi được, đếm lượt xem)"
-      >
-        <Link2 className="size-3.5" aria-hidden />
-        <span className="@max-xl:sr-only">Chia sẻ</span>
-        {activeCount > 0 ? <span className="t12m rounded-full bg-ok/15 px-1.5 text-ok">{activeCount}</span> : null}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(24rem,calc(100vw-1.5rem))] gap-3 p-3">
-        <p className="t12 text-muted-foreground">
-          Khách mở link xem trang web chụp đúng bản này, không cần đăng nhập.
-        </p>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="t12 flex min-w-[9rem] flex-1 flex-col gap-1">Gửi cho
-            <input value={recipient} maxLength={120} onChange={(e) => setRecipient(e.target.value)} placeholder="Vd: Chị Lan"
-                   className="t14 h-8 rounded-lg border border-border bg-surface px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-          </label>
-          <label className="t12 flex flex-col gap-1">Hạn
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="t14 h-8 rounded-lg border border-border bg-surface px-2 outline-none">
-              {[7, 14, 30, 60].map((d) => <option key={d} value={d}>{d} ngày</option>)}
-            </select>
-          </label>
-          <button type="button" disabled={locked || blocked} className={cn(actionClass("primary"), "h-8")}
-                  onClick={() => { void onShare(recipient.trim(), days).then((u) => { if (u) { setUrl(u); setCopied(false); } }); }}>
-            Tạo link
-          </button>
-        </div>
-        {blocked ? <p className="t12 text-bad" role="note">Còn số lệch hoặc chỗ “[cần số liệu]” — sửa trước khi gửi ra ngoài.</p> : null}
-        {url ? (
-          <div className="flex flex-col gap-1 rounded-lg bg-surface2 p-2">
-            <div className="flex items-center gap-1.5">
-              <input readOnly value={url} aria-label="Link chia sẻ" onFocus={(e) => e.currentTarget.select()}
-                     className="t12 h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 outline-none" />
-              <button type="button" className={cn(actionClass("default"), "h-8 px-2")} aria-label={copied ? "Đã chép link chia sẻ" : "Chép link chia sẻ"}
-                      title="Chép link" onClick={() => { void navigator.clipboard?.writeText(url).then(() => setCopied(true)); }}>
-                {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-              </button>
-            </div>
-            <p className="t12 text-muted-foreground" role="status">Link chỉ hiện lần này — hãy chép ngay.</p>
-          </div>
-        ) : null}
-        {doc.shares.length ? (
-          <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto border-t border-hairline pt-2" aria-label="Các lần đã chia sẻ">
-            {doc.shares.map((x) => (
-              <li key={x.id} className="t12 flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-foreground/5">
-                <span className="min-w-0 flex-1 truncate">{x.recipient || "(không tên)"} <span className="text-muted-foreground">· v{x.version} · {datetime(x.at).slice(0, 10)}</span></span>
-                <span className="tnum shrink-0 text-muted-foreground">{x.views} xem</span>
-                {x.active ? (
-                  <button type="button" disabled={locked} onClick={() => onUnshare(x.id)} className="shrink-0 rounded px-1.5 py-0.5 text-bad hover:bg-bad/10">Thu hồi</button>
-                ) : <span className="shrink-0 text-muted-foreground">đóng</span>}
-              </li>
-            ))}
-          </ul>
         ) : null}
       </PopoverContent>
     </Popover>

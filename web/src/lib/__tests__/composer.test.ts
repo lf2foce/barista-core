@@ -41,7 +41,7 @@ describe("composer", () => {
                              { kind: "tiles", cols: 9, items: [{ block: "b2", label: "Căn còn bán", value: "12" }], ids: ["b2"] },
                              { kind: "columns", cols: 2, columns: [["b3"], []] }, { kind: "sau-nay" },
                              { kind: "footer", ids: ["b4"], lines: { b4: ["Chuyên viên: An", 7] } }] },
-        shares: [{ id: "h1", recipient: "Chị Lan", views: 3, active: true }, { id: "h2", views: "x" }],
+        document_kind: "compose.piece",
       }],
     });
     if (page.kind !== "card" || page.blocks[0].type !== "composer") throw new Error("composer");
@@ -53,17 +53,14 @@ describe("composer", () => {
     expect(c.layout.sections[3]).toMatchObject({ lines: { b4: ["Chuyên viên: An", "7"] } });
     const tiles = c.layout.sections[1];
     expect(tiles.kind === "tiles" && tiles.cols).toBe(4);                                   // chặn số cột ngoài khoảng
-    expect(c.shares).toEqual([
-      { id: "h1", recipient: "Chị Lan", version: 0, at: "", expires_at: "", views: 3, last_viewed_at: "", active: true },
-      { id: "h2", recipient: "", version: 0, at: "", expires_at: "", views: 0, last_viewed_at: "", active: false },
-    ]);
+    expect(c.document_kind).toBe("compose.piece");
   });
 
   it("bản soạn cũ (không bố cục, không chia sẻ) ⇒ mặc định rỗng", () => {
     const page = decodePage({ kind: "card", title: "Cũ", blocks: [{ type: "composer", session_id: "s", blocks: [{ id: "b1", type: "paragraph", text: "x" }] }] });
     if (page.kind !== "card" || page.blocks[0].type !== "composer") throw new Error("composer");
     expect(page.blocks[0].layout).toEqual({ template: "", templates: [], slots: [], sections: [], html: "" });
-    expect(page.blocks[0].shares).toEqual([]);
+    expect(page.blocks[0].document_kind).toBe("");
     expect(page.blocks[0].blocks[0].slot).toBe("");
   });
 

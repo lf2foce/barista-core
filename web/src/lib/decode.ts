@@ -1021,10 +1021,7 @@ export function decodeComposer(o: Obj): ComposerData {
     blocks: arr(o.blocks).map(decodeComposerItem),
     stats: { flagged: int(st.flagged), placeholders: int(st.placeholders), data: int(st.data) },
     layout: decodeComposerLayout(o.layout),
-    shares: arr(o.shares).map((x) => {
-      const h = obj(x);
-      return { id: str(h.id), recipient: str(h.recipient), version: int(h.version), at: str(h.at), expires_at: str(h.expires_at), views: int(h.views), last_viewed_at: str(h.last_viewed_at), active: h.active === true };
-    }),
+    document_kind: str(o.document_kind),
     versions: arr(o.versions).map((x) => {
       const v = obj(x);
       return { version: int(v.version), via: str(v.via), note: str(v.note), at: str(v.at) };

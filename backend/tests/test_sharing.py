@@ -4,7 +4,7 @@
 import base64
 import io
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -324,3 +324,107 @@ async def test_company_library_shows_by_shelf_and_leaves_only_with_the_send_righ
     assert (await executor.run(sale, "core.share_document", {**doc, "emails": ["khach@example.com"]})).status == "denied"
     assert (await ok(gd, "core.share_document", **doc, emails=["khach@example.com"]))["sent"]
     assert (await executor.query(sale, "core.document_page", {"kind": "kb.document", "id": str(b)})).status == "not_found"
+
+
+# ── Link ai có cũng xem được (khách chỉ dùng Zalo) ──
+
+PHONE = {"user-agent": "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36 Zalo android/2512"}
+
+
+@pytest.fixture
+async def open_links(who: Who) -> AsyncIterator[Callable[[str, bool], Awaitable[None]]]:
+    tenant = (await who("admin")).tenant_id
+
+    async def switch(setting: str, on: bool) -> None:
+        async with db.owner_tx() as conn:
+            await conn.execute("""INSERT INTO core.settings (tenant_id, key, enabled) VALUES (%s, %s, %s)
+                                  ON CONFLICT (tenant_id, key) DO UPDATE SET enabled = EXCLUDED.enabled""", (tenant, setting, on))
+    await switch(sharing.OPEN_LINK, True)
+    try:
+        yield switch
+    finally:
+        await switch(sharing.OPEN_LINK, False)
+        await switch(sharing.SEND_OUT, True)
+
+
+async def test_open_links_are_off_until_the_company_turns_them_on(who: Who) -> None:
+    owner = await who("sale1")
+    doc = await _word(owner, "Chưa cho link mở")
+    assert "chưa cho" in (await q(owner, "core.document_people", **doc))["no_open_link"]
+    assert (await executor.run(owner, "core.make_open_link", doc)).status == "denied"
+    assert (await _send(owner, doc, _new()))["url"]      # gửi theo email là công tắc khác, vẫn chạy
+
+
+async def test_an_open_link_needs_no_code_and_stops_with_either_switch(who: Who, codes: list[tuple[str, str]], web_client: Callable[[], AsyncClient],
+                                                                       open_links: Callable[[str, bool], Awaitable[None]]) -> None:
+    owner = await who("sale1")
+    doc = await _word(owner, "Bảng giá <mới>")
+    assert (await q(owner, "core.document_people", **doc))["no_open_link"] == ""
+    assert (await executor.run(owner.as_agent(), "core.make_open_link", doc)).status != "ok"      # trợ lý không tự đưa tài liệu ra ngoài
+    made, mailed = await ok(owner, "core.make_open_link", **doc, label="Chị Lan", days=7), await _send(owner, doc, _new())
+    path = _path(made["url"])
+    async with web_client() as c:
+        preview = await c.get(path, headers={"user-agent": "ZaloPreview/1.0"})
+        assert 'og:title" content="Bảng giá &lt;mới&gt;"' in preview.text and f'og:image" content="{made["url"]}/cover.jpg"' in preview.text and "Chị Lan" not in preview.text
+        cover = await c.get(path + "/cover.jpg")
+        assert cover.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(cover.content)).size == (1200, 630)
+        assert (await c.get(_path(mailed["url"]) + "/cover.jpg")).status_code == 404 and "og:" not in (await c.get(_path(mailed["url"]))).text      # link theo email không lộ gì trước khi nhập mã
+        page = await c.get(path, headers=PHONE)
+        assert page.status_code == 200 and page.text.count('class="pg"') == 2 and "noindex" in page.headers["x-robots-tag"] and "Tải" not in page.text
+        assert (await c.get(path + "/page/2")).headers["content-type"] == "image/webp" and (await c.get(path + "/take/pdf")).status_code == 403
+        assert (await c.post(path + "/code")).json()["status"] == "invalid" and not codes
+
+        row = next(x for x in (await q(owner, "core.document_people", **doc))["outside"] if x["id"] == made["id"])
+        assert (row["anyone"], row["label"], row["email"], row["opens"], row["mail_state"]) == (True, "Chị Lan", "", 1, "off")      # máy dựng xem trước không tính là khách đã mở
+        for setting in (sharing.OPEN_LINK, sharing.SEND_OUT):
+            await open_links(setting, False)
+            assert next(x for x in (await q(owner, "core.sent_documents"))["sends"] if x["id"] == made["id"])["paused"]      # người gửi biết link đang dừng, không tưởng khách vẫn mở được
+            assert (await c.get(path)).status_code == 404 and (await c.get(path + "/page/1")).status_code == 404 and (await c.get(path + "/cover.jpg")).status_code == 404
+            assert (await c.get(_path(mailed["url"]))).status_code == (200 if setting == sharing.OPEN_LINK else 404)
+            for name, inp in (("core.make_open_link", doc), ("core.renew_send", {"send_id": made["id"]}), ("core.refresh_send", {"send_id": made["id"]})):
+                assert (await executor.run(owner, name, inp)).status == "denied", name
+            await open_links(setting, True)
+            assert (await c.get(path)).status_code == 200      # bật lại: link còn hạn, chưa thu hồi thì mở lại
+
+        fresh = _path((await ok(owner, "core.renew_send", send_id=made["id"]))["url"])
+        assert (await c.get(path)).status_code == 404 and (await c.get(fresh)).status_code == 200
+        await ok(owner, "core.revoke_send", send_id=made["id"])
+        assert (await c.get(fresh)).status_code == 404 and (await c.get(fresh + "/cover.jpg")).status_code == 404
+
+
+async def test_open_links_only_carry_your_own_documents(who: Who, open_links: Callable[[str, bool], Awaitable[None]]) -> None:
+    boss, sale = await who("giamdoc"), await who("sale1")
+    shelf = {"kind": "kb.document", "id": str((await ok(boss, "kb.add_document", title=f"Quy chế {uuid.uuid4().hex[:6]}", body="Toàn công ty."))["document_id"])}
+    attached = {"kind": "core.record_file", "id": await _attached(sale, await _lead(sale), _pdf(), name="Phieu thu.pdf")}
+    for doc in (shelf, attached):      # người này gửi được theo email, nhưng không biến tài liệu chung thành link công khai
+        assert "chỉ gửi được theo email" in (await q(boss, "core.document_people", **doc))["no_open_link"]
+        assert (await executor.run(boss, "core.make_open_link", doc)).status == "denied"
+    private = await _word(sale, "Của riêng")
+    assert (await executor.run(boss, "core.make_open_link", private)).status == "not_found"
+
+
+async def test_the_first_outside_opening_is_an_event_and_later_ones_only_count(who: Who, web_client: Callable[[], AsyncClient], open_links: Any) -> None:
+    owner = await who("sale1")
+    doc = await _word(owner, "Khách mở mấy lần")
+    made = await ok(owner, "core.make_open_link", **doc)
+    async with web_client() as c:
+        for _ in range(3):
+            assert (await c.get(_path(made["url"]), headers=PHONE)).status_code == 200
+    got = await owner_val("SELECT array_agg(payload) FROM core.events WHERE type = 'core.document_opened' AND payload->>'send_id' = %s", (made["id"],))
+    assert [(e["doc_kind"], e["doc_id"], e["sent_by"], e["customer_kind"], e["customer_id"]) for e in got] == [("word.document", doc["id"], str(owner.user_id), "", None)]
+    assert await owner_val("SELECT opens FROM core.document_sends WHERE id = %s", (UUID(made["id"]),)) == 3
+
+
+async def test_the_server_filters_by_place_and_owner_before_it_cuts_the_list(who: Who) -> None:
+    boss, sale = await who("giamdoc"), await who("sale1")
+    mark = uuid.uuid4().hex[:8]
+    mine = await _word(sale, f"Của tôi {mark}")
+    shelf = [str((await ok(boss, "kb.add_document", title=f"Kho {i} {mark}", body="Nội dung."))["document_id"]) for i in range(3)]      # mới hơn tài liệu của mình
+    async with db.owner_tx() as conn:
+        await conn.execute("UPDATE kb.documents SET source_kind = 'gdrive', external_id = %s WHERE id = %s", (mark, UUID(shelf[0])))
+        await conn.execute("UPDATE kb.documents SET updated_at = now() - interval '9 days' WHERE id = %s", (UUID(shelf[0]),))
+
+    async def ids(**inp: Any) -> list[str]:
+        return [d["id"] for d in (await q(boss if "source" in inp else sale, "core.documents", q=mark, **inp))["documents"]]
+    assert await ids(mine=True, limit=1) == [mine["id"]] and mine["id"] not in await ids(limit=1)
+    assert shelf[0] not in await ids(source="", limit=200) and set(await ids(source="gdrive", limit=1)) <= {shelf[0]}

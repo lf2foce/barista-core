@@ -906,7 +906,6 @@ export type ComposerLayout = {
 };
 
 /** Một lần chia sẻ qua link: số lượt khách mở, còn hiệu lực hay không (link chỉ hiện đúng lúc tạo). */
-export type ComposerShare = { id: string; recipient: string; version: number; at: string; expires_at: string; views: number; last_viewed_at: string; active: boolean };
 
 /** Ấn phẩm VỀ hồ sơ nào / cho khách nào (ADR 0249) — trống = chưa gắn. */
 export type ComposerRef = { kind: string; id: string; label: string };
@@ -940,7 +939,7 @@ export type ComposerData = {
   blocks: ComposerItem[];
   stats: { flagged: number; placeholders: number; data: number };
   layout: ComposerLayout;
-  shares: ComposerShare[];
+  /** Loại tài liệu ở hộp Chia sẻ chung (ADR 0299); rỗng = không chia sẻ được ở đây. */ document_kind: string;
   versions: { version: number; via: string; note: string; at: string }[];
   exports: { id: string; format: string; filename: string; version: number; at: string }[];
   /** cuộc trò chuyện của bản soạn (cũ → mới) */

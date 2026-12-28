@@ -280,7 +280,7 @@ async def view(ctx: Ctx, inp: DocIn) -> dict[str, Any]:
         notes.append("Đầu / chân trang không hiện khi sửa — xem ở Bản in.")
     if stats.get("revisions"):
         notes.append(f"{stats['revisions']} thay đổi có theo dõi chưa nhận / bỏ — đoạn còn thay đổi phải nhận hoặc bỏ trước khi sửa chữ.")
-    block = {"type": "word", "document_id": str(d["id"]), "title": d["title"], "version": d["version"],
+    block = {"type": "word", "document_kind": DOC, "document_id": str(d["id"]), "title": d["title"], "version": d["version"],
              "editable": d["archived_at"] is None,
              "chat": d.get("chat") or [],   # cuộc trò chuyện với agent của văn bản này (màn Soạn thảo) — chỉ chủ văn bản đọc được (RLS)
              # ADR 0292 (chỉ THÊM trường): thay đổi có theo dõi + ghi chú; sửa có theo dõi bật sẵn khi văn bản còn thay đổi chưa xử lý

@@ -33,8 +33,10 @@ button,input,a.b{font:inherit}h1,p{margin:0}
 .pg{position:relative;margin:0 auto 14px;background:var(--paper);box-shadow:0 1px 2px rgba(0,0,0,.12);overflow:hidden}
 .pg img{display:block;width:100%;height:100%;opacity:0;transition:opacity .18s}.pg img.on{opacity:1}
 .only{max-width:420px;margin:12vh auto;text-align:center;color:var(--soft)}.end{text-align:center;color:var(--soft);font-size:13px;margin-top:24px}
-@media(max-width:560px){.bar .b.alt{display:none}.door main{padding:28px 20px}.doc{padding:10px 0 48px}.note{padding:0 16px}.pg{margin-bottom:8px}}
+@media(max-width:560px){.bar .b.alt:not(#go){display:none}.door main{padding:28px 20px}.doc{padding:10px 0 48px}.note{padding:0 16px}.pg{margin-bottom:8px}}
 @media(prefers-reduced-motion:reduce){.pg img{transition:none}}
+.on{background:#000;overflow:hidden;cursor:none}.on.mv{cursor:default}.on .bar,.on .note,.on .end,.on .pg{display:none}.on .doc{max-width:none;padding:0}
+.on .pg.now{display:block;position:fixed;inset:0;width:auto;margin:0;aspect-ratio:auto!important;background:#000;box-shadow:none;touch-action:pan-y;user-select:none;-webkit-user-select:none}.on .pg.now img{object-fit:contain}
 """
 DOOR_JS = """(function(){
 var here=location.pathname.replace(/\\/$/,''),ask=document.getElementById('ask'),put=document.getElementById('put'),say=document.getElementById('say'),box=document.getElementById('code'),again=document.getElementById('again'),id='',busy=false,left=0,clock=0;
@@ -52,8 +54,22 @@ READ_JS = """(function(){
 var here=location.pathname.replace(/\\/$/,'');
 function load(f){if(f.dataset.on)return;f.dataset.on='1';var i=new Image();i.alt='Trang '+f.dataset.n;i.decoding='async';i.onload=function(){f.style.aspectRatio=i.naturalWidth+'/'+i.naturalHeight;i.className='on'};i.onerror=function(){i.remove();delete f.dataset.on;if(!f.dataset.again){f.dataset.again='1';setTimeout(function(){load(f)},1500)}};i.src=here+'/page/'+f.dataset.n;f.appendChild(i)}
 var seen=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)load(e.target)})},{rootMargin:'1200px 0px'});
-document.querySelectorAll('.pg').forEach(function(f){seen.observe(f)});
+var all=[].slice.call(document.querySelectorAll('.pg')),b=document.body,go=document.getElementById('go'),n=0,x0=null,t=0;
+all.forEach(function(f){seen.observe(f)});
+if(!go)return;
+function show(i){all[n].classList.remove('now');n=Math.max(0,Math.min(all.length-1,i));all[n].classList.add('now');load(all[n]);if(all[n+1])load(all[n+1])}
+function near(){var best=0,d=1e9;all.forEach(function(f,i){var r=f.getBoundingClientRect(),c=Math.abs(r.top+r.height/2-innerHeight/2);if(c<d){d=c;best=i}});return best}
+function open(){var i=near();b.classList.add('on');show(i);var r=document.documentElement.requestFullscreen;if(r)r.call(document.documentElement).catch(function(){})}
+function close(){if(!b.classList.contains('on'))return;all[n].classList.remove('now');b.classList.remove('on');if(document.fullscreenElement)document.exitFullscreen();all[n].scrollIntoView({block:'center'})}
+go.addEventListener('click',open);
+document.addEventListener('fullscreenchange',function(){if(!document.fullscreenElement)close()});
+addEventListener('keydown',function(e){var k=e.key;if(!b.classList.contains('on'))return;
+if(k==='ArrowRight'||k==='ArrowDown'||k===' '||k==='PageDown'||k==='Enter'){e.preventDefault();show(n+1)}else if(k==='ArrowLeft'||k==='ArrowUp'||k==='PageUp'||k==='Backspace'){e.preventDefault();show(n-1)}else if(k==='Escape')close()});
+all.forEach(function(f){f.addEventListener('pointerdown',function(e){x0=e.clientX});f.addEventListener('pointerup',function(e){if(x0===null||!b.classList.contains('on'))return;var d=e.clientX-x0;x0=null;
+if(Math.abs(d)>40)show(n+(d<0?1:-1));else if(n===all.length-1&&e.clientX>=innerWidth*.3)close();else show(n+(e.clientX<innerWidth*.3?-1:1))})});
+addEventListener('pointermove',function(){b.classList.add('mv');clearTimeout(t);t=setTimeout(function(){b.classList.remove('mv')},1800)});
 })();"""
+ROBOTS = re.compile(r"bot\b|crawl|spider|preview|facebookexternalhit|whatsapp|telegram|slack|discord|skype|viber|curl|wget|python", re.I)
 
 
 def _sum(js: str) -> str:
@@ -65,9 +81,9 @@ HEADERS = {"Content-Security-Policy": f"default-src 'none'; img-src 'self'; conn
            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
 
 
-def _html(title: str, body: str, js: str = "", *, cls: str = "") -> str:
+def _html(title: str, body: str, js: str = "", *, cls: str = "", meta: str = "") -> str:
     return (f'<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-            f'<meta name="robots" content="noindex,nofollow"><title>{escape(title)}</title><style>{CSS}</style></head><body class="{cls}">{body}'
+            f'<meta name="robots" content="noindex,nofollow">{meta}<title>{escape(title)}</title><style>{CSS}</style></head><body class="{cls}">{body}'
             + (f"<script>{js}</script>" if js else "") + "</body></html>")
 
 
@@ -84,7 +100,7 @@ def door(token: str, d: dict[str, Any]) -> str:
 <button class="b alt" id="again" type="button">Gửi lại mã</button></form><p class="say" id="say" role="status"></p></main>""", DOOR_JS, cls="door")
 
 
-def document(token: str, d: dict[str, Any], pages: int, size: tuple[int, int]) -> str:
+def document(token: str, d: dict[str, Any], pages: int, size: tuple[int, int], cover: str = "") -> str:
     w, h = size if size[0] and size[1] else (210, 297)
     until = shown(datetime.fromisoformat(d["until"])).astimezone(zone()).strftime("%d/%m/%Y")
     here = f"/v1/shared/{escape(token)}"
@@ -94,14 +110,22 @@ def document(token: str, d: dict[str, Any], pages: int, size: tuple[int, int]) -
     if d["take"] == "original" and d["original"]:
         takes += f'<a class="b" href="{here}/take/original" download>{"Tải bản sửa được" if d["viewable"] else "Tải về"}</a>'
     note = f'<p class="note">{escape(d["note"])}</p>' if d["note"] else ""
+    if pages > 1 and w > h:      # bộ slide: xem từng trang toàn màn hình
+        takes = f'<button class="b{" alt" if takes else ""}" id="go" type="button">Trình chiếu</button>' + takes
     if pages:
         body = "".join(f'<div class="pg" data-n="{n}" style="aspect-ratio:{w}/{h}"></div>' for n in range(1, pages + 1))
     elif d["viewable"]:
         body = '<p class="only">Chưa hiện được trang xem. Mời tải lại trang sau ít phút.</p>'
     else:
         body = '<p class="only">Loại tệp này không xem được trên trình duyệt. Mời bấm “Tải về” ở góc trên.</p>'
+    meta, end = "", f"Tài liệu gửi riêng cho {escape(d['email'])}, mở được tới hết {until}."
+    if d["anyone"]:
+        end = f"Mở được tới hết {until}."
+        meta = f'<meta property="og:title" content="{escape(d["title"])}"><meta property="og:type" content="article"><meta property="og:description" content="{escape(d["sender"])}, {escape(d["company"])}">'
+        if cover:
+            meta += f'<meta property="og:image" content="{escape(cover)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">'
     return _html(d["title"], f"""<header class="bar"><div><h1>{escape(d['title'])}</h1><p>{escape(d['sender'])}, {escape(d['company'])}</p></div>{takes}</header>
-<main class="doc">{note}{body}<p class="end">Tài liệu gửi riêng cho {escape(d['email'])}, mở được tới hết {until}.</p></main>""", READ_JS)
+<main class="doc">{note}{body}<p class="end">{end}</p></main>""", READ_JS, meta=meta)
 
 
 _SYSTEM = (("iPhone", r"iPhone"), ("iPad", r"iPad"), ("Android", r"Android"), ("Mac", r"Macintosh|Mac OS X"), ("Windows", r"Windows"), ("Linux", r"Linux"))

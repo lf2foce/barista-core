@@ -1,7 +1,8 @@
 -- module: core
 -- CHIA SẺ TÀI LIỆU (ADR 0299): một cửa cho mọi loại tài liệu mà module khai bằng ``Module.document``. Tài liệu vẫn là của module; ở đây chỉ ghi "ai chia cho ai".
 -- * core.document_shares: đồng nghiệp xem bản đang làm. Không mở luật đọc của module: lõi dựng bản xem bằng quyền NGƯỜI CHIA rồi đưa ảnh trang.
--- * core.document_sends: người ngoài công ty xem một bản CỐ ĐỊNH, mỗi dòng gắn một email và một link (core.public_links), mở bằng mã gửi vào email đó.
+-- * core.document_sends: người ngoài công ty xem một bản CỐ ĐỊNH, mỗi dòng một link (core.public_links). Gắn một email ⇒ mở bằng mã gửi vào email đó;
+--   ``anyone`` ⇒ ai cầm link cũng xem được (khách chỉ dùng Zalo), chỉ khi công ty bật.
 -- Chỉ thêm bảng ⇒ rolling.
 CREATE TABLE core.document_shares (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -33,7 +34,11 @@ CREATE TABLE core.document_sends (
     doc_id           uuid NOT NULL,
     title            text NOT NULL CHECK (length(title) <= 300),
     sent_by          uuid NOT NULL DEFAULT core.me() REFERENCES core.users (id) ON DELETE CASCADE,
-    email            text NOT NULL CHECK (length(email) BETWEEN 3 AND 254),
+    email            text NOT NULL DEFAULT '',
+    anyone           boolean NOT NULL DEFAULT false,                                      -- link mở: không email, không mã
+    label            text NOT NULL DEFAULT '' CHECK (length(label) <= 120),               -- link mở gửi ai, chỉ người gửi thấy
+    customer_kind    text NOT NULL DEFAULT '',                                            -- tài liệu làm riêng cho khách nào: lần mở đầu báo người phụ trách
+    customer_id      uuid,
     note             text NOT NULL DEFAULT '' CHECK (length(note) <= 1000),
     take             text NOT NULL CHECK (take IN ('none', 'pdf', 'original')),          -- người nhận tải được gì: không gì cả, bản PDF, hay cả bản sửa được
     view_file_id     uuid,                                                                -- bản xem (PDF hoặc ảnh); NULL = loại tệp chỉ tải về được
@@ -49,6 +54,8 @@ CREATE TABLE core.document_sends (
     last_opened_at   timestamptz,
     downloads        integer NOT NULL DEFAULT 0 CHECK (downloads >= 0),
     CHECK (revoked_at IS NOT NULL OR view_file_id IS NOT NULL OR original_file_id IS NOT NULL),   -- thu hồi thì bỏ tham chiếu để kho dọn được tệp
+    CHECK (CASE WHEN anyone THEN email = '' ELSE length(email) BETWEEN 3 AND 254 END),
+    CHECK ((customer_kind = '') = (customer_id IS NULL)),
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, view_file_id) REFERENCES core.files (tenant_id, id),
     FOREIGN KEY (tenant_id, original_file_id) REFERENCES core.files (tenant_id, id)

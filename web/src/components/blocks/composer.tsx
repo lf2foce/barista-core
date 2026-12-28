@@ -21,6 +21,7 @@ import { COMPOSER_PILL, COMPOSER_TEXT, SendStopButton } from "@/components/desk/
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { ComposerPaper } from "./composer-paper";
+import { ShareDialog } from "./share-dialog";
 
 const CONTINUE = "Tiếp tục: làm nốt phần còn thiếu, dùng số liệu đã lấy được.";
 const SELECT = "t14 h-9 w-full rounded-lg border border-border bg-surface px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
@@ -50,6 +51,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   const desk = useDesk();
   const [doc, setDoc] = useState(block);
   const [live, setLive] = useState<LiveTurn | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [local, setLocal] = useState<{ user: LiveTurn; error: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [kind, setKind] = useState(block.kind || block.default_kind);
@@ -214,7 +216,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     setDoc({
       ...doc, session_id: "", title: "Ấn phẩm mới", brief: "", version: 0, status: "new", status_label: "", error: "",
       blocks: [], stats: { flagged: 0, placeholders: 0, data: 0 }, layout: { ...doc.layout, template: "", sections: [], html: "" },
-      shares: [], versions: [], exports: [], turns: [],
+      versions: [], exports: [], turns: [],
     });
   }
 
@@ -315,16 +317,13 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
               onLayout={(template) => void act(c.set_layout, { session_id: doc.session_id, template }, "Đang đổi mẫu…")}
               onSlot={(b, slot) => void act(c.set_slot, { session_id: doc.session_id, block: b, slot }, "Đang đổi chỗ…")}
               onCover={(b) => void act(c.set_cover, { session_id: doc.session_id, block: b }, "Đang đặt bìa…")}
-              onShare={async (recipient, days) => {
-                const out = await act(c.share, { session_id: doc.session_id, recipient, days }, "Đang tạo link…");
-                return out && typeof out.url === "string" ? out.url : null;
-              }}
-              onUnshare={(id) => void act(c.unshare, { share_id: id }, "Đang thu hồi…")}
+              onShare={() => setSharing(true)}
               onDuplicate={async (leadId) => {
                 const out = await run(c.duplicate, { session_id: doc.session_id, lead_id: leadId }, "Đang dựng bản mới…");
                 if (out && typeof out.session_id === "string") await reload(out.session_id);
               }}
             />
+            {sharing ? <ShareDialog kind={doc.document_kind} id={doc.session_id} onClose={() => setSharing(false)} /> : null}
           </section>
         </>
       ) : null}

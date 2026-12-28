@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "@/components/desk/desk-context";
 import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
+import { ShareDialog } from "@/components/blocks/share-dialog";
+import { lookOf, type Look } from "@/lib/look";
 import { newKey } from "@/lib/idempotency";
 import { Spinner, actionClass } from "@/components/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -26,6 +28,7 @@ type BridgeReq =
   | { type: "barista.command"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "barista.open"; query: string; input?: Record<string, unknown>; title?: string }
   | { type: "barista.visit"; url: string }
+  | { type: "barista.share"; id: string; kind: string; document_id: string; look?: unknown }
   | { type: "barista.download"; id?: string; filename: string; base64: string; mime?: string };
 
 type PendingConfirm = {
@@ -55,6 +58,7 @@ function cleanFilename(raw: string): string {
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Dữ liệu mở đầu (`barista.start`) gửi một lần lúc khung tải xong; `barista.open`: khung nhờ Barista mở một trang khác (người dùng thấy trang đó bằng
  *   quyền của mình, khung không đọc được nội dung). `barista.visit`: mở thẻ trình duyệt mới tới một trang ngoài, chỉ những tên miền gói đã khai (`visits`).
+ * - `barista.share`: khung nhờ mở hộp Chia sẻ chung cho một tài liệu; người dùng tự chọn người nhận trong hộp của Barista, khung chỉ biết có thay đổi hay không. `look {paper, ink, accent, wash}`: màu của khung để hộp mặc theo (`lib/look.ts`).
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
 export function AppFrameBlock({
@@ -74,6 +78,8 @@ export function AppFrameBlock({
   const html = loaded.src === block.src ? loaded.html : null;
   const error = loaded.src === block.src ? loaded.error : null;
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
+  const [sharing, setSharing] = useState<{ id: string; kind: string; doc: string; look: Look | null } | null>(null);
+  const shared = useRef(false);
 
   const ws = desk.manifest?.workspaces.find((w) => w.key === block.module);
   const otherScreens = ws?.screens.filter((s) => s.query !== block.app) ?? [];
@@ -158,6 +164,15 @@ export function AppFrameBlock({
       if (msg.type === "barista.visit") {
         const url = URL.canParse(String(msg.url)) ? new URL(String(msg.url)) : null;
         if (url?.protocol === "https:" && !url.username && !url.port && (block.visits ?? []).includes(url.hostname)) window.open(url.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (msg.type === "barista.share") {
+        const kind = String(msg.kind || ""), doc = String(msg.document_id || "");
+        if (/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(kind) && doc) {
+          shared.current = false;
+          setSharing({ id: String(msg.id || ""), kind, doc, look: lookOf(msg.look) });
+        }
         return;
       }
 
@@ -287,6 +302,17 @@ export function AppFrameBlock({
           className="block h-full w-full flex-1 border-0"
         />
       )}
+
+      {sharing ? (
+        <ShareDialog
+          key={sharing.id}
+          kind={sharing.kind}
+          id={sharing.doc}
+          look={sharing.look}
+          onChanged={() => { shared.current = true; }}
+          onClose={() => { reply(sharing.id, { ok: true, output: { changed: shared.current } }); setSharing(null); }}
+        />
+      ) : null}
 
       {confirming ? (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">

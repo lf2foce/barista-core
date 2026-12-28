@@ -328,7 +328,7 @@ def test_the_http_layer_imports_no_module_and_mounts_module_routes_from_the_regi
 # Route do module khai KHÔNG cần đăng nhập — mỗi route một lý do; thêm route công khai = sửa danh sách này có chủ đích (gói ngoài khai qua core_guards.json → public_routes)
 PUBLIC_ROUTES = {("GET", "/v1/public/links/{token}/stream"),
                  ("GET", "/v1/shared/{token}"), ("POST", "/v1/shared/{token}/code"), ("POST", "/v1/shared/{token}/check"),   # tài liệu gửi người ngoài (ADR 0299)
-                 ("GET", "/v1/shared/{token}/page/{n}"), ("GET", "/v1/shared/{token}/take/{what}"),
+                 ("GET", "/v1/shared/{token}/page/{n}"), ("GET", "/v1/shared/{token}/take/{what}"), ("GET", "/v1/shared/{token}/cover.jpg"),
                  ("GET", "/v1/public/calendar/{token}.ics")}   # ứng dụng lịch (Google, Outlook, Apple) đọc lịch của một người (ADR 0293)
 
 

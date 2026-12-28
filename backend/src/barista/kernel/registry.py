@@ -559,7 +559,7 @@ class AppUI:
 APP_UIS: dict[str, AppUI] = {}
 # Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
 FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
-    "documents", "document_page", "document_people", "share_document", "unshare_document", "shared_with_me", "sent_documents", "refresh_send", "renew_send", "revoke_send"))
+    "documents", "document_page", "shared_with_me", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
 APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -593,10 +593,12 @@ DOCUMENTS: dict[str, DocumentKind] = {}
 
 
 class DocumentFind(BaseModel):
-    """Đầu vào của ``Module.document``: tìm theo tên (``q``), hoặc đúng các mã ``ids`` (kiểm người này còn thấy tài liệu không)."""
+    """Đầu vào của ``Module.document``: tìm theo tên (``q``), hoặc đúng các mã ``ids`` (kiểm người này còn thấy tài liệu không). ``source``: chỉ tài liệu có bản gốc ở nguồn này
+    ("" = Barista, "gdrive" = Google Drive); loại chỉ có một nguồn thì bỏ qua được (lõi lọc lại), loại nhiều nguồn phải lọc ngay trong SQL kẻo ``limit`` cắt mất."""
     q: str = PField("", max_length=200)
     ids: list[UUID] | None = PField(None, max_length=200)
     limit: int = PField(60, ge=1, le=200)
+    source: str | None = PField(None, max_length=40)
 # Loại CHỨNG TỪ để trích trường có nguồn (0070) — gói khai bằng ``Module.doc_type``; ``kb.extract`` đọc khuôn ở đây, không biết gói nào.
 DOC_TYPES: dict[str, DocType] = {}
 # Vòng quét định kỳ (sweeps.py): lệnh nội bộ khai ``sweep=`` = câu SQL trả cột ``tenant_id`` của các công ty đang có việc tới hạn cho lệnh đó.
@@ -1445,8 +1447,9 @@ class Module:
 
     def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = ""):
         """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
-        Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?}``: chỉ tài liệu
+        Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?, customer?}``: chỉ tài liệu
         người đó thấy, mới sửa trước. ``stamp`` đổi khi nội dung đổi; ``mine`` = họ là người giữ (được gửi ra ngoài không cần quyền riêng).
+        ``customer``: ``(loại, mã)`` của khách mà tài liệu làm riêng cho (vd ``("crm.lead", id)``) ⇒ khách mở lần đầu thì lõi phát ``core.document_opened`` kèm khách đó.
         ``copy``: tên truy vấn của module nhận ``{document_id, original}``, trả BẢN CỐ ĐỊNH ``{title, original?: {filename, content_type, data_b64}, view?: {content_type, data_b64}}``.
         Tài liệu vốn là một tệp ⇒ chỉ trả ``original``, lõi tự dựng bản xem. Tài liệu có cách vẽ riêng (vd slide) ⇒ trả ``view`` là PDF / ảnh, và chỉ dựng ``original``
         (bản sửa được) khi được hỏi. ``unfilled`` (tuỳ chọn): số chỗ còn để trống chờ điền; khác 0 thì không gửi ra ngoài công ty được.

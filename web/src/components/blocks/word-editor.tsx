@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BookOpen, Download, Ellipsis, ListChecks, Maximize2, Minimize2, Printer, RefreshCw } from "lucide-react";
+import { BookOpen, Download, Ellipsis, ListChecks, Maximize2, Minimize2, Printer, RefreshCw, Users } from "lucide-react";
 import { ChangesButton, PILL, RecordPill, SendButton, VersionsButton, type Notify } from "@/components/blocks/word-menus";
 import { WordPen, type PenState } from "@/components/blocks/word-pen";
 import { WordSaver, type SaveState } from "@/components/blocks/word-saver";
 import { focusBlock, Sheet } from "@/components/blocks/word-sheet";
+import { ShareDialog } from "@/components/blocks/share-dialog";
 import { SelectionBar, WordToolbar } from "@/components/blocks/word-toolbar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "@/lib/api";
@@ -47,6 +48,7 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
   const [data, setData] = useState(initial);      // mô hình đang vẽ trên trang giấy
   const [drawn, setDrawn] = useState(0);
   const [title, setTitle] = useState(initial.title);
+  const [sharing, setSharing] = useState(false);
   const [save, setSave] = useState<{ state: SaveState; error: string }>({ state: "saved", error: "" });
   const [state, setState] = useState<PenState | null>(null);
   const [pen, setPen] = useState<WordPen | null>(null);
@@ -169,6 +171,13 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
               {reviewRefs ? <span className="t12m inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-px" aria-label={`đối chiếu ${reviewRefs} tài liệu`}><BookOpen className="size-3" aria-hidden />{reviewRefs}</span> : null}
             </button>
           ) : null}
+          {data.kind ? (
+            <button type="button" onClick={() => void commit().then((ok) => { if (ok) setSharing(true); })} title="Chia sẻ cho đồng nghiệp hoặc khách" aria-label="Chia sẻ"
+                    className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90", RING)}>
+              <Users className="size-4" aria-hidden /><span className="@max-2xl:hidden">Chia sẻ</span>
+            </button>
+          ) : null}
+          {sharing ? <ShareDialog kind={data.kind} id={data.documentId} onClose={() => setSharing(false)} /> : null}
           <span className="inline-flex h-8 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface">
             {data.share && data.ops.send ? <SendButton op={data.ops.send} documentId={data.documentId} targets={data.share.targets} commit={commit} notify={notify} /> : null}
             <VersionsButton documentId={data.documentId} ops={data.ops} commit={commit} onRestored={reload} notify={notify} />
