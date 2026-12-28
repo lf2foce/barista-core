@@ -224,3 +224,78 @@ def test_a_file_loses_its_extension_on_the_shelf(title: str, want: str) -> None:
     from barista.modules.kb.publish import _name
 
     assert _name(title) == want
+
+
+async def _version(p: Any, doc: dict[str, str], n: int, title: str, **how: Any) -> str:
+    """Sửa bản nháp (đổi tên là đổi dấu) rồi đưa bản mới vào Kho."""
+    if n > 1:
+        await ok(p, "word.rename", document_id=doc["id"], title=f"{title} v{n}")
+    return str((await ok(p, "kb.publish_document", **doc, **how))["document_id"])
+
+
+async def test_a_chain_of_waiting_versions_has_one_in_force_on_any_day(who: Who) -> None:
+    """Bản 1 đang dùng, bản 2 và 3 chờ tới ngày, bản 4 áp dụng ngay: chỉ bản 4 được tìm ra và trích được. Ngày công bố của các bản chờ giữ nguyên."""
+    boss, sale = await who("giamdoc"), await who("sale1")
+    title, now = f"Phụ cấp {uuid.uuid4().hex[:6]}", today()
+    doc = await _typed(boss, title, text=f"{title} trả theo tháng.")
+    ids = [await _version(boss, doc, n, title, **({"shelf": "common"} if n == 1 else {}), effective_from=(now + timedelta(days=d)).isoformat()) for n, d in ((1, 0), (2, 30), (3, 60))]
+    assert list((await _states(boss, title)).values()).count("active") == 1
+    ids.append(await _version(boss, doc, 4, title))
+    assert await _states(boss, title) == {ids[0]: "superseded", ids[1]: "superseded", ids[2]: "superseded", ids[3]: "active"}
+    dates = {str(r["id"]): str(r["effective_from"]) for r in (await q(boss, "kb.documents"))["rows"] if str(r["id"]) in ids}
+    assert [dates[i] for i in ids[1:3]] == [str(now + timedelta(days=d)) for d in (30, 60)]
+    for p in (sale, sale.as_agent()):
+        assert {str(h["document_id"]) for h in (await q(p, "kb.search", q=title))["rows"]} == {ids[3]}
+        said = [(await executor.query(p, "kb.quote", {"document_id": i, "text": f"{title} trả theo tháng."})).status for i in ids]
+        assert said == ["invalid", "invalid", "invalid", "ok"]
+    # dời bản 4 về sau: các bản trước tự dùng lại đúng lịch của chúng
+    await ok(boss, "kb.set_validity", document_id=ids[3], effective_from=(now + timedelta(days=90)).isoformat())
+    assert await _states(boss, title) == {ids[0]: "active", ids[1]: "upcoming", ids[2]: "upcoming", ids[3]: "upcoming"}
+
+
+async def test_removing_a_middle_version_keeps_the_chain_whole(who: Who) -> None:
+    boss = await who("giamdoc")
+    title = f"Bảng giá {uuid.uuid4().hex[:6]}"
+    doc = await _typed(boss, title)
+    v1, v2, v3 = [await _version(boss, doc, n, title, **({"shelf": "common"} if n == 1 else {})) for n in (1, 2, 3)]
+    await ok(boss, "kb.delete_document", document_id=v2)
+    assert await _states(boss, title) == {v1: "superseded", v3: "active"}
+    await ok(boss, "kb.delete_document", document_id=v3)
+    assert await _states(boss, title) == {v1: "active"}
+
+
+async def test_quick_search_finds_the_version_in_force(who: Who) -> None:
+    boss, sale = await who("giamdoc"), await who("sale1")
+    title = f"Quy định gửi xe {uuid.uuid4().hex[:6]}"
+    doc = await _typed(boss, title)
+    v1 = await _version(boss, doc, 1, title, shelf="common")
+    v2 = await _version(boss, doc, 2, title, effective_from=(today() + timedelta(days=30)).isoformat())
+    for p in (sale, sale.as_agent()):
+        found = str((await executor.query(p, "core.find", {"q": title})).output)
+        assert v1 in found and v2 not in found
+
+
+async def test_an_old_share_is_still_found_behind_hundreds_of_newer_ones(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sổ chia sẻ đọc từng đoạn: tìm theo tên hay sang trang đều tới lượt cũ nhất; lượt đã thu hồi hay tài liệu đã xoá không làm trang ngắn đi hay hết sớm."""
+    monkeypatch.setattr(sharing, "FIND_MAX", 3)
+    a, b = await who("sale2"), await who("sale3")
+    tag = uuid.uuid4().hex[:6]
+    docs = [await _typed(a, f"Hồ sơ {tag} {n}") for n in range(8)]
+    for d in docs:
+        await ok(a, "core.share_document", **d, emails=[b.email])
+    async with db.owner_tx() as c:
+        await c.execute("DELETE FROM word.documents WHERE id = ANY(%s)", ([docs[4]["id"], docs[5]["id"], docs[6]["id"]],))
+    left = [docs[i]["id"] for i in (7, 3, 2, 1, 0)]
+    for name, p in (("core.shared_with_me", b), ("core.shared_by_me", a)):
+        got: list[str] = []
+        after = None
+        for _ in range(9):
+            page = await q(p, name, q=tag, limit=2, after=after)
+            assert len(page["documents"]) == 2 or page["next"] is None
+            got += [d["id"] for d in page["documents"]]
+            if (after := page["next"]) is None:
+                break
+        assert got == left
+        assert [d["id"] for d in (await q(p, name, q=f"ho so {tag} 0"))["documents"]] == [docs[0]["id"]]
+    assert [d["id"] for d in (await q(b, "core.shared_with_me", refs=[docs[0], docs[5]]))["documents"]] == [docs[0]["id"]]
+    assert docs[0]["id"] in [d["id"] for d in (await q(a, "core.shared_by_me", q=b.email))["documents"]]      # tìm theo người nhận

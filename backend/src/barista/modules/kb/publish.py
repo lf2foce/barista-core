@@ -137,8 +137,6 @@ async def publish_document(ctx: Ctx, inp: PublishIn) -> dict[str, Any]:
         raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và đưa vào lại.")
     kind: DocKind = old["kind"] if old else inp.doc_kind
     since, title = inp.effective_from or today(), inp.title.strip() or _name(ready.file.title)
-    if old:      # bản trước CHƯA tới ngày áp dụng mà bản này áp dụng sớm hơn: nó nhường luôn, kẻo bản trước nữa vẫn "đang dùng" cùng lúc với bản này
-        await ctx.exec("UPDATE kb.documents SET effective_from = LEAST(effective_from, %s) WHERE id = %s AND effective_from > core.today()", (since, UUID(old["id"])))
     made = await add_document(ctx, AddDocument(title=title, shelf=ok["shelf"], kind=kind, context_code=old["context_code"] if old else "",
                                                effective_from=since, effective_to=inp.effective_to, source=ready.file.filename, body=ready.text[:500_000],
                                                replaces_document_id=UUID(old["id"]) if old else None))

@@ -83,10 +83,11 @@ CHUNK = 900
 
 STATES = {"active": "Đang dùng", "upcoming": "Sắp hiệu lực", "expired": "Hết hiệu lực", "superseded": "Đã bị thay thế"}
 STATE_TONES = {"active": "green", "upcoming": "blue", "expired": "gray", "superseded": "orange"}
-# Bản cũ bị thay = có bản thay ĐÃ tới ngày bắt đầu. Tính lúc đọc, không sửa ngày của bản cũ ⇒ dời ngày bản mới về sau thì bản cũ tự dùng lại,
-# xoá bản mới thì bản cũ dùng lại; mig 139 chặn hai bản cùng thay một bản. Bản thay phải cùng kệ (_supersede) ⇒ ai đọc bản cũ cũng thấy bản thay.
-SUCCEEDED = ("EXISTS (SELECT 1 FROM kb.documents n WHERE n.supersedes_id = d.id "
-             "AND (n.effective_from IS NULL OR n.effective_from <= core.today()))")
+# Bản cũ bị thay = có bản nào ĐỨNG SAU nó trong dây (không chỉ bản kế) đã tới ngày bắt đầu ⇒ mỗi dây nhiều nhất một bản đang dùng, dù bản chờ ở giữa chưa tới ngày.
+# Tính lúc đọc, không sửa ngày của bản nào ⇒ dời ngày bản mới về sau thì bản cũ tự dùng lại, xoá bản mới thì bản cũ dùng lại (xoá bản ở giữa thì hai đầu nối lại); mig 139 chặn hai bản cùng thay một bản. Bản thay phải cùng kệ (_supersede) ⇒ ai đọc bản cũ cũng thấy bản thay.
+SUCCEEDED = ("EXISTS (WITH RECURSIVE later(id, since) AS (SELECT n.id, n.effective_from FROM kb.documents n WHERE n.supersedes_id = d.id "
+             "UNION SELECT n.id, n.effective_from FROM kb.documents n JOIN later ON n.supersedes_id = later.id) "
+             "SELECT 1 FROM later WHERE since IS NULL OR since <= core.today())")
 CURRENT = ("(d.effective_from IS NULL OR d.effective_from <= core.today()) "
            "AND (d.effective_to IS NULL OR d.effective_to >= core.today()) AND NOT " + SUCCEEDED)
 STATE_SQL = (f"""CASE WHEN {SUCCEEDED} THEN 'superseded'
@@ -489,7 +490,10 @@ async def delete_document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     await _in_house(ctx, inp.document_id)
     title = await ctx.val("SELECT title FROM kb.documents WHERE id = %s", (inp.document_id,))
     original = await ctx.val("SELECT file_id FROM kb.documents WHERE id = %s", (inp.document_id,))
+    ends = await ctx.one("SELECT d.supersedes_id AS before, n.id AS after FROM kb.documents d JOIN kb.documents n ON n.supersedes_id = d.id WHERE d.id = %s", (inp.document_id,))
     await ctx.exec("DELETE FROM kb.documents WHERE id = %s", (inp.document_id,))
+    if ends and ends["before"]:      # xoá bản ở giữa: bản sau thay thẳng bản trước, kẻo dây đứt làm đôi và cả hai cùng "đang dùng"
+        await ctx.exec("UPDATE kb.documents SET supersedes_id = %s WHERE id = %s", (ends["before"], ends["after"]))
     if original is not None:
         await files.release(ctx, original)   # mục mất hẳn ⇒ tệp chờ vòng dọn theo thời hạn lưu (0122 §5)
     return {"document_id": inp.document_id, "subject": {"label": f"Tài liệu “{title}”", "open": None}}
@@ -1559,11 +1563,9 @@ m.screens("settings", (
 
 @m.search("search_documents", "Tài liệu", resource="kb.common", rank=40)
 async def search_documents(ctx: Ctx, inp: registry.SearchIn) -> list[dict[str, Any]]:
-    """Tên tài liệu đang dùng (chưa hết hạn, chưa bị bản mới thay) — chỉ kệ người tìm đọc được (RLS); có dấu hay không, từng từ."""
+    """Tên tài liệu ĐANG DÙNG, cùng một luật hiệu lực với ``kb.search`` — chỉ kệ người tìm đọc được (RLS); có dấu hay không, từng từ. Bản chưa tới ngày xem ở màn Tệp, có nhãn."""
     t = SearchTerms(inp.q)
-    rows = await ctx.all(f"""SELECT d.id, d.title, d.kind, d.effective_to FROM kb.documents d
-                             WHERE {t.match("d.title")} AND (d.effective_to IS NULL OR d.effective_to >= core.today())
-                               AND NOT EXISTS (SELECT 1 FROM kb.documents n WHERE n.supersedes_id = d.id)
+    rows = await ctx.all(f"""SELECT d.id, d.title, d.kind, d.effective_to FROM kb.documents d WHERE {t.match("d.title")} AND {CURRENT}
                              ORDER BY {t.rank("d.title")}, d.updated_at DESC LIMIT %(_n)s""", t.params)
     return [{"title": r["title"], "subtitle": KINDS.get(r["kind"], r["kind"]), "tone": "muted",
              "open": {"query": "kb.document", "input": {"document_id": str(r["id"])}}} for r in rows]

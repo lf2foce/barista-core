@@ -21,12 +21,12 @@ import io
 import logging
 import secrets
 from collections import OrderedDict
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -699,7 +699,7 @@ async def _switches(ctx: Ctx) -> tuple[bool, bool]:
 
 def _said(r: dict[str, Any], now: dict[str, Any] | None, switches: tuple[bool, bool]) -> dict[str, Any]:
     """Một lượt gửi, kèm tình trạng của tài liệu gốc lúc này (``now``: dòng hỏi module; None = không còn)."""
-    return {**{k: v for k, v in r.items() if k not in ("doc_kind", "doc_id", "stamp")}, "id": str(r["id"]), "kind": r["doc_kind"], "document_id": str(r["doc_id"]), "take_label": TAKES[r["take"]],
+    return {**{k: v for k, v in r.items() if k not in ("doc_kind", "doc_id", "stamp", "at")}, "id": str(r["id"]), "kind": r["doc_kind"], "document_id": str(r["doc_id"]), "take_label": TAKES[r["take"]],
             "old": now is not None and now["stamp"] != r["stamp"], "gone": now is None, "paused": not switches[r["anyone"]], "hold": now["hold"] if now else ""}
 
 
@@ -719,54 +719,96 @@ async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
             "no_open_link": await _no_open_link(ctx, doc), "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
 
 
+class Since(BaseModel):
+    """Dòng cuối cùng của trang trước trong một sổ chia sẻ (giờ chia giảm dần, rồi mã)."""
+    at: datetime
+    id: UUID
+
+
+class GivenIn(Input):
+    q: str = field("Tìm theo tên tài liệu hoặc người nhận", "", max_length=200)
+    limit: int = field("Số dòng", 100, ge=1, le=200)
+    after: Since | None = field("Trang tiếp", None, hidden=True, help="Ô ``next`` của trang trước")
+
+
+async def _book(ctx: Ctx, sql: LiteralString, args: dict[str, Any], inp: GivenIn, look: Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any] | None]]], *, whole: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Một trang của sổ chia sẻ. ``sql`` trả (at, id, …); ``look`` hỏi lại module từng đoạn, dòng nào không còn xem được hay không khớp thì None. Đọc tới khi ĐỦ một trang hoặc hết sổ:
+    dòng bị bỏ không làm trang ngắn đi, và lượt chia cũ đến đâu cũng tìm ra. ``whole``: lấy hết (đã hỏi đích danh từng tài liệu)."""
+    out: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    at = inp.after
+    while whole or len(out) <= inp.limit:
+        rows = await ctx.all("SELECT * FROM (" + sql + ") b WHERE (%(at)s::timestamptz IS NULL OR (b.at, b.id) < (%(at)s, %(at_id)s::uuid)) ORDER BY b.at DESC, b.id DESC LIMIT %(n)s",
+                             {**args, "at": at.at if at else None, "at_id": at.id if at else None, "n": FIND_MAX})
+        out += [(r, d) for r, d in zip(rows, await look(rows), strict=True) if d is not None]
+        if len(rows) < FIND_MAX:
+            break
+        at = Since(at=rows[-1]["at"], id=rows[-1]["id"])
+    page = out if whole else out[:inp.limit]
+    return [d for _, d in page], {"at": page[-1][0]["at"], "id": page[-1][0]["id"]} if len(out) > len(page) else None
+
+
+class SharedIn(GivenIn):
+    refs: list[Named] | None = field("Đúng các tài liệu này", None, hidden=True, max_length=500, help="Bỏ qua ``limit``")
+    source: str | None = field("Nơi lưu bản gốc", None, hidden=True, max_length=40)
+    type: TypeOf | None = field("Loại tệp", None, hidden=True)
+
+
 @m.query("shared_with_me", resource=None, title="Tài liệu đồng nghiệp chia sẻ với tôi", agent="deny", category="core")
-async def shared_with_me(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def shared_with_me(ctx: Ctx, inp: SharedIn) -> dict[str, Any]:
     """Tên và ngày sửa hỏi lại tại chỗ bằng quyền người chia: họ mất quyền, hay tài liệu đã xoá, thì dòng tự biến mất."""
-    rows = await ctx.all("""SELECT s.doc_kind, s.doc_id, s.shared_by, s.note, s.created_at, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
-                            WHERE s.user_id = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 200""")
-    seen: dict[tuple[UUID, str, str], dict[str, Any]] = {}
-    for by in {r["shared_by"] for r in rows}:
-        who = await ctx.principal_of(by)
-        if who is None:
-            continue
-        for kind in {r["doc_kind"] for r in rows if r["shared_by"] == by} & registry.DOCUMENTS.keys():
-            for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in rows if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=200):
-                seen[(by, kind, d["id"])] = d
-    out = []
-    for r in rows:
-        if d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"]))):
-            out.append({**d, "mine": False, "open": None, "about": "", "from": r["name"], "note": r["note"], "shared_at": r["created_at"]})
-    return {"documents": out}
+    ask: dict[str, Any] = {"q": inp.q, "source": inp.source, "exts": list(TYPES[inp.type]) if inp.type else None}
+    whos: dict[UUID, Principal | None] = {}
+
+    async def look(rows: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+        seen: dict[tuple[UUID, str, str], dict[str, Any]] = {}
+        for by, kind in {(r["shared_by"], r["doc_kind"]) for r in rows if r["doc_kind"] in registry.DOCUMENTS}:
+            if by not in whos:
+                whos[by] = await ctx.principal_of(by)
+            if (who := whos[by]) is not None:
+                seen |= {(by, kind, d["id"]): d for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in rows if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=FIND_MAX, **ask)}
+        return [{**d, "mine": False, "open": None, "about": "", "from": r["name"], "note": r["note"], "shared_at": r["at"]} if (d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"])))) else None for r in rows]
+
+    docs, more = await _book(ctx, """SELECT s.id, s.created_at AS at, s.doc_kind, s.doc_id, s.shared_by, s.note, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
+                                     WHERE s.user_id = core.me() AND s.revoked_at IS NULL AND (%(refs)s::text[] IS NULL OR s.doc_kind || '|' || s.doc_id = ANY(%(refs)s))""",
+                             {"refs": None if inp.refs is None else [f"{r.kind}|{r.id}" for r in inp.refs]}, inp, look, whole=inp.refs is not None)
+    return {"documents": docs, "next": more}
 
 
 @m.query("shared_by_me", resource=None, title="Tài liệu tôi đang chia cho đồng nghiệp", agent="deny", category="core")
-async def shared_by_me(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def shared_by_me(ctx: Ctx, inp: GivenIn) -> dict[str, Any]:
     """Mỗi tài liệu một dòng, kèm những ai đang xem được. Tài liệu đã xoá hoặc mình không còn thấy ⇒ không hiện (người được chia cũng không mở được nữa)."""
-    rows = await ctx.all("""SELECT s.id, s.doc_kind, s.doc_id, s.created_at, u.name, u.email FROM core.document_shares s JOIN core.users u ON u.id = s.user_id
-                            WHERE s.shared_by = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 500""")
-    people: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for r in rows:
-        people.setdefault((r["doc_kind"], str(r["doc_id"])), []).append({"share_id": str(r["id"]), "name": r["name"], "email": r["email"], "shared_at": r["created_at"]})
-    out = []
-    for kind in {k for k, _ in people} & registry.DOCUMENTS.keys():
-        for part in batched([UUID(i) for k, i in people if k == kind], FIND_MAX, strict=False):
-            out += [{**d, "people": people[(kind, d["id"])]} for d in await _find(ctx, kind, ctx.p, ids=list(part), limit=FIND_MAX)]
-    return {"documents": sorted(out, key=lambda d: d["people"][0]["shared_at"], reverse=True)}
+    async def look(rows: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+        seen: dict[tuple[str, str], dict[str, Any]] = {}
+        for kind in {r["doc_kind"] for r in rows} & registry.DOCUMENTS.keys():
+            for named, q in ((True, ""), (False, inp.q)):      # khớp tên người nhận thì lấy, còn lại phải khớp tên tài liệu
+                if ids := [r["id"] for r in rows if r["doc_kind"] == kind and r["named"] == named]:
+                    seen |= {(kind, d["id"]): d for d in await _find(ctx, kind, ctx.p, ids=ids, limit=FIND_MAX, q=q)}
+        return [{**d, "people": r["people"]} if (d := seen.get((r["doc_kind"], str(r["id"])))) else None for r in rows]
+
+    docs, more = await _book(ctx, """SELECT s.doc_id AS id, max(s.created_at) AS at, s.doc_kind, bool_or(strpos(core.vn_fold(u.name || ' ' || u.email), core.vn_fold(%(q)s)) > 0) AS named,
+                                            jsonb_agg(jsonb_build_object('share_id', s.id, 'name', u.name, 'email', u.email, 'shared_at', s.created_at) ORDER BY s.created_at DESC) AS people
+                                     FROM core.document_shares s JOIN core.users u ON u.id = s.user_id WHERE s.shared_by = core.me() AND s.revoked_at IS NULL GROUP BY s.doc_kind, s.doc_id""",
+                             {"q": inp.q.strip()}, inp, look)
+    return {"documents": docs, "next": more}
 
 
 @m.query("sent_documents", resource=None, title="Tài liệu tôi đã gửi ra ngoài", agent="deny", category="core")
-async def sent_documents(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    rows = await ctx.all(f"SELECT {_SEND_COLS} FROM core.document_sends WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 200")
+async def sent_documents(ctx: Ctx, inp: GivenIn) -> dict[str, Any]:
+    async def all_(rows: list[dict[str, Any]]) -> list[dict[str, Any] | None]:      # tài liệu gốc không còn thì lượt gửi vẫn hiện, để biết link đã dừng
+        return [*rows]
+
+    rows, more = await _book(ctx, f"""SELECT {_SEND_COLS}, created_at AS at FROM core.document_sends WHERE revoked_at IS NULL
+                                      AND (%(q)s = '' OR strpos(core.vn_fold(title || ' ' || email || ' ' || label), core.vn_fold(%(q)s)) > 0)""", {"q": inp.q.strip()}, inp, all_)
     now: dict[tuple[str, str], dict[str, Any]] = {}
     for kind in {r["doc_kind"] for r in rows} & registry.DOCUMENTS.keys():
-        now |= {(kind, d["id"]): d for d in await _find(ctx, kind, ctx.p, ids=[r["doc_id"] for r in rows if r["doc_kind"] == kind], limit=200)}
+        now |= {(kind, d["id"]): d for d in await _find(ctx, kind, ctx.p, ids=list({r["doc_id"] for r in rows if r["doc_kind"] == kind}), limit=FIND_MAX)}
     events: dict[str, list[dict[str, Any]]] = {}
     for e in await ctx.all("""SELECT send_id, what, device, at FROM (SELECT e.*, row_number() OVER (PARTITION BY send_id ORDER BY at DESC) AS n FROM core.document_send_events e
                               WHERE send_id = ANY(%s)) x WHERE n <= 12 ORDER BY at DESC""", ([r["id"] for r in rows],)):
         events.setdefault(str(e["send_id"]), []).append({"what": e["what"], "device": e["device"], "at": e["at"]})
     switches = await _switches(ctx)
     return {"sends": [{**_said(r, now.get((r["doc_kind"], str(r["doc_id"]))), switches), "kind_label": registry.DOCUMENTS[r["doc_kind"]].label if r["doc_kind"] in registry.DOCUMENTS else "", "events": events.get(str(r["id"]), [])}
-                      for r in rows]}
+                      for r in rows], "next": more}
 
 
 # ── Người ngoài: mở link ⇒ xin mã ⇒ nhập mã ⇒ xem trang / tải về ──
