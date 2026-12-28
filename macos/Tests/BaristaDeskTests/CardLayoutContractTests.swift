@@ -92,6 +92,14 @@ final class CardGridTests: XCTestCase {
         XCTAssertEqual(CardGrid.lines([6, 6, 12]), [[0, 1], [2]])
     }
 
+    /// Thẻ chỉ có một biểu đồ từng bị bóp còn nửa bề ngang ở mọi khổ màn hình (28/12/2026).
+    func testLastOddChartFillsTheRow() {
+        XCTAssertEqual(CardGrid.chartSpans(1), [12])
+        XCTAssertEqual(CardGrid.chartSpans(2), [6, 6])
+        XCTAssertEqual(CardGrid.effectiveSpans(CardGrid.chartSpans(3), width: 1200), [6, 6, 12])
+        XCTAssertEqual(CardGrid.effectiveSpans(CardGrid.chartSpans(1), width: 360), [12])
+    }
+
     func testKpisShareOneRowAndBalanceLines() {
         XCTAssertEqual(CardGrid.kpiPerLine(count: 6, width: 1100, spacing: 10), 6)    // ≤ 6 ô cùng một hàng khi đủ rộng
         XCTAssertEqual(CardGrid.kpiPerLine(count: 6, width: 640, spacing: 10), 3)     // vừa 4 ⇒ 3 + 3, không 4 + 2
@@ -108,6 +116,13 @@ final class CardGridTests: XCTestCase {
         XCTAssertGreaterThan(narrow.reach, 0)
         XCTAssertGreaterThan(XLabels.fit(branches + branches + branches + branches, plotWidth: 300).every, 1)   // 20 cột / 300pt ⇒ cách cột
         XCTAssertFalse(XLabels.fit(["T1", "T2", "T3"], plotWidth: 300).angled)
+        // 30 ngày trên điện thoại: nhãn cách đều, ngày mới nhất luôn có nhãn, nhãn đầu không bị mép trái cắt
+        let days = XLabels.fit(Array(repeating: "29/11", count: 30), plotWidth: 260)
+        let shown = (0..<30).filter(days.shows)
+        XCTAssertFalse(days.angled)
+        XCTAssertEqual(shown.last, 29)
+        XCTAssertEqual(Set(zip(shown, shown.dropFirst()).map { $1 - $0 }), [days.every])
+        XCTAssertGreaterThanOrEqual((Double(shown[0]) + 0.5) * 260 / 30, 5 * XLabels.charWidth / 2)
         XCTAssertEqual(ChartFmt.cut("Không thuộc chi nhánh nào cả hết", 24).count, 24)
     }
 

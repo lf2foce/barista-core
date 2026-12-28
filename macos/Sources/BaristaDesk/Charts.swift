@@ -115,16 +115,27 @@ enum XLabels {
     /// Bề ngang tối thiểu mỗi cột cho một nhãn nghiêng (chiều cao dòng chữ / sin 45°) — hẹp hơn ⇒ cách cột hiện nhãn.
     static let angledStep = 18.0
 
-    /// ``angled``: nhãn nghiêng; ``every``: hiện 1 nhãn mỗi ``every`` cột; ``reach``: nhãn ĐẦU vươn sang trái quá tâm cột bao xa (đệm trái biểu đồ).
-    struct Fit: Equatable { let angled: Bool; let chars: Int; let extra: Double; var every = 1; var reach = 0.0 }
+    /// ``angled``: nhãn nghiêng; ``every``: hiện 1 nhãn mỗi ``every`` cột, bắt đầu từ cột ``start``; ``reach``: nhãn ĐẦU vươn sang trái quá tâm cột
+    /// bao xa (đệm trái biểu đồ).
+    struct Fit: Equatable {
+        let angled: Bool; let chars: Int; let extra: Double; var every = 1; var start = 0; var reach = 0.0
+        func shows(_ i: Int) -> Bool { i >= start && (i - start) % every == 0 }
+    }
 
     static func fit(_ labels: [String], plotWidth: Double) -> Fit {
         let longest = labels.map(\.count).max() ?? 0
         guard !labels.isEmpty, plotWidth > 0, plotWidth.isFinite else { return Fit(angled: false, chars: maxChars, extra: 0) }
         let per = plotWidth / Double(labels.count)
         if Double(longest) * charWidth + 6 <= per { return Fit(angled: false, chars: longest, extra: 0) }
-        // nhãn ngắn mà nhiều (12 tháng "T01/26"): vẫn ngang, Swift Charts tự bỏ bớt nhãn xen kẽ (greedy) — không cần nghiêng
-        if longest <= 7 { return Fit(angled: false, chars: longest, extra: 0) }
+        // nhãn ngắn mà nhiều (12 tháng "T01/26", 30 ngày "29/11"): vẫn ngang, cách đều; đếm từ cột CUỐI (mới nhất luôn có nhãn), bỏ nhãn đầu nếu chữ
+        // lấn ra ngoài mép trái
+        if longest <= 7 {
+            let need = Double(longest) * charWidth + 6
+            let every = max(1, Int((need / per).rounded(.up)))
+            var start = (labels.count - 1) % every
+            if (Double(start) + 0.5) * per < need / 2, start + every < labels.count { start += every }
+            return Fit(angled: false, chars: longest, extra: 0, every: every, start: start)
+        }
         let chars = min(longest, angledChars)
         let every = max(1, Int((angledStep / per).rounded(.up)))
         let first = Double(min(labels[0].count, chars)) * charWidth * slant
@@ -357,11 +368,13 @@ struct ChartCard: View, Equatable {
 
     private var xAxis: some AxisContent {
         let fit = xFit
+        // chọn nhãn BÊN TRONG từng vạch: Swift Charts (iOS 27) bỏ qua ``values:`` của trục chữ, vẫn xét đủ mọi cột rồi tự bỏ bớt không đều
+        func shown(_ v: AxisValue) -> String? { v.as(String.self).flatMap { fit.shows(block.labels.firstIndex(of: $0) ?? 0) ? $0 : nil } }
         return AxisMarks { v in
             if fit.angled {
                 // góc phải-trên của nhãn đặt ở vạch cột rồi xoay quanh góc đó ⇒ chữ chạy chéo xuống trái, đuôi chữ chạm đúng cột
                 AxisValueLabel(anchor: .topTrailing, collisionResolution: .disabled) {
-                    if let s = v.as(String.self), (block.labels.firstIndex(of: s) ?? 0) % fit.every == 0 {
+                    if let s = shown(v) {
                         let slanted = Text(ChartFmt.cut(s, fit.chars)).fixedSize().rotationEffect(.degrees(-45), anchor: .topTrailing)
                         #if os(macOS)
                         // phép xoay không tính vào bố cục: không chừa chiều cao thì chữ nghiêng bị cắt
@@ -372,8 +385,8 @@ struct ChartCard: View, Equatable {
                     }
                 }
             } else {
-                AxisValueLabel(collisionResolution: .greedy(minimumSpacing: 4)) {
-                    if let s = v.as(String.self) { Text(s).lineLimit(1) }
+                AxisValueLabel(collisionResolution: .disabled) {
+                    if let s = shown(v) { Text(s).lineLimit(1).fixedSize() }
                 }
             }
         }
@@ -774,7 +787,7 @@ struct ChartGrid: View {
     let blocks: [ChartBlock]
 
     var body: some View {
-        SpanGrid(spans: blocks.indices.map { _ in 6 }, spacing: 12) {
+        SpanGrid(spans: CardGrid.chartSpans(blocks.count), spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in ChartCard(block: b).equatable() }
         }
     }
