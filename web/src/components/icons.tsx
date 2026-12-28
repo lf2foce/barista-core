@@ -3,7 +3,7 @@ import {
   RefreshCw,
   ArrowLeftRight, ArrowUpRight, Banknote, Building, Building2, BookOpen, CalendarDays, CalendarRange, ChartBar, ChartLine, CheckCheck,
   CircleCheck, Clock, FileText, FileType, Gauge, GitBranch, Grid3x3, LayoutGrid, ListChecks, ListTodo, Lock, LockKeyhole, Megaphone, MessagesSquare,
-  Percent, Search, ShieldCheck, Signpost, Sparkles, Sun, WandSparkles, Palette, TriangleAlert, Upload, UserRoundCog, UserSquare, Users, Wallet, Waypoints, Columns3,
+  Percent, Search, ShieldCheck, Signpost, Leaf, Sparkles, Sun, WandSparkles, Palette, TriangleAlert, Upload, UserRoundCog, UserSquare, Users, Wallet, Waypoints, Columns3,
   Inbox, Layers, Receipt, Settings2, History, Mail, Bell, House, GraduationCap, CalendarClock, SlidersHorizontal, Undo2, ScrollText,
   BookText, Brain, Briefcase, ChartBarBig, Settings, Send, Stethoscope, Paperclip, ToggleRight, SquarePen, Files, Hourglass,
   AppWindow, ArrowRightLeft, ShoppingBag, Zap, Book, CalendarPlus, ShoppingCart, ChartPie, ClipboardCheck, ShieldAlert, Folder, SquareFunction,
@@ -95,6 +95,7 @@ const MAP: Record<string, LucideIcon> = {
   "switch.2": ToggleRight,
   "rectangle.and.pencil.and.ellipsis": SquarePen,   // Trường riêng của công ty (0060)
   sparkles: Sparkles,
+  "leaf.fill": Leaf,
   "wand.and.stars": WandSparkles,
   paintpalette: Palette,
   "exclamationmark.triangle": TriangleAlert,

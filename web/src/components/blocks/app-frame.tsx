@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useDesk } from "@/components/desk/desk-context";
+import { screenItemId, useDesk } from "@/components/desk/desk-context";
 import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
 import { ShareDialog } from "@/components/blocks/share-dialog";
@@ -82,7 +82,7 @@ export function AppFrameBlock({
   const shared = useRef(false);
 
   const ws = desk.manifest?.workspaces.find((w) => w.key === block.module);
-  const otherScreens = ws?.screens.filter((s) => s.query !== block.app) ?? [];
+  const otherScreens = ws?.screens.filter((s) => screenItemId(s) !== desk.activeId) ?? [];   // trừ màn đang đứng; gói tự vẽ trọn một màn thì không còn gì để mở menu
 
   useEffect(() => {
     let alive = true;
@@ -266,7 +266,7 @@ export function AppFrameBlock({
           >
             <ChevronLeft className="size-4" aria-hidden />
           </button>
-        ) : (
+        ) : otherScreens.length === 0 ? null : (
           <DropdownMenu>
             <DropdownMenuTrigger
               className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
