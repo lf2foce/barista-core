@@ -604,7 +604,7 @@ class ForSource(Input):
              "công ty) — số tiền, hạn, đã thu của đúng các đợt đó, không bên khác; thẻ đối tượng và báo cáo min_scope=\"all\" của gói nguồn — 0164: cùng cách, "
              "chỉ mã người xem thấy qua RLS của gói khi công ty bật công tắc; trước khi huỷ gói bán: đợt đã thu của gói sắp huỷ. Gói nguồn cũng "
              "hỏi MỌI khoản phí của nguồn mình trong công ty (tham chiếu \"\") — màn / ô chọn khoản phí (quyền Kế toán), đối chiếu phí (chỉ kiểm acct read), bộ "
-             "kiểm hồ sơ, sức khoẻ, dòng tiền, chặn tắt gói. Trả từng khoản: id, code, source, source_ref, label, party, nature, số tiền "
+             "kiểm hồ sơ, sức khoẻ, dòng tiền, chặn tắt gói. Trả từng khoản: id, code, source, source_ref, label, party_id (bên nợ đã ghi — lập lại khoản của chính nguồn đó thì truyền lại mã này, không dò theo tên), party, nature, số tiền "
              "(amount / fee / paid), issued_on, due_on, status, created_at, last_paid_at, invoice_no / invoice_on (các số hoá đơn còn hiệu lực, cách nhau dấu phẩy / ngày lập sớm nhất — đọc từ dòng hoá đơn, 0286), category (mục khoản thu — api 1.54), "
              "vat_vnd (thuế GTGT trên hoá đơn đã ghi thuế còn hiệu lực, sau điều chỉnh) và paid_net_vnd (phần đã thu chưa gồm thuế, chia theo tỉ lệ — gói tính "
              "hoa hồng / doanh thu theo tiền thu chưa thuế — 0286), invoiced (từng dòng hoá đơn còn hiệu lực của khoản: [{on, base_vnd}] — giá trước thuế, "
@@ -619,7 +619,7 @@ async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
     # Hồ sơ đơn lẻ vẫn dùng chỉ mục theo khoản. So khớp thuế với acct.receivable_vat trong kiểm thử.
     if "" in inp.ref_prefixes:
         rows = await ctx.all(
-            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
+            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party_id, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
                       r.status, r.created_at, coalesce(b.invoice_no, '') AS invoice_no, b.invoice_on, r.category,
                       paid.last_paid_at, coalesce(b.vat_vnd, 0) AS vat_vnd, coalesce(b.invoiced, '[]'::jsonb) AS invoiced
                FROM acct.receivables r
@@ -640,7 +640,7 @@ async def receivables_for(ctx: Ctx, inp: ForSource) -> list[dict[str, Any]]:
                WHERE starts_with(r.source, %s) AND r.source_ref IS NOT NULL ORDER BY r.due_on, r.source_ref""", (inp.source_prefix,))
     else:
         rows = await ctx.all(
-            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
+            """SELECT r.id, r.code, r.source, r.source_ref, r.label, r.party_id, r.party, r.nature, r.amount_vnd, r.fee_vnd, r.paid_vnd, r.issued_on, r.due_on,
                       r.status, r.created_at, """ + INVOICE_LIST + """ AS invoice_no, """ + INVOICE_ON + """ AS invoice_on, r.category,
                       (SELECT max(p.created_at) FROM acct.payments p WHERE p.receivable_id = r.id) AS last_paid_at, acct.receivable_vat(r.id) AS vat_vnd,
                       """ + INVOICED + """ AS invoiced
