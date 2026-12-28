@@ -3,6 +3,7 @@
 import base64
 import re
 from typing import Any, Literal
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
@@ -11,6 +12,7 @@ from barista.kernel import background, clock, company_settings, extra_fields, op
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
 from barista.kernel.text import code_from_name
 from barista.modules.admin.base import _enabled, _forget_vocab, m
+from barista.modules.admin.setup import confirm_switch
 
 # ── Câu hỏi cấu hình khi đưa công ty vào dùng (``Pack(questions=…)`` + cài đặt công ty 0128) — người và agent cấu hình cùng đọc ──
 
@@ -39,12 +41,13 @@ async def config_questions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     hints = {r["role"]: r["n"] for r in await ctx.all("SELECT role, count(*) AS n FROM core.role_hints GROUP BY role")}
     rows = []
     for pack, q in registry.questions(on):
-        rows.append({"id": q.key, "topic": q.topic or registry.pack_title(pack), "ask": q.ask,
+        rows.append({"id": q.key, "pack": pack, "choices": dict(q.options), "topic": q.topic or registry.pack_title(pack), "ask": q.ask,
                      "options": " · ".join(f"{v}: {m_}" for v, m_ in q.options), "default": q.default, "why": q.why, "decider": q.decider,
                      "current": await _current(ctx, q.key, settings, grants, hints), "command": q.command, "key": q.key})
     for k, st in company_settings.SETTINGS.items():
         if registry.MODULE_PACK.get(st.module, "base") in on:
-            rows.append({"id": f"setting:{k}", "topic": "Cài đặt công ty", "ask": st.label + "?", "options": f"on: {st.help} · off: không",
+            rows.append({"id": f"setting:{k}", "pack": registry.MODULE_PACK.get(st.module, "base"),
+                         "choices": {"on": "Bật", "off": "Tắt"}, "topic": "Cài đặt công ty", "ask": st.label + "?", "options": f"on: {st.help} · off: không",
                          "default": "on" if st.default else "off", "why": "Mặc định của gói " + registry.pack_title(registry.MODULE_PACK.get(st.module, "base")),
                          "decider": "quản trị", "current": "on" if settings.get(k, st.default) else "off", "command": "admin.set_setting",
                          "key": f"setting:{k}"})
@@ -240,7 +243,7 @@ async def settings_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                                                          tones={"on": "green", "off": "gray"}),
                            ui.col("help", "Khi bật", width=380), ui.col("pack", "Gói"),
                            ui.col("set", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
-                    title="Cài đặt công ty", note="Công tắc của các gói đang bật. Đổi có hiệu lực từ lần tới việc đó xảy ra; không sửa thứ đã tạo.")
+                    title="Cài đặt công ty", note="Xem tác động trước khi đổi. Một số báo cáo tính lại cả kỳ trước theo lựa chọn hiện tại.")
 
 
 class SetSetting(Input):
@@ -248,11 +251,17 @@ class SetSetting(Input):
     enabled: bool = field("Bật", True)
 
 
+class SettingChoice(SetSetting):
+    setup_preview_id: UUID | None = field("Phương án thiết lập", None, hidden=True)
+
+
 @m.command("set_setting",
            purpose="Bật hoặc tắt một công tắc nghiệp vụ của công ty cho khớp cách công ty làm việc.", reversible="Bật / tắt lại công tắc này",
            resource="core.admin", action="manage", title="Đổi cài đặt công ty", agent="propose", category="setup")
-async def set_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
+async def set_setting(ctx: Ctx, inp: SettingChoice) -> dict[str, Any]:
     """Bật / tắt một công tắc của gói đang bật (0128). Trợ lý chỉ đề xuất — người quản trị bấm mới đổi."""
+    if inp.setup_preview_id:
+        await confirm_switch(ctx, inp.setup_preview_id, inp.key, inp.enabled)
     return await _apply_setting(ctx, inp)
 
 

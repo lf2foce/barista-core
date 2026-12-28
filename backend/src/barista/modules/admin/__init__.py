@@ -19,6 +19,7 @@ from barista.modules.admin import (  # noqa: F401 — nạp để khai lệnh / 
     rules,
     screens,
     settings,
+    setup,
     store,
 )
 from barista.modules.admin.base import m

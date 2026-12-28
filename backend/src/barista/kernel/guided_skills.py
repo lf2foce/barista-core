@@ -84,6 +84,15 @@ async def baseline(ctx: Ctx, key: str) -> tuple[str, Row | None, Row | None]:
     return f"{version}/{active['version'] if active else 0}/{token}", active, draft
 
 
+async def save_preview(ctx: Ctx, key: str, baseline_id: str, proposal: Row) -> str:
+    """One private preview per tenant, author and template. Only validated choices, never the raw interview."""
+    pid = await ctx.val("""INSERT INTO core.skill_previews (key,baseline,proposal) VALUES (%s,%s,%s)
+                           ON CONFLICT (tenant_id,owner_id,key) DO UPDATE SET id=gen_random_uuid(), baseline=excluded.baseline,
+                           proposal=excluded.proposal, created_at=now() RETURNING id""",
+                        (key, baseline_id, Jsonb(proposal)))
+    return str(pid)
+
+
 async def mine(ctx: Ctx, pid: UUID) -> Row:
     r = await ctx.one("""SELECT key, baseline, proposal FROM core.skill_previews
                          WHERE id=%s AND owner_id=core.me() AND created_at > now() - interval '1 day'""", (pid,))
@@ -154,10 +163,7 @@ async def design(ctx: Ctx, inp: Answers) -> Row:
     before = await state(ctx, inp)
     if before != ctx.prepared["before"]:
         raise Conflict("Cấu hình vừa đổi. Hãy xem lại.")
-    pid = await ctx.val("""INSERT INTO core.skill_previews (key,baseline,proposal) VALUES (%s,%s,%s)
-                           ON CONFLICT (tenant_id,owner_id,key) DO UPDATE SET id=gen_random_uuid(), baseline=excluded.baseline,
-                           proposal=excluded.proposal, created_at=now() RETURNING id""",
-                        (inp.key, before["baseline"], Jsonb(ctx.prepared["proposal"])))
+    pid = await save_preview(ctx, inp.key, before["baseline"], ctx.prepared["proposal"])
     return {"preview_id": str(pid), "summary": "Đã tạo bản xem thử riêng. Chưa thay đổi quy trình."}
 
 

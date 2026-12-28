@@ -19,6 +19,8 @@ _STORE_SCREENS = (
     Screen("settings", "Cài đặt công ty", "switch.2", "admin.settings",
            row_actions=(A("admin.set_setting", "Bật", bind={"key": "id"}, preset={"enabled": True}, when={"state": ["off"]}, style="primary"),
                         A("admin.set_setting", "Tắt", bind={"key": "id"}, preset={"enabled": False}, when={"state": ["on"]}))),
+    Screen("company_setup", "Thiết lập theo gói", "questionmark.bubble", "admin.company_setup", tab_of="settings",
+           about="Trả lời câu hỏi của từng gói, xem phương án riêng và xác nhận từng thay đổi."),
     Screen("background", "Việc tự chạy", "clock.badge.checkmark", "admin.background",
            about="Những việc hệ thống tự làm không cần người bấm (nhắc hạn, gửi thư, kéo dữ liệu ngoài, luật tự động…) — mặc định tắt, bật từng việc.",
            row_actions=(A("admin.set_background", "Bật", bind={"job": "id"}, preset={"enabled": True}, when={"state": ["off"]}, style="primary"),
@@ -104,7 +106,7 @@ _ADMIN_SCREENS = (
 
 # Cài đặt và Vận hành có cùng nguồn khai báo màn. Giữ khoá màn để manifest dời ghim cũ sang phân hệ mới.
 _SETTINGS_GROUPS = {
-    "Hồ sơ công ty": ("profile", "brand", "settings", "legal_entities", "timezone", "country"),
+    "Hồ sơ công ty": ("profile", "brand", "settings", "company_setup", "legal_entities", "timezone", "country"),
     "Người & quyền": ("users", "teams", "permissions", "chains", "info_access", "role_rail"),
     "Gói & kết nối": ("packs",),
     "Trợ lý AI": ("agent", "agent_groups", "role_hints", "role_tools", "ai_tiers", "ai_role_tiers"),
