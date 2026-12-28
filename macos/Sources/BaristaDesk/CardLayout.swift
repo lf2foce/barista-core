@@ -30,6 +30,11 @@ enum CardGrid {
         return ws.map { _ in columns }
     }
 
+    /// Biểu đồ liền nhau không khai ``w``: hai cột; số lẻ (kể cả chỉ MỘT biểu đồ) ⇒ biểu đồ cuối trải hết hàng.
+    static func chartSpans(_ count: Int) -> [Int] {
+        (0..<count).map { count % 2 == 1 && $0 == count - 1 ? columns : columns / 2 }
+    }
+
     /// Chia các ô (theo span) thành dòng: cộng dồn ≤ 12.
     static func lines(_ spans: [Int]) -> [[Int]] {
         var out: [[Int]] = []
