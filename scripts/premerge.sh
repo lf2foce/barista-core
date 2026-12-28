@@ -2,7 +2,7 @@
 # Kiểm TRƯỚC KHI ĐẨY / GỘP main của lõi (DIEU-PHOI luật 2) — cùng các pha test của deploy/release.sh (deploy/checks.sh), chạy trên CÂY LÀM VIỆC hiện tại
 # (file đã theo dõi + file mới chưa bị .gitignore, kể cả sửa chưa commit), để gói vỡ vì thay đổi của lõi lộ ra TRƯỚC khi gộp, không phải lúc phát hành
 # (15/11/2026: một lượt phát hành dừng 4 lần ở test; một lần do lõi đổi chữ hướng dẫn MCP + phạm vi token làm vỡ 2 test của real_estate).
-#   bash scripts/premerge.sh <bản cài>               # BẮT BUỘC nêu bản cài: bảo thủ — chạm backend/src hoặc scripts/packkit tự chạy ĐỦ cả nhóm upgrade; chỉ bỏ upgrade khi đổi thuần web/docs/deploy/test ngoài upgrade
+#   bash scripts/premerge.sh <bản cài>               # BẮT BUỘC nêu bản cài: chỉ đổi mẫu thư đăng nhập từ mốc đã kiểm đủ thì kiểm các luồng dùng mã email. Các thay đổi backend/src khác chạy cả upgrade
 #   bash scripts/premerge.sh --full <bản cài>        # luôn chạy ĐỦ kể cả nhóm upgrade (tạo đủ dấu để release.sh không phải chạy lại Python)
 #   bash scripts/premerge.sh --no-upgrade <bản cài>  # bỏ qua nhóm upgrade khi lặp nhanh lúc dev (không ghi dấu tổng ⇒ release.sh vẫn chạy bù bắt buộc)
 #   bash scripts/premerge.sh --quick <bản cài>       # test lõi chỉ: test_meta / pack_surface / dummy_pack / upgrade + file test trùng tên module đã đổi
@@ -36,7 +36,8 @@ bash scripts/release_lock.sh || exit 3
 INSTANCE_FILE=$(python3 deploy/packs.py instance "$INSTANCE")
 # test chạy ở thư mục TẠM không có barista-ops bên cạnh ⇒ không thấy bản cài thật nào (17/11/2026: stock khai "gate": false làm hỏng test so render cũ
 # mà premerge vẫn xanh) — chỉ đường tới repo barista-ops đã dùng cho bản cài này
-export BARISTA_OPS_DIR="$(cd "$(dirname "$INSTANCE_FILE")/.." && pwd)"
+BARISTA_OPS_DIR="$(cd "$(dirname "$INSTANCE_FILE")/.." && pwd)"
+export BARISTA_OPS_DIR
 . deploy/checks.sh
 
 PACKS_REF=""
@@ -87,12 +88,22 @@ PY
 stage_tree "$SHIP/core.tar" "$INSTANCE_FILE" "$SHIP" "$WORK" "$PACKS_REF"
 CORE_DIGEST="$(tree_digest "$WORK" core)"   # dấu lõi riêng: release.sh bản cài KHÁC cùng lõi chỉ còn test gói của nó
 PACKS_DIGEST="$(tree_digest "$WORK" packs)"   # dấu riêng cho test gói (web / app / vận hành không tính) — cũng tính TRƯỚC khi test
+MAIL_BASE="$(tree_digest "$WORK" mailbase)"
 DIGEST="$(tree_digest "$WORK")"   # trước khi test (test tạo tệp tạm) — dấu cho release.sh khỏi chạy lại khi cùng nội dung
 echo "Kiểm cây làm việc $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + thay đổi chưa commit') trong $WORK"
 lap
 
 LABEL="premerge $INSTANCE $(git rev-parse --short HEAD)"
 NEED_UPGRADE=0
+if [ -z "$PACKS_REF" ] && [ "$FULL" = 0 ]; then
+  if stamp_ok "$DIGEST" "lõi + gói đủ"; then exit 0; fi
+  if stamp_ok "mailbase-$MAIL_BASE" "đã kiểm đủ ngoài mẫu thư"; then
+    PHASE="thư đăng nhập"; T_PHASE=$SECONDS
+    check_login_mail "$WORK" "$DIGEST" "$LABEL"
+    lap
+    exit 0
+  fi
+fi
 if [ "$QUICK" = 1 ]; then
   # file đổi so với điểm rẽ khỏi origin/main (kể cả chưa commit / chưa theo dõi) ⇒ file test trùng tên module
   BASE="$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)"
@@ -104,6 +115,7 @@ if [ "$QUICK" = 1 ]; then
     cands=()
     case "$f" in
       backend/tests/*test_*.py) cands=("$WORK/$f") ;;
+      backend/src/barista/mail_templates/*) cands=("${LOGIN_TESTS[@]/#/$WORK/backend/}") ;;
       backend/src/*.py) cands=("$WORK"/backend/tests/test_"$stem".py "$WORK"/backend/tests/test_"$stem"_*.py "$WORK"/backend/tests/standin/test_"$stem"*.py
                               "$WORK"/backend/tests/test_"${stem%%_*}".py) ;;   # mcp_server.py ⇒ cả test_mcp.py
       deploy/*.py) cands=("$WORK"/backend/tests/test_deploy_"$stem"*.py) ;;
@@ -160,4 +172,4 @@ if [ -z "$PACKS_REF" ]; then PACK_DIGEST="$PACKS_DIGEST"; fi   # cả --quick: d
 check_packs "$WORK" "$PACKS" "$PACK_DIGEST" "$LABEL"
 lap
 # dấu tổng "đã kiểm đủ" chỉ khi kiểm ĐỦ cả nhóm upgrade (không --quick, không --packs-main) — release.sh khi thấy dấu này sẽ bỏ qua toàn bộ Python
-if [ "$QUICK" = 0 ] && [ -z "$PACKS_REF" ] && [ "$NEED_UPGRADE" = 1 ]; then stamp_write "$DIGEST" "$LABEL"; fi
+if [ "$QUICK" = 0 ] && [ -z "$PACKS_REF" ] && [ "$NEED_UPGRADE" = 1 ]; then stamp_full "$DIGEST" "$MAIL_BASE" "$LABEL"; fi

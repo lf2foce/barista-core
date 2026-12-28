@@ -12,10 +12,11 @@
 #       cài mọi gói vào môi trường của WORK, test cấu trúc của lõi (tests/pack_guards.txt), rồi từng gói. Có <DIGEST>: ghi và dùng lại dấu
 #       guards-<DIGEST> cùng dấu từng gói pack-<khoá>-<DIGEST> ⇒ lỗi tạm thời ở 1 gói không mất công chạy lại lõi và các gói đã đạt trên cùng nội dung.
 #   drop_test_dbs                         xoá DB test mang mã lần chạy BARISTA_TEST_RUN_ID (gọi trong bẫy EXIT)
-#   tree_digest <WORK> [core|web|packs]   dấu nội dung (sha256) vừa dựng — gọi NGAY sau stage_tree, trước khi test. Mặc định: backend/ + deploy/ (gồm gói)
+#   tree_digest <WORK> [core|web|packs|mailbase]   dấu nội dung (sha256) vừa dựng — gọi NGAY sau stage_tree, trước khi test. Mặc định: backend/ + deploy/ (gồm gói)
 #       + mọi thứ khác test lõi đọc (scripts/packkit/, .agents/, web/src, macos/Sources, ios, 3 file docs/) + mọi file bản cài ở $BARISTA_OPS_DIR/instances;
 #       ``core``: như mặc định nhưng BỎ deploy/packs/ (bộ test lõi là hợp đồng của lõi, chạy khi CHƯA cài gói nào ⇒ không phụ thuộc gói); ``web``: web/
 #       ``packs``: chỉ thứ test gói dùng (backend/, gói, packkit, 3 file docs) ⇒ dấu guards-/pack-<khoá>- không đổi khi commit chỉ sửa web / app / vận hành
+#       CSS của web chỉ tính ở web. mailbase như mặc định nhưng giữ tên và bỏ nội dung 3 mẫu thư đăng nhập.
 #   stamp_ok <dấu> [<nhãn>] / stamp_write <dấu> <nhãn>   dấu "đã kiểm đủ": <dấu đủ> = lõi TOÀN BỘ + gói ở tag ghim; core-<dấu lõi> = check_core TOÀN BỘ;
 #       core-main-<dấu lõi> / core-upgrade-<dấu lõi> = từng tầng của lõi; guards-<dấu> / pack-<khoá>-<dấu> = cấu trúc + từng gói;
 #       web-<dấu web> = typecheck + lint + test của web. premerge.sh và release.sh đều bỏ chạy lại pha đã có dấu.
@@ -61,6 +62,7 @@ elif part == "packs":
     tops = ("backend", os.path.join("deploy", "packs"), os.path.join("deploy", "packs.py"), os.path.join("scripts", "packkit"))
 else:
     tops = ("backend", "deploy", os.path.join("scripts", "packkit"), ".agents", os.path.join("web", "src"), os.path.join("macos", "Sources"), "ios")
+mail = {"backend/src/barista/mail_templates/" + name for name in ("login.subject.txt", "login.txt", "login.html")}
 for top in tops:
     top_path = os.path.join(root, top)
     if os.path.isfile(top_path):
@@ -74,7 +76,14 @@ for top in tops:
         dirs[:] = sorted(x for x in dirs if x not in skip and not (part == "core" and d == os.path.join(root, "deploy") and x == "packs"))
         for f in sorted(files):
             p = os.path.join(d, f)
-            h.update(os.path.relpath(p, root).encode() + b"\0")
+            rel = os.path.relpath(p, root)
+            # Python chỉ quét mã client. Dấu web vẫn tính toàn bộ CSS.
+            if part != "web" and rel.startswith("web/src/") and rel.endswith(".css"):
+                continue
+            h.update(rel.encode() + b"\0")
+            if part == "mailbase" and rel in mail and not os.path.islink(p):
+                h.update(b"static-login-template\0")
+                continue
             with open(p, "rb") as fh:
                 h.update(hashlib.sha256(fh.read()).digest())
 if part != "web":
@@ -106,6 +115,23 @@ stamp_ok() {
 stamp_write() {
   mkdir -p "$CHECKS_STAMPS"
   echo "$2 — $(date '+%d/%m %H:%M')" > "$CHECKS_STAMPS/$1.ok"
+}
+
+# Chỉ tạo mốc này sau khi đủ lõi + upgrade + gói ghim. Kiểm hẹp không làm mới mốc.
+stamp_full() {
+  stamp_write "$1" "$3"
+  stamp_write "mailbase-$2" "$3"
+}
+
+LOGIN_TESTS=(tests/test_email_login.py tests/test_outside_people.py)
+
+check_login_mail() {
+  local work="$1" digest="$2" label="$3"
+  if stamp_ok "mail-$digest" "thư đăng nhập"; then return 0; fi
+  echo "Chỉ kiểm thư đăng nhập và các luồng dùng chung mã email"
+  prepare_env "$work" || return 1
+  (cd "$work/backend" && uv run --no-sync python -m pytest -q -n 1 "${LOGIN_TESTS[@]}") || return 1
+  stamp_write "mail-$digest" "$label"
 }
 
 # môi trường Python RIÊNG của WORK (đúng lockfile) — chỉ đồng bộ một lần trong cùng WORK

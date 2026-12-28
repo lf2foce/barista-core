@@ -600,3 +600,70 @@ def test_pack_stamp_ignores_web_app_and_ops_but_not_backend(tmp_path: Path) -> N
         now = packs()
         assert now != base, f
         base = now
+
+
+def test_login_templates_reuse_only_verified_non_mail_inputs(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    mail = work / "backend/src/barista/mail_templates"
+    mail.mkdir(parents=True)
+    env = {**os.environ, "BARISTA_OPS_DIR": str(tmp_path / "ops"), "BARISTA_CHECK_STAMPS": str(tmp_path / "stamps"), "FORCE_TESTS": "0"}
+
+    def digest(part: str) -> str:
+        return subprocess.check_output(["bash", "-ec", 'source deploy/checks.sh; tree_digest "$1" "$2"', "_", str(work), part],
+                                       cwd=REPO, env=env, text=True).strip()
+
+    for name in ("login.html", "login.txt", "login.subject.txt"):
+        (mail / name).write_text("old")
+    base = digest("mailbase")
+    for template in sorted(mail.iterdir()):
+        before = digest("all")
+        template.write_text("new")
+        assert digest("mailbase") == base and digest("all") != before
+
+    css = work / "web/src/app/site.css"
+    css.parent.mkdir(parents=True)
+    before, core, web = digest("all"), digest("core"), digest("web")
+    css.write_text("body {}")
+    assert digest("web") != web and digest("core") == core and digest("all") == before
+    assert digest("mailbase") == base
+
+    for rel in ("backend/src/barista/kernel/email_login.py", "backend/src/barista/mail_templates/other.html",
+                "backend/migrations/a.sql", "backend/tests/test_email_login.py", "deploy/packs/erp/p.py",
+                "deploy/release.sh", "web/src/app/page.tsx", "../ops/instances/dev.json"):
+        extra = work / rel
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text("changed")
+        assert digest("mailbase") != base, rel
+        extra.unlink()
+    (mail / "login.txt").unlink()
+    assert digest("mailbase") != base
+    (mail / "login.txt").symlink_to("login.html")
+    assert digest("mailbase") != base
+
+
+def test_scoped_login_failure_and_success_never_mark_a_full_run(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "backend").mkdir(parents=True)
+    env = {**os.environ, "BARISTA_CHECK_STAMPS": str(tmp_path / "stamps"), "FORCE_TESTS": "0"}
+    script = """
+set -euo pipefail
+source "$1"
+prepare_env() { :; }
+uv() { echo "$*" >> runlog; return "$rc"; }
+rc=1
+if check_login_mail "$PWD" edited try; then exit 1; fi
+if stamp_ok mail-edited; then exit 1; fi
+rc=0
+check_login_mail "$PWD" edited premerge
+check_login_mail "$PWD" edited release
+stamp_ok mail-edited
+if stamp_ok edited || stamp_ok mailbase-unchanged; then exit 1; fi
+stamp_full original unchanged full
+stamp_ok original
+stamp_ok mailbase-unchanged
+if FORCE_TESTS=1 stamp_ok mailbase-unchanged; then exit 1; fi
+"""
+    subprocess.run(["bash", "-c", script, "_", str(REPO / "deploy/checks.sh")], cwd=work, env=env, check=True, capture_output=True, text=True)
+    attempts = (work / "backend/runlog").read_text().splitlines()
+    assert len(attempts) == 2
+    assert all("test_email_login.py" in row and "test_outside_people.py" in row for row in attempts)

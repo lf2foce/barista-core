@@ -4,7 +4,7 @@
 # Kiểm phần mặc định (deploy.py, sau migration, CHỈ ĐỌC): in vai / quyền / chuỗi / luật duyệt của gói đang bật mà công ty chưa có — không cài gì;
 # file bản cài "defaults_check": "block" ⇒ thiếu thứ quan trọng thì dừng trước khi đổi bản (mặc định "warn": chỉ in). Runbook 11.
 # Test chạy trên bản `git archive` của commit, KHÔNG trên thư mục đang làm: file chưa được Git theo dõi hay sửa dở không làm test qua oan,
-# và sửa trong lúc test không lọt vào bản gửi. Không có đường bỏ qua test: chỉ KHÔNG CHẠY LẠI khi đúng nội dung đó vừa qua kiểm đủ (deploy/checks.sh stamp_ok).
+# và sửa trong lúc test không lọt vào bản gửi. Chỉ đổi mẫu thư trên mốc đã kiểm đủ thì rolling kiểm riêng các luồng dùng mã email.
 #   INSTANCE=<tên> bash deploy/release.sh               # kiểm (~2 phút) + phát hành (~2–4 phút) — BẮT BUỘC nêu bản cài, không có mặc định
 #   CHECK_ONLY=1 INSTANCE=<tên> bash deploy/release.sh  # chỉ kiểm trên checkout riêng, KHÔNG gửi lên VPS
 # Mọi bản cài dùng chung ảnh của commit (+ bộ gói) — đã có thì không dựng lại. Ảnh lõi do GitHub Actions dựng (images.yml); VPS kéo + ghép gói.
@@ -30,7 +30,8 @@ cd "$(git rev-parse --show-toplevel)"
 INSTANCE_FILE=$(python3 deploy/packs.py instance "$INSTANCE")
 # test chạy ở thư mục TẠM không có barista-ops bên cạnh ⇒ không thấy bản cài thật nào (17/11/2026: stock khai "gate": false làm hỏng test so render cũ
 # mà premerge vẫn xanh) — chỉ đường tới repo barista-ops đã dùng cho bản cài này
-export BARISTA_OPS_DIR="$(cd "$(dirname "$INSTANCE_FILE")/.." && pwd)"
+BARISTA_OPS_DIR="$(cd "$(dirname "$INSTANCE_FILE")/.." && pwd)"
+export BARISTA_OPS_DIR
 echo "Bản cài $INSTANCE: $INSTANCE_FILE"
 git fetch -q origin main
 SHA=$(git rev-parse HEAD)
@@ -59,6 +60,7 @@ echo "Kiểm commit $SHA trong $WORK (chỉ gồm file đã commit + gói ở đ
 # Dấu tách theo phần (deploy/checks.sh): lõi đã qua premerge (luật trước khi đẩy main) ⇒ bản cài nào cũng chỉ test GÓI của nó; web không đổi ⇒ bỏ.
 # Web chạy SONG SONG với phần Python (khác tiến trình, khác DB — không đụng nhau); nhật ký web in sau. Ghi thời gian từng pha.
 DIGEST="$(tree_digest "$WORK")"
+MAIL_BASE="$(tree_digest "$WORK" mailbase)"
 CORE_DIGEST="$(tree_digest "$WORK" core)"
 WEB_DIGEST="$(tree_digest "$WORK" web)"
 PACKS_DIGEST="$(tree_digest "$WORK" packs)"   # dấu riêng cho test gói: commit chỉ đổi web / app / vận hành không chạy lại test gói
@@ -69,13 +71,18 @@ if ! stamp_ok "web-$WEB_DIGEST" "web"; then
   WEB_PID=$!
 fi
 if ! stamp_ok "$DIGEST" "lõi + gói đủ"; then
-  T=$SECONDS
-  check_core_tiered "$WORK" "$CORE_DIGEST" "release.sh $INSTANCE ${SHA:0:8}" 1
-  echo "  lõi: $((SECONDS - T))s"
-  T=$SECONDS
-  check_packs "$WORK" "$PACKS" "$PACKS_DIGEST" "release.sh $INSTANCE ${SHA:0:8}"
-  echo "  gói của $INSTANCE: $((SECONDS - T))s"
-  stamp_write "$DIGEST" "release.sh $INSTANCE ${SHA:0:8}"
+  LABEL="release.sh $INSTANCE ${SHA:0:8}"
+  if [ "$RELEASE_COMMAND" = manual-v2 ] && stamp_ok "mailbase-$MAIL_BASE" "đã kiểm đủ ngoài mẫu thư"; then
+    check_login_mail "$WORK" "$DIGEST" "$LABEL"
+  else
+    T=$SECONDS
+    check_core_tiered "$WORK" "$CORE_DIGEST" "$LABEL" 1
+    echo "  lõi: $((SECONDS - T))s"
+    T=$SECONDS
+    check_packs "$WORK" "$PACKS" "$PACKS_DIGEST" "$LABEL"
+    echo "  gói của $INSTANCE: $((SECONDS - T))s"
+    stamp_full "$DIGEST" "$MAIL_BASE" "$LABEL"
+  fi
 fi
 if [ -n "$WEB_PID" ]; then
   if wait "$WEB_PID"; then tail -n 3 "$SHIP/web.log"; stamp_write "web-$WEB_DIGEST" "release.sh $INSTANCE ${SHA:0:8}"

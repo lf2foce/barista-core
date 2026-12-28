@@ -14,6 +14,8 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from html import escape
+from pathlib import Path
+from string import Template
 from typing import Any
 from uuid import UUID
 
@@ -94,6 +96,16 @@ async def send_code(email: str, *, app: str, client_id: str | None = None, nonce
     post(email, code, app)
 
 
+def _template(name: str) -> Template:
+    path = Path(__file__).resolve().parents[1] / "mail_templates" / name
+    return Template(path.read_text(encoding="utf-8").rstrip("\n"))
+
+
+_SUBJECT = _template("login.subject.txt")
+_TEXT = _template("login.txt")
+_HTML = _template("login.html")
+
+
 def post(email: str, code: str, app: str) -> None:
     """Gửi thư mã đăng nhập NỀN: trả lời ngay như với email lạ (chờ SMTP / lỗi SMTP mà lộ ra thì đo thời gian là biết email nào đã được mời — soát 12/11).
     Dùng chung cho nhân sự và người ngoài công ty (``one_time_code``). Chưa cấu hình thư ⇒ chỉ có thể là máy dev (``available``): ghi mã ra log để thử."""
@@ -103,39 +115,12 @@ def post(email: str, code: str, app: str) -> None:
     app = " ".join(app.split())[:80]
     # Gmail tự nhận diện OTP. Mã đứng riêng ở cả hai bản, kể cả khi trình đọc bỏ CSS.
     minutes = int(CODE_TTL.total_seconds() // 60)
-    subject = f"{code} – Mã đăng nhập (OTP) {app}"
-    text = (f"Mã đăng nhập (OTP) {app}\n\n{code}\n\n"
-            f"Mã chỉ dùng một lần và hết hạn sau {minutes} phút. Không chia sẻ mã này với bất kỳ ai.\n"
-            "Nếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này.")
-    task = asyncio.create_task(_send(email, subject, text, _html(code, app, minutes)))
+    subject = _SUBJECT.substitute(code=code, app=app)
+    text = _TEXT.substitute(code=code, app=app, minutes=minutes)
+    html = _HTML.substitute(code=code, app=escape(app), minutes=minutes)
+    task = asyncio.create_task(_send(email, subject, text, html))
     _sending.add(task)
     task.add_done_callback(_sending.discard)
-
-
-def _html(code: str, app: str, minutes: int) -> str:
-    """Thư mã đăng nhập bản HTML: bảng + kiểu viết thẳng (trình đọc thư bỏ <style>), không ảnh / tài nguyên ngoài, mã to dễ chép."""
-    name = escape(app)
-    font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-    return f"""<!doctype html>
-<html lang="vi"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f4f1ee;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ee;font-family:{font};">
-<tr><td align="center" style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background:#ffffff;border-radius:20px;overflow:hidden;">
-<tr><td style="background:#2b1d16;padding:22px 32px;color:#ffffff;font-size:20px;font-weight:600;">
-<span style="display:inline-block;width:12px;height:12px;border-radius:6px;background:#e08a3c;margin-right:10px;"></span>{name}</td></tr>
-<tr><td align="center" style="padding:28px 24px 16px;color:#1c1917;font-size:20px;font-weight:600;">Mã đăng nhập (OTP)</td></tr>
-<tr><td style="padding:0 24px;">
-<div dir="ltr" style="background:#fbf3ea;border-radius:14px;padding:18px 0;text-align:center;color:#2b1d16;font-size:36px;font-weight:600;
-letter-spacing:5px;font-family:'SF Mono',Menlo,Consolas,monospace;white-space:nowrap;-webkit-user-select:all;user-select:all;">{code}</div></td></tr>
-<tr><td align="center" style="padding:10px 24px 0;color:#57534e;font-size:14px;line-height:21px;">Nhấn giữ mã để sao chép.</td></tr>
-<tr><td style="padding:22px 24px 24px;color:#57534e;font-size:14px;line-height:21px;">
-Mã chỉ dùng một lần và hết hạn sau <b>{minutes} phút</b>. Không chia sẻ mã này với bất kỳ ai.
-<div style="border-top:1px solid #eee7e1;margin-top:16px;padding-top:16px;color:#706761;font-size:13px;line-height:20px;">
-Nếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này.</div></td></tr>
-</table>
-<div style="max-width:440px;padding:16px 8px 0;color:#a8a29e;font-size:12px;">Thư tự động từ {name}, không cần trả lời.</div>
-</td></tr></table></body></html>"""
 
 
 async def _send(to: str, subject: str, text: str, html: str) -> None:
