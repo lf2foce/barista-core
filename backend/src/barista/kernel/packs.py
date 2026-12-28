@@ -9,6 +9,7 @@ Gọi sang gói không bắt buộc ⇒ ``ctx.call_optional`` (gói tắt ⇒ No
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from uuid import UUID
 
 from barista.db import Conn
@@ -109,10 +110,25 @@ def subscriber_on(packs: frozenset[str], sub: registry.Subscriber) -> bool:
     return bool(sub.pack) and sub.pack in packs and all(p in packs for p in sub.needs)
 
 
+_reading: ContextVar[str] = ContextVar("packs_reading", default="")
+
+
+@contextmanager
+def reading(pack: str) -> Iterator[None]:
+    """Trong khối này, TRUY VẤN của ``pack`` chạy được dù công ty đã tắt gói. Chỉ ``kernel/sharing.py`` dùng, cho hai truy vấn mà một loại tài liệu đã khai (có những gì, bản cố
+    định): tắt gói là thôi soạn mới, tài liệu cũ vẫn xem, tải và thu hồi được (ADR 0299). Quyền của người hỏi vẫn kiểm như thường; lệnh ghi không được hưởng."""
+    token = _reading.set(pack)
+    try:
+        yield
+    finally:
+        _reading.reset(token)
+
+
 def missing(packs: frozenset[str], op: registry.Op) -> str | None:
     """Gói còn thiếu để chạy ``op`` (None = chạy được)."""
+    kept = _reading.get() if op.kind == "query" else ""
     for pack in (registry.MODULE_PACK.get(op.module, "base"), *op.needs):
-        if pack not in packs:
+        if pack not in packs and pack != kept:
             return pack
     return None
 

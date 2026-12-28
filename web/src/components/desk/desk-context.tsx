@@ -9,7 +9,7 @@ import { newKey } from "@/lib/idempotency";
 import { leaveSession, takePrimedDesk } from "@/lib/session";
 import type { OpenRecord } from "@/lib/documents";
 import { decodeInbox, noticeIdsForSubject, talkAvailable, talkItemFor, type Section, type TalkInbox, type TalkItem } from "@/lib/talk";
-import { menuScreens } from "@/lib/tabs";
+import { menuScreens, withoutReplaced } from "@/lib/tabs";
 import type { ActionSpec, ChatCard, DeskPage, Input, Json, Manifest, Notice, Row, ScreenSpec, SessionInfo, SheetCompose, UndoSpec } from "@/lib/types";
 import { useCallHub } from "@/components/call/call-provider";
 
@@ -460,7 +460,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const reloadManifest = useCallback(async () => {
     try {
-      const [m, s] = await Promise.all([api.manifest(), auth.session().catch(() => null)]);
+      const [m, s] = await Promise.all([api.manifest().then(withoutReplaced), auth.session().catch(() => null)]);
       const gone = droppedScreenKeys(manifestRef.current, m);
       if (gone.size) {   // màn vừa rời menu (app xoá, dashboard gỡ) ⇒ đóng tab của nó, không để tab báo "Không thấy app"
         setCanvas((cur) => {
@@ -493,8 +493,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       const primed = takePrimedDesk();
       if (primed) {
-        manifestRef.current = primed.manifest;
-        setManifest(primed.manifest);
+        const m = withoutReplaced(primed.manifest);
+        manifestRef.current = m;
+        setManifest(m);
         setSession(primed.session);
       } else await reloadManifest();
       if (!alive || !manifestRef.current) return;

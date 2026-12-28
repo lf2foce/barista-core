@@ -34,6 +34,8 @@ uv run python -m barista.operator create-company --name "Công ty Mẫu" --admin
 - Gói bắt buộc tự kèm (`crm` kéo theo `directory`); gói luôn bật không cần nêu.
 - Người được mời thành **chủ tài khoản** (người duy nhất bấm được ngày chuyển, và người duyệt mặc định của chuỗi ký / ngày chuyển). Vai mặc định `admin`;
   giám đốc của khách: `--admin-role director`. Người đó đăng nhập bằng Google với ĐÚNG email này (runbook 09).
+- Công ty mới có sẵn các gói **dùng ngay** đã cài trên bản cài (gói khai `Pack(starter=True)`, vd Word, Trình chiếu, Tệp): chúng không tự chạy việc gì. Thêm `--bare` nếu chỉ
+  muốn đúng các gói nêu ở `--packs`. Công ty đang chạy không tự bật thêm gói nào.
 - Trợ lý AI mặc định TẮT; bật bằng `--ai` khi khách đã đồng ý.
 - Mọi **việc tự chạy** (nhắc hạn, luật tự động, gửi thư / webhook, kéo kết nối ngoài…) mặc định TẮT ở công ty mới — `create-company` không bật việc nào;
   danh sách cần bật được chốt và bật ở mục 6 (sau ngày chuyển).

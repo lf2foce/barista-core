@@ -5,6 +5,8 @@ import { useDesk } from "@/components/desk/desk-context";
 import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
 import { ShareDialog } from "@/components/blocks/share-dialog";
+import { KbIntakeDialog } from "@/components/blocks/lazy";
+import { cleanFilename } from "@/lib/files";
 import { lookOf, type Look } from "@/lib/look";
 import { newKey } from "@/lib/idempotency";
 import { Spinner, actionClass } from "@/components/primitives";
@@ -28,7 +30,8 @@ type BridgeReq =
   | { type: "barista.command"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "barista.open"; query: string; input?: Record<string, unknown>; title?: string }
   | { type: "barista.visit"; url: string }
-  | { type: "barista.share"; id: string; kind: string; document_id: string; look?: unknown }
+  | { type: "barista.share"; id: string; kind: string; document_id: string; look?: unknown; shelf?: boolean }
+  | { type: "barista.shelve_files"; id: string; shelf?: string; files?: unknown; look?: unknown }
   | { type: "barista.download"; id?: string; filename: string; base64: string; mime?: string };
 
 type PendingConfirm = {
@@ -42,11 +45,6 @@ type PendingConfirm = {
 
 const SAFE_DOWNLOAD_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf", "text/csv", "application/json", "text/plain"]);
 
-function cleanFilename(raw: string): string {
-  const base = raw.replace(/[/\\]/g, "_").replace(/[^\w.\-]/g, "_").slice(0, 120);
-  return base || "barista-file";
-}
-
 /**
  * Khung giao diện riêng có hộp cát của gói (ADR 0283, kiểu MCP Apps):
  * - Chiếm trọn 100% khung bên phải thanh Rail (KHÔNG thanh tiêu đề trắng trên đầu).
@@ -58,7 +56,8 @@ function cleanFilename(raw: string): string {
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Dữ liệu mở đầu (`barista.start`) gửi một lần lúc khung tải xong; `barista.open`: khung nhờ Barista mở một trang khác (người dùng thấy trang đó bằng
  *   quyền của mình, khung không đọc được nội dung). `barista.visit`: mở thẻ trình duyệt mới tới một trang ngoài, chỉ những tên miền gói đã khai (`visits`).
- * - `barista.share`: khung nhờ mở hộp Chia sẻ chung cho một tài liệu; người dùng tự chọn người nhận trong hộp của Barista, khung chỉ biết có thay đổi hay không. `look {paper, ink, accent, wash}`: màu của khung để hộp mặc theo (`lib/look.ts`).
+ * - `barista.share`: khung nhờ mở hộp Chia sẻ chung cho một tài liệu; người dùng tự chọn người nhận trong hộp của Barista, khung chỉ biết có thay đổi hay không. `look {paper, ink, accent, wash}`: màu của khung để hộp mặc theo (`lib/look.ts`). `shelf: true`: mở thẳng phần đưa vào Kho công ty.
+ * - `barista.shelve_files`: khung nhờ mở hộp Thêm tài liệu vào Kho công ty, kèm tệp người dùng vừa thả vào khung (nếu có) và kệ đang đứng; Barista tải lên, không phải khung.
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
 export function AppFrameBlock({
@@ -78,7 +77,8 @@ export function AppFrameBlock({
   const html = loaded.src === block.src ? loaded.html : null;
   const error = loaded.src === block.src ? loaded.error : null;
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
-  const [sharing, setSharing] = useState<{ id: string; kind: string; doc: string; look: Look | null } | null>(null);
+  const [sharing, setSharing] = useState<{ id: string; kind: string; doc: string; look: Look | null; shelf: boolean } | null>(null);
+  const [shelving, setShelving] = useState<{ id: string; shelf: string; files: File[]; look: Look | null } | null>(null);
   const shared = useRef(false);
 
   const ws = desk.manifest?.workspaces.find((w) => w.key === block.module);
@@ -171,8 +171,14 @@ export function AppFrameBlock({
         const kind = String(msg.kind || ""), doc = String(msg.document_id || "");
         if (/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(kind) && doc) {
           shared.current = false;
-          setSharing({ id: String(msg.id || ""), kind, doc, look: lookOf(msg.look) });
+          setSharing({ id: String(msg.id || ""), kind, doc, look: lookOf(msg.look), shelf: msg.shelf === true });
         }
+        return;
+      }
+
+      if (msg.type === "barista.shelve_files") {
+        shared.current = false;
+        setShelving({ id: String(msg.id || ""), shelf: String(msg.shelf || ""), files: Array.isArray(msg.files) ? msg.files.filter((f): f is File => f instanceof File).slice(0, 50) : [], look: lookOf(msg.look) });
         return;
       }
 
@@ -309,8 +315,20 @@ export function AppFrameBlock({
           kind={sharing.kind}
           id={sharing.doc}
           look={sharing.look}
+          shelf={sharing.shelf}
           onChanged={() => { shared.current = true; }}
           onClose={() => { reply(sharing.id, { ok: true, output: { changed: shared.current } }); setSharing(null); }}
+        />
+      ) : null}
+
+      {shelving ? (
+        <KbIntakeDialog
+          shelf={shelving.shelf}
+          look={shelving.look}
+          initialFiles={shelving.files}
+          onOpenSimilar={(id, title) => desk.openPage("kb.document", { document_id: id }, title)}
+          onDone={(m) => { shared.current = true; desk.show(m); }}
+          onOpenChange={(o) => { if (!o) { reply(shelving.id, { ok: true, output: { changed: shared.current } }); setShelving(null); } }}
         />
       ) : null}
 

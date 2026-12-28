@@ -61,7 +61,7 @@ log = logging.getLogger("barista.word")
 
 Pack("word", "Văn bản Word",
      "Mở file Word ngay trong app, sửa đơn giản đúng trình bày gốc, lưu từng phiên bản, tải lại file Word hoặc xem bản in PDF",
-     kind="capability")
+     kind="capability", starter=True)
 m = Module("word", "Văn bản Word", pack="word")
 
 MAX_DOCS = 300          # văn bản đang mở (chưa cất) mỗi người
@@ -964,8 +964,7 @@ async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
 
 @m.document(DOC, "Văn bản Word", copy="document_copy", ext="docx", start="word.home")
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
-    rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s))
-                            AND (%(q)s = '' OR strpos(core.vn_fold(title), core.vn_fold(%(q)s)) > 0) ORDER BY updated_at DESC, id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+    rows = await ctx.all("SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND " + inp.where("title") + inp.order(), inp.args())
     return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['version']}:{r['updated_at'].timestamp()}", "mine": True, "ext": "docx",
              "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows]
 

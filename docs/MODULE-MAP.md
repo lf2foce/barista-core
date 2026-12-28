@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1316 thao tác (373 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1322 thao tác (373 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -39,13 +39,13 @@
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 82 | 18 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 84 | 18 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 57 | 38 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
-| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (4 file) | 16 | 25 | 14 |
+| `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (5 file) | 17 | 28 | 14 |
 | `kpi` | KPI & xếp hạng | `kpi` | `kpi` | `modules/kpi.py` | 4 | 6 | 2 |
 | `leadflow` | Chia lead & hạn xử lý | `crm` | `leadflow` | `modules/leadflow/` (8 file) | 31 | 32 | 23 |
 | `meet` | Gọi video | `meet` | `meet` | `modules/meet.py` | 17 | 11 | 4 |
@@ -328,7 +328,7 @@
 
 ### `kb` — Tài liệu
 
-- **Mã:** `kb/__init__.py`, `kb/intake.py`, `kb/readers.py`, `kb/vectors.py`
+- **Mã:** `kb/__init__.py`, `kb/intake.py`, `kb/publish.py`, `kb/readers.py`, `kb/vectors.py`
 - **Tài nguyên quyền:** `kb.common`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `kb.receive` ← `asks`

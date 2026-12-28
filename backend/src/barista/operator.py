@@ -149,12 +149,14 @@ async def create_company(a: argparse.Namespace) -> None:
     (kèm quyền dùng gói) + hồ sơ, cài mặc định của các gói qua ``admin.install_defaults``, mời quản trị đầu tiên (đăng nhập thật bằng email đó) qua
     ``admin.invite_user``, giao chủ tài khoản (``admin.ensure_owner``). Mọi bước nghiệp vụ qua executor bằng quyền hệ thống của công ty mới. Trợ lý AI
     mặc định TẮT (bật bằng ``--ai`` khi khách đã đồng ý). Lần trước lỗi giữa chừng (công ty cùng tên chưa có ai) ⇒ chạy lại làm tiếp, không tạo công ty thứ hai."""
-    from barista.kernel import clock
+    from barista.kernel import clock, registry
 
     name, email = a.name.strip(), a.admin_email.strip().lower()
     if not name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise Refused("Cần --name và --admin-email hợp lệ")
     packs = company_packs(a.packs)
+    if not a.bare:
+        packs = sorted({*packs, *registry.starters()})   # bộ văn phòng (Tệp, Word, Trình chiếu…) có ngay từ ngày đầu; công ty đang chạy không đổi gì
     if a.dry_run:
         print(f"[chạy thử — không ghi gì] Tạo “{name}”, gói: {', '.join(packs) or '(chỉ nền)'}; mời {email} vai {a.admin_role}; trợ lý AI "
               f"{'bật' if a.ai else 'tắt'}")
@@ -261,6 +263,7 @@ def parser() -> argparse.ArgumentParser:
     cc.add_argument("--admin-name", default="", help="họ tên quản trị đầu tiên")
     cc.add_argument("--admin-role", default="admin", help="vai của người đó (mặc định admin — Quản trị hệ thống; giám đốc: director)")
     cc.add_argument("--packs", default="", help="gói bật cho công ty, cách nhau dấu phẩy (gói bắt buộc tự kèm), vd crm,finance")
+    cc.add_argument("--bare", action="store_true", help="chỉ bật đúng các gói nêu ở --packs, bỏ các gói dùng ngay (Tệp, Văn bản Word, Trình chiếu)")
     cc.add_argument("--about", default="", help="một câu về công ty cho trợ lý (sửa sau ở Quản trị › Hồ sơ công ty)")
     cc.add_argument("--ai", action="store_true", help="bật trợ lý AI ngay (mặc định tắt tới khi khách đồng ý)")
     g = sub.add_parser("set-grant", parents=[write], help="đặt quyền của một vai (cùng kiểm như Quản trị › Vai trò & quyền, không thành phiếu)")

@@ -4,6 +4,7 @@ PowerPoint / OpenDocument đổi bằng LibreOffice chạy ngầm (``soffice --h
 * Máy chưa cài LibreOffice (dev) ⇒ ``Unavailable``: app quay về "tải về" như cũ, không lỗi.
 * Chạy tối đa 2 lượt đổi cùng lúc (LibreOffice nặng); mỗi lượt một hồ sơ người dùng riêng trong thư mục tạm (không khoá nhau); quá 90 giây ⇒ huỷ.
 * Nhớ kết quả trong tiến trình theo băm nội dung (24 file gần nhất) — mở lại cùng file không đổi lại.
+* Tệp CHỮ và CSV không qua LibreOffice (dấu tiếng Việt hỏng, ô "=…" thành công thức): ta nhận mã chữ (UTF-8, UTF-16, Windows tiếng Việt) rồi in một trang HTML. Chỉ dựng phần đầu (``TEXT_MAX`` ký tự, ``ROWS_MAX`` dòng) và nói rõ là chưa hết.
 * File của người dùng là dữ liệu không tin được: chỉ đổi định dạng, không chạy macro (LibreOffice chế độ không giao diện không chạy macro).
 
 Ấn phẩm (ADR 0252): PDF / ảnh trang dựng từ CHÍNH trang HTML của bản xem bằng trình duyệt không giao diện (``html_to_pdf`` / ``html_to_png``) — không đi qua Word.
@@ -14,7 +15,9 @@ của cả ảnh là ``mem_limit`` của container.)
 """
 
 import asyncio
+import csv
 import hashlib
+import io
 import os
 import re
 import secrets
@@ -24,12 +27,17 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
+from html import escape
+from itertools import islice
 from pathlib import Path
 
 from barista.config import settings
 
 OFFICE = frozenset({".docx", ".doc", ".odt", ".rtf", ".xlsx", ".xls", ".ods", ".pptx", ".ppt", ".odp"})
+TEXT = frozenset({".txt", ".md", ".csv"})
+TEXT_MAX, ROWS_MAX, COLS_MAX = 200_000, 2_000, 40
 CACHE_MAX = 24
 TIMEOUT_S = 90
 _cache: OrderedDict[str, bytes] = OrderedDict()
@@ -47,7 +55,41 @@ def binary() -> str | None:
 def viewable(filename: str) -> bool:
     """Loại file xem được trong app (PDF, hoặc đổi được sang PDF)."""
     ext = Path(filename).suffix.lower()
-    return ext == ".pdf" or ext in OFFICE
+    return ext == ".pdf" or ext in OFFICE or ext in TEXT
+
+
+def _words(data: bytes) -> str:
+    """Chữ của tệp thuần: có dấu đầu tệp thì theo dấu, không thì UTF-8, cuối cùng mới coi là tệp Windows tiếng Việt cũ."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return unicodedata.normalize("NFC", data.decode("cp1258", "replace"))
+
+
+def _printable(s: str) -> str:
+    return "".join(c for c in s if c in "\t\n" or (c >= " " and c not in "\x7f\ufffe\uffff"))
+
+
+def _text_page(ext: str, data: bytes) -> str:
+    """Tệp chữ / CSV thành một trang HTML để in: mọi chữ đều được thoát, không ô nào thành công thức hay thẻ."""
+    text = _printable(_words(data).replace("\r\n", "\n").replace("\r", "\n"))
+    if ext != ".csv":
+        body, more = f"<pre>{escape(text[:TEXT_MAX])}</pre>", f"{TEXT_MAX:,} ký tự" if len(text) > TEXT_MAX else ""
+    else:
+        first = text.split("\n", 1)[0]
+        try:
+            rows = list(islice(csv.reader(io.StringIO(text), delimiter=max(",;\t|", key=first.count)), ROWS_MAX + 1))
+        except csv.Error as e:
+            raise Unavailable("Tệp CSV này bị hỏng nên chưa xem trước được — tải file về để xem") from e
+        body = "<table>" + "".join("<tr>" + "".join(f"<td>{escape(c[:2000])}</td>" for c in r[:COLS_MAX]) + "</tr>" for r in rows[:ROWS_MAX]) + "</table>"
+        more = f"{ROWS_MAX:,} dòng" if len(rows) > ROWS_MAX else f"{COLS_MAX} cột" if any(len(r) > COLS_MAX for r in rows) else ""
+    tail = f"<p>Mới hiện {more} đầu. Tải tệp về để xem đủ.</p>".replace(",", ".", 1) if more else ""
+    return ("<!doctype html><html><head><meta charset=\"utf-8\"><style>@page{size:A4 " + ("landscape" if ext == ".csv" else "portrait") + ";margin:14mm}"
+            "body{font:10pt/1.5 system-ui,'Noto Sans',sans-serif;color:#1f2328;margin:0}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}"
+            "table{border-collapse:collapse;font-size:9pt}td{border:1px solid #d5d9de;padding:3px 7px;vertical-align:top;overflow-wrap:anywhere}"
+            "tr:first-child td{font-weight:600;background:#f3f5f7}p{color:#6a7178}</style></head><body>" + body + tail + "</body></html>")
 
 
 def _convert(exe: str, ext: str, data: bytes) -> bytes:
@@ -70,8 +112,10 @@ async def to_pdf(filename: str, data: bytes) -> bytes:
     ext = Path(filename).suffix.lower()
     if ext == ".pdf":
         return data
-    if ext not in OFFICE:
+    if ext not in OFFICE and ext not in TEXT:
         raise Unavailable(f"Chưa xem trước được loại file {ext or '(không đuôi)'} — tải file về để xem")
+    if ext in TEXT:
+        return await html_to_pdf(await asyncio.to_thread(_text_page, ext, data))
     key = hashlib.sha256(data).hexdigest() + ext
     if (hit := _cache.get(key)) is not None:
         _cache.move_to_end(key)

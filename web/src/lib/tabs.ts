@@ -1,4 +1,15 @@
-import type { ScreenSpec } from "./types";
+import type { Manifest, ScreenSpec } from "./types";
+
+/** Bỏ các màn đã có màn khác thay (`replaces`); phân hệ hết màn thì bỏ luôn. Màn thay không có mặt với người này ⇒ màn cũ vẫn còn. */
+export function withoutReplaced(m: Manifest): Manifest {
+  const gone = new Set(m.workspaces.flatMap((w) => w.screens.flatMap((s) => s.replaces ?? [])));
+  if (!gone.size) return m;
+  const workspaces = m.workspaces.flatMap((w) => {
+    const screens = w.screens.filter((s) => !gone.has(`${w.key}.${s.key}`));
+    return screens.length === w.screens.length ? [w] : screens.length ? [{ ...w, screens }] : [];
+  });
+  return { ...m, workspaces };
+}
 
 /** Màn lên MENU của phân hệ (rà màn 06/12/2026): màn là tab của màn khác (`tab_of`) chỉ mở qua thanh tab của màn gốc. Core cũ không gửi `tab_of` ⇒ như trước. */
 export function menuScreens(ws: { screens: ScreenSpec[] } | null | undefined): ScreenSpec[] {

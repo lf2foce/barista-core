@@ -559,7 +559,7 @@ class AppUI:
 APP_UIS: dict[str, AppUI] = {}
 # Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
 FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
-    "documents", "document_page", "shared_with_me", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
+    "documents", "document_page", "document_original", "shared_with_me", "shared_by_me", "unshare_document", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
 APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -594,11 +594,38 @@ DOCUMENTS: dict[str, DocumentKind] = {}
 
 class DocumentFind(BaseModel):
     """Đầu vào của ``Module.document``: tìm theo tên (``q``), hoặc đúng các mã ``ids`` (kiểm người này còn thấy tài liệu không). ``source``: chỉ tài liệu có bản gốc ở nguồn này
-    ("" = Barista, "gdrive" = Google Drive); loại chỉ có một nguồn thì bỏ qua được (lõi lọc lại), loại nhiều nguồn phải lọc ngay trong SQL kẻo ``limit`` cắt mất."""
+    ("" = Barista, "gdrive" = Google Drive); loại chỉ có một nguồn thì bỏ qua được (lõi lọc lại), loại nhiều nguồn phải lọc ngay trong SQL kẻo ``limit`` cắt mất.
+    ``exts``: chỉ các đuôi tệp này; ``group``: chỉ một kệ; ``older`` + ``older_id``: trang tiếp theo. Đừng tự viết các điều kiện này: ``where`` và ``order`` cho sẵn
+    câu SQL, ``args`` cho sẵn tham số, để mọi loại tài liệu lọc và sang trang như nhau."""
     q: str = PField("", max_length=200)
     ids: list[UUID] | None = PField(None, max_length=200)
     limit: int = PField(60, ge=1, le=200)
     source: str | None = PField(None, max_length=40)
+    exts: list[str] | None = PField(None, max_length=40)
+    group: str = PField("", max_length=80)
+    older: datetime | None = None
+    older_id: UUID | None = None
+
+    @staticmethod
+    def ext_of(name: LiteralString) -> LiteralString:
+        """Đuôi tệp (chữ thường, không dấu chấm) của một cột tên tệp; không có đuôi ⇒ NULL."""
+        return "lower(substring(" + name + " from '[.]([A-Za-z0-9]{1,5})$'))"
+
+    @staticmethod
+    def where(title: LiteralString, *, at: LiteralString = "updated_at", key: LiteralString = "id", ext: LiteralString = "") -> LiteralString:
+        """Điều kiện SQL chung (tên cột do module đưa). ``ext``: biểu thức đuôi tệp, chỉ cần khi loại này có nhiều đuôi."""
+        by_ext: LiteralString = " AND (%(exts)s::text[] IS NULL OR " + ext + " = ANY(%(exts)s))" if ext else ""
+        return ("(%(ids)s::uuid[] IS NULL OR " + key + " = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(" + title + "), core.vn_fold(%(q)s)) > 0)"
+                " AND (%(older)s::timestamptz IS NULL OR " + at + " < %(older)s OR (" + at + " = %(older)s AND " + key + " > %(older_id)s::uuid))" + by_ext)
+
+    @staticmethod
+    def order(at: LiteralString = "updated_at", key: LiteralString = "id") -> LiteralString:
+        return " ORDER BY " + at + " DESC, " + key + " LIMIT %(n)s"
+
+    def args(self) -> dict[str, Any]:
+        return {"ids": self.ids, "q": self.q.strip(), "older": self.older, "older_id": self.older_id, "exts": self.exts, "source": self.source, "group": self.group, "n": self.limit}
+
+
 # Loại CHỨNG TỪ để trích trường có nguồn (0070) — gói khai bằng ``Module.doc_type``; ``kb.extract`` đọc khuôn ở đây, không biết gói nào.
 DOC_TYPES: dict[str, DocType] = {}
 # Vòng quét định kỳ (sweeps.py): lệnh nội bộ khai ``sweep=`` = câu SQL trả cột ``tenant_id`` của các công ty đang có việc tới hạn cho lệnh đó.
@@ -912,6 +939,9 @@ class Pack:
     # VIỆC ĐƯA VÀO DÙNG của gói (ADR 0263 mục D, api 1.86): góp vào danh sách việc 7 chặng (``onboard.checklist``) khi công ty bật gói — vd "ghi số dư đầu
     # kỳ khớp tổng kiểm" của gói Tài chính. Việc làm được bằng lệnh ở ngày chuyển thì khai ``Module.cutover`` thay vì ở đây
     onboard_steps: tuple[OnboardStep, ...] = ()
+    # GÓI DÙNG NGAY (ADR 0299, api 2.34): công ty MỚI được bật sẵn gói này nếu bản cài có nó (``operator.create_company``; có cờ bỏ qua). Công ty đang chạy không đổi gì.
+    # Chỉ cho gói mà ai cũng dùng từ ngày đầu (văn phòng): không tự liên hệ ai, không tự tốn tiền
+    starter: bool = False
 
     def __post_init__(self) -> None:
         if self.key in PACKS:
@@ -954,6 +984,11 @@ def pack_title(pack: str) -> str:
 def company_packs() -> frozenset[str]:
     """Gói RIÊNG công ty đang cài trên bản này (``kind="company"``) — không mặc định cho ai, chỉ theo quyền cấp từng công ty."""
     return frozenset(k for k, p in PACKS.items() if p.kind == "company")
+
+
+def starters() -> frozenset[str]:
+    """Gói DÙNG NGAY của bản cài (``Pack(starter=True)``), kèm gói chúng bắt buộc: công ty mới được bật sẵn."""
+    return frozenset(pack_closure({k for k, p in PACKS.items() if p.starter})) - always_on()
 
 
 def always_on() -> frozenset[str]:
@@ -1041,6 +1076,9 @@ def validate() -> None:
         bad.append("thiếu gói base")
     bad += [f"gói {p.key}: luôn bật nhưng requires gói không luôn bật ({', '.join(sorted(set(p.requires) - always_on()))})"
             for p in PACKS.values() if p.always_on and set(p.requires) - always_on()]
+    # gói dùng ngay bật cho công ty mới mà chưa ai hỏi ⇒ không được mang việc tự chạy (ADR 0270 mục F), không phải gói riêng của một công ty
+    bad += [f"gói {k}: khai starter nhưng {why}" for k in sorted(starters())
+            for why in (["là gói riêng công ty"] if PACKS[k].kind == "company" else []) + [f"mang việc tự chạy {b.key}" for b in BACKGROUND.values() if MODULE_PACK.get(b.module) == k]]
     # gói luôn bật bỏ qua quyền dùng gói (0065) ⇒ không được mang lệnh tiền / quyền; không sở hữu loại đối tượng (RLS kinds_off đọc tenant_packs)
     from barista.kernel.agent_policy import risk_of  # nội bộ lõi; nạp muộn tránh vòng import
     fixed = {p.key for p in PACKS.values() if p.always_on}
@@ -1454,7 +1492,9 @@ class Module:
         Tài liệu vốn là một tệp ⇒ chỉ trả ``original``, lõi tự dựng bản xem. Tài liệu có cách vẽ riêng (vd slide) ⇒ trả ``view`` là PDF / ảnh, và chỉ dựng ``original``
         (bản sửa được) khi được hỏi. ``unfilled`` (tuỳ chọn): số chỗ còn để trống chờ điền; khác 0 thì không gửi ra ngoài công ty được.
         ``seen_by``: tài liệu đã có luật xem của nơi giữ nó (hồ sơ, kệ) ⇒ câu nói ai xem được; loại này không chia riêng cho đồng nghiệp, chỉ gửi ra ngoài.
-        ``ext``: đuôi tệp để vẽ biểu tượng khi từng dòng không tự nêu. ``start``: truy vấn mở nơi tạo tài liệu mới loại này ⇒ có trong nút Tạo mới của màn Tệp."""
+        Dòng nêu thêm được: ``group`` (kệ chứa nó, để lọc theo kệ), ``state`` (nhãn ngắn hiện cạnh tên, vd "Hết hiệu lực"), ``hold`` (lý do KHÔNG được ra ngoài công ty lúc này: lõi
+        không gửi mới và mọi link đã gửi tạm ngừng tới khi hết lý do).
+        ``ext``: đuôi tệp của MỌI tài liệu loại này; loại có nhiều đuôi thì để trống, từng dòng tự nêu và lọc bằng ``DocumentFind.where(ext=)``. ``start``: truy vấn mở nơi tạo tài liệu mới loại này ⇒ có trong nút Tạo mới của màn Tệp."""
         if kind.split(".")[0] != self.key or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", kind):
             raise ValueError(f"module {self.key}: loại tài liệu phải dạng {self.key}.<loại>, không phải {kind}")
         if kind in DOCUMENTS:

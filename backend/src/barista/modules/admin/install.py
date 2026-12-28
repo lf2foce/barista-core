@@ -6,7 +6,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, ui
-from barista.kernel import background, executor, operator_door, packs, registry, vocab
+from barista.kernel import background, company_settings, executor, operator_door, packs, registry, sharing, vocab
 from barista.kernel.principal import system_principal
 from barista.modules.admin.base import _enabled, _first_owner, _forget, _forget_vocab, m
 from barista.modules.admin.settings import _setting_label
@@ -101,8 +101,10 @@ async def set_pack(ctx: Ctx, inp: SetPack) -> dict[str, Any]:
             raise Invalid(f"Không tắt được “{label}” — còn việc / tiền chưa xử lý: {'; '.join(blockers)}")
         await ctx.exec("DELETE FROM core.tenant_packs WHERE pack = %s", (inp.pack,))
     ctx.after_commit(_forget(ctx.p.tenant_id))
+    kept = [d.label for d in registry.DOCUMENTS.values() if not inp.enabled and registry.MODULE_PACK[d.module] == inp.pack]
+    left = "" if not kept else ". Tài liệu cũ vẫn xem, tải và thu hồi được ở màn Tệp" if company_settings.on(ctx.p.settings, sharing.KEEP) else ". Tài liệu cũ bị khoá tới khi bật lại gói"
     # ``menu``: phân hệ / màn của gói vừa hiện ra hoặc ẩn đi ⇒ app tải lại thanh bên ngay (không bắt người dùng tải lại trang)
-    return {"pack": inp.pack, "enabled": inp.enabled, "menu": True, "summary": f"{'Bật' if inp.enabled else 'Tắt'} gói “{label}”"}
+    return {"pack": inp.pack, "enabled": inp.enabled, "menu": True, "summary": f"{'Bật' if inp.enabled else 'Tắt'} gói “{label}”{left}"}
 
 
 class InstallDefaults(Input):

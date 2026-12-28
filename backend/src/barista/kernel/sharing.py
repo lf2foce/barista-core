@@ -9,6 +9,9 @@
   loại này đã gửi ngừng mở. Chỉ tài liệu của chính người tạo link: tệp của hồ sơ và kho công ty luôn phải gửi theo email. Cả hai kiểu: người gửi nghỉ việc / không còn thấy tài liệu, tài liệu bị xoá, thu hồi, hết hạn ⇒ lần mở kế tiếp dừng.
 * GỬI RA NGOÀI LÀ QUYỀN RIÊNG: tài liệu mình giữ thì gửi được; của người khác và tệp của hồ sơ cần ``core.send_out``; công ty tắt hẳn được (``SEND_OUT``).
 * XEM = ẢNH TRANG (``pageshot``). Người chỉ được xem không cầm tệp nào.
+* ``hold``: module nói tài liệu này LÚC NÀY không được ra ngoài công ty (vd quy chế đã hết hiệu lực) ⇒ không gửi mới, link đã gửi tạm ngừng.
+* TẮT GÓI LÀ THÔI SOẠN MỚI: tài liệu đã có vẫn xem, tải, chia sẻ và thu hồi được từ màn Tệp, chỉ không mở được trình soạn. Muốn khoá cả tài liệu cũ thì công ty tắt ``KEEP``;
+  gỡ gói khỏi bản cài ⇒ lõi không còn ai để hỏi, tài liệu không mở được cho tới khi cài lại (dữ liệu vẫn ở DB).
 """
 
 import asyncio
@@ -19,6 +22,7 @@ import logging
 import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -63,23 +67,49 @@ SEND_OUT = m.setting("send_documents_out", "Cho gửi tài liệu cho người n
 OPEN_LINK = m.setting("open_document_links", "Cho tạo link ai có cũng xem được", default=False,
                       help="Bật: người giữ tài liệu tạo được link không cần email, để gửi khách qua Zalo; ai có link đều xem được tới khi hết hạn hoặc bị thu hồi. Tắt: không tạo được link mới và "
                            "mọi link loại này đã gửi ngừng mở. Chỉ có tác dụng khi công ty cho gửi tài liệu ra ngoài.")
+KEEP = m.setting("keep_documents", "Tài liệu của gói đã tắt vẫn mở được", default=True,
+                 help="Bật: tắt một gói (vd Văn bản Word) chỉ là thôi soạn mới; tài liệu cũ vẫn xem, tải và thu hồi được ở màn Tệp. Tắt: tài liệu của mọi gói đã tắt bị khoá hẳn, link đã gửi "
+                      "cho khách cũng ngừng mở, tới khi bật lại gói. Không xoá gì.")
 DAYS, MAX_PEOPLE = 14, 20
 FIND_MAX = 200                       # trần một lần hỏi module (registry.DocumentFind)
 DEVICE_HOURS = 8
 GONE = "Link không còn hiệu lực. Mời liên hệ người gửi để nhận link mới."
 TAKES = {"none": "Chỉ xem", "pdf": "Tải bản PDF", "original": "Tải cả bản sửa được"}
 Take = Literal["none", "pdf", "original"]
+# Lọc theo loại tệp ở màn Tệp: người chọn "Word", module nhận các đuôi (``DocumentFind.exts``)
+TYPES: dict[str, tuple[str, ...]] = {"doc": ("docx", "doc", "odt", "rtf"), "pdf": ("pdf",), "sheet": ("xlsx", "xls", "ods", "csv"), "deck": ("pptx", "ppt", "odp"),
+                                     "image": ("png", "jpg", "jpeg", "webp", "gif", "heic"), "text": ("txt", "md")}
+TypeOf = Literal["doc", "pdf", "sheet", "deck", "image", "text"]
 
 
 # ── Hỏi module: người này có những tài liệu nào ──
 
-async def _find(ctx: Ctx, kind: str, who: Principal, *, q: str = "", ids: list[UUID] | None = None, limit: int = 60, source: str | None = None) -> list[dict[str, Any]]:
-    d = registry.DOCUMENTS[kind]
+def _off(kind: str, who: Principal) -> str | None:
+    """Gói giữ loại tài liệu này mà công ty đã TẮT (None = đang bật)."""
+    pack = registry.MODULE_PACK[registry.DOCUMENTS[kind].module]
+    return pack if who.packs is not None and pack not in who.packs else None
+
+
+def _reading(kind: str, who: Principal) -> AbstractContextManager[None]:
+    off = _off(kind, who)
+    return packs.reading(off) if off and company_settings.on(who.settings, KEEP) else nullcontext()
+
+
+async def _find(ctx: Ctx, kind: str, who: Principal, **ask: Any) -> list[dict[str, Any]]:
+    """Hỏi module bằng quyền ``who``; ``ask`` = các ô của ``DocumentFind``. Gói đã tắt ⇒ vẫn trả tài liệu cũ (``off``), không có lối mở trình soạn."""
+    d, want = registry.DOCUMENTS[kind], registry.DocumentFind(**ask)
+    if want.exts is not None and d.ext and d.ext not in want.exts:
+        return []
     try:
-        rows = await ctx.call_as(d.find, who, q=q, ids=ids, limit=limit, source=source)
+        with _reading(kind, who):
+            rows = await ctx.call_as(d.find, who, **want.model_dump())
     except (packs.PackOff, Denied, NotFound):
         return []
-    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", "")} for r in rows if source is None or r.get("source", "") == source]
+    off = _off(kind, who) is not None
+    made = [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", ""), "group": r.get("group", ""),
+             "state": r.get("state", ""), "hold": r.get("hold", ""), "open": None if off else r["open"], "off": off} for r in rows]
+    # module nhiều nguồn / kệ / đuôi đã lọc trong SQL; loại một nguồn không cần biết các ô này nên lọc lại ở đây
+    return [r for r in made if (want.source is None or r["source"] == want.source) and (not want.group or r["group"] == want.group) and (want.exts is None or r["ext"] in want.exts)]
 
 
 async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, Any] | None:
@@ -89,9 +119,8 @@ async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, A
 @m.document(RECORD_FILE, "Tệp của hồ sơ", copy="attached_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này")
 async def documents_record_file(ctx: Ctx, inp: registry.DocumentFind) -> list[dict[str, Any]]:
     """Tệp trên mọi hồ sơ người hỏi thấy (RLS của core.record_files), gắn sau hiện trước."""
-    rows = await ctx.all("""SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id
-                            WHERE (%(ids)s::uuid[] IS NULL OR r.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(f.filename), core.vn_fold(%(q)s)) > 0)
-                            ORDER BY r.added_at DESC, r.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+    rows = await ctx.all("SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id WHERE "
+                         + inp.where("f.filename", at="r.added_at", key="r.id", ext=inp.ext_of("f.filename")) + inp.order("r.added_at", "r.id"), inp.args())
     titles: dict[tuple[str, UUID], str] = {}
     for key in {(r["subject_kind"], r["subject_id"]) for r in rows}:
         seen = await story.seen(ctx, *key)
@@ -131,6 +160,16 @@ class Named(BaseModel):
     id: UUID
 
 
+class After(BaseModel):
+    """Tài liệu cuối cùng của trang trước. Danh sách xếp theo giờ sửa giảm dần, rồi loại, rồi mã."""
+    at: datetime
+    kind: str = PField(max_length=120)
+    id: UUID
+
+
+LOWEST, HIGHEST = UUID(int=0), UUID(int=(1 << 128) - 1)
+
+
 class DocumentsIn(Input):
     q: str = field("Tìm theo tên", "", max_length=200)
     kinds: list[str] | None = field("Chỉ các loại này", None, hidden=True, max_length=40)
@@ -138,25 +177,40 @@ class DocumentsIn(Input):
     limit: int = field("Số dòng", 60, ge=1, le=200)
     source: str | None = field("Nơi lưu bản gốc", None, hidden=True, max_length=40, help="Trống = mọi nơi; \"\" = Barista; \"gdrive\" = Google Drive")
     mine: bool = field("Chỉ tài liệu của tôi", False, hidden=True, help="Lọc trước khi cắt số dòng: kho công ty hay tệp hồ sơ nhiều đến đâu cũng không đẩy tài liệu của mình ra khỏi danh sách")
+    type: TypeOf | None = field("Loại tệp", None, hidden=True, options={"doc": "Word", "pdf": "PDF", "sheet": "Bảng tính", "deck": "Trình chiếu", "image": "Ảnh", "text": "Chữ"})
+    group: str = field("Kệ", "", hidden=True, max_length=80)
+    after: After | None = field("Trang tiếp", None, hidden=True, help="Ô ``next`` của trang trước")
 
 
 @m.query("documents", resource=None, title="Mọi tài liệu của tôi", agent="deny", category="core")
 async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
     """Tài liệu ở mọi gói đang bật mà người hỏi thấy, mới sửa trước; kèm số người đang được chia để biết tài liệu nào đang ở bên ngoài."""
     kinds = [k for k, d in registry.DOCUMENTS.items() if (inp.kinds is None or k in inp.kinds) and not (inp.mine and d.seen_by)]
+    ask: dict[str, Any] = {"q": inp.q, "source": inp.source, "group": inp.group, "exts": list(TYPES[inp.type]) if inp.type else None}
+    more = False
+    rows: list[dict[str, Any]] = []
     if inp.refs is None:
-        rows = [r for kind in kinds for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit, source=inp.source)]
+        for kind in kinds:
+            at = inp.after      # cùng một giờ sửa: loại đứng trước đã hiện hết, loại đứng sau chưa hiện dòng nào
+            cut = {"older": at.at, "older_id": at.id if kind == at.kind else HIGHEST if kind < at.kind else LOWEST} if at else {}
+            got = await _find(ctx, kind, ctx.p, limit=inp.limit, **ask, **cut)
+            more = more or len(got) == inp.limit
+            rows += got
     else:
         wanted = {kind: list(dict.fromkeys(r.id for r in inp.refs if r.kind == kind)) for kind in kinds}
-        rows = [r for kind, ids in wanted.items() for part in batched(ids, FIND_MAX, strict=False) for r in await _find(ctx, kind, ctx.p, q=inp.q, ids=list(part), limit=FIND_MAX, source=inp.source)]
+        rows = [r for kind, ids in wanted.items() for part in batched(ids, FIND_MAX, strict=False) for r in await _find(ctx, kind, ctx.p, ids=list(part), limit=FIND_MAX, **ask)]
     rows = [r for r in rows if r["mine"] or not inp.mine]
     rows.sort(key=lambda r: (r["kind"], r["id"]))
-    rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:None if inp.refs is not None else inp.limit]
+    rows.sort(key=lambda r: r["updated_at"], reverse=True)
+    if inp.refs is None:
+        more = more or len(rows) > inp.limit
+        rows = rows[:inp.limit]
     inside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_shares WHERE shared_by = core.me() AND revoked_at IS NULL GROUP BY 1, 2")}
     outside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_sends WHERE revoked_at IS NULL AND expires_at > now() GROUP BY 1, 2")}
     return {"documents": [{**r, "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
+            "next": {"at": rows[-1]["updated_at"], "kind": rows[-1]["kind"], "id": rows[-1]["id"]} if more and rows else None,
             "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
             "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
 
@@ -189,12 +243,35 @@ async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: b
             who = await auth.load(conn, p.tenant_id, user_id=via)
     if who is None:
         raise NotFound("Người chia sẻ không còn làm ở công ty này")
-    r = await run_query(who, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": original})
+    with _reading(kind, who):
+        r = await run_query(who, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": original})
     if not r.ok:
         raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa dựng được bản xem của tài liệu này")
     got, o = r.output, r.output.get("original")
     view = got.get("view") or (await viewable(o["filename"], o["content_type"], base64.b64decode(o["data_b64"])) if o else None)
     return {"title": got["title"], "view": view, "original": o if original else None, "unfilled": int(got.get("unfilled") or 0)}
+
+
+@dataclass(frozen=True)
+class Whole:
+    """Một tài liệu thành MỘT tệp: bản trình bày cố định (PDF) nếu module tự vẽ, không thì chính tệp gốc."""
+    title: str
+    filename: str
+    content_type: str
+    data: bytes
+    unfilled: int
+
+
+async def whole(p: Principal, kind: str, doc_id: UUID) -> Whole:
+    """Bản cố định của tài liệu người này tự thấy, để nơi khác trong lõi GIỮ LẠI (vd đưa vào Kho công ty)."""
+    with _reading(kind, p):
+        r = await run_query(p, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": False})
+    if not r.ok:
+        raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa lấy được bản cố định của tài liệu này")
+    got = r.output
+    made = got.get("view") or got["original"]
+    name = made.get("filename") or files.clean_name(_stem(got["title"]) + _EXT.get(made["content_type"], ""), made["content_type"])
+    return Whole(got["title"], name, made["content_type"], base64.b64decode(made["data_b64"]), int(got.get("unfilled") or 0))
 
 
 @dataclass(frozen=True)
@@ -276,13 +353,29 @@ async def prepare_page(prep: Prep, inp: PageIn) -> dict[str, Any]:
         _views.put(key, made, len(made.data))
         return made
     img, count, size = await _page(key, view(), inp.page)
-    return {"document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
+    return {"document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at", "state", "off")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
             "image": "data:image/webp;base64," + base64.b64encode(img).decode()}
 
 
 @m.query("document_page", resource=None, title="Xem một trang của tài liệu", prepare=prepare_page, agent="deny")
 async def document_page(ctx: Ctx, inp: PageIn) -> dict[str, Any]:
     """Ảnh một trang của bản ĐANG LÀM: tài liệu của mình, hoặc của đồng nghiệp đang chia cho mình."""
+    return ctx.prepared
+
+
+async def prepare_original(prep: Prep, inp: DocRef) -> dict[str, Any]:
+    doc = await prep.query("core.document_access", kind=inp.kind, id=inp.id)
+    if doc["via"] != str(prep.p.user_id):
+        raise Denied("Đồng nghiệp chia sẻ để bạn xem. Cần tệp thì nhờ họ gửi.")
+    got = await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=True)
+    if got["original"]:
+        return dict(got["original"])
+    return {"filename": _stem(got["title"]) + _EXT[got["view"]["content_type"]], **got["view"]}
+
+
+@m.query("document_original", resource=None, title="Tải tài liệu về máy", prepare=prepare_original, agent="deny")
+async def document_original(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
+    """Tệp gốc của tài liệu người hỏi tự thấy (không qua lượt chia của người khác), kể cả khi gói soạn ra nó đã tắt."""
     return ctx.prepared
 
 
@@ -313,12 +406,14 @@ async def _no_open_link(ctx: Ctx, doc: dict[str, Any]) -> str:
         return "Công ty đang tắt việc gửi tài liệu ra ngoài"
     if not open_on:
         return "Công ty chưa cho tạo link ai có cũng xem được. Quản trị bật ở Cài đặt công ty"
-    return "" if doc["mine"] else "Tài liệu này không phải của riêng bạn nên chỉ gửi được theo email"
+    return doc["hold"] or ("" if doc["mine"] else "Tài liệu này không phải của riêng bạn nên chỉ gửi được theo email")
 
 
 async def _may_send(ctx: Ctx, doc: dict[str, Any], email: str) -> None:
     if not await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT):
         raise Denied(f"Công ty đang tắt việc gửi tài liệu ra ngoài, nên chưa gửi được cho {email}")
+    if doc["hold"]:
+        raise Denied(f"{doc['hold']}, nên chưa gửi được cho {email}")
     if not doc["mine"] and not ctx.p.can("core.send_out", "write"):
         raise Denied("Bạn xem được tài liệu này nhưng chưa có quyền gửi nó ra ngoài công ty. Mời nhờ quản trị cấp quyền “Gửi tài liệu ra ngoài”.")
 
@@ -602,9 +697,10 @@ async def _switches(ctx: Ctx) -> tuple[bool, bool]:
     return on, on and await company_settings.enabled(ctx.conn, ctx.p.tenant_id, OPEN_LINK)
 
 
-def _said(r: dict[str, Any], now_stamp: str | None, switches: tuple[bool, bool]) -> dict[str, Any]:
+def _said(r: dict[str, Any], now: dict[str, Any] | None, switches: tuple[bool, bool]) -> dict[str, Any]:
+    """Một lượt gửi, kèm tình trạng của tài liệu gốc lúc này (``now``: dòng hỏi module; None = không còn)."""
     return {**{k: v for k, v in r.items() if k not in ("doc_kind", "doc_id", "stamp")}, "id": str(r["id"]), "kind": r["doc_kind"], "document_id": str(r["doc_id"]), "take_label": TAKES[r["take"]],
-            "old": now_stamp is not None and now_stamp != r["stamp"], "gone": now_stamp is None, "paused": not switches[r["anyone"]]}
+            "old": now is not None and now["stamp"] != r["stamp"], "gone": now is None, "paused": not switches[r["anyone"]], "hold": now["hold"] if now else ""}
 
 
 @m.query("document_people", resource=None, title="Ai đang xem được tài liệu này", agent="deny")
@@ -618,8 +714,8 @@ async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     staff = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id = u.id WHERE x.tenant_id = core.tenant() AND x.active AND u.id <> core.me() ORDER BY u.name LIMIT 300""")
     switches = await _switches(ctx)
     on = switches[0]
-    return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc["stamp"], switches) for r in sends], "colleagues": staff,
-            "may_send": on and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": "" if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
+    return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc, switches) for r in sends], "colleagues": staff,
+            "may_send": on and not doc["hold"] and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": doc["hold"] if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
             "no_open_link": await _no_open_link(ctx, doc), "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
 
 
@@ -643,12 +739,27 @@ async def shared_with_me(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return {"documents": out}
 
 
+@m.query("shared_by_me", resource=None, title="Tài liệu tôi đang chia cho đồng nghiệp", agent="deny", category="core")
+async def shared_by_me(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Mỗi tài liệu một dòng, kèm những ai đang xem được. Tài liệu đã xoá hoặc mình không còn thấy ⇒ không hiện (người được chia cũng không mở được nữa)."""
+    rows = await ctx.all("""SELECT s.id, s.doc_kind, s.doc_id, s.created_at, u.name, u.email FROM core.document_shares s JOIN core.users u ON u.id = s.user_id
+                            WHERE s.shared_by = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 500""")
+    people: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        people.setdefault((r["doc_kind"], str(r["doc_id"])), []).append({"share_id": str(r["id"]), "name": r["name"], "email": r["email"], "shared_at": r["created_at"]})
+    out = []
+    for kind in {k for k, _ in people} & registry.DOCUMENTS.keys():
+        for part in batched([UUID(i) for k, i in people if k == kind], FIND_MAX, strict=False):
+            out += [{**d, "people": people[(kind, d["id"])]} for d in await _find(ctx, kind, ctx.p, ids=list(part), limit=FIND_MAX)]
+    return {"documents": sorted(out, key=lambda d: d["people"][0]["shared_at"], reverse=True)}
+
+
 @m.query("sent_documents", resource=None, title="Tài liệu tôi đã gửi ra ngoài", agent="deny", category="core")
 async def sent_documents(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all(f"SELECT {_SEND_COLS} FROM core.document_sends WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 200")
-    now: dict[tuple[str, str], str] = {}
+    now: dict[tuple[str, str], dict[str, Any]] = {}
     for kind in {r["doc_kind"] for r in rows} & registry.DOCUMENTS.keys():
-        now |= {(kind, d["id"]): d["stamp"] for d in await _find(ctx, kind, ctx.p, ids=[r["doc_id"] for r in rows if r["doc_kind"] == kind], limit=200)}
+        now |= {(kind, d["id"]): d for d in await _find(ctx, kind, ctx.p, ids=[r["doc_id"] for r in rows if r["doc_kind"] == kind], limit=200)}
     events: dict[str, list[dict[str, Any]]] = {}
     for e in await ctx.all("""SELECT send_id, what, device, at FROM (SELECT e.*, row_number() OVER (PARTITION BY send_id ORDER BY at DESC) AS n FROM core.document_send_events e
                               WHERE send_id = ANY(%s)) x WHERE n <= 12 ORDER BY at DESC""", ([r["id"] for r in rows],)):
@@ -721,9 +832,9 @@ async def link_open(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
         who = await ctx.one("""SELECT u.name, t.name AS company, EXISTS (SELECT 1 FROM core.memberships x WHERE x.tenant_id = t.id AND x.user_id = u.id AND x.active) AS works
                                FROM core.tenants t, core.users u WHERE t.id = %s AND u.id = %s""", (ctx.p.tenant_id, r["sent_by"]))
         sender = await ctx.principal_of(r["sent_by"]) if who and who["works"] else None
-    # người gửi nghỉ việc / hết quyền xem, tài liệu bị xoá hay gỡ khỏi hồ sơ ⇒ link dừng theo
+    # người gửi nghỉ việc / hết quyền xem, tài liệu bị xoá, gỡ khỏi hồ sơ hay hết hiệu lực ⇒ link dừng theo
     doc = await _one(ctx, r["doc_kind"], r["doc_id"], sender) if sender is not None else None
-    if who is None or sender is None or doc is None or not (doc["mine"] or (not r["anyone"] and sender.can("core.send_out", "write"))):
+    if who is None or sender is None or doc is None or doc["hold"] or not (doc["mine"] or (not r["anyone"] and sender.can("core.send_out", "write"))):
         raise NotFound(GONE)
     base = {"company": who["company"], "sender": who["name"], "anyone": r["anyone"], "email": _mask(r["email"]) if r["email"] else "", "known": r["anyone"] or await _known(ctx, inp.device), "until": r["expires_at"]}
     if not base["known"]:

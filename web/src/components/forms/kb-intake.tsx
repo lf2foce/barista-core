@@ -8,6 +8,8 @@ import { newKey } from "@/lib/idempotency";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { actionClass, ErrorLine, Spinner } from "@/components/primitives";
 import { cn } from "@/lib/utils";
+import type { Look } from "@/lib/look";
+import { shelfReaders } from "@/lib/sharing";
 import { DatePicker } from "./date-picker";
 
 type Item = {
@@ -38,6 +40,8 @@ export function KbIntakeDialog({
   onOpenSimilar,
   onPasteText,
   initialFiles,
+  shelf,
+  look,
 }: {
   onOpenChange: (v: boolean) => void;
   onDone: (message: string) => void;
@@ -46,6 +50,9 @@ export function KbIntakeDialog({
   /** Hiếm: không có file, chỉ có chữ ⇒ mở form dán chữ (lối phụ). */
   onPasteText?: () => void;
   initialFiles?: File[];
+  /** Mở từ màn Tệp: kệ đang đứng; "" = đang đứng ở cả Kho, phải chọn kệ rồi mới nhận tệp. Không truyền ⇒ như trước (kệ chung, đổi ở bước xác nhận). */
+  shelf?: string;
+  look?: Look | null;
 }) {
   const [opts, setOpts] = useState<IntakeOptions | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -55,15 +62,22 @@ export function KbIntakeDialog({
   const input = useRef<HTMLInputElement>(null);
   const ctl = useRef(new AbortController());
   const seq = useRef(0);
-  const picked = useRef(""); // kệ người đã CHỌN trong hộp này — các file thả sau theo kệ đó (mặc định là kệ chung, không bao giờ ngầm là kệ hạn chế)
+  const [into, setInto] = useState(shelf ?? "");
+  const picked = useRef(shelf ?? ""); // kệ người đã CHỌN trong hộp này — các file thả sau theo kệ đó (mặc định là kệ chung, không bao giờ ngầm là kệ hạn chế)
 
   useEffect(() => {
     let alive = true;
-    api.queryRaw<IntakeOptions>("kb.intake_options").then((o) => alive && setOpts(o), (e) => alive && setError(e instanceof Error ? e.message : "Không tải được danh sách lựa chọn"));
+    api.queryRaw<IntakeOptions>("kb.intake_options").then((o) => {
+      if (!alive) return;
+      setOpts(o);
+      if (shelf === "" && o.shelves.length === 1) { picked.current = o.shelves[0].value; setInto(o.shelves[0].value); }
+    }, (e) => alive && setError(e instanceof Error ? e.message : "Không tải được danh sách lựa chọn"));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [shelf]);
+  const ready = shelf === undefined || !!into;
+  const here = opts?.shelves.find((s) => s.value === into);
 
   const patch = useCallback((id: number, fn: (it: Item) => Partial<Item>) => setItems((cur) => cur.map((it) => (it.id === id ? { ...it, ...fn(it) } : it))), []);
 
@@ -87,7 +101,7 @@ export function KbIntakeDialog({
 
   const add = useCallback(
     (list: File[]) => {
-      if (!list.length) return;
+      if (!list.length || !ready) return;
       const files = replaces ? list.slice(0, 1) : list; // thay bản cũ = đúng một file
       const made: Item[] = files.map((f) => {
         const why = rejectReason(f);
@@ -96,16 +110,16 @@ export function KbIntakeDialog({
       setItems((cur) => (replaces ? made : [...cur, ...made]));
       void pool(made.filter((x) => x.phase === "queued"), PARALLEL, run);
     },
-    [replaces, run],
+    [ready, replaces, run],
   );
 
   const started = useRef(false);
   useEffect(() => {
-    if (!started.current && initialFiles?.length) {
+    if (!started.current && ready && initialFiles?.length) {
       started.current = true;
       add(initialFiles);
     }
-  }, [initialFiles, add]);
+  }, [initialFiles, add, ready]);
 
   // dán file từ clipboard (ảnh chụp màn hình, file copy từ Finder) khi hộp đang mở
   useEffect(() => {
@@ -173,14 +187,28 @@ export function KbIntakeDialog({
         onOpenChange(o);
       }}
     >
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent style={look?.vars as React.CSSProperties | undefined} className={cn("sm:max-w-2xl", look && "rounded-[20px]", look?.dark && "dark")}>
         <DialogHeader>
-          <DialogTitle className="t20">{replaces ? `Tải bản mới thay “${replaces.title}”` : "Thêm tài liệu"}</DialogTitle>
+          <DialogTitle className="t20">{replaces ? `Tải bản mới thay “${replaces.title}”` : shelf !== undefined ? "Thêm vào Kho công ty" : "Thêm tài liệu"}</DialogTitle>
           <DialogDescription className="t12">
             {replaces ? "Thả file bản mới — bản cũ hết hiệu lực từ ngày bản mới bắt đầu (đổi ngày ở bước xác nhận)." : "Thả file vào đây, máy tự đọc và điền thông tin. Bạn chỉ cần xem lại rồi xác nhận."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex max-h-[68vh] min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+          {shelf !== undefined ? (
+            <div className="flex flex-col gap-1.5">
+              <label className="t14 flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">Vào kệ</span>
+                <select aria-label="Vào kệ" value={into} disabled={!opts || busy} onChange={(e) => { picked.current = e.target.value; setInto(e.target.value); }}
+                        className="t14 h-9 min-w-40 rounded-lg border border-input bg-field px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+                  {here ? null : <option value="">Chọn kệ</option>}
+                  {opts?.shelves.map((s) => <option key={s.value} value={s.value}>{s.label}{s.everyone === false ? " (hạn chế)" : ""}</option>)}
+                </select>
+                {here ? <span>{shelfReaders({ everyone: here.everyone !== false, audience: here.audience ?? "" })}</span> : null}
+              </label>
+              {!ready && initialFiles?.length ? <p className="t14">Chọn kệ để thêm {initialFiles.length === 1 ? `“${initialFiles[0].name}”` : `${initialFiles.length} tệp`}.</p> : null}
+            </div>
+          ) : null}
           <label
             onDragOver={(e) => {
               e.preventDefault();
@@ -195,7 +223,8 @@ export function KbIntakeDialog({
             className={cn(
               "flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed text-center transition-colors",
               empty ? "px-6 py-10" : "px-4 py-3",
-              over ? "border-primary bg-primary/5" : "border-border bg-surface2 hover:border-primary/50",
+              over && ready ? "border-primary bg-primary/5" : "border-border bg-surface2 hover:border-primary/50",
+              !ready && "cursor-default opacity-50 hover:border-border",
             )}
           >
             <FileUp className={cn("text-muted-foreground", empty ? "size-7" : "size-4")} aria-hidden />
@@ -208,6 +237,7 @@ export function KbIntakeDialog({
             <input
               ref={input}
               type="file"
+              disabled={!ready}
               multiple={!replaces}
               accept={ACCEPT}
               className="sr-only"

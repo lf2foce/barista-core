@@ -78,6 +78,7 @@ KINDS = {"policy": "Chính sách", "project": "Phạm vi", "legal": "Pháp lý",
 STOP = {"la", "cua", "va", "co", "khong", "bao", "nhieu", "the", "nao", "gi", "cho", "duoc", "nhung", "cac", "mot", "nay",
         "do", "thi", "voi", "ve", "tu", "den", "trong", "khi", "neu", "can", "phai", "minh", "toi", "em", "anh", "chi", "a",
         "o", "nhu", "hay", "hoac", "de", "da", "se", "dang", "con", "ra", "len", "xuong", "ai", "sao", "lam"}
+type DocKind = Literal["policy", "project", "legal", "process", "faq", "script", "template", "other"]
 CHUNK = 900
 
 STATES = {"active": "Đang dùng", "upcoming": "Sắp hiệu lực", "expired": "Hết hiệu lực", "superseded": "Đã bị thay thế"}
@@ -91,6 +92,8 @@ CURRENT = ("(d.effective_from IS NULL OR d.effective_from <= core.today()) "
 STATE_SQL = (f"""CASE WHEN {SUCCEEDED} THEN 'superseded'
                      WHEN d.effective_from > core.today() THEN 'upcoming'
                      WHEN d.effective_to < core.today() THEN 'expired' ELSE 'active' END""")
+# Đuôi tệp của tài liệu: ``source`` là tên file gốc khi tải lên; bản chép từ Drive thì tên tài liệu mang đuôi
+EXT_SQL = "coalesce(" + DocumentFind.ext_of("d.source") + ", " + DocumentFind.ext_of("d.title") + ")"
 TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$")
 PAGE_LINE = re.compile(r"^(?:#{1,4}\s*Trang\s+(\d+)|\*\*Page\s+(\d+)\*\*)\s*$", re.I)
 
@@ -197,7 +200,7 @@ async def _require_shelf(ctx: Ctx, key: str) -> None:
 class AddDocument(Input):
     title: str = field("Tên tài liệu", example="Chính sách bán hàng T11/2026", max_length=200)
     shelf: str = field("Kệ (ai được đọc)", "common", options_query="kb.shelf_options")
-    kind: Literal["policy", "project", "legal", "process", "faq", "script", "template", "other"] = field("Loại", "policy", options=KINDS)
+    kind: DocKind = field("Loại", "policy", options=KINDS)
     context_code: str = field("Phạm vi tài liệu", "", options_query="kb.context_options",
                               help="Chọn nhóm có sẵn (dự án, gian hàng…); để trống áp dụng chung. Đây là bộ lọc, quyền đọc vẫn theo kệ.")
     effective_from: Day | None = field("Hiệu lực từ", None)
@@ -416,13 +419,26 @@ async def original(ctx: Ctx, inp: OriginalRef) -> dict[str, Any]:
 @m.document("kb.document", "Kho công ty", copy="document_copy", seen_by="ai đọc được kệ thì xem được tài liệu này")
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
     """Tài liệu trên các kệ người hỏi đọc được (RLS); bản đã bị thay không hiện, để không ai gửi nhầm bản cũ."""
-    rows = await ctx.all(f"""SELECT d.id, d.title, d.updated_at, d.file_id, d.source_kind, s.name AS shelf FROM kb.documents d
-                             LEFT JOIN kb.shelves s ON s.tenant_id = d.tenant_id AND s.key = d.shelf
-                             WHERE {STATE_SQL} <> 'superseded' AND (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(core.vn_fold(d.title), core.vn_fold(%(q)s)) > 0)
-                             AND (%(src)s::text IS NULL OR CASE WHEN d.source_kind = ANY(%(far)s) THEN d.source_kind ELSE '' END = %(src)s)
-                             ORDER BY d.updated_at DESC, d.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit, "src": inp.source, "far": list(OUTSIDE)})
-    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['updated_at'].isoformat()}:{r['file_id'] or ''}", "mine": False, "about": r["shelf"] or "",
-             "source": r["source_kind"] if r["source_kind"] in OUTSIDE else "", "open": {"query": "kb.document", "input": {"document_id": str(r["id"])}}} for r in rows]
+    rows = await ctx.all(f"""SELECT d.id, d.title, d.updated_at, d.file_id, d.source_kind, d.shelf, d.effective_from, d.effective_to, {EXT_SQL} AS ext, {STATE_SQL} AS state, s.name AS shelf_name
+                             FROM kb.documents d LEFT JOIN kb.shelves s ON s.tenant_id = d.tenant_id AND s.key = d.shelf
+                             WHERE {STATE_SQL} <> 'superseded' AND (%(source)s::text IS NULL OR CASE WHEN d.source_kind = ANY(%(far)s) THEN d.source_kind ELSE '' END = %(source)s)
+                             AND (%(group)s = '' OR d.shelf = %(group)s) AND """ + inp.where("d.title", at="d.updated_at", key="d.id", ext=EXT_SQL) + inp.order("d.updated_at", "d.id"),
+                         {**inp.args(), "far": list(OUTSIDE)})
+    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['updated_at'].isoformat()}:{r['file_id'] or ''}", "mine": False, "about": r["shelf_name"] or "",
+             "group": r["shelf"], "ext": r["ext"] or "", "source": r["source_kind"] if r["source_kind"] in OUTSIDE else "", "open": {"query": "kb.document", "input": {"document_id": str(r["id"])}},
+             "state": {"active": "", "upcoming": f"Áp dụng từ {long_date(r['effective_from'])}" if r["effective_from"] else ""}.get(r["state"], STATES[r["state"]]),
+             "hold": f"“{r['title']}” đã hết hiệu lực từ {long_date(r['effective_to'] + timedelta(days=1))}" if r["state"] == "expired" else ""} for r in rows]
+
+
+@m.query("readable_shelves", resource="kb.common", title="Các kệ trong Kho công ty")
+async def readable_shelves(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
+    """Kệ người hỏi đọc được, kèm ai đọc, số tài liệu chưa bị thay, và họ thêm được không."""
+    rows = await ctx.all(f"""SELECT s.key, s.name, s.everyone, s.team_ids, s.roles, s.user_ids,
+                                    (SELECT count(*) FROM kb.documents d WHERE d.shelf = s.key AND {STATE_SQL} <> 'superseded') AS docs
+                             FROM kb.shelves s WHERE kb.shelf_visible(s.key) ORDER BY s.key <> 'common', s.name""")
+    await _audience(ctx, rows)
+    may = ctx.p.can("kb.common", "write")
+    return [{"key": r["key"], "name": r["name"], "audience": r["audience"], "everyone": r["everyone"], "docs": r["docs"], "may_add": may} for r in rows]
 
 
 class CopyIn(Input):
@@ -761,6 +777,8 @@ async def document(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
             "replaces_document_id": str(d["id"]), "shelf": d["shelf"], "kind": d["kind"], "context_code": d["context_code"]}))
         if ctx.p.can("kb.common", "manage") and not any(a["command"] == "kb.set_validity" for a in page["actions"]):
             page["actions"].append(ui.act("kb.set_validity", "Đặt hiệu lực", {"document_id": str(d["id"])}))
+        if ctx.p.can("kb.common", "manage"):
+            page["actions"].append(ui.act("kb.delete_document", "Xoá khỏi kho", {"document_id": str(d["id"])}, style="destructive"))
     page["ask"] = {"title": "Hỏi trợ lý về tài liệu này", "prompt": f"Về tài liệu “{d['title']}”: "}
     return page
 
@@ -1584,4 +1602,4 @@ async def http_preview(document_id: UUID, request: web.Request) -> web.Response:
 
 
 # Tìm theo nghĩa (0141) và nhập tài liệu bằng thả file (0225) — cùng module, file riêng; nạp sau cùng vì dùng m + các hàm ở trên
-from barista.modules.kb import intake, vectors  # noqa: E402, F401
+from barista.modules.kb import intake, publish, vectors  # noqa: E402, F401

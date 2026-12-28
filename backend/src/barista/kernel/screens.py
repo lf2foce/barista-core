@@ -112,6 +112,9 @@ class Screen:
     # KHOÁ CŨ của màn (1.59): màn gộp từ nhiều màn (vd một màn Giao dịch thay ba — quyền theo khối, 0239) khai khoá các màn đã bỏ ⇒ ghim của người dùng
     # còn lưu khoá cũ vẫn trỏ tới màn này (không phá ghim). Chỉ để tìm lại, không hiện ở đâu.
     aliases: tuple[str, ...] = ()
+    # MÀN NÀY LÀM TRỌN VIỆC của màn khác (ADR 0299, api 2.34): khoá "<phân hệ>.<màn>" của các màn đó ⇒ web không hiện chúng khi người xem đã có màn này (vd Tệp có đủ
+    # các kệ nên bỏ Kho tài liệu). Gói tắt hoặc không thấy màn này ⇒ màn cũ hiện như thường. App Mac / iPhone chưa vẽ khung riêng nên bỏ qua ô này, vẫn thấy màn cũ.
+    replaces: tuple[str, ...] = ()
     # NỘI DUNG CHÍNH của màn là một nhóm thông tin (1.59, lớp 3 — cùng cú pháp ``ui.*(needs=)``): người xem đọc được tài nguyên của truy vấn mà không có
     # nhóm này ⇒ màn không lên menu (vd Lịch đóng tiền của khách với người đọc giao dịch chỉ để đối chiếu chiến dịch). Không phải "ẩn màn trùng".
     needs: str | tuple[str, ...] = ()

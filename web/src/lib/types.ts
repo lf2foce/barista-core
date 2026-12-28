@@ -103,6 +103,8 @@ export type ScreenSpec = {
   tab_of?: string;
   /** Các màn cùng nhóm tab (màn gốc trước) — có ⇒ màn vẽ thanh tab, bấm tab = mở màn đó. Core cũ không gửi. */
   tab_group?: { key: string; title: string }[];
+  /** Màn này THAY những màn "phân hệ.màn" kia (ADR 0299: Tệp thay Kho tài liệu): có nó thì các màn ấy không hiện nữa. Core cũ không gửi. */
+  replaces?: string[];
 };
 
 /** `pinned`: người xem tự ghim CẢ PHÂN HỆ này lên thanh bên (ADR 0255) — kể cả khi nó đã nằm ở nhóm "Theo vai". Core cũ không gửi. */

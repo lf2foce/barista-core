@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeKey, menuScreens, tabGroupHas } from "../tabs";
-import type { ScreenSpec } from "../types";
+import { activeKey, menuScreens, tabGroupHas, withoutReplaced } from "../tabs";
+import type { Manifest, ScreenSpec } from "../types";
 
 const s = (key: string, extra: Partial<ScreenSpec> = {}): ScreenSpec =>
   ({ key, title: key, icon: "", query: `q.${key}`, group: "", filters: [], actions: [], row_actions: [], open: null, ...extra });
@@ -22,5 +22,20 @@ describe("nhóm tab (rà màn 06/12/2026)", () => {
     expect(tabGroupHas(parent, "cash_brief")).toBe(true);
     expect(tabGroupHas(parent, "cash_moves")).toBe(true);
     expect(tabGroupHas(s("misa"), "cash_brief")).toBe(false);
+  });
+});
+
+describe("màn thay màn (ADR 0299)", () => {
+  const m = (...workspaces: { key: string; screens: ScreenSpec[] }[]) => ({ workspaces }) as unknown as Manifest;
+  const keys = (x: Manifest) => x.workspaces.map((w) => [w.key, ...w.screens.map((y) => y.key)]);
+  const files = { key: "library", screens: [s("home", { replaces: ["docs.kb"] })] };
+
+  it("có Tệp thì màn Kho cũ không hiện; phân hệ hết màn thì bỏ", () => {
+    expect(keys(withoutReplaced(m(files, { key: "docs", screens: [s("kb"), s("papers")] }, { key: "marketing", screens: [s("kb")] })))).toEqual([["library", "home"], ["docs", "papers"], ["marketing", "kb"]]);
+    expect(keys(withoutReplaced(m(files, { key: "docs", screens: [s("kb")] })))).toEqual([["library", "home"]]);
+  });
+  it("không có màn thay thì giữ nguyên", () => {
+    const old = m({ key: "docs", screens: [s("kb")] });
+    expect(withoutReplaced(old)).toBe(old);
   });
 });

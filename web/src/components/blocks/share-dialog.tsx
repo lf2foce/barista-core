@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { fold } from "@/lib/form-ui";
 import { newKey } from "@/lib/idempotency";
 import { cn } from "@/lib/utils";
+import { ShelfSection } from "./shelf-section";
 import type { Look } from "@/lib/look";
 import { EMAIL, sendStatus, type DocumentPeople, type Sent, type Take } from "@/lib/sharing";
 
@@ -24,7 +25,7 @@ const FIELD = "t14 w-full rounded-lg border border-input bg-field px-3 py-2 outl
  * riêng của gói nhờ mở bằng `barista.share`. Đồng nghiệp xem bản đang làm; người ngoài nhận bản cố định, mở bằng mã gửi vào email, hoặc bằng link ai có
  * cũng xem được khi công ty cho phép.
  */
-export function ShareDialog({ kind, id, look, onClose, onChanged }: { kind: string; id: string; /** Màu của khung nhờ mở. */ look?: Look | null; onClose: () => void; onChanged?: () => void }) {
+export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kind: string; id: string; /** Màu của khung nhờ mở. */ look?: Look | null; /** Mở thẳng phần Kho công ty. */ shelf?: boolean; onClose: () => void; onChanged?: () => void }) {
   const { show } = useDesk();
   const [people, setPeople] = useState<DocumentPeople | null>(null);
   const [failed, setFailed] = useState("");
@@ -114,17 +115,19 @@ export function ShareDialog({ kind, id, look, onClose, onChanged }: { kind: stri
   );
   return (
     <Dialog open onOpenChange={(o) => { if (!o) close(); }}>
-      <DialogContent showCloseButton={false} initialFocus={box} style={look?.vars as React.CSSProperties | undefined}
+      <DialogContent showCloseButton={false} initialFocus={shelf ? undefined : box} style={look?.vars as React.CSSProperties | undefined}
                      className={cn("flex max-h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg", look ? "rounded-[20px]" : "rounded-2xl", look?.dark && "dark")}>
         <header className={cn("flex items-start gap-3 px-5 pt-5", look?.wash ? "mb-4 pb-4" : "pb-3")} style={look?.wash ? { background: look.wash } : undefined}>
           <div className="min-w-0 flex-1">
-            <DialogTitle className={look ? "text-[22px] leading-7 font-extrabold tracking-[-0.03em]" : "t16m"}>Chia sẻ</DialogTitle>
+            <DialogTitle className={look ? "text-[22px] leading-7 font-extrabold tracking-[-0.03em]" : "t16m"}>{shelf ? "Đưa vào Kho công ty" : "Chia sẻ"}</DialogTitle>
             <p className={cn("t14 truncate", look?.wash ? "text-foreground/80" : "text-muted-foreground")}>{people?.document.title ?? " "}</p>
           </div>
           <button type="button" onClick={close} aria-label="Đóng" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"><X className="size-5" /></button>
         </header>
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5">
-          {failed ? <ErrorLine>{failed}</ErrorLine> : !people ? <div className="flex min-h-32 items-center justify-center gap-2 text-muted-foreground"><Spinner /> Đang mở…</div> : (
+          {failed ? <ErrorLine>{failed}</ErrorLine> : !people ? <div className="flex min-h-32 items-center justify-center gap-2 text-muted-foreground"><Spinner /> Đang mở…</div> : shelf ? (
+            <ShelfSection kind={kind} id={id} start onChanged={() => { changed.current = true; }} onOpen={close} />
+          ) : (
             <>
               {made ? (
                 <div role="status" className="flex flex-col gap-3 rounded-xl bg-ok/10 p-3">
@@ -192,6 +195,8 @@ export function ShareDialog({ kind, id, look, onClose, onChanged }: { kind: stri
                 </section>
               )}
 
+              {people.document.mine && !all.length ? <ShelfSection kind={kind} id={id} onChanged={() => { changed.current = true; }} onOpen={close} /> : null}
+
               {people.inside.length || people.outside.length ? (
                 <section className="flex flex-col">
                   <h3 className="t14m pb-1">Đang xem được</h3>
@@ -207,7 +212,7 @@ export function ShareDialog({ kind, id, look, onClose, onChanged }: { kind: stri
                     onRevoke={() => void run("stop", "core.revoke_send", { send_id: s.id }, (o: { summary?: string }) => show(o.summary ?? "Đã thu hồi"))} />)}
                 </section>
               ) : (
-                <p className="t14 text-muted-foreground">{people.seen_by ? `Trong công ty, ${people.seen_by}. Ở đây chỉ gửi cho người ngoài công ty.` : "Hiện chỉ mình bạn xem được."}</p>
+                <p className="t14 text-muted-foreground">{people.seen_by ? `Trong công ty, ${people.seen_by}. Ở đây chỉ gửi cho người ngoài công ty.` : "Bản đang làm chỉ mình bạn xem được."}</p>
               )}
             </>
           )}
@@ -236,7 +241,7 @@ function LinkRow({ to, url }: { to: string; url: string }) {
 }
 
 function SentRow({ s, busy, onRefresh, onRenew, onRevoke }: { s: Sent; busy: boolean; onRefresh: () => void; onRenew: () => void; onRevoke: () => void }) {
-  const warn = s.gone ? "Tài liệu gốc không còn nên link đã dừng." : s.paused ? "Công ty đang tắt loại link này nên người nhận chưa mở được." : s.mail_state === "failed" ? "Thư mời gửi không được, mời tạo link mới rồi tự gửi." : s.old ? "Họ đang xem bản cũ." : "";
+  const warn = s.gone ? "Tài liệu gốc không còn nên link đã dừng." : s.hold ? `${s.hold}. Link tạm ngừng, gia hạn tài liệu thì mở lại.` : s.paused ? "Công ty đang tắt loại link này nên người nhận chưa mở được." : s.mail_state === "failed" ? "Thư mời gửi không được, mời tạo link mới rồi tự gửi." : s.old ? "Họ đang xem bản cũ." : "";
   return (
     <div className="flex flex-col gap-2 border-t border-hairline py-2.5">
       <div className="min-w-0">
@@ -244,8 +249,8 @@ function SentRow({ s, busy, onRefresh, onRenew, onRevoke }: { s: Sent; busy: boo
         <p className="t12 text-muted-foreground">{s.anyone && s.label ? "Ai có link cũng xem được. " : ""}{sendStatus(s)}{warn ? <span className="text-bad"> {warn}</span> : null}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {s.old && !s.gone && !s.paused ? <button type="button" disabled={busy} onClick={onRefresh} className={actionClass("default")}>Gửi bản mới</button> : null}
-        {!s.gone && !s.paused ? <button type="button" disabled={busy} onClick={onRenew} className={actionClass("default")}>Tạo link mới</button> : null}
+        {s.old && !s.gone && !s.paused && !s.hold ? <button type="button" disabled={busy} onClick={onRefresh} className={actionClass("default")}>Gửi bản mới</button> : null}
+        {!s.gone && !s.paused && !s.hold ? <button type="button" disabled={busy} onClick={onRenew} className={actionClass("default")}>Tạo link mới</button> : null}
         <button type="button" disabled={busy} onClick={onRevoke} className={actionClass("destructive")}>Thu hồi</button>
       </div>
     </div>

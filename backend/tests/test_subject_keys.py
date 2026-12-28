@@ -29,8 +29,9 @@ loader.load()
 # (leadflow 11 = 9 + ``assign_many`` / ``junk`` của ADR 0294 — một lần bấm tác động NHIỀU lead, từng lead có dòng ở lịch sử chia; mkt 13 = 12 +
 #  ``tag_plan`` của ADR 0294 — gắn kế hoạch cho nhiều chiến dịch một lần.)
 # (core 39 = 29 + mười lệnh chia sẻ tài liệu của ADR 0299 — loại tài liệu (``m.document``) không phải loại hồ sơ; dấu vết nằm ở ``core.document_send_events``.)
+# (kb 10 = 9 + ``kb.publish_document`` của ADR 0299 — tài liệu trên kệ chưa là loại hồ sơ của kb, như ``add_document`` / ``update_document``.)
 WITHOUT_SUBJECT = {
-    "acct": 43, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 39, "crm": 3, "flow": 4, "hr": 12, "kb": 9,
+    "acct": 43, "admin": 35, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 39, "crm": 3, "flow": 4, "hr": 12, "kb": 10,
     "kpi": 4, "leadflow": 11, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 13, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
     "schedule": 20, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }
