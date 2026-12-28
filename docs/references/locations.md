@@ -14,6 +14,14 @@ Dùng hai cấp hiện hành. Chọn tỉnh, thành phố qua `core.province_opt
 - Với địa chỉ từ giấy tờ, `parties.note_identity` vẫn nhận dòng gốc. Chưa đối chiếu thì để trống cả nhóm mã. Khi ghi chuẩn lần đầu, giữ địa chỉ cũ trong `original_address`. Nội dung chép từ giấy tờ về sau không ghi đè địa chỉ đã xác nhận. Không gán mã hàng loạt cho dòng chữ tự do.
 - Khi nhập dữ liệu cũ, chỉ đưa đề xuất `matched` sang bước xác nhận. Dùng `province_code` và `ref` của đích để kiểm lại lúc lưu. Khi đã có mã kèm ngày danh mục, luôn truyền `from_date` khi đối chiếu.
 
+## Đối chiếu tên từ dữ liệu hai cấp
+
+Codex (OpenAI) · 28/12/2026
+
+Mỗi dòng xã của `core.locations` có thể có thêm `alternate_names`, danh sách cách viết đã đối chiếu với Công báo cho đúng mốc, mã tỉnh, mã xã và tên đầy đủ. Ví dụ ở mốc 20/09/2026, xã `07330` của tỉnh/thành `24` có tên `Xã Phúc Hoà` và cách viết `Xã Phúc Hòa`. Tên chính và `ref` vẫn giữ nguyên. Thiếu trường này thì chỉ nhận tên chính.
+
+Khi đối chiếu tên, yêu cầu đúng cả mã, tỉnh và loại đơn vị. Giữ nguyên dữ liệu nguồn và bước xác nhận. Không áp dụng cách viết của bản này cho mã cũ, địa bàn bị tách hoặc phiên bản sau. Khi bổ sung phiên bản mới, kiểm lại các cách viết theo văn bản của mốc đó.
+
 ## Địa chỉ khi đưa công ty vào dùng
 
 Codex (OpenAI) · 21/12/2026

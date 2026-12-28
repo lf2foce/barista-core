@@ -33,6 +33,28 @@ async def test_locations_shared_across_tenants_and_paginated(who: Who) -> None:
     assert updated["items"][0]["name"] == "Phường Trảng Bom"
 
 
+async def test_verified_spellings_belong_to_the_exact_ward_and_edition(who: Who) -> None:
+    from datetime import date
+
+    from barista.kernel.location_names import alternate_name
+
+    user = await who("admin")
+    day = "2026-09-20"
+    for province, code, name, variant in (
+        ("24", "07330", "Xã Phúc Hoà", "Xã Phúc Hòa"),
+        ("66", "24184", "Xã Ea H'Leo", "Xã Ea H’Leo"),
+        ("86", "29254", "Phường Nguyệt Hoá", "Phường Nguyệt Hóa"),
+        ("96", "32041", "Phường Hoà Thành", "Phường Hòa Thành"),
+    ):
+        row, = (await q(user, "core.locations", as_of=day, level="ward", province_code=province, code=code))["items"]
+        assert (row["name"], row["alternate_names"], row["ref"]) == (name, [variant], f"{day}/{code}")
+        assert alternate_name(date(2095, 1, 1), province, code, name) is None
+        assert alternate_name(date.fromisoformat(day), "01", code, name) is None
+        assert alternate_name(date.fromisoformat(day), province, code, "Xã khác") is None
+    row, = (await q(user, "core.locations", as_of=day, level="ward", code="00070"))["items"]
+    assert "alternate_names" not in row
+
+
 async def test_legacy_code_and_names(who: Who) -> None:
     user = await who("sale1", other=True)
     found = await q(user, "core.location_changes", as_of="2026-09-20", old_code="00061")
