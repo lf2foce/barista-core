@@ -117,6 +117,38 @@ def test_slides_become_pages_with_titles_as_headings() -> None:
     assert [(h, pg) for h, _, pg in parts] == [("Chính sách chiết khấu quý IV", 1), ("Điều kiện áp dụng", 2)]   # trích nguồn "trang N" = slide N
 
 
+def _slides(*titles: str) -> bytes:
+    """Mỗi slide chỉ có ô tiêu đề (để trống được), không dòng chữ nào khác."""
+    prs = Presentation()
+    for title in titles:
+        prs.slides.add_slide(prs.slide_layouts[5]).shapes.title.text = title   # type: ignore[union-attr]
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_slides_with_only_titles_are_text() -> None:
+    from barista import docread
+    from barista.modules.kb import chunks
+
+    deck = _slides("Doanh thu quý IV tăng 12%", "", "Mở thêm hai cửa hàng")
+    text = office.slides_text(deck)
+    doc = docread.read_free("ket-luan.pptx", deck)   # đường mọi nơi nhận tệp đi qua: kho tài liệu, chat, Google Drive
+    assert [p.text for p in doc.pages] == ["# Doanh thu quý IV tăng 12%", "", "# Mở thêm hai cửa hàng"] and doc.pages[1].flags == ["empty"]
+    for body in (text, doc.text()):
+        found = " ".join(f"{h} {t}" for h, t, _ in chunks(body))
+        assert "Doanh thu quý IV tăng 12%" in found and "Mở thêm hai cửa hàng" in found, "tìm được bằng chữ ở tiêu đề"
+
+
+def test_slides_without_any_text_are_still_refused() -> None:
+    from barista import docread
+
+    for deck in (_slides("", " "), _slides()):
+        for read in (office.slides_text, lambda data: docread.read_free("anh.pptx", data)):
+            with pytest.raises(Invalid, match="Bài trình bày không có chữ"):
+                read(deck)
+
+
 def test_zip_expansion_skips_junk_nested_zips_and_unsupported_and_blocks_bombs() -> None:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

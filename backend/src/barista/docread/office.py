@@ -145,7 +145,8 @@ def _shape_lines(shapes: Any) -> list[str]:
 
 
 def slide_blocks(data: bytes) -> list[str]:
-    """Chữ từng slide (slide = một "trang"): đầu mục = tiêu đề slide, rồi các dòng chữ / bảng, rồi ghi chú người trình bày. Tổng cắt ở ``BODY_MAX``."""
+    """Chữ từng slide (slide = một "trang"): đầu mục = tiêu đề slide, rồi các dòng chữ / bảng, rồi ghi chú người trình bày. Tổng cắt ở ``BODY_MAX``.
+    Tiêu đề cũng là chữ: chỉ từ chối khi không slide nào có gì."""
     from pptx import Presentation
 
     prs = Presentation(io.BytesIO(data))
@@ -164,6 +165,8 @@ def slide_blocks(data: bytes) -> list[str]:
             if n := notes.text.strip():
                 lines.append("Ghi chú của người trình bày: " + n)
         parts.append("\n".join(lines))
+    if not any(parts):
+        raise Invalid("Bài trình bày không có chữ (chỉ có ảnh?) — xuất sang PDF rồi tải lên để trợ lý đọc từng trang")
     budget = BODY_MAX
     for i, p in enumerate(parts):
         budget -= len(p) + 1
@@ -173,11 +176,7 @@ def slide_blocks(data: bytes) -> list[str]:
 
 
 def slides_text(data: bytes) -> str:
-    parts = slide_blocks(data)
-    body = "\n\n".join(f"## Trang {i}\n{p}" for i, p in enumerate(parts, 1))[:BODY_MAX]
-    if not re.sub(r"^#+ .*$|^## Trang \d+$", "", body, flags=re.M).strip():
-        raise Invalid("Bài trình bày không có chữ (chỉ có ảnh?) — xuất sang PDF rồi tải lên để trợ lý đọc từng trang")
-    return body
+    return "\n\n".join(f"## Trang {i}\n{p}" for i, p in enumerate(slide_blocks(data), 1))[:BODY_MAX]
 
 
 # ── Word ──

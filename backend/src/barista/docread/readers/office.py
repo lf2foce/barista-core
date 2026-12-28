@@ -32,11 +32,6 @@ class OfficeReader:
             doc.pages = [Page(1, text, _sheet_tables(text), method=self.name)]
         elif doc.kind == "slides":
             blocks = office.slide_blocks(req.data)
-            body = "\n".join(blocks)
-            if not re.sub(r"^#+ .*$", "", body, flags=re.M).strip():
-                from barista.kernel.errors import Invalid
-
-                raise Invalid("Bài trình bày không có chữ (chỉ có ảnh?) — xuất sang PDF rồi tải lên để trợ lý đọc từng trang")
             doc.pages = [Page(i, b, method=self.name) for i, b in enumerate(blocks, 1)]
             doc.paged = True
         for p in doc.pages:
