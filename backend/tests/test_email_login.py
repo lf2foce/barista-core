@@ -8,6 +8,7 @@
 import re
 import uuid
 from collections.abc import Iterator
+from email import message_from_bytes, policy
 
 import httpx
 import pytest
@@ -36,6 +37,31 @@ def outbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[Outbox]:
     monkeypatch.setattr(mailer, "send", send)
     ratelimit.reset()
     yield sent
+
+
+async def test_login_email_has_one_selectable_code_even_with_leading_zeros(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kiểm cả hai phần sau khi đóng gói MIME, kể cả khi ứng dụng thư bỏ CSS."""
+    messages: list[bytes] = []
+
+    async def capture(to: str, subject: str, text: str, *, html: str = "") -> None:
+        messages.append(mailer.build(to, subject, text, html=html).as_bytes())
+
+    monkeypatch.setattr(settings, "mail_from", "Barista <no-reply@vi-du.test>")
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    monkeypatch.setattr(mailer, "send", capture)
+    email_login.post("demo@vi-du.test", "001234", "Barista & <Demo>")
+    await email_login.wait_sent()
+    raw, = messages
+    msg = message_from_bytes(raw, policy=policy.default)
+    assert str(msg["Subject"]).startswith("001234") and "OTP" in str(msg["Subject"])
+    plain, rich = msg.iter_parts()
+    assert plain.get_content_type() == "text/plain" and rich.get_content_type() == "text/html"
+    text, html = plain.get_content(), rich.get_content()
+    assert text.count("001234") == html.count("001234") == 1
+    assert "001234" in text.splitlines() and re.search(r">001234</div>", html)
+    assert "Barista &amp; &lt;Demo&gt;" in html and "<Demo>" not in html
+    for body in (text, html):
+        assert body.index("OTP") < body.index("001234") < body.index("10 phút")
 
 
 async def _code(box: Outbox, to: str) -> str:
