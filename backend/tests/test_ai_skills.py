@@ -4,6 +4,7 @@ kỹ năng nhưng KHÔNG cấp quyền; kỹ năng đã dùng ghi vào ``core.ai
 
 import uuid
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -11,7 +12,7 @@ from barista import seed
 from barista.agent import chat
 from barista.kernel import executor, registry, skill_specs
 from barista.kernel.principal import system_principal
-from tests.conftest import fresh_phone, owner_val
+from tests.conftest import fresh_phone, owner_val, q
 from tests.test_assistant import Scripted, load
 
 PEOPLE = [("qt", "Quản trị", "admin", "QT", True), ("gd", "Giám đốc", "director", "HQ", True),
@@ -157,14 +158,37 @@ async def test_size_cap_and_policy_values_are_rejected() -> None:
         skill_specs.declare("x" * 2, title="T", when_to_use="Khi", roles=("sale",), instructions="Mức phí 2% cho mọi căn")
 
 
-async def test_pack_defaults_are_installed_once_and_company_edits_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    key = f"mac_dinh_{uuid.uuid4().hex[:6]}"
+async def _company_with_pack_skill(key: str, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str]:
     record = skill_specs.declare(key, title="Ưu tiên gọi khách", when_to_use="Sale hỏi hôm nay gọi ai trước", roles=("sale",),
                                  instructions=GUIDE, tools=("crm.brief",))
-    monkeypatch.setitem(skill_specs.DECLARED, key, skill_specs.DECLARED[key])   # lời khai chỉ sống trong test này (gỡ khi xong)
     crm = registry.PACKS["crm"]
-    monkeypatch.setitem(crm.__dict__, "records", (*crm.records, record))   # gói mẫu mang thêm một kỹ năng mặc định (chỉ trong test này)
-    tid, d = await _company()
+    monkeypatch.setitem(crm.__dict__, "records", (*crm.records, record))
+    return await _company()
+
+
+@patch.dict(skill_specs.DECLARED)
+async def test_pack_skills_follow_switch_in_chat_and_my_skills(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = "goi_khach_theo_vung"
+    tid, d = await _company_with_pack_skill(key, monkeypatch)
+    assert await owner_val("SELECT pack FROM core.ai_skills WHERE tenant_id = %s AND key = %s", (tid, key)) == "crm"
+    qt, gd, sale = [await seed.who(tid, u, d) for u in ("qt", "gd", "sale1")]
+    await _activate(qt, gd, _skill(key, title="Gọi khách theo vùng"))
+    await _activate(qt, gd, _skill("viec_chung", title="Việc chung", tools=[], instructions="Hỏi mục tiêu hôm nay."))
+
+    for enabled in (False, True):
+        await _ok(qt, "admin.set_pack", {"pack": "crm", "enabled": enabled})
+        _, model = await _turn(sale, "Hôm nay làm gì?", ["Dạ."])
+        card = await q(sale, "core.my_skills")
+        titles = {t["title"] for b in card["blocks"] if b.get("type") == "tiles" for t in b["items"]}
+        assert (f"ky_nang_{key}" in model.instructions_seen[0]) is enabled
+        assert ("Gọi khách theo vùng" in titles) is enabled
+        assert "ky_nang_viec_chung" in model.instructions_seen[0] and "Việc chung" in titles
+
+
+@patch.dict(skill_specs.DECLARED)
+async def test_pack_defaults_are_installed_once_and_company_edits_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = f"mac_dinh_{uuid.uuid4().hex[:6]}"
+    tid, d = await _company_with_pack_skill(key, monkeypatch)
     qt, gd, sale = [await seed.who(tid, u, d) for u in ("qt", "gd", "sale1")]
     assert await owner_val("SELECT json_build_array(version, status, source, pack, author_id) FROM core.ai_skills WHERE tenant_id = %s AND key = %s",
                            (tid, key)) == [1, "active", "pack", "crm", None]

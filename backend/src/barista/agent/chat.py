@@ -417,7 +417,7 @@ class ToolRun:
         if self.mode != "assistant":
             return
         async with db.tenant_tx(p, read_only=True) as conn:
-            self.skills = await ai_skills.for_role(conn, p.role)
+            self.skills = await ai_skills.for_role(conn, p)
             self.role_tools = await ai_tools.for_role(conn, p.role)
 
     async def call(self, op: registry.Op, args: dict[str, Any], ctx: RunContext[Any] | None = None) -> dict[str, Any]:

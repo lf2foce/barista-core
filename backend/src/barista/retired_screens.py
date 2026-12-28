@@ -24,7 +24,6 @@ RETIRED: frozenset[str] = frozenset({
     "connect.apps",   # Cài đặt › Ứng dụng đã kết nối
     "connectors.list",   # Cài đặt › Kết nối hệ thống ngoài
     "core.import_mappings",   # Cài đặt › Cách khớp cột nhập Excel
-    "core.my_skills",   # Kết nối & kỹ năng › Kỹ năng
     "flow.automations",   # Cài đặt › Luật tự động
     "hr.credential_kinds",   # Cài đặt › Loại chứng chỉ
     "hr.credentials",   # Nhân sự › Chứng chỉ nhân sự

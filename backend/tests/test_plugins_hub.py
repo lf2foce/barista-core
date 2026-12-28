@@ -5,7 +5,10 @@ Ngắt ứng dụng AI chỉ thu hồi token của CHÍNH mình."""
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from barista.workspaces import workspaces
+import pytest
+
+from barista.config import settings
+from barista.workspaces import manifest, workspaces
 from tests.conftest import Who, approved, ok, owner_val, q
 
 OUTSIDE = "App bên ngoài nối vào Barista"
@@ -19,6 +22,14 @@ async def _token(user_id: object, tenant_id: object, client: str) -> None:
     await owner_val("INSERT INTO core.mcp_clients (client_id, info) VALUES (%s, '{}') ON CONFLICT DO NOTHING RETURNING client_id", (client,))
     await owner_val("""INSERT INTO core.mcp_tokens (kind, token_hash, client_id, user_id, tenant_id, expires_at)
                        VALUES ('access', %s, %s, %s, %s, %s) RETURNING id""", (uuid.uuid4().hex, client, user_id, tenant_id, datetime.now(UTC) + timedelta(days=1)))
+
+
+async def test_skills_are_reachable_with_the_production_menu_filter(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "retire_screens", True)
+    for user in ("sale1", "admin"):
+        spaces = manifest(await who(user), "Mẫu")["workspaces"]
+        hub = next(w for w in spaces if w["key"] == "plugins")
+        assert "my_skills" in {s["key"] for s in hub["screens"]}
 
 
 async def test_each_person_sees_their_layer_and_the_company_layer_only_with_rights(who: Who) -> None:

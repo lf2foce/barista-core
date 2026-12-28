@@ -17,11 +17,12 @@
 from typing import Any
 from uuid import UUID
 
-from barista.kernel import registry, ui
+from barista.kernel import packs, registry, ui
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Invalid, NotFound
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
+from barista.kernel.principal import Principal
 from barista.kernel.skill_specs import DECLARED, INSTALL, KEY, LIST_MAX, MAX_CHARS, TITLE_MAX, WHEN_MAX, WORKFLOWS, lint
 
 STATUS = {"draft": "Nháp", "active": "Đang dùng", "retired": "Ngừng dùng"}
@@ -201,9 +202,13 @@ async def skill(ctx: Ctx, inp: SkillKey) -> dict[str, Any]:
     return ui.detail(rows[0]["title"], sections, subtitle=inp.key)
 
 
-async def for_role(conn: Any, role: str) -> list[dict[str, Any]]:
+async def for_role(conn: Any, p: Principal) -> list[dict[str, Any]]:
     """Kỹ năng ĐANG DÙNG cho vai (trợ lý đọc mỗi lượt bằng giao dịch của người hỏi — RLS cách ly công ty). Thứ tự xác định (giữ bộ đệm prompt)."""
+    # Bản công ty chỉnh vẫn mang khoá gói gốc. Tắt gói chỉ ẩn khi sử dụng, giữ nguyên phiên bản và lịch sử.
+    enabled = await packs.enabled(conn, p.tenant_id)
     cur = await conn.execute("""SELECT key, version, title, when_to_use, instructions, tools FROM core.ai_skills
-                                WHERE status = 'active' AND workflow IS NULL AND %s = ANY(roles) ORDER BY key LIMIT %s""", (role, LIST_MAX * 3))
+                                WHERE status = 'active' AND workflow IS NULL AND %s = ANY(roles)
+                                  AND (pack IS NULL OR pack = ANY(%s::text[]))
+                                ORDER BY key LIMIT %s""", (p.role, sorted(enabled.intersection(registry.PACKS)), LIST_MAX * 3))
     return list(await cur.fetchall())
 
