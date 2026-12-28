@@ -115,11 +115,6 @@ class OpenRun(ReviewPolicy):
     by_user: UUID = field("Người chạy", hidden=True)
 
 
-async def _lock(ctx: Ctx) -> None:
-    """Một khoá của công ty cho lúc MỞ lượt nạp và lúc kiểm + chốt ngày chuyển: đang chuyển thì không lượt nào mở chen vào giữa."""
-    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('onboard-go-live:' || core.tenant()::text, 0))")
-
-
 @m.command("open_run", resource="onboard", action="manage", title="Mở lượt chuyển dữ liệu", internal=True, agent="deny")
 async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
     """Một lượt chuyển của một nguồn. Lượt đang chạy của cùng nguồn (bộ chạy chết giữa chừng) được đóng là lỗi — lượt mới thay. Lượt cuối luôn TOÀN BỘ
@@ -128,7 +123,9 @@ async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
         raise Invalid("Lượt chuyển cuối phải chạy trên toàn bộ nguồn")
     if inp.scope == "full" and not inp.required_metrics:
         raise Invalid("Lượt toàn bộ cần ít nhất một chỉ số đối chiếu bắt buộc")
-    await _lock(ctx)
+    await company_settings.lock_onboarding(ctx.conn)
+    if await ctx.val("SELECT 1 FROM onboard.live WHERE run_id IS NULL"):
+        raise Conflict("Công ty đã bắt đầu trực tiếp trên Barista")
     await ctx.exec("UPDATE onboard.runs SET status = 'failed', error = 'Bị thay bằng lượt mới (lượt cũ không chạy xong)', finished_at = now()"
                    " WHERE source = %s AND status = 'running'", (inp.source,))
     rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, scope, required_metrics, source_cut_at, mapping_version, by_user, required_settings, review_actions, review_groups)
@@ -822,16 +819,24 @@ async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     live = await _live(ctx)
     header: list[dict[str, Any]] = []
     unavailable: dict[str, str] = {}
+    owner = await ctx.val("SELECT owner FROM core.memberships WHERE user_id=core.me() AND active")
     if live:
         header.append(ui.b_callout("ok", f"Đã chuyển sang Barista từ ngày {live['cut_date']:%d/%m/%Y}",
                                    f"{live['by_name'] or '—'} bấm lúc {live['live_at'].astimezone(zone()):%H:%M %d/%m/%Y}",
                                    facts=[f"{x['label']}: {x['summary']}" for x in live["steps"]]))
         unavailable["onboard.go_live"] = "Công ty đã chuyển"
+    elif not await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
+        header.append(ui.b_callout("default", "Bắt đầu sử dụng Barista",
+                                   "Chủ tài khoản có thể bắt đầu ngay nếu công ty chưa có dữ liệu cũ. Nếu có, hãy nạp thử và đối chiếu theo danh sách bên dưới.",
+                                   actions=[ui.act("onboard.go_live", "Bắt đầu hôm nay, không nạp dữ liệu cũ",
+                                                   {"fresh": True, "cut_date": today().isoformat(), "note": ""},
+                                                   confirm="Bắt đầu chính thức hôm nay? Sau đó không thể nạp chuyển đổi hoặc đổi chính sách cho toàn bộ lịch sử.")] if owner else []))
     elif why := await blockers(ctx):
         header.append(ui.b_callout("warn", "Chưa chuyển sang Barista được", facts=why))
         unavailable["onboard.go_live"] = why[0]
     else:
-        header.append(ui.b_callout("ok", "Đủ điều kiện chuyển", "Chủ tài khoản bấm “Chuyển sang Barista” (qua chuỗi duyệt của công ty)."))
+        header.append(ui.b_callout("ok", "Đủ điều kiện chuyển", "Chủ tài khoản bấm “Chuyển sang Barista” (qua chuỗi duyệt của công ty).",
+                                   actions=[ui.act("onboard.go_live", "Chuyển sang Barista", style="primary")] if owner else []))
     done = sum(1 for r in rows if r["status"] == "done")
     return ui.table(rows, [ui.col("stage_label", "Chặng", width=170), ui.col("title", "Việc", width=420), ui.col("role", "Phụ trách"),
                            ui.col("required", "Bắt buộc", "badge", labels={"yes": "Bắt buộc", "no": "Nên có"}, tones={"yes": "blue", "no": "gray"}),
@@ -875,6 +880,7 @@ async def mark_step(ctx: Ctx, inp: MarkStep) -> dict[str, Any]:
 # ── Ngày chuyển ──
 
 class GoLive(Input):
+    fresh: bool = field("Bắt đầu từ đầu", False, hidden=True)
     cut_date: Day = field("Ngày chuyển (ngày đầu làm việc trên Barista)", example="01/12/2026",
                           help="Dữ liệu trước ngày này là của hệ cũ; kỳ kế toán khoá tới hết ngày hôm trước")
     note: str = field("Ghi chú", "", max_length=1000, example="Theo biên bản go / no-go ngày 30/11")
@@ -886,6 +892,10 @@ async def _gate(ctx: Ctx, inp: GoLive) -> str:
         raise Denied("Chỉ chủ tài khoản của công ty bấm ngày chuyển")
     if live := await _live(ctx):
         raise Conflict(f"Công ty đã chuyển sang Barista từ ngày {live['cut_date']:%d/%m/%Y}")
+    if inp.fresh:
+        if inp.cut_date != today() or await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
+            raise Invalid("Chỉ bắt đầu trực tiếp hôm nay khi chưa có lượt chuyển dữ liệu.")
+        return f"Bắt đầu trực tiếp từ {inp.cut_date:%d/%m/%Y}, không chuyển dữ liệu cũ"
     if inp.cut_date > today():
         raise Invalid("Ngày chuyển không sau hôm nay — bấm vào đúng ngày chuyển (hoặc sau)")
     if inp.cut_date < today() - timedelta(days=31):
@@ -914,12 +924,15 @@ async def _run_step(ctx: Ctx, c: registry.Cutover, cut_date: Any) -> dict[str, A
 async def go_live(ctx: Ctx, inp: GoLive) -> dict[str, Any]:
     """Chỉ chủ tài khoản; trợ lý không làm; qua chuỗi duyệt ``onboard_go_live``. Kiểm lại mọi điều kiện, chạy các bước ngày chuyển theo thứ tự trong cùng
     một transaction DB (một bước lỗi ⇒ không bước nào ghi), ghi ngày chuyển + kết quả từng bước."""
-    await _lock(ctx)
+    await company_settings.lock_onboarding(ctx.conn)
     await _gate(ctx, inp)
-    done = [await _run_step(ctx, c, inp.cut_date) for c in cutovers_for(await _on(ctx))]
+    done = ([{"label": "Bắt đầu trực tiếp", "summary": "Không chuyển dữ liệu cũ"}] if inp.fresh else
+            [await _run_step(ctx, c, inp.cut_date) for c in cutovers_for(await _on(ctx))])
     final = await ctx.val("SELECT id FROM onboard.runs WHERE kind = 'final' ORDER BY started_at DESC LIMIT 1")
     await ctx.exec("INSERT INTO onboard.live (cut_date, by_user, approved_by, run_id, steps, note) VALUES (%s, core.me(), %s, %s, %s, %s)",
                    (inp.cut_date, list(ctx.p.approved_by), final, Jsonb(done), inp.note.strip()))
+    if inp.fresh:
+        return {"cut_date": inp.cut_date, "steps": done, "summary": "Đã bắt đầu trực tiếp trên Barista"}
     return {"cut_date": inp.cut_date, "steps": done, "summary": f"Đã chuyển sang Barista từ ngày {inp.cut_date:%d/%m/%Y} ({len(done)} bước chuyển)"}
 
 
@@ -1115,7 +1128,6 @@ async def confirmed_address(ctx: Ctx, inp: AddressId) -> dict[str, Any]:
 m.screens("admin", (
     Screen("onboard", "Đưa công ty vào dùng", "checklist", "onboard.checklist", group="Đưa vào dùng", tint="blue", min_scope="all", pinnable=False,
            about="Danh sách việc 7 chặng từ khảo sát tới trực sau chuyển, và nút chuyển sang Barista khi đủ điều kiện",
-           actions=(A("onboard.go_live", "Chuyển sang Barista", style="primary"),),
            row_actions=(A("onboard.mark_step", "Đã xong", bind={"key": "id"}, prefill={"evidence": "evidence"}, preset={"status": "done"},
                           when={"status": ["todo", "skipped"], "auto": [False]}, style="primary"),
                         A("onboard.mark_step", "Bỏ qua", bind={"key": "id"}, preset={"status": "skipped"}, when={"status": ["todo"], "required": ["no"],

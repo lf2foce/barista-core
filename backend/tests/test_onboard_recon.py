@@ -539,3 +539,21 @@ async def test_a_replaced_run_that_keeps_writing_after_the_final_run_started_blo
     row = {"source_id": "9", "target_id": str(admin.user_id), "fingerprint": "0" * 64}
     await ok(sysp, "onboard.put_ids", run_id=str(old["run_id"]), source="a", entity="person", rows=[row])
     assert RERUN in await s.why()
+
+
+async def test_fresh_start_is_explicit_owner_only_and_never_skips_an_existing_load() -> None:
+    tid, domain = await company(("directory", "finance"))
+    admin, gd = await seed.who(tid, "admin", domain), await seed.who(tid, "gd", domain)
+    args = {"fresh": True, "cut_date": today().isoformat()}
+    assert (await executor.run(admin, "onboard.go_live", args)).status == "denied"
+    assert (await executor.run(gd.as_agent(), "onboard.go_live", args)).status == "denied"
+    assert (await executor.run(gd, "onboard.go_live", {**args, "cut_date": (today() - timedelta(days=1)).isoformat()})).status == "invalid"
+    page = await q(gd, "onboard.checklist")
+    assert page["header"][0]["actions"][0]["preset"]["fresh"]
+    await ok(gd, "onboard.go_live", **args)
+    assert await owner_val("SELECT run_id IS NULL FROM onboard.live WHERE tenant_id=%s", (tid,))
+    assert (await executor.run(gd, "onboard.go_live", args)).status != "ok"
+    tid, domain = await company()
+    await _run(tid, domain, "mock", {})
+    other = await seed.who(tid, "gd", domain)
+    assert (await executor.run(other, "onboard.go_live", args)).status == "invalid"

@@ -35,18 +35,21 @@ class Setting:
     module: str
     dated: bool = False
     impact_reports: tuple[str, ...] = ()
+    history_preview: str = ""
 
 
 SETTINGS: dict[str, Setting] = {}
 
 
 def declare(key: str, label: str, *, default: bool, help: str, module: str, dated: bool = False,
-            impact_reports: tuple[str, ...] = ()) -> Setting:
+            impact_reports: tuple[str, ...] = (), history_preview: str = "") -> Setting:
+    if history_preview and (not dated or not KEY.fullmatch(history_preview)):
+        raise ValueError("Cần chính sách theo ngày và truy vấn so sánh lịch sử")
     if not KEY.match(key) or key in SETTINGS:
         raise ValueError(f"cài đặt {key} sai tên hoặc khai hai lần")
     if not key.startswith(module + "."):
         raise ValueError(f"cài đặt {key}: module {module} chỉ khai cài đặt của chính nó")
-    SETTINGS[key] = Setting(key, label, help, default, module, dated, impact_reports)
+    SETTINGS[key] = Setting(key, label, help, default, module, dated, impact_reports, history_preview)
     return SETTINGS[key]
 
 
@@ -81,15 +84,26 @@ async def timeline(conn: Conn, tenant_id: UUID, key: str) -> list[tuple[date, bo
     if not setting.dated:
         raise ValueError("Cài đặt chưa khai báo áp dụng theo ngày")
     cur = await conn.execute(
-        """SELECT s.enabled AS base, h.previous, h.enabled, h.effective_from
+        """SELECT s.enabled AS base, h.previous, h.enabled, h.effective_from, h.is_baseline
            FROM core.settings s LEFT JOIN core.setting_history h
              ON h.tenant_id=s.tenant_id AND h.key=s.key AND h.cancels IS NULL
              AND NOT EXISTS (SELECT FROM core.setting_history c WHERE c.tenant_id=h.tenant_id AND c.cancels=h.id)
-           WHERE s.tenant_id=%s AND s.key=%s ORDER BY h.effective_from, h.id""", (tenant_id, key))
+           WHERE s.tenant_id=%s AND s.key=%s ORDER BY h.id""", (tenant_id, key))
     rows = await cur.fetchall()
     if not rows or rows[0]["effective_from"] is None:
         return [(date.min, rows[0]["base"] if rows else setting.default)]
     days = {date.min: rows[0]["previous"]}
     for row in rows:
-        days[row["effective_from"]] = row["enabled"]
+        if row["is_baseline"]:
+            days = {date.min: row["enabled"]}
+        else:
+            days[row["effective_from"]] = row["enabled"]
     return list(days.items())
+
+
+async def lock_onboarding(conn: Conn, *, closing: bool = False) -> None:
+    """Serialize import starts, cutover, baseline decisions and monthly close per company."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('onboard-go-live:' || core.tenant()::text, 0))")
+    if closing:
+        # Reject a stale REPEATABLE READ snapshot if the baseline changed while the close waited.
+        await conn.execute("SELECT key FROM core.settings WHERE tenant_id=core.tenant() ORDER BY key FOR SHARE")

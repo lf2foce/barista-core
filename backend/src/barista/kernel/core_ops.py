@@ -148,7 +148,7 @@ Pack("base", "Nền",
              ("onboard_signoff", "Ký biên bản đối chiếu dữ liệu chuyển", ({"kind": "owner"},)),
              ("onboard_go_live", "Ngày chuyển sang Barista", ({"kind": "owner"},))),
      approval_rules=(("flow.request_vendor", "outsource"),
-                     ("onboard.sign", "onboard_signoff"), ("onboard.go_live", "onboard_go_live"),
+                     ("admin.apply_setting_baseline", "onboard_signoff"), ("onboard.sign", "onboard_signoff"), ("onboard.go_live", "onboard_go_live"),
                      *((f"admin.{c}", "access_change") for c in ("set_grant", "set_info_access", "set_rule", "set_chain", "upsert_role", "update_member",
                                                                   "invite_user", "add_team", "remove_team", "upsert_team",
                                                                   "import_config",   # gói cấu hình (0263 C): MỘT phiếu cho cả tệp

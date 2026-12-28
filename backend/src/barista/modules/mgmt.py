@@ -32,6 +32,7 @@ from barista.api import (
     ui,
 )
 from barista.api import __version__ as API_VERSION
+from barista.kernel import company_settings
 
 Pack("mgmt", "Báo cáo quản trị",
      "Menu báo cáo cho ban giám đốc: bảng điều khiển do gói ngành góp (vd Doanh thu, Hoa hồng, Dòng tiền) cộng dashboard tự tạo đưa vào menu",
@@ -139,6 +140,7 @@ async def close_month(ctx: Ctx, inp: CloseIn) -> dict[str, Any]:
     Thiếu quyền xem một trang ⇒ không chốt (báo tên trang). Trang của gói chưa bật thì bỏ qua và ghi vào nguồn gốc bản chốt."""
     if not ctx.p.has_scope("mgmt", "all"):
         raise Denied("Chốt tháng là việc của cả công ty — cần quyền quản lý Báo cáo quản trị phạm vi cả công ty")
+    await company_settings.lock_onboarding(ctx.conn, closing=True)
     period = _month(inp.period)
     version = int(await ctx.val("SELECT coalesce(max(version), 0) + 1 FROM mgmt.snapshots WHERE period = %s", (period,)))
     as_of = await ctx.val("SELECT now()")   # mốc lấy số: giờ bắt đầu giao dịch chốt — mọi trang đọc CÙNG ảnh dữ liệu này (consistent=True)

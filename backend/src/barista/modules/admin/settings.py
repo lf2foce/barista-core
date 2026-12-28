@@ -8,7 +8,17 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from barista.api import Conflict, Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, field, files, ui
-from barista.kernel import background, clock, company_settings, extra_fields, operator_door, registry, vocab
+from barista.kernel import (
+    background,
+    clock,
+    company_settings,
+    config_bundle,
+    executor,
+    extra_fields,
+    operator_door,
+    registry,
+    vocab,
+)
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
 from barista.kernel.text import code_from_name
 from barista.modules.admin.base import _enabled, _forget_vocab, m
@@ -291,7 +301,8 @@ async def setting_impact(ctx: Ctx, inp: SettingKey) -> dict[str, Any]:
     s = await _setting(ctx, inp.key)
     current = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, inp.key)
     rows = await ctx.all(
-        """SELECT h.id, h.previous, h.enabled, h.cancels, h.effective_from, h.changed_at, u.name AS actor
+        """SELECT h.id, h.previous, h.enabled, h.cancels, h.effective_from, h.changed_at, u.name AS actor, h.is_baseline,
+                  (SELECT string_agg(v.name, ', ') FROM core.users v WHERE v.id=ANY(h.approved_by)) AS reviewed
            FROM core.setting_history h LEFT JOIN core.users u ON u.id=h.changed_by
            WHERE h.key=%s ORDER BY h.id DESC LIMIT 100""", (inp.key,))
     pending = _pending(rows[0] if rows else None, current)
@@ -307,15 +318,108 @@ async def setting_impact(ctx: Ctx, inp: SettingKey) -> dict[str, Any]:
         action = ui.act("admin.set_setting", "Chọn ngày áp dụng" if s.dated else _label(not current),
                         {**preset, "enabled": not current, **({} if s.dated else {"effective_from": None})},
                         confirm="" if s.dated else f"{_label(not current)} cài đặt “{s.label}”?")
-    history = [{**r, "before": _label(r["previous"]), "after": "Huỷ lịch" if r["cancels"] else _label(r["enabled"])} for r in rows]
+    history = [{**r, "scope": "Toàn bộ dữ liệu" if r["is_baseline"] else f"{r['effective_from']:%d/%m/%Y}",
+                "before": _label(r["previous"]), "after": "Huỷ lịch" if r["cancels"] else _label(r["enabled"])} for r in rows]
     blocks = [ui.b_callout("default", "Tác động", s.help, facts=facts, actions=[action])]
+    if not pending and _may_compare(ctx, s) and await ctx.val("SELECT core.setting_baseline_open()"):
+        timeline = await company_settings.timeline(ctx.conn, ctx.p.tenant_id, inp.key)
+        blocks.append(ui.b_tiles([{"title": _label(flag) + " cho toàn bộ dữ liệu",
+                                   "open": {"query": "admin.setting_baseline_preview", "input": {"key": inp.key, "enabled": flag}}}
+                                  for flag in (True, False) if any(old != flag for _, old in timeline)],
+                                 "Trước khi chuyển chính thức · so sánh rồi gửi người thứ hai duyệt"))
     if reports := impact_links(ctx, s):
         blocks.append(ui.b_tiles([{"title": title, "open": {"query": name, "input": {}}} for name, title in reports.items()],
                                  "Xem số liệu trước khi đổi"))
-    blocks.append(ui.b_table(ui.table(history, [ui.col("effective_from", "Áp dụng từ", "date"), ui.col("before", "Trước"), ui.col("after", "Sau"),
-                                      ui.col("actor", "Người thay đổi"), ui.col("changed_at", "Ghi lúc", "datetime")],
+    blocks.append(ui.b_table(ui.table(history, [ui.col("scope", "Áp dụng từ"), ui.col("before", "Trước"), ui.col("after", "Sau"),
+                                      ui.col("actor", "Người thay đổi"), ui.col("reviewed", "Người duyệt"), ui.col("changed_at", "Ghi lúc", "datetime")],
                             title="100 thay đổi gần nhất", empty="Chưa có thay đổi kể từ khi bắt đầu lưu lịch sử")))
     return ui.card(s.label, blocks)
+
+
+class Baseline(Input):
+    key: str = field("Cài đặt", hidden=True)
+    enabled: bool = field("Mốc gốc", hidden=True)
+
+
+class ApplyBaseline(Baseline):
+    revision: str = field("Bản so sánh", hidden=True, max_length=64)
+
+
+def _may_compare(ctx: Ctx, s: company_settings.Setting) -> bool:
+    op = registry.get(s.history_preview) if s.history_preview else None
+    return bool(op and op.kind == "query" and executor.can_run(ctx.p, s.history_preview))
+
+
+async def _compare(ctx: Ctx, inp: Baseline) -> dict[str, Any]:
+    s = await _setting(ctx, inp.key)
+    if not _may_compare(ctx, s):
+        raise Denied("Cài đặt này không cho tính lại lịch sử hoặc bạn thiếu quyền xem báo cáo.")
+    if not await ctx.val("SELECT core.setting_baseline_open()"):
+        raise Conflict("Công ty đã chuyển chính thức hoặc đã chốt báo cáo tháng. Chỉ được đổi từ hôm nay trở đi.")
+    last = (await _latest(ctx)).get(inp.key)
+    current = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, inp.key)
+    if _pending(last, current):
+        raise Conflict("Cần huỷ lịch đã hẹn trước khi chọn lại mốc gốc.")
+    timeline = await company_settings.timeline(ctx.conn, ctx.p.tenant_id, inp.key)
+    if all(flag == inp.enabled for _, flag in timeline):
+        raise Conflict("Toàn bộ lịch sử đã dùng mốc này.")
+    data = await ctx.call(s.history_preview, enabled=inp.enabled)
+    revision = config_bundle.version({"comparison": [{"tenant": str(ctx.p.tenant_id), "user": str(ctx.p.user_id),
+        "key": inp.key, "enabled": inp.enabled, "current": current, "last": last, "report": data}]})
+    changed = sum(r["trial"] != r["current"] for r in data["rows"])
+    return {**data, "revision": revision, "current": current, "label": s.label,
+            "summary": f"{_label(inp.enabled)} “{s.label}” cho toàn bộ dữ liệu · {changed} tháng thay đổi"}
+
+
+@m.query("setting_baseline_preview", resource="core.admin", action="manage", title="So sánh toàn bộ dữ liệu", agent="deny")
+async def setting_baseline_preview(ctx: Ctx, inp: Baseline) -> dict[str, Any]:
+    data = await _compare(ctx, inp)
+    rows = [{**r, "id": r["month"], "delta": r["trial"] - r["current"]} for r in data["rows"]]
+    action = ui.act("admin.apply_setting_baseline", "Gửi người thứ hai duyệt",
+                    {**inp.model_dump(), "revision": data["revision"]},
+                    confirm="Gửi duyệt thay đổi mốc cho toàn bộ lịch sử, kể cả giao dịch trước hôm nay?")
+    return ui.card("Áp dụng cho toàn bộ dữ liệu", [
+        ui.b_callout("warn", data["summary"], data["warning"], actions=[action]),
+        ui.b_table(ui.table(rows, [ui.col("month", "Tháng"), ui.col("current", "Hiện tại", "money"),
+                                   ui.col("trial", "Tính lại", "money"), ui.col("delta", "Chênh lệch", "money")],
+                            limit=len(rows) or 1, title="So sánh theo tháng", empty="Chưa có phát sinh theo cả hai mốc"))])
+
+
+async def _check_baseline(ctx: Ctx, inp: ApplyBaseline) -> dict[str, Any]:
+    data = await _compare(ctx, inp)
+    if inp.revision != data["revision"]:
+        raise Conflict("Dữ liệu đã đổi từ lúc xem. Hãy so sánh lại và gửi duyệt lại.")
+    return data
+
+
+async def _baseline_request(ctx: Ctx, inp: ApplyBaseline) -> str:
+    return str((await _check_baseline(ctx, inp))["summary"])
+
+
+@m.command("apply_setting_baseline", resource="core.admin", action="manage", agent="deny", sensitive=_baseline_request,
+           title="Áp dụng cho toàn bộ dữ liệu", irreversible=True, effect="Thay mốc tính cho toàn bộ lịch sử trước khi chuyển chính thức.")
+async def apply_setting_baseline(ctx: Ctx, inp: ApplyBaseline) -> dict[str, Any]:
+    if ctx.preview:
+        # Bản mô tả cho phiếu duyệt. Chỉ đưa mốc cũ và mới vào phiếu, số tiền vẫn cần quyền báo cáo.
+        data = await _check_baseline(ctx, inp)
+    else:
+        if (not ctx.p.approved_scope or ctx.p.approved_scope[0] != "admin.apply_setting_baseline"
+                or not ctx.p.approved_by or ctx.p.user_id in ctx.p.approved_by):
+            raise Denied("Cần người thứ hai duyệt thay đổi cho toàn bộ lịch sử.")
+        await company_settings.lock_onboarding(ctx.conn)
+        s = await _setting(ctx, inp.key)
+        await _lock_setting(ctx, s)
+        data = await _check_baseline(ctx, inp)
+        await ctx.exec("""INSERT INTO core.setting_history (key, previous, enabled, effective_from, is_baseline, approved_by)
+                          VALUES (%s, %s, %s, %s, true, %s)""", (inp.key, data["current"], inp.enabled, clock.today(), list(ctx.p.approved_by)))
+        await ctx.exec("UPDATE core.settings SET enabled=%s, updated_by=core.me(), updated_at=now() WHERE key=%s", (inp.enabled, inp.key))
+    return {"summary": data["summary"], "key": inp.key, "enabled": inp.enabled,
+            "changes": [{"label": data["label"], "before": _label(data["current"]), "after": _label(inp.enabled) + " · toàn bộ lịch sử"}]}
+
+
+async def _lock_setting(ctx: Ctx, s: company_settings.Setting) -> None:
+    await ctx.exec("INSERT INTO core.settings (key, enabled, updated_by) VALUES (%s, %s, core.me()) ON CONFLICT DO NOTHING", (s.key, s.default))
+    await ctx.one("SELECT key FROM core.settings WHERE key=%s FOR UPDATE", (s.key,))
 
 
 @m.command("set_setting",
@@ -334,8 +438,7 @@ async def _apply_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
     day = (choice.effective_from if choice else None) or today
     if day < today or (day > today and not s.dated):
         raise Invalid("Không được ghi lùi ngày. Chỉ chính sách theo ngày mới được hẹn trước.")
-    await ctx.exec("INSERT INTO core.settings (key, enabled, updated_by) VALUES (%s, %s, core.me()) ON CONFLICT DO NOTHING", (inp.key, s.default))
-    await ctx.one("SELECT key FROM core.settings WHERE key=%s FOR UPDATE", (inp.key,))
+    await _lock_setting(ctx, s)
     last = await ctx.one("SELECT id, effective_from, enabled, cancels FROM core.setting_history WHERE key=%s ORDER BY id DESC LIMIT 1", (inp.key,))
     if choice and choice.revision is not None and choice.revision != (last["id"] if last else 0):
         raise Conflict("Chính sách đã thay đổi. Hãy xem lại tác động.")

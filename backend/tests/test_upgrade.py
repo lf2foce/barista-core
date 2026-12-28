@@ -432,7 +432,12 @@ async def test_0300_setting_history_preserves_legacy_baselines_and_resolves_by_c
             for tenant, existing in ((a, True), (b, False)):
                 await c.execute("INSERT INTO core.tenants(id,name) VALUES (%s, %s)", (tenant, str(tenant)))
                 await c.execute("INSERT INTO core.settings(tenant_id,key,enabled) VALUES (%s,'test.policy',%s)", (tenant, existing))
-            assert "base/026_setting_history.sql" in await migrate(URL)
+            await c.execute("""INSERT INTO core.approval_chains(tenant_id,key,label,steps)
+                               VALUES (%s,'onboard_signoff','Duyệt','[{"kind":"owner"}]')""", (a,))
+            ran = await migrate(URL)
+            assert "base/026_setting_history.sql" in ran and "base/027_setting_baseline.sql" in ran
+            rules = await c.execute("SELECT tenant_id,chain FROM core.approval_rules WHERE command='admin.apply_setting_baseline'")
+            assert await rules.fetchall() == [(a, "onboard_signoff")]
             assert await migrate(URL) == []
             assert await (await c.execute("SELECT count(*) FROM core.setting_history")).fetchone() == (0,)
             await c.execute("""INSERT INTO core.setting_history(tenant_id,key,previous,enabled,effective_from)
