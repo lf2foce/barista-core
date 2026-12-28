@@ -30,6 +30,7 @@ from barista.api import (
     entities,
     field,
     money,
+    name_key,
     today,
     ui,
 )
@@ -153,22 +154,41 @@ class IssueReceivable(Input):
     when_locked: Literal["refuse", "task"] = "refuse"  # 0119: ngày ghi nhận thuộc kỳ đã khoá — lỗi rõ (có người bấm) / việc cho kế toán (sự kiện, vòng quét)
 
 
-async def _replayed_receivable(ctx: Ctx, source: str, ref: str, want: dict[str, Any], *, entity: UUID | None,
-                               issued_on: date | None) -> dict[str, Any] | None:
+async def _other_debtor(ctx: Ctx, old: dict[str, Any], inp: IssueReceivable) -> str:
+    """Lần gọi lại NÊU một bên nợ khác bên đã ghi trên khoản ⇒ câu nói khác chỗ nào; cùng bên (kể cả đã đổi tên / gộp hồ sơ) hoặc không nêu ⇒ rỗng.
+    Chỉ đọc — không tạo hồ sơ cho bên lạ."""
+    name = (await debtor(ctx, inp.party_id))[1] if inp.party_id else inp.party.strip()
+    if not name:
+        return ""
+    if old["party_id"] is None:
+        same = name_key(name) == name_key(old["party"])
+    else:
+        same = await ctx.call_system("parties.same_counterparty", party_id=old["party_id"], known_as=old["party"], other_id=inp.party_id, name=name,
+                                     tax_code=inp.party_tax_code)
+    if same:
+        return ""
+    tax = f", mã số thuế {inp.party_tax_code.strip()}" if inp.party_tax_code.strip() and not inp.party_id else ""
+    twin = " (hồ sơ khác, cùng tên)" if name_key(name) == name_key(old["party"]) else ""
+    return f"đã lập cho bên nợ “{old['party'] or 'chưa ghi'}”, lần này nêu “{name}”{tax}{twin}"
+
+
+async def _replayed_receivable(ctx: Ctx, inp: IssueReceivable, want: dict[str, Any]) -> dict[str, Any] | None:
     """MỘT nơi quyết định "gọi lại" của khoản phải thu (nguồn, tham chiếu) — cả khi gọi lại tuần tự lẫn khi thua yêu cầu song song: so với DỮ KIỆN LÚC
-    LẬP (số lúc lập không đổi khi có giấy báo có — finance/077); đã có mà KHÁC nội dung ảnh hưởng hạch toán (bản chất, số tiền, phí, tài khoản, mục, người nhận; pháp nhân / ngày lập khi bên gọi NÊU RÕ) ⇒ Conflict — đổi số là
+    LẬP (số lúc lập không đổi khi có giấy báo có — finance/077); đã có mà KHÁC nội dung ảnh hưởng hạch toán (bản chất, số tiền, phí, tài khoản, mục, người nhận; pháp nhân / ngày lập / bên nợ khi bên gọi NÊU RÕ) ⇒ Conflict — đổi số là
     nghiệp vụ điều chỉnh có dấu vết (giấy báo có rồi lập lại), không bao giờ "đã lập" với số cũ (rà Codex 20/11 lõi tiền)."""
     old = await ctx.one("""SELECT id, code, entity_id, issued_on, nature, issued_amount_vnd AS amount_vnd, issued_fee_vnd AS fee_vnd, revenue_account,
-                                  receivable_account, category, payee_key
-                           FROM acct.receivables WHERE source = %s AND source_ref = %s""", (source, ref))   # số LÚC LẬP (finance/077), không số đã điều chỉnh
+                                  receivable_account, category, payee_key, party_id, party
+                           FROM acct.receivables WHERE source = %s AND source_ref = %s""", (inp.source, inp.source_ref))   # số LÚC LẬP (finance/077), không số đã điều chỉnh
     if old is None:
         return None
     if diff := [k for k, v in want.items() if old[k] != v]:
         raise Conflict(f"IDEMPOTENCY_CONFLICT: {old['code']} đã lập với {', '.join(diff)} khác — sửa bằng giấy báo có rồi lập lại, không đổi ngầm")
-    if entity is not None and old["entity_id"] != entity:
+    if inp.entity_id is not None and old["entity_id"] != inp.entity_id:
         raise Conflict(f"IDEMPOTENCY_CONFLICT: {old['code']} đã lập cho pháp nhân khác")
-    if issued_on is not None and old["issued_on"] != issued_on:
+    if inp.issued_on is not None and old["issued_on"] != inp.issued_on:
         raise Conflict(f"IDEMPOTENCY_CONFLICT: {old['code']} đã lập ngày {old['issued_on']:%d/%m/%Y}")
+    if other := await _other_debtor(ctx, old, inp):
+        raise Conflict(f"IDEMPOTENCY_CONFLICT: {old['code']} {other} — đổi bên nợ thì huỷ khoản cũ rồi lập lại, không đổi ngầm")
     return {"receivable_id": old["id"], "code": old["code"], "created": False}
 
 
@@ -218,7 +238,7 @@ async def issue_receivable(ctx: Ctx, inp: IssueReceivable) -> dict[str, Any]:
         category, rev = cat["code"], cat["account"]
     want_row = {"nature": inp.nature, "amount_vnd": inp.amount_vnd, "fee_vnd": fee, "revenue_account": rev, "receivable_account": inp.receivable_account,
                 "category": category, "payee_key": inp.payee_key if inp.nature in ("pass_through", "deposit") else ""}
-    if old := await _replayed_receivable(ctx, inp.source, inp.source_ref, want_row, entity=inp.entity_id, issued_on=inp.issued_on):
+    if old := await _replayed_receivable(ctx, inp, want_row):
         return old
     if inp.nature in ("revenue", "deferred"):   # 0119: kiểm kỳ TRƯỚC khi lập — không để khoản đã lập mà bút toán bị khoá chặn ở bước sau
         eid = inp.entity_id or await entities.default(ctx)
@@ -229,12 +249,12 @@ async def issue_receivable(ctx: Ctx, inp: IssueReceivable) -> dict[str, Any]:
                               f"{inp.source_ref}) chưa vào sổ. Mở lại kỳ (có duyệt) rồi chạy lại việc lập khoản này, hoặc ghi tay.",
                               key=f"{inp.source}:{inp.source_ref}")
             return {"receivable_id": None, "code": None, "created": False, "blocked": msg}
-    party_id, party_name = await debtor(ctx, inp.party_id, inp.party, kind=inp.party_kind, tax_code=inp.party_tax_code)
     rid = code = None
-    for _ in range(1 if want else 6):
+    for _ in range(2 if want else 6):   # lần hai: bên nợ vừa được yêu cầu khác tạo (cùng mã số thuế) thì nay tìm thấy
         code = want or "TT" + "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
         try:
-            async with ctx.conn.transaction():
+            async with ctx.conn.transaction():   # bên nợ tìm / tạo TRONG điểm lưu này: thua yêu cầu song song thì hồ sơ vừa tạo cũng quay lui
+                party_id, party_name = await debtor(ctx, inp.party_id, inp.party, kind=inp.party_kind, tax_code=inp.party_tax_code)
                 rid = await ctx.val(
                     """INSERT INTO acct.receivables (code, source, source_ref, label, party, party_id, nature, amount_vnd, fee_vnd, revenue_account, payee_key,
                                                      payee_name, match_hints, match_keys, issued_on, due_on, owner_id, team_id, created_by,
@@ -247,7 +267,7 @@ async def issue_receivable(ctx: Ctx, inp: IssueReceivable) -> dict[str, Any]:
                      inp.entity_id, category))
             break
         except pg.UniqueViolation:   # song song cùng nguồn ⇒ cùng một phép so như lần gọi lại tuần tự
-            if old := await _replayed_receivable(ctx, inp.source, inp.source_ref, want_row, entity=inp.entity_id, issued_on=inp.issued_on):
+            if old := await _replayed_receivable(ctx, inp, want_row):
                 return old
     if rid is None:
         raise Conflict(f"Mã {want} đã dùng cho khoản khác" if want else "Không cấp được mã thanh toán — thử lại")

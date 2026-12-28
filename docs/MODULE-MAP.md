@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1288 thao tác (370 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1289 thao tác (371 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -55,7 +55,7 @@
 | `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
-| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 26 | 32 |
+| `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 27 | 33 |
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
@@ -484,6 +484,7 @@
   - `parties.payout_ready` ← `acct`
   - `parties.record_contact_consent` ← `crm`
   - `parties.resolve_for_payment` ← `acct`, `hr`, `pay`
+  - `parties.same_counterparty` ← `acct`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `parties.add_dependant_for` → `identity`
   - `parties.call_consent` → `consent`
