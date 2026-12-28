@@ -5,7 +5,7 @@
   ``historical=True`` qua executor; phần sổ sách của lượt (mở lượt, sổ mã gốc, ngoại lệ, đối chiếu) ghi qua các lệnh NỘI BỘ của module này bằng quyền
   hệ thống — vẫn một cửa, vẫn nhật ký.
 * KÝ đối chiếu ``onboard.sign`` qua chuỗi duyệt ``onboard_signoff`` (dữ liệu của công ty). NGÀY CHUYỂN ``onboard.go_live``: chỉ chủ tài khoản, trợ lý
-  không làm, qua chuỗi ``onboard_go_live``; từ chối khi còn việc bắt buộc chưa xong / lượt cuối chưa xong / còn chỉ số lệch chưa ký; đạt thì chạy các
+  không làm, qua chuỗi ``onboard_go_live``; từ chối khi còn việc bắt buộc chưa xong / lượt cuối chưa xong / có gì ghi sau lượt cuối / còn chỉ số lệch chưa ký; đạt thì chạy các
   BƯỚC NGÀY CHUYỂN do module khai (``Module.cutover``) theo thứ tự trong CÙNG giao dịch rồi ghi ngày chuyển. Không có "hoàn tác ngày chuyển".
 * DANH SÁCH VIỆC: lõi khai bộ mặc định theo 7 chặng (``CORE_STEPS``); gói khai thêm bằng ``Pack(onboard_steps=…)`` (chỉ hiện khi công ty bật gói).
   Bảng ``onboard.checklist`` chỉ giữ phần công ty đã xác nhận — nâng gói thêm việc mới không ghi đè gì.
@@ -115,6 +115,11 @@ class OpenRun(ReviewPolicy):
     by_user: UUID = field("Người chạy", hidden=True)
 
 
+async def _lock(ctx: Ctx) -> None:
+    """Một khoá của công ty cho lúc MỞ lượt nạp và lúc kiểm + chốt ngày chuyển: đang chuyển thì không lượt nào mở chen vào giữa."""
+    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('onboard-go-live:' || core.tenant()::text, 0))")
+
+
 @m.command("open_run", resource="onboard", action="manage", title="Mở lượt chuyển dữ liệu", internal=True, agent="deny")
 async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
     """Một lượt chuyển của một nguồn. Lượt đang chạy của cùng nguồn (bộ chạy chết giữa chừng) được đóng là lỗi — lượt mới thay. Lượt cuối luôn TOÀN BỘ
@@ -123,6 +128,7 @@ async def open_run(ctx: Ctx, inp: OpenRun) -> dict[str, Any]:
         raise Invalid("Lượt chuyển cuối phải chạy trên toàn bộ nguồn")
     if inp.scope == "full" and not inp.required_metrics:
         raise Invalid("Lượt toàn bộ cần ít nhất một chỉ số đối chiếu bắt buộc")
+    await _lock(ctx)
     await ctx.exec("UPDATE onboard.runs SET status = 'failed', error = 'Bị thay bằng lượt mới (lượt cũ không chạy xong)', finished_at = now()"
                    " WHERE source = %s AND status = 'running'", (inp.source,))
     rid = await ctx.val("""INSERT INTO onboard.runs (source, kind, scope, required_metrics, source_cut_at, mapping_version, by_user, required_settings, review_actions, review_groups)
@@ -751,6 +757,29 @@ async def _steps(ctx: Ctx) -> list[dict[str, Any]]:
     return out
 
 
+async def _after_final(ctx: Ctx, final: dict[str, Any], later: list[dict[str, Any]]) -> str:
+    """Nguồn này đã có gì ghi (hoặc có thể đã ghi) vào Barista SAU lượt cuối — biên bản của lượt đó không còn nói đúng dữ liệu đang có. Rỗng = không có gì.
+    Xét thứ đã ghi thật ở sổ mã gốc (thêm, sửa, gỡ, sửa nửa chừng, kể cả của lượt cũ bị thay mà tiến trình còn chạy), không xét số đếm của lượt; lượt sau
+    chạy trọn mà không ghi gì thì không tính. ``later`` = các lượt mở sau lượt cuối."""
+    if any(r["status"] == "running" for r in later):
+        return "có lượt nạp mở sau lượt cuối chưa xong"
+    if any(r["status"] == "failed" for r in later):
+        return "có lượt nạp sau lượt cuối dừng giữa chừng, có thể đã ghi một phần"
+    if other := next((r for r in later if r["mapping_version"] != final["mapping_version"]), None):
+        used, before = (r["mapping_version"] or "không ghi tên" for r in (other, final))
+        return f"có lượt nạp sau lượt cuối dùng bản chuyển đổi khác ({used}, lượt cuối dùng {before})"
+    if n := await ctx.val("SELECT count(*) FROM onboard.source_ids WHERE source = %s AND run_id <> %s AND coalesce(updated_at, loaded_at) >= %s",
+                          (final["source"], final["id"], final["started_at"])):
+        return f"{n} bản ghi đã thêm, sửa hoặc gỡ sau lượt cuối"
+    if await ctx.val("SELECT count(*) FROM onboard.exceptions WHERE run_id = ANY(%s) AND reason = 'needs_approval'", ([r["id"] for r in later],)):
+        return "lượt nạp sau lượt cuối có thay đổi đang chờ duyệt"
+    slips = [r["approval_id"] for r in await ctx.all("SELECT approval_id FROM onboard.pending WHERE source = %s AND state = 'waiting'", (final["source"],))]
+    states = [x for i in range(0, len(slips), 500) for x in (await ctx.call_system("core.approval_states", ids=slips[i:i + 500]))["rows"]]
+    if n := sum(1 for x in states if x["status"] == "executed" and x["updated_at"] >= final["started_at"]):
+        return f"{n} thay đổi chờ duyệt đã được duyệt và ghi vào sau lượt cuối"
+    return ""
+
+
 async def blockers(ctx: Ctx) -> list[str]:
     """Vì sao CHƯA chuyển được (rỗng = được bấm ngày chuyển). Một nơi tính — màn và lệnh cùng dùng."""
     out = [f"Việc bắt buộc chưa xong: {s['title']}" for s in await _steps(ctx) if s["required"] == "yes" and s["status"] != "done"]
@@ -766,13 +795,16 @@ async def blockers(ctx: Ctx) -> list[str]:
     if not sources:
         out.append("Chưa có lượt chuyển cuối (final)")
     for src in sources:
-        final = next((r for r in runs_ if r["source"] == src and r["kind"] == "final"), None)
+        mine = [r for r in runs_ if r["source"] == src]
+        final = next((r for r in mine if r["kind"] == "final"), None)
         if final is None:
             out.append(f"Nguồn {src}: chưa có lượt chuyển cuối (final)")
         elif final["status"] != "done":
             out.append(f"Nguồn {src}: lượt chuyển cuối mới nhất {RUN_STATUS[final['status']].lower()} — chạy lại lượt cuối")
         elif why := _proves(final):
             out.append(f"Nguồn {src}: lượt chuyển cuối không tính được ({why}) — chạy lại lượt cuối toàn bộ")
+        elif why := await _after_final(ctx, final, mine[:mine.index(final)]):
+            out.append(f"Nguồn {src}: {why} — chạy lại lượt cuối toàn bộ, đối chiếu rồi ký")
         elif not _clean(final) and final["signed_at"] is None:
             out.append(f"Nguồn {src}: lượt chuyển cuối còn {final['mismatches']} chỉ số lệch, {final['exceptions']} dòng ngoại lệ chưa ký")
     return out
@@ -882,7 +914,7 @@ async def _run_step(ctx: Ctx, c: registry.Cutover, cut_date: Any) -> dict[str, A
 async def go_live(ctx: Ctx, inp: GoLive) -> dict[str, Any]:
     """Chỉ chủ tài khoản; trợ lý không làm; qua chuỗi duyệt ``onboard_go_live``. Kiểm lại mọi điều kiện, chạy các bước ngày chuyển theo thứ tự trong cùng
     một transaction DB (một bước lỗi ⇒ không bước nào ghi), ghi ngày chuyển + kết quả từng bước."""
-    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('onboard-go-live:' || core.tenant()::text, 0))")
+    await _lock(ctx)
     await _gate(ctx, inp)
     done = [await _run_step(ctx, c, inp.cut_date) for c in cutovers_for(await _on(ctx))]
     final = await ctx.val("SELECT id FROM onboard.runs WHERE kind = 'final' ORDER BY started_at DESC LIMIT 1")

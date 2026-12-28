@@ -202,6 +202,7 @@
 
 - **Tài nguyên quyền:** `core.admin`, `core.ai_policy`, `core.ai_skills`, `core.ai_tools`, `core.ai_usage`, `core.approvals`, `core.audit`, `core.operator`, `core.seats`, `ledger`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
+  - `core.approval_states` ← `onboard`
   - `core.default_ai_tier` ← `admin`
   - `core.default_role_ai_tier` ← `admin`
   - `core.default_role_tools` ← `admin`
