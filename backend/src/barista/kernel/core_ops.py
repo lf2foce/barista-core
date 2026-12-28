@@ -990,6 +990,7 @@ from barista.kernel import (  # noqa: E402, F401
     ai_tiers,
     ai_tools,
     docread_policy,
+    document_reader,
     embed_policy,
     form_draft,
     history,

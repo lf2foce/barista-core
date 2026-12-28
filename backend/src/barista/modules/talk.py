@@ -523,6 +523,40 @@ async def file(ctx: Ctx, inp: FileRef) -> dict[str, Any]:
             "data_b64": base64.b64encode(data).decode()}
 
 
+class ConversationFiles(Input):
+    q: str = ""
+    limit: int = field("Số tệp", 4, ge=1, le=12)
+    after: dict[str, int] | None = None
+    kind: str = ""
+    id: UUID | None = None
+    body: bool = False
+
+
+@m.plug("core.conversation_files", "Tệp trong trao đổi", resource="talk")
+async def conversation_files(ctx: Ctx, inp: ConversationFiles) -> dict[str, Any] | None:
+    """Tệp gắn tin còn hiển thị. Không đưa tệp vào sổ chia sẻ hay giữ bản riêng khi rời phòng."""
+    if inp.id is not None and inp.kind != "talk.attachment":
+        return None
+    before = (inp.after or {}).get("message")
+    if inp.after is not None and (before is None or not 0 < before < 2**63):
+        raise Invalid("Mã trang trao đổi không hợp lệ")
+    rows = await ctx.all(
+        """SELECT a.id, a.filename, a.sha256, msg.id AS message_id, msg.created_at, t.subject_kind, t.subject_id
+           FROM talk.attachments a JOIN talk.messages msg ON msg.id = a.message_id JOIN talk.threads t ON t.id = msg.thread_id
+           WHERE msg.recalled_at IS NULL AND (%(before)s::bigint IS NULL OR msg.id < %(before)s)
+           AND CASE WHEN %(id)s::uuid IS NULL THEN talk.fold(a.filename) LIKE talk.fold(%(q)s) ELSE a.id = %(id)s END
+           ORDER BY msg.id DESC LIMIT %(n)s""", {"id": inp.id, "q": like(inp.q), "before": before, "n": inp.limit + 1})
+    docs = [{"id": str(r["id"]), "kind": "talk.attachment", "title": r["filename"], "label": "Trao đổi",
+             "stamp": r["sha256"], "updated_at": r["created_at"], "open": _around(r, r["message_id"])} for r in rows[:inp.limit]]
+    if inp.id is None:
+        return {"documents": docs, "next": {"message": rows[inp.limit - 1]["message_id"]} if len(rows) > inp.limit else None}
+    if not docs:
+        return None
+    if inp.body:
+        docs[0]["data_b64"] = (await ctx.call("talk.file", attachment_id=inp.id))["data_b64"]
+    return docs[0]
+
+
 @m.command("keep_on_record",
            irreversible=True, effect="Tệp thành tệp của hồ sơ: ai xem hồ sơ cũng mở được, kể cả khi tin nhắn bị thu hồi; không gỡ ra khỏi hồ sơ được.",
            resource="talk", title="Lưu tệp trong trao đổi vào hồ sơ", agent="deny")

@@ -226,10 +226,25 @@ class Prep:
         return out
 
 
-def _prep(p: Principal, module: str, files: dict[str, bytes | bytearray] | None = None) -> Prep:
+class _LocalReadPrep(Prep):
+    """Bản xem (0299) và lệnh trợ lý đang làm theo yêu cầu người dùng có thể cần dữ liệu phụ của chính gói
+    (bố cục, thông tin công ty…). Dùng cùng luật gọi lồng như ctx.call. Không đưa truy vấn phụ ra thành công cụ."""
+
+    async def query(self, name: str, **inp: Any) -> Any:
+        op = registry.get(name)
+        if op is None or op.module != self.module or op.kind != "query" or op.internal or op.prepare is not None:
+            return await super().query(name, **inp)
+        door(self.p, name)
+        async with db.tenant_tx(self.p, read_only=True) as conn:
+            out = await core_ctx(conn, self.p, module=self.module, readonly=True).call(name, **inp)
+        return visible_actions(self.p, jsonable(out))
+
+
+def _prep(p: Principal, module: str, files: dict[str, bytes | bytearray] | None = None, *, local_reads: bool = False) -> Prep:
+    nested = local_reads and p.via == "agent" and p.user_id and not p.system and p.seat_id is None and p.app_id is None and p.link_ref is None
     token = _MINTING.set(True)
     try:
-        return Prep(p, module, files=dict(files or {}))
+        return (_LocalReadPrep if nested else Prep)(p, module, files=dict(files or {}))
     finally:
         _MINTING.reset(token)
 
@@ -681,9 +696,9 @@ class NeedsConfirmation(Invalid):
     """Trợ lý chạy một lệnh mà bên trong gọi lồng lệnh công ty đặt "đề xuất" ⇒ cả lệnh thành thẻ đề xuất (``run`` bắt), người bấm mới chạy."""
 
 
-async def agent_denied(conn: Conn, p: Principal, op: registry.Op) -> bool:
+async def agent_denied(conn: Conn, p: Principal, op: registry.Op, *, nested: bool = False) -> bool:
     """Trợ lý bị CẤM ở thao tác này theo ``decide`` (soạn đề xuất, truy vấn) — chỉ câu hỏi có / không, phần còn lại ``_run`` quyết."""
-    return decide(op, _caller(p), await company_for(conn, op, within_caps=True)).mode == "deny"
+    return decide(op, _caller(p), await company_for(conn, op, within_caps=True), Run(nested=nested)).mode == "deny"
 
 
 def feature_off(p: Principal, op: registry.Op) -> bool:
@@ -1579,7 +1594,7 @@ async def _run(p: Principal, name: str, inp: dict[str, Any], *, key: str | None 
     try:
         async with asyncio.timeout(previews.EXTERNAL_DECISION_S if need_prepare else None):
             with clock.using(zone):
-                value = await op.prepare(_prep(p, op.module, files), model)
+                value = await op.prepare(_prep(p, op.module, files, local_reads=attended and background is None), model)
             prepared_outside = True
             finished = await _run(p, name, inp, key=given_key, quiet=quiet, expect_basis=expect_basis, edited=edited, files=files, attended=attended,
                                   background=background, keep_output=keep_output, prepared=value, dry_run=dry_run, claim=claim, on_prepare=on_prepare,
@@ -1713,9 +1728,16 @@ async def _fill_later(p: Principal, r: Result, depth: int) -> Result:
     return Result(r.status, {**out, "blocks": blocks}, approval_id=r.approval_id)
 
 
-async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, quiet: bool = False) -> Result:
+async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, quiet: bool = False, view: registry.DocumentKind | None = None) -> Result:
     """Chạy một TRUY VẤN (đọc) trong giao dịch READ ONLY. ``quiet``: kiểm tra lặp lại của kênh tức thì (mỗi người nghe, mỗi tín hiệu) — lỗi bất ngờ
     (DB bận, mất kết nối) trả ``error`` cho bên gọi tự thử lại, KHÔNG ghi lỗi hệ thống / báo nhà vận hành mỗi lần (một sự cố thành nghìn dòng)."""
+    # Duy nhất bản trình bày đã đăng ký, do lõi dựng sau khi kiểm quyền (ADR 0299).
+    # Đây là lời gọi lồng như invoke nhưng cần prepare ngoài giao dịch. Không mở query công khai.
+    if view is not None:
+        door(p, name)
+        if (registry.DOCUMENTS.get(view.kind) is not view or name != view.copy or not inp or inp.get("original") is not False
+                or set(inp) != {"original", "document_id"} or p.seat_id is not None or p.system):
+            raise Denied("Không thể dựng bản xem của tài liệu")
     op = registry.get(name)
     if op is None or op.kind != "query" or (op.internal and not p.system):
         return Result("not_found", error=f"Không có truy vấn {name}")
@@ -1738,17 +1760,17 @@ async def _query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, 
                 async with db.tenant_tx(p, read_only=True) as conn:
                     zone = clock.zone()
                     await packs.require(conn, p.tenant_id, op)
-                    if op.family != "plug" and p.via == "agent" and await agent_denied(conn, p, op):
+                    if op.family != "plug" and p.via == "agent" and await agent_denied(conn, p, op, nested=view is not None):
                         raise Denied(f"Trợ lý không được xem “{op.title}” theo chính sách công ty")
                 with clock.using(zone):
-                    prepared = await op.prepare(_prep(p, op.module), model)
+                    prepared = await op.prepare(_prep(p, op.module, local_reads=view is not None), model)
             else:
                 prepared = await op.prepare(p, model)
         async with db.tenant_tx(p, read_only=True) as conn:
             await packs.require(conn, p.tenant_id, op)
             if p.seat_id is not None and not p.system:   # ghế agent đọc: cùng cửa kiểm như lệnh (giao dịch đọc ⇒ không khoá dòng ghế) — ADR 0284
                 await seat_gate.check(conn, p, op, model.model_dump(mode="json"), lock=False)
-            if p.via == "agent" and await agent_denied(conn, p, op):
+            if p.via == "agent" and await agent_denied(conn, p, op, nested=view is not None):
                 raise Denied(f"Trợ lý không được xem “{op.title}” theo chính sách công ty")
             ctx = core_ctx(conn, p, module=op.module, prepared=prepared)
             with timing.span("handler"):
