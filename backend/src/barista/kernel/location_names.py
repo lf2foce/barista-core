@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from datetime import date
 
 from barista.kernel.text import fold
 
@@ -39,3 +40,29 @@ def consistent_type(value: str, original: str) -> bool:
     prefix = full.removesuffix(short).strip()
     kinds = {"p": "phuong", "x": "xa", "q": "quan", "h": "huyen", "tp": "thanh pho", "tt": "thi tran", "tx": "thi xa"}
     return not prefix or fold(_words(original)).startswith(kinds.get(prefix, prefix) + " ")
+
+
+# Đối chiếu Phụ lục II, QĐ 19/2025/QĐ-TTg (Công báo 919–922) với danh mục 20/09/2026.
+# Chỉ công nhận cặp tên đã kiểm tra. Không dùng khoá tìm không dấu để tự xác nhận địa chỉ.
+_GAZETTE_NAMES = {
+    ("24", "07330", "Xã Phúc Hoà"): "Xã Phúc Hòa",
+    ("66", "24184", "Xã Ea H'Leo"): "Xã Ea H’Leo",
+    ("66", "24280", "Xã Cư M'gar"): "Xã Cư M’gar",
+    ("66", "24286", "Xã Ea M'Droh"): "Xã Ea M’Droh",
+    ("66", "24412", "Xã M'Drắk"): "Xã M’Drắk",
+    ("66", "24436", "Xã Cư M'ta"): "Xã Cư M’ta",
+    ("86", "29254", "Phường Nguyệt Hoá"): "Phường Nguyệt Hóa",
+    ("86", "29362", "Xã Hùng Hoà"): "Xã Hùng Hòa",
+    ("86", "29371", "Xã Tân Hoà"): "Xã Tân Hòa",
+    ("86", "29398", "Phường Hoà Thuận"): "Phường Hòa Thuận",
+    ("86", "29516", "Phường Trường Long Hoà"): "Phường Trường Long Hòa",
+    ("96", "31891", "Xã Hoà Bình"): "Xã Hòa Bình",
+    ("96", "32041", "Phường Hoà Thành"): "Phường Hòa Thành",
+}
+
+
+def alternate_name(as_of: date, province: str, code: str, name: str) -> str | None:
+    """Mã có thể được dùng lại ở phiên bản sau, kể cả khi tên vẫn giống."""
+    if as_of != date(2026, 9, 20):
+        return None
+    return _GAZETTE_NAMES.get((province, code, name))

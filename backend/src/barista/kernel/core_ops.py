@@ -296,6 +296,8 @@ async def locations(ctx: Ctx, inp: LocationsIn) -> dict[str, Any]:
           "limit": inp.limit + 1, "offset": inp.offset})
     for row in rows[:inp.limit]:
         row["ref"] = _location_ref(row["as_of"], row["code"])
+        if ward and (alt := location_names.alternate_name(row["as_of"], row["province_code"], row["code"], row["name"])):
+            row["alternate_names"] = [alt]
     return {"status": "ok", "edition": edition, "items": rows[:inp.limit], "has_more": len(rows) > inp.limit}
 
 
