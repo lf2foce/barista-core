@@ -380,7 +380,7 @@ async def setting_baseline_preview(ctx: Ctx, inp: Baseline) -> dict[str, Any]:
     data = await _compare(ctx, inp)
     action = ui.act("admin.apply_setting_baseline", "Gửi người thứ hai duyệt",
                     {**inp.model_dump(), "revision": data["revision"]},
-                    confirm="Gửi duyệt thay đổi mốc cho toàn bộ lịch sử, kể cả giao dịch trước hôm nay?")
+                    confirm="Gửi duyệt thay đổi mốc cho toàn bộ lịch sử, kể cả dữ liệu trước hôm nay?")
     return ui.card("Áp dụng cho toàn bộ dữ liệu", _comparison_blocks(data, [action]))
 
 

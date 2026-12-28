@@ -144,6 +144,7 @@
   ],
   "company_settings": [
    "enabled",
+   "lock_onboarding",
    "timeline"
   ],
   "connectors": [

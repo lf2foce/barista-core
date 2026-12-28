@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1327 thao tác (375 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1339 thao tác (377 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -33,13 +33,13 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (30 file) | 89 | 121 | 76 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (14 file) | 47 | 61 | 15 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 66 | 16 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 87 | 18 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 65 | 89 | 18 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 57 | 38 |
@@ -52,7 +52,7 @@
 | `memory` | Trí nhớ | `base` | `memory` | `modules/memory.py` | 4 | 4 | 1 |
 | `mgmt` | Báo cáo quản trị | `mgmt` | `mgmt` | `modules/mgmt.py` | 2 | 3 | 0 |
 | `mkt` | Marketing | `marketing` | `mkt` | `modules/mkt/` (3 file) | 16 | 34 | 16 |
-| `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 11 | 11 |
+| `onboard` | Đưa vào dùng | `base` | `onboard` | `modules/onboard.py` | 12 | 12 | 12 |
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 27 | 33 |
@@ -140,7 +140,7 @@
 
 ### `admin` — Quản trị
 
-- **Mã:** `admin/__init__.py`, `admin/assistant.py`, `admin/audit.py`, `admin/base.py`, `admin/config.py`, `admin/install.py`, `admin/instance.py`, `admin/options.py`, `admin/people.py`, `admin/roles.py`, `admin/rules.py`, `admin/screens.py`, `admin/settings.py`, `admin/store.py`
+- **Mã:** `admin/__init__.py`, `admin/assistant.py`, `admin/audit.py`, `admin/base.py`, `admin/config.py`, `admin/install.py`, `admin/instance.py`, `admin/options.py`, `admin/people.py`, `admin/roles.py`, `admin/rules.py`, `admin/screens.py`, `admin/settings.py`, `admin/setup.py`, `admin/store.py`
 - **Tài nguyên quyền:** —
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `admin.delivery_health` ← `health`
@@ -434,6 +434,8 @@
 ### `onboard` — Đưa vào dùng
 
 - **Tài nguyên quyền:** `onboard`
+- **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
+  - `onboard.baseline_open` ← `admin`
 - **Đối tượng:** `onboard.address`, `onboard.run`
 
 ### `outbound` — Hộp thư đi

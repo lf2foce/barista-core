@@ -835,7 +835,7 @@ async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    facts=[f"{x['label']}: {x['summary']}" for x in live["steps"]]))
         unavailable["onboard.go_live"] = "Công ty đã chuyển"
     elif not await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
-        company = await ctx.val("SELECT name FROM core.tenants WHERE id=core.tenant()")
+        company = await ctx.company()
         header.append(ui.b_callout("default", f"Bắt đầu sử dụng Barista · {company}",
                                    "Chủ tài khoản có thể bắt đầu ngay nếu công ty chưa có dữ liệu cũ. Nếu có, hãy nạp thử và đối chiếu theo danh sách bên dưới.",
                                    actions=[ui.act("onboard.go_live", "Bắt đầu hôm nay, không nạp dữ liệu cũ",
@@ -907,7 +907,7 @@ async def _gate(ctx: Ctx, inp: GoLive) -> str:
     if inp.fresh:
         if inp.cut_date != today() or await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
             raise Invalid("Chỉ bắt đầu trực tiếp hôm nay khi chưa có lượt chuyển dữ liệu.")
-        company = await ctx.val("SELECT name FROM core.tenants WHERE id=core.tenant()")
+        company = await ctx.company()
         if not company or not inp.confirm_company.strip() or inp.confirm_company.strip() != company.strip():
             raise Invalid(f"Nhập đúng tên công ty “{company}” để xác nhận bắt đầu trực tiếp.")
         return f"Bắt đầu trực tiếp từ {inp.cut_date:%d/%m/%Y}, không chuyển dữ liệu cũ"

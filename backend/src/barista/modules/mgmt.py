@@ -26,13 +26,13 @@ from barista.api import (
     NotFound,
     Pack,
     Workspace,
+    company_settings,
     field,
     menu_pages,
     today,
     ui,
 )
 from barista.api import __version__ as API_VERSION
-from barista.kernel import company_settings
 
 Pack("mgmt", "Báo cáo quản trị",
      "Menu báo cáo cho ban giám đốc: bảng điều khiển do gói ngành góp (vd Doanh thu, Hoa hồng, Dòng tiền) cộng dashboard tự tạo đưa vào menu",

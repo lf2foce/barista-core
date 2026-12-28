@@ -287,6 +287,8 @@ HUB_FILES = (*sorted((SRC / "kernel").glob("*.py")), SRC / "workspaces.py", SRC 
 NATURAL_WORDS: dict[tuple[str, str], str] = {
     ("import_match.py", "budget"): "từ tiếng Anh trong bảng đồng nghĩa tiêu đề cột Excel (cột \"Budget\" = ngân sách của khách) — không gọi gói Ngân sách",
     ("plugins.py", "gdrive"): "khoá hình của hãng (web: brand-logos.tsx) ở ô tài khoản Google Drive CÁ NHÂN — không trỏ tới gói nối Drive của công ty",
+    ("workspaces.py", "inbox"): "khoá màn Phiếu duyệt của lõi (có trước gói Email) — không trỏ tới gói đó",
+    ("screen_usage.py", "inbox"): "khoá màn Phiếu duyệt của lõi, như dòng trên",
 }
 
 
