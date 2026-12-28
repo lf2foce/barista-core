@@ -7,8 +7,9 @@ from typing import Any
 from uuid import UUID
 
 from barista.agent import morning
-from barista.kernel import executor
+from barista.kernel import business_calendar, executor
 from barista.kernel.clock import today
+from barista.modules.flow.tasks import DEFAULT_CALENDAR
 from tests.conftest import Who, edge, ok, owner_val
 
 KEYS = {"title", "subject", "changes", "reason", "reversible"}
@@ -22,17 +23,18 @@ async def _task(gd: Any, sale: Any, title: str) -> str:
 async def test_a_proposal_says_which_record_what_changes_from_and_to_why_and_whether_it_can_be_undone(who: Who) -> None:
     gd, sale = await who("giamdoc"), await who("sale1")
     tid = await _task(gd, sale, "Việc để dời hạn (bản chạy thử)")
-    new_due = today() + timedelta(days=9)
+    old_due = await owner_val("SELECT due_on FROM flow.tasks WHERE id = %s", (tid,))   # hạn rơi vào ngày lễ được lùi về ngày làm việc trước đó
+    new_due = business_calendar.previous_workday(DEFAULT_CALENDAR, today() + timedelta(days=15)).day   # ngày làm việc ⇒ lệnh giữ nguyên
     r = await executor.propose(gd.as_agent(), "flow.adjust_task", {"task_id": tid, "due_on": new_due.isoformat()}, reason="Khách hẹn lại tuần sau")
     assert r.status == "proposed", (r.status, r.error)
     brief = r.output["brief"]
     assert set(brief) == KEYS
     assert "Việc để dời hạn (bản chạy thử)" in brief["subject"]["label"] and brief["subject"]["open"]       # hồ sơ nào + bấm mở
-    assert {"label": "Hạn", "before": f"{(today() + timedelta(days=3)).day} tháng {(today() + timedelta(days=3)).month}, {(today() + timedelta(days=3)).year}",
+    assert {"label": "Hạn", "before": f"{old_due.day} tháng {old_due.month}, {old_due.year}",
             "after": f"{new_due.day} tháng {new_due.month}, {new_due.year}"} in brief["changes"]            # cũ → mới, lõi tự gom từ ctx.track
     assert brief["reason"] == "Khách hẹn lại tuần sau"                                                        # lý do của NGUỒN thắng lý do mặc định của lệnh
     assert brief["reversible"]["ok"] is True and brief["title"] != "Giao lại / dời hạn"                         # đảo được; tiêu đề nói đúng việc, không phải tên lệnh
-    assert await owner_val("SELECT due_on FROM flow.tasks WHERE id = %s", (UUID(tid),)) == today() + timedelta(days=3)   # chỉ chạy thử: chưa đổi gì
+    assert await owner_val("SELECT due_on FROM flow.tasks WHERE id = %s", (UUID(tid),)) == old_due   # chỉ chạy thử: chưa đổi gì
 
 
 async def test_the_reason_falls_back_to_the_purpose_the_command_declares(who: Who) -> None:
