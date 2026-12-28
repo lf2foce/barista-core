@@ -1,0 +1,790 @@
+"""CHIA SẺ TÀI LIỆU (ADR 0299, api 2.34) — một cửa cho mọi loại tài liệu module khai bằng ``Module.document``: Word, bài trình chiếu, tệp của hồ sơ…
+
+* TÀI LIỆU Ở LẠI MODULE. Lõi hỏi module ba câu: có những gì, mở ở đâu, cho một bản cố định (``registry.DocumentKind``). Lõi chỉ ghi ai chia cho ai.
+* ĐỒNG NGHIỆP (email là thành viên công ty này) xem BẢN ĐANG LÀM: mỗi lần mở, lõi kiểm lượt chia còn sống rồi dựng trang xem bằng quyền NGƯỜI CHIA. Luật đọc của
+  module không bị nới ⇒ người xem không chạm được phần riêng của người soạn (trao đổi với trợ lý, ghi chú người nói), người chia mất quyền thì người xem mất theo.
+* NGƯỜI NGOÀI (mọi email khác) xem một BẢN CỐ ĐỊNH ở kho tệp: mỗi email một link có hạn, mở bằng mã 6 số gửi vào chính email đó (``one_time_code``, ADR 0298).
+  Chuyển link cho người khác thì người đó không có mã. Người gửi nghỉ việc / không còn thấy tài liệu, tài liệu bị xoá, thu hồi, hết hạn ⇒ lần mở kế tiếp dừng.
+* GỬI RA NGOÀI LÀ QUYỀN RIÊNG: tài liệu mình giữ thì gửi được; của người khác và tệp của hồ sơ cần ``core.send_out``; công ty tắt hẳn được (``SEND_OUT``).
+* XEM = ẢNH TRANG (``pageshot``). Người chỉ được xem không cầm tệp nào.
+"""
+
+import asyncio
+import base64
+import hashlib
+import logging
+import secrets
+from collections import OrderedDict
+from collections.abc import Awaitable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from barista import pageshot
+from barista.db import db
+from barista.kernel import (
+    auth,
+    company_settings,
+    convert,
+    files,
+    links,
+    mailer,
+    one_time_code,
+    packs,
+    registry,
+    sharing_page,
+    story,
+)
+from barista.kernel.clock import shown, zone
+from barista.kernel.core_ops import m
+from barista.kernel.errors import Conflict, Denied, Invalid, NotFound, OpError
+from barista.kernel.executor import Ctx, Prep
+from barista.kernel.executor import query as run_query
+from barista.kernel.fields import Input, NoInput, field
+from barista.kernel.principal import Principal
+from barista.kernel.seat_gate import as_system
+
+log = logging.getLogger("barista.sharing")
+
+LINK = "core.document_send"          # loại link công khai: ref = dòng core.document_sends
+PATH = "/v1/shared"
+RECORD_FILE = "core.record_file"
+SEND_OUT = m.setting("send_documents_out", "Cho gửi tài liệu cho người ngoài công ty", default=True,
+                     help="Bật: người có quyền gửi được tài liệu cho khách, đối tác bằng email; họ mở bằng mã gửi vào hộp thư của mình. Tắt: không ai gửi mới được và mọi link đã gửi ngừng mở.")
+DAYS, MAX_PEOPLE = 14, 20
+DEVICE_HOURS = 8
+GONE = "Link không còn hiệu lực. Mời liên hệ người gửi để nhận link mới."
+TAKES = {"none": "Chỉ xem", "pdf": "Tải bản PDF", "original": "Tải cả bản sửa được"}
+Take = Literal["none", "pdf", "original"]
+
+
+# ── Hỏi module: người này có những tài liệu nào ──
+
+async def _find(ctx: Ctx, kind: str, who: Principal, *, q: str = "", ids: list[UUID] | None = None, limit: int = 60) -> list[dict[str, Any]]:
+    d = registry.DOCUMENTS[kind]
+    try:
+        rows = await ctx.call_as(d.find, who, q=q, ids=ids, limit=limit)
+    except (packs.PackOff, Denied, NotFound):
+        return []
+    return [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext", "")} for r in rows]
+
+
+async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, Any] | None:
+    return next(iter(await _find(ctx, kind, who, ids=[doc_id], limit=1)), None) if kind in registry.DOCUMENTS else None
+
+
+@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="record_file_copy")
+async def documents_record_file(ctx: Ctx, inp: registry.DocumentFind) -> list[dict[str, Any]]:
+    """Tệp trên mọi hồ sơ người hỏi thấy (RLS của core.record_files), gắn sau hiện trước."""
+    rows = await ctx.all("""SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id
+                            WHERE (%(ids)s::uuid[] IS NULL OR r.id = ANY(%(ids)s)) AND (%(q)s = '' OR strpos(lower(f.filename), lower(%(q)s)) > 0)
+                            ORDER BY r.added_at DESC, r.id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+    titles: dict[tuple[str, UUID], str] = {}
+    for key in {(r["subject_kind"], r["subject_id"]) for r in rows}:
+        seen = await story.seen(ctx, *key)
+        titles[key] = str(seen["title"]) if seen else ""
+    return [{"id": r["id"], "title": r["filename"], "updated_at": r["added_at"], "stamp": r["sha256"][:16], "mine": False, "ext": r["filename"].rsplit(".", 1)[-1].lower() if "." in r["filename"] else "",
+             "about": titles[(r["subject_kind"], r["subject_id"])], "open": {"query": "core.file_card", "input": {"record_file_id": str(r["id"])}}}
+            for r in rows if (r["subject_kind"], r["subject_id"]) in titles and titles[(r["subject_kind"], r["subject_id"])]]
+
+
+class CopyIn(Input):
+    document_id: UUID = field("Tài liệu", hidden=True)
+    original: bool = field("Kèm bản sửa được", False, hidden=True)
+
+
+async def viewable(filename: str, content_type: str, data: bytes) -> dict[str, str] | None:
+    """Bản xem của một tệp có sẵn: ảnh và PDF giữ nguyên, tệp văn phòng đổi sang PDF, loại khác ⇒ None (chỉ tải về được)."""
+    if content_type == "application/pdf" or content_type in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        return {"content_type": content_type, "data_b64": base64.b64encode(data).decode()}
+    if not convert.viewable(filename):
+        return None
+    try:
+        return {"content_type": "application/pdf", "data_b64": base64.b64encode(await convert.to_pdf(filename, data)).decode()}
+    except convert.Unavailable as e:
+        raise Invalid(str(e)) from e
+
+
+@m.query("record_file_copy", resource=None, title="Bản cố định của một tệp hồ sơ", agent="deny")
+async def record_file_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
+    f = await ctx.call("core.file_body", record_file_id=inp.document_id)
+    return {"title": f["filename"], "original": {k: f[k] for k in ("filename", "content_type", "data_b64")}}
+
+
+# ── Màn Tệp: mọi tài liệu của tôi ──
+
+class DocumentsIn(Input):
+    q: str = field("Tìm theo tên", "", max_length=200)
+    limit: int = field("Số dòng", 60, ge=1, le=200)
+
+
+@m.query("documents", resource=None, title="Mọi tài liệu của tôi", agent="deny", category="core")
+async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
+    """Tài liệu ở mọi gói đang bật mà người hỏi thấy, mới sửa trước; kèm số người đang được chia để biết tài liệu nào đang ở bên ngoài."""
+    rows = [r for kind in registry.DOCUMENTS for r in await _find(ctx, kind, ctx.p, q=inp.q, limit=inp.limit)]
+    rows.sort(key=lambda r: (r["kind"], r["id"]))
+    rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:inp.limit]
+    inside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
+        "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_shares WHERE shared_by = core.me() AND revoked_at IS NULL GROUP BY 1, 2")}
+    outside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
+        "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_sends WHERE revoked_at IS NULL AND expires_at > now() GROUP BY 1, 2")}
+    return {"documents": [{**r, "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
+            "kinds": [{"kind": d.kind, "label": d.label} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
+            "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
+
+
+# ── Xem trang: của mình, hoặc được chia ──
+
+class DocRef(Input):
+    kind: str = field("Loại tài liệu", hidden=True, max_length=120)
+    id: UUID = field("Tài liệu", hidden=True)
+
+
+@m.query("document_access", resource=None, title="Tôi xem tài liệu này bằng đường nào", agent="deny")
+async def document_access(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
+    """Thấy bằng quyền của mình, hoặc một đồng nghiệp đang chia cho mình và họ còn thấy nó. ``via`` = người mà bản xem được dựng bằng quyền của họ."""
+    if (doc := await _one(ctx, inp.kind, inp.id, ctx.p)) is not None:
+        return {**doc, "via": str(ctx.p.user_id), "from": ""}
+    for s in await ctx.all("""SELECT s.shared_by, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
+                              WHERE s.doc_kind = %s AND s.doc_id = %s AND s.user_id = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC""", (inp.kind, inp.id)):
+        who = await ctx.principal_of(s["shared_by"])
+        if who is not None and (doc := await _one(ctx, inp.kind, inp.id, who)) is not None:
+            return {**doc, "mine": False, "open": None, "via": str(s["shared_by"]), "from": s["name"]}
+    raise NotFound("Tài liệu này không còn, hoặc không còn được chia sẻ với bạn")
+
+
+async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: bool) -> dict[str, Any]:
+    """Bản cố định (module không tự dựng bản xem ⇒ lõi dựng từ tệp gốc), bằng quyền của ``via`` (chính mình, hoặc người đã chia — nơi gọi vừa kiểm lượt chia ở ``document_access``)."""
+    who: Principal | None = p
+    if via != p.user_id:
+        async with db.tenant_tx(p, read_only=True) as conn:
+            who = await auth.load(conn, p.tenant_id, user_id=via)
+    if who is None:
+        raise NotFound("Người chia sẻ không còn làm ở công ty này")
+    r = await run_query(who, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": original})
+    if not r.ok:
+        raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa dựng được bản xem của tài liệu này")
+    got, o = r.output, r.output.get("original")
+    view = got.get("view") or (await viewable(o["filename"], o["content_type"], base64.b64decode(o["data_b64"])) if o else None)
+    return {"title": got["title"], "view": view, "original": o if original else None, "unfilled": int(got.get("unfilled") or 0)}
+
+
+@dataclass(frozen=True)
+class _View:
+    content_type: str
+    data: bytes
+
+
+class _Kept[T]:
+    """Nhớ kết quả trong tiến trình, bỏ thứ lâu không dùng khi quá trần byte. Chỉ tra SAU khi đã kiểm quyền; khoá mang dấu nội dung nên sửa tài liệu là khoá khác."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit, self.used, self.rows = limit, 0, OrderedDict[tuple[Any, ...], tuple[T, int]]()
+
+    def get(self, key: tuple[Any, ...]) -> T | None:
+        if (hit := self.rows.get(key)) is None:
+            return None
+        self.rows.move_to_end(key)
+        return hit[0]
+
+    def put(self, key: tuple[Any, ...], value: T, size: int) -> None:
+        if key in self.rows:
+            self.used -= self.rows.pop(key)[1]
+        self.rows[key] = (value, size)
+        self.used += size
+        while self.used > self.limit and len(self.rows) > 1:
+            self.used -= self.rows.popitem(last=False)[1][1]
+
+
+_views: _Kept[_View] = _Kept(80 * 1024 * 1024)
+_pages: _Kept[tuple[bytes, int, tuple[int, int]]] = _Kept(80 * 1024 * 1024)
+_making: dict[tuple[Any, ...], asyncio.Lock] = {}
+AHEAD = 4          # dựng luôn vài trang kế tiếp trong cùng lượt mở tệp
+
+
+async def _page(key: tuple[Any, ...], view: Awaitable[_View] | _View, n: int) -> tuple[bytes, int, tuple[int, int]]:
+    """Ảnh trang ``n`` (kèm tổng số trang, cỡ trang đầu)."""
+    if (hit := _pages.get((*key, n))) is not None:
+        if isinstance(view, Awaitable):
+            getattr(view, "close", lambda: None)()
+        return hit
+    lock = _making.setdefault(key, asyncio.Lock())
+    try:
+        async with lock:
+            if (hit := _pages.get((*key, n))) is not None:
+                if isinstance(view, Awaitable):
+                    getattr(view, "close", lambda: None)()
+                return hit
+            v = await view if isinstance(view, Awaitable) else view
+            try:
+                got = await pageshot.shoot(v.data, v.content_type, list(range(n, n + AHEAD)))
+            except pageshot.Unreadable as e:
+                raise Invalid(str(e)) from e
+            for k, img in got.pages.items():
+                _pages.put((*key, k), (img, got.count, got.size), len(img))
+    finally:
+        if not lock.locked():
+            _making.pop(key, None)
+    if n not in got.pages:
+        raise NotFound("Tài liệu không có trang này")
+    return got.pages[n], got.count, got.size
+
+
+class PageIn(DocRef):
+    page: int = field("Trang", 1, ge=1, le=pageshot.MAX_PAGES)
+
+
+async def prepare_page(prep: Prep, inp: PageIn) -> dict[str, Any]:
+    doc = await prep.query("core.document_access", kind=inp.kind, id=inp.id)
+    key = (prep.p.tenant_id, inp.kind, inp.id, doc["stamp"])
+
+    async def view() -> _View:
+        if (kept := _views.get(key)) is not None:
+            return kept
+        got = (await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=False))["view"]
+        if got is None:
+            raise Invalid("Loại tệp này chưa xem được ở đây. Mời tải về để xem.")
+        made = _View(got["content_type"], base64.b64decode(got["data_b64"]))
+        _views.put(key, made, len(made.data))
+        return made
+    img, count, size = await _page(key, view(), inp.page)
+    return {"document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
+            "image": "data:image/webp;base64," + base64.b64encode(img).decode()}
+
+
+@m.query("document_page", resource=None, title="Xem một trang của tài liệu", prepare=prepare_page, agent="deny")
+async def document_page(ctx: Ctx, inp: PageIn) -> dict[str, Any]:
+    """Ảnh một trang của bản ĐANG LÀM: tài liệu của mình, hoặc của đồng nghiệp đang chia cho mình."""
+    return ctx.prepared
+
+
+# ── Chia sẻ ──
+
+def _emails(raw: list[str]) -> list[str]:
+    out = list(dict.fromkeys(e.strip().lower() for e in raw if e.strip()))
+    if bad := [e for e in out if not mailer.valid_address(e) or len(e) > 254]:
+        raise Invalid(f"Email chưa đúng: {', '.join(bad[:3])}")
+    if not out:
+        raise Invalid("Gõ email người nhận")
+    if len(out) > MAX_PEOPLE:
+        raise Invalid(f"Mỗi lần chia sẻ tối đa {MAX_PEOPLE} người")
+    return out
+
+
+class ShareIn(DocRef):
+    emails: list[str] = field("Email người nhận", max_length=50)
+    note: str = field("Lời nhắn", "", max_length=1000, audit=False)
+    take: Take = field("Người ngoài được tải", "none", options=TAKES)
+    days: int = field("Người ngoài mở được (ngày)", DAYS, ge=1, le=links.MAX_DAYS)
+
+
+async def _may_send(ctx: Ctx, doc: dict[str, Any], email: str) -> None:
+    if not await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT):
+        raise Denied(f"Công ty đang tắt việc gửi tài liệu ra ngoài, nên chưa gửi được cho {email}")
+    if not doc["mine"] and not ctx.p.can("core.send_out", "write"):
+        raise Denied("Bạn xem được tài liệu này nhưng chưa có quyền gửi nó ra ngoài công ty. Mời nhờ quản trị cấp quyền “Gửi tài liệu ra ngoài”.")
+
+
+@m.query("sort_recipients", resource=None, title="Email nào là đồng nghiệp", agent="deny")
+async def sort_recipients(ctx: Ctx, inp: ShareIn) -> dict[str, Any]:
+    """Tách danh sách email và kiểm quyền TRƯỚC khi dựng bản cố định: có người ngoài mới phải dựng."""
+    emails = _emails(inp.emails)
+    doc = await _one(ctx, inp.kind, inp.id, ctx.p)
+    if doc is None:
+        raise NotFound("Không thấy tài liệu này (chỉ chia sẻ được tài liệu bạn tự mở được)")
+    staff = {r["email"]: r for r in await ctx.all("""SELECT u.id, u.email, u.name FROM core.users u JOIN core.memberships x ON x.user_id = u.id
+                                                     WHERE x.tenant_id = core.tenant() AND x.active AND u.email = ANY(%s)""", (emails,))}
+    outside = [e for e in emails if e not in staff]
+    if staff and inp.kind == RECORD_FILE:
+        raise Invalid(f"{next(iter(staff.values()))['name']} làm cùng công ty: ai xem được hồ sơ thì đã xem được tệp này, nên không cần chia sẻ riêng")
+    if outside:
+        await _may_send(ctx, doc, outside[0])
+    return {"document": doc, "outside": outside, "inside": [{"id": str(r["id"]), "email": r["email"], "name": r["name"]} for e, r in staff.items() if r["id"] != ctx.p.user_id]}
+
+
+@dataclass(frozen=True)
+class _Fixed:
+    title: str
+    stamp: str
+    view: _View | None
+    original: tuple[str, str, bytes] | None
+
+
+async def _fixed(p: Principal, doc: dict[str, Any], take: str) -> _Fixed:
+    assert p.user_id is not None
+    got = await _copy(p, doc["kind"], UUID(doc["id"]), p.user_id, original=take == "original")
+    if got["unfilled"]:
+        raise Invalid(f"Còn {got['unfilled']} chỗ “[cần …]” chưa điền. Mời điền hoặc xoá trước khi gửi ra ngoài.")
+    view = _View(got["view"]["content_type"], base64.b64decode(got["view"]["data_b64"])) if got["view"] else None
+    if view is None and take != "original":
+        raise Invalid("Loại tệp này không xem được trên web. Chọn “Tải cả bản sửa được” để người nhận tải về.")
+    o = got["original"] if take == "original" else None
+    return _Fixed(got["title"], doc["stamp"], view, (o["filename"], o["content_type"], base64.b64decode(o["data_b64"])) if o else None)
+
+
+async def prepare_share(prep: Prep, inp: ShareIn) -> _Fixed | None:
+    to = await prep.query("core.sort_recipients", **inp.model_dump(mode="json"))
+    return await _fixed(prep.p, to["document"], inp.take) if to["outside"] else None
+
+
+_EXT = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+
+def _stem(title: str) -> str:
+    head, dot, tail = title.rpartition(".")
+    return (head if dot and 1 <= len(tail) <= 5 else title).strip()[:150] or "tai-lieu"
+
+
+async def _store(ctx: Ctx, f: _Fixed) -> tuple[UUID | None, UUID | None]:
+    view = await files.put(ctx, f.view.data, _stem(f.title) + _EXT[f.view.content_type], f.view.content_type) if f.view else None
+    original = await files.put(ctx, f.original[2], f.original[0], f.original[1]) if f.original else None
+    return view.id if view else None, original.id if original else None
+
+
+async def _event(ctx: Ctx, send_id: UUID, what: str, device: str = "") -> None:
+    await ctx.exec("INSERT INTO core.document_send_events (send_id, what, device) VALUES (%s, %s, %s)", (send_id, what, device[:60]))
+
+
+@m.command("share_document", resource=None, title="Chia sẻ tài liệu", prepare=prepare_share, agent="deny", category="core",
+           purpose="Cho đồng nghiệp xem bản đang làm, hoặc gửi khách và đối tác một bản cố định mở bằng email.", reversible="Bỏ chia sẻ hoặc thu hồi lúc nào cũng được")
+async def share_document(ctx: Ctx, inp: ShareIn) -> dict[str, Any]:
+    """Email của đồng nghiệp ⇒ họ xem bản đang làm. Email khác ⇒ mỗi người một link riêng tới bản cố định lúc này, mở bằng mã gửi vào email đó. Link chỉ hiện một lần."""
+    to = await sort_recipients(ctx, inp)
+    doc, note = to["document"], inp.note.strip()
+    for u in to["inside"]:
+        await ctx.exec("""INSERT INTO core.document_shares (doc_kind, doc_id, user_id, note) VALUES (%s, %s, %s, %s)
+                          ON CONFLICT (tenant_id, doc_kind, doc_id, shared_by, user_id) WHERE revoked_at IS NULL DO UPDATE SET note = EXCLUDED.note""", (inp.kind, inp.id, UUID(u["id"]), note))
+    made = []
+    if to["outside"]:
+        fixed: _Fixed | None = ctx.prepared
+        if fixed is None:
+            raise Conflict("Danh sách người nhận vừa đổi. Mời bấm gửi lại.")
+        if doc["stamp"] != fixed.stamp:
+            raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và gửi lại.")
+        # tài liệu gửi nhiều người: mỗi người một link, chung một bản cố định ở kho
+        view_id, original_id = await _store(ctx, fixed)
+        for email in to["outside"]:
+            old = await ctx.all("SELECT id FROM core.document_sends WHERE doc_kind = %s AND doc_id = %s AND email = %s AND revoked_at IS NULL", (inp.kind, inp.id, email))
+            for r in old:      # gửi lại cùng người ⇒ lượt mới thay lượt cũ, không để hai link cùng sống
+                await _stop(ctx, r["id"])
+            sid = await ctx.val("""INSERT INTO core.document_sends (doc_kind, doc_id, title, email, note, take, view_file_id, original_file_id, stamp, expires_at, mail_state)
+                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s), %s) RETURNING id""",
+                                (inp.kind, inp.id, fixed.title[:300], email, note, inp.take, view_id, original_id, fixed.stamp, inp.days, _mail_state()))
+            made.append({"id": str(sid), "email": email, "url": await _issue(ctx, sid, email, fixed.title, note, inp.days)})
+            await _event(ctx, sid, "sent")
+    names = [u["name"] for u in to["inside"]]
+    said = [f"{len(names)} đồng nghiệp xem được" if len(names) > 1 else f"{names[0]} xem được"] if names else []
+    said += [f"đã gửi {len(made)} người ngoài công ty"] if made else []
+    if not said:
+        raise Invalid("Đó là email của chính bạn")
+    return {"shared": to["inside"], "sent": made, "mailed": bool(made) and mailer.configured(), "summary": f"“{doc['title']}”: {', '.join(said)}"}
+
+
+def _mail_state() -> str:
+    return "sending" if mailer.configured() else "off"
+
+
+_sending: set[asyncio.Task[None]] = set()
+
+
+async def _issue(ctx: Ctx, send_id: UUID, email: str, title: str, note: str, days: int) -> str:
+    """Link mới cho một lượt gửi, kèm thư mời (gửi sau khi giao dịch xong; hỏng thì màn Đã gửi nói rõ, link vẫn dùng được)."""
+    from barista.kernel import web
+
+    url = web.public_url(f"{PATH}/{await links.issue(ctx, LINK, send_id, days=days)}")
+    if mailer.configured() and not ctx.preview:
+        company = str(await ctx.val("SELECT name FROM core.tenants WHERE id = core.tenant()") or "")
+        me = await ctx.one("SELECT name, email FROM core.users WHERE id = core.me()") or {"name": "", "email": ""}
+        until = shown(datetime.now(UTC)).astimezone(zone()).date().toordinal() + days
+        text, html = sharing_page.invitation(sender=me["name"], company=company, title=title, note=note, url=url, until=type(shown(datetime.now(UTC)).date()).fromordinal(until))
+        subject = f"{me['name']} gửi bạn “{title}”"[:200]
+
+        async def post() -> None:
+            state = "sent"
+            try:
+                await mailer.send_message(email, subject, text, html=html, reply_to=me["email"], from_name=company)
+            except mailer.MailError:
+                log.warning("thư mời xem tài liệu gửi không được (lượt %s)", send_id)
+                state = "failed"
+            async with db.owner_tx() as conn:
+                await conn.execute("UPDATE core.document_sends SET mail_state = %s WHERE id = %s AND mail_state = 'sending'", (state, send_id))
+
+        async def later() -> None:
+            task = asyncio.create_task(post())
+            _sending.add(task)
+            task.add_done_callback(_sending.discard)
+        ctx.after_commit(later)
+    return url
+
+
+async def _stop(ctx: Ctx, send_id: UUID) -> None:
+    await links.revoke(ctx, LINK, send_id)
+    r = await ctx.one("SELECT view_file_id, original_file_id FROM core.document_sends WHERE id = %s AND revoked_at IS NULL FOR UPDATE", (send_id,))
+    if r:
+        await ctx.exec("UPDATE core.document_sends SET revoked_at = now(), view_file_id = NULL, original_file_id = NULL WHERE id = %s", (send_id,))
+        await ctx.exec("DELETE FROM core.document_send_devices WHERE send_id = %s", (send_id,))
+        await _event(ctx, send_id, "revoked")
+        await _drop(ctx, r["view_file_id"], r["original_file_id"])
+
+
+async def _drop(ctx: Ctx, *ids: UUID | None) -> None:
+    """Bản cố định không còn lượt gửi nào đang mở ⇒ trả lại kho (vòng dọn xoá theo hạn lưu của công ty)."""
+    for fid in ids:
+        if fid and not await ctx.val("SELECT EXISTS (SELECT 1 FROM core.document_sends WHERE revoked_at IS NULL AND %s IN (view_file_id, original_file_id))", (fid,)):
+            await files.release(ctx, fid)
+
+
+class ShareRef(Input):
+    share_id: UUID = field("Lượt chia sẻ", hidden=True)
+
+
+@m.command("unshare_document", resource=None, title="Bỏ chia sẻ với đồng nghiệp", agent="deny", category="core", purpose="Người này không cần xem tài liệu nữa.", reversible="Chia sẻ lại được lúc nào cũng được")
+async def unshare_document(ctx: Ctx, inp: ShareRef) -> dict[str, Any]:
+    r = await ctx.one("UPDATE core.document_shares SET revoked_at = now() WHERE id = %s AND shared_by = core.me() AND revoked_at IS NULL RETURNING user_id", (inp.share_id,))
+    if r is None:
+        raise NotFound("Lượt chia sẻ này đã bỏ rồi")
+    name = await ctx.val("SELECT name FROM core.users WHERE id = %s", (r["user_id"],))
+    return {"summary": f"{name} không còn xem được tài liệu này"}
+
+
+class SendRef(Input):
+    send_id: UUID = field("Lượt gửi", hidden=True)
+
+
+async def _send(ctx: Ctx, send_id: UUID) -> dict[str, Any]:
+    r = await ctx.one("SELECT * FROM core.document_sends WHERE id = %s AND sent_by = core.me() AND revoked_at IS NULL", (send_id,))
+    if r is None:
+        raise NotFound("Lượt gửi này đã thu hồi, hoặc không phải của bạn")
+    return dict(r)
+
+
+@m.command("revoke_send", resource=None, title="Thu hồi tài liệu đã gửi", agent="deny", category="core", purpose="Người ngoài không cần xem tài liệu này nữa.",
+           reversible="Gửi lại được bằng một link mới; tệp họ đã tải về máy thì không lấy lại được")
+async def revoke_send(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
+    s = await _send(ctx, inp.send_id)
+    await _stop(ctx, s["id"])
+    return {"summary": f"{s['email']} không mở được “{s['title']}” nữa"}
+
+
+@m.query("send_target", resource=None, title="Tài liệu của một lượt gửi", agent="deny")
+async def send_target(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
+    s = await _send(ctx, inp.send_id)
+    doc = await _one(ctx, s["doc_kind"], s["doc_id"], ctx.p)
+    if doc is None:
+        raise NotFound("Tài liệu gốc không còn, nên không có bản mới để gửi")
+    await _may_send(ctx, doc, s["email"])
+    return {"document": doc, "take": s["take"]}
+
+
+async def prepare_refresh(prep: Prep, inp: SendRef) -> _Fixed:
+    got = await prep.query("core.send_target", send_id=inp.send_id)
+    return await _fixed(prep.p, got["document"], got["take"])
+
+
+@m.command("refresh_send", resource=None, title="Gửi bản mới vào link cũ", prepare=prepare_refresh, agent="deny", category="core",
+           purpose="Tài liệu đã sửa, muốn người nhận mở link cũ là thấy bản mới.", reversible="Sửa tiếp rồi bấm lại thì link đổi theo")
+async def refresh_send(ctx: Ctx, inp: SendRef) -> dict[str, Any]:
+    s, f = await _send(ctx, inp.send_id), ctx.prepared
+    current = await send_target(ctx, inp)
+    if f.stamp != current["document"]["stamp"] or current["take"] != s["take"]:
+        raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và gửi lại.")
+    view_id, original_id = await _store(ctx, f)
+    await ctx.exec("UPDATE core.document_sends SET title = %s, view_file_id = %s, original_file_id = %s, stamp = %s, taken_at = now() WHERE id = %s", (f.title[:300], view_id, original_id, f.stamp, s["id"]))
+    await _event(ctx, s["id"], "refreshed")
+    await _drop(ctx, s["view_file_id"], s["original_file_id"])
+    return {"summary": f"{s['email']} mở link cũ sẽ thấy bản mới"}
+
+
+class RenewIn(SendRef):
+    days: int = field("Mở được thêm (ngày)", DAYS, ge=1, le=links.MAX_DAYS)
+
+
+@m.command("renew_send", resource=None, title="Tạo link mới cho người nhận", agent="deny", category="core", purpose="Link hết hạn hoặc thất lạc; người nhận cần link khác.",
+           reversible="Thu hồi được lúc nào cũng được; link cũ ngừng ngay")
+async def renew_send(ctx: Ctx, inp: RenewIn) -> dict[str, Any]:
+    await send_target(ctx, inp)      # tài liệu còn đó và mình còn được gửi nó đi
+    s = await _send(ctx, inp.send_id)
+    await ctx.exec("UPDATE core.document_sends SET expires_at = now() + make_interval(days => %s), mail_state = %s WHERE id = %s", (inp.days, _mail_state(), s["id"]))
+    url = await _issue(ctx, s["id"], s["email"], s["title"], s["note"], inp.days)
+    return {"url": url, "mailed": mailer.configured(), "summary": f"Đã tạo link mới cho {s['email']}, mở được {inp.days} ngày"}
+
+
+# ── Ai đang xem được gì ──
+
+_SEND_COLS = "id, doc_kind, doc_id, title, email, take, stamp, taken_at, created_at, expires_at, expires_at <= now() AS expired, mail_state, opens, first_opened_at, last_opened_at, downloads"
+
+
+def _said(r: dict[str, Any], now_stamp: str | None) -> dict[str, Any]:
+    return {**{k: v for k, v in r.items() if k not in ("doc_kind", "doc_id", "stamp")}, "id": str(r["id"]), "kind": r["doc_kind"], "document_id": str(r["doc_id"]), "take_label": TAKES[r["take"]],
+            "old": now_stamp is not None and now_stamp != r["stamp"], "gone": now_stamp is None}
+
+
+@m.query("document_people", resource=None, title="Ai đang xem được tài liệu này", agent="deny")
+async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
+    doc = await _one(ctx, inp.kind, inp.id, ctx.p)
+    if doc is None:
+        raise NotFound("Không thấy tài liệu này")
+    inside = await ctx.all("""SELECT s.id, u.name, u.email, s.created_at FROM core.document_shares s JOIN core.users u ON u.id = s.user_id
+                              WHERE s.doc_kind = %s AND s.doc_id = %s AND s.shared_by = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at""", (inp.kind, inp.id))
+    sends = await ctx.all(f"SELECT {_SEND_COLS} FROM core.document_sends WHERE doc_kind = %s AND doc_id = %s AND revoked_at IS NULL ORDER BY created_at DESC", (inp.kind, inp.id))
+    staff = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id = u.id WHERE x.tenant_id = core.tenant() AND x.active AND u.id <> core.me() ORDER BY u.name LIMIT 300""")
+    on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
+    return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc["stamp"]) for r in sends], "colleagues": staff,
+            "may_send": on and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": "" if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
+            "inside_ok": inp.kind != RECORD_FILE, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}
+
+
+@m.query("shared_with_me", resource=None, title="Tài liệu đồng nghiệp chia sẻ với tôi", agent="deny", category="core")
+async def shared_with_me(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Tên và ngày sửa hỏi lại tại chỗ bằng quyền người chia: họ mất quyền, hay tài liệu đã xoá, thì dòng tự biến mất."""
+    rows = await ctx.all("""SELECT s.doc_kind, s.doc_id, s.shared_by, s.note, s.created_at, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
+                            WHERE s.user_id = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 200""")
+    seen: dict[tuple[UUID, str, str], dict[str, Any]] = {}
+    for by in {r["shared_by"] for r in rows}:
+        who = await ctx.principal_of(by)
+        if who is None:
+            continue
+        for kind in {r["doc_kind"] for r in rows if r["shared_by"] == by} & registry.DOCUMENTS.keys():
+            for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in rows if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=200):
+                seen[(by, kind, d["id"])] = d
+    out = []
+    for r in rows:
+        if d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"]))):
+            out.append({**d, "mine": False, "open": None, "about": "", "from": r["name"], "note": r["note"], "shared_at": r["created_at"]})
+    return {"documents": out}
+
+
+@m.query("sent_documents", resource=None, title="Tài liệu tôi đã gửi ra ngoài", agent="deny", category="core")
+async def sent_documents(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    rows = await ctx.all(f"SELECT {_SEND_COLS} FROM core.document_sends WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 200")
+    now: dict[tuple[str, str], str] = {}
+    for kind in {r["doc_kind"] for r in rows} & registry.DOCUMENTS.keys():
+        now |= {(kind, d["id"]): d["stamp"] for d in await _find(ctx, kind, ctx.p, ids=[r["doc_id"] for r in rows if r["doc_kind"] == kind], limit=200)}
+    events: dict[str, list[dict[str, Any]]] = {}
+    for e in await ctx.all("""SELECT send_id, what, device, at FROM (SELECT e.*, row_number() OVER (PARTITION BY send_id ORDER BY at DESC) AS n FROM core.document_send_events e
+                              WHERE send_id = ANY(%s)) x WHERE n <= 12 ORDER BY at DESC""", ([r["id"] for r in rows],)):
+        events.setdefault(str(e["send_id"]), []).append({"what": e["what"], "device": e["device"], "at": e["at"]})
+    return {"sends": [{**_said(r, now.get((r["doc_kind"], str(r["doc_id"])))), "label": registry.DOCUMENTS[r["doc_kind"]].label if r["doc_kind"] in registry.DOCUMENTS else "", "events": events.get(str(r["id"]), [])}
+                      for r in rows]}
+
+
+# ── Người ngoài: mở link ⇒ xin mã ⇒ nhập mã ⇒ xem trang / tải về ──
+
+async def _row(ctx: Ctx) -> dict[str, Any]:
+    r = await ctx.one("SELECT * FROM core.document_sends WHERE id = core.link_ref() AND revoked_at IS NULL AND expires_at > now()")
+    async with as_system(ctx.conn, ctx.p):      # phiên link không đọc được cài đặt công ty: hỏi thẳng sẽ ra mặc định "bật"
+        on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)
+    if r is None or not on:
+        raise NotFound(GONE)
+    return dict(r)
+
+
+def _mask(email: str) -> str:
+    name, _, host = email.partition("@")
+    return f"{name[:2] if len(name) > 3 else name[:1]}{'•' * 4}@{host}"
+
+
+async def _known(ctx: Ctx, device: str) -> bool:
+    return bool(device) and bool(await ctx.val("SELECT EXISTS (SELECT 1 FROM core.document_send_devices WHERE token_hash = %s AND send_id = core.link_ref() AND expires_at > now())", (_digest(device),)))
+
+
+def _digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+async def _viewer(ctx: Ctx, device: str) -> dict[str, Any]:
+    r = await _row(ctx)
+    if not await _known(ctx, device):
+        raise Denied("Mời nhập mã gửi tới email của bạn")
+    return r
+
+
+class DeviceIn(Input):
+    device: str = field("Phiên của thiết bị", "", max_length=100, hidden=True, audit=False)
+
+
+class OpenIn(DeviceIn):
+    seen_as: str = field("Máy đang mở", "", max_length=60, hidden=True)
+
+
+@m.command("link_open", resource=None, title="Người ngoài mở tài liệu được gửi", public=LINK, agent="deny", purpose="Người cầm link mở tài liệu đã gửi cho họ.",
+           reversible="Chỉ đọc bản đã gửi và ghi một lượt mở")
+async def link_open(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
+    """Chưa nhập mã: chỉ nói công ty nào gửi và mã đi về hộp thư nào (che bớt). Đã nhập mã trên máy này: tên tài liệu và quyền tải."""
+    r = await _row(ctx)
+    async with as_system(ctx.conn, ctx.p):
+        who = await ctx.one("""SELECT u.name, t.name AS company, EXISTS (SELECT 1 FROM core.memberships x WHERE x.tenant_id = t.id AND x.user_id = u.id AND x.active) AS works
+                               FROM core.tenants t, core.users u WHERE t.id = %s AND u.id = %s""", (ctx.p.tenant_id, r["sent_by"]))
+        sender = await ctx.principal_of(r["sent_by"]) if who and who["works"] else None
+    # người gửi nghỉ việc / hết quyền xem, tài liệu bị xoá hay gỡ khỏi hồ sơ ⇒ link dừng theo
+    doc = await _one(ctx, r["doc_kind"], r["doc_id"], sender) if sender is not None else None
+    if who is None or sender is None or doc is None or not (doc["mine"] or sender.can("core.send_out", "write")):
+        raise NotFound(GONE)
+    base = {"company": who["company"], "sender": who["name"], "email": _mask(r["email"]), "known": await _known(ctx, inp.device), "until": r["expires_at"]}
+    if not base["known"]:
+        return base
+    await ctx.exec("UPDATE core.document_sends SET opens = opens + 1, first_opened_at = coalesce(first_opened_at, now()), last_opened_at = now() WHERE id = %s", (r["id"],))
+    await _event(ctx, r["id"], "open", inp.seen_as)
+    return {**base, "title": r["title"], "note": r["note"], "take": r["take"], "viewable": r["view_file_id"] is not None, "original": r["original_file_id"] is not None, "sent_at": r["taken_at"]}
+
+
+@m.command("link_code", resource=None, title="Người ngoài xin mã mở tài liệu", public=LINK, agent="deny", purpose="Chứng minh người mở link chính là người giữ hộp thư đã được gửi.",
+           reversible="Mã tự hết hạn sau 10 phút")
+async def link_code(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    r = await _row(ctx)
+    async with as_system(ctx.conn, ctx.p):
+        company = str(await ctx.val("SELECT name FROM core.tenants WHERE id = %s", (ctx.p.tenant_id,)) or "")
+    sent = await one_time_code.send(ctx, r["email"], app=company)
+    return {"code_id": str(sent.id), "expires_in": sent.expires_in, "email": _mask(r["email"])}
+
+
+class CheckIn(Input):
+    code_id: UUID = field("Lượt mã", hidden=True)
+    code: str = field("Mã 6 số", max_length=12, audit=False)
+
+
+@m.command("link_check", resource=None, title="Người ngoài nhập mã", public=LINK, agent="deny", purpose="Mở tài liệu trên thiết bị vừa nhập đúng mã.", reversible="Phiên trên thiết bị tự hết sau 8 giờ")
+async def link_check(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
+    r = await _row(ctx)
+    if await one_time_code.check(ctx, inp.code_id, "".join(c for c in inp.code if c.isdigit())) != r["email"]:
+        raise Invalid("Mã chưa đúng hoặc đã hết hạn")
+    token = secrets.token_urlsafe(32)
+    await ctx.exec("DELETE FROM core.document_send_devices WHERE send_id = %s AND expires_at <= now()", (r["id"],))
+    await ctx.exec("INSERT INTO core.document_send_devices (token_hash, send_id, expires_at) VALUES (%s, %s, now() + make_interval(hours => %s))", (_digest(token), r["id"], DEVICE_HOURS))
+    return {"once_device": token}
+
+
+class LinkPageIn(DeviceIn):
+    page: int = field("Trang", 1, ge=1, le=pageshot.MAX_PAGES)
+
+
+@m.query("link_view", resource=None, title="Bản xem của tài liệu được gửi", public=LINK, agent="deny")
+async def link_view(ctx: Ctx, inp: DeviceIn) -> dict[str, Any]:
+    r = await _viewer(ctx, inp.device)
+    if r["view_file_id"] is None:
+        raise NotFound("Loại tệp này chỉ tải về được")
+    f = await files.open(ctx, r["view_file_id"])
+    return {"file": f"{f.sha256}:{f.id}", "content_type": f.content_type, "data_b64": base64.b64encode(await f.read()).decode()}
+
+
+@m.query("link_seen", resource=None, title="Thiết bị này còn được xem không", public=LINK, agent="deny")
+async def link_seen(ctx: Ctx, inp: DeviceIn) -> dict[str, Any]:
+    return {"file": str((await _viewer(ctx, inp.device))["view_file_id"] or "")}
+
+
+async def outside_page(p: Principal, device: str, n: int) -> tuple[bytes, int, tuple[int, int]]:
+    """Ảnh một trang cho người ngoài: kiểm link + thiết bị ở DB MỖI trang, chỉ phần dựng ảnh là nhớ lại được."""
+    seen = await run_query(p, "core.link_seen", {"device": device}, quiet=True)
+    if not seen.ok or not seen.output["file"]:
+        raise NotFound(GONE)
+
+    async def view() -> _View:
+        got = await run_query(p, "core.link_view", {"device": device}, quiet=True)
+        if not got.ok:
+            raise NotFound(GONE)
+        return _View(got.output["content_type"], base64.b64decode(got.output["data_b64"]))
+    return await _page((p.tenant_id, "sent", seen.output["file"]), view(), n)
+
+
+class TakeIn(DeviceIn):
+    what: Literal["pdf", "original"] = field("Bản tải", "pdf", options={"pdf": "Bản xem", "original": "Bản sửa được"})
+    seen_as: str = field("Máy đang mở", "", max_length=60, hidden=True)
+
+
+@m.command("link_take", resource=None, title="Người ngoài tải tài liệu được gửi", public=LINK, agent="deny", purpose="Tải bản mà người gửi cho phép tải.", reversible="Chỉ đọc bản đã gửi và ghi một lượt tải")
+async def link_take(ctx: Ctx, inp: TakeIn) -> dict[str, Any]:
+    r = await _viewer(ctx, inp.device)
+    fid = r["original_file_id"] if inp.what == "original" else r["view_file_id"]
+    if fid is None or r["take"] == "none" or (inp.what == "original" and r["take"] != "original"):
+        raise Denied("Người gửi chỉ cho xem, không cho tải tài liệu này")
+    f = await files.open(ctx, fid)
+    await ctx.exec("UPDATE core.document_sends SET downloads = downloads + 1 WHERE id = %s", (r["id"],))
+    await _event(ctx, r["id"], "download", inp.seen_as)
+    return {"file_id": str(f.id), "filename": f.filename, "content_type": f.content_type}
+
+
+@m.query("link_body", resource=None, title="Thân tệp người ngoài vừa được tải", public=LINK, agent="deny")
+async def link_body(ctx: Ctx, inp: TakeIn) -> dict[str, Any]:
+    r = await _viewer(ctx, inp.device)
+    fid = r["original_file_id"] if inp.what == "original" else r["view_file_id"]
+    if fid is None or r["take"] == "none" or (inp.what == "original" and r["take"] != "original"):
+        raise Denied("Người gửi chỉ cho xem, không cho tải tài liệu này")
+    f = await files.open(ctx, fid)
+    return {"filename": f.filename, "content_type": f.content_type, "data_b64": base64.b64encode(await f.read()).decode()}
+
+
+def _routes() -> None:
+    from barista.kernel import web
+
+    async def visitor(token: str, kind: str = "view") -> Principal:
+        p = await web.link_caller(token, kind)
+        if p.link_target != LINK:
+            raise web.HTTPException(404, GONE)
+        return p
+
+    def device_of(request: web.Request) -> str:
+        return request.cookies.get("doc", "")[:100]
+
+    def gone() -> web.Response:
+        return web.Response(sharing_page.closed(GONE), status_code=404, media_type="text/html; charset=utf-8", headers=sharing_page.HEADERS)
+
+    @m.route("GET", PATH + "/{token}", public="người ngoài cầm link tài liệu được gửi: quyền = mã link, nội dung chỉ hiện sau mã gửi vào email")
+    async def http_open(token: str, request: web.Request) -> web.Response:
+        try:
+            p = await visitor(token)
+        except web.HTTPException as e:
+            if e.status_code == 404:
+                return gone()
+            raise
+        r = await web.run(p, "core.link_open", {"device": device_of(request), "seen_as": sharing_page.device(request.headers.get("user-agent", ""))}, quiet=True)
+        if not r.ok:
+            return gone()
+        d = r.output
+        pages, size = 0, (0, 0)
+        if d["known"] and d["viewable"]:
+            try:
+                _, pages, size = await outside_page(p, device_of(request), 1)
+            except OpError:
+                log.warning("không dựng được trang xem của một tài liệu đã gửi", exc_info=True)
+        return web.Response(sharing_page.document(token, d, pages, size) if d["known"] else sharing_page.door(token, d), media_type="text/html; charset=utf-8", headers=sharing_page.HEADERS)
+
+    @m.route("POST", PATH + "/{token}/code", public="xin mã vào đúng email đã được gửi tài liệu; trần gửi thư do lõi giữ (one_time_code)")
+    async def http_code(token: str) -> web.JSONResponse:
+        return web.result(await web.run(await visitor(token, "answer"), "core.link_code", {}, quiet=True))
+
+    @m.route("POST", PATH + "/{token}/check", public="nhập mã vừa nhận qua email; số lần sai do lõi giữ (one_time_code)")
+    async def http_check(token: str, request: web.Request) -> web.Response:
+        body = await request.json()
+        r = await web.run(await visitor(token, "answer"), "core.link_check", {"code_id": str(body.get("code_id", "")), "code": str(body.get("code", ""))}, quiet=True)
+        if not r.ok:
+            return web.result(r)
+        out = web.JSONResponse({"status": "ok"})
+        out.set_cookie("doc", r.output["once_device"], max_age=DEVICE_HOURS * 3600, path=f"{PATH}/{token}", httponly=True, samesite="lax", secure=web.public_url("").startswith("https"))
+        return out
+
+    @m.route("GET", PATH + "/{token}/page/{n}", public="ảnh một trang của tài liệu được gửi: mã link + phiên của thiết bị đã nhập mã")
+    async def http_page(token: str, n: str, request: web.Request) -> web.Response:
+        if not n.isascii() or not n.isdigit() or not 1 <= int(n) <= pageshot.MAX_PAGES:
+            raise web.HTTPException(404, GONE)
+        try:
+            img, _, _ = await outside_page(await visitor(token, "page"), device_of(request), int(n))
+        except OpError as e:
+            raise web.HTTPException(404, str(e)) from e
+        return web.Response(img, media_type="image/webp", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @m.route("GET", PATH + "/{token}/take/{what}", public="tải bản người gửi cho phép tải: mã link + phiên của thiết bị đã nhập mã")
+    async def http_take(token: str, what: str, request: web.Request) -> web.Response:
+        if what not in ("pdf", "original"):
+            raise web.HTTPException(404, GONE)
+        p = await visitor(token)
+        ask = {"device": device_of(request), "what": what, "seen_as": sharing_page.device(request.headers.get("user-agent", ""))}
+        r = await web.run(p, "core.link_take", ask, quiet=True)
+        got = await web.query(p, "core.link_body", ask, quiet=True) if r.ok else r
+        if not got.ok:
+            raise web.HTTPException(403 if got.status == "denied" else 404, got.error or GONE)
+        return web.Response(base64.b64decode(got.output["data_b64"]), media_type=got.output["content_type"],
+                            headers={"Content-Disposition": files.disposition("attachment", got.output["filename"]), "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+_routes()

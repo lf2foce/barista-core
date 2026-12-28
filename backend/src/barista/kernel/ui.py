@@ -448,16 +448,23 @@ def b_image(src: str, *, caption: str = "", alt: str = "", note: str = "", needs
     return gated({"type": "image", "src": src, "caption": caption, "alt": alt or caption, "note": note}, needs)
 
 
-def b_frame(app: str, *, title: str = "", height: int = 0, needs: Needs = None) -> dict[str, Any]:
+def _frame_uses(app: str) -> tuple[str, ...]:
+    from barista.kernel import registry
+    return registry.APP_UIS[app].uses if app in registry.APP_UIS else ()
+
+
+def b_frame(app: str, *, title: str = "", height: int = 0, start: dict[str, Any] | None = None, needs: Needs = None) -> dict[str, Any]:
     """KHUNG GIAO DIỆN RIÊNG CỦA GÓI (ADR 0283, api 2.3): ``app`` = ``"<module>.<khoá>"`` đã khai bằng ``Module.app_ui``.
     Web tải HTML tĩnh qua ``/v1/app-frames/<module>/<khoá>`` và nhúng vào ``<iframe sandbox="allow-scripts">`` (khác nguồn, không cookie,
     chỉ gọi thao tác của CHÍNH ``module`` qua cầu ``postMessage``). App Mac / iPhone / trợ lý bỏ qua khối này và dùng các khối Barista chuẩn
-    xếp bên dưới làm lớp dự phòng."""
+    xếp bên dưới làm lớp dự phòng.
+    ``start`` (2.34): dữ liệu mở đầu đưa cho khung (``{type: "barista.start", start}``) — vd mở thẳng một bài thay vì trang đầu."""
     if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", app):
         raise ValueError(f"app phải dạng '<module>.<khoá>', nhận {app!r}")
     module, key = app.split(".", 1)
     return gated(
-        {"type": "frame", "app": app, "module": module, "src": f"/v1/app-frames/{module}/{key}", "title": title, "height": max(0, int(height))},
+        {"type": "frame", "app": app, "module": module, "src": f"/v1/app-frames/{module}/{key}", "title": title, "height": max(0, int(height)),
+         **({"start": start} if start else {}), **({"uses": list(uses)} if (uses := _frame_uses(app)) else {})},
         needs,
     )
 

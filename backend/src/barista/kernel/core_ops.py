@@ -53,6 +53,7 @@ Pack("base", "Nền",
                                ("core.ai_skills", "all", "read write manage"),   # kỹ năng trợ lý (0198): soạn + duyệt (người duyệt khác người soạn)
                                ("core.ai_tools", "all", "read write"),   # bộ công cụ trợ lý theo vai (0218) — không cấp quyền
                                ("core.seats", "all", "read write"),   # ghế agent (0284): tạo ghế của mình, dừng ghế bất kỳ trong công ty
+                               ("core.send_out", "all", "write"),   # gửi tài liệu cho khách / đối tác (0299)
                                ("core.approvals", "all", "read"), ("kb.common", "all", "read write manage"),
                                ("papers", "all", "read write"), ("papers.office", "all", "read write manage"), ("papers.templates", "all", "read write manage"), ("flow", "all", "read write manage"),
                                ("flow.templates", "all", "read write manage"), ("flow.automations", "all", "read write manage"),
@@ -71,7 +72,7 @@ Pack("base", "Nền",
                                  "flow.set_task_timing", "flow.remind_plan"),   # dự án & giao việc bằng lời (0222); thao tác dự án chỉ có khi bật gói Dự án
                           picker=("Ban giám đốc", "Thấy toàn công ty: số liệu kinh doanh, dòng tiền, việc của các đội.", "Tuần này công ty có gì cần tôi chú ý?"),
                           grants=(("core.ai_usage", "all", "read"), ("health", "all", "read"),
-                                  ("core.audit", "all", "read"), ("core.approvals", "all", "read"),
+                                  ("core.audit", "all", "read"), ("core.approvals", "all", "read"), ("core.send_out", "all", "write"),
                                   ("core.ai_skills", "all", "read write manage"),   # kỹ năng trợ lý = cách làm nghiệp vụ của công ty (0198)
                                   ("core.ai_tools", "all", "read write"),   # trợ lý của vai mang sẵn nhóm công cụ nào (0218)
                                   ("core.seats", "all", "read write"),   # ghế agent (0284)
@@ -220,6 +221,7 @@ m = Module("core", "Lõi", pack="base", setup=("core.admin",), resources={
     "core.ai_tools": "Công cụ trợ lý theo vai (vai mang sẵn nhóm công cụ nào — không cấp quyền)",
     # GHẾ AGENT (ADR 0284): tạo ghế thay mặt mình, giao / sửa ủy quyền trong phạm vi quyền của mình; phạm vi cả công ty = tạm dừng / dừng ghế của người khác
     "core.seats": "Ghế agent (tạo ghế thay mặt mình, giao ủy quyền, dừng ghế)",
+    "core.send_out": "Gửi tài liệu ra ngoài (tài liệu của người khác và tệp của hồ sơ; tài liệu mình giữ thì ai cũng gửi được)",   # ADR 0299
 })
 
 # VIỆC TỰ CHẠY của lõi (ADR 0270 mục F) — mặc định TẮT ở mọi công ty; quản trị bật từng việc ở Quản trị › Việc tự chạy (``kernel/background.py``)
@@ -997,5 +999,6 @@ from barista.kernel import (  # noqa: E402, F401
     record_files,
     screen_usage,
     seat_ops,
+    sharing,
     story,
 )

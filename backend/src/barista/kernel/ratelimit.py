@@ -10,6 +10,7 @@ from collections import deque
 
 # loại → (số lần, trong bao nhiêu giây)
 LIMITS: dict[str, tuple[int, float]] = {"view": (120, 600), "answer": (120, 600), "upload": (60, 3600),
+                                        "page": (1500, 600),   # ảnh từng trang của tài liệu đã gửi (0299): một tài liệu dài là vài trăm lượt
                                         # gọi trực tiếp qua link mời (0114): ICE gom theo đợt, vài trăm tín hiệu / cuộc là nhiều; báo có mặt thưa
                                         "signal": (900, 600), "presence": (120, 600),
                                         # theo ghế (thành viên lẫn người ngoài): gửi tín hiệu; lấy mật khẩu TURN tạm

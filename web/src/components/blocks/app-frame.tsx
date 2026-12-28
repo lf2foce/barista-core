@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "@/components/desk/desk-context";
+import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
 import { newKey } from "@/lib/idempotency";
 import { Spinner, actionClass } from "@/components/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Menu, Settings2, ShieldAlert } from "lucide-react";
+import { ChevronLeft, Menu, Settings2, ShieldAlert } from "lucide-react";
 
 type FrameBlock = {
   type: "frame";
@@ -15,11 +16,14 @@ type FrameBlock = {
   src: string;
   title: string;
   height: number;
+  uses?: string[];
+  start?: Record<string, unknown>;
 };
 
 type BridgeReq =
   | { type: "barista.query"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "barista.command"; id: string; name: string; input?: Record<string, unknown> }
+  | { type: "barista.open"; query: string; input?: Record<string, unknown>; title?: string }
   | { type: "barista.download"; id?: string; filename: string; base64: string; mime?: string };
 
 type PendingConfirm = {
@@ -47,6 +51,8 @@ function cleanFilename(raw: string): string {
  *   gửi thật thì vẫn bị `form-action 'none'` chặn.
  * - `allow="fullscreen"`: gói trình chiếu phóng nội dung của nó ra toàn màn hình (trình duyệt vẫn báo và Esc luôn thoát được).
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
+ * - Dữ liệu mở đầu (`barista.start`) gửi một lần lúc khung tải xong; `barista.open`: khung nhờ Barista mở một trang khác (người dùng thấy trang đó bằng
+ *   quyền của mình, khung không đọc được nội dung).
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
 export function AppFrameBlock({
@@ -59,7 +65,8 @@ export function AppFrameBlock({
   onChanged?: () => void;
 }) {
   const desk = useDesk();
-  const full = useFullFrame();
+  const back = useFrameBack();   // mở từ một phân hệ một màn khác (vd màn Tệp): chiếm trọn ngăn, có lối quay về
+  const full = useFullFrame() || !!back;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [loaded, setLoaded] = useState<{ src: string; html: string | null; error: string | null }>({ src: "", html: null, error: null });
   const html = loaded.src === block.src ? loaded.html : null;
@@ -94,6 +101,10 @@ export function AppFrameBlock({
   const tellTheme = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage({ type: "barista.theme", dark: document.documentElement.classList.contains("dark") }, "*");
   }, []);
+  const begin = useCallback(() => {
+    tellTheme();
+    if (block.start) iframeRef.current?.contentWindow?.postMessage({ type: "barista.start", start: block.start }, "*");
+  }, [tellTheme, block.start]);
   useEffect(() => {
     const seen = new MutationObserver(tellTheme);
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
@@ -136,12 +147,18 @@ export function AppFrameBlock({
         return;
       }
 
+      if (msg.type === "barista.open") {
+        const query = String(msg.query || "");
+        if (/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(query)) desk.openPage(query, (msg.input && typeof msg.input === "object" ? msg.input : {}) as Parameters<typeof desk.openPage>[1], String(msg.title || "").slice(0, 120));
+        return;
+      }
+
       if (msg.type !== "barista.query" && msg.type !== "barista.command") return;
       const id = String(msg.id || "");
       const name = String(msg.name || "");
       const input = msg.input && typeof msg.input === "object" ? msg.input : {};
 
-      if (!name.startsWith(prefix)) {
+      if (!name.startsWith(prefix) && !(block.uses ?? []).includes(name)) {
         reply(id, { ok: false, error: `Khung ${block.module} chỉ được gọi thao tác của chính ${block.module}` });
         return;
       }
@@ -190,7 +207,7 @@ export function AppFrameBlock({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [askHostConfirm, block.module, onChanged, reply]);
+  }, [askHostConfirm, block.module, block.uses, desk, onChanged, reply]);
 
   const wrapClass = full
     ? "relative flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
@@ -210,27 +227,39 @@ export function AppFrameBlock({
           <Menu className="size-4" aria-hidden />
         </button>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger
+        {back ? (
+          <button
+            type="button"
+            onClick={back}
             className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`Cấu hình và màn phụ của ${block.title || block.module}`}
-            title={`Cấu hình & dữ liệu của ${ws?.title || block.module}`}
+            aria-label="Quay lại"
+            title="Quay lại"
           >
-            <Settings2 className="size-4" aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                {ws?.title || block.title || block.module} · Dữ liệu & cấu hình
-              </DropdownMenuLabel>
-              {otherScreens.map((s) => (
-                <DropdownMenuItem key={s.key} onClick={() => desk.openScreen(s)}>
-                  {s.title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <ChevronLeft className="size-4" aria-hidden />
+          </button>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={`Cấu hình và màn phụ của ${block.title || block.module}`}
+              title={`Cấu hình & dữ liệu của ${ws?.title || block.module}`}
+            >
+              <Settings2 className="size-4" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                  {ws?.title || block.title || block.module} · Dữ liệu & cấu hình
+                </DropdownMenuLabel>
+                {otherScreens.map((s) => (
+                  <DropdownMenuItem key={s.key} onClick={() => desk.openScreen(s)}>
+                    {s.title}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       {error ? (
@@ -244,7 +273,7 @@ export function AppFrameBlock({
           ref={iframeRef}
           title={block.title || block.app}
           srcDoc={html}
-          onLoad={tellTheme}
+          onLoad={begin}
           sandbox="allow-scripts allow-forms"
           allow="fullscreen"
           className="block h-full w-full flex-1 border-0"

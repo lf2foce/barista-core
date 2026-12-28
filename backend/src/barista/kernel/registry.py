@@ -30,6 +30,7 @@ from typing import Any, Literal, LiteralString
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import Field as PField
 
 from barista.kernel import attention, company_settings, extra_fields, vocab
 from barista.kernel import screens as scr
@@ -299,7 +300,7 @@ OPEN_FAMILIES = ("outreach", "doc_read", "paper_draft", "receivable", "remittanc
                  "settlement", "placement", "ledger_ref", "structure", "lead_conversion", "company_figures", "journal", "sale_source", "connector",
                  "ledger_read", "brand", "external_docs")
 # ``tenancy`` không gắn thao tác nào: là QUYỀN DÙNG ``barista.api.tenancy`` (công ty khách của công ty dịch vụ) — module khai ``consumes("tenancy")`` mới gọi được.
-FAMILIES = ("subject", "check", "metric", "work", "blockers", "plug", "tenancy", *OPEN_FAMILIES)
+FAMILIES = ("subject", "document", "check", "metric", "work", "blockers", "plug", "tenancy", *OPEN_FAMILIES)
 FAMILY_CALLERS: dict[str, set[str]] = {f: set() for f in FAMILIES}
 # ĐIỂM CẮM (0110): "<module chủ>.<điểm>" → các thao tác gói khác cắm vào. Lõi không biết điểm nào; chỉ module chủ hỏi điểm của mình (``Ctx.plugs``).
 PLUGS: dict[str, list[str]] = {}
@@ -551,9 +552,13 @@ class AppUI:
     path: Path
     title: str = ""
     resource: str | None = None
+    uses: tuple[str, ...] = ()
 
 
 APP_UIS: dict[str, AppUI] = {}
+# Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
+FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
+    "documents", "document_page", "document_people", "share_document", "unshare_document", "shared_with_me", "sent_documents", "refresh_send", "renew_send", "revoke_send"))
 APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -568,6 +573,26 @@ class RecordFiles:
 
 
 RECORD_FILES: dict[str, RecordFiles] = {}
+
+
+@dataclass(frozen=True)
+class DocumentKind:
+    """LOẠI TÀI LIỆU (ADR 0299, api 2.34) — module trả lời ba câu, lõi lo chia sẻ: có những gì (``find``), mở ở đâu (``open`` trong từng dòng), cho một bản cố định (``copy``)."""
+    kind: str
+    module: str
+    label: str
+    find: str
+    copy: str
+
+
+DOCUMENTS: dict[str, DocumentKind] = {}
+
+
+class DocumentFind(BaseModel):
+    """Đầu vào của ``Module.document``: tìm theo tên (``q``), hoặc đúng các mã ``ids`` (kiểm người này còn thấy tài liệu không)."""
+    q: str = PField("", max_length=200)
+    ids: list[UUID] | None = PField(None, max_length=200)
+    limit: int = PField(60, ge=1, le=200)
 # Loại CHỨNG TỪ để trích trường có nguồn (0070) — gói khai bằng ``Module.doc_type``; ``kb.extract`` đọc khuôn ở đây, không biết gói nào.
 DOC_TYPES: dict[str, DocType] = {}
 # Vòng quét định kỳ (sweeps.py): lệnh nội bộ khai ``sweep=`` = câu SQL trả cột ``tenant_id`` của các công ty đang có việc tới hạn cho lệnh đó.
@@ -967,6 +992,8 @@ def validate() -> None:
     bad = []
     bad += [f"module {m}: gói {p} lạ" for m, p in MODULE_PACK.items() if p not in PACKS]
     bad += [f"tệp của hồ sơ: {k} chưa khai m.subject (Module.record_files chỉ cho đối tượng đã khai)" for k in RECORD_FILES if k not in SUBJECTS]
+    bad += [f"loại tài liệu {d.kind}: {d.copy} phải là truy vấn đã khai của module {d.module} (Module.document copy=)" for d in DOCUMENTS.values()
+            if d.copy not in OPS or OPS[d.copy].kind != "query"]
     bad += [f"{o.name}: subject= trỏ loại {o.subject[0]} — module {o.subject[0].split('.')[0]} đã nạp mà chưa khai m.subject loại đó (ADR 0270)"
             for o in OPS.values() if o.subject is not None and not o.subject[0].startswith("*") and o.subject[0] not in SUBJECTS
             and o.subject[0].split(".")[0] in MODULES]
@@ -1412,11 +1439,29 @@ class Module:
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
-    def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None) -> str:
+    def document(self, kind: str, label: str, *, copy: str):
+        """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
+        Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?}``: chỉ tài liệu
+        người đó thấy, mới sửa trước. ``stamp`` đổi khi nội dung đổi; ``mine`` = họ là người giữ (được gửi ra ngoài không cần quyền riêng).
+        ``copy``: tên truy vấn của module nhận ``{document_id, original}``, trả BẢN CỐ ĐỊNH ``{title, original?: {filename, content_type, data_b64}, view?: {content_type, data_b64}}``.
+        Tài liệu vốn là một tệp ⇒ chỉ trả ``original``, lõi tự dựng bản xem. Tài liệu có cách vẽ riêng (vd slide) ⇒ trả ``view`` là PDF / ảnh, và chỉ dựng ``original``
+        (bản sửa được) khi được hỏi. ``unfilled`` (tuỳ chọn): số chỗ còn để trống chờ điền; khác 0 thì không gửi ra ngoài công ty được."""
+        if kind.split(".")[0] != self.key or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", kind):
+            raise ValueError(f"module {self.key}: loại tài liệu phải dạng {self.key}.<loại>, không phải {kind}")
+        if kind in DOCUMENTS:
+            raise ValueError(f"loại tài liệu {kind} khai hai lần")
+        find = f"documents_{kind.split('.')[1]}"
+        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}")
+        return self.query(find, resource=None, title=f"Tài liệu: {label}", internal=True, agent="deny", family="document")
+
+    def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = ()) -> str:
         """Khai một GÓI GIAO DIỆN TĨNH riêng cho module (ADR 0283, api 2.3): tệp HTML chạy trong iframe sandbox khác nguồn (không giữ phiên,
         không gọi mạng trực tiếp), giao tiếp với Barista qua cầu ``postMessage`` của Web và chỉ được gọi thao tác của CHÍNH module này.
         Web báo sáng / tối bằng ``{type: "barista.theme", dark}`` lúc mở và mỗi lần người dùng đổi (api 2.24).
+        ``uses`` (2.34): thao tác của LÕI mà khung được gọi thêm — chỉ những thao tác lõi đã mở cho khung (``FRAME_OPS``: chia sẻ tài liệu).
         Trả khoá ``"<module>.<key>"`` để truyền vào ``ui.b_frame(...)``."""
+        if bad := [u for u in uses if u not in FRAME_OPS]:
+            raise ValueError(f"giao diện {self.key}.{key}: lõi không mở cho khung các thao tác {bad}")
         if not KEY.fullmatch(key):
             raise ValueError(f"giao diện {self.key}.{key}: khoá chỉ gồm chữ thường, số, gạch dưới")
         full = f"{self.key}.{key}"
@@ -1427,7 +1472,7 @@ class Module:
             raise ValueError(f"giao diện {full}: phải trỏ tới tệp .html có thật ({p})")
         if p.stat().st_size > APP_UI_MAX_BYTES:
             raise ValueError(f"giao diện {full}: tệp quá {APP_UI_MAX_BYTES // (1024 * 1024)} MB")
-        APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource)
+        APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource, tuple(uses))
         return full
 
     def checker(self, name: str, label: str, subject: str, args: str = ""):

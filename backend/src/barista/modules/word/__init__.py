@@ -32,6 +32,7 @@ from barista.api import (
     Conflict,
     Ctx,
     Denied,
+    DocumentFind,
     Input,
     Invalid,
     Module,
@@ -957,6 +958,28 @@ async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
     d = await _doc(ctx, inp.document_id)
     data = await _bytes(ctx, d["id"], inp.version) if inp.version else await _current(ctx, d)
     return {"filename": _filename(d["title"]), "data_b64": base64.b64encode(data).decode()}
+
+
+# ── Chia sẻ (ADR 0299): văn bản tự hiện ở màn Tệp, người khác xem qua bản cố định dưới đây ──
+
+@m.document(DOC, "Văn bản Word", copy="document_copy")
+async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
+    rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s))
+                            AND (%(q)s = '' OR strpos(lower(title), lower(%(q)s)) > 0) ORDER BY updated_at DESC, id LIMIT %(n)s""", {"ids": inp.ids, "q": inp.q.strip(), "n": inp.limit})
+    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['version']}:{r['updated_at'].timestamp()}", "mine": True, "ext": "docx",
+             "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows]
+
+
+class CopyIn(Input):
+    document_id: UUID = field("Văn bản", hidden=True)
+    original: bool = field("Kèm bản sửa được", False, hidden=True)
+
+
+@m.query("document_copy", resource=None, title="Bản cố định của văn bản", agent="deny")
+async def document_copy(ctx: Ctx, inp: CopyIn) -> dict[str, Any]:
+    """File Word của đúng nội dung người giữ đang thấy (kể cả chỗ vừa sửa chưa chốt phiên bản); bản xem do lõi dựng từ file này."""
+    f = await file(ctx, FileIn(document_id=inp.document_id))
+    return {"title": f["filename"].removesuffix(".docx"), "original": {**f, "content_type": docx_fill.DOCX_MIME}}
 
 
 @m.route("POST", "/v1/word/upload")
