@@ -1,1 +1,1 @@
-$code – Mã đăng nhập (OTP) $app
+Your $app verification code: $code

@@ -1,6 +1,6 @@
-Mã đăng nhập (OTP) $app
+Your $app verification code:
 
 $code
 
-Mã chỉ dùng một lần và hết hạn sau $minutes phút. Không chia sẻ mã này với bất kỳ ai.
+Mã đăng nhập chỉ dùng một lần và hết hạn sau $minutes phút. Không chia sẻ mã này với bất kỳ ai.
 Nếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này.

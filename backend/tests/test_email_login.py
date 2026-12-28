@@ -53,8 +53,7 @@ async def test_login_email_has_one_selectable_code_even_with_leading_zeros(monke
     await email_login.wait_sent()
     raw, = messages
     msg = message_from_bytes(raw, policy=policy.default)
-    assert str(msg["Subject"]).startswith("001234") and "OTP" in str(msg["Subject"])
-    assert str(msg["Subject"]).count("001234") == 1
+    assert str(msg["Subject"]) == "Your Barista & <Demo> verification code: 001234"
     plain, rich = msg.iter_parts()
     assert plain.get_content_type() == "text/plain" and rich.get_content_type() == "text/html"
     text, html = plain.get_content(), rich.get_content()
@@ -63,7 +62,7 @@ async def test_login_email_has_one_selectable_code_even_with_leading_zeros(monke
     assert "Barista &amp; &lt;Demo&gt;" in html and "<Demo>" not in html
     assert not re.search(r"(?i)<(?:script|img|a)\b|(?:href|src)\s*=|url\s*\(|https?://", html)
     for body in (text, html):
-        assert body.index("OTP") < body.index("001234") < body.index("10 phút")
+        assert body.lower().index("verification code") < body.index("001234") < body.index("10 phút")
 
 
 async def _code(box: Outbox, to: str) -> str:
