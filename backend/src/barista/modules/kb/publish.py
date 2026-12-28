@@ -74,8 +74,8 @@ class PublishIn(Source):
     effective_to: Day | None = field("Hết hiệu lực", None, help="Trống = tới khi có bản thay")
 
 
-@m.query("publish_check", resource=None, title="Đưa tài liệu này vào Kho được không", agent="deny")
-async def publish_check(ctx: Ctx, inp: PublishIn) -> dict[str, Any]:
+@m.query("can_publish", resource=None, title="Đưa tài liệu này vào Kho được không", agent="deny")
+async def can_publish(ctx: Ctx, inp: PublishIn) -> dict[str, Any]:
     ctx.require("kb.common", "write")
     doc, old = await _source(ctx, inp.kind, inp.id), await _shelved(ctx, inp.kind, inp.id)
     if old is not None and old["origin_stamp"] == doc["stamp"]:
@@ -100,7 +100,7 @@ class _Ready:
 
 
 async def prepare_publish(prep: Prep, inp: PublishIn) -> _Ready:
-    ok = await prep.query("kb.publish_check", **inp.model_dump(mode="json"))
+    ok = await prep.query("kb.can_publish", **inp.model_dump(mode="json"))
     f = await sharing.whole(prep.p, inp.kind, inp.id)
     if f.unfilled:
         raise Invalid(f"Còn {f.unfilled} chỗ “[cần …]” chưa điền. Mời điền hoặc xoá trước khi đưa vào Kho.")
@@ -131,7 +131,7 @@ async def publish_document(ctx: Ctx, inp: PublishIn) -> dict[str, Any]:
     ctx.require("kb.common", "write")
     await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"kb.publish:{ctx.p.tenant_id}:{inp.id}",))   # hai lần bấm cùng lúc không thành hai dây bản
     ready: _Ready = ctx.prepared
-    ok = await publish_check(ctx, inp)
+    ok = await can_publish(ctx, inp)
     old = ok["old"]
     if ok["document"]["stamp"] != ready.stamp or (old or {}).get("id", "") != ready.old:
         raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và đưa vào lại.")
