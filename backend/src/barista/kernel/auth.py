@@ -17,7 +17,7 @@ from barista.kernel.principal import Grant, Principal, issued
 GRANTS_SQL = "SELECT resource, scope, actions FROM core.grants WHERE tenant_id = %(t)s AND role = %(role)s"
 BUDGET_SQL = """SELECT p.ai_enabled, p.ai_monthly_usd, coalesce(s.usd, 0) AS spent FROM core.tenant_profile p
                 LEFT JOIN core.ai_spend s ON s.tenant_id = p.tenant_id AND s.month = %(m)s WHERE p.tenant_id = %(t)s"""
-SETTINGS_SQL = "SELECT key, enabled FROM core.settings WHERE tenant_id = %(t)s"   # mọi cài đặt công ty đã có dòng (0128) — vài chục dòng là cùng
+SETTINGS_SQL = "SELECT key, core.setting_value(tenant_id, key, enabled, %(day)s) AS enabled FROM core.settings WHERE tenant_id = %(t)s"   # mọi cài đặt công ty đã có dòng (0128) — vài chục dòng là cùng
 # Hạng trợ lý AI của người (ADR 0193): hạng gán cho vai, vai chưa gán ⇒ hạng mặc định của công ty; kèm TOKEN tháng này của CHÍNH người đó và model nhà vận
 # hành đặt riêng. Công ty chưa có hạng nào (chưa cài mặc định mới) ⇒ không dòng: model mặc định của bản cài, không hạn mức theo người, KHÔNG giọng nói.
 TIER_SQL = """SELECT t.key, t.label, t.model, t.choices, t.person_monthly_tokens AS cap, t.voice,
@@ -40,12 +40,13 @@ async def load(conn: Conn, tenant_id: UUID, *, email: str | None = None, user_id
     if u is None:
         return None
     with using(u["timezone"]):   # tháng của hạn mức AI theo múi giờ công ty (0169) — nạp được cả bằng kết nối owner (ngoài phiên công ty)
-        month = today().replace(day=1)
+        day = today()
+        month = day.replace(day=1)
     # Sáu câu sau độc lập nhau ⇒ MỘT lượt mạng (một thông điệp nhiều câu, Postgres chạy lần lượt) thay vì sáu lượt nối tiếp — nạp quyền chạy ở MỖI
     # request (đo 12/11/2026). Không dùng pipeline: lượt bị huỷ giữa chừng (luồng SSE đóng) để lại máy phát dở của psycopg.
     cur = AsyncClientCursor(conn)
     await cur.execute("; ".join((GRANTS_SQL, teams.MEMBER_OF_SQL, teams.MANAGED_SQL, BUDGET_SQL, SETTINGS_SQL, TIER_SQL)),
-                      {"t": tenant_id, "u": u["id"], "role": u["role"], "m": month})
+                      {"t": tenant_id, "u": u["id"], "role": u["role"], "m": month, "day": day})
     grants = {g["resource"]: Grant(g["scope"], frozenset(g["actions"])) for g in await cur.fetchall()}
     cur.nextset()
     member = tuple(r["team_id"] for r in await cur.fetchall())

@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from barista.api import Conflict, Ctx, Denied, Input, Invalid, NoInput, NotFound, Prep, field, ui
-from barista.kernel import ai, config_bundle, registry
+from barista.kernel import ai, company_settings, config_bundle, executor, registry
 from barista.kernel.guided_skills import REASONS, Preview, Proposal, cards, mine, save_preview
 from barista.kernel.principal import Principal
 from barista.modules.admin.base import ACTION_LABEL, SCOPE_LABEL, m
@@ -36,8 +36,13 @@ def _sheet(page: Row, pack: str) -> dict[str, Row]:
     return rows
 
 
+def impact_links(ctx: Ctx, setting: company_settings.Setting) -> dict[str, str]:
+    return {name: op.title for name in setting.impact_reports
+            if (op := registry.get(name)) and op.kind == "query" and executor.can_run(ctx.p, name)}
+
+
 def _version(rows: dict[str, Row]) -> str:
-    return config_bundle.version({"questions": [{k: r[k] for k in ("key", "choices", "options", "current", "command")} for r in rows.values()]})
+    return config_bundle.version({"questions": [{k: r[k] for k in ("key", "choices", "options", "current", "command", "scheduled") if k in r} for r in rows.values()]})
 
 
 @m.query("company_setup", resource="core.admin", action="manage", title="Thiết lập theo gói", agent="deny")
@@ -108,16 +113,20 @@ async def _open(ctx: Ctx, pid: UUID) -> tuple[str, dict[str, Row], Row]:
     return pack, rows, saved
 
 
-async def confirm_switch(ctx: Ctx, pid: UUID, key: str, enabled: bool) -> None:
+async def confirm_switch(ctx: Ctx, pid: UUID, key: str, enabled: bool) -> tuple[str, str]:
     """Bind a click to its exact private suggestion. Advance only this switch in the same transaction as set_setting."""
     _, rows, saved = await _open(ctx, pid)
     target = "on" if enabled else "off"
     question = f"setting:{key}"
     if question not in rows or saved["proposal"].get(question) != target or rows[question]["current"] == target:
         raise Conflict("Thay đổi không khớp phương án đang xem.")
-    rows[question]["current"] = target
+    return saved["baseline"], saved["key"][len(PREFIX):]
+
+
+async def advance_switch(ctx: Ctx, pid: UUID, baseline: str, pack: str) -> None:
+    rows = _sheet(await ctx.call("admin.config_questions"), pack)
     if not await ctx.val("""UPDATE core.skill_previews SET baseline=%s
-                            WHERE id=%s AND owner_id=core.me() AND baseline=%s RETURNING id""", (_version(rows), pid, saved["baseline"])):
+                            WHERE id=%s AND owner_id=core.me() AND baseline=%s RETURNING id""", (_version(rows), pid, baseline)):
         raise Conflict("Đã có phương án mới. Hãy xem lại.")
 
 
@@ -131,11 +140,16 @@ async def setup_preview(ctx: Ctx, inp: Preview) -> Row:
         current = r["current"]
         actions = []
         if r["command"] == "admin.set_setting" and key.startswith("setting:"):
-            if current != choice:
-                actions.append(ui.act("admin.set_setting", r["choices"][choice], {"key": key.removeprefix("setting:"), "enabled": choice == "on",
-                                                                     "setup_preview_id": str(inp.preview_id)},
-                                      confirm=f"{r['choices'][choice]} cài đặt “{r['ask'].rstrip('?')}” cho công ty?"))
-            current = r["choices"][current]
+            name = key.removeprefix("setting:")
+            links.update(impact_links(ctx, company_settings.SETTINGS[name]))
+            if current != choice and not r.get("scheduled"):
+                dated = company_settings.SETTINGS[name].dated
+                preset = {"key": name, "enabled": choice == "on", "setup_preview_id": str(inp.preview_id)}
+                if not dated:
+                    preset["effective_from"] = None
+                actions.append(ui.act("admin.set_setting", "Chọn ngày áp dụng" if dated else r["choices"][choice], preset,
+                                      confirm="" if dated else f"{r['choices'][choice]} cài đặt “{r['ask'].rstrip('?')}” cho công ty?"))
+            current = r["choices"][current] + (f" · Đã hẹn {r['scheduled']}" if r.get("scheduled") else "")
         elif key.startswith("grant:"):
             scope, _, actions_text = current.partition(":")
             if scope in SCOPE_LABEL:

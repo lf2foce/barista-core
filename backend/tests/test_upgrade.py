@@ -420,3 +420,27 @@ async def test_0295_entries_posted_before_the_upgrade_find_their_bank_account() 
             assert {k: (side, acc) if side else None for k, side, acc in await cur.fetchall()} == want
     finally:
         await reset_schemas(URL)
+
+
+async def test_0300_setting_history_preserves_legacy_baselines_and_resolves_by_company_day() -> None:
+    await _db()
+    try:
+        ran = await migrate(URL, until="base/025_skill_workflows.sql")
+        assert ran[-1] == "base/025_skill_workflows.sql"
+        a, b = uuid.uuid4(), uuid.uuid4()
+        async with await AsyncConnection.connect(URL, autocommit=True) as c:
+            for tenant, existing in ((a, True), (b, False)):
+                await c.execute("INSERT INTO core.tenants(id,name) VALUES (%s, %s)", (tenant, str(tenant)))
+                await c.execute("INSERT INTO core.settings(tenant_id,key,enabled) VALUES (%s,'test.policy',%s)", (tenant, existing))
+            assert "base/026_setting_history.sql" in await migrate(URL)
+            assert await migrate(URL) == []
+            assert await (await c.execute("SELECT count(*) FROM core.setting_history")).fetchone() == (0,)
+            await c.execute("""INSERT INTO core.setting_history(tenant_id,key,previous,enabled,effective_from)
+                               VALUES (%s,'test.policy',true,false,'2027-01-01'), (%s,'test.policy',false,true,'2027-02-01')""", (a, b))
+            cur = await c.execute("""SELECT tenant_id, core.setting_value(tenant_id,key,enabled,'2026-12-31'),
+                                         core.setting_value(tenant_id,key,enabled,'2027-01-01'),
+                                         core.setting_value(tenant_id,key,enabled,'2027-02-01')
+                                     FROM core.settings WHERE key='test.policy'""")
+            assert set(await cur.fetchall()) == {(a, True, False, False), (b, False, False, True)}
+    finally:
+        await reset_schemas(URL)

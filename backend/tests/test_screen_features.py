@@ -76,10 +76,13 @@ async def test_the_admin_ticks_the_same_switch_in_company_settings(co: dict[str,
     rows = {r["id"]: r for r in (await executor.query(admin, "admin.settings", {})).output["rows"]}
     assert set(FEATURES) <= set(rows) and all(rows[k]["state"] == "on" for k in FEATURES)
     screen = next(x for w in workspaces.manifest(admin, "Công ty thử")["workspaces"] for x in w["screens"] if x["key"] == "settings")
-    # mỗi dòng đúng một nút nói rõ sẽ bật hay tắt, bấm là chạy — không hộp thoại "Đổi" với ô chưa biết đang đổi gì
-    assert [(b["title"], b["when"], b["preset"], b.get("instant")) for b in screen["row_actions"]] == [
-        ("Bật", {"state": ["off"]}, {"enabled": True}, True), ("Tắt", {"state": ["on"]}, {"enabled": False}, True)]
-    assert (await executor.run(admin, "admin.set_setting", {"key": "mkt.use_cost_share", "enabled": False})).status == "ok"
+    # Open the consequence and history before the one action for this row.
+    assert screen["row_click"] == "open" and not screen["row_actions"]
+    assert screen["open"]["query"] == "admin.setting_impact" and screen["open"]["bind"] == {"key": "id"}
+    page = (await executor.query(admin, "admin.setting_impact", {"key": "mkt.use_cost_share"})).output
+    action, = page["blocks"][0]["actions"]
+    assert action["title"] == "Tắt" and action["confirm"] and not action["preset"]["enabled"]
+    assert (await executor.run(admin, action["command"], action["preset"])).status == "ok"
     assert not ({"cost_shares", "cost_share_statement", "campaign_plans"} & await _menu(co, "mkt")) and "campaigns" in await _menu(co, "mkt")
 
 

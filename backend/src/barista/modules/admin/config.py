@@ -75,8 +75,9 @@ async def config_rules(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
 @m.query("config_settings", resource="core.admin", title="Cấu hình: cài đặt công ty", agent="deny")
 async def config_settings(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
     on = await _enabled(ctx)
-    return [{"key": r["key"], "enabled": r["enabled"]} for r in await ctx.all("SELECT key, enabled FROM core.settings ORDER BY key")
-            if (s := company_settings.SETTINGS.get(r["key"])) is not None and registry.MODULE_PACK.get(s.module, "base") in on]
+    values = await company_settings.values(ctx.conn, ctx.p.tenant_id)
+    return [{"key": key, "enabled": values[key]} for key in sorted(values)
+            if registry.MODULE_PACK.get(company_settings.SETTINGS[key].module, "base") in on]
 
 
 @m.query("config_vocabulary", resource="core.admin", title="Cấu hình: từ vựng", agent="deny")

@@ -1648,10 +1648,12 @@ class Module:
         (``<module>.<loại>``, đã khai ``m.subject``) ⇒ trường riêng có LỊCH SỬ THAY ĐỔI: lệnh sửa gọi ``ctx.track_extra`` (khối ``history.block`` hiện chung)."""
         return extra_fields.declare(subject, label, self.key, kind).key
 
-    def setting(self, name: str, label: str, *, default: bool, help: str) -> str:
+    def setting(self, name: str, label: str, *, default: bool, help: str, dated: bool = False,
+                impact_reports: tuple[str, ...] = ()) -> str:
         """Khai một CÀI ĐẶT CÔNG TY bật / tắt (0128) — khoá ``<module>.<tên>``. ``default`` đi kèm gói của module: bật gói ⇒ công ty có dòng mặc định
-        (``admin.install_defaults``); quản trị đổi ở Quản trị › Cài đặt công ty. Module đọc bằng ``company_settings.enabled``."""
-        return company_settings.declare(f"{self.key}.{name}", label, default=default, help=help, module=self.key).key
+        (``admin.install_defaults``); quản trị đổi ở Quản trị › Cài đặt công ty. Module đọc bằng ``company_settings.enabled``.
+        ``dated``: cho hẹn ngày và đọc lịch sử bằng ``timeline``. ``impact_reports``: truy vấn xem tác động, dùng bộ lọc mặc định và quyền của người xem."""
+        return company_settings.declare(f"{self.key}.{name}", label, default=default, help=help, module=self.key, dated=dated, impact_reports=impact_reports).key
 
     def route(self, method: str, path: str, *, public: str = "") -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
         """Khai một ĐƯỜNG HTTP của module (``/v1/...``) — chỉ cho thứ không đi được qua ``/v1/commands`` / ``/v1/queries``: kênh SSE, thân tệp lên /

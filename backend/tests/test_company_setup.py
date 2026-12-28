@@ -87,3 +87,25 @@ async def test_setup_never_grants_rights_and_refuses_invented_or_ambiguous_chang
         assert (await executor.run(admin, "admin.design_setup", args)).status == "invalid", (issue, changes)
     await ok(admin, "admin.set_pack", pack="marketing", enabled=False)
     assert not (await executor.query(admin, "admin.setup_preview", {"preview_id": out["preview_id"]})).ok
+
+
+async def test_stale_or_duplicate_switch_actions_do_not_rewrite_company_history() -> None:
+    import asyncio
+    from datetime import timedelta
+
+    from barista.kernel.clock import today
+
+    a, _, _ = await _tenant()
+    b, _, _ = await _tenant()
+    key = "leadflow.members_only"
+    page = await q(a, "admin.setting_impact", key=key)
+    action = page["blocks"][0]["actions"][0]["preset"]
+    assert not (await executor.run(a, "admin.set_setting", {**action, "effective_from": (today() + timedelta(days=1)).isoformat()})).ok
+    results = await asyncio.gather(*(executor.run(a, "admin.set_setting", action) for _ in range(2)))
+    assert sum(r.ok for r in results) == 1
+    await ok(a, "admin.set_setting", key=key, enabled=action["enabled"])
+    assert not (await executor.run(a, "admin.set_setting", action)).ok
+    changed = await q(a, "admin.setting_impact", key=key)
+    rows = changed["blocks"][-1]["page"]["rows"]
+    assert len(rows) == 1 and rows[0]["before"] != rows[0]["after"] and rows[0]["actor"]
+    assert not (await q(b, "admin.setting_impact", key=key))["blocks"][-1]["page"]["rows"]

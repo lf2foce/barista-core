@@ -7,12 +7,12 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, files, ui
+from barista.api import Conflict, Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, field, files, ui
 from barista.kernel import background, clock, company_settings, extra_fields, operator_door, registry, vocab
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
 from barista.kernel.text import code_from_name
 from barista.modules.admin.base import _enabled, _forget_vocab, m
-from barista.modules.admin.setup import confirm_switch
+from barista.modules.admin.setup import advance_switch, confirm_switch, impact_links
 
 # ── Câu hỏi cấu hình khi đưa công ty vào dùng (``Pack(questions=…)`` + cài đặt công ty 0128) — người và agent cấu hình cùng đọc ──
 
@@ -44,13 +44,14 @@ async def config_questions(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         rows.append({"id": q.key, "pack": pack, "choices": dict(q.options), "topic": q.topic or registry.pack_title(pack), "ask": q.ask,
                      "options": " · ".join(f"{v}: {m_}" for v, m_ in q.options), "default": q.default, "why": q.why, "decider": q.decider,
                      "current": await _current(ctx, q.key, settings, grants, hints), "command": q.command, "key": q.key})
+    latest = await _latest(ctx)
     for k, st in company_settings.SETTINGS.items():
         if registry.MODULE_PACK.get(st.module, "base") in on:
             rows.append({"id": f"setting:{k}", "pack": registry.MODULE_PACK.get(st.module, "base"),
                          "choices": {"on": "Bật", "off": "Tắt"}, "topic": "Cài đặt công ty", "ask": st.label + "?", "options": f"on: {st.help} · off: không",
                          "default": "on" if st.default else "off", "why": "Mặc định của gói " + registry.pack_title(registry.MODULE_PACK.get(st.module, "base")),
                          "decider": "quản trị", "current": "on" if settings.get(k, st.default) else "off", "command": "admin.set_setting",
-                         "key": f"setting:{k}"})
+                         "scheduled": _pending(latest.get(k), settings.get(k, st.default)), "key": f"setting:{k}"})
     return ui.table(rows, [ui.col("topic", "Nhóm", width=130), ui.col("ask", "Câu hỏi", width=320), ui.col("options", "Lựa chọn", width=360),
                            ui.col("default", "Mặc định"), ui.col("why", "Vì sao mặc định", width=300), ui.col("decider", "Ai quyết"),
                            ui.col("current", "Đang"), ui.col("command", "Lệnh ghi"), ui.col("key", "Khoá cấu hình", width=220)],
@@ -236,23 +237,85 @@ async def settings_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Mỗi công tắc của gói ĐANG BẬT một dòng: đang bật / tắt, do công ty đặt hay theo mặc định của gói."""
     on = await _enabled(ctx)
     mine = await company_settings.values(ctx.conn, ctx.p.tenant_id)
-    rows = [{"id": k, "label": s.label, "help": s.help, "pack": registry.pack_title(registry.MODULE_PACK.get(s.module, "base")),
+    latest = await _latest(ctx)
+    rows = [{"id": k, "planned": _pending(latest.get(k), mine.get(k, s.default)), "label": s.label, "help": s.help, "pack": registry.pack_title(registry.MODULE_PACK.get(s.module, "base")),
              "state": "on" if mine.get(k, s.default) else "off", "enabled": mine.get(k, s.default), "set": "Công ty đặt" if k in mine else "Mặc định"}
             for k, s in company_settings.SETTINGS.items() if registry.MODULE_PACK.get(s.module, "base") in on]
     return ui.table(rows, [ui.col("label", "Cài đặt", width=300), ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"},
                                                                          tones={"on": "green", "off": "gray"}),
-                           ui.col("help", "Khi bật", width=380), ui.col("pack", "Gói"),
+                           ui.col("planned", "Đã hẹn"), ui.col("help", "Khi bật", width=380), ui.col("pack", "Gói"),
                            ui.col("set", "", "badge", tones={"Công ty đặt": "blue", "Mặc định": "gray"})],
-                    title="Cài đặt công ty", note="Xem tác động trước khi đổi. Một số báo cáo tính lại cả kỳ trước theo lựa chọn hiện tại.")
+                    title="Cài đặt công ty", note="Chọn một cài đặt để xem tác động, lịch sử và ngày áp dụng.")
 
 
-class SetSetting(Input):
+class SettingKey(Input):
     key: str = field("Cài đặt", options_query="admin.setting_options")
+
+
+class SetSetting(SettingKey):
     enabled: bool = field("Bật", True)
 
 
 class SettingChoice(SetSetting):
     setup_preview_id: UUID | None = field("Phương án thiết lập", None, hidden=True)
+    effective_from: Day | None = field("Áp dụng từ ngày", None, placeholder="Hôm nay",
+                                       help="Để trống để áp dụng hôm nay. Chỉ chính sách theo ngày mới được hẹn trước.")
+    cancel_schedule: bool = field("Huỷ lịch", False, hidden=True)
+    revision: int | None = field("Phiên bản", None, hidden=True)
+
+
+async def _setting(ctx: Ctx, key: str) -> company_settings.Setting:
+    s = company_settings.SETTINGS.get(key)
+    if s is None or registry.MODULE_PACK.get(s.module, "base") not in await _enabled(ctx):
+        raise NotFound("Không có cài đặt này (hoặc gói của nó chưa bật)")
+    return s
+
+
+def _label(value: bool) -> str:
+    return "Bật" if value else "Tắt"
+
+
+async def _latest(ctx: Ctx) -> dict[str, dict[str, Any]]:
+    return {r["key"]: r for r in await ctx.all(
+        """SELECT DISTINCT ON (key) key, id, effective_from, enabled, cancels FROM core.setting_history ORDER BY key, id DESC""")}
+
+
+def _pending(last: dict[str, Any] | None, current: bool) -> str:
+    if last and not last["cancels"] and last["effective_from"] > clock.today() and last["enabled"] != current:
+        return f"{_label(last['enabled'])} từ {last['effective_from']:%d/%m/%Y}"
+    return ""
+
+
+@m.query("setting_impact", resource="core.admin", action="manage", title="Tác động và lịch sử cài đặt", agent="deny")
+async def setting_impact(ctx: Ctx, inp: SettingKey) -> dict[str, Any]:
+    s = await _setting(ctx, inp.key)
+    current = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, inp.key)
+    rows = await ctx.all(
+        """SELECT h.id, h.previous, h.enabled, h.cancels, h.effective_from, h.changed_at, u.name AS actor
+           FROM core.setting_history h LEFT JOIN core.users u ON u.id=h.changed_by
+           WHERE h.key=%s ORDER BY h.id DESC LIMIT 100""", (inp.key,))
+    pending = _pending(rows[0] if rows else None, current)
+    preset = {"key": inp.key, "revision": rows[0]["id"] if rows else 0}
+    if pending:
+        facts = ["Đang áp dụng · " + _label(current), "Đã hẹn · " + pending]
+        action = ui.act("admin.set_setting", "Huỷ lịch", {**preset, "cancel_schedule": True, "enabled": current, "effective_from": rows[0]["effective_from"].isoformat()},
+                        confirm="Huỷ lịch đổi và giữ nguyên cài đặt hiện tại?")
+    else:
+        facts = ["Hiện tại · " + _label(current), "Sau thay đổi · " + _label(not current)]
+        if s.dated:
+            facts.append("Chọn ngày áp dụng ở bước tiếp theo. Ngày trước đó giữ nguyên chính sách cũ.")
+        action = ui.act("admin.set_setting", "Chọn ngày áp dụng" if s.dated else _label(not current),
+                        {**preset, "enabled": not current, **({} if s.dated else {"effective_from": None})},
+                        confirm="" if s.dated else f"{_label(not current)} cài đặt “{s.label}”?")
+    history = [{**r, "before": _label(r["previous"]), "after": "Huỷ lịch" if r["cancels"] else _label(r["enabled"])} for r in rows]
+    blocks = [ui.b_callout("default", "Tác động", s.help, facts=facts, actions=[action])]
+    if reports := impact_links(ctx, s):
+        blocks.append(ui.b_tiles([{"title": title, "open": {"query": name, "input": {}}} for name, title in reports.items()],
+                                 "Xem số liệu trước khi đổi"))
+    blocks.append(ui.b_table(ui.table(history, [ui.col("effective_from", "Áp dụng từ", "date"), ui.col("before", "Trước"), ui.col("after", "Sau"),
+                                      ui.col("actor", "Người thay đổi"), ui.col("changed_at", "Ghi lúc", "datetime")],
+                            title="100 thay đổi gần nhất", empty="Chưa có thay đổi kể từ khi bắt đầu lưu lịch sử")))
+    return ui.card(s.label, blocks)
 
 
 @m.command("set_setting",
@@ -260,23 +323,44 @@ class SettingChoice(SetSetting):
            resource="core.admin", action="manage", title="Đổi cài đặt công ty", agent="propose", category="setup")
 async def set_setting(ctx: Ctx, inp: SettingChoice) -> dict[str, Any]:
     """Bật / tắt một công tắc của gói đang bật (0128). Trợ lý chỉ đề xuất — người quản trị bấm mới đổi."""
-    if inp.setup_preview_id:
-        await confirm_switch(ctx, inp.setup_preview_id, inp.key, inp.enabled)
     return await _apply_setting(ctx, inp)
 
 
 async def _apply_setting(ctx: Ctx, inp: SetSetting) -> dict[str, Any]:
-    """Ghi một công tắc — MỘT chỗ kiểm cho lệnh của quản trị lẫn cửa nhà vận hành (0206)."""
-    s = company_settings.SETTINGS.get(inp.key)
-    if s is None or registry.MODULE_PACK.get(s.module, "base") not in await _enabled(ctx):
-        raise NotFound("Không có cài đặt này (hoặc gói của nó chưa bật)")
-    was = await ctx.val("SELECT enabled FROM core.settings WHERE key = %s", (inp.key,))
-    was = s.default if was is None else was
-    await ctx.exec("""INSERT INTO core.settings (key, enabled, updated_by) VALUES (%s, %s, core.me())
-                      ON CONFLICT (tenant_id, key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()""",
-                   (inp.key, inp.enabled))
-    return {"key": inp.key, "enabled": inp.enabled, "summary": f"{s.label}: {'bật' if inp.enabled else 'tắt'}", "subject": {"label": s.label, "open": None},
-            "changes": [{"label": "Công tắc", "before": "Bật" if was else "Tắt", "after": "Bật" if inp.enabled else "Tắt"}]}
+    """Serialize all writers per company and key, including config imports and the operator."""
+    s = await _setting(ctx, inp.key)
+    choice = inp if isinstance(inp, SettingChoice) else None
+    today = clock.today()
+    day = (choice.effective_from if choice else None) or today
+    if day < today or (day > today and not s.dated):
+        raise Invalid("Không được ghi lùi ngày. Chỉ chính sách theo ngày mới được hẹn trước.")
+    await ctx.exec("INSERT INTO core.settings (key, enabled, updated_by) VALUES (%s, %s, core.me()) ON CONFLICT DO NOTHING", (inp.key, s.default))
+    await ctx.one("SELECT key FROM core.settings WHERE key=%s FOR UPDATE", (inp.key,))
+    last = await ctx.one("SELECT id, effective_from, enabled, cancels FROM core.setting_history WHERE key=%s ORDER BY id DESC LIMIT 1", (inp.key,))
+    if choice and choice.revision is not None and choice.revision != (last["id"] if last else 0):
+        raise Conflict("Chính sách đã thay đổi. Hãy xem lại tác động.")
+    current = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, inp.key)
+    pending = _pending(last, current)
+    cancel_id = None
+    if choice and choice.cancel_schedule:
+        if not pending or not last or day != last["effective_from"] or inp.enabled != current or choice.revision is None or choice.setup_preview_id:
+            raise Conflict("Lịch không còn phù hợp. Hãy xem lại.")
+        cancel_id = last["id"]
+    elif pending:
+        raise Conflict(f"Đã hẹn {pending}. Hãy xem và huỷ lịch trước khi đổi.")
+    preview = choice.setup_preview_id if choice else None
+    checked = await confirm_switch(ctx, preview, inp.key, inp.enabled) if preview else None
+    before = not current if cancel_id else current
+    if before != inp.enabled:
+        await ctx.exec("""INSERT INTO core.setting_history (key, previous, enabled, effective_from, cancels)
+                          VALUES (%s, %s, %s, %s, %s)""", (inp.key, before, inp.enabled, day, cancel_id))
+        if day == today:
+            await ctx.exec("UPDATE core.settings SET enabled=%s, updated_by=core.me(), updated_at=now() WHERE key=%s", (inp.enabled, inp.key))
+    if checked and preview:
+        await advance_switch(ctx, preview, *checked)
+    result = "Đã huỷ lịch" if cancel_id else (f"{_label(inp.enabled)} từ {day:%d/%m/%Y}" if before != inp.enabled else "Giữ nguyên")
+    return {"key": inp.key, "enabled": inp.enabled, "summary": f"{s.label} · {result}", "subject": {"label": s.label, "open": None},
+            "changes": [{"label": "Công tắc", "before": _label(before), "after": result}] if before != inp.enabled else []}
 
 
 # ── VIỆC TỰ CHẠY (ADR 0270 mục F): không gì tự chạy khi chưa bật — sổ core.background, khoá do module khai (``Module.background`` / vòng quét) ──

@@ -288,7 +288,7 @@ async def _defaults_current(ctx: Ctx, items: list[Any]) -> Any:
                 for r in await ctx.all("SELECT role, resource, scope, actions FROM core.grants")},
         chains={r["key"]: r["steps"] for r in await ctx.all("SELECT key, steps FROM core.approval_chains")},
         rules={r["command"]: r["chain"] for r in await ctx.all("SELECT command, chain FROM core.approval_rules")},
-        settings={r["key"]: r["enabled"] for r in await ctx.all("SELECT key, enabled FROM core.settings")},
+        settings=await company_settings.values(ctx.conn, ctx.p.tenant_id),
         vocab={r["term"] for r in await ctx.all("SELECT term FROM core.vocabulary")}, flows=flows)
 
 
