@@ -2,11 +2,15 @@
 buộc chưa xong / chưa có lượt cuối / lượt cuối còn lệch chưa ký, chỉ chủ tài khoản bấm, trợ lý không làm; đạt thì chạy bước ngày chuyển của gói (khoá kỳ)
 rồi ghi ngày chuyển — không bấm lần hai."""
 
+import asyncio
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO
 from typing import Any
 from uuid import UUID
 
+import pytest
 from openpyxl import load_workbook
 
 from barista import seed
@@ -14,7 +18,10 @@ from barista.api import onboard as ob
 from barista.kernel import executor, principal, ui
 from barista.kernel.clock import today
 from barista.modules import onboard as mod
-from tests.conftest import approved, ok, owner_val, q
+from tests.conftest import approved, edge, ok, owner_val, q
+from tests.test_onboard_approvals import CHAIN, _slips
+from tests.test_onboard_incremental import entity as adjustable
+from tests.test_onboard_incremental import moving
 from tests.test_onboard_load import company, people_entity
 
 ROWS = [{"source_id": "1", "name": "Người Giả Một", "paid": 1_000_000, "month": "2026-09"},
@@ -363,3 +370,172 @@ async def test_same_reason_different_accounts_reviewed_separately() -> None:
     carried = await q(admin, "onboard.exceptions", run_id=str(second.run_id), status="accepted")
     assert carried["total"] == len(rows)
     assert not await owner_val("SELECT count(*) FROM onboard.signoffs WHERE run_id=%s", (second.run_id,))
+
+
+# ── Có gì ghi vào sau lượt cuối ⇒ biên bản đã ký không còn nói đúng dữ liệu đang có ──
+
+RERUN = "chạy lại lượt cuối toàn bộ"
+
+
+class _Signed:
+    """Một công ty đã đủ mọi điều kiện chuyển: nguồn A (và B nếu cần) có hai lượt thử + lượt cuối khớp."""
+
+    def __init__(self, tid: UUID, domain: str, gd: Any) -> None:
+        self.tid, self.domain, self.gd = tid, domain, gd
+        self.rows: dict[str, list[dict[str, Any]]] = {}
+
+    async def load(self, source: str = "a", kind: str = "mock", scope: str = "full", version: str = "v1",
+                   make: Callable[[list[dict[str, Any]]], ob.Entity] = people_entity) -> ob.Report:
+        rows = self.rows.setdefault(source, [{"source_id": "1", "name": f"Người Giả {source}"}])
+        conv = ob.Converter(source, (make(rows),), metrics=(_headcount(),), mapping_version=version)
+        return await ob.load(self.tid, conv, by_email=f"admin@{self.domain}", kind=kind, scope=scope)   # type: ignore[arg-type]
+
+    async def why(self) -> str:
+        """Vì sao chưa chuyển được — màn và lệnh phải nói như nhau; rỗng = chuyển được."""
+        why = await _blockers(self.gd)
+        r = await executor.run(self.gd, "onboard.go_live", {"cut_date": today().isoformat()}) if why else None
+        assert r is None or (r.status == "invalid" and all(x in (r.error or "") for x in why)), (why, r)
+        return "; ".join(why)
+
+
+async def _signed(*sources: str, make: Callable[[list[dict[str, Any]]], ob.Entity] = people_entity) -> _Signed:
+    tid, domain = await company()
+    s = _Signed(tid, domain, await seed.who(tid, "gd", domain))
+    await _tick_required(tid, domain)
+    for src in sources or ("a",):
+        for kind in ("mock", "mock", "final"):
+            await s.load(src, kind, make=make)
+    assert await s.why() == ""
+    return s
+
+
+@pytest.mark.parametrize("scope", ["supplement", "full"])
+async def test_a_load_that_writes_after_the_final_run_blocks_go_live_until_a_new_final_run(scope: str) -> None:
+    s = await _signed("a", "b")
+    s.rows["a"].append({"source_id": "2", "name": "Người Giả Thêm"})
+    assert (await s.load("a", scope=scope)).created == 1
+    why = await s.why()
+    assert "Nguồn a:" in why and RERUN in why and "Nguồn b" not in why   # chỉ nguồn đã đổi phải chạy lại
+    await s.load("a", "final")
+    assert await s.why() == ""
+    r = await executor.run(s.gd, "onboard.go_live", {"cut_date": today().isoformat()})
+    assert r.status == "ok", r.error
+
+
+async def test_a_load_that_changed_nothing_after_the_final_run_does_not_block() -> None:
+    s = await _signed()
+    r = await s.load(scope="supplement")
+    assert (r.created, r.updated, r.skipped) == (0, 0, 1) and await s.why() == ""
+    s.rows["a"].append({"source_id": "2", "name": "  "})   # dòng sai dữ liệu: không ghi gì vào Barista
+    r = await s.load(scope="supplement")
+    assert (r.created, r.exceptions) == (0, 1) and await s.why() == ""
+
+
+async def test_updates_and_withdrawals_after_the_final_run_block_too() -> None:
+    def make(rows: list[dict[str, Any]]) -> ob.Entity:
+        return adjustable(rows, retire=True)
+
+    s = await _signed(make=make)
+    s.rows["a"][0] = {"source_id": "1", "name": "Người Giả Đổi Tên"}
+    assert (await s.load(scope="supplement", make=make)).updated == 1
+    assert RERUN in await s.why()
+    await s.load(kind="final", make=make)
+    assert await s.why() == ""
+    s.rows["a"].clear()
+    assert (await s.load(make=make)).retired == 1
+    assert RERUN in await s.why()
+
+
+async def test_a_change_that_stopped_halfway_blocks_even_though_the_run_finished_with_nothing_counted() -> None:
+    def make(rows: list[dict[str, Any]]) -> ob.Entity:
+        return moving(rows, [])
+
+    s = await _signed(make=make)
+    s.rows["a"][0] = {"source_id": "1", "name": "  "}   # bước 1 ghi được, bước 2 bị từ chối
+    r = await s.load(scope="supplement", make=make)
+    assert r.status == "done" and (r.created, r.updated, r.retired, r.exceptions) == (0, 0, 0, 1)
+    assert RERUN in await s.why()
+
+
+async def test_a_run_in_progress_or_stopped_midway_after_the_final_run_blocks() -> None:
+    s = await _signed()
+    seen: list[str] = []
+
+    def stops(rows: list[dict[str, Any]]) -> ob.Entity:
+        async def look(rec: dict[str, Any], inp: dict[str, Any], reader: ob.Reader) -> dict[str, Any]:
+            seen.append(await s.why())   # đang giữa lượt
+            raise ob.ConverterError("đứt giữa chừng")
+
+        return replace(people_entity(rows), lookup=look)
+
+    s.rows["a"].append({"source_id": "2", "name": "Người Giả Hai"})
+    with pytest.raises(ob.ConverterError):
+        await s.load(scope="supplement", make=stops)
+    assert len(seen) == 1 and "chưa xong" in seen[0]
+    why = await s.why()
+    assert "dừng giữa chừng" in why and RERUN in why
+
+
+@pytest.mark.parametrize("version", ["v2", ""])
+async def test_another_mapping_version_after_the_final_run_blocks_even_without_a_write(version: str) -> None:
+    def make(rows: list[dict[str, Any]]) -> ob.Entity:
+        return adjustable(rows, version="1")   # thực thể khai phiên bản riêng ⇒ đổi phiên bản bộ chuyển không làm nó ghi lại
+
+    s = await _signed(make=make)
+    r = await s.load(version=version, make=make)
+    assert (r.created, r.updated) == (0, 0)
+    why = await s.why()
+    assert (version or "không ghi tên") in why and "v1" in why and RERUN in why
+
+
+async def test_a_slip_of_the_final_run_approved_after_signing_blocks() -> None:
+    """Dòng chờ duyệt lúc ký được chấp nhận là "chưa vào"; phiếu duyệt sau đó thì nó đã vào ⇒ biên bản không còn đúng."""
+    s = await _signed()
+    admin = await seed.who(s.tid, "admin", s.domain)
+    await approved(admin, "admin.set_rule", command="parties.create", chain=CHAIN)
+    s.rows["a"].append({"source_id": "2", "name": "Người Giả Chờ Duyệt"})
+    final = str((await s.load(kind="final")).run_id)
+    line = (await q(admin, "onboard.exceptions", run_id=final))["rows"][0]
+    await ok(admin, "onboard.review_exception", run_id=final, exception_id=line["id"], status="accepted", note="Chờ duyệt, nhập sau")
+    await approved(admin, "onboard.sign", run_id=final, note="Còn một người chờ duyệt")
+    assert await s.why() == ""
+    slip = (await _slips(s.tid))["2"]
+    assert (await executor.run(edge(s.gd), "core.decide", {"approval_id": slip, "approve": True})).status == "ok"
+    why = await s.why()
+    assert "duyệt" in why and RERUN in why
+    await s.load(kind="final")
+    assert await s.why() == ""
+
+
+async def test_a_load_waits_for_a_go_live_in_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kiểm điều kiện và ghi ngày chuyển giữ cùng khoá với lúc mở lượt nạp: không lượt nào chen vào giữa."""
+    s = await _signed()
+    s.rows["a"].append({"source_id": "2", "name": "Người Giả Hai"})
+    gate = mod._gate
+    started: list[asyncio.Task[ob.Report]] = []
+    opened: list[int] = []
+
+    async def slow(ctx: Any, inp: Any) -> str:
+        got = await gate(ctx, inp)
+        started.append(asyncio.create_task(s.load(scope="supplement")))
+        await asyncio.sleep(1.0)
+        opened.append(await owner_val("SELECT count(*) FROM onboard.runs WHERE tenant_id = %s", (s.tid,)) - 3)
+        return got
+
+    monkeypatch.setattr(mod, "_gate", slow)   # chỉ lần kiểm bên trong go_live; lần kiểm trước khi xin duyệt giữ hàm gốc
+    r = await executor.run(s.gd, "onboard.go_live", {"cut_date": today().isoformat()})
+    assert r.status == "ok", r.error
+    assert opened == [0]   # lượt nạp đứng chờ, không mở được trong lúc đang chuyển
+    assert (await started[0]).created == 1
+
+
+async def test_a_replaced_run_that_keeps_writing_after_the_final_run_started_blocks() -> None:
+    """Lượt cuối mở ra khi một lượt cũ chưa xong: lượt cũ bị đóng là lỗi nhưng tiến trình của nó có thể còn chạy và ghi tiếp."""
+    s = await _signed()
+    sysp, admin = principal.system_principal(s.tid), await seed.who(s.tid, "admin", s.domain)
+    old = await ok(sysp, "onboard.open_run", source="a", kind="mock", scope="supplement", mapping_version="v1", by_user=str(admin.user_id))
+    await s.load(kind="final")
+    assert await s.why() == ""
+    row = {"source_id": "9", "target_id": str(admin.user_id), "fingerprint": "0" * 64}
+    await ok(sysp, "onboard.put_ids", run_id=str(old["run_id"]), source="a", entity="person", rows=[row])
+    assert RERUN in await s.why()

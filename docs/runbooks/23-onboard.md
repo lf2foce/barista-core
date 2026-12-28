@@ -179,7 +179,7 @@ Bộ chạy làm gì với từng bản ghi:
   3. Nút xử lý theo nguyên nhân chỉ có cho thực thể trong `Converter.review_groups` hoặc nhóm thông tin không mang tiền. Phạm vi là các dòng chưa xác nhận cùng thực thể, lý do và chi tiết. Khi danh sách hay trạng thái đã đổi, tải lại và kiểm lại. Không dùng xác nhận ngoại lệ để gỡ giữ chi, sửa công nợ hoặc xác nhận đã trả.
   4. Kết quả đã xác nhận có thể kế thừa từ lượt toàn bộ liền trước đã xong của cùng nguồn và công ty, cùng phiên bản ánh xạ có giá trị và cùng chính sách. Cần mã gốc duy nhất trong các ngoại lệ của thực thể ở cả hai lượt, cùng lý do, chi tiết, tiền và dấu dữ liệu nguồn. Người xác nhận vẫn phải là thành viên hoạt động. Dòng mới, đổi, thiếu dấu nguồn, trùng mã hoặc có vướng mắc phê duyệt cần xem lại. Dòng kế thừa ghi lượt trước, giữ người, thời điểm và căn cứ gốc. Mỗi biên bản vẫn phải ký riêng khi có lệch hoặc ngoại lệ.
 - **Khai báo bộ chuyển** (Codex (OpenAI) · 15/12/2026). `Converter.review_actions` ánh xạ tên thực thể sang `info` (thông tin), `verify` (mặc định, xác minh riêng), `pay` (chi), `collect` (thu) hoặc `book` (hạch toán). Ngoại lệ có thể lấy `amount_vnd` nguyên từ dòng nguồn, số chưa biết để trống. `required_settings` chứa các khóa cần bật trước ngày chuyển. Danh sách kiểm tra và lệnh chuyển kiểm lại tất cả khóa đã khai, kể cả lượt trước. Thiếu gói cũng chặn. Bổ sung điều kiện cho lượt thử cũ bằng lệnh nội bộ `onboard.attach_policy` một lần trước khi xử lý. Lượt đã ký giữ nguyên.
-- **Lượt đạt** = không chỉ số lệch và không dòng ngoại lệ, hoặc có người ký chấp nhận — ký khi còn lệch / ngoại lệ phải ghi lý do. Có nhiều nguồn (vd hệ bán hàng + hệ kế toán) thì ngày chuyển đòi lượt cuối đạt của TỪNG nguồn.
+- **Lượt đạt** = không chỉ số lệch và không dòng ngoại lệ, hoặc có người ký chấp nhận — ký khi còn lệch / ngoại lệ phải ghi lý do. Có nhiều nguồn (vd hệ bán hàng + hệ kế toán) thì ngày chuyển đòi lượt cuối đạt của TỪNG nguồn, và nguồn nào có gì ghi thêm sau lượt cuối thì chạy lại lượt cuối của riêng nguồn đó.
 - Thay đổi phát hiện bằng **so dấu vân tay trên toàn bộ bản kéo lại**, không dựa vào cột "ngày sửa" của hệ cũ (không tin được).
 - Mọi lệnh chạy chế độ nạp lịch sử: không thông báo (kể cả phiếu "xin duyệt" / "tự duyệt" sinh trong lượt), không việc theo dõi, lead nằm đỗ (runbook 16).
   Vẫn chạy **kiểm im** (`scripts/check_quiet_after_load.py`) trên bản sao DB trước khi cho máy chủ trỏ vào — nó đếm cả thông báo sinh TRONG các lượt chuyển
@@ -256,20 +256,26 @@ Thứ tự trong buổi:
 1. Khoá nhập liệu ở hệ cũ (chỉ đọc) — đánh dấu `base.legacy_frozen`.
 2. Chạy **lượt cuối**: `ob.load(..., kind="final", scope="full", source_cut_at=<lúc khoá hệ cũ>)` (lượt cuối luôn toàn bộ, đủ chỉ số bắt buộc) — kéo lại toàn bộ, chỉ phần đổi mới chạy lệnh; chạy lại được nhiều lần
    trong buổi.
-3. Đọc biên bản lượt cuối; còn lệch thì ký (hoặc sửa → chạy lại lượt cuối). Lượt cuối **mới nhất** là lượt được xét.
+3. Đọc biên bản lượt cuối; còn lệch thì ký (hoặc sửa → chạy lại lượt cuối). Lượt cuối **mới nhất** là lượt được xét. Sau lượt
+   cuối đừng nạp thêm gì: nạp thêm là phải chạy lại lượt cuối và đối chiếu, ký lại.
 4. Ghi số dư đầu kỳ tại ngày cắt (gói Tài chính: Kế toán › Số dư đầu kỳ, khớp tổng kiểm) — đánh dấu việc của gói.
 5. Kiểm im trên bản sao DB (`scripts/check_quiet_after_load.py` in `IM`) — đánh dấu `base.quiet_check`.
 6. Họp go / no-go — đánh dấu `base.go_no_go` kèm biên bản.
 7. **Chủ tài khoản** bấm **Chuyển sang Barista** (ngày chuyển = ngày đầu làm việc trên Barista).
 
 `onboard.go_live` **từ chối** (kể cả trước khi gửi phiếu duyệt) khi: người bấm không phải chủ tài khoản; còn việc bắt buộc chưa xong; chưa có lượt cuối / lượt cuối
-mới nhất chưa xong; lượt cuối còn chỉ số lệch chưa ký; công ty đã chuyển rồi. Trợ lý không bấm được. Đủ điều kiện ⇒ qua chuỗi **"Ngày chuyển sang Barista"**
+mới nhất chưa xong; lượt cuối còn chỉ số lệch chưa ký; một nguồn **có gì ghi vào sau lượt cuối của nó**; công ty đã chuyển rồi. Trợ lý không bấm được. Đủ điều kiện ⇒ qua chuỗi **"Ngày chuyển sang Barista"**
 (`onboard_go_live`, mặc định chủ tài khoản; chủ tài khoản duy nhất ⇒ chạy ngay, nhật ký ghi tự duyệt) rồi chạy **các bước ngày chuyển do gói khai**, theo thứ tự,
 trong CÙNG một giao dịch (một bước lỗi ⇒ không bước nào ghi, lời báo nêu bước lỗi):
 
 | Bước | Gói | Làm gì |
 |---|---|---|
 | Khoá kỳ kế toán tới hết ngày trước ngày chuyển | Tài chính | Tiến mốc khoá kỳ của mọi pháp nhân đang dùng (cơ chế khoá kỳ của sổ cái); đã khoá tới đó (vd lô đầu kỳ đã khoá) ⇒ giữ nguyên |
+
+"Có gì ghi vào sau lượt cuối" xét từng nguồn, theo thứ đã ghi thật chứ không theo số đếm của lượt: bản ghi thêm, sửa, gỡ hoặc sửa nửa chừng; lượt nạp chưa xong
+hoặc dừng giữa chừng; lượt nạp dùng `mapping_version` khác; thay đổi đang chờ duyệt, hoặc phiếu của lượt chuyển được duyệt sau lượt cuối. Cách gỡ luôn là một: chạy
+lại lượt cuối toàn bộ của nguồn đó, đối chiếu rồi ký. Lượt nạp chạy trọn mà không ghi gì thì không chặn. Phép kiểm và việc mở lượt nạp giữ cùng một khoá của công
+ty, nên không lượt nào chen được vào lúc đang chuyển. Không thấy được: sửa tay trong ứng dụng sau lượt cuối, và thứ `before_finish` hoặc bước địa chỉ tự ghi.
 
 Kết quả từng bước + ngày chuyển hiện trên đầu màn Đưa công ty vào dùng. **Không có hoàn tác ngày chuyển.** Cần dừng tự động hoá ⇒ tắt luật ở Quy trình › Luật tự
 động (một luật) hoặc tắt việc tự chạy "Luật tự động" ở Quản trị › Việc tự chạy (mọi luật — việc đang chờ được giữ, bật lại chạy tiếp); mở lại kỳ kế toán ⇒ `acct.reopen_period` (có duyệt).

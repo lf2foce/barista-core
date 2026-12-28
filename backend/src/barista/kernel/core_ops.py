@@ -562,12 +562,14 @@ class ApprovalStatesIn(Input):
     ids: list[UUID] = field("Phiếu", [], max_length=500)
 
 
-@m.query("approval_states", resource=None, title="Trạng thái các phiếu duyệt (lớp nạp)", category="core", internal=True, agent="deny")
+@m.query("approval_states", resource=None, title="Trạng thái các phiếu duyệt (lớp nạp)", category="core", internal=True, agent="deny", callers=("onboard",),
+         why="Kiểm ngày chuyển (onboard.blockers) hỏi các phiếu do CHÍNH lượt nạp sinh ra đã thực hiện sau lượt cuối chưa — chỉ dùng trạng thái và lúc đổi "
+             "trạng thái, chỉ trả ra số đếm. [id: module gọi tự có — mã phiếu ở sổ phiếu đang theo của lượt nạp (onboard.pending)]")
 async def approval_states(ctx: Ctx, inp: ApprovalStatesIn) -> dict[str, Any]:
-    """TRẠNG THÁI của các phiếu do một lượt nạp dữ liệu hệ cũ sinh ra (ADR 0263) — chỉ lớp nạp ``kernel/onboard`` hỏi bằng quyền hệ thống: phiếu còn chờ
+    """TRẠNG THÁI của các phiếu do một lượt nạp dữ liệu hệ cũ sinh ra (ADR 0263) — chỉ lớp nạp ``kernel/onboard`` và phép kiểm ngày chuyển hỏi bằng quyền hệ thống: phiếu còn chờ
     (bước nào, ai duyệt), đã thực hiện (kèm đầu vào + kết quả của lệnh đích — lớp nạp cần mã bản ghi vừa tạo), bị từ chối / lỗi / hết căn cứ (kèm lý do). Phiếu không
     thấy ⇒ không có dòng."""
-    rows = await ctx.all("""SELECT id, status, command, input, result, error, current_step, steps, approver_ids FROM core.approvals WHERE id = ANY(%s)""",
+    rows = await ctx.all("""SELECT id, status, command, input, result, error, current_step, steps, approver_ids, updated_at FROM core.approvals WHERE id = ANY(%s)""",
                          (inp.ids,))
     for r in rows:
         steps = r.pop("steps")
