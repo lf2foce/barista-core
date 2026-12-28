@@ -124,8 +124,7 @@ def _since(inp_from: date | None, reason: str) -> tuple[date | None, str]:
         raise Invalid("Chưa ghi trước cho tương lai được: thay đổi cơ cấu có hiệu lực từ lúc ghi")
     why = team_tree.backdate_reason(inp_from, reason, today())
     if why is None:
-        raise Invalid(f"Lùi ngày hiệu lực quá {team_tree.BACKDATE_DAYS} ngày (từ {inp_from:%d/%m/%Y}) cần ghi lý do — lịch sử cơ cấu ảnh hưởng người hưởng "
-                      "hoa hồng đã dựng từ nó")
+        raise Invalid(f"Lùi ngày hiệu lực quá {team_tree.BACKDATE_DAYS} ngày (từ {inp_from:%d/%m/%Y}) cần ghi lý do vì thay đổi này ảnh hưởng đến lịch sử cơ cấu tổ chức.")
     return inp_from, why
 
 

@@ -14,7 +14,7 @@ const font = Be_Vietnam_Pro({
 
 export const metadata: Metadata = {
   title: "Barista",
-  description: "Vận hành sàn môi giới bất động sản — trợ lý và khung làm việc",
+  description: "Barista giúp đội ngũ quản lý công việc, tài liệu và quy trình cùng trợ lý AI.",
 };
 
 export const viewport: Viewport = {

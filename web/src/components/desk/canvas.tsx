@@ -483,7 +483,7 @@ function EmptyCanvas() {
         <Sparkles className={cn("size-7", chat.live && "animate-pulse")} aria-hidden />
       </span>
       <h3 className="t16">Chưa có gì mở</h3>
-      <p className="t14 max-w-[420px] text-balance text-muted-foreground">Hỏi trợ lý ở bên trái — bảng hàng, khách, giao dịch, ví hoa hồng, dòng tiền, chiến dịch… sẽ bung ra ở đây.</p>
+      <p className="t14 max-w-[420px] text-balance text-muted-foreground">Hỏi trợ lý hoặc chọn một mục trên thanh bên để mở ở đây.</p>
       <div className="flex max-w-[560px] flex-wrap justify-center gap-2">
         {pins.map((p) => (
           <button key={p.key + p.query} type="button" onClick={() => desk.openScreen(p)} className={cn(actionClass("default"), "rounded-full")}>

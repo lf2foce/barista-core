@@ -735,7 +735,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
             rows={2}
             autoFocus
             aria-label={mode === "insert_after" ? "Cần số liệu gì" : "Muốn viết lại thế nào"}
-            placeholder={mode === "insert_after" ? "Vd: bảng hàng còn bán theo nhóm" : "Vd: ngắn gọn hơn, nhấn mạnh điểm nổi bật"}
+            placeholder={mode === "insert_after" ? "Vd: bảng công việc, người phụ trách và thời hạn" : "Vd: ngắn gọn hơn, nhấn mạnh điểm nổi bật"}
             className="w-full rounded-md border border-black/15 bg-white px-2.5 py-1.5 text-[14px] text-[#0f172a] outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <div className="flex gap-2">

@@ -89,7 +89,7 @@ def _backdate(valid_from: date, reason: str) -> str:
     if valid_from >= today() - timedelta(days=BACKDATE_DAYS):
         return ""
     if not reason.strip():
-        raise Invalid(f"Lùi ngày hiệu lực quá {BACKDATE_DAYS} ngày (từ {valid_from:%d/%m/%Y}) cần ghi lý do — lịch sử cơ cấu ảnh hưởng người hưởng hoa hồng đã dựng từ nó")
+        raise Invalid(f"Lùi ngày hiệu lực quá {BACKDATE_DAYS} ngày (từ {valid_from:%d/%m/%Y}) cần ghi lý do vì thay đổi này ảnh hưởng đến lịch sử cơ cấu tổ chức.")
     return reason.strip()
 
 
