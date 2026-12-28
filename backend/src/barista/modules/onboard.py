@@ -811,6 +811,15 @@ async def _live(ctx: Ctx) -> dict[str, Any] | None:
     return await ctx.one("SELECT l.cut_date, l.live_at, l.steps, u.name AS by_name FROM onboard.live l LEFT JOIN core.users u ON u.id = l.by_user")
 
 
+@m.query("baseline_open", resource="onboard", title="Còn được đổi mốc gốc", internal=True, agent="deny", callers=("admin",),
+         why="Cài đặt cần biết công ty đã chuyển hoặc chốt tháng chưa kể cả khi người đề nghị không đọc được báo cáo. Chỉ trả một cờ của công ty hiện tại.")
+async def baseline_open(ctx: Ctx, inp: NoInput) -> dict[str, bool]:
+    """Quyền đọc từng báo cáo không quyết định trạng thái đã chốt của công ty."""
+    if not ctx.p.system:
+        raise Denied("Chỉ dùng trong kiểm tra điều kiện thiết lập.")
+    return {"open": bool(await ctx.val("SELECT core.setting_baseline_open()"))}
+
+
 @m.query("checklist", resource="onboard", title="Đưa công ty vào dùng", min_scope="all")
 async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Danh sách việc theo 7 chặng (khảo sát → cấu hình → chuyển thử → kiểm thử → đào tạo → ngày chuyển → trực sau chuyển): ai chịu trách nhiệm, bắt
@@ -826,7 +835,8 @@ async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    facts=[f"{x['label']}: {x['summary']}" for x in live["steps"]]))
         unavailable["onboard.go_live"] = "Công ty đã chuyển"
     elif not await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
-        header.append(ui.b_callout("default", "Bắt đầu sử dụng Barista",
+        company = await ctx.val("SELECT name FROM core.tenants WHERE id=core.tenant()")
+        header.append(ui.b_callout("default", f"Bắt đầu sử dụng Barista · {company}",
                                    "Chủ tài khoản có thể bắt đầu ngay nếu công ty chưa có dữ liệu cũ. Nếu có, hãy nạp thử và đối chiếu theo danh sách bên dưới.",
                                    actions=[ui.act("onboard.go_live", "Bắt đầu hôm nay, không nạp dữ liệu cũ",
                                                    {"fresh": True, "cut_date": today().isoformat(), "note": ""},
@@ -836,7 +846,7 @@ async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         unavailable["onboard.go_live"] = why[0]
     else:
         header.append(ui.b_callout("ok", "Đủ điều kiện chuyển", "Chủ tài khoản bấm “Chuyển sang Barista” (qua chuỗi duyệt của công ty).",
-                                   actions=[ui.act("onboard.go_live", "Chuyển sang Barista", style="primary")] if owner else []))
+                                   actions=[ui.act("onboard.go_live", "Chuyển sang Barista", {"confirm_company": ""}, style="primary")] if owner else []))
     done = sum(1 for r in rows if r["status"] == "done")
     return ui.table(rows, [ui.col("stage_label", "Chặng", width=170), ui.col("title", "Việc", width=420), ui.col("role", "Phụ trách"),
                            ui.col("required", "Bắt buộc", "badge", labels={"yes": "Bắt buộc", "no": "Nên có"}, tones={"yes": "blue", "no": "gray"}),
@@ -881,6 +891,8 @@ async def mark_step(ctx: Ctx, inp: MarkStep) -> dict[str, Any]:
 
 class GoLive(Input):
     fresh: bool = field("Bắt đầu từ đầu", False, hidden=True)
+    confirm_company: str = field("Nhập lại tên công ty", "", max_length=500, audit=False,
+                                 help="Bắt đầu trực tiếp sẽ đóng đường nạp chuyển đổi và thay đổi mốc cho toàn bộ lịch sử.")
     cut_date: Day = field("Ngày chuyển (ngày đầu làm việc trên Barista)", example="01/12/2026",
                           help="Dữ liệu trước ngày này là của hệ cũ; kỳ kế toán khoá tới hết ngày hôm trước")
     note: str = field("Ghi chú", "", max_length=1000, example="Theo biên bản go / no-go ngày 30/11")
@@ -895,6 +907,9 @@ async def _gate(ctx: Ctx, inp: GoLive) -> str:
     if inp.fresh:
         if inp.cut_date != today() or await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
             raise Invalid("Chỉ bắt đầu trực tiếp hôm nay khi chưa có lượt chuyển dữ liệu.")
+        company = await ctx.val("SELECT name FROM core.tenants WHERE id=core.tenant()")
+        if not company or not inp.confirm_company.strip() or inp.confirm_company.strip() != company.strip():
+            raise Invalid(f"Nhập đúng tên công ty “{company}” để xác nhận bắt đầu trực tiếp.")
         return f"Bắt đầu trực tiếp từ {inp.cut_date:%d/%m/%Y}, không chuyển dữ liệu cũ"
     if inp.cut_date > today():
         raise Invalid("Ngày chuyển không sau hôm nay — bấm vào đúng ngày chuyển (hoặc sau)")

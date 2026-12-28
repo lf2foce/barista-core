@@ -550,10 +550,16 @@ async def test_fresh_start_is_explicit_owner_only_and_never_skips_an_existing_lo
     assert (await executor.run(gd, "onboard.go_live", {**args, "cut_date": (today() - timedelta(days=1)).isoformat()})).status == "invalid"
     page = await q(gd, "onboard.checklist")
     assert page["header"][0]["actions"][0]["preset"]["fresh"]
+    assert "confirm_company" not in page["header"][0]["actions"][0]["preset"]
+    for name in ("", "Công ty khác"):
+        bad = await executor.run(gd, "onboard.go_live", {**args, "confirm_company": name})
+        assert bad.status == "invalid" and "tên công ty" in (bad.error or "")
+    args["confirm_company"] = f"Công ty chuyển dữ liệu {domain}"
     await ok(gd, "onboard.go_live", **args)
     assert await owner_val("SELECT run_id IS NULL FROM onboard.live WHERE tenant_id=%s", (tid,))
     assert (await executor.run(gd, "onboard.go_live", args)).status != "ok"
     tid, domain = await company()
     await _run(tid, domain, "mock", {})
     other = await seed.who(tid, "gd", domain)
+    args["confirm_company"] = f"Công ty chuyển dữ liệu {domain}"
     assert (await executor.run(other, "onboard.go_live", args)).status == "invalid"

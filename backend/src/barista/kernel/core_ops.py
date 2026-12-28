@@ -24,7 +24,7 @@ from barista.kernel import (
 from barista.kernel.approvals import open_of, resolve_step
 from barista.kernel.clock import VN_NAME, zone, zone_label
 from barista.kernel.datasets import Dim, Measure
-from barista.kernel.errors import Denied, Invalid, NotFound
+from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import (
     Ctx,
     _loggable,
@@ -551,6 +551,13 @@ async def approval(ctx: Ctx, inp: ApprovalRef) -> dict[str, Any]:
              else STATUS.get(a["status"], a["status"]))
     sub = f"{state} · {a['requester']} xin lúc {a['created_at'].astimezone(zone()):%d/%m %H:%M}"
     blocks: list[dict[str, Any]] = [ui.b_brief(a["preview"])] if a["preview"] else []   # cùng bản chạy thử chuẩn với thẻ đề xuất
+    if mine and a["command"] == "admin.apply_setting_baseline":
+        try:
+            review = await ctx.call_as("admin.baseline_review", ctx.p, approval_id=a["id"])
+            blocks.extend(review["blocks"])
+        except (Conflict, Denied, Invalid, NotFound) as exc:
+            blocks.append(ui.b_callout("warn", "Chưa thể duyệt thay đổi mốc gốc", str(exc)))
+            actions = [act for act in actions if not act["preset"]["approve"]]
     if warnings := (a["preview"] or {}).get("warnings"):   # ADR 0289: cảnh báo của module xin duyệt — ĐẦU thẻ, mỗi cảnh báo một dòng, không cắt
         blocks.insert(0, ui.b_callout("warn", f"{len(warnings)} cảnh báo — xem trước khi duyệt", facts=list(warnings)))
     if len(steps) > 1 or not at_step:
@@ -622,6 +629,11 @@ async def decide(ctx: Ctx, inp: Decide) -> dict[str, Any]:
                                    "at": datetime.now(UTC).isoformat()}]
     if not inp.approve:
         return await _reject(ctx, a, decisions, f"{ctx.p.name}: {inp.note}" if inp.note else ctx.p.name)
+    if a["command"] == "admin.apply_setting_baseline":
+        try:
+            await ctx.call_as("admin.baseline_review", ctx.p, approval_id=a["id"])
+        except Conflict as exc:
+            return await _stale(ctx, a, decisions, [str(exc)])
     if changed := await _basis_moved(ctx, a):
         return await _stale(ctx, a, decisions, changed)
     deciders = {UUID(d["user_id"]) for d in decisions}
@@ -701,8 +713,9 @@ async def _execute(ctx: Ctx, a: dict[str, Any], decisions: list[dict[str, Any]],
 
 # ── Cửa nhà vận hành (0206): phiếu ĐỔI QUYỀN đang chờ — chỉ ``python -m barista.operator pending | decide`` (quyền hệ thống, có tên + lý do) ──
 
-def _owner_chain(steps: list[dict[str, Any]]) -> bool:
-    return bool(steps) and all(s.get("kind") == "owner" for s in steps)
+def _operator_may_decide(command: str, steps: list[dict[str, Any]]) -> bool:
+    # Dù mặc định đi qua chủ tài khoản, đổi mốc lịch sử cần người trong công ty có quyền xem báo cáo.
+    return command != "admin.apply_setting_baseline" and bool(steps) and all(s.get("kind") == "owner" for s in steps)
 
 
 @m.query("operator_pending", resource=operator_door.RESOURCE, title="Phiếu chờ duyệt (nhà vận hành)", internal=True, agent="deny")
@@ -713,7 +726,7 @@ async def operator_pending(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for r in rows:
         steps = r.pop("steps")
         r["step"] = steps[r["current_step"]]["label"] if r["current_step"] < len(steps) else ""
-        r["operator"] = _owner_chain(steps)
+        r["operator"] = _operator_may_decide(r["command"], steps)
     return {"rows": rows}
 
 
@@ -736,7 +749,7 @@ async def operator_decide(ctx: Ctx, inp: OperatorDecide) -> dict[str, Any]:
         raise NotFound("Không thấy phiếu duyệt")
     if a["status"] != "pending":
         raise Invalid(f"Phiếu này đã xong — {str(STATUS.get(a['status']) or a['status']).lower()}; không cần quyết nữa")
-    if not _owner_chain(a["steps"]):
+    if not _operator_may_decide(a["command"], a["steps"]):
         raise Denied("Nhà vận hành chỉ quyết phiếu đổi quyền (chuỗi chủ tài khoản) — phiếu nghiệp vụ do người duyệt trong công ty quyết")
     who = await ctx.one("SELECT name, email FROM core.users WHERE id = %s", (a["requested_by"],))
     by = inp.by.strip().lower()
