@@ -8,6 +8,9 @@ hoặc ``None``. ``block`` = số trên sổ SAI (khoá là khoá cái sai) ⇒ 
 mặc định giám đốc). ``warn`` = thiếu thông tin ⇒ vẫn khoá, câu trả lời nêu ra. Khoá theo lô đầu kỳ và ngày chuyển hệ thống không hỏi: đó là số của sổ cũ đã
 đối chiếu tổng kiểm, gói chưa có gì để kiểm.
 
+Hỏi và khoá là MỘT việc: ``ledger.hold_period`` trước (chờ bút toán đang ghi dở, chặn bút toán mới của pháp nhân), rồi mới hỏi gói, rồi ghi mốc, cùng giao dịch ⇒
+sổ gói đã kiểm đúng là sổ bị khoá. Gói chỉ được ĐỌC trong lúc hỏi. Phiếu vượt lỗi: lúc duyệt xong hỏi lại dưới cùng khoá; có lỗi người duyệt chưa thấy ⇒ không khoá.
+
 Đầu kỳ: dòng nhập (Excel / tay — ``acct.add_opening_line``) vào bản nháp dưới một MÃ LÔ; ``acct.open_balances`` kiểm rồi ghi cả lô một lần, ngày cắt
 ``D``. Hai loại dòng, hai hàng rào chống ghi đôi:
 * KHOẢN CÒN MỞ theo bên (phải thu / phải trả / ứng) — bắt buộc khai MIỀN sở hữu (module có hợp đồng sổ phụ với Tài chính: bên gọi khai trong
@@ -90,12 +93,20 @@ class LockPeriod(Input):
                                  help="Chỉ cần khi hệ thống báo sổ còn lỗi: gửi người có quyền duyệt, duyệt xong mới khoá")
 
 
-async def lock_findings(ctx: Ctx, eid: UUID, since: date | None, through: date) -> tuple[list[str], list[str]]:
-    """(lỗi chặn khoá, điều cần lưu ý) mà các gói lập sổ báo cho đoạn sắp khoá — quyền hệ thống: người khoá không thấy hết dữ liệu của gói thì vẫn bị chặn."""
+async def lock_findings(ctx: Ctx, eid: UUID, cur: date | None, through: date) -> tuple[list[str], list[str]]:
+    """(lỗi chặn khoá, điều cần lưu ý) mà các gói lập sổ báo cho đoạn sắp khoá, sau mốc ``cur`` tới ``through`` — quyền hệ thống: người khoá không thấy hết
+    dữ liệu của gói thì vẫn bị chặn. Gọi khi ĐANG giữ ``ledger.hold_period``; ``through`` không sau ``cur`` ⇒ không hỏi (bước ghi mốc tự từ chối)."""
+    if cur is not None and through <= cur:
+        return [], []
+    since = cur + timedelta(days=1) if cur else None
     code = (await entities.names(ctx))[str(eid)]["code"]
     parts = await ctx.plugs("acct.period_lock_guard", system=True, entity_id=eid, entity_code=code, since=since, through=through)
     block, warn = ([str(x) for p in parts for x in p.get(k) or []] for k in ("block", "warn"))
     return block, warn
+
+
+def _some(found: list[str]) -> str:
+    return " · ".join(found[:6]) + (f" · và {len(found) - 6} lỗi khác" if len(found) > 6 else "")
 
 
 @m.command("lock_period", resource="acct", action="manage", title="Khoá kỳ kế toán", agent="deny")
@@ -104,15 +115,16 @@ async def lock_period(ctx: Ctx, inp: LockPeriod) -> dict[str, Any]:
     MISA của kỳ đã khoá không đổi nữa. Lùi mốc: acct.reopen_period (có duyệt)."""
     eid = await entities.resolve(ctx, inp.entity_code)
     through = inp.locked_through or today().replace(day=1) - timedelta(days=1)   # 0225: không hỏi thứ máy đoán được — mặc định khoá tới hết tháng trước
+    await ledger.hold_period(ctx, eid)   # TRƯỚC khi hỏi gói: không bút toán nào lọt vào giữa lúc kiểm và lúc ghi mốc
     cur = await ledger.locked_through(ctx, eid)
-    block, warn = await lock_findings(ctx, eid, cur + timedelta(days=1) if cur else None, through) if cur is None or through > cur else ([], [])
+    block, warn = await lock_findings(ctx, eid, cur, through)
     if block and not inp.override_reason.strip():
-        raise Invalid(f"Chưa khoá: sổ còn {len(block)} lỗi. " + " · ".join(block[:6]) + (f" · và {len(block) - 6} lỗi khác" if len(block) > 6 else "")
-                      + ". Sửa rồi khoá lại; vẫn cần khoá thì ghi “Lý do vẫn khoá khi sổ còn lỗi” để xin duyệt")
+        raise Invalid(f"Chưa khoá: sổ còn {len(block)} lỗi. " + _some(block) + ". Sửa rồi khoá lại; vẫn cần khoá thì ghi “Lý do vẫn khoá khi sổ còn lỗi” để xin duyệt")
     if block:
         why = inp.override_reason.strip()
         aid = await ctx.request_approval(
-            chain="period_lock_override", command="acct.apply_lock_period", input={"entity_id": eid, "from_through": cur, "locked_through": through, "reason": why},
+            chain="period_lock_override", command="acct.apply_lock_period", input={"entity_id": eid, "from_through": cur, "locked_through": through, "reason": why,
+                                                                                      "seen": block},
             summary=f"Khoá kỳ tới {through:%d/%m/%Y} khi sổ còn {len(block)} lỗi — {why}",
             preview={"title": f"Khoá kỳ tới hết {through:%d/%m/%Y} khi sổ còn lỗi", "reason": why, "warnings": block,
                      "changes": [{"label": "Khoá tới hết ngày", "before": f"{cur:%d/%m/%Y}" if cur else "Chưa khoá", "after": f"{through:%d/%m/%Y}"}]})
@@ -127,15 +139,21 @@ class ApplyLock(Input):
     from_through: date | None = None
     locked_through: date
     reason: str
+    seen: list[str] = field("Lỗi người duyệt đã thấy", [])   # phiếu không ghi ⇒ coi như chưa thấy lỗi nào
 
 
 @m.command("apply_lock_period", resource="acct", action="manage", title="Khoá kỳ sau duyệt", internal=True, agent="deny")
 async def apply_lock_period(ctx: Ctx, inp: ApplyLock) -> dict[str, Any]:
-    """Chạy sau khi duyệt đủ: khoá dù gói lập sổ còn báo lỗi; lý do lưu cùng mốc khoá, người duyệt ở phiếu. Mốc đã đổi từ lúc xin ⇒ dừng."""
+    """Chạy sau khi duyệt đủ: khoá dù gói lập sổ còn báo lỗi; lý do lưu cùng mốc khoá, người duyệt ở phiếu. Mốc đã đổi từ lúc xin ⇒ dừng. Hỏi lại gói lúc này:
+    chỉ còn các lỗi người duyệt đã thấy (hoặc ít hơn) ⇒ khoá; có lỗi khác, kể cả cùng loại mà số tiền đã đổi ⇒ dừng, xin duyệt lại."""
     if not ctx.p.approved_by:
         raise Denied("Khoá kỳ khi sổ còn lỗi cần phiếu đã được người khác duyệt")
+    await ledger.hold_period(ctx, inp.entity_id)
     if await ledger.locked_through(ctx, inp.entity_id) != inp.from_through:
         raise Conflict("Mốc khoá đã đổi từ lúc xin — xin lại theo mốc hiện tại")
+    block, _ = await lock_findings(ctx, inp.entity_id, inp.from_through, inp.locked_through)
+    if new := [x for x in block if x not in inp.seen]:
+        raise Conflict(f"Chưa khoá: sổ có {len(new)} lỗi chưa có trên phiếu lúc duyệt. " + _some(new) + ". Khoá lại để xin duyệt theo sổ hiện tại")
     await ledger.lock_through(ctx, entity=inp.entity_id, through=inp.locked_through, reason=f"Khoá khi sổ còn lỗi (đã duyệt): {inp.reason}")
     return {"entity_id": inp.entity_id, "locked_through": inp.locked_through, "summary": f"Đã khoá kỳ tới hết {inp.locked_through:%d/%m/%Y} theo phiếu duyệt"}
 
@@ -146,7 +164,7 @@ async def apply_lock_period(ctx: Ctx, inp: ApplyLock) -> dict[str, Any]:
                "Trả câu tóm tắt, không số tiền")
 async def cutover_lock_before_cut(ctx: Ctx, inp: CutoverIn) -> dict[str, Any]:
     """Ngày chuyển (ADR 0263): dữ liệu trước ngày cắt là của hệ cũ đã nạp ⇒ không ghi / sửa bút toán vào đó nữa (sửa = mở lại kỳ có duyệt)."""
-    through = inp.cut_date - timedelta(days=1)
+    through = inp.cut_date - timedelta(days=1)   # không hỏi acct.period_lock_guard (0295): số trước ngày này là của hệ cũ, đã đối chiếu tổng kiểm lúc nạp
     if through > today():
         raise Invalid(f"Ngày chuyển {inp.cut_date:%d/%m/%Y} sau hôm nay — chưa khoá trước được")
     locked, kept = [], []
@@ -514,7 +532,7 @@ async def open_balances(ctx: Ctx, inp: OpenBalances) -> dict[str, Any]:
             batch = {"id": bid, "code": code, "entity_id": eid, "cut_on": inp.cut_on}
             for n, r in enumerate(rows, 1):
                 await _post_line(ctx, batch, n, r)
-            if lock_after:
+            if lock_after:   # không hỏi acct.period_lock_guard (0295): lô là số của sổ cũ đã khớp tổng kiểm
                 await ledger.lock_through(ctx, entity=eid, through=inp.cut_on, reason=f"Số dư đầu kỳ lô {code}")
             out = {"batch_id": None if inp.dry_run else bid, "lines": len(rows), "debit_vnd": debit, "credit_vnd": credit,
                    "equity_vnd": debit - credit, "difference_vnd": diff, "locked_through": inp.cut_on if lock_after else lock,
