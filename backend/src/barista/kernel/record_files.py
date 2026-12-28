@@ -7,7 +7,7 @@
   (tin đính kèm của trao đổi…: module đó ``files.grant`` rồi gọi lệnh này với ``grant`` — cùng tệp, không chép, ``files.adopt``). Gỡ: ``core.remove_file``
   (thêm dòng gỡ, không xoá; dòng đã gỡ không còn hiện với ai và không còn mở được tệp qua hồ sơ). Mở: ai thấy hồ sơ (kernel/files.py kiểm lại chỗ dùng).
 * HIỆN: ``block`` (khối "Tệp" cho thẻ của module — ``barista.api.record_files.block``, đặt cạnh khối trao đổi / lịch sử) và truy vấn ``core.files_of``
-  (trợ lý hỏi "hồ sơ này có những tệp gì?" bằng quyền người hỏi; trợ lý KHÔNG đọc nội dung tệp — còn mở, ADR 0249).
+  (trợ lý hỏi "hồ sơ này có những tệp gì?" bằng quyền người hỏi; đọc đoạn chữ qua core.read_document theo ADR 0299).
 """
 
 import base64

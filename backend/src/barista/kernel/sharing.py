@@ -38,6 +38,7 @@ from barista.kernel import (
     auth,
     company_settings,
     convert,
+    executor,
     files,
     links,
     mailer,
@@ -235,6 +236,20 @@ async def document_access(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     raise NotFound("Tài liệu này không còn, hoặc không còn được chia sẻ với bạn")
 
 
+async def _render(who: Principal, kind: str, doc_id: UUID, *, original: bool) -> dict[str, Any]:
+    """Dựng bản cố định của đúng loại đã đăng ký. Trợ lý chỉ được dùng lồng cho bản xem, giữ chính sách của công ty."""
+    d = registry.DOCUMENTS[kind]
+    args = {"document_id": str(doc_id), "original": original}
+    with _reading(kind, who):
+        if who.via == "agent":
+            r = await executor._query(who, d.copy, args, view=d)
+        else:
+            r = await run_query(who, d.copy, args)
+    if not r.ok:
+        raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa dựng được bản xem của tài liệu này")
+    return r.output
+
+
 async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: bool) -> dict[str, Any]:
     """Bản cố định (module không tự dựng bản xem ⇒ lõi dựng từ tệp gốc), bằng quyền của ``via`` (chính mình, hoặc người đã chia — nơi gọi vừa kiểm lượt chia ở ``document_access``)."""
     who: Principal | None = p
@@ -243,11 +258,10 @@ async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: b
             who = await auth.load(conn, p.tenant_id, user_id=via)
     if who is None:
         raise NotFound("Người chia sẻ không còn làm ở công ty này")
-    with _reading(kind, who):
-        r = await run_query(who, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": original})
-    if not r.ok:
-        raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa dựng được bản xem của tài liệu này")
-    got, o = r.output, r.output.get("original")
+    if p.via == "agent" and via != p.user_id:
+        who = who.as_agent()
+    got = await _render(who, kind, doc_id, original=original)
+    o = got.get("original")
     view = got.get("view") or (await viewable(o["filename"], o["content_type"], base64.b64decode(o["data_b64"])) if o else None)
     return {"title": got["title"], "view": view, "original": o if original else None, "unfilled": int(got.get("unfilled") or 0)}
 
@@ -264,11 +278,7 @@ class Whole:
 
 async def whole(p: Principal, kind: str, doc_id: UUID) -> Whole:
     """Bản cố định của tài liệu người này tự thấy, để nơi khác trong lõi GIỮ LẠI (vd đưa vào Kho công ty)."""
-    with _reading(kind, p):
-        r = await run_query(p, registry.DOCUMENTS[kind].copy, {"document_id": str(doc_id), "original": False})
-    if not r.ok:
-        raise {"not_found": NotFound, "denied": Denied, "conflict": Conflict}.get(r.status, Invalid)(r.error or "Chưa lấy được bản cố định của tài liệu này")
-    got = r.output
+    got = await _render(p, kind, doc_id, original=False)
     made = got.get("view") or got["original"]
     name = made.get("filename") or files.clean_name(_stem(got["title"]) + _EXT.get(made["content_type"], ""), made["content_type"])
     return Whole(got["title"], name, made["content_type"], base64.b64decode(made["data_b64"]), int(got.get("unfilled") or 0))

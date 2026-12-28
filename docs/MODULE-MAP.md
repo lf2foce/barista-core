@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1322 thao tác (373 nội bộ) · 28 bên nghe sự kiện.
+18 gói · 32 module · 1326 thao tác (374 nội bộ) · 28 bên nghe sự kiện.
 
 ## Gói
 
@@ -39,7 +39,7 @@
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 84 | 18 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 63 | 87 | 18 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 57 | 38 |
@@ -59,7 +59,7 @@
 | `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
 | `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
-| `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 19 | 8 |
+| `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 17 | 20 | 9 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
 | `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 12 | 14 | 4 |
@@ -209,6 +209,7 @@
   - `core.install_skill` ← `admin`
 - **Gọi họ thao tác bằng quyền hệ thống:** `follow_up`
 - **Điểm cắm của module này** (điểm ← thao tác cắm vào):
+  - `core.conversation_files` ← `talk.plug_conversation_files`
   - `core.story` ← `crm.plug_story`, `flow.plug_story`, `papers.plug_story`, `parties.plug_story`, `talk.plug_story`
 - **Sự kiện phát:** `core.document_opened`, `core.import_row_answered`, `subject.changed`
 - **Nghe sự kiện:** `core.import_row_answered` → `core.recheck_answered_row`
@@ -553,7 +554,7 @@
   - `talk.message_actions` ← `flow.plug_message_actions`
   - `talk.thread_actions` ← `meet.plug_thread_actions`
   - `talk.thread_files` ← `kb.plug_thread_files`
-- **Cắm vào:** `core.story`
+- **Cắm vào:** `core.conversation_files`, `core.story`
 - **Nghe sự kiện:** `admin.team_members_changed` → `talk.team_room_on_members`, `admin.team_saved` → `talk.team_room_on_save`
 - **Tìm nhanh:** `talk.search_files`, `talk.search_messages`
 - **Đối tượng:** `talk.direct`, `talk.room`
