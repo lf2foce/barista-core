@@ -76,4 +76,4 @@ chỉ chạy khi `created`.
 
 | Bất biến | Nơi giữ | Test |
 |---|---|---|
-| Một báo cáo không ghép hai trạng thái sổ hay hai phiên bản ánh xạ: token phủ CẢ sổ của pháp nhân (không theo kỳ), dùng chung cho số dư và dòng | `ledger_read._snapshot`, `ledger.journal_count` (đúng vì bút toán một khối + chỉ thêm) | `test_ledger_read::test_snapshot_refuses_to_mix_two_ledger_states_or_two_mappings`, `::test_one_token_covers_opening_balances_and_period_lines` |
+| Một báo cáo không ghép hai trạng thái sổ hay hai phiên bản ánh xạ: token phủ CẢ sổ của pháp nhân (không theo kỳ), dùng chung cho số dư và dòng; đọc có chi tiết thì phủ cả tài khoản ngân hàng của bút toán và bên nợ được gắn sau | `ledger_read._snapshot`, `ledger.journal_count` (đúng vì bút toán một khối + chỉ thêm), `ledger_detail.detail_mark` | `test_ledger_read::test_snapshot_refuses_to_mix_two_ledger_states_or_two_mappings`, `::test_one_token_covers_opening_balances_and_period_lines`, `test_ledger_detail::test_a_token_with_detail_goes_stale_when_only_the_detail_changes`, `test_ledger_dates::test_nothing_edits_the_receivable_facts_the_mark_leaves_out` |

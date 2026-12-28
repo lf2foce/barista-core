@@ -16,7 +16,9 @@ from barista import seed
 from barista.db import db
 from barista.kernel import executor, registry
 from barista.kernel.clock import today
+from barista.kernel.errors import Conflict, Invalid
 from barista.kernel.principal import Principal, elevate, system_principal
+from barista.modules.acct import ledger_read
 from barista.modules.acct.ledger_detail import BANK, receivable_ref, side_of
 from tests import money_source
 from tests.conftest import Who, approved, edge, ok, owner_val, q
@@ -242,6 +244,66 @@ async def test_an_unknown_bank_account_is_reported_and_can_be_filled_in(co: dict
     assert page["actions"] == [] and any("Ngân hàng A" in r["detail"] for r in page["blocks"][-1]["page"]["rows"])
     row = {r["code"]: r for r in (await q(kt, "acct.bank_accounts"))["rows"]}
     assert row["NHA"]["book_vnd"] == (await _banks(co))["NHA"]
+
+
+async def test_a_token_with_detail_goes_stale_when_only_the_detail_changes(co: dict[str, Any]) -> None:
+    """Ghi tài khoản ngân hàng cho bút toán cũ không thêm bút toán nào nhưng đổi chi tiết: trang sau không được ghép với trang trước."""
+    kt, tid = co["kt"], co["tid"]
+    await ok(kt, "acct.set_category", code="van_phong_ct", direction="out", label="Thuê văn phòng", account="expense:thue_van_phong_ct")
+    bill = await ok(kt, "acct.record_expense", category="van_phong_ct", amount_vnd=4_000_000, ref=uuid.uuid4().hex[:8])
+
+    async def read(token: str = "", *, detail: bool = True, entity: str = co["main"]) -> str:
+        """Một báo cáo đọc số dư rồi đọc dòng: cả hai lần nhận cùng token."""
+        one = await _sys(tid, "acct.ledger_balances", on=today(), entity_code=entity, detail=detail, snapshot=token)
+        two = await _sys(tid, "acct.ledger_lines", since=today(), until=today(), entity_code=entity, detail=detail, snapshot=token or one["snapshot"]["token"])
+        assert ("detail" in one["snapshot"]) is detail
+        return two["snapshot"]["token"]
+
+    async def stale(token: str) -> None:
+        for name, day in (("acct.ledger_balances", {"on": today()}), ("acct.ledger_lines", {"since": today(), "until": today()})):
+            with pytest.raises(Conflict, match="đã đổi"):
+                await _sys(tid, name, **day, entity_code=co["main"], detail=True, snapshot=token)
+
+    async def put(account: str) -> None:
+        await ok(kt, "acct.set_entry_bank_account", journal_id=str(bill["journal_id"]), bank_account=account)
+
+    plain, other, first = await read(detail=False), await read(entity="HAI"), await read()
+    assert await read(first) == first                                       # chưa đổi gì ⇒ đọc tiếp được
+    await put("NHA")
+    await stale(first)
+    assert await read(plain, detail=False) == plain == await read(first, detail=False)   # không lấy chi tiết ⇒ như trước: chỉ theo bút toán và ánh xạ
+    assert await read(other, entity="HAI") == other                         # pháp nhân khác không bị đọc lại
+    with pytest.raises(Invalid, match="không có chi tiết"):
+        await read(plain)
+    second = await read()
+    await put("NHB")
+    await put("NHA")                                                        # sửa rồi sửa lại: trang đọc ở giữa đã khác
+    await stale(second)
+    third = await read()
+    await ok(kt, "acct.set_bank_account", code="NHA", label="Ngân hàng A mới", bank="Ngân hàng A", account_no="0101000111", entity_code=co["main"])
+    await stale(third)
+    await ok(kt, "acct.set_bank_account", code="NHA", label="Ngân hàng A", bank="Ngân hàng A", account_no="0101000111", entity_code=co["main"])
+    code = await _issue(kt, "Khách Cũ Chỉ Có Tên", 1_000_000, issued=today(), due=today())
+    async with db.owner.connection() as c:                                  # khoản lập trước khi có danh mục: chỉ có tên
+        await c.execute("UPDATE acct.receivables SET party_id = NULL WHERE code = %s", (code,))
+    fourth = await read()
+    await ok(system_principal(tid), "acct.link_receivable_parties")
+    await stale(fourth)
+
+
+async def test_detail_edited_in_the_middle_of_one_read_is_refused(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kt = co["kt"]
+    bill = await ok(kt, "acct.record_expense", category="van_phong_ct", amount_vnd=4_000_000, ref=uuid.uuid4().hex[:8])
+    real = ledger_read.describe
+
+    async def describe(ctx: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        got = await real(ctx, rows)
+        await ok(kt, "acct.set_entry_bank_account", journal_id=str(bill["journal_id"]), bank_account="NHB")
+        return got
+
+    monkeypatch.setattr(ledger_read, "describe", describe)
+    with pytest.raises(Conflict, match="cùng lúc"):
+        await _sys(co["tid"], "acct.ledger_lines", since=today(), until=today(), entity_code=co["main"], detail=True)
 
 
 async def test_a_transfer_between_own_accounts_moves_each_balance_but_not_the_total(co: dict[str, Any]) -> None:

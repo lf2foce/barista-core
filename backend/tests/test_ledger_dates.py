@@ -6,6 +6,7 @@ mỗi test một pháp nhân mới khi cần khoá."""
 import ast
 import asyncio
 import dataclasses
+import re
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -83,6 +84,15 @@ def test_every_ledger_call_in_modules_passes_a_posting_date() -> None:
                 if not any(k.arg == "on" for k in node.keywords):
                     missing.append(f"{rel(f)}:{node.lineno}")
     assert seen >= 15 and not missing, missing
+
+
+def test_nothing_edits_the_receivable_facts_the_mark_leaves_out() -> None:
+    """Dấu chi tiết của hợp đồng đọc sổ (``ledger_detail.detail_mark``) không tính mã, nội dung, hạn, bên nợ đã gắn của khoản phải thu vì không lệnh nào sửa
+    chúng. Thêm lệnh sửa một trong các cột này ⇒ phải đưa cột đó vào dấu trước, không thì hai trang của một báo cáo ghép được hai trạng thái."""
+    edits = [" ".join(x.split()) for f in module_files()["acct"] for x in re.findall(r"UPDATE\s+acct\.receivables\s+(?:\w+\s+)?SET\b.*?\bWHERE\b[^\"]*", f.read_text(), re.S)]
+    assert len(edits) > 5
+    touching = [x for x in edits if re.search(r"\b(code|label|due_on|party|party_id)\s*=", x.split("WHERE")[0])]
+    assert touching == ["UPDATE acct.receivables SET party_id = %s, party = %s WHERE party_id IS NULL AND party = %s"]   # có trong dấu: khoản chưa gắn định danh
 
 
 async def test_post_needs_a_date_and_refuses_the_future(co: dict[str, Any]) -> None:
