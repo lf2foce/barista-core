@@ -995,6 +995,7 @@ from barista.kernel import (  # noqa: E402, F401
     document_reader,
     embed_policy,
     form_draft,
+    guided_skills,
     history,
     idempotency_log,
     import_batch,

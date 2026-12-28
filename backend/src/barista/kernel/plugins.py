@@ -54,9 +54,11 @@ async def plugin_apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 @m.query("my_skills", resource=None, title="Kỹ năng", category="core")
 async def my_skills(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    from barista.kernel.guided_skills import cards
+    guided = await cards(ctx)
     skills = await ai_skills.for_role(ctx.conn, ctx.p.role or "")
     tiles = [{"title": s["title"], "subtitle": s["when_to_use"], "badge": "Đang dùng", "tone": "green"} for s in skills]
-    return ui.card("Kỹ năng", [ui.b_tiles(tiles, "Trợ lý của bạn biết làm") if tiles else
+    return ui.card("Kỹ năng", [*guided, ui.b_tiles(tiles, "Trợ lý của bạn biết làm") if tiles else
                                 ui.b_callout("info", "Chưa có kỹ năng nào cho vai của bạn",
                                              "Kỹ năng là cách trợ lý làm một việc hay gặp (soạn báo giá, đối soát…). Quản trị soạn hoặc bật thêm.")],
                    subtitle="Cách trợ lý làm những việc hay gặp của công ty", actions=[ui.act("core.save_skill", "Soạn kỹ năng")])

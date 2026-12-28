@@ -15,13 +15,14 @@
 """
 
 from typing import Any
+from uuid import UUID
 
 from barista.kernel import registry, ui
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Invalid, NotFound
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
-from barista.kernel.skill_specs import DECLARED, INSTALL, KEY, LIST_MAX, MAX_CHARS, TITLE_MAX, WHEN_MAX, lint
+from barista.kernel.skill_specs import DECLARED, INSTALL, KEY, LIST_MAX, MAX_CHARS, TITLE_MAX, WHEN_MAX, WORKFLOWS, lint
 
 STATUS = {"draft": "Nháp", "active": "Đang dùng", "retired": "Ngừng dùng"}
 SOURCE = {"pack": "Mặc định của gói", "company": "Của công ty"}
@@ -55,6 +56,7 @@ class SkillIn(Input):
 
 
 class SkillKey(Input):
+    proposal_id: UUID | None = field("Bản đã xem", None, hidden=True)
     key: str = field("Mã kỹ năng", max_length=60, options_query="core.skill_options")
 
 
@@ -63,6 +65,8 @@ async def save_skill(ctx: Ctx, inp: SkillIn) -> dict[str, Any]:
     """Ghi BẢN NHÁP của một kỹ năng (khoá mới ⇒ phiên bản 1; khoá đã có ⇒ nháp phiên bản kế tiếp, bản đang dùng vẫn chạy tới khi nháp được duyệt).
     Sửa lại nháp đã gửi duyệt ⇒ phải gửi lại. Người sửa cuối là người soạn — không tự duyệt được."""
     key = inp.key.strip().lower()
+    if key in WORKFLOWS or await ctx.val("SELECT 1 FROM core.ai_skills WHERE key=%s AND workflow IS NOT NULL LIMIT 1", (key,)):
+        raise Invalid("Dùng phần thiết lập bằng câu trả lời của gói để sửa quy trình")
     if not KEY.match(key):
         raise Invalid("Mã kỹ năng: chữ thường không dấu, số, gạch dưới (bắt đầu bằng chữ, 2–60 ký tự)")
     if bad := lint(inp.title, inp.when_to_use, inp.instructions, inp.roles, inp.tools):
@@ -99,6 +103,11 @@ async def approve_skill(ctx: Ctx, inp: SkillKey) -> dict[str, Any]:
         raise Invalid("Bản nháp chưa gửi duyệt")
     if d["author_id"] is not None and d["author_id"] == ctx.p.user_id:
         raise Invalid("Người soạn không tự duyệt kỹ năng của mình — nhờ người khác có quyền duyệt")
+    if d["workflow"] is not None:
+        from barista.kernel.guided_skills import available
+        wf = await available(ctx, inp.key)
+        if str(inp.proposal_id) != d["workflow"]["id"] or not wf.validate(d["workflow"]["rules"]):
+            raise Invalid("Bản chờ duyệt đã đổi. Hãy xem lại trong Kỹ năng.")
     _check_tools(list(d["tools"]))
     await _check_roles(ctx, list(d["roles"]))
     await ctx.exec("UPDATE core.ai_skills SET status = 'retired', retired_at = now(), updated_at = now() WHERE key = %s AND status = 'active'", (inp.key,))
@@ -109,6 +118,9 @@ async def approve_skill(ctx: Ctx, inp: SkillKey) -> dict[str, Any]:
 
 @m.command("retire_skill", resource="core.ai_skills", action="manage", title="Ngừng dùng kỹ năng trợ lý", agent="deny", category="setup")
 async def retire_skill(ctx: Ctx, inp: SkillKey) -> dict[str, Any]:
+    if inp.key in WORKFLOWS:
+        from barista.kernel.guided_skills import available
+        await available(ctx, inp.key)
     row = await ctx.one("""UPDATE core.ai_skills SET status = 'retired', retired_at = now(), updated_at = now() WHERE key = %s AND status = 'active'
                            RETURNING version, title""", (inp.key,))
     if row is None:
@@ -192,6 +204,6 @@ async def skill(ctx: Ctx, inp: SkillKey) -> dict[str, Any]:
 async def for_role(conn: Any, role: str) -> list[dict[str, Any]]:
     """Kỹ năng ĐANG DÙNG cho vai (trợ lý đọc mỗi lượt bằng giao dịch của người hỏi — RLS cách ly công ty). Thứ tự xác định (giữ bộ đệm prompt)."""
     cur = await conn.execute("""SELECT key, version, title, when_to_use, instructions, tools FROM core.ai_skills
-                                WHERE status = 'active' AND %s = ANY(roles) ORDER BY key LIMIT %s""", (role, LIST_MAX * 3))
+                                WHERE status = 'active' AND workflow IS NULL AND %s = ANY(roles) ORDER BY key LIMIT %s""", (role, LIST_MAX * 3))
     return list(await cur.fetchall())
 

@@ -203,3 +203,40 @@ async def test_my_month_counts_only_my_own_work() -> None:
     table = next(b["page"] for b in r.output["blocks"] if b["type"] == "table")
     assert {row["id"]: row["now"] for row in table["rows"]}["contacted"] == 0
     assert (await executor.query(sale, "crm.my_month", {"month": "2099-01"})).status != "ok"
+
+
+async def test_guided_rules_are_separate_from_chat_and_bound_to_a_reviewed_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from barista.kernel import ai
+
+    tid, d = await _company()
+    qt, gd, sale = [await seed.who(tid, user, d) for user in ("qt", "gd", "sale1")]
+    other, domain = await _company()
+    outsider = await seed.who(other, "qt", domain)
+    wf = skill_specs.skill_workflow("core", resource="core.ai_skills", title="Thử quy trình", question="Cần theo dõi trường hợp nào?",
+        cases={"late": "Trễ", "early": "Sớm"}, actions={"review": "Xem", "suggest": "Đề xuất việc"}, examples={"late": "Trễ hẹn", "early": "Trước hẹn"})
+
+    async def model(*args: Any, **kw: Any) -> Any:
+        assert not kw.get("tools")
+        return kw["output_type"](issue="ok", changes=[{"case": "late", "action": "suggest"}])
+
+    monkeypatch.setattr(ai, "run", model)
+    try:
+        ask = {"key": wf.key, "goal": "Trễ thì đề xuất việc"}
+        for op in ("core.design_skill", "core.propose_workflow", "core.skill_preview", "core.workflow_state"):
+            assert registry.OPS[op].agent == "deny"
+        assert (await executor.run(sale, "core.design_skill", ask)).status == "denied"
+        first = await _ok(qt, "core.design_skill", ask)
+        assert not (await executor.query(outsider, "core.skill_preview", {"preview_id": first["preview_id"]})).ok
+        await _ok(qt, "core.propose_workflow", {"preview_id": first["preview_id"]})
+        assert not (await executor.run(qt, "core.save_skill", _skill(wf.key))).ok
+        second = await _ok(qt, "core.design_skill", ask)
+        await _ok(qt, "core.propose_workflow", {"preview_id": second["preview_id"]})
+        assert not (await executor.run(gd, "core.approve_skill", {"key": wf.key, "proposal_id": first["preview_id"]})).ok
+        await _ok(gd, "core.approve_skill", {"key": wf.key, "proposal_id": second["preview_id"]})
+        assert await owner_val("SELECT workflow->'rules' FROM core.ai_skills WHERE tenant_id=%s AND key=%s AND status='active'", (tid, wf.key)) == {
+            "early": "review", "late": "suggest"}
+        assert not await owner_val("SELECT count(*) FROM core.ai_skills WHERE tenant_id=%s AND key=%s", (other, wf.key))
+        _, seen = await _turn(qt, "Xem quy trình", ["Dạ."])
+        assert f"ky_nang_{wf.key}" not in seen.instructions_seen[0]
+    finally:
+        del skill_specs.WORKFLOWS[wf.key]

@@ -60,3 +60,60 @@ def declare(key: str, *, title: str, when_to_use: str, roles: tuple[str, ...], i
         raise ValueError(f"kỹ năng {key}: " + "; ".join(bad))
     DECLARED[key] = SkillSpec(key, title.strip(), when_to_use.strip(), tuple(roles), instructions, tuple(tools))
     return (INSTALL, key, {"key": key})
+
+
+@dataclass(frozen=True)
+class Workflow:
+    """A pack owns both vocabularies. The model selects existing keys only. Extra or unrecognised cases fail closed."""
+
+    key: str
+    module: str
+    resource: str
+    title: str
+    question: str
+    cases: dict[str, str]
+    actions: dict[str, str]
+    examples: dict[str, str]
+
+    async def cards(self, ctx: Any) -> list[dict[str, Any]]:
+        from barista.kernel.guided_skills import cards
+        if ctx.module != self.module:
+            return []
+        return await cards(ctx, self.module)
+
+    def validate(self, rules: dict[str, str]) -> bool:
+        return set(rules) == set(self.cases) and all(v in self.actions for v in rules.values())
+
+    def describe(self, rules: dict[str, str]) -> str:
+        return "\n".join(f"{label} → {self.actions[rules[k]]}" for k, label in self.cases.items())
+
+    async def active(self, ctx: Any) -> dict[str, Any] | None:
+        """Only the owning module may resolve this policy. None = never configured. Stopped or incompatible = manual."""
+        if ctx.module != self.module or not ctx.p.can(self.resource, "manage") or ctx.p.system or not ctx.p.user_id:
+            from barista.kernel.errors import Denied
+            raise Denied("Không được đọc quy trình này")
+        row = await ctx.one("""SELECT version, status, workflow FROM core.ai_skills WHERE key = %s AND workflow IS NOT NULL
+                              AND status IN ('active','retired') ORDER BY version DESC LIMIT 1""", (self.key,))
+        if not row:
+            return None
+        rules = row["workflow"]["rules"]
+        if row["status"] != "active" or not self.validate(rules):
+            return {"version": row["version"], "rules": dict.fromkeys(self.cases, "review"), "paused": True}
+        return {"version": row["version"], "rules": rules, "paused": False}
+
+
+WORKFLOWS: dict[str, Workflow] = {}
+
+
+def skill_workflow(module: str, *, resource: str, title: str, question: str, cases: dict[str, str],
+                   actions: dict[str, str], examples: dict[str, str]) -> Workflow:
+    """ADR 0300. Register one bounded interview per module, without exposing commands, recipients or credentials to AI."""
+    key = f"workflow_{module}"
+    if (key in WORKFLOWS or not KEY.fullmatch(key) or not 1 <= len(cases) <= 12 or not 2 <= len(actions) <= 6
+            or "review" not in actions or set(examples) != set(cases)
+            or not all(KEY.fullmatch(k) for k in (*cases, *actions)) or not title.strip() or not question.strip()
+            or len(title) > TITLE_MAX or len(question) > WHEN_MAX):
+        raise ValueError(f"Mẫu quy trình chưa hợp lệ hoặc đã có: {key}")
+    spec = Workflow(key, module, resource, title, question, dict(cases), dict(actions), dict(examples))
+    WORKFLOWS[key] = spec
+    return spec
