@@ -11,6 +11,7 @@ Sổ cái giữ số tổng trên một tài khoản chung (``receivable:custome
 Bút toán đảo đọc theo bút toán GỐC (khoá gốc, phía ngược lại). Phần không suy ra được trả về là "chưa rõ" — báo cáo nêu riêng, không đoán.
 """
 
+import hashlib
 from collections.abc import Iterable
 from datetime import date, timedelta
 from typing import Any, LiteralString
@@ -162,6 +163,25 @@ async def describe(ctx: Ctx, rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     banks = await banks_of(ctx, (r["origin_id"] for r in rows if r["code"] == BANK))
     return [{**NOTHING, **owed.get(r["origin_key"], {})} if r["code"].startswith(RECEIVABLE)
             else {**NOTHING, "bank": banks.get((r["origin_id"], side_of(r["amount_vnd"], r["reversal"])))} if r["code"] == BANK else NOTHING for r in rows]
+
+
+async def detail_mark(ctx: Ctx, entity: UUID | None) -> str:
+    """Dấu của phần chi tiết còn ĐỔI ĐƯỢC mà không có bút toán mới — phần chi tiết của dấu ảnh dữ liệu (``ledger_read``). Đổi khi:
+
+    * tài khoản ngân hàng của một bút toán được ghi hay sửa. Bút toán chỉ nhận tài khoản của chính pháp nhân nó, nên chỉ cần nhìn các dòng thuộc tài khoản của
+      pháp nhân đang đọc: pháp nhân khác thu chi thì dấu không đổi;
+    * tên, ngân hàng, số tài khoản, pháp nhân của một tài khoản ngân hàng được sửa;
+    * khoản phải thu chỉ có tên bên nợ được gắn định danh (``acct.link_receivable_parties``).
+
+    Nội dung, hạn và bên nợ đã gắn của một khoản không có lệnh nào sửa nên không tính (``test_nothing_edits_the_receivable_facts_the_mark_leaves_out``)."""
+    row = await ctx.one(
+        """SELECT (SELECT coalesce(sum(hash_record_extended((e.journal_id, e.side, e.bank_account_id, e.created_at), 0)), 0) FROM acct.bank_entries e
+                   JOIN acct.bank_accounts b ON b.id = e.bank_account_id WHERE %(e)s::uuid IS NULL OR b.entity_id = %(e)s)::text AS entries,
+                  (SELECT coalesce(sum(hash_record_extended((b.id, b.code, b.label, b.bank, b.account_no, b.entity_id), 0)), 0) FROM acct.bank_accounts b)::text AS accounts,
+                  (SELECT coalesce(sum(hash_record_extended(ROW(r.id), 0)), 0) FROM acct.receivables r
+                   WHERE r.party_id IS NULL AND r.party <> '' AND (%(e)s::uuid IS NULL OR r.entity_id = %(e)s))::text AS unnamed""", {"e": entity})
+    assert row is not None
+    return hashlib.sha256(f"{row['entries']}|{row['accounts']}|{row['unnamed']}".encode()).hexdigest()[:16]
 
 
 def has_detail(code: str) -> bool:

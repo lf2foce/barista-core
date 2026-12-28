@@ -1,8 +1,10 @@
 """ADR 0295 — chi tiết của tài khoản sổ cái dùng chung: dòng phải thu về đúng khách / khoản / hạn, tiền gửi về đúng tài khoản ngân hàng; tổng các phần luôn
 bằng số dư tài khoản, phần chưa rõ nêu riêng. Và gói lập sổ được hỏi trước khi khoá kỳ. Dữ liệu giả, Postgres thật, công ty thử riêng."""
 
+import asyncio
 import uuid
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
@@ -14,10 +16,12 @@ from barista import seed
 from barista.db import db
 from barista.kernel import executor, registry
 from barista.kernel.clock import today
+from barista.kernel.errors import Conflict, Invalid
 from barista.kernel.principal import Principal, elevate, system_principal
+from barista.modules.acct import ledger_read
 from barista.modules.acct.ledger_detail import BANK, receivable_ref, side_of
 from tests import money_source
-from tests.conftest import Who, approved, ok, owner_val, q
+from tests.conftest import Who, approved, edge, ok, owner_val, q
 
 DOMAIN = "chitietso.demo"
 
@@ -242,6 +246,66 @@ async def test_an_unknown_bank_account_is_reported_and_can_be_filled_in(co: dict
     assert row["NHA"]["book_vnd"] == (await _banks(co))["NHA"]
 
 
+async def test_a_token_with_detail_goes_stale_when_only_the_detail_changes(co: dict[str, Any]) -> None:
+    """Ghi tài khoản ngân hàng cho bút toán cũ không thêm bút toán nào nhưng đổi chi tiết: trang sau không được ghép với trang trước."""
+    kt, tid = co["kt"], co["tid"]
+    await ok(kt, "acct.set_category", code="van_phong_ct", direction="out", label="Thuê văn phòng", account="expense:thue_van_phong_ct")
+    bill = await ok(kt, "acct.record_expense", category="van_phong_ct", amount_vnd=4_000_000, ref=uuid.uuid4().hex[:8])
+
+    async def read(token: str = "", *, detail: bool = True, entity: str = co["main"]) -> str:
+        """Một báo cáo đọc số dư rồi đọc dòng: cả hai lần nhận cùng token."""
+        one = await _sys(tid, "acct.ledger_balances", on=today(), entity_code=entity, detail=detail, snapshot=token)
+        two = await _sys(tid, "acct.ledger_lines", since=today(), until=today(), entity_code=entity, detail=detail, snapshot=token or one["snapshot"]["token"])
+        assert ("detail" in one["snapshot"]) is detail
+        return two["snapshot"]["token"]
+
+    async def stale(token: str) -> None:
+        for name, day in (("acct.ledger_balances", {"on": today()}), ("acct.ledger_lines", {"since": today(), "until": today()})):
+            with pytest.raises(Conflict, match="đã đổi"):
+                await _sys(tid, name, **day, entity_code=co["main"], detail=True, snapshot=token)
+
+    async def put(account: str) -> None:
+        await ok(kt, "acct.set_entry_bank_account", journal_id=str(bill["journal_id"]), bank_account=account)
+
+    plain, other, first = await read(detail=False), await read(entity="HAI"), await read()
+    assert await read(first) == first                                       # chưa đổi gì ⇒ đọc tiếp được
+    await put("NHA")
+    await stale(first)
+    assert await read(plain, detail=False) == plain == await read(first, detail=False)   # không lấy chi tiết ⇒ như trước: chỉ theo bút toán và ánh xạ
+    assert await read(other, entity="HAI") == other                         # pháp nhân khác không bị đọc lại
+    with pytest.raises(Invalid, match="không có chi tiết"):
+        await read(plain)
+    second = await read()
+    await put("NHB")
+    await put("NHA")                                                        # sửa rồi sửa lại: trang đọc ở giữa đã khác
+    await stale(second)
+    third = await read()
+    await ok(kt, "acct.set_bank_account", code="NHA", label="Ngân hàng A mới", bank="Ngân hàng A", account_no="0101000111", entity_code=co["main"])
+    await stale(third)
+    await ok(kt, "acct.set_bank_account", code="NHA", label="Ngân hàng A", bank="Ngân hàng A", account_no="0101000111", entity_code=co["main"])
+    code = await _issue(kt, "Khách Cũ Chỉ Có Tên", 1_000_000, issued=today(), due=today())
+    async with db.owner.connection() as c:                                  # khoản lập trước khi có danh mục: chỉ có tên
+        await c.execute("UPDATE acct.receivables SET party_id = NULL WHERE code = %s", (code,))
+    fourth = await read()
+    await ok(system_principal(tid), "acct.link_receivable_parties")
+    await stale(fourth)
+
+
+async def test_detail_edited_in_the_middle_of_one_read_is_refused(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kt = co["kt"]
+    bill = await ok(kt, "acct.record_expense", category="van_phong_ct", amount_vnd=4_000_000, ref=uuid.uuid4().hex[:8])
+    real = ledger_read.describe
+
+    async def describe(ctx: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        got = await real(ctx, rows)
+        await ok(kt, "acct.set_entry_bank_account", journal_id=str(bill["journal_id"]), bank_account="NHB")
+        return got
+
+    monkeypatch.setattr(ledger_read, "describe", describe)
+    with pytest.raises(Conflict, match="cùng lúc"):
+        await _sys(co["tid"], "acct.ledger_lines", since=today(), until=today(), entity_code=co["main"], detail=True)
+
+
 async def test_a_transfer_between_own_accounts_moves_each_balance_but_not_the_total(co: dict[str, Any]) -> None:
     kt = co["kt"]
     was = await _banks(co)
@@ -312,23 +376,39 @@ async def test_a_payout_without_a_bank_account_goes_through_and_the_statement_fi
             await ok(kt, "acct.set_bank_account", code=c, label=c, active=False, entity_code=entity)
 
 
-async def test_wrong_books_stop_the_lock_and_missing_data_only_warns(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    kt, asked = co["kt"], []
-    found: dict[str, list[str]] = {"block": ["Nợ và Có lệch 5.000 đ"], "warn": ["3 bút toán chưa rõ khách"]}
+def _guard(monkeypatch: pytest.MonkeyPatch, answer: Callable[[dict[str, Any]], Awaitable[dict[str, list[str]]]]) -> None:
+    """Thế một gói lập sổ cắm vào ``acct.period_lock_guard``."""
     real = executor.Ctx.plugs
 
     async def plugs(self: Any, point: str, /, *, system: bool = False, **inp: Any) -> list[Any]:
-        if point != "acct.period_lock_guard":
-            return await real(self, point, system=system, **inp)
-        asked.append(inp)
-        return [found]
+        return [await answer(inp)] if point == "acct.period_lock_guard" else await real(self, point, system=system, **inp)
 
     monkeypatch.setattr(executor.Ctx, "plugs", plugs)
+
+
+async def _locked(eid: UUID) -> date | None:
+    return await owner_val("SELECT locked_through FROM ledger.period_locks WHERE entity_id = %s ORDER BY id DESC LIMIT 1", (eid,))
+
+
+async def _new_entity(co: dict[str, Any], code: str) -> UUID:
+    await ok(await seed.who(co["tid"], "admin", DOMAIN), "admin.upsert_entity", code=code, name=f"Pháp nhân {code}")
+    return await owner_val("SELECT id FROM core.legal_entities WHERE tenant_id = %s AND code = %s", (co["tid"], code))
+
+
+async def test_wrong_books_stop_the_lock_and_missing_data_only_warns(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kt, asked = co["kt"], []
+    found: dict[str, list[str]] = {"block": ["Nợ và Có lệch 5.000 đ"], "warn": ["3 bút toán chưa rõ khách"]}
+
+    async def answer(inp: dict[str, Any]) -> dict[str, list[str]]:
+        asked.append(inp)
+        return found
+
+    _guard(monkeypatch, answer)
     d1, d2 = today() - timedelta(days=45), today() - timedelta(days=40)
     eid = await owner_val("SELECT id FROM core.legal_entities WHERE tenant_id = %s AND code = 'HAI'", (co["tid"],))
 
     async def locked() -> date | None:
-        return await owner_val("SELECT locked_through FROM ledger.period_locks WHERE entity_id = %s ORDER BY id DESC LIMIT 1", (eid,))
+        return await _locked(eid)
 
     r = await executor.run(kt, "acct.lock_period", {"entity_code": "HAI", "locked_through": d1.isoformat()})
     assert r.status == "invalid" and "lệch 5.000" in (r.error or "") and await locked() is None
@@ -342,3 +422,67 @@ async def test_wrong_books_stop_the_lock_and_missing_data_only_warns(co: dict[st
     found["block"] = []
     out = await ok(kt, "acct.lock_period", entity_code="HAI", locked_through=d2.isoformat())   # chỉ thiếu dữ liệu ⇒ vẫn khoá, câu trả lời nêu ra
     assert await locked() == d2 and "chưa rõ khách" in out["summary"] and asked[-1]["since"] == d1 + timedelta(days=1)
+
+
+@pytest.mark.parametrize("books_are_fine", [True, False])
+async def test_an_entry_started_while_the_books_are_checked_never_lands_in_the_locked_period(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+                                                                                             books_are_fine: bool) -> None:
+    """Hai giao dịch thật cùng lúc: chi phí ghi lùi bắt đầu đúng lúc gói đang kiểm sổ. Nó phải CHỜ: khoá được thì bị từ chối, không khoá thì ghi bình thường."""
+    kt, on = co["kt"], today() - timedelta(days=3)
+    await ok(kt, "acct.set_category", code="van_phong_ct", direction="out", label="Thuê văn phòng", account="expense:thue_van_phong_ct")
+    code = "SS1" if books_are_fine else "SS2"
+    eid = await _new_entity(co, code)
+    posting: list[asyncio.Task[executor.Result]] = []
+
+    async def answer(inp: dict[str, Any]) -> dict[str, list[str]]:
+        posting.append(asyncio.create_task(executor.run(kt, "acct.record_expense", {
+            "category": "van_phong_ct", "amount_vnd": 8_000_000, "ref": uuid.uuid4().hex[:8], "entity_code": code, "bill_on": on.isoformat()})))
+        for _ in range(500):   # tới khi chi phí đứng chờ khoá (hoặc lọt qua)
+            if posting[0].done() or await owner_val("""SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                                                       WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted"""):
+                break
+            await asyncio.sleep(0.02)
+        assert not posting[0].done()
+        return {"block": [] if books_are_fine else ["Nợ và Có lệch 5.000 đ"], "warn": []}
+
+    _guard(monkeypatch, answer)
+    lock = await executor.run(kt, "acct.lock_period", {"entity_code": code, "locked_through": today().isoformat()})
+    late = await posting[0]
+    entries = await owner_val("SELECT count(*) FROM ledger.journals WHERE entity_id = %s", (eid,))
+    if books_are_fine:
+        assert (lock.status, late.status, entries) == ("ok", "invalid", 0) and "Kỳ đã khoá" in (late.error or "")
+    else:
+        assert (lock.status, late.status, entries) == ("invalid", "ok", 1) and await _locked(eid) is None
+
+
+async def test_an_approved_lock_asks_again_and_refuses_errors_the_approver_did_not_see(co: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kt, gd = co["kt"], await seed.who(co["tid"], "giamdoc", DOMAIN)
+    found = ["Nợ và Có lệch 5.000 đ", "Quỹ tiền mặt dư Có 30 đ"]
+    held: list[int] = []
+
+    async def answer(inp: dict[str, Any]) -> dict[str, list[str]]:
+        held.append(await owner_val("""SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database()
+                                       AND l.locktype = 'advisory' AND l.mode = 'ExclusiveLock' AND l.granted
+                                       AND (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('ledger.period_lock:' || %s::text, 0)""", (inp["entity_id"],)))
+        return {"block": list(found), "warn": []}
+
+    _guard(monkeypatch, answer)
+    eid, d = await _new_entity(co, "DUY"), today() - timedelta(days=30)
+
+    async def ask() -> str:
+        r = await executor.run(kt, "acct.lock_period", {"entity_code": "DUY", "locked_through": d.isoformat(), "override_reason": "Đã báo kiểm toán"})
+        assert r.status == "pending_approval"
+        return str(r.approval_id)
+
+    async def decide(aid: str) -> dict[str, Any]:
+        return await ok(edge(gd), "core.decide", approval_id=aid, approve=True)
+
+    aid = await ask()
+    found[1] = "Quỹ tiền mặt dư Có 900 đ"                                  # cùng loại lỗi nhưng số đã đổi sau khi xin ⇒ người duyệt chưa thấy
+    out = await decide(aid)
+    assert out["status"] == "failed" and "1 lỗi chưa có trên phiếu" in out["error"] and "900" in out["error"] and "5.000" not in out["error"]
+    assert await _locked(eid) is None
+    aid = await ask()
+    del found[1]                                                           # sửa bớt trong lúc chờ duyệt ⇒ vẫn khoá
+    assert (await decide(aid))["status"] == "executed" and await _locked(eid) == d
+    assert held == [1, 1, 1, 1]                                            # lần xin và lần duyệt đều hỏi khi đang giữ khoá của pháp nhân
