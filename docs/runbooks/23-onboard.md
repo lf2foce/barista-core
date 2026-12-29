@@ -258,7 +258,9 @@ Thứ tự trong buổi:
    trong buổi.
 3. Đọc biên bản lượt cuối; còn lệch thì ký (hoặc sửa → chạy lại lượt cuối). Lượt cuối **mới nhất** là lượt được xét. Sau lượt
    cuối đừng nạp thêm gì: nạp thêm là phải chạy lại lượt cuối và đối chiếu, ký lại.
-4. Ghi số dư đầu kỳ tại ngày cắt (gói Tài chính: Kế toán › Số dư đầu kỳ, khớp tổng kiểm) — đánh dấu việc của gói.
+4. Ghi số dư đầu kỳ tại ngày cắt (gói Tài chính: Kế toán › Số dư đầu kỳ, khớp tổng kiểm) — đánh dấu việc của gói. Tài khoản đã có số từ lịch sử nạp mà số đó
+   chưa đủ (thường chỉ có tiền vào, chưa có tiền ra): nhập số dư ĐÚNG theo sổ cũ, tiền gửi mỗi tài khoản ngân hàng một dòng, tài khoản "chờ khớp số dư đầu kỳ"
+   ghi 0, rồi bật "Chốt cả tài khoản đã có số trên sổ". Chạy thử trước để xem từng tài khoản đổi từ số nào sang số nào.
 5. Kiểm im trên bản sao DB (`scripts/check_quiet_after_load.py` in `IM`) — đánh dấu `base.quiet_check`.
 6. Họp go / no-go — đánh dấu `base.go_no_go` kèm biên bản.
 7. **Chủ tài khoản** bấm **Chuyển sang Barista** (ngày chuyển = ngày đầu làm việc trên Barista).

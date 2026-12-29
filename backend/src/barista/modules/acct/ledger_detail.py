@@ -113,6 +113,20 @@ async def tag_bank(ctx: Ctx, journal_id: UUID, side: str, bank_account_id: UUID 
                        (journal_id, side, bank_account_id))
 
 
+async def _bank_settled(ctx: Ctx, entity: UUID, on: date, key: str) -> bool:
+    """Bút toán nằm trong đoạn mà số dư từng ngân hàng đã CHỐT theo sổ cũ (``acct.open_balances`` với ``match_books``): phần chưa rõ tài khoản của đoạn đó đã
+    tất toán, điền tài khoản thêm là tính hai lần. Bút toán của chính lô đầu kỳ thì không."""
+    return not key.startswith("acct.opening_batch") and bool(await ctx.val(
+        """SELECT 1 FROM acct.opening_batches b JOIN acct.opening_lines l ON l.batch_id = b.id WHERE b.status = 'posted' AND b.entity_id = %s AND b.cut_on >= %s
+           AND l.account = %s AND l.before_vnd <> 0 LIMIT 1""", (entity, on, BANK)))
+
+
+async def _tag_late(ctx: Ctx, entity: UUID, journal_id: UUID, side: str, bank_account_id: UUID) -> None:
+    j = await ledger.entry(ctx, journal_id)
+    if j is not None and not await _bank_settled(ctx, entity, j["posted_on"], j["key"]):
+        await tag_bank(ctx, journal_id, side, bank_account_id)
+
+
 async def tag_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank_account_id: UUID) -> None:
     """Dòng tiền ra vừa nạp mang mã giao dịch của khoản chi đã ghi mà chưa rõ tài khoản ⇒ điền theo sao kê; khoản đã ghi tài khoản thì giữ."""
     who = (entity, bank_ref.strip())
@@ -123,7 +137,7 @@ async def tag_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank_account
         if j := await ledger.journal(ctx, f"{'acct.payout' if r['kind'] == 'payout' else 'acct.remit_paid'}:{r['id']}"):
             found.append(j["id"])
     for jid in found:
-        await tag_bank(ctx, jid, "out", bank_account_id)
+        await _tag_late(ctx, entity, jid, "out", bank_account_id)
 
 
 async def tag_receipt_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank_account_id: UUID) -> None:
@@ -139,7 +153,7 @@ async def tag_receipt_from_statement(ctx: Ctx, entity: UUID, bank_ref: str, bank
         return
     await ctx.exec("UPDATE acct.bank_lines SET bank_account_id = %s WHERE id = %s", (bank_account_id, lid))
     if j:
-        await tag_bank(ctx, j["id"], "in", bank_account_id)
+        await _tag_late(ctx, entity, j["id"], "in", bank_account_id)
 
 
 async def banks_of(ctx: Ctx, journals: Iterable[UUID]) -> dict[tuple[UUID, str], dict[str, Any]]:
@@ -238,6 +252,8 @@ async def set_entry_bank_account(ctx: Ctx, inp: EntryBank) -> dict[str, Any]:
     if not inp.bank_account.strip() or new is None:
         raise Invalid("Chọn tài khoản ngân hàng")
     old = await ctx.val("SELECT bank_account_id FROM acct.bank_entries WHERE journal_id = %s AND side = %s FOR UPDATE", (j["id"], side))
+    if old != new and await _bank_settled(ctx, j["entity_id"], j["posted_on"], j["key"]):
+        raise Invalid("Số dư từng tài khoản ngân hàng của đoạn này đã chốt ở lô đầu kỳ — sai thì đảo lô rồi chốt lại")
     if old is not None and old != new:
         if msg := await locked_message(ctx, j["entity_id"], j["posted_on"]):
             raise Invalid(msg)

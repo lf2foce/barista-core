@@ -291,16 +291,16 @@ async def account_map(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     names = {o["value"]: o["label"] for o in await ledger_account_options(ctx, NoInput())}   # tên người đọc — mã chỉ là giá trị
     rows = [{**r, "name": names.get(r["ledger_prefix"]) or f"Cả nhóm {GROUP_NAMES.get(r['ledger_prefix'], r['ledger_prefix'])}"}
             for r in await ctx.all("SELECT ledger_prefix AS id, ledger_prefix, misa_account, label FROM acct.account_map ORDER BY ledger_prefix")]
-    return ui.table(rows, [ui.col("name", "Tài khoản trong Barista"), ui.col("misa_account", "Tài khoản MISA"),
+    return ui.table(rows, [ui.col("name", "Tài khoản trong Barista"), ui.col("misa_account", "Số hiệu kế toán"),
                            ui.col("label", "Ghi chú", width=300)], title="Ánh xạ tài khoản",
-                    note="Mỗi tài khoản trong Barista ứng với một số tài khoản khi xuất sang MISA. Một tiền tố (vd “wallet”) áp cho mọi tài khoản con cùng tiền tố. Giá trị mặc định là GIẢ ĐỊNH — kế toán xác nhận theo hệ thống "
+                    note="Mỗi tài khoản trong Barista ứng với một số hiệu kế toán, dùng chung cho sổ sách, báo cáo và tệp xuất sang MISA. Một tiền tố (vd “wallet”) áp cho mọi tài khoản con cùng tiền tố. Giá trị mặc định là GIẢ ĐỊNH — kế toán xác nhận theo hệ thống "
                          "tài khoản đang dùng.")
 
 
 class SetMap(Input):
     ledger_prefix: str = field("Tài khoản trong Barista", options_query="acct.ledger_account_options", example="expense:marketing", max_length=60,
                                aliases=("Tài khoản sổ cái",))
-    misa_account: str = field("Số tài khoản bên MISA", example="641", max_length=8, aliases=("Tài khoản MISA",))
+    misa_account: str = field("Số hiệu kế toán", example="641", max_length=8, aliases=("Tài khoản MISA", "Số tài khoản bên MISA"))
     label: str = field("Ghi chú", "", max_length=200)
 
 

@@ -17,6 +17,9 @@ sổ gói đã kiểm đúng là sổ bị khoá. Gói chỉ được ĐỌC tro
   ``callers=`` của ``acct.issue_receivable`` / ``recognize_payable`` / ``prepare_payout``; không bao giờ ``acct``). Thành dòng sổ phụ nguồn
   ``<miền>.opening`` ⇒ chỉ cấn trừ của đúng miền thấy. Rào theo (pháp nhân, miền): đã có đầu kỳ, hoặc miền đã có dòng sổ phụ ngày ≤ D ⇒ từ chối.
 * SỐ DƯ TÀI KHOẢN (tiền, tạm ứng chung, giữ hộ…) — rào theo (pháp nhân, tài khoản): đã có bút toán ngày ≤ D, hoặc đã có đầu kỳ ⇒ từ chối.
+  Trừ khi lô bật ``match_books`` (CHỐT SỐ DƯ, 29/12/2026): lịch sử nạp từ hệ cũ thường chỉ có một chiều (tiền vào, không có tiền ra) nên tài khoản đã có số mà
+  số đó sai. Dòng vẫn là số dư ĐÚNG tại D; sổ chỉ ghi phần chênh so với số đang có (``before_vnd``) ⇒ không cộng trùng. Áp cho tài sản / nợ / vốn không có sổ phụ
+  và tài khoản CƠ CHẾ mà gói treo chờ khớp đầu kỳ (``ledger.MECHANISM``, thường về 0); tiền gửi phải theo từng tài khoản ngân hàng.
 Mỗi dòng một bút toán nguồn ``acct.opening_batch`` đối ứng ``equity:opening`` (KHÔNG dùng ``acct.opening`` — nguồn đó là mốc ví 0104, mọi module
 cấn trừ được). Lô "đủ" phải khớp TỔNG KIỂM khai trong lô (bảng cân đối sổ cũ); lô "một phần" được lệch, kèm lý do. Sửa = mở kỳ (duyệt) → đảo lô →
 ghi lại → khoá. Chỉ VND.
@@ -55,7 +58,7 @@ from barista.api import (
 from barista.kernel import ledger, registry
 from barista.modules.acct import G_BOOK, m
 from barista.modules.acct.common import CODE_ALPHABET, locked_message, own_number
-from barista.modules.acct.ledger_detail import BANK, bank_for, side_of, tag_bank
+from barista.modules.acct.ledger_detail import BANK, bank_for, side_of, split_balances, tag_bank
 
 EQUITY = "equity:opening"
 SOURCE = "acct.opening_batch"   # nguồn bút toán sổ cái của mọi dòng đầu kỳ (và bút toán đảo lô)
@@ -80,6 +83,11 @@ def _account_ok(code: str) -> bool:
     if code in CONTROLLED_EXACT or code.startswith(CONTROLLED):
         return False
     return code in ledger.ACCOUNTS or own_number(code) is not None or bool(re.fullmatch(r"(held|deposit):[a-z0-9_-]+", code))
+
+
+def _pending(code: str) -> bool:
+    """Tài khoản CƠ CHẾ là tài sản / nợ: gói tự ghi lúc nạp lịch sử, treo tới khi kế toán chốt số dư — chỉ nhận dòng của lô ``match_books``."""
+    return code in ledger.MECHANISM and ledger.ACCOUNTS[code][1] in ("asset", "liability")
 
 
 # ── Khoá kỳ ──
@@ -256,7 +264,7 @@ class OpeningLine(Input):
     party: str = field("Bên trả", "", max_length=300, help="Phải thu: tên bên còn nợ (chọn bên trong danh mục ở ô “Bên nhận” nếu đã có; chỉ có tên thì hệ thống tìm / tạo bên theo tên)")
     label: str = field("Diễn giải", max_length=300, example="Số dư tiền gửi ngân hàng")
     ref: str = field("Số chứng từ gốc", "", max_length=60, group="Thêm chi tiết", help="Phải thu: dùng làm mã khoản nếu đúng dạng (chữ in hoa / số, 4–41 ký tự)")
-    debit_vnd: Money | None = field("Dư Nợ", None, example="120.000.000", help="Tài sản / phải thu / đang ứng")
+    debit_vnd: Money | None = field("Dư Nợ", None, example="120.000.000", help="Tài sản / phải thu / đang ứng. Tài khoản phải hết số dư: ghi 0")
     credit_vnd: Money | None = field("Dư Có", None, help="Nợ phải trả / vốn")
     currency: str = field("Loại tiền", "VND", max_length=3, group="Thêm chi tiết", help="Chỉ VND — dòng tiền tệ khác bị từ chối, không tự quy đổi")
     issued_on: Day | None = field("Ngày phát sinh", None, help="Khoản còn mở: ngày phát sinh gốc (bắt buộc)")
@@ -276,7 +284,8 @@ async def add_opening_line(ctx: Ctx, inp: OpeningLine) -> dict[str, Any]:
     if (inp.currency or "VND").strip().upper() != "VND":
         raise Invalid(f"Chỉ nhận số dư VND (dòng {inp.label}: {inp.currency}) — không tự quy đổi")
     debit, credit = inp.debit_vnd or 0, inp.credit_vnd or 0
-    if debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
+    zero = inp.kind == "account" and not debit and not credit and 0 in (inp.debit_vnd, inp.credit_vnd)   # gõ rõ số 0: chốt tài khoản về hết số dư
+    if debit < 0 or credit < 0 or ((debit > 0) == (credit > 0) and not zero):
         raise Invalid("Mỗi dòng ghi đúng một bên: Dư Nợ hoặc Dư Có (số dương)")
     account, domain = inp.account.strip(), inp.domain.strip().lower()
     if inp.kind == "account" and re.fullmatch(r"[0-9]{3,8}", account):   # số hiệu ⇒ tài khoản riêng của công ty (theo đối tượng khi có tên bên)
@@ -285,7 +294,7 @@ async def add_opening_line(ctx: Ctx, inp: OpeningLine) -> dict[str, Any]:
     if inp.kind == "account":
         if domain:
             raise Invalid("Dòng số dư tài khoản không khai miền — miền chỉ dành cho khoản còn mở theo bên")
-        if not _account_ok(account):
+        if not _account_ok(account) and not _pending(account):
             raise Invalid(f"Tài khoản {account or '(trống)'} không nhận số dư đầu kỳ trực tiếp — tài khoản chưa khai, hoặc có sổ phụ "
                           "(phải thu / phải trả / ứng: nhập thành khoản còn mở theo bên)")
     else:
@@ -369,13 +378,15 @@ class OpenBalances(Input):
     control_credit_vnd: Money | None = field("Tổng kiểm: tổng Dư Có", None, group="Kiểm tổng với sổ cũ")
     control_equity_vnd: Money | None = field("Tổng kiểm: chênh Nợ − Có (vốn chủ sở hữu)", None, help="Khai thay cho cặp tổng Nợ / Có", group="Kiểm tổng với sổ cũ")
     difference_reason: str = field("Lý do chênh lệch", "", max_length=500, help="Lô một phần lệch tổng kiểm: bắt buộc", group="Kiểm tổng với sổ cũ")
+    match_books: bool = field("Chốt cả tài khoản đã có số trên sổ", False, group="Thêm chi tiết",
+                              help="Dùng khi lịch sử nạp từ hệ cũ chưa đủ (vd chỉ có tiền vào): nhập số dư đúng, hệ thống chỉ ghi phần chênh")
     more_history_later: bool = field("Còn miền sẽ nạp lịch sử sau", False, group="Thêm chi tiết",
                                      help="Có ⇒ mặc định KHÔNG khoá kỳ sau khi ghi (miền nạp sau có ngày gốc trước D)")
     lock_after: bool | None = field("Khoá kỳ tới ngày cắt sau khi ghi", None, group="Thêm chi tiết", help="Để trống = khoá, trừ khi còn miền nạp lịch sử sau")
     dry_run: bool = field("Chạy thử", False, group="Thêm chi tiết", help="Kiểm đủ mọi luật rồi bỏ, không ghi gì")
 
 
-async def _check_fences(ctx: Ctx, rows: list[dict[str, Any]], eid: UUID, cut: date) -> None:
+async def _check_fences(ctx: Ctx, rows: list[dict[str, Any]], eid: UUID, cut: date, match: bool) -> None:
     accounts = [r["account"] for r in rows if r["kind"] == "account"]
     slots = [(r["account"], r["bank_account_id"]) for r in rows if r["kind"] == "account"]   # tiền gửi: mỗi tài khoản ngân hàng một dòng (0295)
     if dup := sorted({a for a, b in slots if slots.count((a, b)) > 1 or (b is None and accounts.count(a) > 1)}):
@@ -386,8 +397,11 @@ async def _check_fences(ctx: Ctx, rows: list[dict[str, Any]], eid: UUID, cut: da
                WHERE b.status = 'posted' AND b.entity_id = %s AND l.kind = 'account' AND l.account = ANY(%s)""", (eid, accounts))}
         if had:
             raise Invalid(f"Tài khoản đã có số dư đầu kỳ: {', '.join(sorted(had))}")
-        if active := await ledger.accounts_active_through(ctx, accounts, eid, cut):
-            raise Invalid(f"Tài khoản đã có bút toán đến ngày {cut:%d/%m/%Y}: {', '.join(sorted(active))} — số đầu kỳ sẽ cộng trùng")
+        if not match and (active := await ledger.accounts_active_through(ctx, accounts, eid, cut)):
+            raise Invalid(f"Tài khoản đã có bút toán đến ngày {cut:%d/%m/%Y}: {', '.join(sorted(active))} — số đầu kỳ sẽ cộng trùng. "
+                          "Số trên sổ chưa đúng thì bật “Chốt cả tài khoản đã có số trên sổ” để chỉ ghi phần chênh")
+        if not match and (only := sorted({r["account"] for r in rows if r["kind"] == "account" and (_pending(r["account"]) or not r["debit_vnd"] + r["credit_vnd"])})):
+            raise Invalid(f"Dòng số dư 0 hoặc tài khoản chờ khớp ({', '.join(only)}) chỉ ghi được khi bật “Chốt cả tài khoản đã có số trên sổ”")
     for domain in sorted({r["domain"] for r in rows if r["kind"] != "account"}):
         if domain not in set().union(*(domains(k) for k in {r["kind"] for r in rows if r["domain"] == domain})):
             raise Invalid(f"Miền “{domain}” không còn hợp lệ")
@@ -404,6 +418,46 @@ async def _check_fences(ctx: Ctx, rows: list[dict[str, Any]], eid: UUID, cut: da
             {"d": domain, "o": opening, "e": eid, "c": cut})
         if hist:
             raise Invalid(f"Miền “{domain}” đã có khoản ngày đến {cut:%d/%m/%Y} trong sổ — miền mang lịch sử thì không ghi đầu kỳ (ghi đôi)")
+
+
+async def _match(ctx: Ctx, code: str, rows: list[dict[str, Any]], eid: UUID, cut: date) -> list[str]:
+    """Lô chốt số dư: điền ``before_vnd`` (số đang có trên sổ hết ngày ``cut``) cho từng dòng số dư, để ``_post_line`` chỉ ghi phần chênh. Trả chữ
+    "tên: số trên sổ → số đúng" cho người ghi xem. Gọi khi ĐANG giữ ``ledger.hold_period`` — số đọc ra không đổi trước khi ghi.
+
+    Tiền gửi chốt theo TỪNG tài khoản ngân hàng: mọi tài khoản đang có số phải có dòng; phần lịch sử chưa rõ tài khoản nào thì tất toán bằng một dòng 0
+    thêm vào lô (phần đó đã nằm trong số dư đúng của các tài khoản, để lại là tính hai lần)."""
+    books = {r["code"]: r for r in await ledger.balances_on(ctx, cut, eid)}
+    mine = [r for r in rows if r["kind"] == "account"]
+    for r in mine:
+        got = books.get(r["account"])
+        if got and got["kind"] in ("revenue", "expense"):
+            raise Invalid(f"{got['name']}: doanh thu, chi phí không chốt số dư (số trên sổ là luỹ kế nhiều năm) — sửa bằng nghiệp vụ hoặc phiếu kế toán")
+        r["before_vnd"] = int(got["balance"]) if got else 0
+    if cash := [r for r in mine if r["account"] == BANK]:
+        parts = {(p["bank"] or {}).get("code", ""): int(p["balance"]) for p in await split_balances(ctx, cut, eid) if p["code"] == BANK}
+        known = {b["id"]: b for b in await ctx.all("SELECT id, code, label FROM acct.bank_accounts WHERE entity_id = %s", (eid,))}
+        for r in cash:
+            r["bank_account_id"] = r["bank_account_id"] or await bank_for(ctx, eid)
+            if r["bank_account_id"] is None:
+                raise Invalid("Chốt tiền gửi phải theo từng tài khoản ngân hàng — khai tài khoản ở Kế toán › Tài khoản ngân hàng, rồi mỗi tài khoản một dòng")
+            if (bank := known.get(r["bank_account_id"])) is None:
+                raise Invalid(f"Tài khoản ngân hàng của dòng “{r['label']}” thuộc pháp nhân khác")
+            r["before_vnd"] = parts.pop(bank["code"], 0)
+        unknown = parts.pop("", 0)
+        if parts:
+            names = {b["code"]: b["label"] or b["code"] for b in known.values()}
+            raise Invalid(f"Thiếu dòng cho tài khoản ngân hàng đang có số trên sổ: {', '.join(names.get(c, c) for c in sorted(parts))} (đã hết tiền thì ghi 0)")
+        if unknown:
+            extra = await ctx.one("""INSERT INTO acct.opening_lines (batch, kind, account, label, created_by)
+                                     VALUES (%s, 'account', %s, 'Lịch sử chưa rõ tài khoản ngân hàng', core.me()) RETURNING *""", (code, BANK))
+            assert extra is not None
+            rows.append({**extra, "before_vnd": unknown, "untagged": True})
+    return [f"{r['label']}: trên sổ {_side(r['before_vnd'])}, đúng {_side(r['debit_vnd'] - r['credit_vnd'])}"
+            for r in rows if r["kind"] == "account" and r["before_vnd"]]
+
+
+def _side(amount: int) -> str:
+    return f"dư {'Nợ' if amount > 0 else 'Có'} {dong(abs(amount))}" if amount else "0"
 
 
 def _control(inp: OpenBalances, debit: int, credit: int) -> int:
@@ -446,7 +500,10 @@ async def _post_line(ctx: Ctx, batch: dict[str, Any], n: int, r: dict[str, Any])
 
     key = f"{SOURCE}:{batch['id']}:{n}"
     memo = f"Đầu kỳ {batch['code']}: {r['label']}"
-    amount = r["debit_vnd"] - r["credit_vnd"]   # dương = Nợ
+    amount = r["debit_vnd"] - r["credit_vnd"] - r["before_vnd"]   # dương = Nợ; tài khoản đã có số ⇒ chỉ phần chênh
+    if not amount:   # số trên sổ đã đúng: dòng thuộc lô, không có bút toán
+        await ctx.exec("UPDATE acct.opening_lines SET batch_id = %s, before_vnd = %s WHERE id = %s", (batch["id"], r["before_vnd"], r["id"]))
+        return ""
     pid: UUID | None = None
     if r["kind"] == "account":
         if r["account"] not in ledger.ACCOUNTS and own_number(r["account"]) is None:   # held:… / deposit:… theo đối tượng
@@ -481,11 +538,11 @@ async def _post_line(ctx: Ctx, batch: dict[str, Any], n: int, r: dict[str, Any])
     # ngày hạch toán = ngày cắt D của lô (trigger khoá kỳ kiểm D > mốc)
     jid = (await ledger.post(ctx, key=key, memo=memo, source=SOURCE, ref=batch["code"], entity=batch["entity_id"], on=batch["cut_on"],
                             lines=[(control, amount), (EQUITY, -amount)])).journal_id
-    if control == BANK:
+    if control == BANK and not r.get("untagged"):
         await tag_bank(ctx, jid, side_of(amount), r["bank_account_id"] or await bank_for(ctx, batch["entity_id"]))
     if pid is not None:
         await ctx.exec("UPDATE acct.payables SET journal_id = %s WHERE id = %s", (jid, pid))
-    await ctx.exec("UPDATE acct.opening_lines SET batch_id = %s, journal_key = %s WHERE id = %s", (batch["id"], key, r["id"]))
+    await ctx.exec("UPDATE acct.opening_lines SET batch_id = %s, journal_key = %s, before_vnd = %s WHERE id = %s", (batch["id"], key, r["before_vnd"], r["id"]))
     return key
 
 
@@ -516,13 +573,14 @@ async def open_balances(ctx: Ctx, inp: OpenBalances) -> dict[str, Any]:
         raise NotFound(f"Lô {code} không có dòng nháp nào — nhập dòng bằng “Nhập dòng số dư đầu kỳ”")
     if late := [r["label"] for r in rows if r["issued_on"] and r["issued_on"] > inp.cut_on]:
         raise Invalid(f"Khoản phát sinh sau ngày cắt không phải số dư đầu kỳ: {', '.join(late[:5])}")
-    await _check_fences(ctx, rows, eid, inp.cut_on)
+    await _check_fences(ctx, rows, eid, inp.cut_on, inp.match_books)
     debit, credit = sum(r["debit_vnd"] for r in rows), sum(r["credit_vnd"] for r in rows)
     diff = _control(inp, debit, credit)
     lock_after = inp.lock_after if inp.lock_after is not None else not inp.more_history_later
     out: dict[str, Any] = {}
     try:
         async with ctx.conn.transaction():
+            matched = await _match(ctx, code, rows, eid, inp.cut_on) if inp.match_books else []
             bid = await ctx.val(
                 """INSERT INTO acct.opening_batches (code, entity_id, cut_on, completeness, control_debit_vnd, control_credit_vnd, control_equity_vnd,
                                                      debit_vnd, credit_vnd, difference_vnd, difference_reason, more_history_later, locked, created_by)
@@ -535,7 +593,7 @@ async def open_balances(ctx: Ctx, inp: OpenBalances) -> dict[str, Any]:
             if lock_after:   # không hỏi acct.period_lock_guard (0295): lô là số của sổ cũ đã khớp tổng kiểm
                 await ledger.lock_through(ctx, entity=eid, through=inp.cut_on, reason=f"Số dư đầu kỳ lô {code}")
             out = {"batch_id": None if inp.dry_run else bid, "lines": len(rows), "debit_vnd": debit, "credit_vnd": credit,
-                   "equity_vnd": debit - credit, "difference_vnd": diff, "locked_through": inp.cut_on if lock_after else lock,
+                   "equity_vnd": debit - credit - sum(r["before_vnd"] for r in rows), "matched": matched, "difference_vnd": diff, "locked_through": inp.cut_on if lock_after else lock,
                    "dry_run": inp.dry_run}
             if inp.dry_run:
                 raise Rollback()
@@ -544,6 +602,7 @@ async def open_balances(ctx: Ctx, inp: OpenBalances) -> dict[str, Any]:
     head = "Chạy thử: ghi được" if inp.dry_run else "Đã ghi"
     out["summary"] = (f"{head} {len(rows)} dòng đầu kỳ lô {code} tại {inp.cut_on:%d/%m/%Y} (Nợ {dong(debit)}, Có {dong(credit)})"
                       + (f", chênh tổng kiểm {dong(diff)}" if diff else "")
+                      + (f" · chốt {len(matched)} tài khoản đã có số: {'; '.join(matched[:6])}" if matched else "")
                       + (f" · khoá kỳ tới {inp.cut_on:%d/%m/%Y}" if lock_after else " · CHƯA khoá kỳ — khoá tay khi các miền của ngày này xong"))
     return out
 
@@ -570,6 +629,8 @@ async def reverse_opening_batch(ctx: Ctx, inp: ReverseBatch) -> dict[str, Any]:
         raise Invalid(f"Kỳ đã khoá tới {lock:%d/%m/%Y} — xin mở lại kỳ về trước {b['cut_on']:%d/%m/%Y} rồi mới đảo lô")
     rows = await ctx.all("SELECT * FROM acct.opening_lines WHERE batch_id = %s ORDER BY journal_key", (b["id"],))
     for r in rows:
+        if not r["journal_key"]:   # dòng chốt mà số trên sổ đã đúng: không có bút toán nào để đảo
+            continue
         ref = r["journal_key"].rsplit(":", 1)[1]
         source_ref = f"{b['id']}:{ref}"
         if r["kind"] == "receivable":
@@ -627,8 +688,9 @@ def _say(out: Any) -> Any:
 @m.query("opening_batches", resource="acct", title="Lô số dư đầu kỳ", min_scope="all")
 async def opening_batches(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     ents = await entities.names(ctx)
-    rows = await ctx.all("""SELECT id, code, entity_id, cut_on, completeness, debit_vnd, credit_vnd, debit_vnd - credit_vnd AS equity_vnd,
-                                   difference_vnd, difference_reason, locked, status, created_at FROM acct.opening_batches ORDER BY created_at DESC LIMIT 500""")
+    rows = await ctx.all("""SELECT id, code, entity_id, cut_on, completeness, debit_vnd, credit_vnd,
+                                   debit_vnd - credit_vnd - (SELECT coalesce(sum(l.before_vnd), 0)::bigint FROM acct.opening_lines l WHERE l.batch_id = b.id) AS equity_vnd,
+                                   difference_vnd, difference_reason, locked, status, created_at FROM acct.opening_batches b ORDER BY created_at DESC LIMIT 500""")
     drafts = await ctx.all("""SELECT batch, count(*) AS n, sum(debit_vnd)::bigint AS d, sum(credit_vnd)::bigint AS c FROM acct.opening_lines
                               WHERE batch_id IS NULL GROUP BY batch ORDER BY batch""")
     for r in rows:
