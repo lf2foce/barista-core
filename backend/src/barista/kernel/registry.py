@@ -521,6 +521,7 @@ SUBJECT_VIEWS: dict[str, str] = {}
 # đối tượng trả ở khoá ``related`` — chỉ loại đã khai ở đây mới được gom, không bảng liên kết tự do.
 SUBJECT_RELATED: dict[str, tuple[str, ...]] = {}
 CHECKERS: dict[str, tuple[str, str, str]] = {}
+CHECKER_SEES: dict[str, str] = {}   # bộ kiểm → tài nguyên mà người xem phải có phạm vi CẢ CÔNG TY mới thấy con số nó đọc (``Module.checker(sees=)``)
 # TRƯỜNG CÓ LỊCH SỬ THAY ĐỔI (ADR 0246, api 1.69): (loại đối tượng, khoá trường) ⇒ khai của module sở hữu đối tượng (``Module.tracks``); lệnh đổi trường
 # gọi ``ctx.track`` — lõi ghi ``core.field_changes`` (kernel/history.py), không biết module nào.
 HISTORY_FORMATS = ("text", "person", "date", "money", "number", "choice")
@@ -1527,9 +1528,13 @@ class Module:
         APP_UIS[full] = AppUI(full, self.key, MODULE_PACK[self.key], p, title.strip(), resource, tuple(uses), tuple(visits))
         return full
 
-    def checker(self, name: str, label: str, subject: str, args: str = ""):
+    def checker(self, name: str, label: str, subject: str, args: str = "", *, sees: str = ""):
         """Khai một BỘ KIỂM mục hồ sơ bằng dữ kiện thật (đợt đã thu, hợp đồng đã ký…): thao tác nội bộ nhận ``{subject_id, args}``,
-        trả ``{status: missing|received|verified, value?, at?}``. Model / người không tự khai "đạt" cho mục có bộ kiểm."""
+        trả ``{status: missing|received|verified, value?, at?}``. Model / người không tự khai "đạt" cho mục có bộ kiểm.
+        ``sees`` (2.38): con số ``value`` là số của tài nguyên này (vd phí công ty thu = ``acct``) ⇒ thẻ việc chỉ hiện cho người có phạm vi cả công ty trên nó;
+        trống ⇒ bất kỳ tài nguyên nào của module chủ bộ kiểm."""
+        if sees:
+            CHECKER_SEES[f"{self.key}.{name}"] = sees
         CHECKERS[f"{self.key}.{name}"] = (label, subject, args)
         return self.query(name, resource=None, title=f"Kiểm: {label}", internal=True, family="check")
 

@@ -190,7 +190,7 @@ def test_core_services_open_to_outside_packs_are_families_not_names():
             *SETTLEMENT, *PLACEMENT, "acct.category", "acct.period_open", "hr.structure_on", "parties.referrers_on", "crm.link_deal", "crm.reopen_lead",
             "acct.collections", "crm.funnel", "crm.source_of_leads", "kpi.company_targets", "acct.release_receipts", "acct.receipt_facts",
             "parties.ensure_member", "parties.ensure_counterparty", "parties.names", "parties.resolve_for_payment", "crm.customer_party",
-            "flow.module_task", "flow.subject_status", "admin.members_with_grant", "papers.company"} <= open_ops
+            "flow.module_task", "flow.source_tasks", "flow.subject_status", "admin.members_with_grant", "papers.company"} <= open_ops
     assert {op.name for op in registry.OPS.values() if op.family == "settlement"} == SETTLEMENT   # họ ghi tiền: thêm thao tác là quyết định có chủ đích
     assert {op.name for op in registry.OPS.values() if op.family == "placement"} == PLACEMENT
     assert set(registry.OPEN_FAMILIES) <= set(registry.FAMILIES)

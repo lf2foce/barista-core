@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
-import { applies, openInput, rowClick, tapsOnlyAction } from "@/lib/form";
+import { applies, openInput, opens, rowClick, tapsOnlyAction } from "@/lib/form";
 import { ScreenFiltersContext } from "./filter-context";
 import { text, number, titleTail, toNumber } from "@/lib/format";
 import type { BoardCard, BoardViewSpec, FieldSpec, Input, Option, Page, ScreenSpec } from "@/lib/types";
@@ -157,7 +157,7 @@ export function ScreenView({
   }
 
   function openRow(row: NonNullable<typeof selectedRow>) {
-    if (!spec.open) return;
+    if (!spec.open || !opens(spec.open.bind, row)) return;   // dòng chưa có gì để mở (vd đợt phí chưa giao ai)
     desk.openPage(spec.open.query, openInput(spec.open.bind, row), spec.open.title);
   }
 
@@ -400,7 +400,7 @@ export function ScreenView({
               {spec.row_actions.filter((a) => applies(a, selectedRow)).map((a) => (
                 <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => desk.openForm(a, { row: selectedRow, onDone: changed })}>{a.title}</button>
               ))}
-              {spec.open ? <button type="button" className={cn(actionClass("default"), "h-7 text-[13px]")} onClick={() => openRow(selectedRow)}>{spec.open.title || "Mở"}</button> : null}
+              {spec.open && opens(spec.open.bind, selectedRow) ? <button type="button" className={cn(actionClass("default"), "h-7 text-[13px]")} onClick={() => openRow(selectedRow)}>{spec.open.title || "Mở"}</button> : null}
               {spec.row_actions.every((a) => !applies(a, selectedRow)) && !spec.open ? <span className="t12 text-muted-foreground/70">Không có thao tác cho dòng này</span> : null}
             </div>
           ) : null}

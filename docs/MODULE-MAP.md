@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1341 thao tác (379 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1342 thao tác (380 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -42,7 +42,7 @@
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 65 | 89 | 18 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
-| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 57 | 38 |
+| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 58 | 39 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (5 file) | 17 | 28 | 14 |
@@ -304,6 +304,7 @@
   - `flow.workload` ← `flow`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `flow.module_task` → `follow_up`
+  - `flow.source_tasks` → `follow_up`
   - `flow.subject_status` → `follow_up`
 - **Gọi họ thao tác bằng quyền hệ thống:** `check`, `metric`, `subject`
 - **Cắm vào:** `core.story`, `schedule.markers`, `talk.message_actions`

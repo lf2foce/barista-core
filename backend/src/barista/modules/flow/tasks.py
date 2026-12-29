@@ -268,6 +268,8 @@ def may_see_check_value(ctx: Ctx, check: str) -> bool:
     """MỘT luật cho mọi chỗ hiện số đọc từ bộ kiểm (thẻ việc, kiểm tra lại): bộ kiểm chạy bằng quyền hệ thống nên con số (tiền khách đã đóng, phí đã thu…)
     là số của MODULE CHỦ bộ kiểm ⇒ chỉ người có phạm vi CẢ CÔNG TY trên một tài nguyên của module đó thấy — như mục ``[riêng: …]`` của hồ sơ.
     Thấy đối tượng (của chính mình) chưa đủ: ai không xem được số tiền của công ty trên hồ sơ thì cũng không xem được ở đây."""
+    if own := registry.CHECKER_SEES.get(check):   # 2.38: module có tài nguyên ai cũng đọc được (vd chính sách) thì phải nêu đích danh tài nguyên của con số
+        return ctx.p.has_scope(own, "all")
     return any(ctx.p.has_scope(r, "all") for r in _checker_resources(check))
 
 
@@ -600,6 +602,22 @@ async def module_task(ctx: Ctx, inp: ModuleTask) -> dict[str, Any]:
             raise
         return {"task_id": await ctx.val(OPEN_FROM_SOURCE, (inp.source_kind, inp.source_ref)), "existed": True}
     return {"task_id": made["task_id"], "existed": False, "who": made["who"], "when": made["when"], "closed": made["closed"]}
+
+
+class SourceTasksIn(Input):
+    source_kind: str = field("Nguồn", help="<module gọi>.<loại>, như lúc sinh việc bằng flow.module_task")
+
+
+@m.query("source_tasks", resource=None, title="Việc đang mở do module sinh ra", internal=True, agent="deny", family="follow_up",
+         why="Gói khai consumes(\"follow_up\") hiện trên màn của nó việc MÌNH sinh ra đang ở tay ai (chỉ nguồn thuộc module gọi — owned_by). Bên gọi đã kiểm người xem "
+             "thấy đối tượng. Trả mã nguồn, mã việc, tên người làm, hạn của việc chưa xong — không tiêu đề, ghi chú, số đọc được của bộ kiểm.")
+async def source_tasks(ctx: Ctx, inp: SourceTasksIn) -> dict[str, dict[str, Any]]:
+    """{mã nguồn: {task_id, who, due_on}} của việc đang mở do ``flow.module_task`` sinh (một nguồn một việc mở)."""
+    ctx.owned_by(inp.source_kind.split(".")[0], f"Nguồn {inp.source_kind}")
+    rows = await ctx.all("""SELECT t.source_ref, t.id AS task_id, coalesce(u.name, '') AS who, t.due_on FROM flow.tasks t
+                            LEFT JOIN core.users u ON u.id = t.assignee_id
+                            WHERE t.origin = 'module' AND t.source_kind = %s AND t.status IN ('todo', 'doing', 'blocked')""", (inp.source_kind,))
+    return {r.pop("source_ref"): r for r in rows}
 
 
 class SetTask(Input):

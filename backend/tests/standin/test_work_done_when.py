@@ -129,10 +129,17 @@ async def test_a_module_task_carries_its_own_checker_and_people_never_need_one(w
         with pytest.raises(Denied, match="call_system"):                                                      # lách hợp đồng bằng call_as
             await executor.core_ctx(conn, truongb, module="mkt").call_as("flow.module_task", truongb, **base, done_check="orderdesk.stage_paid",
                                                                         done_args="seq=2", source_kind="orderdesk.stage")
+        mine = executor.core_ctx(conn, truongb, module="orderdesk")
+        got = (await mine.call_system("flow.source_tasks", source_kind="orderdesk.stage"))[f"{code}#2"]           # 2.38: gói hỏi lại việc CỦA MÌNH đang ở tay ai
+        assert (str(got["task_id"]), got["who"]) == (str(out["task_id"]), sale3.name)
+        with pytest.raises(Denied, match="thuộc module acct"):
+            await mine.call_system("flow.source_tasks", source_kind="acct.receivable")
     await ok(admin, "orderdesk.pay_stage", code=code, seq=2)
     await events.drain()
     t = await _task(str(out["task_id"]))
     assert (t["status"], t["done_by"]) == ("done", "evidence")                                                  # tự đóng khi tiền về
+    async with db.tenant_tx(truongb, rollback=True) as conn:                                                      # xong rồi thì thôi "đang ở tay ai"
+        assert f"{code}#2" not in await executor.core_ctx(conn, truongb, module="orderdesk").call_system("flow.source_tasks", source_kind="orderdesk.stage")
 
 
 async def test_two_simultaneous_module_tasks_for_one_source_make_one_task(who: Who) -> None:
