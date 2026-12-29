@@ -10,6 +10,8 @@ export type Outgoing = {
   input: Input;
   /** Gửi tệp: chữ kèm theo là chú thích của tệp. */
   file: File | null;
+  /** Gửi nguyên bản gốc (chọn "Gửi tệp"); không thì ảnh nặng được thu nhỏ trước khi gửi. */
+  original: boolean;
   body: string;
   reply: { author: string; body: string } | null;
   at: string;

@@ -77,8 +77,8 @@ ROOM, DIRECT = "talk.room", "talk.direct"
 PAGE = 100            # số tin mỗi lần tải (mới nhất; "xem tin cũ hơn" tải tiếp)
 AROUND = 40           # mở từ kết quả tìm: số tin trước / sau tin cần xem
 RECALLED = "Tin đã được thu hồi"
-# Cảm xúc: ít, đủ để "đồng ý / đã xong / đang xem / cảm ơn" mà không phải gửi một tin "ok" làm cả phòng có tin chưa đọc
-REACTIONS = ("👍", "✅", "👀", "🙏")
+# Cảm xúc: ít, đủ để "đồng ý / thích / vui / đã xong / đang xem / cảm ơn" mà không phải gửi một tin "ok" làm cả phòng có tin chưa đọc
+REACTIONS = ("👍", "❤️", "😂", "✅", "👀", "🙏")
 FILE_MAX = 20 * 1024 * 1024
 IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 FILE_KINDS = filestore.ACCEPTED   # loại tệp nhận được: MỘT nơi quyết (kernel/files.py ``sniff``)

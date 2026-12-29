@@ -56,6 +56,53 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+/** Vẽ lại thành JPEG, cạnh dài ≤ `max`; dùng xong thì đóng `bitmap`. */
+async function toJpeg(bitmap: ImageBitmap, max = IMAGE_SIDE): Promise<Blob> {
+  const { w, h } = fitWithin(bitmap.width, bitmap.height, max);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Không xử lý được ảnh");
+  ctx.fillStyle = "#fff"; // ảnh PNG trong suốt ⇒ nền trắng khi thành JPEG
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY));
+  if (!blob) throw new Error("Không nén được ảnh");
+  return blob;
+}
+
+// Ảnh gửi vào trao đổi: đủ nét để phóng lên đọc chữ, nhưng không bắt cả phòng tải nguyên ảnh máy chụp.
+const PHOTO_SIDE = 2560;
+const PHOTO_LIGHT = 800 * 1024;
+const slimmed = new WeakMap<File, Promise<File>>();
+
+/** Ảnh đáng thu nhỏ: HEIC (đa số trình duyệt không hiện được) hoặc ảnh nặng. Ảnh động giữ nguyên. */
+export const needsSlim = (f: { type: string; size: number }): boolean =>
+  isImageType(f.type) && (/hei[cf]$/i.test(f.type) || f.size > PHOTO_LIGHT);
+
+/**
+ * Bản nhẹ của một ảnh để gửi. Nhớ theo tệp ⇒ bấm "Gửi lại" vẫn gửi đúng nội dung cũ (khoá chống lặp so mã băm). Không giải được, hoặc thu nhỏ mà
+ * không nhẹ hơn hẳn ⇒ giữ tệp gốc.
+ */
+export function slimPhoto(file: File): Promise<File> {
+  if (!needsSlim(file)) return Promise.resolve(file);
+  const known = slimmed.get(file);
+  if (known) return known;
+  const job = (async () => {
+    try {
+      const blob = await toJpeg(await createImageBitmap(file), PHOTO_SIDE);
+      const heic = /hei[cf]$/i.test(file.type);
+      return heic || blob.size < file.size * 0.8 ? new File([blob], `${file.name.replace(/\.[^.]+$/, "") || "anh"}.jpg`, { type: "image/jpeg" }) : file;
+    } catch {
+      return file;
+    }
+  })();
+  slimmed.set(file, job);
+  return job;
+}
+
 /**
  * Nén một ảnh (trình duyệt): cạnh dài ≤ 2000 px, JPEG 0,85 qua canvas. Trình duyệt không giải được (vd HEIC ngoài Safari) ⇒ gửi nguyên bản nếu
  * đúng loại và ≤ 5 MB, để model đọc. Lỗi ⇒ ném Error có lời tiếng Việt.
@@ -74,18 +121,7 @@ export async function prepareImage(file: File): Promise<ChatImage> {
     const data = await blobToBase64(file);
     return { media_type: t, data, preview: URL.createObjectURL(file) };
   }
-  const { w, h } = fitWithin(bitmap.width, bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Không xử lý được ảnh");
-  ctx.fillStyle = "#fff"; // ảnh PNG trong suốt ⇒ nền trắng khi thành JPEG
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close();
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY));
-  if (!blob) throw new Error("Không nén được ảnh");
+  const blob = await toJpeg(bitmap);
   const data = await blobToBase64(blob);
   const err = checkEncoded({ media_type: "image/jpeg", data });
   if (err) throw new Error(err);

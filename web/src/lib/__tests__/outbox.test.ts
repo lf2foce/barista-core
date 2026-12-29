@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { coalesce } from "../coalesce";
 import { createOutbox, type Outgoing } from "../outbox";
 
-const tin = (key: string, body = key, subject = "a") => ({ key, subject, input: { body }, file: null, body, reply: null, at: "2026-12-29T04:00:00Z" });
+const tin = (key: string, body = key, subject = "a") => ({ key, subject, input: { body }, file: null, original: false, body, reply: null, at: "2026-12-29T04:00:00Z" });
 
 describe("hàng gửi tin", () => {
   it("hiện ngay khi bấm gửi, gửi lên đúng thứ tự dù tin trước chậm", async () => {
