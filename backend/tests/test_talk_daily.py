@@ -39,10 +39,6 @@ async def _thread(p: Any, subj: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return _blocks(await q(p, "talk.thread", **subj, **extra), "thread")[0]
 
 
-def _b64(data: bytes) -> str:
-    return base64.b64encode(data).decode()
-
-
 async def _send_file(p: Any, subj: dict[str, Any], filename: str, data: bytes, **extra: Any) -> Any:
     """Như route tải lên: nội dung tệp đi KÈM lệnh (``files``), đầu vào chỉ có cỡ + sha256."""
     inp = {**subj, "filename": filename, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), **extra}

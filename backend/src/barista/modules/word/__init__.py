@@ -175,6 +175,17 @@ async def _check_subject(ctx: Ctx, kind: str, subject_id: UUID | None) -> tuple[
     return kind, subject_id
 
 
+def _read_upload(filename: str, data_b64: str) -> tuple[str, bytes, dict[str, Any]]:
+    name = filename.strip()
+    if not name.lower().endswith(".docx"):
+        raise Invalid("Chỉ nhận file Word .docx (file .doc cũ: mở bằng Word rồi lưu lại dạng .docx)")
+    try:
+        data = base64.b64decode(data_b64, validate=True)
+    except ValueError as e:
+        raise Invalid("File gửi lên không hợp lệ") from e
+    return name, data, _model(data)   # kiểm cả khi chỉ lưu để từ chối tệp hỏng, có macro hoặc quá lớn
+
+
 class AddIn(Input):
     filename: str = field("Tên file", max_length=300)
     title: str = field("Tên văn bản", "", max_length=200, help="Trống = tên file")
@@ -186,14 +197,7 @@ class AddIn(Input):
 @m.command("add", resource=None, title="Thêm văn bản Word", agent="deny", subject=(DOC, "document_id"))
 async def add(ctx: Ctx, inp: AddIn) -> dict[str, Any]:
     """Nhận một file .docx (qua đường tải lên của gói), kiểm đọc được rồi lưu thành văn bản mới, phiên bản 1."""
-    name = inp.filename.strip()
-    if not name.lower().endswith(".docx"):
-        raise Invalid("Chỉ nhận file Word .docx (file .doc cũ: mở bằng Word rồi lưu lại dạng .docx)")
-    try:
-        data = base64.b64decode(inp.data_b64, validate=True)
-    except ValueError as e:
-        raise Invalid("File gửi lên không hợp lệ") from e
-    _model(data)   # đọc thử: file hỏng / có macro / quá lớn ⇒ từ chối ngay, không lưu thứ không mở được
+    name, data, _ = _read_upload(inp.filename, inp.data_b64)
     if int(await ctx.val("SELECT count(*) FROM word.documents WHERE archived_at IS NULL") or 0) >= MAX_DOCS:
         raise Invalid(f"Đã có {MAX_DOCS} văn bản — cất bớt văn bản cũ rồi thêm tiếp")
     title = (inp.title.strip() or name[:-5].strip() or "Văn bản")[:200]
@@ -408,14 +412,7 @@ class ParseIn(Input):
 async def parse(ctx: Ctx, inp: ParseIn) -> dict[str, Any]:
     """Đọc một file .docx thành đúng mô hình trang ``word.view`` vẽ (cùng mã đoạn ``b…`` mà ``word.add`` của CÙNG nội dung sẽ có) — KHÔNG lưu gì.
     Cho bước chuẩn bị của lệnh nhận tệp ở gói (vd rà soát hợp đồng ngay lúc tải lên): đọc chữ trước, rồi handler mới ``word.add`` lưu."""
-    name = inp.filename.strip()
-    if not name.lower().endswith(".docx"):
-        raise Invalid("Chỉ nhận file Word .docx (file .doc cũ: mở bằng Word rồi lưu lại dạng .docx)")
-    try:
-        data = base64.b64decode(inp.data_b64, validate=True)
-    except ValueError as e:
-        raise Invalid("File gửi lên không hợp lệ") from e
-    model = _model(data)
+    name, _, model = _read_upload(inp.filename, inp.data_b64)
     return {"title": (name[:-5].strip() or "Văn bản")[:200], "page": model["page"], "blocks": model["blocks"], "stats": model["stats"],
             "revisions": model["revisions"], "comments": model["comments"]}
 

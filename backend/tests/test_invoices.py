@@ -3,12 +3,10 @@ chứng từ (người ghi điền) hoặc theo quy tắc đã xác minh; mỗi 
 gói đọc phần thuế / phần đã thu chưa thuế qua ``receivables_for`` / ``receipt_facts``. Dữ liệu giả, Postgres thật."""
 
 import uuid
-from collections.abc import AsyncIterator
 from datetime import date, timedelta
 from typing import Any
 
 import pytest
-import pytest_asyncio
 
 from barista.api import Invalid
 from barista.kernel import executor
@@ -18,19 +16,12 @@ from barista.modules.acct.invoices import _from_document
 from barista.modules.acct.receivables import INVOICE_LIST, net_paid
 from tests import money_source
 from tests.conftest import Who, approved, ok, owner_val, q
+from tests.rule_fixtures import vat_on as vat_on
 
 
 @pytest.fixture(autouse=True)
 def _source(monkeypatch: pytest.MonkeyPatch) -> None:
     money_source.use(monkeypatch)
-
-
-@pytest_asyncio.fixture
-async def vat_on(who: Who) -> AsyncIterator[None]:
-    admin = await who("admin")
-    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=True)
-    yield
-    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=False)
 
 
 async def _recs(who: Who, *amounts: int, party: str = "") -> tuple[str, list[str]]:

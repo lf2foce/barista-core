@@ -26,6 +26,7 @@ def _pack_screens(pack: str) -> list[str]:
 @m.query("pack_store", resource="core.admin", title="Gói & ứng dụng")
 async def pack_store(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Mỗi gói một thẻ: đang bật / có sẵn / cần bật gói khác trước. Bấm thẻ ⇒ xem gói gồm gì và bật sẽ thêm gì (``admin.pack_info``)."""
+    fixed = registry.always_on()
     on = await _enabled(ctx)
     tiles: dict[str, list[dict[str, Any]]] = {"core": [], "capability": [], "industry": [], "company": []}
     allowed_ = await packs.entitled(ctx.conn, ctx.p.tenant_id)
@@ -36,11 +37,11 @@ async def pack_store(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         label, desc = pk.title, pk.description
         # gói cần mà công ty chưa bật thì bật KÈM (0157) — chỉ khi công ty chưa có quyền dùng gói cần đó thì mới "Cần …"
         no_right = [registry.pack_title(r) for r in registry.pack_order(key)[:-1] if r not in on and r not in allowed_]
-        badge, tone = (("Luôn bật", "muted") if key in registry.always_on() else ("Đang bật", "ok") if key in on
+        badge, tone = (("Luôn bật", "muted") if key in fixed else ("Đang bật", "ok") if key in on
                        else ("Liên hệ để mở", "muted") if key not in allowed_      # gói trả tiền: nhà cung cấp cấp quyền
                        else (f"Cần {', '.join(no_right)}", "muted") if no_right else ("Có sẵn", "accent"))
         # ``state``: trạng thái máy đọc (màn "Kết nối & kỹ năng" chia nhóm theo nó — ADR 0261), không đọc theo chữ trên nhãn
-        state = "on" if key in on or key in registry.always_on() else "locked" if key not in allowed_ or no_right else "available"
+        state = "on" if key in on else "locked" if key not in allowed_ or no_right else "available"
         tiles[pk.kind].append(
             {"title": label, "subtitle": desc, "badge": badge, "tone": tone, "module": registry.pack_module(key),   # biểu tượng + màu thẻ = của module khai gói (ModuleStyle)
              "open": {"query": "admin.pack_info", "input": {"pack": key}}, "state": state, "kind": pk.kind})

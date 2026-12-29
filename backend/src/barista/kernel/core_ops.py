@@ -248,6 +248,17 @@ STATUS = {"pending": "Chờ duyệt", "executed": "Đã duyệt", "rejected": "T
 TONES = {"pending": "orange", "executed": "green", "rejected": "gray", "failed": "red", "stale": "purple"}
 
 
+class RoleKey(Input):
+    role: str = field("Vai", options_query="admin.role_options")
+
+
+async def require_role(ctx: Ctx, role: str) -> str:
+    role = role.strip()
+    if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (role,)):
+        raise NotFound(f"Không có vai {role}")
+    return role
+
+
 def _location_ref(day: date, code: str) -> str:
     return f"{day}/{code}"
 

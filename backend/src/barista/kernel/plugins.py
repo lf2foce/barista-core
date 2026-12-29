@@ -136,12 +136,12 @@ async def _apps(ctx: Ctx) -> dict[str, Any]:
             t["badge"], t["tone"] = ROW_BADGE.get(t["state"], (t.get("badge"), "gray"))
         hint = "Bấm một ứng dụng để xem gồm gì và bật — bật kèm phần nó cần, cài sẵn vai, quyền, quy trình mặc định."
     else:
-        on, hidden = await packs.enabled(ctx.conn, ctx.p.tenant_id), await packs.hidden(ctx.conn, ctx.p.tenant_id)
+        on, hidden = await packs.enabled(ctx.conn, ctx.p.tenant_id) | registry.always_on(), await packs.hidden(ctx.conn, ctx.p.tenant_id)
         tiles = []
         for k, pk in registry.PACKS.items():   # cả gói chưa bật (để biết còn gì) — chỉ xem, không mở trang bật gói
             if pk.kind == "core" or k in hidden:
                 continue
-            used = k in registry.always_on() or k in on
+            used = k in on
             tiles.append({"title": pk.title, "subtitle": pk.description, "badge": "Đang dùng" if used else "Chưa bật", "tone": "green" if used else "gray",
                           "module": registry.pack_module(k), "state": "on" if used else "available", "kind": pk.kind})
         hint = "Muốn thêm ứng dụng, nhờ quản trị bật."

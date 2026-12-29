@@ -12,25 +12,20 @@ Dòng của file tham chiếu nhau nên phải nhìn CẢ file mới hiểu đư
 
 import math
 import re
-import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
+from barista.api import fold, name_key
 from barista.modules.flow.schedule_rules import find_cycle
 
 MAX_DEPS = 20          # khớp CHECK tasks_depends_len của migration 089
 PHASE_LEN = 60         # khớp CHECK tasks_phase_len
 
 
-def fold(s: str) -> str:
-    t = unicodedata.normalize("NFD", str(s)).replace("đ", "d").replace("Đ", "D")
-    return "".join(ch for ch in t if not unicodedata.combining(ch)).lower()
-
-
 def key_of(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", fold(s))
+    return name_key(str(s))
 
 
 # ── dữ liệu vào / ra ──

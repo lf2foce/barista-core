@@ -29,6 +29,7 @@ from barista.kernel.principal import Principal
 from barista.modules.pay import engine
 from barista.workspaces import manifest
 from tests.conftest import edge, ok, owner_val, q
+from tests.conftest import visible_rows as _sql
 
 SHIPPED = regulations.ROOT
 RULE = "PIT_FLAT_10"
@@ -50,12 +51,6 @@ def verified(tmp_path: Path) -> Iterator[Path]:
 
 def _domain(tag: str) -> str:
     return f"{tag}{uuid.uuid4().hex[:6]}.demo"
-
-
-async def _sql(p: Principal, sql: Any, params: Any = None) -> list[dict[str, Any]]:
-    async with db.tenant_tx(p, read_only=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 async def _decide(p: Principal, approval_id: Any) -> dict[str, Any]:

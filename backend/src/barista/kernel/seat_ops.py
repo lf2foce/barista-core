@@ -59,8 +59,8 @@ async def default_seat_template(ctx: Ctx, inp: TemplateIn) -> dict[str, Any]:
 async def _templates(ctx: Ctx) -> list[dict[str, Any]]:
     """Mẫu đã cài mà gói của nó đang bật và còn trong sổ đăng ký (gói gỡ ⇒ mẫu không chọn được)."""
     rows = await ctx.all("SELECT key, module, label, help, capabilities FROM core.seat_templates ORDER BY label")
-    on = ctx.p.packs or frozenset()
-    return [r for r in rows if r["key"] in registry.SEATS and (ctx.p.packs is None or registry.MODULE_PACK.get(r["module"], "") in on | registry.always_on())]
+    on = (ctx.p.packs or frozenset()) | registry.always_on()
+    return [r for r in rows if r["key"] in registry.SEATS and (ctx.p.packs is None or registry.MODULE_PACK.get(r["module"], "") in on)]
 
 
 @m.query("seat_template_options", resource=RESOURCE, title="Mẫu ghế agent")

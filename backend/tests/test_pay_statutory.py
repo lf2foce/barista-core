@@ -5,7 +5,6 @@ phát hành phải nạp được và mọi quy tắc lát 3 ở trạng thái c
 import json
 import shutil
 import uuid
-from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,7 @@ from barista.kernel.clock import today
 from barista.modules.pay import engine
 from barista.modules.pay.runs import law_on
 from tests.conftest import edge, ok, owner_val, q
+from tests.rule_fixtures import all_verified as all_verified
 
 MONTHLY = {"code": "LUONG", "version": 1, "label": "Lương cơ bản", "kind": "earning", "calculator": "prorata", "taxable": True,
            "expense_account": "expense:payroll", "source": ""}
@@ -173,21 +173,6 @@ def test_collaborator_path_is_unchanged_and_probation_waits_for_the_accountant()
 
 
 # ── Đầu cuối (DB): kế toán đã xác minh mọi quy tắc ⇒ kỳ thật của văn phòng chốt được, khấu trừ theo luật ghi sổ qua Tài chính ──
-
-@pytest.fixture
-def all_verified(tmp_path: Path) -> Iterator[None]:
-    root = tmp_path / "regulations"
-    shutil.copytree(regulations.ROOT, root)
-    shipped = regulations.ROOT
-    for f in (root / "vn-payroll").glob("*.json"):
-        d = json.loads(f.read_text(encoding="utf-8"))
-        for p in d["params"].values():
-            p |= {"status": "verified", "verified_by": "Kế toán thử (test), 10/11/2026"}
-        f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-    regulations.reload(root)
-    yield
-    regulations.reload(shipped)
-
 
 async def test_verified_rules_lock_an_office_run_with_insurance_and_pit_posted(all_verified: None) -> None:
     co = await seed_pay.office(f"ps{uuid.uuid4().hex[:6]}.demo", "Văn phòng chốt lương thử (test)", runs=False)

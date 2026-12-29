@@ -14,8 +14,8 @@
 from typing import Any
 
 from barista.kernel import registry, ui
-from barista.kernel.core_ops import m
-from barista.kernel.errors import Invalid, NotFound
+from barista.kernel.core_ops import RoleKey, m, require_role
+from barista.kernel.errors import Invalid
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
 
@@ -54,12 +54,6 @@ def _clean(items: list[str]) -> list[str]:
     return out
 
 
-async def _role(ctx: Ctx, role: str) -> str:
-    if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (role,)):
-        raise NotFound(f"Không có vai {role}")
-    return role
-
-
 async def for_role(conn: Any, role: str) -> list[str] | None:
     """Bộ của vai (trợ lý đọc mỗi lượt bằng giao dịch của người hỏi — RLS cách ly công ty); None = vai chưa đặt ⇒ trợ lý tự tuyển."""
     cur = await conn.execute("SELECT tools FROM core.roles WHERE key = %s", (role,))
@@ -67,22 +61,17 @@ async def for_role(conn: Any, role: str) -> list[str] | None:
     return None if row is None or row["tools"] is None else sorted(row["tools"])
 
 
-class SetRoleTools(Input):
-    role: str = field("Vai", options_query="admin.role_options")
+class SetRoleTools(RoleKey):
     groups: list[str] = field("Nhóm công cụ (cả nhóm)", [], options_query="core.tool_group_options",
                               help="Trợ lý của vai mang sẵn MỌI công cụ của nhóm (trong quyền người hỏi). Nhóm khác trợ lý vẫn mở được khi câu hỏi cần")
     tools: list[str] = field("Thêm từng công cụ", [], help="Tên thao tác (vd acct.cashflow) — khi chỉ cần vài công cụ của một nhóm lớn")
-
-
-class RoleKey(Input):
-    role: str = field("Vai", options_query="admin.role_options")
 
 
 @m.command("set_role_tools", resource=RESOURCE, title="Đặt bộ công cụ trợ lý của vai", agent="deny", category="setup", risk="low")
 async def set_role_tools(ctx: Ctx, inp: SetRoleTools) -> dict[str, Any]:
     """Thay TOÀN BỘ bộ công cụ của một vai. Bộ không cấp quyền (người không có quyền một công cụ thì trợ lý vẫn không thấy) nên không qua chuỗi
     "đổi quyền"; công ty muốn duyệt thì đặt luật duyệt cho lệnh này. Có hiệu lực từ lượt hỏi sau."""
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     items = _clean([*inp.groups, *inp.tools])
     await ctx.exec("UPDATE core.roles SET tools = %s WHERE key = %s", (items, role))
     n = len(expand(items))
@@ -92,7 +81,7 @@ async def set_role_tools(ctx: Ctx, inp: SetRoleTools) -> dict[str, Any]:
 @m.command("clear_role_tools", resource=RESOURCE, title="Để trợ lý tự tuyển công cụ cho vai", agent="deny", category="setup", risk="low")
 async def clear_role_tools(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
     """Bỏ bộ của vai ⇒ trợ lý tự tuyển như trước (công cụ trên màn chính của vai + tìm theo câu hỏi)."""
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     n = await ctx.exec("UPDATE core.roles SET tools = NULL WHERE key = %s AND tools IS NOT NULL", (role,))
     return {"role": role, "summary": f"Vai {role}: trợ lý tự tuyển công cụ theo câu hỏi" if n else f"Vai {role} vốn chưa đặt bộ công cụ"}
 
@@ -106,10 +95,11 @@ class DefaultIn(Input):
            why="admin.install_defaults cài bộ công cụ mặc định gói khai (Role.tools / Pack.tools — 0218) kể cả khi quản trị bật gói chưa có quyền "
                "core.ai_tools. Chỉ THÊM mục còn thiếu vào bộ của vai (vai chưa đặt bộ ⇒ đặt); mục lạ bỏ qua. Không cấp quyền. Trả {role, added}.")
 async def default_role_tools(ctx: Ctx, inp: DefaultIn) -> dict[str, Any]:
-    if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (inp.role,)):
+    row = await ctx.one("SELECT tools FROM core.roles WHERE key = %s", (inp.role,))
+    if row is None:
         raise Invalid(f"Vai {inp.role} chưa có trong công ty")
     items = [i for i in dict.fromkeys(inp.tools) if registry.tool_entry_module(i) is not None]
-    before = await ctx.val("SELECT tools FROM core.roles WHERE key = %s", (inp.role,))
+    before = row["tools"]
     merged = sorted({*(before or []), *items})
     await ctx.exec("UPDATE core.roles SET tools = %s WHERE key = %s", (merged, inp.role))
     return {"role": inp.role, "added": len(merged) - len(before or [])}

@@ -20,7 +20,6 @@ import io
 import json
 import logging
 import re
-import unicodedata
 from datetime import date, timedelta
 from itertools import pairwise
 from typing import Any, Literal
@@ -50,6 +49,7 @@ from barista.api import (
     Workspace,
     company_settings,
     field,
+    fold,
     name_key,
     reflow,
     today,
@@ -97,12 +97,6 @@ STATE_SQL = (f"""CASE WHEN {SUCCEEDED} THEN 'superseded'
 EXT_SQL = "coalesce(" + DocumentFind.ext_of("d.source") + ", " + DocumentFind.ext_of("d.title") + ")"
 TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$")
 PAGE_LINE = re.compile(r"^(?:#{1,4}\s*Trang\s+(\d+)|\*\*Page\s+(\d+)\*\*)\s*$", re.I)
-
-
-def fold(s: str) -> str:
-    """Chữ thường, bỏ dấu, đ→d — để tìm không phụ thuộc gõ có dấu hay không."""
-    t = unicodedata.normalize("NFD", s.replace("đ", "d").replace("Đ", "D"))
-    return "".join(ch for ch in t if not unicodedata.combining(ch)).lower()
 
 
 def date_convention(country: str) -> str:

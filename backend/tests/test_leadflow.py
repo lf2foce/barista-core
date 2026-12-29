@@ -11,12 +11,13 @@ from uuid import UUID
 import pytest
 
 from barista import seed
-from barista.db import db
 from barista.kernel import executor
 from barista.kernel.clock import VN, today
-from barista.kernel.principal import Principal, system_principal
+from barista.kernel.principal import Principal
 from barista.kernel.workhours import Hours, add_working_minutes, next_open
 from tests.conftest import approved, fresh_phone, ok, owner_val
+from tests.test_leadflow_plus import _exec, _sweep
+from tests.test_leadflow_plus import _intake as intake
 
 _seq = itertools.count(1)
 PEOPLE = [("admin", "Quản trị", "admin", "QT", True), ("giamdoc", "Giám đốc", "director", "HQ", True),
@@ -43,20 +44,7 @@ async def _rule(admin: Principal, **kw: Any) -> None:
 
 
 async def _intake(admin: Principal, **kw: Any) -> dict[str, Any]:
-    out: dict[str, Any] = await ok(admin, "leadflow.intake", **{"name": "Khách mới", "phone": fresh_phone(), **kw})
-    out["lead_id"] = UUID(out["lead_id"])
-    out["assigned_to"] = UUID(out["assigned_to"]) if out["assigned_to"] else None
-    return out
-
-
-async def _sweep(tid: UUID) -> dict[str, int]:
-    out: dict[str, int] = await ok(system_principal(tid), "leadflow.enforce_sla")
-    return out
-
-
-async def _exec(sql: str, params: Any = None) -> None:
-    async with db.owner.connection() as conn:
-        await conn.execute(sql, params)  # type: ignore[arg-type]
+    return await intake(admin, **kw)
 
 
 async def _owner(lead_id: Any) -> Any:

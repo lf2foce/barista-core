@@ -2,37 +2,17 @@
 tính / kỳ đã chốt gần nhất (``pay.cashflow_lines``); không đếm hai lần khi kỳ chuyển sang chốt; người xem không có quyền phiếu lương (giám đốc) vẫn thấy
 đủ khoản chi — dưới dạng tổng, không người."""
 
-import json
-import shutil
 import uuid
-from collections.abc import Iterator
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from barista import seed_pay
-from barista.kernel import regulations
 from barista.kernel.clock import add_months, month_of, today
 from barista.modules.pay.cashflow import NET_KEY, STATUTORY_KEY, _shift
 from tests.conftest import edge, ok, owner_val, q
-
-
-@pytest.fixture
-def all_verified(tmp_path: Path) -> Iterator[None]:
-    """Bản sao bộ quy định ``vn-payroll`` với MỌI quy tắc đã xác minh (giả) — để chốt được kỳ thật có bảo hiểm và thuế (như test_pay_statutory)."""
-    root = tmp_path / "regulations"
-    shutil.copytree(regulations.ROOT, root)
-    shipped = regulations.ROOT
-    for f in (root / "vn-payroll").glob("*.json"):
-        d = json.loads(f.read_text(encoding="utf-8"))
-        for p in d["params"].values():
-            p |= {"status": "verified", "verified_by": "Kế toán thử (test), 14/11/2026"}
-        f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-    regulations.reload(root)
-    yield
-    regulations.reload(shipped)
+from tests.rule_fixtures import all_verified as all_verified
 
 
 def _mk(d: date) -> str:

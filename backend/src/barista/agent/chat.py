@@ -886,7 +886,8 @@ async def instructions(p: Principal) -> str:
                     context.append(f"- {label}: " + "; ".join(o["label"] for o in r.output))
     # Công ty làm gì = hồ sơ công ty (cấu hình riêng, admin.set_profile) — KHÔNG viết cứng ngành; phân hệ = các gói đang bật
     about = f" — {prof['about']}" if prof and prof["about"] else ""
-    using = "; ".join(registry.PACKS[k].title for k in registry.PACKS if k in on and k not in registry.always_on())   # gói luôn bật (0157) thuộc phần nền, không kể là "phân hệ"
+    fixed = registry.always_on()
+    using = "; ".join(registry.PACKS[k].title for k in registry.PACKS if k in on and k not in fixed)   # gói luôn bật (0157) thuộc phần nền, không kể là "phân hệ"
     # luật của gói chỉ khi người hỏi có công cụ của gói đó (theo QUYỀN — như nhau cho cùng vai): luật dạy dùng công cụ người hỏi không có chỉ tốn token
     mine = {registry.MODULE_PACK.get(op.module, "") for op in registry.OPS.values() if not op.internal and executor.allowed(p, op)}
     rules = RULES + "".join(pk.rules.rstrip("\n") + "\n" for k, pk in registry.PACKS.items() if k in on and k in mine and pk.rules.strip())

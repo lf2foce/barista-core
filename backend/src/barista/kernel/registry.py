@@ -1075,8 +1075,9 @@ def validate() -> None:
             bad.append(f"tài nguyên cấu hình {c.key}: khoá {miss} không phải ô của {c.write}")
     if "base" not in PACKS:
         bad.append("thiếu gói base")
-    bad += [f"gói {p.key}: luôn bật nhưng requires gói không luôn bật ({', '.join(sorted(set(p.requires) - always_on()))})"
-            for p in PACKS.values() if p.always_on and set(p.requires) - always_on()]
+    permanent = always_on()
+    bad += [f"gói {p.key}: luôn bật nhưng requires gói không luôn bật ({', '.join(sorted(set(p.requires) - permanent))})"
+            for p in PACKS.values() if p.always_on and set(p.requires) - permanent]
     # gói dùng ngay bật cho công ty mới mà chưa ai hỏi ⇒ không được mang việc tự chạy (ADR 0270 mục F), không phải gói riêng của một công ty
     bad += [f"gói {k}: khai starter nhưng {why}" for k in sorted(starters())
             for why in (["là gói riêng công ty"] if PACKS[k].kind == "company" else []) + [f"mang việc tự chạy {b.key}" for b in BACKGROUND.values() if MODULE_PACK.get(b.module) == k]]
@@ -1122,8 +1123,9 @@ def seat_capable(op: Op) -> bool:
 def seat_template_problems() -> list[str]:
     """Năng lực của MẪU GHẾ (``Module.seat``) chỉ là thao tác có thật, giao được cho ghế, của chính gói khai hoặc gói nó cần (luôn nạp cùng)."""
     bad = []
+    fixed = always_on()
     for t in SEATS.values():
-        own = pack_closure({MODULE_PACK.get(t.module, "")}) | always_on()
+        own = pack_closure({MODULE_PACK.get(t.module, "")}) | fixed
         for c in t.capabilities:
             op = OPS.get(c)
             if op is None or not seat_capable(op):
@@ -1144,8 +1146,9 @@ def tool_entry_module(entry: str) -> str | None:
 def _tool_entries_bad() -> list[str]:
     """``Role.tools`` / ``Pack.tools`` chỉ nhắc nhóm / thao tác có thật của CHÍNH gói khai hoặc gói nó cần (luôn nạp cùng) — gõ sai bắt lúc khởi động."""
     bad = []
+    fixed = always_on()
     for p in PACKS.values():
-        own = pack_closure({p.key}) | always_on()
+        own = pack_closure({p.key}) | fixed
         entries = [(f"vai {k}", e) for k, r in p.roles.items() for e in r.tools] + [(f"vai {k} (góp)", e) for k, es in p.tools.items() for e in es]
         for who, e in entries:
             mod = tool_entry_module(e)

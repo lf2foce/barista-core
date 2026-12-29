@@ -26,6 +26,7 @@ from barista import presets
 from barista.db import Conn, db
 from barista.kernel import clock, executor, portfolio, registry
 from barista.kernel.errors import Denied
+from barista.kernel.packs import read_enabled
 from barista.kernel.principal import system_principal
 
 __all__ = ["active_members", "deactivate_everywhere", "ensure_company", "gather", "query_in", "run_in", "set_ai", "sync_members"]
@@ -58,8 +59,8 @@ async def ensure_company(ctx: executor.Ctx, tenant_id: UUID, name: str, *, packs
     ``packs`` ⊆ gói công ty dịch vụ ĐANG CÓ (kèm gói luôn bật): công ty dịch vụ không cấp cho khách gói nó chưa có quyền dùng."""
     provider = provider_of(ctx)
     async with db.owner_tx() as c:
-        cur = await c.execute("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (provider,))
-        own = {r["pack"] for r in await cur.fetchall()} | registry.always_on() | {"base"}
+        own = await read_enabled(c, provider)
+        fixed = registry.always_on()
         if over := sorted(set(packs) - own):
             raise Denied(f"Công ty dịch vụ không có gói {', '.join(over)} — không cấp cho công ty khách được")
         created = not await _check_owner(c, tenant_id, provider)
@@ -67,7 +68,7 @@ async def ensure_company(ctx: executor.Ctx, tenant_id: UUID, name: str, *, packs
             # múi giờ: mặc định của BẢN CÀI (0169) — quản trị công ty khách đổi trong Cài đặt nếu khác
             await c.execute("INSERT INTO core.tenants (id, name, provisioned_by, timezone) VALUES (%s, %s, %s, %s)",
                             (tenant_id, name, provider, clock.default_zone().key))
-            for pack in (p for p in packs if p not in registry.always_on()):   # gói luôn bật (0157) không có dòng tenant_packs; kèm quyền dùng gói (156): gói công ty dịch vụ mở cho khách là gói khách đã có quyền
+            for pack in (p for p in packs if p not in fixed):   # gói luôn bật (0157) không có dòng tenant_packs; kèm quyền dùng gói (156): gói công ty dịch vụ mở cho khách là gói khách đã có quyền
                 await c.execute("INSERT INTO core.tenant_packs (tenant_id, pack) VALUES (%s, %s)", (tenant_id, pack))
                 await c.execute("""INSERT INTO core.tenant_entitlements (tenant_id, pack, granted_by, note) VALUES (%s, %s, 'provisioning', %s)
                                    ON CONFLICT DO NOTHING""", (tenant_id, pack, f"tạo bởi công ty {provider}"))

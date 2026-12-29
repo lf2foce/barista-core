@@ -15,7 +15,6 @@ import hashlib
 import json
 import logging
 import re
-import unicodedata
 import zipfile
 import zlib
 from collections import Counter
@@ -62,9 +61,7 @@ _FALSE = {"khong", "no", "false", "0", "sai", ""}
 
 
 def norm(s: Any) -> str:
-    t = unicodedata.normalize("NFD", str(s)).replace("đ", "d").replace("Đ", "D")
-    t = "".join(ch for ch in t if not unicodedata.combining(ch))
-    return re.sub(r"[^a-z0-9]", "", t.lower())
+    return name_key(str(s))
 
 
 # Lỗi ``read_grid`` ném khi file KHÔNG đọc được (đã thử với file rác): zip hỏng / cắt cụt (BadZipFile, zlib.error, EOFError), thiếu phần bắt buộc của .xlsx (KeyError,

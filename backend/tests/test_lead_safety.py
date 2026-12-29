@@ -25,10 +25,11 @@ from barista import seed
 from barista.db import db
 from barista.kernel import events, executor
 from barista.kernel.clock import VN, today
-from barista.kernel.principal import Principal, system_principal
+from barista.kernel.principal import Principal
 from barista.kernel.workhours import Hours, add_working_minutes
 from tests.conftest import Who, fresh_phone, ok, owner_val
 from tests.module_src import module_files, rel
+from tests.test_leadflow_plus import _exec, _intake, _rule, _state, _sweep
 
 _seq = itertools.count(1)
 PEOPLE = [("admin", "Quản trị", "admin", "QT", True), ("truong", "Trưởng nhóm A", "team_lead", "KD-A", True),
@@ -41,36 +42,6 @@ async def _company(packs: tuple[str, ...] | None = None) -> tuple[UUID, dict[str
     domain = f"ls{next(_seq)}.demo"
     tid = await seed.create_tenant(f"Công ty an toàn lead {domain}", domain, people=PEOPLE, packs=packs)
     return tid, {k[0]: await seed.who(tid, k[0], domain) for k in PEOPLE}
-
-
-async def _rule(admin: Principal, **kw: Any) -> dict[str, Any]:
-    # max_age_days=0: đồng hồ thử (freeze_clock) chạy tới tuần sau mà ngày tạo lead là giờ DB thật ⇒ trần tuổi lead (0294) thử riêng ở test_lead_dispatch
-    base: dict[str, Any] = {"name": "Chia lead", "effective_from": (today() - timedelta(days=1)).isoformat(), "cap_uncalled": 0, "roles": ["sale"],
-                            "first_call_min": 15, "max_recalls": 2, "days": "all", "open_at": "00:00", "close_at": "24:00", "remind_before_min": 0,
-                            "max_age_days": 0}
-    out: dict[str, Any] = await ok(admin, "leadflow.set_rule", **{**base, **kw})
-    return out
-
-
-async def _intake(p: Principal, **kw: Any) -> dict[str, Any]:
-    out: dict[str, Any] = await ok(p, "leadflow.intake", **{"name": "Khách mới", "phone": fresh_phone(), **kw})
-    out["lead_id"] = UUID(out["lead_id"])
-    out["assigned_to"] = UUID(out["assigned_to"]) if out["assigned_to"] else None
-    return out
-
-
-async def _sweep(tid: UUID) -> dict[str, int]:
-    out: dict[str, int] = await ok(system_principal(tid), "leadflow.enforce_sla")
-    return out
-
-
-async def _exec(sql: str, params: Any = None) -> None:
-    async with db.owner.connection() as conn:
-        await conn.execute(sql, params)  # type: ignore[arg-type]
-
-
-async def _state(lead: UUID, col: str) -> Any:
-    return await owner_val(f"SELECT {col} FROM leadflow.lead_state WHERE lead_id = %s", (lead,))
 
 
 async def _owner(lead: UUID) -> Any:
