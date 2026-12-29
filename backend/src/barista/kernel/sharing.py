@@ -122,7 +122,7 @@ async def _one(ctx: Ctx, kind: str, doc_id: UUID, who: Principal) -> dict[str, A
     return next(iter(await _find(ctx, kind, who, ids=[doc_id], limit=1)), None) if kind in registry.DOCUMENTS else None
 
 
-@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="attached_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này")
+@m.document(RECORD_FILE, "Tệp của hồ sơ", copy="attached_file_copy", seen_by="ai xem được hồ sơ thì xem được tệp này", cache_by_stamp=True)
 async def documents_record_file(ctx: Ctx, inp: registry.DocumentFind) -> list[dict[str, Any]]:
     """Tệp trên mọi hồ sơ người hỏi thấy (RLS của core.record_files), gắn sau hiện trước."""
     rows = await ctx.all("SELECT r.id, r.subject_kind, r.subject_id, r.label, r.added_at, f.filename, f.sha256, f.size_bytes FROM core.record_files r JOIN core.files f ON f.id = r.file_id WHERE "
@@ -477,7 +477,7 @@ def _folder_row(ctx: Ctx, item: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {"kind": kind, "id": str(item["doc_id"]), "title": item["title"], "label": d.label,
             "stamp": str(item["updated_at"].timestamp()), "updated_at": item["updated_at"],
-            "ext": d.ext or item["title"].rpartition(".")[2].lower(), "mine": item["shared_by"] == ctx.p.user_id,
+            "ext": d.ext or (item["title"].rsplit(".", 1)[1].lower() if "." in item["title"] else ""), "mine": item["shared_by"] == ctx.p.user_id,
             "via": str(item["shared_by"]), "from": item["note"], "open": None, "about": "", "source": "",
             "state": "", "hold": "", "folder_item": str(item["id"]), "folder_id": str(item["folder_id"]), "folder_level": item["access_level"], "revision": item["revision"], "download": d.folder_download and item["access_level"] >= 2,
             "off": bool(_off(kind, ctx.p)), "shared_at": item["created_at"]}
@@ -598,8 +598,21 @@ _making: dict[tuple[Any, ...], asyncio.Lock] = {}
 AHEAD = 4          # dựng luôn vài trang kế tiếp trong cùng lượt mở tệp
 
 
-async def _page(key: tuple[Any, ...], view: Awaitable[_View] | _View, n: int) -> tuple[bytes, int, tuple[int, int]]:
+async def _shoot(v: _View, n: int, count: int) -> pageshot.Shots:
+    try:
+        got = await pageshot.shoot(v.data, v.content_type, list(range(n, n + count)))
+    except pageshot.Unreadable as e:
+        raise Invalid(str(e)) from e
+    if n not in got.pages:
+        raise NotFound("Tài liệu không có trang này")
+    return got
+
+
+async def _page(key: tuple[Any, ...] | None, view: Awaitable[_View] | _View, n: int) -> tuple[bytes, int, tuple[int, int]]:
     """Ảnh trang ``n`` (kèm tổng số trang, cỡ trang đầu)."""
+    if key is None:
+        got = await _shoot(await view if isinstance(view, Awaitable) else view, n, 1)
+        return got.pages[n], got.count, got.size
     if (hit := _pages.get((*key, n))) is not None:
         if isinstance(view, Awaitable):
             getattr(view, "close", lambda: None)()
@@ -612,17 +625,12 @@ async def _page(key: tuple[Any, ...], view: Awaitable[_View] | _View, n: int) ->
                     getattr(view, "close", lambda: None)()
                 return hit
             v = await view if isinstance(view, Awaitable) else view
-            try:
-                got = await pageshot.shoot(v.data, v.content_type, list(range(n, n + AHEAD)))
-            except pageshot.Unreadable as e:
-                raise Invalid(str(e)) from e
+            got = await _shoot(v, n, AHEAD)
             for k, img in got.pages.items():
                 _pages.put((*key, k), (img, got.count, got.size), len(img))
     finally:
         if not lock.locked():
             _making.pop(key, None)
-    if n not in got.pages:
-        raise NotFound("Tài liệu không có trang này")
     return got.pages[n], got.count, got.size
 
 
@@ -632,19 +640,21 @@ class PageIn(DocRef):
 
 async def prepare_page(prep: Prep, inp: PageIn) -> dict[str, Any]:
     doc = await prep.query("core.document_access", kind=inp.kind, id=inp.id)
-    key = (prep.p.tenant_id, inp.kind, inp.id, doc["stamp"])
+    # Quyền nguồn có thể đổi khi cùng một người mở lại mà tài liệu chưa sửa.
+    key = (prep.p.tenant_id, inp.kind, inp.id, doc["stamp"]) if registry.DOCUMENTS[inp.kind].cache_by_stamp else None
 
     async def view() -> _View:
-        if (kept := _views.get(key)) is not None:
+        if key is not None and (kept := _views.get(key)) is not None:
             return kept
         got = (await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=False, folder=bool(doc.get("folder_item"))))["view"]
         if got is None:
             raise Invalid("Loại tệp này chưa xem được ở đây. Mời tải về để xem.")
         made = _View(got["content_type"], base64.b64decode(got["data_b64"]))
-        _views.put(key, made, len(made.data))
+        if key is not None:
+            _views.put(key, made, len(made.data))
         return made
     img, count, size = await _page(key, view(), inp.page)
-    return {"branch": doc.get("folder_item"), "stamp": doc["stamp"], "document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at", "state", "off")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
+    return {"cacheable": key is not None, "branch": doc.get("folder_item"), "stamp": doc["stamp"], "document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at", "state", "off")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
             "image": "data:image/webp;base64," + base64.b64encode(img).decode()}
 
 

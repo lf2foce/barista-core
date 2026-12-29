@@ -5,8 +5,11 @@ from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
 
+import pytest
 from openpyxl import Workbook
 
+from barista.kernel import sheet_preview
+from barista.kernel.errors import Invalid
 from barista.kernel.sheet_preview import grid
 
 
@@ -42,3 +45,23 @@ def test_grid_measures_cells_and_formats_without_unhiding_data() -> None:
     assert "E" not in first["columns"] and 3 not in [r[0] for r in first["rows"]]
     last = grid(data, 1, 81, 25)
     assert last["rows"] == [[81, "1.234,50"]] and not last["more_rows"] and not last["more_cols"]
+
+
+def test_archive_limits_and_xml_across_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    def check(path: str, data: bytes) -> None:
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr(path, data)
+        with ZipFile(buf) as archive:
+            sheet_preview._check_archive(archive)
+
+    sheet = "xl/worksheets/sheet1.xml"
+    with pytest.raises(Invalid, match="XML"):
+        check(sheet, b" " * (65536 - 4) + b"<!DOCTYPE")
+    monkeypatch.setattr(sheet_preview, "MAX_METADATA", 8)
+    monkeypatch.setattr(sheet_preview, "MAX_UNPACKED", 16)
+    check(sheet, b" " * 16)
+    with pytest.raises(Invalid, match="quá lớn"):
+        check(sheet, b" " * 17)
+    with pytest.raises(Invalid, match="quá lớn"):
+        check("xl/sharedStrings.xml", b" " * 9)

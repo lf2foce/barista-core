@@ -411,7 +411,7 @@ async def original(ctx: Ctx, inp: OriginalRef) -> dict[str, Any]:
 
 # ── Tài liệu kho ở màn Tệp (ADR 0299): thấy theo kệ như mọi nơi khác; gửi ra ngoài cần quyền Gửi tài liệu ra ngoài ──
 
-@m.document("kb.document", "Kho công ty", copy="document_copy", seen_by="ai đọc được kệ thì xem được tài liệu này")
+@m.document("kb.document", "Kho công ty", copy="document_copy", seen_by="ai đọc được kệ thì xem được tài liệu này", cache_by_stamp=True)
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
     """Tài liệu trên các kệ người hỏi đọc được (RLS); bản đã bị thay không hiện, để không ai gửi nhầm bản cũ."""
     rows = await ctx.all(f"""SELECT d.id, d.title, d.updated_at, d.file_id, d.source_kind, d.shelf, d.effective_from, d.effective_to, {EXT_SQL} AS ext, {STATE_SQL} AS state, s.name AS shelf_name

@@ -968,7 +968,7 @@ async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
 
 # ── Chia sẻ (ADR 0299): văn bản tự hiện ở màn Tệp, người khác xem qua bản cố định dưới đây ──
 
-@m.document(DOC, "Văn bản Word", managed=("documents", "title"), copy="document_copy", ext="docx", start="word.home")
+@m.document(DOC, "Văn bản Word", managed=("documents", "title"), copy="document_copy", ext="docx", start="word.home", cache_by_stamp=True)
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
     rows = await ctx.all("SELECT id, title, version, updated_at, (subject_id IS NOT NULL OR draft IS NOT NULL OR jsonb_array_length(chat)>0) AS private FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL AND " + inp.where("title") + inp.order(), inp.args())
     return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['version']}:{r['updated_at'].timestamp()}", "mine": True, "ext": "docx",

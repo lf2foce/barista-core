@@ -603,6 +603,7 @@ class DocumentKind:
     start: str = ""
     managed: tuple[str, str] | None = None
     folder_download: bool = False
+    cache_by_stamp: bool = False
 
 
 DOCUMENTS: dict[str, DocumentKind] = {}
@@ -1503,9 +1504,11 @@ class Module:
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
-    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = "", managed: tuple[str, str] | None = None, folder_download: bool = False):
+    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = "", managed: tuple[str, str] | None = None, folder_download: bool = False, cache_by_stamp: bool = False):
         """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
         ``managed=(table, title_column)`` (2.41): bảng riêng trong schema module, khoá id, tenant_id, owner_id, version, trashed_at.
+        ``cache_by_stamp`` (2.42): chỉ bật khi cùng dấu nội dung luôn cho cùng bản xem với mọi người có quyền.
+        Giữ mặc định tắt nếu bản xem còn phụ thuộc quyền đọc nguồn khác (chẳng hạn ảnh từ Kệ).
         ``folder_download`` (2.42): cho người chỉnh sửa thư mục tải tệp nguyên trạng. Mặc định tắt.
         Gói tự lọc bản trong thùng rác khi đọc. Gói cung cấp versions và restore, giữ dữ liệu theo dạng gốc.
         Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?, customer?}``: chỉ tài liệu
@@ -1525,7 +1528,7 @@ class Module:
         find = f"documents_{kind.split('.')[1]}"
         if managed is not None and (seen_by or len(managed) != 2 or not all(KEY.fullmatch(x) for x in managed)):
             raise ValueError("Chỉ tài liệu riêng có bảng và cột tên hợp lệ mới dùng vòng đời chung")
-        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start, managed, folder_download)
+        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start, managed, folder_download, cache_by_stamp)
         return self.query(find, resource=None, title=f"Tài liệu: {label}", internal=True, agent="deny", family="document")
 
     def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = (), visits: tuple[str, ...] = ()) -> str:
