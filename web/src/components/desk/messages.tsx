@@ -11,7 +11,7 @@ import { Initials, Spinner } from "@/components/primitives";
 import { ThreadBlock, ThreadHeadSlot } from "@/components/blocks/thread";
 import { ThreadFiles } from "@/components/blocks/thread-files";
 import { CardFrame } from "./canvas";
-import { ColumnHeader, HeaderGroup, Orb, PANE_HEADER, pillBtn } from "./column";
+import { ColumnHeader, Orb, PANE_HEADER } from "./column";
 import { useChat } from "./chat-context";
 import { useDesk } from "./desk-context";
 import { NoticeList } from "./notices";
@@ -103,38 +103,38 @@ function InboxList() {
     <>
       <ColumnHeader title="Tin nhắn" subtitle={unreadSummary(desk.unread + (talk?.unread ?? 0))}>
         {talk ? (
-          <HeaderGroup>
-        {talk?.can_start_direct ? (
-          <button
-            type="button"
-            className={pillBtn}
-            aria-label="Nhắn riêng cho một người"
-            title="Nhắn riêng — chỉ hai người đọc được"
-            onClick={() =>
-              desk.openForm(
-                { command: "talk.start_direct", title: "Nhắn riêng", style: "primary", bind: {}, preset: {}, when: {}, importable: false },
-                { onDone: (_m, out) => openFrom(out) },
-              )
-            }
-          >
-            <Send className="size-4" />
-          </button>
-        ) : null}
-          <button
-            type="button"
-            className={pillBtn}
-            aria-label="Tạo phòng nhắn tin nhóm"
-            title="Tạo phòng nhắn tin nhóm"
-            onClick={() =>
-              desk.openForm(
-                { command: "talk.create_room", title: "Tạo phòng nhắn tin", style: "primary", bind: {}, preset: {}, when: {}, importable: false },
-                { onDone: (_m, out) => openFrom(out) },
-              )
-            }
-          >
-            <MessageSquarePlus className="size-4" />
-          </button>
-          </HeaderGroup>
+          <div className="flex shrink-0 gap-1.5">
+            {talk?.can_start_direct ? (
+              <button
+                type="button"
+                className="t12m inline-flex min-h-8 items-center gap-1 rounded-full border border-border px-2.5 hover:bg-accent"
+                aria-label="Nhắn riêng cho một người"
+                title="Nhắn riêng — chỉ hai người đọc được"
+                onClick={() =>
+                  desk.openForm(
+                    { command: "talk.start_direct", title: "Nhắn riêng", style: "primary", bind: {}, preset: {}, when: {}, importable: false },
+                    { onDone: (_m, out) => openFrom(out) },
+                  )
+                }
+              >
+                <Send className="size-3.5" /> Nhắn riêng
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="t12m inline-flex min-h-8 items-center gap-1 rounded-full bg-primary px-2.5 text-primary-foreground hover:bg-primary/90"
+              aria-label="Tạo phòng nhắn tin nhóm"
+              title="Tạo phòng nhắn tin nhóm"
+              onClick={() =>
+                desk.openForm(
+                  { command: "talk.create_room", title: "Tạo phòng nhắn tin", style: "primary", bind: {}, preset: {}, when: {}, importable: false },
+                  { onDone: (_m, out) => openFrom(out) },
+                )
+              }
+            >
+              <MessageSquarePlus className="size-3.5" /> Tạo nhóm
+            </button>
+          </div>
         ) : null}
       </ColumnHeader>
       <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2" aria-label="Danh sách tin nhắn">
@@ -187,9 +187,9 @@ function InboxList() {
               />
             ))}
             <SectionTitle>Phòng</SectionTitle>
-            {rooms.length === 0 ? <Hint>Chưa ở phòng nào. Bấm nút tạo phòng ở đầu cột để lập phòng đội / dự án.</Hint> : null}
+            {rooms.length === 0 ? <Hint>Chưa có phòng. Bấm “Tạo nhóm” để chọn thành viên. Phòng của đội sẽ hiện ở đây khi công ty thiết lập.</Hint> : null}
             {rooms.map((it) => (
-              <InboxRow key={it.thread_id} title={it.title} preview={preview(it)} time={stamp(it.at)} unread={it.unread} muted={it.muted} mentioned={it.mentioned > 0} selected={selectedThread === it.subject_kind + it.subject_id} icon={<RoomAvatar name={it.title} size={40} />} onClick={() => desk.openTalk(it)} />
+              <InboxRow key={it.thread_id} title={it.title} tag={it.team_room ? { text: "Đội", color: "var(--cold)" } : undefined} preview={preview(it)} time={stamp(it.at)} unread={it.unread} muted={it.muted} mentioned={it.mentioned > 0} selected={selectedThread === it.subject_kind + it.subject_id} icon={<RoomAvatar name={it.title} size={40} />} onClick={() => desk.openTalk(it)} />
             ))}
             <SectionTitle>Trao đổi trên hồ sơ</SectionTitle>
             {records.length === 0 ? <Hint>Chưa có trao đổi nào. Mở một khách / hồ sơ và nhắn trong khối “Trao đổi” — @nhắc tên để đồng nghiệp nhận được.</Hint> : null}

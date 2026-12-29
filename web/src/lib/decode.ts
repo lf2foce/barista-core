@@ -117,6 +117,7 @@ export function decodeThread(o: Obj): ThreadBlockData {
       return {
         id: int(mo.id),
         author: str(mo.author),
+        ...(mo.author_key ? { author_key: str(mo.author_key) } : {}),
         mine: bool(mo.mine),
         body: str(mo.body),
         at: str(mo.at),

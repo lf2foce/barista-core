@@ -6,6 +6,10 @@ export type Row = { messages: ThreadMsg[]; outgoing: Outgoing[] };
 
 export const NEAR = 5 * 60_000;
 
+// Lõi cũ thiếu khoá người gửi. Chỉ có thể chắc chắn hai tin của chính mình là cùng người.
+export const sameSender = (a: ThreadMsg, b: ThreadMsg) =>
+  a.mine === b.mine && (a.mine || (!!a.author_key && a.author_key === b.author_key));
+
 const isPhoto = (m: ThreadMsg) => !m.recalled && !m.card && !m.marks.length && m.attachments.length === 1 && m.attachments[0].is_image;
 const isPhotoOut = (x: Outgoing) => !!x.file?.type.startsWith("image/");
 
@@ -15,7 +19,7 @@ export function toRows(messages: ThreadMsg[], outgoing: readonly Outgoing[], fir
     const row = rows.at(-1);
     const prev = row?.messages.at(-1);
     // chữ hoặc trích dẫn chỉ đi với ảnh đầu cụm
-    if (row && prev && isPhoto(prev) && isPhoto(m) && !m.body && !m.reply && m.id !== firstUnread && prev.author === m.author && prev.mine === m.mine
+    if (row && prev && isPhoto(prev) && isPhoto(m) && !m.body && !m.reply && m.id !== firstUnread && sameSender(prev, m)
         && Date.parse(m.at) - Date.parse(prev.at) <= NEAR) row.messages.push(m);
     else rows.push({ messages: [m], outgoing: [] });
   }

@@ -308,7 +308,7 @@ export const api = {
    */
   talkUpload: async (
     file: File,
-    params: { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null },
+    params: { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null; mentions?: string[] },
     key: string,
   ): Promise<CommandResult> => {
     // trình duyệt tự đặt content-type kèm ranh giới multipart — không đặt tay
@@ -428,12 +428,13 @@ export function recordFileForm(file: Blob & { name?: string }, params: { subject
 }
 
 /** Thân gửi tệp vào trao đổi: trường chữ trước, tệp sau cùng (server đọc theo khúc). */
-export function talkUploadForm(file: Blob & { name?: string }, params: { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null }): FormData {
+export function talkUploadForm(file: Blob & { name?: string }, params: { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null; mentions?: string[] }): FormData {
   const f = new FormData();
   f.set("subject_kind", params.subject_kind);
   f.set("subject_id", params.subject_id);
   if (params.body) f.set("body", params.body);
   if (params.reply_to) f.set("reply_to", String(params.reply_to));
+  if (params.mentions?.length) f.set("mentions", JSON.stringify(params.mentions));
   f.set("file", file, file.name || "tep");
   return f;
 }

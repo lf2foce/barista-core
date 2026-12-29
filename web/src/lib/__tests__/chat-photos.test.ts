@@ -23,6 +23,10 @@ describe("gom ảnh gửi liền nhau", () => {
   it("cùng người, sát giờ thì một cụm; ảnh đầu được mang chữ", () => {
     expect(shape(toRows([msg(1, { body: "ảnh công trình" }), msg(2), msg(3)], []))).toEqual([[1, 2, 3]]);
   });
+  it("cùng tên vẫn tách theo người gửi, thiếu khoá ở lõi cũ cũng không gom nhầm", () => {
+    const photo = (id: number, key?: string) => msg(id, { mine: false, author_key: key });
+    expect(shape(toRows([photo(1, "a"), photo(2, "b"), photo(3, "b"), photo(4), photo(5)], []))).toEqual([[1], [2, 3], [4], [5]]);
+  });
   it("tách khi khác người, cách lâu, có chữ, có trích dẫn, đã thu hồi hoặc là tin mới đầu tiên", () => {
     expect(shape(toRows([msg(1), msg(2, { author: "An", mine: false })], []))).toEqual([[1], [2]]);
     expect(shape(toRows([msg(1), msg(20)], []))).toEqual([[1], [20]]);
