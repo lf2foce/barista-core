@@ -3,8 +3,8 @@ import { frameConfirmation } from "../frame-confirm";
 
 it("uses the consequence sent by the command form and only skips explicit reversible actions", () => {
   const spec = { confirm: "consequence", title: "Bỏ thư mục nhóm", effect: "Dừng quyền xem" };
-  expect(frameConfirmation("core.drop_team_folder", {}, spec)).toEqual({ title: spec.title, effect: spec.effect });
-  expect(frameConfirmation("core.place_in_team", {}, { confirm: "none" })).toBeNull();
+  expect(frameConfirmation("library.drop_folder", {}, spec)).toEqual({ title: spec.title, effect: spec.effect });
+  expect(frameConfirmation("library.move", {}, { confirm: "none" })).toBeNull();
   expect(frameConfirmation("slides.remove", {}, {})).toBeTruthy();
 });
 
@@ -19,8 +19,9 @@ it("keeps undo in Files, and confirms transfer and permanent deletion in the hos
 
 it("confirms access changes even for commands marked reversible", () => {
   const form = { confirm: "none" };
-  expect(frameConfirmation("core.share_folder", { role: "manager", email: "lan@example.com" }, form)?.effect).toContain("lan@example.com");
-  expect(frameConfirmation("core.share_folder", { role: "remove" }, form)?.effect).toContain("thư mục mẹ");
   expect(frameConfirmation("core.place_document", { remove: true }, form)?.effect).toContain("nhận xét");
   expect(frameConfirmation("core.place_document", {}, form)?.effect).toContain("phiên bản");
+  // Thư mục riêng, hoặc đã đồng ý trong lượt mở này: thêm thì không hỏi, gỡ thì vẫn hỏi.
+  expect(frameConfirmation("core.place_document", {}, form, { quiet: true })).toBeNull();
+  expect(frameConfirmation("core.place_document", { remove: true }, form, { quiet: true })).not.toBeNull();
 });

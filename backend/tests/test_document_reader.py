@@ -324,7 +324,7 @@ async def test_contributor_can_withdraw_without_regaining_branch_or_chat(who: Wh
     await ok(manager, "talk.comment_document", item_id=item, body="Góp ý")
     await ok(manager, "core.share_folder", folder_id=folder, email=owner.email, role="remove")
     row, = (await q(owner, "core.documents", refs=[doc]))["documents"]
-    assert row["in_groups"] == [folder] and row["folder_id"] == folder and not row["folder_name"] and "folder_item" not in row
+    assert row["folder_id"] == folder and not row["folder_name"] and "folder_item" not in row
     assert (await q(owner, "core.document_people", **doc))["document"]["folder_id"] == folder
     assert not (await executor.query(owner, "talk.document_comments", {"item_id": item})).ok
     assert not (await q(owner, "core.shared_with_me", folder_id=folder))["documents"]

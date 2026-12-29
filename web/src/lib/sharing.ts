@@ -15,7 +15,7 @@ export type Publication = {
 };
 export type DocumentPeople = {
   document: { id: string; kind: string; title: string; mine: boolean; folder_id?: string; folder_name?: string };
-  inside: { id: string; name: string }[]; outside: Sent[]; colleagues: { name: string; email: string }[];
+  inside: { id: string; name: string; email?: string }[]; outside: Sent[]; colleagues: { name: string; email: string }[];
   may_send: boolean; why_not: string;
   /** Vì sao không tạo được link ai có cũng xem được; rỗng = tạo được. */ no_open_link: string;
   /** Ai trong công ty vốn đã thấy tài liệu này; rỗng = chia được cho từng đồng nghiệp. */ seen_by: string;

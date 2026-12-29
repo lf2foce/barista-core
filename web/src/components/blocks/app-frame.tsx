@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { screenItemId, useDesk } from "@/components/desk/desk-context";
 import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
+import { FolderShare } from "@/components/blocks/folder-share";
 import { ShareDialog } from "@/components/blocks/share-dialog";
 import { KbIntakeDialog } from "@/components/blocks/lazy";
 import { frameConfirmation } from "@/lib/frame-confirm";
@@ -58,7 +59,7 @@ const SAFE_DOWNLOAD_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "a
  * - Báo sáng / tối cho khung (`barista.theme`): khung khác nguồn, không tự đọc được lựa chọn của người dùng trong Barista.
  * - Dữ liệu mở đầu (`barista.start`) gửi một lần lúc khung tải xong; `barista.open`: khung nhờ Barista mở một trang khác (người dùng thấy trang đó bằng
  *   quyền của mình, khung không đọc được nội dung). `barista.visit`: mở thẻ trình duyệt mới tới một trang ngoài, chỉ những tên miền gói đã khai (`visits`).
- * - `barista.share`: khung nhờ mở hộp Chia sẻ chung cho một tài liệu; người dùng tự chọn người nhận trong hộp của Barista, khung chỉ biết có thay đổi hay không. `look {paper, ink, accent, wash}`: màu của khung để hộp mặc theo (`lib/look.ts`). `shelf: true`: mở thẳng phần đưa vào Kho công ty.
+ * - `barista.share`: khung nhờ mở hộp Chia sẻ chung cho một tài liệu; người dùng tự chọn người nhận trong hộp của Barista, khung chỉ biết có thay đổi hay không. `look {paper, ink, accent, wash}`: màu của khung để hộp mặc theo (`lib/look.ts`). `shelf: true`: mở thẳng phần đưa vào Kho công ty. Loại `core.folder`: hộp chia sẻ thư mục.
  * - `barista.shelve_files`: khung nhờ mở hộp Thêm tài liệu vào Kho công ty, kèm tệp người dùng vừa thả vào khung (nếu có) và kệ đang đứng; Barista tải lên, không phải khung.
  * - Mọi lệnh / truy vấn đi qua `postMessage` → `/api/core/v1/app-bridge/<module>/...`; lệnh nhạy cảm bật hộp xác nhận thật ở Host.
  */
@@ -80,8 +81,8 @@ export function AppFrameBlock({
   const error = loaded.src === block.src ? loaded.error : null;
   // Dùng nhãn từ lần đọc của chính khung. Không in cả payload (ảnh, mã kết nối…) ra hộp hỏi.
   const binTitles = useRef(new Map<string, string>());
-  const branchTitles = useRef(new Map<string, string>());
-  const folderTitles = useRef(new Map<string, string>());
+  const branches = useRef(new Map<string, { name: string; shared: boolean }>());
+  const agreed = useRef(new Set<string>());   // thư mục đã đồng ý thêm tài liệu trong lượt mở này: tải nhiều tệp chỉ hỏi một lần
   const waiting = useRef(false);
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
   const [sharing, setSharing] = useState<{ id: string; kind: string; doc: string; look: Look | null; shelf: boolean } | null>(null);
@@ -220,12 +221,8 @@ export function AppFrameBlock({
               for (const t of data.output.items) binTitles.current.set(t.kind + "/" + t.id, t.title);
             }
             if (name === "core.folders") {
-              branchTitles.current.clear();
-              for (const f of data.output.folders) branchTitles.current.set(f.id, f.name);
-            }
-            if (name === "core.team_folders") {
-              folderTitles.current.clear();
-              for (const f of data.output.folders) folderTitles.current.set(f.id, f.team + " · " + f.name);
+              branches.current.clear();
+              for (const f of data.output.folders) branches.current.set(f.id, { name: f.name, shared: f.shared !== false });
             }
             reply(id, { ok: true, output: data.output });
           }
@@ -235,14 +232,16 @@ export function AppFrameBlock({
 
         const formRes = await fetch(`/api/core/v1/forms/${encodeURIComponent(name)}`, { cache: "no-store" });
         if (!formRes.ok) throw new Error("Không đọc được yêu cầu xác nhận. Vui lòng thử lại.");
-        const prompt = frameConfirmation(name, input, await formRes.json());
-        const target = name === "core.share_folder" || name === "core.place_document" ? branchTitles.current.get(String(input.folder_id)) :
-          name === "core.drop_team_folder" ? folderTitles.current.get(String(input.folder_id)) :
+        const folderId = String(input.folder_id), branch = branches.current.get(folderId);
+        const prompt = frameConfirmation(name, input, await formRes.json(), { quiet: branch?.shared === false || agreed.current.has(folderId) });
+        const target = name === "core.place_document" ? branch?.name :
           name === "core.document_life" && input.action === "purge" ? binTitles.current.get(String(input.kind) + "/" + String(input.id)) : null;
         if (prompt && !(await askHostConfirm(id, name, prompt.title, target ? target + " — " + prompt.effect : prompt.effect, input))) {
           reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });
           return;
         }
+
+        if (name === "core.place_document" && prompt && !input.remove) agreed.current.add(folderId);
 
         const res = await fetch(`/api/core/v1/app-bridge/${encodeURIComponent(block.module)}/commands/${encodeURIComponent(name)}`, {
           method: "POST",
@@ -336,7 +335,15 @@ export function AppFrameBlock({
         />
       )}
 
-      {sharing ? (
+      {sharing?.kind === "core.folder" ? (
+        <FolderShare
+          key={sharing.id}
+          id={sharing.doc}
+          look={sharing.look}
+          onChanged={() => { shared.current = true; branches.current.clear(); agreed.current.clear(); }}   // vừa đổi người xem: lần thêm tài liệu tới phải hỏi lại, cả ở các thư mục con
+          onClose={() => { reply(sharing.id, { ok: true, output: { changed: shared.current } }); setSharing(null); }}
+        />
+      ) : sharing ? (
         <ShareDialog
           key={sharing.id}
           kind={sharing.kind}

@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Globe, X } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Folder, Globe, X } from "lucide-react";
 import { Segmented } from "@/components/ui/segmented";
 import { CopyButton, ErrorLine, Spinner, actionClass } from "@/components/primitives";
 import { useDesk } from "@/components/desk/desk-context";
@@ -10,6 +9,7 @@ import { api } from "@/lib/api";
 import { fold } from "@/lib/form-ui";
 import { newKey } from "@/lib/idempotency";
 import { cn } from "@/lib/utils";
+import { AccessRow, ShareFrame } from "./share-frame";
 import { ShelfSection } from "./shelf-section";
 import type { Look } from "@/lib/look";
 import { EMAIL, sendStatus, type DocumentPeople, type Sent, type Take } from "@/lib/sharing";
@@ -115,17 +115,15 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
     </>
   );
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) close(); }}>
-      <DialogContent showCloseButton={false} initialFocus={shelf ? undefined : box} style={look?.vars as React.CSSProperties | undefined}
-                     className={cn("flex max-h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg", look ? "rounded-[20px]" : "rounded-2xl", look?.dark && "dark")}>
-        <header className={cn("flex items-start gap-3 px-5 pt-5", look?.wash ? "mb-4 pb-4" : "pb-3")} style={look?.wash ? { background: look.wash } : undefined}>
-          <div className="min-w-0 flex-1">
-            <DialogTitle className={look ? "text-[22px] leading-7 font-extrabold tracking-[-0.03em]" : "t16m"}>{shelf ? "Đưa vào Kho công ty" : "Chia sẻ"}</DialogTitle>
-            <p className={cn("t14 truncate", look?.wash ? "text-foreground/80" : "text-muted-foreground")}>{people?.document.title ?? " "}</p>
-          </div>
-          <button type="button" onClick={close} aria-label="Đóng" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"><X className="size-5" /></button>
-        </header>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5">
+    <ShareFrame title={shelf ? "Đưa vào Kho công ty" : people ? `Chia sẻ “${people.document.title}”` : "Chia sẻ"} sub={shelf ? people?.document.title : undefined} look={look} focus={shelf ? undefined : box} onClose={close}
+                acts={people && !shelf && all.length ? (
+      <>
+        <button type="button" disabled={!!busy} onClick={() => { setTo([]); setText(""); setNote(""); }} className={cn(actionClass("default"), "h-10 rounded-xl px-4")}>Huỷ</button>
+        <button type="button" disabled={blocked || !!busy} onClick={() => void share()} className={cn(actionClass("primary"), "h-10 rounded-xl px-6")}>
+          {busy === "share" ? <><Spinner />{far.length ? "Đang dựng bản gửi…" : "Đang chia sẻ…"}</> : far.length ? `Gửi cho ${all.length} người` : "Chia sẻ"}
+        </button>
+      </>
+    ) : undefined}>
           {failed ? <ErrorLine>{failed}</ErrorLine> : !people ? <div className="flex min-h-32 items-center justify-center gap-2 text-muted-foreground"><Spinner /> Đang mở…</div> : shelf ? (
             <ShelfSection kind={kind} id={id} start onChanged={() => { changed.current = true; }} onOpen={close} />
           ) : (
@@ -145,9 +143,9 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
                       <button type="button" aria-label={`Bỏ ${e}`} onClick={() => setTo((old) => old.filter((x) => x !== e))} className="grid size-6 shrink-0 place-items-center rounded-full outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"><X className="size-3.5" /></button>
                     </span>
                   ))}
-                  <input ref={box} autoFocus value={text} onChange={(e) => typed(e.target.value)} onKeyDown={key} inputMode="email" autoCapitalize="off" autoComplete="off" spellCheck={false} aria-label="Email người nhận"
+                  <input ref={box} autoFocus value={text} onChange={(e) => typed(e.target.value)} onKeyDown={key} inputMode="email" autoCapitalize="off" autoComplete="off" spellCheck={false} aria-label="Thêm người"
                          onPaste={(e) => { const t = e.clipboardData.getData("text"); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); add(t); } }}
-                         placeholder={to.length ? "" : inHouse ? "Email đồng nghiệp hoặc khách" : "Email khách, đối tác"} className="h-8 min-w-40 flex-1 bg-transparent px-1.5 text-base outline-none sm:text-[15px]" />
+                         placeholder={to.length ? "" : inHouse ? "Thêm người trong công ty hoặc email khách" : "Email khách, đối tác"} className="h-8 min-w-24 flex-1 bg-transparent px-1.5 text-base outline-none sm:text-[15px]" />
                 </div>
                 {near.length ? (
                   <div className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-xl border border-hairline bg-popover p-1 shadow-lg">
@@ -161,6 +159,47 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
               </div>
               {miss ? <p className="t14 text-muted-foreground">Không có đồng nghiệp nào tên “{miss}”. Người ngoài công ty thì gõ email.</p> : null}
 
+              {!all.length ? (
+                <section className="flex flex-col">
+                  <h3 className="t14m pb-1">Người có quyền</h3>
+                  {people.document.mine ? <AccessRow name="Bạn"><span className="t14 shrink-0 px-2 text-muted-foreground">Chủ tài liệu</span></AccessRow> : null}
+                  {people.seen_by ? <p className="t14 py-1 text-muted-foreground">Trong công ty, {people.seen_by}. Ở đây chỉ gửi cho người ngoài công ty.</p> : null}
+                  {people.document.folder_id ? (
+                    <div className="flex flex-wrap items-center gap-3 py-2">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary" aria-hidden><Folder className="size-[18px]" /></span>
+                      <div className="min-w-0 flex-1">
+                        <p className="t14 truncate font-medium">{people.document.folder_name || "Thư mục đã chia sẻ"}</p>
+                        <p className="t12 text-muted-foreground">{withdraw === people.document.folder_id
+                          ? "Gỡ tệp sẽ ngắt quyền qua thư mục và đóng luồng nhận xét. Bản gốc vẫn còn."
+                          : people.document.folder_name ? "Người có quyền vào thư mục xem được bản mới nhất." : "Bạn đã rời thư mục. Người ở lại vẫn xem được tệp này."}</p>
+                      </div>
+                      {withdraw === people.document.folder_id ? (
+                        <>
+                          <button type="button" disabled={!!busy} onClick={() => setWithdraw("")} className={actionClass("default")}>Huỷ</button>
+                          <button type="button" disabled={!!busy} className={actionClass("destructive")}
+                            onClick={() => void run("withdraw", "core.place_document", { kind, id, folder_id: withdraw, remove: true },
+                              (o: { summary?: string }) => { setWithdraw(""); if (o.summary) show(o.summary); })}>Xác nhận gỡ</button>
+                        </>
+                      ) : (
+                        <button type="button" disabled={!!busy} onClick={() => setWithdraw(people.document.folder_id ?? "")} className={actionClass("destructive")}>Gỡ khỏi thư mục</button>
+                      )}
+                    </div>
+                  ) : null}
+                  {people.inside.map((p) => (
+                    <AccessRow key={p.id} name={p.name} note={p.email}>
+                      <select aria-label={`Quyền của ${p.name}`} value="viewer" disabled={!!busy} className="t14 h-9 shrink-0 cursor-pointer rounded-lg bg-transparent px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                              onChange={() => void run("stop", "core.unshare_document", { share_id: p.id }, (o: { summary?: string }) => { if (o.summary) show(o.summary); })}>
+                        <option value="viewer">Người xem</option><option value="remove">Gỡ quyền</option>
+                      </select>
+                    </AccessRow>
+                  ))}
+                  {people.outside.map((s) => <SentRow key={s.id} s={s} busy={!!busy}
+                    onRefresh={() => void run("refresh", "core.refresh_send", { send_id: s.id }, (o: { summary?: string }) => show(o.summary ?? "Đã gửi bản mới"))}
+                    onRenew={() => void run("renew", "core.renew_send", { send_id: s.id }, (o: { url: string; mailed: boolean; summary?: string }) => setMade({ title: o.mailed ? "Đã gửi thư mời với link mới. Link cũ ngừng ngay." : "Link cũ ngừng ngay. Mời chép link mới và tự gửi:", links: [{ to: who(s), url: o.url }] }))}
+                    onRevoke={() => void run("stop", "core.revoke_send", { send_id: s.id }, (o: { summary?: string }) => show(o.summary ?? "Đã thu hồi"))} />)}
+                </section>
+              ) : null}
+
               {all.length ? (
                 <>
                   <div className="t14 flex flex-col gap-1.5 text-muted-foreground">
@@ -172,9 +211,6 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
                   </div>
                   {far.length && people.may_send ? options : null}
                   <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} aria-label="Lời nhắn" placeholder="Lời nhắn (không bắt buộc)" className={cn(FIELD, "resize-none")} />
-                  <button type="button" disabled={blocked || !!busy} onClick={() => void share()} className={cn(actionClass("primary"), "h-11 w-full rounded-xl")}>
-                    {busy === "share" ? <><Spinner />{far.length ? "Đang dựng bản gửi…" : "Đang chia sẻ…"}</> : far.length ? `Gửi cho ${all.length} người` : "Chia sẻ"}
-                  </button>
                 </>
               ) : (
                 <section className="flex flex-col gap-3 rounded-xl bg-foreground/[0.04] p-3">
@@ -198,48 +234,9 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
 
               {people.document.mine && !all.length ? <ShelfSection kind={kind} id={id} onChanged={() => { changed.current = true; }} onOpen={close} /> : null}
 
-              {people.inside.length || people.outside.length || people.document.folder_id ? (
-                <section className="flex flex-col">
-                  <h3 className="t14m pb-1">Đang xem được</h3>
-                  {people.document.folder_id ? (
-                    <div className="flex flex-wrap items-center gap-3 py-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{people.document.folder_name || "Thư mục đã chia sẻ"}</p>
-                        <p className="t14 text-muted-foreground">{withdraw === people.document.folder_id
-                          ? "Gỡ tệp sẽ ngắt quyền qua thư mục và đóng luồng nhận xét. Bản gốc vẫn còn."
-                          : people.document.folder_name ? "Người có quyền vào thư mục xem được bản mới nhất." : "Bạn đã rời thư mục. Người ở lại vẫn xem được tệp này."}</p>
-                      </div>
-                      {withdraw === people.document.folder_id ? (
-                        <>
-                          <button type="button" disabled={!!busy} onClick={() => setWithdraw("")}>Huỷ</button>
-                          <button type="button" disabled={!!busy} className={actionClass("destructive")}
-                            onClick={() => void run("withdraw", "core.place_document", { kind, id, folder_id: withdraw, remove: true },
-                              (o: { summary?: string }) => { setWithdraw(""); if (o.summary) show(o.summary); })}>Xác nhận gỡ</button>
-                        </>
-                      ) : (
-                        <button type="button" disabled={!!busy} onClick={() => setWithdraw(people.document.folder_id ?? "")} className={actionClass("destructive")}>Gỡ khỏi thư mục</button>
-                      )}
-                    </div>
-                  ) : null}
-                  {people.inside.map((p) => (
-                    <div key={p.id} className="flex items-center gap-3 border-t border-hairline py-2.5">
-                      <div className="min-w-0 flex-1"><p className="t14 truncate">{p.name}</p><p className="t12 text-muted-foreground">Cùng công ty, xem bản đang làm</p></div>
-                      <button type="button" disabled={!!busy} onClick={() => void run("stop", "core.unshare_document", { share_id: p.id }, (o: { summary?: string }) => { if (o.summary) show(o.summary); })} className={actionClass("destructive")}>Bỏ</button>
-                    </div>
-                  ))}
-                  {people.outside.map((s) => <SentRow key={s.id} s={s} busy={!!busy}
-                    onRefresh={() => void run("refresh", "core.refresh_send", { send_id: s.id }, (o: { summary?: string }) => show(o.summary ?? "Đã gửi bản mới"))}
-                    onRenew={() => void run("renew", "core.renew_send", { send_id: s.id }, (o: { url: string; mailed: boolean; summary?: string }) => setMade({ title: o.mailed ? "Đã gửi thư mời với link mới. Link cũ ngừng ngay." : "Link cũ ngừng ngay. Mời chép link mới và tự gửi:", links: [{ to: who(s), url: o.url }] }))}
-                    onRevoke={() => void run("stop", "core.revoke_send", { send_id: s.id }, (o: { summary?: string }) => show(o.summary ?? "Đã thu hồi"))} />)}
-                </section>
-              ) : (
-                <p className="t14 text-muted-foreground">{people.seen_by ? `Trong công ty, ${people.seen_by}. Ở đây chỉ gửi cho người ngoài công ty.` : "Bản đang làm chỉ mình bạn xem được."}</p>
-              )}
             </>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+    </ShareFrame>
   );
 }
 

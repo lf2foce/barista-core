@@ -1,16 +1,10 @@
 type Form = { title?: string; confirm?: string; effect?: string; irreversible?: boolean };
 
-export function frameConfirmation(name: string, input: Record<string, unknown>, form: Form) {
-  if (name === "core.share_folder") {
-    const roles: Record<string, string> = { viewer: "Người xem", editor: "Người chỉnh sửa", manager: "Người quản lý", remove: "Gỡ quyền trực tiếp" };
-    const who = input.team_id ? "đội đã chọn" : String(input.email || "");
-    return { title: roles[String(input.role)] || "Đổi quyền", effect: input.role === "remove"
-      ? `Gỡ quyền của ${who} ở nhánh này. Quyền từ đội hoặc thư mục mẹ vẫn còn hiệu lực.`
-      : `Cấp quyền cho ${who} với cả thư mục con, nhận xét và tài liệu thêm sau này.` };
-  }
+/** ``at`` = điều Barista tự biết về nơi nhận (đọc từ câu trả lời của máy chủ, không lấy từ lời gói): đang có người khác xem, đã hỏi rồi. */
+export function frameConfirmation(name: string, input: Record<string, unknown>, form: Form, at: { quiet?: boolean } = {}) {
   if (name === "core.place_document") return input.remove
     ? { title: "Gỡ khỏi thư mục?", effect: "Mọi người sẽ mất quyền qua thư mục này và không còn mở được các nhận xét tại đây." }
-    : { title: "Thêm vào thư mục?", effect: "Những người có quyền vào thư mục sẽ thấy cả các phiên bản bạn cập nhật sau này." };
+    : at.quiet ? null : { title: "Thêm vào thư mục?", effect: "Những người có quyền vào thư mục sẽ thấy cả các phiên bản bạn cập nhật sau này." };
   if (name === "core.create_folder" || name === "talk.comment_document") return null;
   // Tệp tự hỏi nếu đang chia sẻ và cho Hoàn tác khi bỏ vào thùng rác.
   if (name === "core.document_life") {

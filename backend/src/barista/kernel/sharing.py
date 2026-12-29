@@ -215,14 +215,8 @@ async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_shares WHERE shared_by = core.me() AND revoked_at IS NULL GROUP BY 1, 2")}
     outside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_sends WHERE revoked_at IS NULL AND expires_at > now() GROUP BY 1, 2")}
-    groups = {(r["doc_kind"], str(r["doc_id"])): r["folders"] for r in await ctx.all(
-        """SELECT d.doc_kind, d.doc_id, array_agg(d.folder_id ORDER BY d.folder_id) AS folders
-           FROM core.team_documents d JOIN core.team_folders f ON f.id=d.folder_id
-           WHERE d.shared_by=core.me() GROUP BY 1, 2""")}
     placed = await _placements(ctx, [r["id"] for r in rows])
-    for key, place in placed.items():
-        groups.setdefault(key, []).append(place["folder_id"])
-    return {"documents": [{**r, **placed.get((r["kind"], r["id"]), {}), "in_groups": groups.get((r["kind"], r["id"]), []), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
+    return {"documents": [{**r, **placed.get((r["kind"], r["id"]), {}), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
             "next": {"at": rows[-1]["updated_at"], "kind": rows[-1]["kind"], "id": rows[-1]["id"]} if more and rows else None,
             "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start, "managed": bool(d.managed)} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
             "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
@@ -235,51 +229,11 @@ class DocRef(Input):
     id: UUID = field("Tài liệu", hidden=True)
 
 
-# Một lượt cấp quyền trực tiếp hoặc qua đội. Cả danh sách, trang xem và trợ lý đều đi qua đây.
-# Kiểm thành viên ngay lúc đọc, không sao chép danh sách thành viên thành các lượt chia sẻ riêng.
+# Lượt chia trực tiếp giữa hai người. Quyền qua thư mục đi theo cây (``_FOLDER_ROWS``), tính lại ngay lúc đọc.
 _RECEIVED: LiteralString = """
     SELECT s.id, s.created_at, s.doc_kind, s.doc_id, s.shared_by, s.note, NULL::uuid AS folder_id
     FROM core.document_shares s WHERE s.user_id = core.me() AND s.revoked_at IS NULL
-    UNION ALL
-    SELECT d.id, d.created_at, d.doc_kind, d.doc_id, d.shared_by, 'Thư mục nhóm · ' || f.name, f.id
-    FROM core.team_documents d JOIN core.team_folders f ON f.id = d.folder_id
-    JOIN core.team_members sender ON sender.team_id = f.team_id AND sender.user_id = d.shared_by
 """
-
-
-@m.query("team_folders", resource=None, title="Thư mục làm việc của các đội tôi tham gia", agent="deny")
-async def team_folders(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    teams = await ctx.all("""SELECT t.id, t.name, tm.is_lead FROM core.teams t JOIN core.team_members tm ON tm.team_id=t.id
-                             WHERE tm.user_id=core.me() ORDER BY t.name""")
-    folders = await ctx.all("""SELECT f.id, f.name, f.team_id, t.name AS team, tm.is_lead OR f.created_by=core.me() AS manage
-                               FROM core.team_folders f JOIN core.teams t ON t.id=f.team_id
-                               JOIN core.team_members tm ON tm.team_id=t.id AND tm.user_id=core.me() ORDER BY t.name, f.name""")
-    return {"teams": teams, "folders": folders}
-
-
-class NewFolder(Input):
-    team_id: UUID = field("Đội")
-    name: str = field("Tên thư mục", max_length=100)
-
-
-@m.command("create_team_folder", resource=None, title="Tạo thư mục nhóm", agent="deny", reversible="Người tạo hoặc trưởng nhóm có thể bỏ thư mục")
-async def create_team_folder(ctx: Ctx, inp: NewFolder) -> dict[str, Any]:
-    name = inp.name.strip()
-    if not name or not await ctx.val("SELECT 1 FROM core.team_members WHERE user_id=core.me() AND team_id=%s", (inp.team_id,)):
-        raise Invalid("Cần tên thư mục và đội bạn đang tham gia")
-    fid = await ctx.val("INSERT INTO core.team_folders(team_id,name) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING id", (inp.team_id, name))
-    if not fid:
-        raise Invalid("Đội này đã có thư mục trùng tên")
-    return {"folder_id": str(fid), "summary": f"Đã tạo thư mục {name}"}
-
-
-class TeamFolder(Input):
-    folder_id: UUID = field("Thư mục nhóm")
-
-
-class PlaceInTeam(DocRef):
-    folder_id: UUID = field("Thư mục nhóm")
-    remove: bool = field("Gỡ khỏi thư mục", False)
 
 
 async def _lock_for_share(ctx: Ctx, inp: DocRef) -> None:
@@ -291,35 +245,10 @@ async def _lock_for_share(ctx: Ctx, inp: DocRef) -> None:
             raise NotFound("Không thấy tài liệu của bạn")
 
 
-@m.command("place_in_team", resource=None, title="Thay đổi tài liệu trong thư mục nhóm", agent="deny", reversible="Có thể thêm hoặc gỡ tài liệu khỏi thư mục", effect="Thêm vào thư mục cho phép cả đội xem bản đang làm. Gỡ khỏi thư mục chỉ dừng quyền qua thư mục này.")
-async def place_in_team(ctx: Ctx, inp: PlaceInTeam) -> dict[str, Any]:
-    args = (inp.folder_id, inp.kind, inp.id)
-    if inp.remove:
-        if not await ctx.exec("DELETE FROM core.team_documents WHERE folder_id=%s AND doc_kind=%s AND doc_id=%s", args):
-            raise NotFound("Bạn không thể gỡ tài liệu này")
-        return {"summary": "Đã gỡ khỏi thư mục, bản gốc vẫn còn"}
-    await _lock_for_share(ctx, inp)
-    doc = await _one(ctx, inp.kind, inp.id, ctx.p)
-    if not doc or not doc["mine"] or not registry.DOCUMENTS[inp.kind].managed or doc["off"]:
-        raise Denied("Chỉ đưa tài liệu của chính bạn vào thư mục nhóm")
-    if not await ctx.val("SELECT 1 FROM core.team_folders WHERE id=%s", (inp.folder_id,)):
-        raise NotFound("Không thấy thư mục của đội bạn")
-    await ctx.exec("INSERT INTO core.team_documents(folder_id,doc_kind,doc_id) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", args)
-    return {"summary": "Cả đội xem được bản đang làm"}
-
-
-@m.command("drop_team_folder", resource=None, title="Bỏ thư mục nhóm", agent="deny", irreversible=True, effect="Dừng quyền xem qua thư mục này. Bản gốc và những lượt chia sẻ riêng vẫn còn.")
-async def drop_team_folder(ctx: Ctx, inp: TeamFolder) -> dict[str, Any]:
-    if not await ctx.exec("DELETE FROM core.team_folders WHERE id=%s", (inp.folder_id,)):
-        raise NotFound("Chỉ người tạo hoặc trưởng nhóm được bỏ thư mục")
-    return {"summary": "Đã bỏ thư mục nhóm"}
-
-
 async def _withdraw_document(ctx: Ctx, inp: DocRef) -> None:
     args = (inp.kind, inp.id)
     await ctx.exec("UPDATE core.document_shares SET revoked_at=now() WHERE doc_kind=%s AND doc_id=%s AND shared_by=core.me() AND revoked_at IS NULL", args)
     await ctx.exec("UPDATE core.document_sends SET revoked_at=now() WHERE doc_kind=%s AND doc_id=%s AND sent_by=core.me() AND revoked_at IS NULL", args)
-    await ctx.exec("DELETE FROM core.team_documents WHERE doc_kind=%s AND doc_id=%s AND shared_by=core.me()", args)
 
 
 def _managed(ctx: Ctx, kind: str) -> tuple[registry.DocumentKind, sql.Identifier, sql.Identifier]:

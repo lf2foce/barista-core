@@ -48,10 +48,20 @@ async def folders(ctx: Ctx, inp: ListFolders) -> dict[str, Any]:
     """Đầu cây gồm cả các nhánh được chia riêng. Không lộ tên hoặc mã của cha mà người hỏi không thấy."""
     if inp.tree:
         rows = await ctx.all("""WITH rights AS MATERIALIZED (SELECT * FROM core.my_folder_roles())
-            SELECT f.id, f.name, p.folder_id AS parent_id, r.access_level, f.created_by=core.me() AS mine
+            SELECT f.id, f.name, p.folder_id AS parent_id, r.access_level, f.created_by=core.me() AS mine,
+                   r.access_level<3 OR f.created_by<>core.me() OR (f.parent_id IS NOT NULL AND p.folder_id IS NULL)
+                   OR EXISTS (SELECT 1 FROM core.folder_grants g WHERE g.folder_id=f.id AND g.user_id IS DISTINCT FROM core.me()) AS shared
             FROM core.folders f JOIN rights r ON r.folder_id=f.id LEFT JOIN rights p ON p.folder_id=f.parent_id
             ORDER BY lower(f.name), f.id""")
+        nodes = {row["id"]: row for row in rows}
+        # Chia ở thư mục mẹ thì cả nhánh con cũng đang có người khác.
+        def shared(row: dict[str, Any]) -> bool:
+            if not row["shared"] and row["parent_id"] in nodes:
+                row["shared"] = shared(nodes[row["parent_id"]])
+            return bool(row["shared"])
+
         for row in rows:
+            shared(row)
             row["role"] = _ROLES[row.pop("access_level")]
         return {"folders": rows}
     if inp.parent_id is not None:
@@ -76,17 +86,20 @@ async def create_folder(ctx: Ctx, inp: NewFolder) -> dict[str, Any]:
 
 
 class FolderPeople(Folder):
-    q: str = field("Tên hoặc email đồng nghiệp", "", max_length=320, audit=False)
+    q: str = field("Tên đội, tên hoặc email đồng nghiệp", "", max_length=320, audit=False)
 
 
 @m.query("folder_people", resource=None, title="Người và đội được chia sẻ thư mục", agent="deny")
 async def folder_people(ctx: Ctx, inp: FolderPeople) -> dict[str, Any]:
     await _require(ctx, inp.folder_id, 3)
     if inp.q:
-        matches = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id=u.id
-            WHERE x.tenant_id=core.tenant() AND x.active AND u.id<>core.me()
-              AND strpos(core.vn_fold(u.name || ' ' || u.email),core.vn_fold(%s))>0
-            ORDER BY lower(u.name),u.email LIMIT 10""", (inp.q,)) if len(inp.q.strip()) >= 2 else []
+        matches = await ctx.all("""SELECT * FROM (
+              SELECT t.name, NULL::text AS email, t.id AS team_id FROM core.teams t WHERE strpos(core.vn_fold(t.name),core.vn_fold(%(q)s))>0
+              UNION ALL
+              SELECT u.name, u.email, NULL FROM core.users u JOIN core.memberships x ON x.user_id=u.id
+              WHERE x.tenant_id=core.tenant() AND x.active AND u.id<>core.me()
+                AND strpos(core.vn_fold(u.name || ' ' || u.email),core.vn_fold(%(q)s))>0) found
+            ORDER BY team_id IS NULL, lower(name), email LIMIT 10""", {"q": inp.q}) if len(inp.q.strip()) >= 2 else []
         return {"matches": matches}
     rows = await ctx.all("""WITH RECURSIVE path AS (
         SELECT id,name,parent_id FROM core.folders WHERE id=%s
@@ -98,7 +111,7 @@ async def folder_people(ctx: Ctx, inp: FolderPeople) -> dict[str, Any]:
     for row in rows:
         row["role"] = _ROLES[row.pop("access_level")]
         row["inherited"] = row["folder_id"] != inp.folder_id
-    return {"grants": rows}
+    return {"name": await ctx.val("SELECT name FROM core.folders WHERE id=%s", (inp.folder_id,)), "grants": rows}
 
 
 @m.command("share_folder", resource=None, title="Đổi quyền truy cập thư mục", agent="deny", subject=("core.folder", "folder_id"),
