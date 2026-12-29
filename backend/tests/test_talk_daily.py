@@ -140,7 +140,8 @@ async def test_file_routes_check_size_and_rights_over_http(who: Who) -> None:
     def h(p: Any) -> dict[str, str]:
         return {"x-dev-user": p.email, "x-tenant-id": str(p.tenant_id)}
 
-    form = {**subj, "body": f"Chú thích {secret}"}
+    lead = await who("truonga")
+    form = {**subj, "body": f"Chú thích {secret}", "mentions": json.dumps([lead.email])}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         r = await c.post("/v1/talk/files", data=form, files={"file": ("ảnh.png", PNG, "application/octet-stream")},
                          headers={**h(sale1), "idempotency-key": "f1"})
@@ -151,6 +152,13 @@ async def test_file_routes_check_size_and_rights_over_http(who: Who) -> None:
         assert again.json()["output"]["message_id"] == r.json()["output"]["message_id"]   # bấm lại cùng khoá ⇒ một tin
         m = (await _thread(sale1, subj))["messages"][-1]
         assert m["body"] == f"Chú thích {secret}"
+        received = (await _thread(lead, subj))["messages"][-1]
+        assert received["mentions_me"] and received["author_key"] == m["author_key"]
+        assert m["author_key"] != str(sale1.user_id)
+        for bad in ("[", '"email"', "[42]"):
+            invalid = await c.post("/v1/talk/files", data={**form, "mentions": bad}, files={"file": ("ảnh.png", PNG)}, headers=h(sale1))
+            assert invalid.status_code == 422
+        assert (await _send_file(sale1, subj, "a.png", PNG, mentions=[sale2.email])).status == "invalid"
         fid = m["attachments"][0]["id"]
         got = await c.get(f"/v1/talk/files/{fid}", headers=h(sale1))
         assert got.status_code == 200 and got.content == PNG and got.headers["content-type"] == "image/png"

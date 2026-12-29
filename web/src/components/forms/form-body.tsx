@@ -4,7 +4,7 @@ import { Check, ChevronRight, ExternalLink, Paperclip, Pencil, Sparkles, X } fro
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import { buildInput, callPage, coerce, fixedInput, hiddenInitial, initialValues, missingRequired, openLink, prefillInput, rowsOf, savedWarning, splitGroups, setCell, visibleFields, type SavedWarning } from "@/lib/form";
-import { applyDraft, canDraft, caretAfter, decodeDraft, dependentsOf, groupMoney, intentFields, intentMode, isBlank, markMode, optionsParams, pairFields, shownValue } from "@/lib/form-ui";
+import { applyDraft, filterOptions, canDraft, caretAfter, decodeDraft, dependentsOf, groupMoney, intentFields, intentMode, isBlank, markMode, optionsParams, pairFields, shownValue } from "@/lib/form-ui";
 import { parseDay, vnLong } from "@/lib/dates";
 import { text } from "@/lib/format";
 import { newKey, nextKey } from "@/lib/idempotency";
@@ -775,6 +775,56 @@ function NumberInput({ id, f, value, bad, onChange, onBlur }: { id: string; f: F
   );
 }
 
+/** Chọn nhiều đồng nghiệp. Bộ lọc không thay danh sách đã chọn, kể cả người nằm ngoài 100 dòng đầu. */
+function MemberPicker({ id, people, selected, search, onChange }: {
+  id: string; people: Option[]; selected: string[]; search?: (q: string) => Promise<Option[]>; onChange: (v: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<{ term: string; rows: Option[] } | null>(null);
+  const term = query.trim();
+  useEffect(() => {
+    if (!term || !search) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void search(term).then((rows) => { if (live) setResult({ term, rows }); });
+    }, 200);
+    return () => { live = false; clearTimeout(timer); };
+  }, [term, search]);
+  const local = filterOptions(people, term);
+  const pending = term && search && result?.term !== term;
+  const rows = !term ? people : search && result?.term === term ? result.rows : local;
+  const remove = (key: string) => onChange(selected.filter((email) => email !== key));
+  return (
+    <div className="rounded-lg border border-border bg-field" role="group" aria-labelledby={`${id}-l`}>
+      <div className="flex items-center gap-2 border-b border-border px-2.5">
+        <input id={id} type="search" aria-label="Tìm thành viên" autoComplete="off" placeholder="Tìm tên, vai trò hoặc email"
+          className="t14 h-10 min-w-0 flex-1 bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-primary"
+          value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+        <span className="t12 shrink-0 text-muted-foreground">Đã chọn {selected.length}</span>
+      </div>
+      {selected.length ? (
+        <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto border-b border-border p-2">
+          {selected.map((email) => (
+            <button key={email} type="button" className="t12 inline-flex max-w-full items-center gap-1 rounded-md bg-accent px-2 py-1" aria-label={`Bỏ ${email}`} onClick={() => remove(email)}>
+              <span className="truncate">{email}</span><X className="size-3 shrink-0" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="max-h-48 overflow-y-auto p-1">
+        {rows.map((o) => (
+          <label key={o.value} className="t14 flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1 hover:bg-accent">
+            <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={selected.includes(o.value)}
+              onChange={(e) => e.target.checked ? onChange([...selected, o.value]) : remove(o.value)} />
+            <span className="min-w-0 break-words">{o.label}<span className="t12 block truncate text-muted-foreground">{o.value}</span></span>
+          </label>
+        ))}
+        {pending || !rows.length ? <p className="t12 p-2 text-muted-foreground" role="status">{pending ? "Đang tìm…" : "Không tìm thấy thành viên"}</p> : null}
+      </div>
+    </div>
+  );
+}
+
 function Field({
   f, value, options, loading = false, waitingFor = "", remote = false, search, bad, mark, chip, onChip, onChange, onBlur, onCreate,
 }: {
@@ -863,6 +913,10 @@ function Field({
       }
       case "multiselect": {
         const cur = Array.isArray(value) ? value.map(text) : [];
+        if (f.options_query === "admin.member_options" && options?.length) {
+          control = <MemberPicker id={id} people={options} selected={cur} search={remote ? search : undefined} onChange={onChange} />;
+          break;
+        }
         control = (
           <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded-lg border border-border bg-field px-2.5 py-2" role="group" aria-labelledby={`${id}-l`}>
             {/* danh sách rỗng: nói rõ + lối tạo mới (options_create), không để một ô trống không chữ (rà UI 21/11: "Người / phòng" trống trơn) */}

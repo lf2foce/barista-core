@@ -20,6 +20,7 @@ export type TalkItem = {
   muted: boolean;
   section: "direct" | "room" | "record";
   inactive: boolean;
+  team_room?: boolean;
 };
 export type TalkInbox = { unread: number; mentioned: number; items: TalkItem[]; can_start_direct: boolean };
 
@@ -45,6 +46,7 @@ export function decodeInbox(raw: unknown): TalkInbox {
       unread: n(i.unread),
       mentioned: n(i.mentioned),
       muted: i.muted === true,
+      ...(i.team_room === true ? { team_room: true } : {}),
       section: i.section === "direct" || i.section === "room" ? i.section : "record",
       inactive: i.inactive === true,
     };

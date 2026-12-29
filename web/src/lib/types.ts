@@ -428,6 +428,7 @@ export type BoardMove = { command: string; id_key: string; column_key: string; f
 export type ThreadMsg = {
   id: number;
   author: string;
+  author_key?: string;
   mine: boolean;
   body: string;
   at: string;

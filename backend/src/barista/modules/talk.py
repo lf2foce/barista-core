@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from barista.api import (
     Ctx,
@@ -227,7 +227,9 @@ async def _block(ctx: Ctx, kind: str, sid: UUID, subj: dict[str, Any], *, before
     def msg(x: dict[str, Any]) -> dict[str, Any]:
         gone = x["recalled_at"] is not None
         mine = x["author_id"] == me
-        return {"id": x["id"], "author": x["author"], "mine": mine, "body": x["body"], "at": x["created_at"],
+        # Khoá chỉ dùng trong luồng để gom ảnh/tin, kể cả khi hai người trùng tên.
+        return {"id": x["id"], "author": x["author"], "author_key": str(uuid5(sid, str(x["author_id"]))),
+                "mine": mine, "body": x["body"], "at": x["created_at"],
                 "mentions_me": me in (x["mentions"] or []),
                 "card": None if gone else ({**x["card"], "live": live[x["id"]]} if x["id"] in live else x["card"]),
                 # 0115 — chỉ THÊM trường
@@ -479,6 +481,7 @@ class PostFile(Input):
     size: int = field("Cỡ (byte)", ge=1, le=FILE_MAX, hidden=True)
     sha256: str = field("Mã băm SHA-256", max_length=64, hidden=True, help="Của nội dung tệp gửi kèm — tệp không nằm trong đầu vào")
     body: str = field("Chú thích", "", kind="textarea", max_length=4000, audit=False)
+    mentions: list[str] = field("Nhắc tên (email)", [], hidden=True, audit=False)
     reply_to: int | None = field("Trả lời tin", None, ge=1, hidden=True)
     # Phân hệ khác gửi tệp CỦA NGƯỜI GỌI vào trao đổi bằng ``ctx.call`` (vd Văn bản Word "Gửi vào phòng" — 0227 §2.11): gọi lồng không mang được
     # ``ctx.files`` nên nội dung đi trong đầu vào — ẩn trên form, KHÔNG chép vào nhật ký (chỉ cỡ + sha256); mọi kiểm tra bên dưới giữ nguyên.
@@ -504,7 +507,7 @@ async def post_file(ctx: Ctx, inp: PostFile) -> dict[str, Any]:
         raise Invalid("Nội dung tệp không khớp cỡ / mã băm đã khai")
     ctype = sniff(inp.filename, data)
     name = clean_name(inp.filename, ctype)
-    out = await _deliver(ctx, inp.subject_kind, inp.subject_id, inp.body, [], None, inp.reply_to, (name, ctype, data))
+    out = await _deliver(ctx, inp.subject_kind, inp.subject_id, inp.body, inp.mentions, None, inp.reply_to, (name, ctype, data))
     return {**out, "summary": f"Gửi tệp {name}"}
 
 
@@ -786,6 +789,8 @@ async def _my_threads(ctx: Ctx) -> list[dict[str, Any]]:
                                    WHERE user_id = core.me())
            SELECT t.id, t.subject_kind, t.subject_id, coalesce(dp.name, t.title) AS title, coalesce(t.last_message_at, t.created_at) AS last_message_at,
                   coalesce(mb.muted, false) AS muted, coalesce(dp.active, true) AS peer_active,
+                  CASE WHEN t.subject_kind = 'talk.room' THEN EXISTS (
+                      SELECT 1 FROM talk.rooms r WHERE r.id = t.subject_id AND r.team_id IS NOT NULL) ELSE false END AS team_room,
                   (SELECT count(*) FROM talk.messages x WHERE x.thread_id = t.id AND x.id > mb.last_read_id
                      AND x.author_id <> core.me() AND x.recalled_at IS NULL) AS unread,
                   (SELECT count(*) FROM talk.messages x WHERE x.thread_id = t.id AND x.id > mb.last_read_id
@@ -843,7 +848,7 @@ async def inbox(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                        "open": _open(r["subject_kind"], r["subject_id"]),
                        # 0115 — chỉ THÊM trường
                        "muted": r["muted"], "section": "direct" if r["subject_kind"] == DIRECT else "room" if r["subject_kind"] == ROOM else "record",
-                       "inactive": not r["peer_active"]} for r in rows],
+                       "inactive": not r["peer_active"], "team_room": r["team_room"]} for r in rows],
             "can_start_direct": ctx.p.can("talk", "write")}
 
 
@@ -1474,13 +1479,22 @@ async def http_inbox_stream(request: web.Request) -> web.StreamingResponse:
 @m.route("POST", "/v1/talk/files")
 async def http_upload(request: web.Request) -> web.JSONResponse:
     """Gửi MỘT tệp vào trao đổi (0115) — ``multipart/form-data``: ``subject_kind``, ``subject_id``, ``body`` (chú thích — trong THÂN, không lên
-    URL / nhật ký truy cập), ``reply_to``, ``file``. Đọc theo khúc, chặn cỡ ngay khi vượt; nội dung tệp đi KÈM lệnh ``talk.post_file`` (không
+    URL / nhật ký truy cập), ``reply_to``, ``mentions`` (mảng JSON), ``file``. Đọc theo khúc, chặn cỡ ngay khi vượt; nội dung tệp đi KÈM lệnh ``talk.post_file`` (không
     base64, không nằm trong đầu vào — đầu vào chỉ có cỡ + sha256). Loại tệp kiểm theo nội dung ở lệnh (một cửa: quyền, chống lặp, nhật ký)."""
     p = await web.caller(request)
     up = await web.multipart(request, FILE_MAX)
     if up.filename is None or not up.data:
         raise web.HTTPException(422, "Thiếu tệp")
     inp: dict[str, Any] = {k: v for k, v in up.fields.items() if k in ("subject_kind", "subject_id", "body", "reply_to") and v != ""}
+    if "mentions" in up.fields:
+        try:
+            mentions = json.loads(up.fields["mentions"])
+        except (ValueError, RecursionError) as exc:
+            raise web.HTTPException(422, "Danh sách nhắc tên không hợp lệ") from exc
+        if not isinstance(mentions, list) or not all(isinstance(email, str) for email in mentions):
+            raise web.HTTPException(422, "Danh sách nhắc tên không hợp lệ")
+        if mentions:
+            inp["mentions"] = mentions
     inp |= {"filename": up.filename, "size": len(up.data), "sha256": up.sha.hexdigest()}
     return web.result(await web.run(p, "talk.post_file", inp, key=request.headers.get("idempotency-key"), files={"file": up.data}))
 

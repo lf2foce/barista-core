@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
-import { NEAR, toRows, type Row } from "@/lib/album";
+import { sameSender, NEAR, toRows, type Row } from "@/lib/album";
 import { closeEmoticon, typeEmoticon } from "@/lib/emoji";
 import { needsSlim, slimPhoto } from "@/lib/images";
 import { createOutbox, type Outgoing } from "@/lib/outbox";
@@ -62,17 +62,29 @@ export function ThreadBlock({
 type ThreadState = ReturnType<typeof useThread>;
 
 const outbox = createOutbox(async (x) => {
-  const r = x.file
-    ? await api.talkUpload(x.original ? x.file : await slimPhoto(x.file), x.input as { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null }, x.key)
+  const file = x.file && !x.original ? await slimPhoto(x.file) : x.file;
+  const r = file
+    ? await api.talkUpload(file, x.input as Parameters<typeof api.talkUpload>[1], x.key)
     : await api.command("talk.post", x.input, x.key);
   if (r.status !== "ok") throw new Error(r.error || r.status);
   const id = Number((r.output as { message_id?: number } | null)?.message_id ?? 0);   // không có mã ⇒ 0: bỏ bản tạm ngay ở lần đọc lại kế tiếp
-  if (x.file && id) {
-    sentHere.set(id, x.file);
+  if (file?.type.startsWith("image/") && id) {
+    sentHere.set(id, file);
     if (sentHere.size > 40) sentHere.delete(sentHere.keys().next().value as number);
   }
   return id;
 });
+// Hàng đợi sống qua đổi phòng, nhưng tải lại trang sẽ mất các tin chưa tới máy chủ.
+if (typeof window !== "undefined") {
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  outbox.subscribe(() => {
+    if (outbox.snapshot().some((x) => x.messageId === null)) window.addEventListener("beforeunload", warn);
+    else window.removeEventListener("beforeunload", warn);
+  });
+}
 /** Ảnh vừa gửi từ máy này: vẽ tiếp bằng tệp có sẵn, khỏi tải lại và không nháy. */
 const sentHere = new Map<number, File>();
 const NOTHING: readonly Outgoing[] = [];
@@ -135,8 +147,20 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     if (fresh) setData(fresh);
   }, [fetchBlock]);
 
+  /** Luồng đang mở trên màn hình; rỗng khi người gửi đã sang chỗ khác. */
+  const onScreen = useRef<string | null>(null);
+  useEffect(() => {
+    onScreen.current = t.subject_id;
+    return () => {
+      onScreen.current = null;
+    };
+  }, [t.subject_id]);
+
   /** Một tin mới kéo theo nhiều tín hiệu cùng lúc (vừa gửi xong, luồng báo, hộp tin báo) ⇒ đọc lại một lần. */
-  const refreshSoon = useCoalesced(refresh);
+  const refreshSoon = useCoalesced(async () => {
+    // Bỏ lượt đọc trễ khi đã rời luồng hoặc đang ở tab khác. Quay lại sẽ đọc bản mới nhất.
+    if (onScreen.current === t.subject_id && !document.hidden) await refresh();
+  });
 
   // gone ⇒ thôi hiện tin (mất quyền thật); phiên hết hạn ⇒ listenSignals đưa về đăng nhập; lỗi tạm thời ⇒ nối lại, tin đang hiện giữ nguyên
   useEffect(() => {
@@ -147,11 +171,11 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   // quay lại tab này (vd sau cuộc gọi mở ở thẻ khác): đọc lại để nút Gọi / Tham gia và thẻ cuộc gọi khớp trạng thái thật
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") refreshSoon();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [refresh]);
+  }, [refreshSoon]);
 
   // cuộc gọi chạy trong bảng nổi ngay trên trang này: vào / nối được / kết thúc ⇒ đọc lại để thẻ cuộc gọi và nút Gọi / Tham gia khớp trạng thái thật
   const callHub = useCallHub();
@@ -162,9 +186,9 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
       const p = callHub.getSnapshot().phase;
       if (p === last) return;
       last = p;
-      void refresh();
+      refreshSoon();
     });
-  }, [callHub, refresh]);
+  }, [callHub, refreshSoon]);
 
   const lastId = t.messages[t.messages.length - 1]?.id;
   const allOutgoing = useSyncExternalStore(outbox.subscribe, outbox.snapshot, () => NOTHING);
@@ -221,15 +245,6 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     return false;
   };
 
-  /** Luồng đang mở trên màn hình; rỗng khi người gửi đã sang chỗ khác. */
-  const onScreen = useRef<string | null>(null);
-  useEffect(() => {
-    onScreen.current = t.subject_id;
-    return () => {
-      onScreen.current = null;
-    };
-  }, [t.subject_id]);
-
   /** Báo kết quả một tin ở hàng gửi: xong thì đọc lại luồng; hỏng thì tin ở lại với nút Gửi lại, chỉ báo thêm khi người gửi đã sang chỗ khác. */
   const settled = (error: string | null) => {
     if (error) {
@@ -241,9 +256,9 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   };
 
   /** Hiện ngay, gửi phía sau: ô nhập trống liền để gõ tiếp, không chờ máy chủ. */
-  function push(body: string, file: File | null = null, reply = replyTo, original = false) {
+  function push(body: string, file: File | null = null, reply = replyTo, original = false, notify = true) {
     const input: Input = { subject_kind: t.subject_kind, subject_id: t.subject_id, body, ...(reply ? { reply_to: reply.id } : {}),
-                           ...(file ? {} : { mentions: mentions.map((m) => m.value) }) };
+                           ...(notify ? { mentions: mentions.map((m) => m.value) } : {}) };
     void outbox.send({ key: newKey(), subject: t.subject_id, input, file, original, body, reply: reply && { author: reply.author, body: reply.body },
                        at: new Date().toISOString() }).then(settled);
   }
@@ -254,6 +269,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     setError(null);
     setDraft("");
     setReplyTo(null);
+    setMentions([]);
   }
 
   const resend = (x: Outgoing) => void outbox.retry(x.key).then(settled);
@@ -265,7 +281,6 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     if (!editing) {
       push(body);
       clearComposer();
-      setMentions([]);
       return;
     }
     setSending(true);
@@ -288,7 +303,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     const fits = files.filter((f) => !t.file_max || f.size <= (!original && needsSlim(f) ? PHOTO_MAX : t.file_max));
     // thu nhỏ trước các ảnh sau trong lúc ảnh đầu đang gửi, từng ảnh một để không ngốn bộ nhớ
     if (!original) void fits.slice(0, FILES_AT_ONCE).reduce<Promise<unknown>>((before, f) => before.then(() => slimPhoto(f)), Promise.resolve());
-    fits.slice(0, FILES_AT_ONCE).forEach((f, i) => push(i ? "" : closeEmoticon(draft.trim()), f, i ? null : replyTo, original));
+    fits.slice(0, FILES_AT_ONCE).forEach((f, i) => push(i ? "" : closeEmoticon(draft.trim()), f, i ? null : replyTo, original, i === 0));
     if (fits.length) clearComposer();
     if (fits.length > FILES_AT_ONCE) setError(`Mỗi lần gửi tối đa ${FILES_AT_ONCE} tệp, còn ${fits.length - FILES_AT_ONCE} tệp chưa gửi`);
     else if (fits.length < files.length) setError(`Tệp quá ${Math.round(t.file_max / (1024 * 1024))} MB: ${files.filter((f) => !fits.includes(f)).map((f) => f.name).join(", ")}`);
@@ -778,9 +793,9 @@ function Messages({ th }: { th: ThreadState }) {
           );
         }
         const next = after?.messages[0];
-        const first = !before || before.author !== m.author || m.id === firstUnread || !!m.reply;
+        const first = !before || !sameSender(before, m) || m.id === firstUnread || !!m.reply;
         // giờ chỉ ghi ở tin cuối của lượt nói, hoặc khi tin sau cách quá 5 phút
-        const last = !row.outgoing.length && (next ? next.author !== end.author || Date.parse(next.at) - Date.parse(end.at) > NEAR : !(end.mine && after));
+        const last = !row.outgoing.length && (next ? !sameSender(next, end) || Date.parse(next.at) - Date.parse(end.at) > NEAR : !(end.mine && after));
         const album = row.messages.length + row.outgoing.length > 1;
         return (
           <li key={m.id} className={cn("group flex flex-col", first && i > 0 && "pt-2")}>

@@ -216,7 +216,7 @@ async def test_team_rooms_follow_the_team_and_show_the_team_shelf(who: Who) -> N
         await events.drain()
         rid = str(await owner_val("SELECT id FROM talk.rooms WHERE team_id = %s", (tid,)))
         subj = {"subject_kind": "talk.room", "subject_id": rid}
-        assert any(i["subject_id"] == rid for i in (await q(a, "talk.inbox"))["items"])     # phòng hiện trong hộp tin của thành viên
+        assert any(i["subject_id"] == rid and i["team_room"] for i in (await q(a, "talk.inbox"))["items"])     # phòng hiện trong hộp tin của thành viên
         await ok(a, "talk.add_members", room_id=rid, members=[guest.email])                   # khách mời thêm tay
         await approved(admin, "admin.remove_team", email=b.email, team_code=code)
         await ok(admin, "admin.upsert_team", code=code, name="Đội đổi tên", kind="sales", parent_code="HQ")

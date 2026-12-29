@@ -24,8 +24,9 @@ describe("kênh báo tức thì (SSE)", () => {
 
 describe("gửi tệp: chú thích trong thân, không trên URL", () => {
   it("multipart có đủ trường, tệp cuối cùng", () => {
-    const f = talkUploadForm(new File([new Uint8Array([137, 80])], "ảnh.png"), { subject_kind: "talk.room", subject_id: "r", body: "chú thích", reply_to: 7 });
-    expect([...f.keys()]).toEqual(["subject_kind", "subject_id", "body", "reply_to", "file"]);
+    const f = talkUploadForm(new File([new Uint8Array([137, 80])], "ảnh.png"), { subject_kind: "talk.room", subject_id: "r", body: "chú thích", reply_to: 7, mentions: ["a@example.org"] });
+    expect([...f.keys()]).toEqual(["subject_kind", "subject_id", "body", "reply_to", "mentions", "file"]);
+    expect(f.get("mentions")).toBe('["a@example.org"]');
     expect(f.get("body")).toBe("chú thích");
     expect((f.get("file") as File).name).toBe("ảnh.png");
     expect([...talkUploadForm(new File([], "a.png"), { subject_kind: "k", subject_id: "s" }).keys()]).toEqual(["subject_kind", "subject_id", "file"]);
