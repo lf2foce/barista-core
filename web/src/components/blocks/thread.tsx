@@ -1,13 +1,15 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Bell, BellOff, CircleCheck, CornerUpLeft, FileText, Files as FilesIcon, ListPlus, MoreHorizontal, Paperclip, Pencil, Pin, Plus, X } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
+import { createOutbox, type Outgoing } from "@/lib/outbox";
 import * as fmt from "@/lib/format";
 import { fileSize, isDirect, isRoom, mergeOlder, splitMentions, stamp, talkFileUrl } from "@/lib/talk";
 import type { ActionSpec, Input, Option, ThreadBlockData, ThreadMsg } from "@/lib/types";
+import { useCoalesced } from "@/lib/use-coalesced";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -48,6 +50,17 @@ export function ThreadBlock({
 }
 
 type ThreadState = ReturnType<typeof useThread>;
+
+const outbox = createOutbox(async (x) => {
+  const r = x.file
+    ? await api.talkUpload(x.file, x.input as { subject_kind: string; subject_id: string; body?: string; reply_to?: number | null }, x.key)
+    : await api.command("talk.post", x.input, x.key);
+  if (r.status !== "ok") throw new Error(r.error || r.status);
+  return Number((r.output as { message_id?: number } | null)?.message_id ?? 0);   // không có mã ⇒ 0: bỏ bản tạm ngay ở lần đọc lại kế tiếp
+});
+const NOTHING: readonly Outgoing[] = [];
+/** Một lần thả / dán nhiều tệp: mỗi tệp một tin. */
+const FILES_AT_ONCE = 10;
 
 function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: Input, title?: string) => void) {
   const desk = useDesk();
@@ -101,11 +114,14 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     if (fresh) setData(fresh);
   }, [fetchBlock]);
 
+  /** Một tin mới kéo theo nhiều tín hiệu cùng lúc (vừa gửi xong, luồng báo, hộp tin báo) ⇒ đọc lại một lần. */
+  const refreshSoon = useCoalesced(refresh);
+
   // gone ⇒ thôi hiện tin (mất quyền thật); phiên hết hạn ⇒ listenSignals đưa về đăng nhập; lỗi tạm thời ⇒ nối lại, tin đang hiện giữ nguyên
   useEffect(() => {
     if (!t.thread_id) return;
-    return listenSignals(`/v1/talk/${t.thread_id}/stream`, () => void refresh(), () => void refresh(), () => setGone(true));
-  }, [t.thread_id, refresh]);
+    return listenSignals(`/v1/talk/${t.thread_id}/stream`, refreshSoon, refreshSoon, () => setGone(true));
+  }, [t.thread_id, refreshSoon]);
 
   // quay lại tab này (vd sau cuộc gọi mở ở thẻ khác): đọc lại để nút Gọi / Tham gia và thẻ cuộc gọi khớp trạng thái thật
   useEffect(() => {
@@ -130,6 +146,12 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   }, [callHub, refresh]);
 
   const lastId = t.messages[t.messages.length - 1]?.id;
+  const allOutgoing = useSyncExternalStore(outbox.subscribe, outbox.snapshot, () => NOTHING);
+  // đã có trong luồng thì thôi vẽ bản tạm ngay lượt vẽ này (không nháy hai bản), rồi mới dọn kho
+  const outgoing = allOutgoing.filter((x) => x.subject === t.subject_id && (x.messageId === null || x.messageId > (lastId ?? 0)));
+  useEffect(() => {
+    if (lastId) outbox.settle(t.subject_id, lastId);
+  }, [allOutgoing, t.subject_id, lastId]);
   useEffect(() => {
     if (!t.thread_id || !lastId || lastId <= t.last_read || lastId <= marked.current || t.has_newer) return;
     marked.current = lastId;
@@ -171,30 +193,65 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
       setError(null);
       sendKey.current = newKey();
       await refresh();
-      void refreshTalk();
+      refreshTalk();
       return true;
     }
     setError(r.error || r.status);
     return false;
   };
 
+  /** Luồng đang mở trên màn hình; rỗng khi người gửi đã sang chỗ khác. */
+  const onScreen = useRef<string | null>(null);
+  useEffect(() => {
+    onScreen.current = t.subject_id;
+    return () => {
+      onScreen.current = null;
+    };
+  }, [t.subject_id]);
+
+  /** Báo kết quả một tin ở hàng gửi: xong thì đọc lại luồng; hỏng thì tin ở lại với nút Gửi lại, chỉ báo thêm khi người gửi đã sang chỗ khác. */
+  const settled = (error: string | null) => {
+    if (error) {
+      if (onScreen.current !== t.subject_id) desk.show(`Tin gửi tới “${t.subject_title}” chưa đi: ${error}`, true);
+      return;
+    }
+    refreshSoon();
+    refreshTalk();
+  };
+
+  /** Hiện ngay, gửi phía sau: ô nhập trống liền để gõ tiếp, không chờ máy chủ. */
+  function push(body: string, file: File | null = null, reply = replyTo) {
+    const input: Input = { subject_kind: t.subject_kind, subject_id: t.subject_id, body, ...(reply ? { reply_to: reply.id } : {}),
+                           ...(file ? {} : { mentions: mentions.map((m) => m.value) }) };
+    void outbox.send({ key: newKey(), subject: t.subject_id, input, file, body, reply: reply && { author: reply.author, body: reply.body },
+                       at: new Date().toISOString() }).then(settled);
+  }
+
+  /** Trước khi gửi: đang xem đoạn cũ thì về cuối luồng (nơi tin vừa gửi nằm), bỏ câu lỗi cũ, làm trống ô nhập. */
+  function clearComposer() {
+    if (t.has_newer) jumpLatest();
+    setError(null);
+    setDraft("");
+    setReplyTo(null);
+  }
+
+  const resend = (x: Outgoing) => void outbox.retry(x.key).then(settled);
+  const discard = (x: Outgoing) => outbox.drop(x.key);
+
   async function send() {
     const body = draft.trim();
     if (!body || sending) return;
+    if (!editing) {
+      push(body);
+      clearComposer();
+      setMentions([]);
+      return;
+    }
     setSending(true);
     try {
-      // cùng khoá khi bấm lại lúc mạng chập ⇒ không thành hai tin
-      const r = editing
-        ? await api.command("talk.edit_message", { message_id: editing.id, body }, sendKey.current)
-        : await api.command(
-            "talk.post",
-            { subject_kind: t.subject_kind, subject_id: t.subject_id, body, mentions: mentions.map((m) => m.value), ...(replyTo ? { reply_to: replyTo.id } : {}) },
-            sendKey.current,
-          );
-      if (await done(r)) {
+      // cùng khoá khi bấm lại lúc mạng chập ⇒ không sửa hai lần
+      if (await done(await api.command("talk.edit_message", { message_id: editing.id, body }, sendKey.current))) {
         setDraft("");
-        setMentions([]);
-        setReplyTo(null);
         setEditing(null);
       }
     } catch (e) {
@@ -204,25 +261,14 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     }
   }
 
-  async function sendFile(file: File) {
-    if (sending) return;
-    if (t.file_max && file.size > t.file_max) {
-      setError(`Tệp quá ${Math.round(t.file_max / (1024 * 1024))} MB`);
-      return;
-    }
-    setSending(true);
-    try {
-      // chữ đang gõ thành chú thích của tệp; server kiểm loại theo nội dung
-      const r = await api.talkUpload(file, { subject_kind: t.subject_kind, subject_id: t.subject_id, body: draft.trim(), reply_to: replyTo?.id ?? null }, sendKey.current);
-      if (await done(r)) {
-        setDraft("");
-        setReplyTo(null);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Không gửi được tệp");
-    } finally {
-      setSending(false);
-    }
+  /** Chọn, dán hoặc kéo thả tệp: mỗi tệp một tin, chữ đang gõ thành chú thích của tệp đầu; server kiểm loại theo nội dung. */
+  function sendFiles(files: File[]) {
+    if (!files.length || !t.can_attach || editing) return;
+    const fits = files.filter((f) => !t.file_max || f.size <= t.file_max);
+    fits.slice(0, FILES_AT_ONCE).forEach((f, i) => push(i ? "" : draft.trim(), f, i ? null : replyTo));
+    if (fits.length) clearComposer();
+    if (fits.length > FILES_AT_ONCE) setError(`Mỗi lần gửi tối đa ${FILES_AT_ONCE} tệp, còn ${fits.length - FILES_AT_ONCE} tệp chưa gửi`);
+    else if (fits.length < files.length) setError(`Tệp quá ${Math.round(t.file_max / (1024 * 1024))} MB: ${files.filter((f) => !fits.includes(f)).map((f) => f.name).join(", ")}`);
   }
 
   /** Thao tác nhỏ trên một tin (cảm xúc, ghim, thu hồi, tắt tiếng) — một lệnh, khoá chống lặp riêng, xong thì đọc lại luồng. */
@@ -231,7 +277,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
       const r = await api.command(command, input, newKey());
       if (r.status !== "ok") setError(r.error || r.status);
       else await refresh();
-      void refreshTalk();
+      refreshTalk();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không thực hiện được");
     }
@@ -274,7 +320,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
 
   return {
     t, messages, gone, hasMore, firstUnread, lastId, draft, setDraft, mentions, setMentions, replyTo, setReplyTo, editing, sending, error,
-    send, sendFile, loadOlder, jumpLatest, jumpTo, react, pin, recall, mute, startEdit, cancel, history, askPrivately, act, openCard: onOpenCard ?? desk.openPage,
+    outgoing, send, sendFiles, resend, discard, loadOlder, jumpLatest, jumpTo, react, pin, recall, mute, startEdit, cancel, history, askPrivately, act, openCard: onOpenCard ?? desk.openPage,
   };
 }
 
@@ -378,13 +424,14 @@ function Files({ m, mine }: { m: ThreadMsg; mine: boolean }) {
 }
 
 function Reply({ m }: { m: ThreadMsg }) {
-  if (!m.reply) return null;
-  return (
-    <div className="t12 mb-0.5 max-w-full truncate border-l-2 border-primary/50 pl-2 text-muted-foreground">
-      <span className="font-medium">{m.reply.author}</span>: {m.reply.body}
-    </div>
-  );
+  return m.reply ? <Quote author={m.reply.author} body={m.reply.body} /> : null;
 }
+
+const Quote = ({ author, body }: { author: string; body: string }) => (
+  <div className="t12 mb-0.5 max-w-full truncate border-l-2 border-primary/50 pl-2 text-muted-foreground">
+    <span className="font-medium">{author}</span>: {body}
+  </div>
+);
 
 function Reactions({ th, m }: { th: ThreadState; m: ThreadMsg }) {
   if (!m.reactions.length) return null;
@@ -655,7 +702,7 @@ function Messages({ th }: { th: ThreadState }) {
         const next = messages[i + 1];
         const first = i === 0 || prev.author !== m.author || m.id === firstUnread || !!m.reply;
         // giờ chỉ ghi ở tin cuối của lượt nói, hoặc khi tin sau cách quá 5 phút
-        const last = !next || next.author !== m.author || Date.parse(next.at) - Date.parse(m.at) > 5 * 60_000;
+        const last = next ? next.author !== m.author || Date.parse(next.at) - Date.parse(m.at) > 5 * 60_000 : !(m.mine && th.outgoing.length);
         return (
           <li key={m.id} className={cn("group flex flex-col", first && i > 0 && "pt-2")}>
             {m.id === firstUnread ? <Divider /> : null}
@@ -670,7 +717,87 @@ function Messages({ th }: { th: ThreadState }) {
           </li>
         );
       })}
+      {th.outgoing.map((x, i) => (
+        <li key={x.key} className={cn("flex flex-col items-end pl-10", i === 0 && !messages.at(-1)?.mine && "pt-2")}>
+          <Sending th={th} x={x} last={i === th.outgoing.length - 1} />
+        </li>
+      ))}
     </ul>
+  );
+}
+
+/** Tin của mình đang trên đường đi: vẽ như tin thật; không gửi được thì nói rõ, có nút gửi lại. */
+function Sending({ th, x, last }: { th: ThreadState; x: Outgoing; last: boolean }) {
+  return (
+    <div className="flex min-w-0 max-w-[640px] flex-col items-end">
+      {x.reply ? <Quote author={x.reply.author} body={x.reply.body} /> : null}
+      {x.body ? <p className="t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[18px] bg-primary px-3.5 py-[7px] text-primary-foreground"><Body text={x.body} mine /></p> : null}
+      {x.file ? <SendingFile file={x.file} /> : null}
+      {x.error ? (
+        <span className="t12 mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-bad" role="alert">
+          Chưa gửi được: {x.error}
+          <button type="button" className="t12m text-primary hover:underline" onClick={() => th.resend(x)}>Gửi lại</button>
+          <button type="button" className="t12m text-muted-foreground hover:underline" onClick={() => th.discard(x)}>Bỏ</button>
+        </span>
+      ) : last ? (
+        <span className="mt-0.5 text-[10px] text-muted-foreground/80">{x.messageId === null ? "Đang gửi…" : stamp(x.at)}</span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Ảnh hiện ngay từ máy người gửi, không chờ tải lên xong. */
+function SendingFile({ file }: { file: File }) {
+  const draw = useCallback((img: HTMLImageElement) => {
+    const url = URL.createObjectURL(file);
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  // eslint-disable-next-line @next/next/no-img-element -- ảnh trong máy (blob:), không qua bộ tối ưu ảnh
+  if (file.type.startsWith("image/")) return <img ref={draw} alt={file.name} className="mt-1 max-h-60 max-w-[280px] rounded-xl border border-border object-cover" />;
+  return (
+    <span className="mt-1 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">
+      <FileText className="size-4 shrink-0 text-primary" aria-hidden />
+      <span className="flex min-w-0 flex-col">
+        <span className="t12m max-w-[220px] truncate">{file.name}</span>
+        <span className="t12 text-muted-foreground">{fileSize(file.size)}</span>
+      </span>
+    </span>
+  );
+}
+
+/** Kéo tệp từ máy thả vào bất kỳ đâu trong khung trao đổi là gửi. */
+function DropToSend({ th, className, children }: { th: ThreadState; className: string; children: React.ReactNode }) {
+  const [over, setOver] = useState(false);
+  const takes = (e: React.DragEvent) => th.t.can_post && th.t.can_attach && !th.editing && Array.from(e.dataTransfer.types).includes("Files");
+  return (
+    <div
+      className={cn("relative", className)}
+      onDragOver={(e) => {
+        if (!takes(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        if (!over) setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        if (!takes(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(false);
+        th.sendFiles(Array.from(e.dataTransfer.files));
+      }}
+    >
+      {children}
+      {over ? (
+        <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-primary bg-primary/10" aria-hidden>
+          <span className="t14m rounded-full bg-surface px-4 py-2 text-primary shadow-sm">Thả để gửi</span>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -685,6 +812,10 @@ function Boxed({ th }: { th: ThreadState }) {
     if (focus) focus.scrollIntoView?.({ block: "nearest" });   // mở từ một tin: đưa tới đúng tin
     else if (list.current) list.current.scrollTop = list.current.scrollHeight;   // chỉ cuộn khung tin: scrollIntoView kéo cả thẻ xuống cuối ngay khi vừa mở
   }, [lastId, t.focus_id, showFiles]);
+  const sent = th.outgoing.at(-1)?.key;
+  useEffect(() => {
+    if (sent && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [sent]);
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={t.title}>
       <div className="flex min-h-8 items-center gap-1.5">
@@ -693,13 +824,13 @@ function Boxed({ th }: { th: ThreadState }) {
         <BlockActions th={th} />
       </div>
       <CatchUp th={th} boxed />
-      <div className="sheet flex min-w-0 flex-col gap-3">
+      <DropToSend th={th} className="sheet flex min-w-0 flex-col gap-3">
       {showFiles && t.files ? (
         <ThreadFiles files={t.files} className="max-h-96" onClose={() => setShowFiles(false)} onJump={(id) => {
           setShowFiles(false);
           th.jumpTo(id);
         }} />
-      ) : messages.length ? (
+      ) : messages.length || th.outgoing.length ? (
         <div ref={list} className="max-h-[50vh] overflow-y-auto" role="log" aria-label={`Trao đổi: ${t.subject_title}`}>
           <OlderButton th={th} />
           <Messages th={th} />
@@ -708,7 +839,7 @@ function Boxed({ th }: { th: ThreadState }) {
       {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
       {t.can_post ? <Composer th={th} /> : null}
       {th.error ? <ErrorLine>{th.error}</ErrorLine> : null}
-      </div>
+      </DropToSend>
     </section>
   );
 }
@@ -727,11 +858,15 @@ function Filled({ th }: { th: ThreadState }) {
     if (focus) focus.scrollIntoView({ block: "center" });
     else el.scrollTop = el.scrollHeight;
   }, [lastId, t.focus_id]);
+  const sent = th.outgoing.at(-1)?.key;
+  useLayoutEffect(() => {
+    if (sent && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [sent]);
   const direct = isDirect(t);
   // chuông lên hàng tiêu đề của khung tin nhắn (ThreadHeadSlot — messages.tsx), cạnh Thành viên / Tệp; không có chỗ đó thì nằm ở hàng nút như cũ
   const headSlot = useContext(ThreadHeadSlot);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <DropToSend th={th} className="flex min-h-0 flex-1 flex-col">
       {headSlot ? createPortal(<MuteButton th={th} big />, headSlot) : null}
       {t.actions.length || !headSlot ? (
         <div className="flex items-center justify-end gap-1.5 border-b border-hairline px-3 py-1.5">
@@ -744,7 +879,7 @@ function Filled({ th }: { th: ThreadState }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4" role="log" aria-label={`Trao đổi: ${t.subject_title}`}>
         <div className="flex min-h-full flex-col py-3.5">
         <OlderButton th={th} />
-        {messages.length === 0 ? (
+        {messages.length === 0 && !th.outgoing.length ? (
           <p className="t14 m-auto max-w-[32ch] py-8 text-center text-muted-foreground">{isRoom(t) ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên." : direct ? "Chưa có tin nào — chỉ hai người đọc được cuộc này." : EMPTY}</p>
         ) : null}
         <Messages th={th} />
@@ -760,7 +895,7 @@ function Filled({ th }: { th: ThreadState }) {
         {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
         {t.can_post ? <Composer th={th} /> : !t.notice ? <p className="t12 text-muted-foreground">Bạn chỉ xem được trao đổi này.</p> : null}
       </div>
-    </div>
+    </DropToSend>
   );
 }
 
@@ -826,11 +961,12 @@ function Composer({ th }: { th: ThreadState }) {
         <input
           ref={fileInput}
           type="file"
+          multiple
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
+            const picked = Array.from(e.target.files ?? []);
             e.target.value = "";
-            if (f) void th.sendFile(f);
+            th.sendFiles(picked);
           }}
         />
         <div className="relative min-w-0 flex-1">
@@ -844,10 +980,10 @@ function Composer({ th }: { th: ThreadState }) {
               } else if (e.key === "Escape" && (editing || replyTo)) th.cancel();
             }}
             onPaste={(e) => {
-              const f = Array.from(e.clipboardData.files)[0];
-              if (f && t.can_attach && !editing) {
+              const pasted = Array.from(e.clipboardData.files);
+              if (pasted.length && t.can_attach && !editing) {
                 e.preventDefault();
-                void th.sendFile(f);
+                th.sendFiles(pasted);
               }
             }}
             rows={1}

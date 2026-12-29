@@ -6,6 +6,7 @@ import { api, auth, listenSignals, sessionGone } from "@/lib/api";
 import { undoOfOutput } from "@/lib/autonomy";
 import { droppedScreenKeys, fixedInput, menuChanged, resultView } from "@/lib/form";
 import { newKey } from "@/lib/idempotency";
+import { useCoalesced } from "@/lib/use-coalesced";
 import { leaveSession, takePrimedDesk } from "@/lib/session";
 import type { OpenRecord } from "@/lib/documents";
 import { decodeInbox, noticeIdsForSubject, talkAvailable, talkItemFor, type Section, type TalkInbox, type TalkItem } from "@/lib/talk";
@@ -91,7 +92,8 @@ type DeskValue = {
   messagesPane: MessagesPane;
   setMessagesPane: (p: MessagesPane) => void;
   talk: TalkInbox | null;
-  refreshTalk: () => Promise<void>;
+  /** Đọc lại hộp trao đổi; gọi dồn dập thì gộp thành một lần. */
+  refreshTalk: () => void;
   openTalk: (item: TalkItem) => void;
   closeTalk: () => void;
   /** subject_id của luồng đang mở ở cột "Tin nhắn" — khối "Trao đổi" cùng luồng trên thẻ bên phải thu lại. */
@@ -347,7 +349,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   );
 
   /** Đọc lại hộp trao đổi. Gói Trao đổi tắt / không có quyền ⇒ giữ null, cột "Tin nhắn" chỉ còn trợ lý + thông báo. */
-  const refreshTalk = useCallback(async () => {
+  const readTalk = useCallback(async () => {
     if (!talkAvailable(manifestRef.current)) {   // gói tắt / không quyền: không gọi để nhận 404 / 403 mỗi lần có tín hiệu
       talkRef.current = null;
       setTalk(null);
@@ -361,6 +363,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       /* gói tắt / không quyền */
     }
   }, []);
+  // tín hiệu tới dồn dập (gửi xong, luồng báo, thông báo báo) ⇒ đọc lại một lần
+  const refreshTalk = useCoalesced(readTalk);
 
   /** Mở một luồng ở cột "Tin nhắn"; thông báo chưa đọc trỏ vào chính luồng này coi như đã đọc — một việc không đếm hai nơi. */
   const openTalk = useCallback(
@@ -376,7 +380,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   );
   const closeTalk = useCallback(() => {
     setMessagesPane({ kind: "list" });
-    void refreshTalk();
+    refreshTalk();
   }, [refreshTalk]);
 
   const openNotice = useCallback(
@@ -504,7 +508,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (home) setCanvas((cur) => (cur.length ? cur : [{ id: screenItemId(home), kind: "screen", spec: home }]));
       setActiveId((a) => a ?? (home ? screenItemId(home) : null));
       void refreshInbox();
-      void refreshTalk();
+      refreshTalk();
     })();
     return () => {
       alive = false;
@@ -517,7 +521,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     // tin trao đổi mới thường kèm thông báo (nhắc tên / người phụ trách) ⇒ đọc lại cả hộp trao đổi
     const changed = () => {
       void refreshNotices();
-      void refreshTalk();
+      refreshTalk();
     };
     return listenSignals("/v1/notifications/stream", changed, changed);
   }, [manifest, refreshNotices, refreshTalk]);
@@ -527,7 +531,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const talkOn = talk !== null;
   useEffect(() => {
     if (!manifest || !talkOn) return;
-    const changed = () => void refreshTalk();
+    const changed = () => refreshTalk();
     return listenSignals("/v1/talk/stream", changed, changed);
   }, [manifest, talkOn, refreshTalk]);
 
