@@ -495,7 +495,7 @@ struct MessagesColumn: View {
                 if desk.talk != nil {
                     HeaderPill {
                         if desk.talk?.can_start_direct == true {
-                            HeaderIcon(symbol: "paperplane", help: "Nhắn riêng — chỉ hai người đọc được") {
+                            HeaderIcon(symbol: "paperplane", help: "Nhắn riêng") {
                                 creating = ActionSpec(command: "talk.start_direct", title: "Nhắn riêng", style: "primary", bind: [:], preset: [:],
                                                       when: [:], importable: false)
                             }
@@ -625,7 +625,7 @@ private struct ChatPane: View {
             VStack(spacing: 0) {
                 ColumnHeader(title: item.title.isEmpty ? (block?.subject_title ?? "Trao đổi") : item.title,
                              subtitle: item.isRoom ? "Phòng · chỉ thành viên phòng đọc được"
-                                 : item.isDirect ? "Tin riêng · chỉ hai người đọc được"
+                                 : item.isDirect ? "Tin riêng"
                                  : "\(item.kind_label.isEmpty ? (block?.kind_label ?? "Hồ sơ") : item.kind_label) · chỉ người xem được hồ sơ mới đọc được",
                              back: back) {
                     if !item.isDirect { Button { withAnimation(.snappy(duration: 0.25)) { desk.chatInspector.toggle() } } label: {

@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -249,7 +250,128 @@ enum Talk {
     }
 }
 
+/// Tệp đã chọn mà CHƯA gửi: nằm ở khay trên ô nhập, bấm gửi mới đi.
+struct WaitingFile: Identifiable {
+    let id = UUID()
+    let data: Data
+    let name: String
+    let thumb: Image?
+
+    init(data: Data, name: String) {
+        self.data = data
+        self.name = name
+        thumb = Self.preview(data)
+    }
+
+    /// Ảnh nhỏ đọc thẳng từ tệp (không giải nén cả ảnh vào bộ nhớ); tệp không phải ảnh ⇒ nil.
+    private static func preview(_ data: Data) -> Image? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                    kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary) else { return nil }
+        return Image(decorative: cg, scale: 1)
+    }
+}
+
+/// Tin của mình đang trên đường đi: hiện ngay lúc bấm gửi. `sentId` có ⇒ máy chủ đã nhận, chờ luồng đọc lại rồi thôi vẽ bản tạm.
+struct OutgoingMsg: Identifiable {
+    let id = UUID().uuidString   // cũng là khoá chống lặp: gửi lại không thành hai tin
+    let kind: String
+    let subject: String
+    let body: String
+    let reply: ThreadBlock.Msg?
+    let mentions: [String]
+    let file: WaitingFile?
+    let at = Date()
+    var error: String?
+    var sentId: Int?
+}
+
+/// Hàng gửi của người đang đăng nhập, sống theo ``Desk``: rời cuộc trò chuyện giữa chừng tin vẫn đi; tin hỏng còn đó để gửi lại khi quay về.
+@MainActor @Observable
+final class TalkOutbox {
+    private(set) var items: [OutgoingMsg] = []
+    /// Tăng mỗi khi máy chủ nhận thêm một tin ⇒ cuộc đang mở đọc lại.
+    private(set) var delivered = 0
+    /// Cuộc đang mở trên màn: tin hỏng của cuộc khác thì phải báo riêng.
+    @ObservationIgnored var watching: String?
+    @ObservationIgnored private var posting = false
+
+    func add(_ new: [OutgoingMsg], desk: Desk) {
+        items += new
+        Task { await post(desk) }
+    }
+
+    func retry(_ id: String, desk: Desk) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].error = nil
+        Task { await post(desk) }
+    }
+
+    func drop(_ id: String) { items.removeAll { $0.id == id } }
+
+    /// Luồng đã có tin thật tới ``last`` ⇒ bỏ các bản tạm đã gửi xong.
+    func settle(_ subject: String, upTo last: Int) {
+        if items.contains(where: { $0.subject == subject && ($0.sentId ?? .max) <= last }) { items.removeAll { $0.subject == subject && ($0.sentId ?? .max) <= last } }
+    }
+
+    /// Gửi lần lượt để đúng thứ tự; tin hỏng ở lại với nút Gửi lại, tin sau vẫn đi.
+    private func post(_ desk: Desk) async {
+        guard !posting else { return }
+        posting = true
+        defer { posting = false }
+        while let m = items.first(where: { $0.error == nil && $0.sentId == nil }) {
+            var failed: String?
+            var id = 0
+            do {
+                let r: CommandResult
+                if let f = m.file {
+                    r = try await desk.api.talkUpload(f.data, filename: f.name, subjectKind: m.kind, subjectId: m.subject, caption: m.body, replyTo: m.reply?.id,
+                                                      mentions: m.mentions, key: m.id)
+                } else {
+                    var input: Input = ["subject_kind": .string(m.kind), "subject_id": .string(m.subject), "body": .string(m.body), "mentions": .array(m.mentions.map { .string($0) })]
+                    if let reply = m.reply { input["reply_to"] = .number(Double(reply.id)) }
+                    r = try await desk.api.command("talk.post", input, key: m.id)
+                }
+                if r.status != "ok" { failed = r.error.isEmpty ? r.status : r.error }
+                if case .object(let o)? = r.output, case .number(let n)? = o["message_id"] { id = Int(n) }
+            } catch {
+                failed = error.localizedDescription
+            }
+            guard let i = items.firstIndex(where: { $0.id == m.id }) else { continue }   // đã bấm Bỏ
+            if let failed {
+                items[i].error = failed
+                if watching != m.subject { desk.show("Tin chưa gửi được: \(failed)") }
+            } else {
+                items[i].sentId = id
+                delivered += 1
+            }
+        }
+        await desk.refreshTalk()
+    }
+}
+
+/// Phần màn chỉ dựng lại khi ``key`` đổi.
+private struct Unchanged<Key: Equatable, Content: View>: View, @MainActor Equatable {
+    let key: Key
+    @ViewBuilder let content: () -> Content
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
+    var body: some View { content() }
+}
+
+/// Giờ gửi dưới bản tạm, cùng cỡ với tin thật nên lúc đổi sang tin thật dòng không nhảy; quá 1 giây chưa xong mới báo "Đang gửi…".
+private struct SendingStamp: View {
+    let at: Date
+    let waiting: Bool
+    @State private var late = false
+
+    var body: some View {
+        Text(waiting && late ? "Đang gửi…" : Fmt.time(at)).font(.system(size: 10)).foregroundStyle(.tertiary)
+            .task(id: waiting) { late = false; guard waiting else { return }; try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { late = true } }
+    }
+}
+
 struct ThreadView: View {
+    static let filesAtOnce = 5
     let block: ThreadBlock
     let open: (OpenRequest) -> Void
     /// Luồng chiếm cả cột "Tin nhắn" (tin cuộn, ô nhập ghim đáy) thay vì một khối nằm trong thẻ.
@@ -265,6 +387,7 @@ struct ThreadView: View {
     @State private var replyTo: ThreadBlock.Msg?
     @State private var editing: ThreadBlock.Msg?
     @State private var sending = false
+    @State private var tray: [WaitingFile] = []
     @State private var error: String?
     @State private var sendKey = UUID().uuidString
     @State private var acting: ActionSpec?
@@ -278,14 +401,19 @@ struct ThreadView: View {
         return older.filter { !ids.contains($0.id) } + t.messages
     }
     private var hasMore: Bool { olderMore ?? t.has_more ?? false }
-    private var firstUnread: Int? { messages.first { !$0.mine && !$0.isRecalled && $0.id > t.last_read }?.id }
 
     var body: some View {
         Group {
             if gone { goneView } else if fill { filled } else { boxed }
         }
+        .onChange(of: t.subject_id) { tray = [] }
+        .onChange(of: desk?.outbox.delivered) { Task { await refresh() } }
+        .onChange(of: t.messages.last?.id) { settle() }
+        .onChange(of: t.subject_id, initial: true) { desk?.outbox.watching = t.subject_id }
+        .onDisappear { if desk?.outbox.watching == t.subject_id { desk?.outbox.watching = nil } }
         .onChange(of: block) { data = nil; older = []; olderMore = nil; gone = false; around = block.focus_id }
         .onAppear {
+            settle()
             if around == nil { around = block.focus_id }
             // dev / chụp trình giả lập: BARISTA_THREAD_FILES=1 ⇒ mở luôn tab "Tệp" của luồng
             if threadFilesInCover, ProcessInfo.processInfo.environment["BARISTA_THREAD_FILES"] == "1", let f = t.files { filesOpen = FilesRef(ref: f) }
@@ -333,14 +461,28 @@ struct ThreadView: View {
 
     private var emptyHint: some View {
         Text(t.isRoom ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên."
-                      : t.isDirect ? "Chưa có tin nào — chỉ hai người đọc được cuộc này."
+                      : t.isDirect ? "Chưa có tin nào."
                                    : "Chưa có trao đổi nào. Hỏi đồng nghiệp ngay trên hồ sơ này — @nhắc tên để họ nhận thông báo.")
             .font(.t12).foregroundStyle(.secondary)
     }
 
     /// Tin liền nhau của cùng một người gộp thành một lượt nói: tên + ảnh chỉ ở tin đầu (như iMessage / Lark).
     private var messageList: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // gõ một phím chỉ đổi ô nhập: danh sách tin giữ nguyên, không tính và vẽ lại cả luồng
+        Unchanged(key: ListKey(t: t, older: older, more: hasMore, out: onTheWay.map { "\($0.id)|\($0.sentId ?? -1)|\($0.error ?? "")" })) { messageRows }.equatable()
+    }
+
+    private struct ListKey: Equatable {
+        let t: ThreadBlock
+        let older: [ThreadBlock.Msg]
+        let more: Bool
+        let out: [String]
+    }
+
+    private var messageRows: some View {
+        let messages = messages, onTheWay = onTheWay
+        let firstUnread = messages.first { !$0.mine && !$0.isRecalled && $0.id > t.last_read }?.id
+        return VStack(alignment: .leading, spacing: 4) {
             if hasMore {
                 Button("Xem tin cũ hơn") { Task { await loadOlder() } }
                     .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
@@ -350,6 +492,7 @@ struct ThreadView: View {
                 let first = i == 0 || messages[i - 1].author != m.author || m.id == firstUnread || m.reply != nil
                 bubble(m, first: first).padding(.top, first && i > 0 ? 8 : 0).id(m.id)
             }
+            ForEach(onTheWay) { m in sendingBubble(m).padding(.top, m.id == onTheWay.first?.id && messages.last?.mine == false ? 8 : 0) }
             if t.has_newer == true {
                 Button { jumpLatest() } label: { Label("Về tin mới nhất", systemImage: "arrow.down") }
                     .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
@@ -444,7 +587,7 @@ struct ThreadView: View {
                 if let p = t.pinned, let top = p.first { pinnedBar(top, all: p, proxy: proxy) }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        if messages.isEmpty { emptyHint }
+                        if messages.isEmpty && onTheWay.isEmpty { emptyHint }
                         messageList
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -454,6 +597,7 @@ struct ThreadView: View {
                 .onChange(of: t.messages.last?.id) {
                     if t.has_newer != true { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
+                .onChange(of: onTheWay.last?.id) { if !onTheWay.isEmpty { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onAppear { if let f = t.focus_id { proxy.scrollTo(f, anchor: .center) } }
                 .onChange(of: t.focus_id) { if let f = t.focus_id { withAnimation(.snappy) { proxy.scrollTo(f, anchor: .center) } } }
                 .scrollDismissesKeyboard(.interactively)
@@ -626,11 +770,39 @@ struct ThreadView: View {
                     }
                 }
             }
+            if !tray.isEmpty && editing == nil { trayRow }
             inputRow
         }
     }
 
-    private var draftEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Không có gì để gửi: không chữ, không tệp trong khay.
+    private var draftEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (editing != nil || tray.isEmpty) }
+
+    private var trayRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(tray) { f in
+                    Group {
+                        if let img = f.thumb { img.resizable().scaledToFill().frame(width: 64, height: 64) } else {
+                            Label { Text(f.name).font(.t12m).lineLimit(2) } icon: { Image(systemName: "doc.text").foregroundStyle(Color.accent) }
+                                .padding(.horizontal, 10).frame(width: 150, height: 64, alignment: .leading).background(Color.surface)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                    .overlay(alignment: .topTrailing) {
+                        Button { withAnimation(.snappy) { tray.removeAll { $0.id == f.id } } } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 20)).symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.65))
+                                .frame(width: 32, height: 32).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).offset(x: 12, y: -12).accessibilityLabel("Bỏ \(f.name)")
+                    }
+                }
+            }
+            .padding(.top, 10).padding(.horizontal, 6).padding(.trailing, 8)
+        }
+        .accessibilityLabel("\(tray.count) tệp chờ gửi")
+    }
 
     /// Cùng kiểu ô nhập của trợ lý — một ngôn ngữ cho mọi chỗ gõ tin. iPhone: MỘT viên kính chứa đính kèm, nhắc tên, ô gõ và nút gửi
     /// (nút gửi chỉ hiện khi có chữ); Mac: ô bo tròn cùng các nút tròn.
@@ -678,10 +850,10 @@ struct ThreadView: View {
 
     @ViewBuilder private var attachButton: some View {
         if t.can_attach == true && editing == nil {
-            AttachButton(types: Talk.pickable, onPick: { data, name in Task { await sendFile(data, filename: name) } },
-                         onError: { error = $0 }) { circleIcon("paperclip") }
-                .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(sending)
-                .help("Gửi tệp — \(t.file_kinds ?? "ảnh, PDF, Word, Excel")\(t.file_max.map { ", tối đa \($0 / 1_048_576) MB" } ?? ""). Chữ đang gõ thành chú thích.")
+            AttachButton(types: Talk.pickable, onPick: { data, name in addFile(data, name: name) },
+                         onError: { error = $0 }, limit: Self.filesAtOnce - tray.count) { circleIcon("paperclip") }
+                .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(sending || tray.count >= Self.filesAtOnce)
+                .help("Gửi tệp — \(t.file_kinds ?? "ảnh, PDF, Word, Excel")\(t.file_max.map { ", tối đa \($0 / 1_048_576) MB" } ?? ""). Tối đa \(Self.filesAtOnce) tệp mỗi lần, xem lại rồi mới gửi.")
         }
     }
 
@@ -701,6 +873,7 @@ struct ThreadView: View {
         .buttonStyle(.plain)
         .disabled(sending || draftEmpty)
         .help(editing != nil ? "Lưu tin đã sửa (↩)" : "Gửi (↩)")
+        .accessibilityLabel(editing != nil ? "Lưu tin đã sửa" : "Gửi")
     }
 
     private func circleIcon(_ symbol: String) -> some View {
@@ -742,26 +915,71 @@ struct ThreadView: View {
         return true
     }
 
+    /// Tin mới hiện NGAY rồi gửi phía sau: ô nhập trống liền để gõ tiếp, không chờ mạng. Sửa tin thì chờ máy chủ nhận.
     private func send() async {
+        guard editing == nil else { return await saveEdit() }
+        guard let desk, !draftEmpty else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let desk, !text.isEmpty, !sending else { return }
+        // có tệp trong khay: mỗi tệp một tin, chữ thành chú thích của tệp đầu
+        let files: [WaitingFile?] = tray.isEmpty ? [nil] : tray
+        let new = files.enumerated().map { i, f in
+            OutgoingMsg(kind: t.subject_kind, subject: t.subject_id, body: i == 0 ? text : "", reply: i == 0 ? replyTo : nil,
+                        mentions: i == 0 ? mentions.map(\.value) : [], file: f)
+        }
+        draft = ""
+        tray = []
+        mentions = []
+        replyTo = nil
+        error = nil
+        if t.has_newer == true { jumpLatest() }
+        withAnimation(.snappy) { desk.outbox.add(new, desk: desk) }
+    }
+
+    private func settle() { if let last = t.messages.last?.id { desk?.outbox.settle(t.subject_id, upTo: last) } }
+
+    /// Bản tạm của cuộc đang mở; luồng đã có tin thật thì thôi vẽ ngay, không hiện hai bản.
+    private var onTheWay: [OutgoingMsg] {
+        let last = t.messages.last?.id ?? 0
+        return (desk?.outbox.items ?? []).filter { $0.subject == t.subject_id && ($0.sentId.map { $0 > last } ?? true) }
+    }
+
+    private func sendingBubble(_ m: OutgoingMsg) -> some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 40)
+            VStack(alignment: .trailing, spacing: 3) {
+                if !m.body.isEmpty {
+                    Text(Self.styled(m.body)).font(.t14).padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accent.opacity(0.14)))
+                }
+                if let f = m.file {
+                    if let img = f.thumb {
+                        img.resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else { Label(f.name, systemImage: "doc.text").font(.t12m).lineLimit(1) }
+                }
+                if let e = m.error {
+                    Text("Chưa gửi được: \(e)").font(.t12).foregroundStyle(Color.bad)
+                    HStack(spacing: 14) {
+                        Button("Gửi lại") { if let desk { desk.outbox.retry(m.id, desk: desk) } }
+                        Button("Bỏ", role: .destructive) { withAnimation(.snappy) { desk?.outbox.drop(m.id) } }
+                    }
+                    .font(.t12m).buttonStyle(.borderless)
+                } else {
+                    SendingStamp(at: m.at, waiting: m.sentId == nil)
+                }
+            }
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func saveEdit() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let desk, let m = editing, !text.isEmpty, !sending else { return }
         sending = true
         defer { sending = false }
         do {
-            // cùng khoá khi bấm lại lúc mạng chập ⇒ không thành hai tin
-            let r: CommandResult
-            if let m = editing {
-                r = try await desk.api.command("talk.edit_message", ["message_id": .number(Double(m.id)), "body": .string(text)], key: sendKey)
-            } else {
-                var input: Input = ["subject_kind": .string(t.subject_kind), "subject_id": .string(t.subject_id), "body": .string(text),
-                                    "mentions": .array(mentions.map { .string($0.value) })]
-                if let reply = replyTo { input["reply_to"] = .number(Double(reply.id)) }
-                r = try await desk.api.command("talk.post", input, key: sendKey)
-            }
-            if await finish(r) {
+            // cùng khoá khi bấm lại lúc mạng chập ⇒ không sửa hai lần
+            if await finish(try await desk.api.command("talk.edit_message", ["message_id": .number(Double(m.id)), "body": .string(text)], key: sendKey)) {
                 draft = ""
-                mentions = []
-                replyTo = nil
                 editing = nil
             }
         } catch {
@@ -769,22 +987,12 @@ struct ThreadView: View {
         }
     }
 
-    private func sendFile(_ data: Data, filename: String) async {
-        guard let desk, !sending else { return }
-        if let max = t.file_max, data.count > max { error = "Tệp quá \(max / 1_048_576) MB — không gửi được"; return }
-        sending = true
-        defer { sending = false }
-        do {
-            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            let r = try await desk.api.talkUpload(data, filename: filename, subjectKind: t.subject_kind, subjectId: t.subject_id,
-                                                 caption: caption, replyTo: replyTo?.id, key: sendKey)
-            if await finish(r) {
-                draft = ""
-                replyTo = nil
-            }
-        } catch {
-            self.error = error.localizedDescription
-        }
+    /// Tệp vừa chọn vào khay chờ, chưa gửi.
+    private func addFile(_ data: Data, name: String) {
+        if let max = t.file_max, data.count > max { error = "Tệp quá \(max / 1_048_576) MB, không gửi được"; return }
+        guard tray.count < Self.filesAtOnce else { error = "Mỗi lần gửi tối đa \(Self.filesAtOnce) tệp"; return }
+        error = nil
+        withAnimation(.snappy) { tray.append(WaitingFile(data: data, name: name)) }
     }
 
     private func run(_ command: String, _ input: Input) async {

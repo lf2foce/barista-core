@@ -276,18 +276,30 @@ private struct PhoneBarItem: Identifiable {
     var id: PhoneTab { tab }
 }
 
-/// Thanh dưới gọn: không khung kính, không thu nhỏ; biểu tượng + chữ (chữ giữ cho dễ hiểu), mục đang chọn đặc + nền xám.
+/// Thanh dưới gọn: không khung kính, không thu nhỏ; biểu tượng + chữ (chữ giữ cho dễ hiểu). Đứng yên thì mục đang chọn chỉ có biểu tượng đặc,
+/// không nền. Chạm mục khác thì MỘT giọt nước hiện ra, chạy sang, giãn như nước rồi tan; giữ rồi rê ngón tay thì giọt đi theo, thả ở đâu chọn ở đó.
+/// Máy bật "Giảm chuyển động" ⇒ đổi thẳng, không có giọt nước.
 private struct PhoneBar: View {
     let items: [PhoneBarItem]
     @Binding var selection: PhoneTab
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var width: CGFloat = 0
+    @State private var finger: CGFloat?   // đang rê: chỗ ngón tay
+    @State private var flowing = false    // giọt nước chỉ hiện khi đang chạy
 
     static let height: CGFloat = 42   // mục 48 + đệm trên 4 − lấn đáy 10
+    private static let drop = CGSize(width: 76, height: 48)
+
+    private var slot: CGFloat { width / CGFloat(max(items.count, 1)) }
+    private var chosen: Int? { items.firstIndex { $0.tab == selection } }
+    /// Mục nằm dưới giọt nước lúc này (khi rê thì theo ngón tay, chưa đổi màn).
+    private var under: Int? { finger.map { min(items.count - 1, max(0, Int($0 / max(slot, 1)))) } ?? chosen }
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(items) { item in
-                let on = selection == item.tab
-                Button { selection = item.tab } label: {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                let on = under == i
+                Button { pick(item.tab) } label: {
                     VStack(spacing: 2) {
                         Image(systemName: item.symbol)
                             .symbolVariant(on ? .fill : .none)
@@ -297,8 +309,7 @@ private struct PhoneBar: View {
                     }
                         .foregroundStyle(on ? Color.primary : Color.secondary)
                         .padding(.horizontal, 4)
-                        .frame(width: 76, height: 48)
-                        .background(Capsule().fill(Color.primary.opacity(on ? 0.11 : 0)))
+                        .frame(width: min(Self.drop.width, max(slot, 44)), height: Self.drop.height)
                         .overlay(alignment: .topTrailing) {
                             if item.badge > 0 {
                                 Text(item.badge > 99 ? "99+" : "\(item.badge)")
@@ -314,12 +325,65 @@ private struct PhoneBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.title)
                 .accessibilityValue(item.badge > 0 ? "\(item.badge) mới" : "")
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityAddTraits(chosen == i ? .isSelected : [])
             }
+        }
+        .background(alignment: .leading) { if width > 0, let under { waterDrop(at: under) } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .highPriorityGesture(DragGesture(minimumDistance: 8)   // rê thì nút bên dưới nhường, không bật ngược về mục cũ
+            .onChanged { g in withAnimation(still ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.75)) { finger = min(max(g.location.x, slot / 2), width - slot / 2) } }
+            .onEnded { _ in
+                let to = under
+                withAnimation(still ? nil : .spring(response: 0.36, dampingFraction: 0.7)) {
+                    finger = nil
+                    if let to { selection = items[to].tab }
+                }
+            })
+        .sensoryFeedback(.selection, trigger: under)
+        .onChange(of: under) { old, new in if old != nil && new != nil && !still { flowing = true } }
+        .task(id: Flow(on: flowing, at: under, held: finger != nil)) {
+            guard flowing, finger == nil else { return }
+            try? await Task.sleep(for: .milliseconds(420))   // chạy xong thì tan
+            if !Task.isCancelled { flowing = false }
         }
         .padding(.horizontal, 20).padding(.top, 4)
         .padding(.bottom, -10)   // hạ sát đáy như ChatGPT: lấn một phần vùng an toàn, vẫn trên vạch home
     }
+
+    private struct Flow: Equatable { let on: Bool, at: Int?, held: Bool }
+
+    private func pick(_ tab: PhoneTab) { withAnimation(still ? nil : .spring(response: 0.36, dampingFraction: 0.7)) { selection = tab } }
+
+    /// Chỗ đứng chạy bằng lò xo; mỗi lần sang mục khác thì giãn ngang, dẹt xuống rồi đàn hồi về dáng cũ.
+    private func waterDrop(at i: Int) -> some View {
+        let w = min(Self.drop.width, max(slot, 44))
+        let x = finger ?? slot * (CGFloat(i) + 0.5)
+        return Color.clear
+            .frame(width: w, height: Self.drop.height)
+            .modifier(WaterDrop())
+            .keyframeAnimator(initialValue: CGSize(width: 1, height: 1), trigger: i) { drop, size in
+                drop.scaleEffect(x: still ? 1 : size.width, y: still ? 1 : size.height)
+            } keyframes: { _ in
+                KeyframeTrack(\.width) { CubicKeyframe(1.24, duration: 0.12); SpringKeyframe(1, duration: 0.4, spring: .init(response: 0.3, dampingRatio: 0.55)) }
+                KeyframeTrack(\.height) { CubicKeyframe(0.86, duration: 0.12); SpringKeyframe(1, duration: 0.4, spring: .init(response: 0.3, dampingRatio: 0.55)) }
+            }
+            .scaleEffect(finger == nil || still ? 1 : 1.1)
+            .offset(x: x - w / 2)
+            .opacity(flowing ? 1 : 0).animation(.easeOut(duration: flowing ? 0.06 : 0.22), value: flowing)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Mặt nước: kính trong của iOS 26 trở lên; máy cũ hơn là viên xám nhạt.
+private struct WaterDrop: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { content.glassEffect(.regular.tint(Color.primary.opacity(0.07)), in: Capsule()) } else { plain(content) }
+        #else
+        plain(content)
+        #endif
+    }
+    private func plain(_ content: Content) -> some View { content.background(Capsule().fill(Color.primary.opacity(0.11))) }
 }
 
 /// Tab của phân hệ đã ghim: các màn của phân hệ đó (đúng quyền người xem), bấm ⇒ khung làm việc trượt lên. Bỏ ghim ở đầu tab.
@@ -1289,7 +1353,7 @@ struct PhoneThread: View {
     private var title: String { item.title.isEmpty ? (block?.subject_title ?? "Trao đổi") : item.title }
     private var subtitle: String {
         item.isRoom ? "Phòng · chỉ thành viên phòng đọc được"
-            : item.isDirect ? "Tin riêng · chỉ hai người đọc được"
+            : item.isDirect ? "Tin riêng"
             : "\(item.kind_label.isEmpty ? (block?.kind_label ?? "Hồ sơ") : item.kind_label) · chỉ người xem được hồ sơ mới đọc được"
     }
 

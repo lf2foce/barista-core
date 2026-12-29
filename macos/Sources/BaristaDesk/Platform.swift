@@ -244,18 +244,19 @@ struct AttachButton<Label: View>: View {
     let types: [UTType]
     let onPick: (Data, String) -> Void
     let onError: (String) -> Void
+    var limit = 1   // số tệp chọn được một lượt
     @ViewBuilder let label: () -> Label
     @State private var importing = false
     #if os(iOS)
     @State private var choosingPhoto = false
-    @State private var photo: PhotosPickerItem?
+    @State private var photos: [PhotosPickerItem] = []
     @State private var camera = false
     #endif
 
     var body: some View {
         #if os(macOS)
         Button { importing = true } label: { label() }
-            .fileImporter(isPresented: $importing, allowedContentTypes: types) { pickFile($0) }
+            .fileImporter(isPresented: $importing, allowedContentTypes: types, allowsMultipleSelection: limit > 1) { pickFiles($0) }
         #else
         Menu {
             Button { choosingPhoto = true } label: { SwiftUI.Label("Thư viện ảnh", systemImage: "photo.on.rectangle") }
@@ -264,18 +265,13 @@ struct AttachButton<Label: View>: View {
             }
             Button { importing = true } label: { SwiftUI.Label("Chọn tệp", systemImage: "folder") }
         } label: { label() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: types) { pickFile($0) }
-        .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
-        .onChange(of: photo) {
-            guard let item = photo else { return }
-            photo = nil
-            Task {
-                guard let data = try? await item.loadTransferable(type: Data.self) else { onError("Không đọc được ảnh này"); return }
-                // ảnh động GIF giữ nguyên; còn lại (HEIC, PNG lớn…) đổi JPEG cho nhẹ + xem được ở mọi máy
-                if item.supportedContentTypes.contains(where: { $0.conforms(to: .gif) }) { onPick(data, Self.stamp("gif")); return }
-                guard let jpeg = UIImage(data: data).flatMap(Self.jpeg) else { onError("Không đọc được ảnh này"); return }
-                onPick(jpeg, Self.stamp("jpg"))
-            }
+        .fileImporter(isPresented: $importing, allowedContentTypes: types, allowsMultipleSelection: limit > 1) { pickFiles($0) }
+        .photosPicker(isPresented: $choosingPhoto, selection: $photos, maxSelectionCount: max(1, limit), selectionBehavior: .ordered, matching: .images)
+        .onChange(of: photos) {
+            let picked = photos
+            guard !picked.isEmpty else { return }
+            photos = []
+            Task { for item in picked { await take(item) } }
         }
         .fullScreenCover(isPresented: $camera) {
             CameraPicker { image in
@@ -287,21 +283,32 @@ struct AttachButton<Label: View>: View {
         #endif
     }
 
-    private func pickFile(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do { onPick(try Data(contentsOf: url), url.lastPathComponent) } catch { onError(error.localizedDescription) }
+    private func pickFiles(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else { return }
+        for url in urls.prefix(max(1, limit)) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do { onPick(try Data(contentsOf: url), url.lastPathComponent) } catch { onError(error.localizedDescription) }
+        }
     }
 
     #if os(iOS)
+    /// Ảnh động GIF giữ nguyên; còn lại (HEIC, PNG lớn…) đổi JPEG cho nhẹ và xem được ở mọi máy. Từng ảnh một để không ngốn bộ nhớ.
+    private func take(_ item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self) else { onError("Không đọc được ảnh này"); return }
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .gif) }) { onPick(data, Self.stamp("gif")); return }
+        let jpeg = await Task.detached(priority: .userInitiated) { UIImage(data: data).flatMap(Self.jpeg) }.value   // ngoài luồng chính: chọn 5 ảnh không đứng màn
+        guard let jpeg else { onError("Không đọc được ảnh này"); return }
+        onPick(jpeg, Self.stamp("jpg"))
+    }
+
     private static func stamp(_ ext: String) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
         return "anh-\(f.string(from: Date())).\(ext)"
     }
 
-    private static func jpeg(_ image: UIImage) -> Data? {
+    nonisolated private static func jpeg(_ image: UIImage) -> Data? {
         let maxSide: CGFloat = 2560
         let w = image.size.width * image.scale, h = image.size.height * image.scale
         let k = min(1, maxSide / max(w, h, 1))

@@ -91,7 +91,7 @@ extension API {
     /// Gửi MỘT tệp vào trao đổi (0115): một tệp = một tin, chữ đang gõ thành chú thích. multipart/form-data — chú thích nằm trong THÂN, không lên
     /// URL / nhật ký truy cập. Server kiểm cỡ + loại theo nội dung; cùng khoá ⇒ một tin.
     func talkUpload(_ data: Data, filename: String, subjectKind: String, subjectId: String, caption: String, replyTo: Int?,
-                    key: String) async throws -> CommandResult {
+                    mentions: [String] = [], key: String) async throws -> CommandResult {
         var req = URLRequest(url: base.appending(path: "/v1/talk/files"))
         req.httpMethod = "POST"
         req.timeoutInterval = 120
@@ -102,6 +102,7 @@ extension API {
         var fields: [(String, String)] = [("subject_kind", subjectKind), ("subject_id", subjectId)]
         if !caption.isEmpty { fields.append(("body", caption)) }
         if let replyTo { fields.append(("reply_to", String(replyTo))) }
+        if !mentions.isEmpty, let list = try? JSONEncoder().encode(mentions) { fields.append(("mentions", String(decoding: list, as: UTF8.self))) }   // danh sách JSON, như web
         var body = Data()
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))

@@ -44,6 +44,7 @@ enum MessagesPane: Hashable {
 @Observable @MainActor
 final class Desk {
     let api: API
+    let outbox = TalkOutbox()   // tin nhắn đang trên đường đi
     var manifest: Manifest?
     var loadError: String?
 
