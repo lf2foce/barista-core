@@ -221,7 +221,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   }
 
   async function remove(id: string) {
-    const out = await run(c.delete, { session_id: id }, "Đang xoá…");
+    const out = await run(c.delete, { session_id: id }, "Đang chuyển vào thùng rác…");
     if (!out) return;
     if (id === doc.session_id) fresh();
     setDoc((d) => ({ ...d, history: d.history.filter((h) => h.id !== id) }));
@@ -370,11 +370,11 @@ function HistoryMenu({ doc, disabled, onOpen, onNew, onDelete }: {
                 </button>
                 {confirm === h.id ? (
                   <span className="flex shrink-0 items-center gap-1 py-1.5 pr-1">
-                    <button type="button" onClick={() => { setConfirm(null); onDelete(h.id); }} className={cn(actionClass("destructive"), "h-6 px-2 text-[12px]")}>Xoá</button>
+                    <button type="button" onClick={() => { setConfirm(null); onDelete(h.id); }} className={cn(actionClass("destructive"), "h-6 px-2 text-[12px]")} title="Thu hồi chia sẻ. Có thể lấy lại trong 30 ngày.">Đưa vào thùng rác</button>
                     <button type="button" onClick={() => setConfirm(null)} className="t12m h-6 rounded-md px-1.5 text-muted-foreground hover:bg-accent">Thôi</button>
                   </span>
                 ) : (
-                  <button type="button" onClick={() => setConfirm(h.id)} disabled={disabled} aria-label={`Xoá ấn phẩm ${h.title}`} title="Xoá ấn phẩm"
+                  <button type="button" onClick={() => setConfirm(h.id)} disabled={disabled} aria-label={`Đưa ấn phẩm ${h.title} vào thùng rác`} title="Đưa vào thùng rác"
                           className="mt-1.5 mr-1 shrink-0 rounded p-1 text-muted-foreground hover:bg-bad/10 hover:text-bad focus-visible:ring-2 focus-visible:ring-ring">
                     <Trash2 className="size-3.5" aria-hidden />
                   </button>

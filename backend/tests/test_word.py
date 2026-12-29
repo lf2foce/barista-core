@@ -307,8 +307,16 @@ async def test_upload_edit_save_versions_conflict_restore_and_download() -> None
     await ok(an, "word.archive", document_id=did)
     assert (await q(an, "word.list"))["rows"] == []
     gone = await executor.run(an, "word.save", {"document_id": did, "base_version": 3, "ops_json": json.dumps(ops)})
-    assert gone.status == "invalid" and "đã cất" in gone.error
-    assert not _word(await q(an, "word.view", document_id=did))["editable"]
+    assert gone.status == "not_found"
+    ref = {"kind": "word.document", "id": did}
+    assert (await executor.query(an, "word.view", {"document_id": did})).status == "not_found"
+    assert (await executor.run(w["binh"], "core.document_life", {**ref, "action": "purge"})).status == "not_found"
+    await ok(an, "core.document_life", **ref, action="recover")
+    assert _word(await q(an, "word.view", document_id=did))["editable"]
+    assert (await executor.run(an, "core.document_life", {**ref, "action": "purge"})).status == "not_found"
+    await ok(an, "core.document_life", **ref, action="trash")
+    await ok(an, "core.document_life", **ref, action="purge")
+    assert (await executor.run(an, "core.document_life", {**ref, "action": "recover"})).status == "not_found"
 
 
 async def test_the_editor_assistant_only_proposes_text_for_the_paragraphs_sent_and_writes_nothing() -> None:

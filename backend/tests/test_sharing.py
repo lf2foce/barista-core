@@ -428,3 +428,25 @@ async def test_the_server_filters_by_place_and_owner_before_it_cuts_the_list(who
         return [d["id"] for d in (await q(boss if "source" in inp else sale, "core.documents", q=mark, **inp))["documents"]]
     assert await ids(mine=True, limit=1) == [mine["id"]] and mine["id"] not in await ids(limit=1)
     assert shelf[0] not in await ids(source="", limit=200) and set(await ids(source="gdrive", limit=1)) <= {shelf[0]}
+
+
+async def test_handover_notifies_only_the_recipient(who: Who) -> None:
+    owner, dest = await who("sale1"), await who("sale2")
+    doc = await _word(owner, "Bản giao riêng")
+    await ok(owner, "core.document_life", **doc, action="handover", email=dest.email)
+    for p in (owner, dest, await who("sale3")):
+        notes = (await q(p, "core.notifications", limit=200))["items"]
+        assert [n["body"] for n in notes if n["kind"] == "document_handover"] == (["Bản giao riêng"] if p == dest else [])
+
+
+async def test_old_word_archive_recovers_without_reviving_access(who: Who) -> None:
+    owner, mate = await who("sale1"), await who("sale2")
+    doc = await _word(owner, "Văn bản đã cất")
+    await ok(owner, "core.share_document", **doc, emails=[mate.email])
+    # Trong lúc nâng cấp, máy chủ cũ chỉ ghi archived_at.
+    async with db.owner_tx() as conn:
+        await conn.execute("UPDATE word.documents SET archived_at=now() WHERE id=%s", (doc["id"],))
+    assert any(str(r["id"]) == doc["id"] for r in (await q(owner, "core.document_bin"))["items"])
+    await ok(owner, "core.document_life", **doc, action="recover")
+    assert (await q(owner, "core.document_access", **doc))["mine"]
+    assert (await executor.query(mate, "core.document_access", doc)).status == "not_found"

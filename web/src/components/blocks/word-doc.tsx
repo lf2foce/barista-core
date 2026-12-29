@@ -74,10 +74,10 @@ function Library({ initial }: { initial: WordData }) {
 function ArchiveButton({ onConfirm }: { onConfirm: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const btn = "t12m rounded-md px-2 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring";
-  if (!asking) return <button type="button" className={`${btn} text-muted-foreground hover:bg-foreground/6 hover:text-foreground`} onClick={() => setAsking(true)}>Cất</button>;
+  if (!asking) return <button type="button" className={`${btn} text-muted-foreground hover:bg-foreground/6 hover:text-foreground`} onClick={() => setAsking(true)}>Thùng rác</button>;
   return (
     <span className="flex items-center">
-      <button type="button" className={`${btn} text-bad hover:bg-bad/10`} onClick={() => void onConfirm()}>Cất văn bản này</button>
+      <button type="button" className={`${btn} text-bad hover:bg-bad/10`} onClick={() => void onConfirm()} title="Các lượt chia sẻ cũ sẽ bị thu hồi. Khôi phục trong 30 ngày.">Đưa vào thùng rác</button>
       <button type="button" className={`${btn} text-muted-foreground hover:bg-foreground/6`} onClick={() => setAsking(false)}>Thôi</button>
     </span>
   );

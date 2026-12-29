@@ -6,6 +6,7 @@ import { useFrameBack } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
 import { ShareDialog } from "@/components/blocks/share-dialog";
 import { KbIntakeDialog } from "@/components/blocks/lazy";
+import { frameConfirmation } from "@/lib/frame-confirm";
 import { cleanFilename } from "@/lib/files";
 import { lookOf, type Look } from "@/lib/look";
 import { newKey } from "@/lib/idempotency";
@@ -77,6 +78,10 @@ export function AppFrameBlock({
   const [loaded, setLoaded] = useState<{ src: string; html: string | null; error: string | null }>({ src: "", html: null, error: null });
   const html = loaded.src === block.src ? loaded.html : null;
   const error = loaded.src === block.src ? loaded.error : null;
+  // Dùng nhãn từ lần đọc của chính khung. Không in cả payload (ảnh, mã kết nối…) ra hộp hỏi.
+  const binTitles = useRef(new Map<string, string>());
+  const folderTitles = useRef(new Map<string, string>());
+  const waiting = useRef(false);
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
   const [sharing, setSharing] = useState<{ id: string; kind: string; doc: string; look: Look | null; shelf: boolean } | null>(null);
   const [shelving, setShelving] = useState<{ id: string; shelf: string; files: File[]; look: Look | null } | null>(null);
@@ -125,7 +130,12 @@ export function AppFrameBlock({
   const askHostConfirm = useCallback(
     (id: string, name: string, title: string, effect: string, input: Record<string, unknown>) =>
       new Promise<boolean>((resolve) => {
-        setConfirming({ id, name, title, effect, input, resolve });
+        if (waiting.current) return resolve(false);
+        waiting.current = true;
+        setConfirming({ id, name, title, effect, input, resolve: (ok) => {
+          waiting.current = false;
+          resolve(ok);
+        } });
       }),
     [],
   );
@@ -203,21 +213,29 @@ export function AppFrameBlock({
             body: JSON.stringify(input),
           });
           const data = await res.json();
-          if (res.ok && data.status === "ok") reply(id, { ok: true, output: data.output });
+          if (res.ok && data.status === "ok") {
+            if (name === "core.document_bin") {
+              binTitles.current.clear();
+              for (const t of data.output.items) binTitles.current.set(t.kind + "/" + t.id, t.title);
+            }
+            if (name === "core.team_folders") {
+              folderTitles.current.clear();
+              for (const f of data.output.folders) folderTitles.current.set(f.id, f.team + " · " + f.name);
+            }
+            reply(id, { ok: true, output: data.output });
+          }
           else reply(id, { ok: false, error: data.error || data.detail || `HTTP ${res.status}` });
           return;
         }
 
         const formRes = await fetch(`/api/core/v1/forms/${encodeURIComponent(name)}`, { cache: "no-store" });
-        if (formRes.ok) {
-          const spec = (await formRes.json()) as { title?: string; confirm?: string; effect?: string; irreversible?: boolean };
-          if (spec.confirm === "confirm" || spec.irreversible) {
-            const ok = await askHostConfirm(id, name, spec.title || name, spec.effect || "Thao tác này có thể làm thay đổi dữ liệu.", input);
-            if (!ok) {
-              reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });
-              return;
-            }
-          }
+        if (!formRes.ok) throw new Error("Không đọc được yêu cầu xác nhận. Vui lòng thử lại.");
+        const prompt = frameConfirmation(name, input, await formRes.json());
+        const target = name === "core.drop_team_folder" ? folderTitles.current.get(String(input.folder_id)) :
+          name === "core.document_life" && input.action === "purge" ? binTitles.current.get(String(input.kind) + "/" + String(input.id)) : null;
+        if (prompt && !(await askHostConfirm(id, name, prompt.title, target ? target + " — " + prompt.effect : prompt.effect, input))) {
+          reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });
+          return;
         }
 
         const res = await fetch(`/api/core/v1/app-bridge/${encodeURIComponent(block.module)}/commands/${encodeURIComponent(name)}`, {
@@ -340,13 +358,13 @@ export function AppFrameBlock({
           <div className="w-full max-w-md rounded-2xl border border-hairline bg-surface p-5 shadow-xl">
             <div className="mb-2 flex items-center gap-2 text-warn">
               <ShieldAlert className="size-5 shrink-0" aria-hidden />
-              <h3 className="t16m text-foreground">Xác nhận thao tác từ {block.module}</h3>
+              <h3 className="t16m text-foreground">Xác nhận thao tác từ {block.title || block.module}</h3>
             </div>
             <p className="t14m text-foreground">{confirming.title}</p>
             <p className="t13 mt-1 text-muted-foreground">{confirming.effect}</p>
-            <pre className="mt-3 max-h-36 overflow-auto rounded-lg bg-surface2 p-2.5 text-[11px] text-muted-foreground">
-              {JSON.stringify(confirming.input, null, 2)}
-            </pre>
+            {confirming.name === "core.document_life" && confirming.input.action === "handover" ? (
+              <p className="mt-3 break-all text-sm">Người nhận <strong>{String(confirming.input.email || "")}</strong></p>
+            ) : null}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"

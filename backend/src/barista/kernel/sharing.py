@@ -287,7 +287,7 @@ async def _lock_for_share(ctx: Ctx, inp: DocRef) -> None:
             raise NotFound("Không thấy tài liệu của bạn")
 
 
-@m.command("place_in_team", resource=None, title="Thay đổi tài liệu trong thư mục nhóm", agent="deny", irreversible=True, effect="Thêm vào thư mục cho phép cả đội xem bản đang làm. Gỡ khỏi thư mục chỉ dừng quyền qua thư mục này.")
+@m.command("place_in_team", resource=None, title="Thay đổi tài liệu trong thư mục nhóm", agent="deny", reversible="Có thể thêm hoặc gỡ tài liệu khỏi thư mục", effect="Thêm vào thư mục cho phép cả đội xem bản đang làm. Gỡ khỏi thư mục chỉ dừng quyền qua thư mục này.")
 async def place_in_team(ctx: Ctx, inp: PlaceInTeam) -> dict[str, Any]:
     args = (inp.folder_id, inp.kind, inp.id)
     if inp.remove:
@@ -339,28 +339,39 @@ async def document_bin(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 class LifeIn(DocRef):
-    action: Literal["trash", "recover", "handover"] = field("Thao tác")
+    action: Literal["trash", "recover", "handover", "purge"] = field("Thao tác")
     email: str = field("Người nhận bàn giao", "", max_length=254)
 
 
 @m.command("document_life", resource=None, title="Đổi trạng thái tài liệu", agent="deny", irreversible=True,
-           effect="Khi xoá hoặc bàn giao, mọi lượt chia sẻ cũ bị thu hồi. Bàn giao chuyển cả lịch sử và dữ liệu soạn thảo cho người nhận.")
+           effect="Xoá hẳn sẽ mất cả lịch sử. Khi xoá hoặc bàn giao, mọi lượt chia sẻ cũ bị thu hồi. Bàn giao chuyển cả lịch sử và dữ liệu soạn thảo cho người nhận.")
 async def document_life(ctx: Ctx, inp: LifeIn) -> dict[str, Any]:
     d, table, _ = _managed(ctx, inp.kind)
     args = (inp.id,)
     where = sql.SQL(" WHERE id=%s AND owner_id=core.me() AND tenant_id=core.tenant()")
+    if inp.action == "purge":
+        # Chỉ xoá hồ sơ gốc và lịch sử của nó. Kho tệp tự giữ bản còn tham chiếu / đang phải lưu.
+        if not await ctx.exec(sql.SQL("DELETE FROM {}").format(table) + where + sql.SQL(" AND trashed_at IS NOT NULL"), args):
+            raise NotFound("Không thấy tài liệu của bạn trong thùng rác")
+        await _withdraw_document(ctx, inp)
+        return {"summary": "Đã xoá hẳn tài liệu và lịch sử phiên bản"}
     if inp.action == "recover":
         if not await ctx.exec(sql.SQL("UPDATE {} SET trashed_at=NULL, updated_at=now()").format(table) + where
                               + sql.SQL(" AND trashed_at>now()-interval '30 days'"), args):
             raise NotFound("Không còn tài liệu này trong thùng rác")
+        # Bản cất trước khi có thùng rác có thể còn lượt chia sẻ chưa thu hồi.
+        await _withdraw_document(ctx, inp)
         return {"summary": "Đã khôi phục, các quyền chia sẻ cũ vẫn tắt"}
+    # Chủ bản nháp chưa có phiên bản nào vẫn được bỏ vào thùng rác, dù chưa hiện trong danh sách.
     row = await ctx.one(sql.SQL("SELECT id FROM {}").format(table) + where + sql.SQL(" AND trashed_at IS NULL FOR UPDATE"), args)
-    if not row or not (source := await _one(ctx, inp.kind, inp.id, ctx.p)) or not source["mine"]:
+    if not row:
         raise NotFound("Không thấy tài liệu của bạn")
     await _withdraw_document(ctx, inp)
     if inp.action == "trash":
         await ctx.exec(sql.SQL("UPDATE {} SET trashed_at=now()").format(table) + where, args)
         return {"summary": "Đã chuyển vào thùng rác trong 30 ngày"}
+    if not (source := await _one(ctx, inp.kind, inp.id, ctx.p)) or not source["mine"]:
+        raise NotFound("Không thấy tài liệu của bạn")
     dest = await ctx.val("""SELECT u.id FROM core.users u JOIN core.memberships mb ON mb.user_id=u.id
                             WHERE mb.tenant_id=core.tenant() AND mb.active AND u.email=%s AND u.id<>core.me()""", (inp.email.strip().lower(),))
     if not dest or (who := await ctx.principal_of(dest)) is None or _off(inp.kind, who):
@@ -369,6 +380,8 @@ async def document_life(ctx: Ctx, inp: LifeIn) -> dict[str, Any]:
         raise Invalid(str(source["handover_block"]))
     if not await ctx.val(sql.SQL("SELECT {}(%s,%s)").format(sql.Identifier(d.module, "handover_document")), (inp.id, dest)):
         raise Conflict("Tài liệu đã đổi chủ")
+    await ctx.notify([dest], kind="document_handover", title="Bạn được bàn giao tài liệu",
+                     body=source["title"], push="Bạn được bàn giao một tài liệu", open=source.get("open"))
     return {"summary": "Đã bàn giao tài liệu và các phiên bản"}
 
 
