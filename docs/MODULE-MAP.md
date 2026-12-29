@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1342 thao tác (380 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1343 thao tác (381 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -33,7 +33,7 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (30 file) | 89 | 121 | 76 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 68 | 18 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 69 | 19 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
@@ -144,6 +144,7 @@
 - **Tài nguyên quyền:** —
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `admin.baseline_mark` ← `admin`
+  - `admin.baseline_reviewers` ← `admin`
   - `admin.delivery_health` ← `health`
   - `admin.members_with_grant` ← `acct`
   - `admin.records_on_file` ← `onboard`

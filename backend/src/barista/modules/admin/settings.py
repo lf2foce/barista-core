@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from barista.api import Conflict, Ctx, Day, Denied, Input, Invalid, NoInput, NotFound, field, files, ui
 from barista.kernel import (
+    approvals,
     background,
     clock,
     company_settings,
@@ -398,6 +399,45 @@ async def baseline_mark(ctx: Ctx, inp: BaselineMark) -> dict[str, Any]:
     raise Conflict("Chưa có người nào khác xem được báo cáo này nên chưa ai duyệt được. Hãy cấp quyền xem báo cáo cho người duyệt trước.")
 
 
+@m.query("baseline_reviewers", resource="core.admin", internal=True, agent="deny", callers=("admin",), title="Ai duyệt được mốc gốc",
+         why="Người gửi cần biết TRƯỚC khi gửi là chuỗi duyệt có người xem được báo cáo hay không; quyền của người khác chỉ hệ thống đọc được. "
+             "Trả câu giải thích khi thiếu người, không trả tên ai có quyền gì.")
+async def baseline_reviewers(ctx: Ctx, inp: BaselineMark) -> dict[str, str]:
+    """``{"why": ""}`` = MỌI bước của chuỗi đều có người duyệt được, tức vừa ở bước đó vừa xem được báo cáo. Một người không duyệt hai bước của
+    cùng phiếu ⇒ thử lần lượt như lúc duyệt thật."""
+    s = await _setting(ctx, inp.key)
+    steps = await ctx.val("""SELECT c.steps FROM core.approval_rules r JOIN core.approval_chains c ON c.tenant_id = r.tenant_id AND c.key = r.chain
+                             WHERE r.command = 'admin.apply_setting_baseline'""") or []
+    sees: dict[UUID, bool] = {}
+
+    async def able(step: dict[str, Any], used: set[UUID]) -> tuple[str, list[UUID]]:
+        label, ids = await approvals.resolve_step(ctx.conn, ctx.p.tenant_id, step, inp.requester, used)
+        for i in ids:
+            if i not in sees:
+                who = await ctx.principal_of(i)
+                sees[i] = bool(who and s.history_preview and executor.can_run(who, s.history_preview))
+        return label, [i for i in ids if sees[i]]
+
+    async def fill(i: int, used: set[UUID]) -> bool:
+        if i == len(steps):
+            return True
+        for u in (await able(steps[i], used))[1]:
+            if await fill(i + 1, used | {u}):
+                return True
+        return False
+
+    short = [label for label, ids in [await able(step, set()) for step in steps] if not ids]
+    if steps and not short and await fill(0, set()):
+        return {"why": ""}
+    at = f"ở bước “{short[0]}” " if short else ""
+    return {"why": f"Chưa có người thứ hai nào {at}xem được báo cáo này nên gửi đi cũng không ai duyệt được. "
+                   "Hãy cấp quyền xem báo cáo cho người duyệt, hoặc sửa chuỗi duyệt."}
+
+
+async def _no_reviewer(ctx: Ctx, inp: Baseline) -> str:
+    return str((await ctx.call_system("admin.baseline_reviewers", key=inp.key, enabled=inp.enabled, requester=ctx.p.user_id))["why"])
+
+
 async def _compare(ctx: Ctx, inp: Baseline, *, requester: UUID | None = None) -> dict[str, Any]:
     """``rows`` chỉ có khi CHÍNH người gọi xem được báo cáo. Người thiếu quyền vẫn gửi được đề nghị: họ nhận dấu của số liệu, không nhận số."""
     s = await _setting(ctx, inp.key)
@@ -430,6 +470,8 @@ async def setting_baseline_preview(ctx: Ctx, inp: Baseline) -> dict[str, Any]:
     data = await _compare(ctx, inp)
     if await _sent(ctx, inp.key, data["revision"]):   # cùng số liệu, đã gửi rồi: không cho ra phiếu thứ hai y hệt
         return ui.card("Áp dụng cho toàn bộ dữ liệu", _comparison_blocks(data, note="Bạn đã gửi đề nghị này. Đang chờ người thứ hai duyệt."))
+    if why := await _no_reviewer(ctx, inp):   # vẫn cho xem số (nếu có quyền), không cho gửi một phiếu chắc chắn kẹt
+        return ui.card("Áp dụng cho toàn bộ dữ liệu", _comparison_blocks(data, note=why))
     action = ui.act("admin.apply_setting_baseline", "Gửi người thứ hai duyệt",
                     {**inp.model_dump(), "revision": data["revision"]},
                     confirm="Gửi duyệt thay đổi mốc cho toàn bộ lịch sử, kể cả dữ liệu trước hôm nay?")
@@ -481,7 +523,14 @@ async def baseline_review(ctx: Ctx, inp: BaselineReview) -> dict[str, Any]:
 
 
 async def _baseline_request(ctx: Ctx, inp: ApplyBaseline) -> str:
-    return str((await _check_baseline(ctx, inp))["summary"])
+    """Chạy lúc GỬI phiếu. Khoá theo cài đặt tới khi ghi xong: hai tab bấm cùng lúc (hai khoá chống lặp khác nhau) vẫn chỉ ra một phiếu."""
+    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"baseline:{ctx.p.tenant_id}:{inp.key}",))
+    if why := await _no_reviewer(ctx, inp):
+        raise Denied(why)
+    data = await _check_baseline(ctx, inp)
+    if await _sent(ctx, inp.key, data["revision"]):
+        raise Conflict("Bạn đã gửi đề nghị này. Đang chờ người thứ hai duyệt.")
+    return str(data["summary"])
 
 
 @m.command("apply_setting_baseline", resource="core.admin", action="manage", agent="deny", sensitive=_baseline_request,
