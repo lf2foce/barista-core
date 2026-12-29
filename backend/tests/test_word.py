@@ -722,6 +722,25 @@ def _set_op(text: str) -> str:
     return json.dumps([{"op": "set", "id": "b1", "runs": [{"src": 0, "text": text}]}])
 
 
+async def test_autosaved_track_changes_keep_the_writer_and_time_on_reopen_and_seal() -> None:
+    an = (await _company())["an"]
+    did = (await ok(an, "word.add", filename="a.docx", title="A", data_b64=base64.b64encode(_sample()).decode()))["document_id"]
+    await ok(an, "word.save", document_id=did, base_version=1, ops_json=_set_op("Đã ký"), track=True)
+    ops = json.dumps([{"op": "insert", "after": "b2", "runs": [{"text": "Phụ lục mới"}]}])
+    edit = dict(document_id=did, base_version=2, session="phien-mot-1", ops_json=ops)
+    await ok(an, "word.autosave", **edit)
+    draft = await owner_val("SELECT draft FROM word.documents WHERE id=%s", (did,))
+    assert draft["author_id"] == str(an.user_id) and draft["author"] == an.name and draft["date"]
+    # Mô phỏng bản đã cất từ hôm trước, tên hiển thị đã thay đổi.
+    await owner_val("""UPDATE word.documents SET draft=draft || '{"author":"Tên lúc sửa","date":"2026-01-02T10:00:00Z"}'::jsonb
+                       WHERE id=%s RETURNING id""", (did,))
+    for seal in (False, True):
+        if seal:
+            await ok(an, "word.save", **edit)
+        edits = dm.read(await _bytes_of(an, did))["revisions"]
+        assert [(e["author"], e["date"]) for e in edits if "Phụ lục mới" in e["text"]] == [("Tên lúc sửa", "2026-01-02T10:00:00Z")]
+
+
 async def test_autosave_keeps_one_draft_without_versions_and_sealing_makes_exactly_one() -> None:
     an = (await _company())["an"]
     did = (await ok(an, "word.add", filename="a.docx", title="A", data_b64=base64.b64encode(_sample()).decode()))["document_id"]

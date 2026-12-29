@@ -81,28 +81,31 @@ def _need_edit(ctx: Ctx, d: dict[str, Any]) -> None:
         raise Invalid("Văn bản đã cất — bỏ cất rồi sửa")
 
 
-async def _my_name(ctx: Ctx) -> str:
-    """Tên người sửa ghi vào dấu thay đổi của file Word (người mở bằng Word thấy đúng tên này)."""
-    return str(await ctx.val("SELECT name FROM core.users WHERE id = core.me()") or "Người sửa")
-
-
-def _edited(base: bytes, ops: list[Any], track: bool, author: str) -> bytes:
+def _edited(base: bytes, ops: list[Any], tracker: rv.Tracker | None) -> bytes:
     """Áp thay đổi của người sửa lên file; kết quả phải đọc lại được — không cất / lưu thứ mình không mở lại được."""
     if not ops:
         return base
     try:
-        data = dm.apply(base, ops, track=rv.Tracker(author) if track else None)
+        data = dm.apply(base, ops, track=tracker)
         dm.read(data)
     except dm.BadDocx as e:
         raise Invalid(str(e)) from e
     return data
 
 
-async def _current(ctx: Ctx, d: dict[str, Any]) -> bytes:
+async def _current(ctx: Ctx, d: dict[str, Any], *, base: bytes | None = None) -> bytes:
     """Nội dung NHƯ NGƯỜI SỬA THẤY: phiên bản đang dùng + bản sửa dở (nếu có)."""
     draft = d["draft"]
-    data = await _bytes(ctx, d["id"], draft["base"] if draft else d["version"])
-    return _edited(data, draft["ops"], draft["track"], await _my_name(ctx)) if draft else data
+    data = base if base is not None else await _bytes(ctx, d["id"], draft["base"] if draft else d["version"])
+    if not draft:
+        return data
+    tracker = None
+    if draft["track"]:
+        # Bản cũ chỉ chủ văn bản được sửa. Tuyệt đối không lấy tên người đang đọc.
+        author = draft.get("author") or await ctx.val("SELECT name FROM core.users WHERE id = %s", (d["owner_id"],))
+        stamp = draft.get("date") or d["updated_at"].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        tracker = rv.Tracker(author or "Người sửa", stamp)
+    return _edited(data, draft["ops"], tracker)
 
 
 async def _seal(ctx: Ctx, d: dict[str, Any]) -> None:
@@ -523,8 +526,10 @@ async def autosave(ctx: Ctx, inp: AutosaveIn) -> dict[str, Any]:
     if ops or (ops is not None and at != d["version"]):
         base = await _bytes(ctx, d["id"], at)
         track = await _track(ctx, d, base)
-        _edited(base, ops, track, await _my_name(ctx))
-        draft = json.dumps({"id": inp.session, "base": at, "ops": ops, "track": track}, ensure_ascii=False)
+        by = rv.Tracker(ctx.p.name)
+        _edited(base, ops, by if track else None)
+        draft = json.dumps({"id": inp.session, "base": at, "ops": ops, "track": track,
+                            "author_id": str(ctx.p.user_id), "author": by.author, "date": by.date}, ensure_ascii=False)
     await ctx.exec("UPDATE word.documents SET draft = %s::jsonb, updated_at = now() WHERE id = %s", (draft, d["id"]))
     return {"document_id": d["id"], "base_version": at, "version": d["version"], "summary": "Đã tự lưu"}
 
@@ -556,7 +561,10 @@ async def save(ctx: Ctx, inp: SaveIn) -> dict[str, Any]:
         raise Invalid("Không có thay đổi nào để lưu")
     base = await _bytes(ctx, d["id"], at)
     track = inp.track if inp.track is not None else await _track(ctx, d, base)
-    data = _edited(base, ops, track, await _my_name(ctx))
+    if d["draft"] and track == d["draft"]["track"] and at == d["draft"]["base"] and ops == d["draft"]["ops"]:
+        data = await _current(ctx, d, base=base)
+    else:
+        data = _edited(base, ops, rv.Tracker(ctx.p.name) if track else None)
     n = await _bump(ctx, d, data, inp.note.strip() or _note(ops, track))
     return {"document_id": d["id"], "base_version": at, "version": n, "tracked": track, "summary": f"Đã lưu phiên bản {n}" + (" — sửa có theo dõi" if track else "")}
 
