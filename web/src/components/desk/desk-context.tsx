@@ -28,6 +28,7 @@ export type ToastState = { id: number; text: string; isError: boolean; undo?: Un
 export type MessagesPane = { kind: "list" } | { kind: "notices" } | { kind: "thread"; item: TalkItem };
 
 const RAIL_KEY = "barista-rail-hidden";
+const DOCK_KEY = "barista-menu-docked";   // danh sách màn của phân hệ đứng cố định cạnh thanh bên (mặc định: nổi ra khi rê chuột)
 const LAST_SCREEN_KEY = "barista-last-screen";   // phân hệ → khoá màn dùng gần nhất (chỉ tiện cho người này, mất cũng không sao)
 
 function lastScreens(): Record<string, string> {
@@ -38,9 +39,9 @@ function lastScreens(): Record<string, string> {
     return {};
   }
 }
-function readRailHidden(): boolean {
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(RAIL_KEY) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
@@ -86,9 +87,15 @@ type DeskValue = {
   quickScreens: ScreenSpec[];
   // thanh bên trái + cột theo mục (Rail.swift)
   section: Section;
-  select: (s: Section) => void;
+  /** `screen`: vào thẳng màn này của phân hệ thay vì màn dùng gần nhất. */
+  select: (s: Section, screen?: ScreenSpec) => void;
   railHidden: boolean;
   toggleRail: () => void;
+  /** Danh sách màn của phân hệ đứng cố định cạnh thanh bên (người dùng chọn); mặc định trượt ra khi rê chuột. */
+  menuDocked: boolean;
+  toggleMenuDock: () => void;
+  /** Đang ở một phân hệ mà cột danh sách màn không đứng cạnh ⇒ đầu khung làm việc phải tự mang nút ☰. */
+  menuAway: boolean;
   messagesPane: MessagesPane;
   setMessagesPane: (p: MessagesPane) => void;
   talk: TalkInbox | null;
@@ -211,7 +218,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [section, setSection] = useState<Section>({ kind: "assistant" });
   const [messagesPane, setMessagesPane] = useState<MessagesPane>({ kind: "list" });
   // khung chỉ vẽ sau khi tải manifest ở trình duyệt ⇒ đọc localStorage ngay khi khởi tạo không lệch với bản dựng ở server
-  const [railHidden, setRailHidden] = useState(() => typeof window !== "undefined" && readRailHidden());
+  const [railHidden, setRailHidden] = useState(() => typeof window !== "undefined" && readFlag(RAIL_KEY));
   const [talk, setTalk] = useState<TalkInbox | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const noticesRef = useRef<Notice[]>([]);
@@ -401,7 +408,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [openTarget, refreshNotices, openTalk],
   );
 
-  const select = useCallback((s: Section) => {
+  const select = useCallback((s: Section, screen?: ScreenSpec) => {
     setSection((cur) => {
       if (s.kind === "messages" && cur.kind === "messages") setMessagesPane({ kind: "list" }); // bấm lại ⇒ về danh sách
       return s;
@@ -411,7 +418,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     // …hoặc màn ĐẦU của phân hệ tự vẽ trọn khung (`full_frame`, vd Soạn) ⇒ vào phân hệ là vào thẳng màn đó; các màn khác ở menu đầu ngăn của nó.
     // Màn rộng (cột danh sách + khung cạnh nhau): chọn sẵn màn DÙNG GẦN NHẤT của phân hệ (chưa có ⇒ màn đầu) — khung không trống, không mất chỗ đang làm.
     // Màn hẹp: giữ danh sách màn để chọn (tự mở sẽ che mất danh sách) — trừ hai trường hợp trên.
-    if (s.kind === "workspace") {
+    if (screen) openScreen(screen);
+    else if (s.kind === "workspace") {
       const wsSpec = manifestRef.current?.workspaces.find((w) => w.key === s.key);
       const screens = menuScreens(wsSpec);
       const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 980px)").matches;
@@ -430,6 +438,18 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         /* không lưu được — vẫn đổi trong phiên */
       }
       return !h;
+    });
+  }, []);
+
+  const [menuDocked, setMenuDocked] = useState(() => typeof window !== "undefined" && readFlag(DOCK_KEY));
+  const toggleMenuDock = useCallback(() => {
+    setMenuDocked((d) => {
+      try {
+        localStorage.setItem(DOCK_KEY, d ? "0" : "1");
+      } catch {
+        /* không lưu được — vẫn đổi trong phiên */
+      }
+      return !d;
     });
   }, []);
 
@@ -594,7 +614,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const value: DeskValue = {
     manifest, loadError, session, reloadManifest,
     canvas, activeId, setActiveId, openItem, openScreen, openCard, closeItem, clearCanvas, screenFor, openTarget, quickScreens, screenByKey, switchScreen, openScreenFresh, refreshItem, retitleItem, canvasMax: canvasMax && canvas.length > 0, toggleCanvasMax,
-    section, select, railHidden, toggleRail, messagesPane, setMessagesPane, talk, refreshTalk, openTalk, closeTalk, talkOpenSubject,
+    section, select, railHidden, toggleRail, menuDocked, toggleMenuDock, menuAway: section.kind === "workspace" && (railHidden || !menuDocked), messagesPane, setMessagesPane, talk, refreshTalk, openTalk, closeTalk, talkOpenSubject,
     inspectorOpen, setInspectorOpen,
     narrowShowsCanvas, setNarrowShowsCanvas,
     forms, openForm, closeForm, pages, openPage, closePage, imports, openImport, closeImport,

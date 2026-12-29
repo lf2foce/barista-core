@@ -11,7 +11,8 @@ import { lookOf, type Look } from "@/lib/look";
 import { newKey } from "@/lib/idempotency";
 import { Spinner, actionClass } from "@/components/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ChevronLeft, Menu, Settings2, ShieldAlert } from "lucide-react";
+import { ChevronLeft, Settings2, ShieldAlert } from "lucide-react";
+import { MenuGlyph } from "@/components/icons";
 
 type FrameBlock = {
   type: "frame";
@@ -249,18 +250,18 @@ export function AppFrameBlock({
         <button
           type="button"
           onClick={() => desk.toggleRail()}
-          className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+          className="grid size-9 place-items-center glass rounded-full transition-[scale,background-color] outline-none active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Ẩn hoặc hiện thanh điều hướng"
           title="Ẩn / hiện thanh Rail (⌃⌘S)"
         >
-          <Menu className="size-4" aria-hidden />
+          <MenuGlyph className="size-5" />
         </button>
 
         {back ? (
           <button
             type="button"
             onClick={back}
-            className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid size-9 place-items-center glass rounded-full transition-[scale,background-color] outline-none active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Quay lại"
             title="Quay lại"
           >
@@ -269,7 +270,7 @@ export function AppFrameBlock({
         ) : otherScreens.length === 0 ? null : (
           <DropdownMenu>
             <DropdownMenuTrigger
-              className="grid size-9 place-items-center rounded-xl border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-md transition hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
+              className="grid size-9 place-items-center glass rounded-full transition-[scale,background-color] outline-none active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={`Cấu hình và màn phụ của ${block.title || block.module}`}
               title={`Cấu hình & dữ liệu của ${ws?.title || block.module}`}
             >

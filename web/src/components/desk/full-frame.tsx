@@ -40,7 +40,7 @@ export function SoloScreenFrame({ tools, flush = false, center, children }: { to
       <header className={!flush ? "grid min-h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2.5 px-3 py-3 min-[980px]:px-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @min-[960px]:py-0" : cn(PANE_HEADER, "px-3 min-[980px]:px-6")}>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {/* phân hệ nhiều màn: cột danh sách bên trái đã có nút này; chỉ màn hẹp (không có cột) mới cần thêm ở đây */}
-          <span className={cn("contents", !only && "min-[980px]:hidden")}><RailToggle /></span>
+          <span className={cn("contents", !only && !desk.menuAway && "min-[980px]:hidden")}><RailToggle /></span>
           <div className="min-w-0 flex-1">{only ? <h2 className="t16 truncate">{only.ws.title}</h2> : <ScreensMenu title={full?.screen.title ?? ""} />}</div>
         </div>
         {!flush && center ? <div className="col-span-2 row-start-3 @min-[640px]:row-start-2 @min-[960px]:col-span-1 @min-[960px]:col-start-2 @min-[960px]:row-start-1">{center}</div> : null}

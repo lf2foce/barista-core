@@ -88,8 +88,10 @@ if (typeof window !== "undefined") {
 /** Ảnh vừa gửi từ máy này: vẽ tiếp bằng tệp có sẵn, khỏi tải lại và không nháy. */
 const sentHere = new Map<number, File>();
 const NOTHING: readonly Outgoing[] = [];
-/** Một lần thả / dán nhiều tệp: mỗi tệp một tin. */
-const FILES_AT_ONCE = 10;
+/** Khay chờ của một lần gửi: mỗi tệp một tin. */
+const FILES_AT_ONCE = 5;
+/** Tệp đã thả, dán hoặc chọn mà CHƯA gửi. `original`: gửi nguyên bản, không thu nhỏ. */
+type Waiting = { key: string; subject: string; file: File; original: boolean };
 /** Ảnh sẽ được thu nhỏ thì cho chọn tệp to hơn mức server nhận. */
 const PHOTO_MAX = 60 * 1024 * 1024;
 
@@ -206,6 +208,10 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
       .catch(() => null);
   }, [t.thread_id, lastId, t.last_read, t.has_newer, refreshTalk]);
 
+  // khay chờ của riêng cuộc đang mở: sang cuộc khác thì tệp ở lại đúng chỗ của nó
+  const [waiting, setWaiting] = useState<Waiting[]>([]);
+  const tray = waiting.filter((x) => x.subject === t.subject_id);
+
   async function loadOlder() {
     const first = messages[0]?.id;
     if (!first) return;
@@ -277,9 +283,12 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
 
   async function send() {
     const body = closeEmoticon(draft.trim());
-    if (!body || sending) return;
+    if (sending || (!body && (editing || !tray.length))) return;
     if (!editing) {
-      push(body);
+      // có tệp trong khay: chữ thành chú thích của tệp đầu, nhắc tên và trả lời cũng gắn vào đó
+      if (tray.length) tray.forEach((x, i) => push(i ? "" : body, x.file, i ? null : replyTo, x.original, i === 0));
+      else push(body);
+      setWaiting((all) => all.filter((x) => x.subject !== t.subject_id));
       clearComposer();
       return;
     }
@@ -297,17 +306,19 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     }
   }
 
-  /** Chọn, dán hoặc kéo thả tệp: mỗi tệp một tin, chữ đang gõ thành chú thích của tệp đầu; server kiểm loại theo nội dung. `original`: không thu nhỏ ảnh. */
-  function sendFiles(files: File[], original = false) {
+  /** Chọn, dán hoặc kéo thả tệp: vào khay chờ phía trên ô nhập, bấm gửi mới đi; server kiểm loại theo nội dung. `original`: không thu nhỏ ảnh. */
+  function addFiles(files: File[], original = false) {
     if (!files.length || !t.can_attach || editing) return;
     const fits = files.filter((f) => !t.file_max || f.size <= (!original && needsSlim(f) ? PHOTO_MAX : t.file_max));
-    // thu nhỏ trước các ảnh sau trong lúc ảnh đầu đang gửi, từng ảnh một để không ngốn bộ nhớ
-    if (!original) void fits.slice(0, FILES_AT_ONCE).reduce<Promise<unknown>>((before, f) => before.then(() => slimPhoto(f)), Promise.resolve());
-    fits.slice(0, FILES_AT_ONCE).forEach((f, i) => push(i ? "" : closeEmoticon(draft.trim()), f, i ? null : replyTo, original, i === 0));
-    if (fits.length) clearComposer();
-    if (fits.length > FILES_AT_ONCE) setError(`Mỗi lần gửi tối đa ${FILES_AT_ONCE} tệp, còn ${fits.length - FILES_AT_ONCE} tệp chưa gửi`);
+    const taken = fits.slice(0, Math.max(0, FILES_AT_ONCE - tray.length));
+    // thu nhỏ sẵn trong lúc chờ gửi, từng ảnh một để không ngốn bộ nhớ
+    if (!original) void taken.reduce<Promise<unknown>>((before, f) => before.then(() => slimPhoto(f)).catch(() => null), Promise.resolve());
+    setWaiting((all) => [...all, ...taken.map((file) => ({ key: newKey(), subject: t.subject_id, file, original }))]);
+    if (fits.length > taken.length) setError(`Mỗi lần gửi tối đa ${FILES_AT_ONCE} tệp, ${fits.length - taken.length} tệp chưa được thêm`);
     else if (fits.length < files.length) setError(`Tệp quá ${Math.round(t.file_max / (1024 * 1024))} MB: ${files.filter((f) => !fits.includes(f)).map((f) => f.name).join(", ")}`);
+    else setError(null);
   }
+  const removeFile = (key: string) => setWaiting((all) => all.filter((x) => x.key !== key));
 
   /** Thao tác nhỏ trên một tin (cảm xúc, ghim, thu hồi, tắt tiếng) — một lệnh, khoá chống lặp riêng, xong thì đọc lại luồng. */
   async function run(command: string, input: Input) {
@@ -358,7 +369,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
 
   return {
     t, messages, gone, hasMore, firstUnread, lastId, draft, setDraft, mentions, setMentions, replyTo, setReplyTo, editing, sending, error,
-    photos, photo, showPhoto, outgoing, send, sendFiles, resend, discard, loadOlder, jumpLatest, jumpTo, react, pin, recall, mute, startEdit, cancel, history, askPrivately, act, openCard: onOpenCard ?? desk.openPage,
+    photos, photo, showPhoto, outgoing, tray, send, addFiles, removeFile, resend, discard, loadOlder, jumpLatest, jumpTo, react, pin, recall, mute, startEdit, cancel, history, askPrivately, act, openCard: onOpenCard ?? desk.openPage,
   };
 }
 
@@ -905,8 +916,8 @@ function SendingFile({ file }: { file: File }) {
   );
 }
 
-/** Kéo tệp từ máy thả vào bất kỳ đâu trong khung trao đổi là gửi. */
-function DropToSend({ th, className, children }: { th: ThreadState; className: string; children: React.ReactNode }) {
+/** Kéo tệp từ máy thả vào bất kỳ đâu trong khung trao đổi: vào khay chờ, chưa gửi. */
+function DropFiles({ th, className, children }: { th: ThreadState; className: string; children: React.ReactNode }) {
   const [over, setOver] = useState(false);
   const takes = (e: React.DragEvent) => th.t.can_post && th.t.can_attach && !th.editing && Array.from(e.dataTransfer.types).includes("Files");
   return (
@@ -927,13 +938,14 @@ function DropToSend({ th, className, children }: { th: ThreadState; className: s
         e.preventDefault();
         e.stopPropagation();
         setOver(false);
-        th.sendFiles(Array.from(e.dataTransfer.files));
+        th.addFiles(Array.from(e.dataTransfer.files));
+        e.currentTarget.querySelector("textarea")?.focus();
       }}
     >
       {children}
       {over ? (
         <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-primary bg-primary/10" aria-hidden>
-          <span className="t14m rounded-full bg-surface px-4 py-2 text-primary shadow-sm">Thả để gửi</span>
+          <span className="t14m rounded-full bg-surface px-4 py-2 text-primary shadow-sm">Thả vào đây</span>
         </div>
       ) : null}
     </div>
@@ -963,7 +975,7 @@ function Boxed({ th }: { th: ThreadState }) {
         <BlockActions th={th} />
       </div>
       <CatchUp th={th} boxed />
-      <DropToSend th={th} className="flex min-w-0 flex-col gap-3">
+      <DropFiles th={th} className="flex min-w-0 flex-col gap-3">
       {showFiles && t.files ? (
         <ThreadFiles files={t.files} className="max-h-96" onClose={() => setShowFiles(false)} onJump={(id) => {
           setShowFiles(false);
@@ -978,7 +990,7 @@ function Boxed({ th }: { th: ThreadState }) {
       {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
       {t.can_post ? <Composer th={th} /> : null}
       {th.error ? <ErrorLine>{th.error}</ErrorLine> : null}
-      </DropToSend>
+      </DropFiles>
     </section>
   );
 }
@@ -1005,7 +1017,7 @@ function Filled({ th }: { th: ThreadState }) {
   // chuông lên hàng tiêu đề của khung tin nhắn (ThreadHeadSlot — messages.tsx), cạnh Thành viên / Tệp; không có chỗ đó thì nằm ở hàng nút như cũ
   const headSlot = useContext(ThreadHeadSlot);
   return (
-    <DropToSend th={th} className="flex min-h-0 flex-1 flex-col">
+    <DropFiles th={th} className="flex min-h-0 flex-1 flex-col">
       {headSlot ? createPortal(<MuteButton th={th} big />, headSlot) : null}
       {t.actions.length || !headSlot ? (
         <div className="flex items-center justify-end gap-1.5 border-b border-hairline px-3 py-1.5">
@@ -1034,16 +1046,16 @@ function Filled({ th }: { th: ThreadState }) {
         {t.notice ? <p className="t12 text-muted-foreground">{t.notice}</p> : null}
         {t.can_post ? <Composer th={th} /> : !t.notice ? <p className="t12 text-muted-foreground">Bạn chỉ xem được trao đổi này.</p> : null}
       </div>
-    </DropToSend>
+    </DropFiles>
   );
 }
 
 /** Ô nhập kiểu iMessage, một kiểu cho mọi chỗ nhắn tin: nút + (gửi tệp, nhắc tên) · ô bo tròn · nút gửi nằm trong ô, chỉ hiện khi đã có chữ. */
 function Composer({ th }: { th: ThreadState }) {
-  const { t, draft, setDraft, mentions, setMentions, sending, replyTo, editing } = th;
+  const { t, draft, setDraft, mentions, setMentions, sending, replyTo, editing, tray } = th;
   const room = isRoom(t);
   const direct = isDirect(t);
-  const empty = !draft.trim();
+  const empty = !draft.trim() && (!!editing || !tray.length);
   const people = t.people.filter((p) => !mentions.some((m) => m.value === p.value));
   const photoInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1083,6 +1095,27 @@ function Composer({ th }: { th: ThreadState }) {
           ))}
         </div>
       ) : null}
+      {tray.length && !editing ? (
+        <div className="flex flex-wrap gap-2 pt-1.5" role="group" aria-label={`${tray.length} tệp chờ gửi`}>
+          {tray.map((x) => (
+            <span key={x.key} className="relative">
+              {x.file.type.startsWith("image/") ? <LocalPhoto file={x.file} className="size-16 rounded-xl border border-border object-cover" /> : (
+                <span className="flex h-16 w-44 items-center gap-2 rounded-xl border border-border bg-surface px-2.5">
+                  <FileText className="size-4 shrink-0 text-primary" aria-hidden />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="t12m truncate">{x.file.name}</span>
+                    <span className="t12 text-muted-foreground">{fileSize(x.file.size)}</span>
+                  </span>
+                </span>
+              )}
+              <button type="button" onClick={() => th.removeFile(x.key)} aria-label={`Bỏ ${x.file.name}`} title="Bỏ"
+                      className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-foreground/80 text-background shadow outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <X className="size-3" strokeWidth={3} />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className="flex items-end gap-2">
         {!editing && (!direct || t.can_attach) ? (
           <DropdownMenu>
@@ -1093,11 +1126,11 @@ function Composer({ th }: { th: ThreadState }) {
             <DropdownMenuContent align="start" className="max-h-80 w-64">
               {t.can_attach ? (
                 <>
-                  <DropdownMenuItem className="t14 min-h-9 gap-2 px-2.5" onClick={() => photoInput.current?.click()} title="Ảnh nặng được thu nhỏ cho nhanh. Chữ đang gõ thành chú thích.">
+                  <DropdownMenuItem className="t14 min-h-9 gap-2 px-2.5" onClick={() => photoInput.current?.click()} title="Ảnh nặng được thu nhỏ cho nhanh. Xem lại rồi mới gửi.">
                     <ImageIcon className="size-4" aria-hidden />Gửi ảnh
                   </DropdownMenuItem>
                   <DropdownMenuItem className="t14 min-h-9 gap-2 px-2.5" onClick={() => fileInput.current?.click()}
-                                    title={`Giữ nguyên bản gốc. ${t.file_kinds}${t.file_max ? `, tối đa ${Math.round(t.file_max / (1024 * 1024))} MB` : ""}. Chữ đang gõ thành chú thích.`}>
+                                    title={`Giữ nguyên bản gốc. ${t.file_kinds}${t.file_max ? `, tối đa ${Math.round(t.file_max / (1024 * 1024))} MB` : ""}. Xem lại rồi mới gửi.`}>
                     <Paperclip className="size-4" aria-hidden />Gửi tệp gốc
                   </DropdownMenuItem>
                 </>
@@ -1126,7 +1159,8 @@ function Composer({ th }: { th: ThreadState }) {
             onChange={(e) => {
               const picked = Array.from(e.target.files ?? []);
               e.target.value = "";
-              th.sendFiles(picked, original);
+              th.addFiles(picked, original);
+              field.current?.focus();
             }}
           />
         ))}
@@ -1150,7 +1184,7 @@ function Composer({ th }: { th: ThreadState }) {
               const pasted = Array.from(e.clipboardData.files);
               if (pasted.length && t.can_attach && !editing) {
                 e.preventDefault();
-                th.sendFiles(pasted);
+                th.addFiles(pasted);
               }
             }}
             rows={1}

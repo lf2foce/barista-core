@@ -1,20 +1,13 @@
 "use client";
 
-import { ChevronLeft, Menu, Sparkles } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MenuGlyph } from "@/components/icons";
 import { useDesk } from "./desk-context";
 
-/** Quả cầu trợ lý (Orb.swift gọn): gradient xanh + lấp lánh; `busy` ⇒ nhịp thở. */
+/** Quả cầu trợ lý, đúng hình của app iPhone (Orb.swift). `busy` ⇒ dải màu trôi (kiểu dáng ở globals.css). */
 export function Orb({ size = 40, busy = false }: { size?: number; busy?: boolean }) {
-  return (
-    <span
-      className={cn("grid shrink-0 place-items-center rounded-full text-white shadow-sm", busy && "animate-pulse")}
-      style={{ width: size, height: size, background: "radial-gradient(circle at 30% 25%, #7fb5ff, #007aff 55%, #5856d6)" }}
-      aria-hidden
-    >
-      <Sparkles style={{ width: size * 0.45, height: size * 0.45 }} />
-    </span>
-  );
+  return <span className={cn("orb", busy && "orb-busy")} style={{ width: size, height: size }} aria-hidden />;
 }
 
 /** Nút đầu ngăn NỔI kiểu ChatGPT: viên tròn có nền + viền, cùng họ với nút viên ở đầu khung làm việc ("Người dùng", "Vai trò & quyền").
@@ -36,9 +29,15 @@ export function RailToggle() {
   const label = desk.railHidden ? "Hiện thanh bên trái (Ctrl+Shift+S)" : "Ẩn thanh bên trái (Ctrl+Shift+S)";
   return (
     <button type="button" onClick={desk.toggleRail} className={headerBtn} aria-label={label} title={label} aria-pressed={!desk.railHidden}>
-      <Menu className="size-4" />
+      <MenuGlyph className="size-5" />
     </button>
   );
+}
+
+/** Nút ☰ ở đầu KHUNG LÀM VIỆC: chỉ khi cột danh sách màn không đứng cạnh. Hẹp (< 980px) cột là một ngăn riêng đã có nút này ⇒ chỉ cần khi thanh bên đang ẩn. */
+export function AwayToggle() {
+  const desk = useDesk();
+  return desk.menuAway ? <span className={cn("contents", !desk.railHidden && "max-[979px]:hidden")}><RailToggle /></span> : null;
 }
 
 /** MỌI đầu ngăn (cột, khung làm việc, ngăn tin nhắn / trò chuyện) dùng đúng lớp này: cao cố định 64px, NỔI trên nền của chính ngăn — không dải nền,

@@ -18,6 +18,7 @@ import { SfIcon } from "@/components/icons";
 import { Orb } from "./column";
 import { useChat } from "./chat-context";
 import { useDesk } from "./desk-context";
+import { useMenuPeek } from "./menu-peek";
 
 // Thanh bên trái kiểu Lark (Rail.swift): Tìm · Trợ lý · Việc (bàn việc, 0094) · Tin nhắn · phân hệ · người dùng ở đáy.
 // ADR 0255: phân hệ KHÔNG vẽ hết — "Theo vai" (gói / công ty khai) + "Đã ghim" (người dùng ghim cả phân hệ) + nút "Tất cả mục" (panel liệt kê hết, mỗi dòng có nút
@@ -32,6 +33,7 @@ export const sectionKey = (i: number) => (i < 9 ? `Alt+${i + 1}` : "");
 export function Rail() {
   const desk = useDesk();
   const chat = useChat();
+  const peek = useMenuPeek();
   const layout = railLayout(desk.manifest);
   const sections = railSections(railWorkspaceKeys(desk.manifest));
   // trình tạo app (0098) là chỗ RIÊNG mở từ một mục (vd App của tôi): thanh bên vẫn sáng mục đó — không trông như "về trợ lý thường"
@@ -65,7 +67,8 @@ export function Rail() {
     const on = current === sectionId(s);
     const k = keyOf(s);
     return (
-      <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} className={className} help={`${w.title} — ${menuScreens(w).length} màn${k ? ` (${k})` : ""}`} onClick={() => desk.select(s)}>
+      <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} hot={peek.key === w.key} className={className} help={menuScreens(w).length > 1 ? undefined : `${w.title}${k ? ` (${k})` : ""}`}
+                  onHover={(el) => peek.enter(w, el)} onKeyFocus={(el) => peek.openNow(w, el)} onClick={(touch, el) => { desk.select(s); if (touch) peek.openNow(w, el); }}>
         <SfIcon name={w.icon} className="size-[18px]" filled={on} />
       </RailButton>
     );
@@ -75,11 +78,11 @@ export function Rail() {
     // < 640px: thanh dưới (order-last trong khung cột dọc của Shell) kiểu iPhone: Trợ lý · Việc · Tin nhắn · một phân hệ · Tất cả mục · người dùng, chia đều bề
     // ngang, không cuộn (23/12/2026 — trước đó mọi phân hệ nằm một hàng cuộn, mục cuối bị cắt ở mép). Tìm ở trong "Tất cả mục".
     <nav className="no-scrollbar flex h-full w-20 shrink-0 flex-col items-center gap-1.5 sm:[@media(max-height:760px)]:gap-1 border-r border-hairline bg-bar pt-3 pb-3.5 max-sm:order-last max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:gap-0 max-sm:border-t max-sm:border-r-0 max-sm:px-1 max-sm:pt-1.5 max-sm:pb-[max(6px,env(safe-area-inset-bottom))]" aria-label="Thanh bên trái">
-      <RailButton title="Tìm" className="max-sm:hidden" help="Tìm khách, căn, giao dịch, màn (⌘K)" onClick={() => desk.setPaletteOpen(true)}>
+      <RailButton title="Tìm" className="max-sm:hidden" onHover={() => peek.enter(null)} help="Tìm khách, căn, giao dịch, màn (⌘K)" onClick={() => desk.setPaletteOpen(true)}>
         <Search className="size-[18px]" />
       </RailButton>
       <span className="my-1 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
-      <RailButton title="Trợ lý" selected={current === "assistant"} help={`Trợ lý của ${firstName} (${keyOf({ kind: "assistant" })})`} onClick={() => (chat.builder ? chat.exitBuilder() : desk.select({ kind: "assistant" }))}>   {/* đang ở trình tạo app ⇒ bấm Trợ lý là thoát về trợ lý thường */}
+      <RailButton title="Trợ lý" selected={current === "assistant"} onHover={() => peek.enter(null)} help={`Trợ lý của ${firstName} (${keyOf({ kind: "assistant" })})`} onClick={() => (chat.builder ? chat.exitBuilder() : desk.select({ kind: "assistant" }))}>   {/* đang ở trình tạo app ⇒ bấm Trợ lý là thoát về trợ lý thường */}
         <Orb size={26} busy={!!chat.live} />
       </RailButton>
       <RailButton
@@ -87,6 +90,7 @@ export function Rail() {
         badge={desk.deskPage?.count ?? 0}
         unknown={!desk.deskPage?.count && (!!desk.deskPage?.unchecked || desk.deskFailed)}
         selected={current === "desk"}
+        onHover={() => peek.enter(null)}
         help={`Mọi việc của bạn ở một chỗ: cần quyết, cần làm, đang theo dõi (${keyOf({ kind: "desk" })})`}
         onClick={() => desk.select({ kind: "desk" })}
       >
@@ -96,6 +100,7 @@ export function Rail() {
         title="Tin nhắn"
         badge={badge}
         selected={current === "messages"}
+        onHover={() => peek.enter(null)}
         help={`Phòng, trao đổi trên hồ sơ, thông báo, phiếu duyệt (${keyOf({ kind: "messages" })})`}
         onClick={() => desk.select({ kind: "messages" })}
       >
@@ -221,13 +226,13 @@ function allSub(i: RailItem): string {
   return `${menuScreens(i.ws).length} màn`;
 }
 
-function RailFace({ title, selected, badge = 0, unknown = false, children }: { title: string; selected: boolean; badge?: number; unknown?: boolean; children: React.ReactNode }) {
+function RailFace({ title, selected, hot = false, badge = 0, unknown = false, children }: { title: string; selected: boolean; /** danh sách màn của mục này đang trượt ra */ hot?: boolean; badge?: number; unknown?: boolean; children: React.ReactNode }) {
   return (
     <>
       <span
         className={cn(
           "relative grid h-[34px] w-11 place-items-center rounded-[10px] transition-colors sm:[@media(max-height:760px)]:h-7 max-sm:h-7",
-          selected ? "bg-primary/15 text-primary" : "text-muted-foreground group-hover:bg-foreground/[0.07]",
+          selected ? "bg-primary/15 text-primary" : hot ? "bg-foreground/[0.09] text-foreground" : "text-muted-foreground group-hover:bg-foreground/[0.07]",
         )}
       >
         {children}
@@ -243,7 +248,7 @@ function RailFace({ title, selected, badge = 0, unknown = false, children }: { t
   );
 }
 
-function RailButton({ title, help, selected = false, badge = 0, unknown = false, className, onClick, children }: { title: string; help: string; selected?: boolean; badge?: number; unknown?: boolean; className?: string; onClick: () => void; children: React.ReactNode }) {
+function RailButton({ title, help, selected = false, hot = false, badge = 0, unknown = false, className, onHover, onKeyFocus, onClick, children }: { title: string; help?: string; selected?: boolean; hot?: boolean; onHover?: (el: HTMLElement) => void; onKeyFocus?: (el: HTMLElement) => void; badge?: number; unknown?: boolean; className?: string; onClick: (touch: boolean, el: HTMLElement) => void; children: React.ReactNode }) {
   // mục đang chọn luôn trong tầm mắt (thanh trái nhiều phân hệ cuộn dọc)
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -253,13 +258,15 @@ function RailButton({ title, help, selected = false, badge = 0, unknown = false,
     <button
       ref={ref}
       type="button"
-      onClick={onClick}
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") onHover?.(e.currentTarget); }}
+      onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onKeyFocus?.(e.currentTarget); }}
+      onClick={(e) => onClick((e.nativeEvent as PointerEvent).pointerType === "touch", e.currentTarget)}
       title={help}
       aria-label={badge > 0 ? `${title}, ${badge} chưa đọc` : title}
       aria-current={selected ? "page" : undefined}
       className={cn(RAIL_BUTTON, className)}
     >
-      <RailFace title={title} selected={selected} badge={badge} unknown={unknown}>
+      <RailFace title={title} selected={selected} hot={hot} badge={badge} unknown={unknown}>
         {children}
       </RailFace>
     </button>

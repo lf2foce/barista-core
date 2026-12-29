@@ -3,8 +3,8 @@
 import { ChevronRight, Pin } from "lucide-react";
 import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
-import { IconTile, screenTint } from "@/components/icons";
-import { ColumnHeader } from "./column";
+import { IconTile, PanelIcon, screenTint } from "@/components/icons";
+import { ColumnHeader, headerBtn } from "./column";
 import { screenItemId, useDesk } from "./desk-context";
 
 /** Cột một phân hệ (Rail.swift WorkspaceColumn): các màn theo nhóm, ghim theo vai đánh dấu ghim; bấm ⇒ mở trên khung làm việc. */
@@ -16,7 +16,11 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
   const pinned = new Set(desk.quickScreens.map((s) => screenItemId(s)));
   return (
     <nav aria-label={`Màn ${w?.title ?? "phân hệ"}`} className="flex h-full min-h-0 flex-col bg-surface">
-      <ColumnHeader title={w?.title ?? ""} />
+      <ColumnHeader title={w?.title ?? ""}>
+        <button type="button" onClick={desk.toggleMenuDock} className={cn(headerBtn, "border-transparent bg-transparent text-muted-foreground max-[979px]:hidden")} aria-label="Thu danh sách lại" title="Thu danh sách lại, rê chuột mới hiện">
+          <PanelIcon className="size-5" />
+        </button>
+      </ColumnHeader>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
         {groups.map((g, gi) => {
           // GẤP LẠI (rà menu 20/11/2026): phân hệ nhiều nhóm (> 4) chỉ mở 3 nhóm đầu; nhóm gấp tự mở khi đang đứng ở một màn của nó, luôn ghi số màn.

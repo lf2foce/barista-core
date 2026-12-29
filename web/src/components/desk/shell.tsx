@@ -18,7 +18,7 @@ import { DeskColumn } from "./desk-column";
 import { ChatProvider, useChat } from "./chat-context";
 import { DeskProvider, useDesk } from "./desk-context";
 import { MessagesColumn, MessagesDetail } from "./messages";
-import { Rail } from "./rail";
+import { SideMenu } from "./menu-peek";
 import { useFullScreen, useSolo } from "./solo";
 import { WorkspaceColumn } from "./workspace-column";
 
@@ -94,13 +94,14 @@ function Shell() {
   const showRight = showCanvas || detail || desk.canvasMax || !!solo || !!fullScreen;   // phân hệ một màn / màn trọn khung: không có cột danh sách
   return (
     // điện thoại (< 640px): thanh bên trái 80px thành THANH DƯỚI một hàng cuộn ngang — nội dung lấy lại trọn bề ngang (rà bố cục 18/11)
-    <main className="flex h-full min-h-0 overflow-hidden max-sm:flex-col">
-      {desk.railHidden || desk.canvasMax ? null : <Rail />}
+    <main className="relative flex h-full min-h-0 overflow-hidden max-sm:flex-col">
+      <SideMenu />
       <div
         className={cn(
           "relative min-h-0 w-full min-w-0 max-sm:flex-1 min-[980px]:block min-[980px]:w-[var(--col-w)] min-[980px]:shrink-0 min-[980px]:border-r min-[980px]:border-hairline",
           showRight ? "hidden" : "block",
           desk.canvasMax && "min-[980px]:hidden",
+          desk.menuAway && "min-[980px]:hidden",   // danh sách màn trượt ra khi rê chuột ⇒ không chiếm chỗ
           solo && "!hidden",
           // màn trọn khung (vd Soạn): màn rộng (≥ 1280px) vẫn giữ cột danh sách màn bên cạnh — đủ chỗ, chuyển màn một lần bấm; hẹp hơn thì cột nhường chỗ,
           // danh sách màn ở menu đầu ngăn của màn (ScreensMenu)

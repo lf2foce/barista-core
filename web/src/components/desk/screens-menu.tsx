@@ -24,8 +24,8 @@ export function ScreensMenu({ title }: { title: string }) {
   return (
     <>
     {/* màn rộng: cột danh sách màn đang hiện bên cạnh (Shell) ⇒ chỉ tên; hẹp hơn ⇒ tên là menu */}
-    <h1 className={cn("t16 hidden truncate", !desk.canvasMax && "min-[1280px]:block")}>{title}</h1>
-    <span className={cn("min-w-0", !desk.canvasMax && "min-[1280px]:hidden")}>
+    <h1 className={cn("t16 hidden truncate", !desk.canvasMax && !desk.menuAway && "min-[1280px]:block")}>{title}</h1>
+    <span className={cn("min-w-0", !desk.canvasMax && !desk.menuAway && "min-[1280px]:hidden")}>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className="t16 -mx-1.5 inline-flex max-w-full items-center gap-1 rounded-md px-1.5 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`${full.ws.title} — chọn màn`}>

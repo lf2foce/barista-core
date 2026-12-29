@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { RecordFilesBlock } from "@/components/blocks/record-files";
 import { ThreadBlock, ThreadHeadSlot } from "@/components/blocks/thread";
 import { TimelineBlock } from "@/components/blocks/timeline";
-import { headerBtn, RailToggle } from "@/components/desk/column";
+import { AwayToggle, headerBtn } from "@/components/desk/column";
 import { useDesk } from "@/components/desk/desk-context";
 import { useFrameActions, useFrameBack } from "@/components/desk/frame-context";
 import { actionClass, PersonDot } from "@/components/primitives";
@@ -57,7 +57,7 @@ export function ProjectBlock({ block, page, timeline, onChanged }: {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className={cn("grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 pb-3 @min-[960px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]", side, back && "pt-3")}>
         <div className="flex min-w-0 items-center gap-2.5">
-          {back && desk.railHidden ? <RailToggle /> : null}
+          {back ? <AwayToggle /> : null}
           {back ? <button type="button" onClick={back} className={headerBtn} aria-label="Về danh sách" title="Về danh sách"><ChevronLeft className="size-[18px]" /></button> : null}
           <div className="min-w-0">
             <h2 className="t16 truncate" title={page.title}>{page.title}</h2>

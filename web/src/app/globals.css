@@ -309,3 +309,46 @@ select:not([multiple]):not([size]) {
 ::highlight(word-review-active) {
   background-color: color-mix(in oklab, var(--warn) 24%, transparent);
 }
+
+/* Nút kính (Liquid Glass của iOS) đặt trên giao diện riêng của gói: trong, lấy màu nền phía sau, mép bắt sáng. */
+.glass {
+  color: rgb(28 28 30 / 0.9);
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.58), rgb(255 255 255 / 0.2) 55%, rgb(255 255 255 / 0.42));
+  -webkit-backdrop-filter: blur(12px) saturate(1.8);
+  backdrop-filter: blur(12px) saturate(1.8);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.6),
+    inset 1px 1.5px 1px -0.5px #fff,
+    inset -1px -1.5px 1.5px -1px rgb(255 255 255 / 0.9),
+    0 0 0 0.5px rgb(0 0 0 / 0.1),
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 6px 16px -4px rgb(0 0 0 / 0.24);
+}
+.glass:hover {
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.76), rgb(255 255 255 / 0.42) 55%, rgb(255 255 255 / 0.6));
+}
+/* nền gói tối: kính trong thì vạch phải sáng */
+.dark .glass {
+  color: rgb(255 255 255 / 0.92);
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.26), rgb(255 255 255 / 0.1) 55%, rgb(255 255 255 / 0.18));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.2),
+    inset 1px 1.5px 1px -0.5px rgb(255 255 255 / 0.55),
+    0 6px 16px -4px rgb(0 0 0 / 0.5);
+}
+/* máy bật "Giảm độ trong suốt": bỏ làm mờ, vẫn giữ bóng nước (nút nằm trên nền phẳng nên không khó đọc) */
+@media (prefers-reduced-transparency: reduce) {
+  .glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Quả cầu trợ lý: hình dựng từ chính Orb.swift của app iPhone (public/orb*.webp); đang trả lời thì dải màu trôi. */
+.orb {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: url("/orb.webp") center / 100% 100%;
+}
+.orb-busy { background-image: url("/orb-busy.webp"); }
+@media (prefers-reduced-motion: reduce) {
+  .orb-busy { background-image: url("/orb.webp"); }
+}

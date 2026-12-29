@@ -253,3 +253,21 @@ export function IconTile({ icon, tint, size = 30, node }: { icon?: string; tint:
     </span>
   );
 }
+
+/** Nút menu chính: hai vạch dài – ngắn như app iPhone (MenuGlyph trong ChatView.swift). */
+export function MenuGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.3} strokeLinecap="round" className={className} aria-hidden>
+      <path d="M3.5 8.5h17M3.5 15.5h9.5" />
+    </svg>
+  );
+}
+
+/** Cột danh sách đứng cạnh thanh bên: khung bo tròn mềm có vạch ngăn bên trái (cùng nét với Pháp Chế). */
+export function PanelIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M7.5 3.5h9a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5h-9a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5ZM9 4v16" />
+    </svg>
+  );
+}
