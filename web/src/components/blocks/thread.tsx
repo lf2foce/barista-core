@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Bell, BellOff, CircleCheck, CornerUpLeft, FileText, Files as FilesIcon, ImageIcon, ListPlus, MoreHorizontal, Paperclip, Pencil, Pin, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, BellOff, CircleCheck, Clock3, CornerUpLeft, FileText, Files as FilesIcon, ImageIcon, ListPlus, MoreHorizontal, Paperclip, Pencil, Pin, Plus, X } from "lucide-react";
 import { createContext, memo, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
@@ -865,7 +865,7 @@ function Album({ th, row }: { th: ThreadState; row: Row }) {
   const two = count === 2 || count === 4;
   const head = row.messages[0];
   const lead = head ? null : row.outgoing[0];
-  const waiting = row.outgoing.some((x) => !x.error && x.messageId === null);
+  const waiting = row.outgoing.find((x) => !x.error && x.messageId === null);
   return (
     <>
       {head ? <Reply m={head} /> : lead?.reply ? <Quote author={lead.reply.author} body={lead.reply.body} /> : null}
@@ -892,8 +892,24 @@ function Album({ th, row }: { th: ThreadState; row: Row }) {
           </div>
         ))}
       </div>
-      {waiting ? <span className="mt-0.5 text-[10px] text-muted-foreground/80">Đang gửi…</span> : null}
+      {waiting ? <PendingStamp at={waiting.at} /> : null}
     </>
+  );
+}
+
+/** Giờ nằm nguyên chỗ. Đồng hồ chỉ mất khi máy chủ xác nhận, tin gửi nhanh không nháy dòng chữ. */
+function PendingStamp({ at }: { at: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground/80" role="status" title="Đang gửi…">
+      <Clock3 className="size-2.5" aria-hidden />
+      <span className={slow ? undefined : "sr-only"}>Đang gửi…</span>
+      {stamp(at)}
+    </span>
   );
 }
 
@@ -910,8 +926,10 @@ function Sending({ th, x, last }: { th: ThreadState; x: Outgoing; last: boolean 
           <button type="button" className="t12m text-primary hover:underline" onClick={() => th.resend(x)}>Gửi lại</button>
           <button type="button" className="t12m text-muted-foreground hover:underline" onClick={() => th.discard(x)}>Bỏ</button>
         </span>
+      ) : last && x.messageId === null ? (
+        <PendingStamp at={x.at} />
       ) : last ? (
-        <span className="mt-0.5 text-[10px] text-muted-foreground/80">{x.messageId === null ? "Đang gửi…" : stamp(x.at)}</span>
+        <span className="mt-0.5 text-[10px] text-muted-foreground/80">{stamp(x.at)}</span>
       ) : null}
     </div>
   );

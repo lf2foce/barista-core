@@ -393,9 +393,9 @@ async def _deliver(ctx: Ctx, kind: str, sid: UUID, body: str, mentions: list[str
         await ctx.exec("""INSERT INTO talk.attachments (message_id, filename, content_type, size_bytes, sha256, file_id, created_by)
                           VALUES (%s, %s, %s, %s, %s, %s, core.me())""", (mid, name, ctype, stored.size, stored.sha256, stored.id))
     await _save_links(ctx, mid, body)
-    if kind != DIRECT:   # tin riêng: tên luồng là tên NGƯỜI KIA, tính lúc đọc theo người xem
-        await ctx.exec("UPDATE talk.threads SET title = %s WHERE id = %s", (subj["title"], tid))
-    await ctx.exec("UPDATE talk.threads SET last_message_at = now(), last_message_id = %s WHERE id = %s", (mid, tid))
+    # Một lần ghi cho mỗi tin. Tin riêng giữ tên cũ vì tên người kia được tính theo người xem.
+    await ctx.exec("""UPDATE talk.threads SET title = coalesce(%s, title), last_message_at = now(), last_message_id = %s
+                      WHERE id = %s""", (None if kind == DIRECT else subj["title"], mid, tid))
     await ctx.exec("""INSERT INTO talk.members (thread_id, user_id, last_read_id, reason) VALUES (%s, core.me(), %s, 'posted')
                       ON CONFLICT (thread_id, user_id) DO UPDATE SET following = true, last_read_id = EXCLUDED.last_read_id""", (tid, mid))
     for uid, _ in mentioned:
