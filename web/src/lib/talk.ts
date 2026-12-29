@@ -1,5 +1,5 @@
 import { foldVietnamese } from "./search";
-import type { Json, Manifest, Notice, OpenRef } from "./types";
+import type { Json, Manifest, Notice, OpenRef, ThreadBlockData } from "./types";
 
 // Hộp "Tin nhắn" kiểu Lark (Rail.swift / Talk.swift): phòng nhóm + trao đổi trên hồ sơ từ `talk.inbox`, cùng thông báo hệ thống.
 // Phần thuần ở đây (kiểm thử được): giải mã dung thứ, tách phòng / hồ sơ, số trên huy hiệu, mốc giờ, chữ cái ảnh phòng.
@@ -98,6 +98,20 @@ export function jumpTarget(open: OpenRef | undefined): number | null {
 export function mergeOlder<T extends { id: number }>(older: T[], current: T[]): T[] {
   const seen = new Set(current.map((m) => m.id));
   return [...older.filter((m) => !seen.has(m.id)), ...current];
+}
+
+/** Khi tải lại, chỉ giữ tham chiếu tin nếu toàn bộ dữ liệu JSON vẫn giống nhau, kể cả quyền, thẻ và trạng thái thu hồi. */
+export function reuseHistory(prev: ThreadBlockData, fresh: ThreadBlockData): ThreadBlockData {
+  if (prev.subject_kind !== fresh.subject_kind || prev.subject_id !== fresh.subject_id || prev.thread_id !== fresh.thread_id) return fresh;
+  const old = new Map(prev.messages.map((m) => [m.id, m]));
+  return {
+    ...fresh,
+    reaction_choices: JSON.stringify(prev.reaction_choices) === JSON.stringify(fresh.reaction_choices) ? prev.reaction_choices : fresh.reaction_choices,
+    messages: fresh.messages.map((m) => {
+      const before = old.get(m.id);
+      return before && JSON.stringify(before) === JSON.stringify(m) ? before : m;
+    }),
+  };
 }
 
 /** Số trên mục "Tin nhắn" của thanh bên trái = thông báo chưa đọc + số luồng trao đổi có tin chưa đọc (server đếm). */

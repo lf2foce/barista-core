@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Bell, BellOff, CircleCheck, CornerUpLeft, FileText, Files as FilesIcon, ImageIcon, ListPlus, MoreHorizontal, Paperclip, Pencil, Pin, Plus, X } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, memo, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
@@ -10,7 +10,7 @@ import { closeEmoticon, typeEmoticon } from "@/lib/emoji";
 import { needsSlim, slimPhoto } from "@/lib/images";
 import { createOutbox, type Outgoing } from "@/lib/outbox";
 import * as fmt from "@/lib/format";
-import { fileSize, isDirect, isRoom, mergeOlder, splitMentions, stamp, talkFileUrl } from "@/lib/talk";
+import { fileSize, isDirect, isRoom, mergeOlder, reuseHistory, splitMentions, stamp, talkFileUrl } from "@/lib/talk";
 import type { ActionSpec, Input, Option, TalkFile, ThreadBlockData, ThreadMsg } from "@/lib/types";
 import { useCoalesced } from "@/lib/use-coalesced";
 import { cn } from "@/lib/utils";
@@ -60,6 +60,7 @@ export function ThreadBlock({
 }
 
 type ThreadState = ReturnType<typeof useThread>;
+type MessageView = ThreadState["view"];
 
 const outbox = createOutbox(async (x) => {
   const file = x.file && !x.original ? await slimPhoto(x.file) : x.file;
@@ -123,7 +124,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   // mở từ kết quả tìm (around): tải lại vẫn giữ cửa sổ quanh tin đó tới khi người bấm "Về tin mới nhất"
   const around = useRef<number | null>(block.focus_id);
   const t = data ?? block;
-  const messages = mergeOlder(older, t.messages);
+  const messages = useMemo(() => mergeOlder(older, t.messages), [older, t.messages]);
   const firstUnread = messages.find((m) => !m.mine && !m.recalled && m.id > t.last_read)?.id;
   const photos = messages.flatMap((m) => (m.recalled ? [] : m.attachments.filter((f) => f.is_image).map((f) => ({ id: f.id, filename: f.filename, author: m.author, at: m.at }))));
   const hasMore = olderMore ?? t.has_more;
@@ -146,8 +147,8 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
 
   const refresh = useCallback(async () => {
     const fresh = await fetchBlock(around.current ? { around: around.current } : {});
-    if (fresh) setData(fresh);
-  }, [fetchBlock]);
+    if (fresh) setData((previous) => reuseHistory(previous ?? block, fresh));
+  }, [fetchBlock, block]);
 
   /** Luồng đang mở trên màn hình; rỗng khi người gửi đã sang chỗ khác. */
   const onScreen = useRef<string | null>(null);
@@ -321,7 +322,7 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
   const removeFile = (key: string) => setWaiting((all) => all.filter((x) => x.key !== key));
 
   /** Thao tác nhỏ trên một tin (cảm xúc, ghim, thu hồi, tắt tiếng) — một lệnh, khoá chống lặp riêng, xong thì đọc lại luồng. */
-  async function run(command: string, input: Input) {
+  const run = useCallback(async (command: string, input: Input) => {
     try {
       const r = await api.command(command, input, newKey());
       if (r.status !== "ok") setError(r.error || r.status);
@@ -330,46 +331,55 @@ function useThread(block: ThreadBlockData, onOpenCard?: (query: string, input: I
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không thực hiện được");
     }
-  }
+  }, [refresh, refreshTalk]);
 
-  const react = (m: ThreadMsg, emoji: string) => run("talk.react", { message_id: m.id, emoji, on: !m.reactions.some((r) => r.emoji === emoji && r.mine) });
-  const pin = (m: ThreadMsg) => run("talk.pin", { message_id: m.id, pinned: !m.pinned });
-  const recall = (m: ThreadMsg) => {
-    if (window.confirm("Thu hồi tin này? Mọi người sẽ thấy “Tin đã được thu hồi”; nội dung gốc vẫn được lưu lại.")) void run("talk.recall_message", { message_id: m.id });
-  };
   const mute = () => (t.thread_id ? run("talk.mute", { thread_id: t.thread_id, muted: !t.muted }) : undefined);
-  const startEdit = (m: ThreadMsg) => {
-    setReplyTo(null);
-    setEditing(m);
-    setDraft(m.body);
-    sendKey.current = newKey();
-  };
   const cancel = () => {
     if (editing) setDraft("");
     setEditing(null);
     setReplyTo(null);
   };
-  const history = (m: ThreadMsg) => m.history && desk.openPage(m.history.query, m.history.input, "Lịch sử tin nhắn");
-
   const askPrivately = (prompt?: string) => {
     desk.setShareTarget({ subjectKind: t.subject_kind, subjectId: t.subject_id, title: t.subject_title });
     desk.ask(prompt ?? `Về ${t.subject_title}: `);
   };
 
-  /** Nút trên thẻ sống (0089): form điền sẵn, chạy bằng quyền người bấm; xong ⇒ tải lại + báo máy khác đang mở luồng tính lại thẻ. */
-  function act(a: ActionSpec) {
-    desk.openForm(a, {
-      initial: a.preset,
-      onDone: () => {   // openForm đã báo kết quả (kèm Hoàn tác nếu có) — báo lại ở đây là đè mất nút đó
-        void refresh();
-        if (t.thread_id) void api.command("talk.cards_changed", { thread_id: t.thread_id }, newKey()).catch(() => undefined);
-      },
-    });
-  }
+  // Tin đã nhận chỉ phụ thuộc nội dung, quyền và thao tác. Gõ phím hay xếp tin chờ gửi không đổi các props này.
+  const { openPage, openForm } = desk;
+  const { can_post, focus_id, reaction_choices, thread_id: threadId } = t;
+  const keep = useKeep();
+  const view = useMemo(() => {
+    const react = (m: ThreadMsg, emoji: string) => run("talk.react", { message_id: m.id, emoji, on: !m.reactions.some((r) => r.emoji === emoji && r.mine) });
+    const pin = (m: ThreadMsg) => run("talk.pin", { message_id: m.id, pinned: !m.pinned });
+    const recall = (m: ThreadMsg) => {
+      if (window.confirm("Thu hồi tin này? Mọi người sẽ thấy “Tin đã được thu hồi”; nội dung gốc vẫn được lưu lại.")) void run("talk.recall_message", { message_id: m.id });
+    };
+    const startEdit = (m: ThreadMsg) => {
+      setReplyTo(null);
+      setEditing(m);
+      setDraft(m.body);
+      sendKey.current = newKey();
+    };
+    const history = (m: ThreadMsg) => m.history && openPage(m.history.query, m.history.input, "Lịch sử tin nhắn");
+
+    /** Nút trên thẻ sống (0089): form điền sẵn, chạy bằng quyền người bấm; xong ⇒ tải lại + báo máy khác đang mở luồng tính lại thẻ. */
+    function act(a: ActionSpec) {
+      openForm(a, {
+        initial: a.preset,
+        onDone: () => {   // openForm đã báo kết quả (kèm Hoàn tác nếu có) — báo lại ở đây là đè mất nút đó
+          void refresh();
+          if (threadId) void api.command("talk.cards_changed", { thread_id: threadId }, newKey()).catch(() => undefined);
+        },
+      });
+    }
+
+    return { t: { can_post, focus_id, reaction_choices }, react, pin, recall, startEdit, history, act, keep,
+             openCard: onOpenCard ?? openPage, showPhoto, setReplyTo };
+  }, [can_post, focus_id, reaction_choices, threadId, keep, run, refresh, openPage, openForm, onOpenCard]);
 
   return {
     t, messages, gone, hasMore, firstUnread, lastId, draft, setDraft, mentions, setMentions, replyTo, setReplyTo, editing, sending, error,
-    photos, photo, showPhoto, outgoing, tray, send, addFiles, removeFile, resend, discard, loadOlder, jumpLatest, jumpTo, react, pin, recall, mute, startEdit, cancel, history, askPrivately, act, openCard: onOpenCard ?? desk.openPage,
+    photos, photo, showPhoto, outgoing, tray, send, addFiles, removeFile, resend, discard, loadOlder, jumpLatest, jumpTo, mute, cancel, askPrivately, view,
   };
 }
 
@@ -430,7 +440,7 @@ function CardRef({ m, open, act }: { m: ThreadMsg; open: (q: string, input: Inpu
 }
 
 /** Một ảnh trong tin: bấm mở to ngay tại chỗ; Cmd / Ctrl + bấm vẫn mở thẻ mới như mọi đường dẫn. */
-function PhotoLink({ th, m, f, className, imgClass }: { th: ThreadState; m: ThreadMsg; f: TalkFile; className?: string; imgClass: string }) {
+function PhotoLink({ th, m, f, className, imgClass }: { th: MessageView; m: ThreadMsg; f: TalkFile; className?: string; imgClass: string }) {
   const local = sentHere.get(m.id);
   return (
     <a
@@ -458,23 +468,23 @@ const PHOTO = "max-h-60 max-w-[280px] rounded-xl border border-border object-cov
 
 /** "Lưu vào hồ sơ" (ADR 0249): CÙNG tệp thành tệp của hồ sơ của luồng — lệnh do server mô tả, người bấm. */
 function useKeep() {
-  const desk = useDesk();
-  return async (a: ActionSpec) => {
+  const { show, bumpRecordFiles } = useDesk();
+  return useCallback(async (a: ActionSpec) => {
     try {
       const r = await api.command(a.command, a.preset, newKey());
       if (r.status === "ok") {
-        desk.show(String((r.output as { summary?: string } | null)?.summary ?? "Đã lưu vào hồ sơ"));
-        desk.bumpRecordFiles();
-      } else desk.show(r.error || "Không lưu được vào hồ sơ", true);
+        show(String((r.output as { summary?: string } | null)?.summary ?? "Đã lưu vào hồ sơ"));
+        bumpRecordFiles();
+      } else show(r.error || "Không lưu được vào hồ sơ", true);
     } catch (e) {
-      desk.show(e instanceof Error ? e.message : "Không lưu được vào hồ sơ", true);
+      show(e instanceof Error ? e.message : "Không lưu được vào hồ sơ", true);
     }
-  };
+  }, [show, bumpRecordFiles]);
 }
 
 /** Tệp trong tin (`tools`: nút của tin khi tin không có chữ): ảnh hiện ngay, loại khác là thẻ tên + cỡ, bấm tải. Đường tải qua BFF — server kiểm quyền mỗi lần. */
-function Files({ th, m, tools }: { th: ThreadState; m: ThreadMsg; tools: React.ReactNode }) {
-  const keep = useKeep();
+function Files({ th, m, tools }: { th: MessageView; m: ThreadMsg; tools: React.ReactNode }) {
+  const { keep } = th;
   const mine = m.mine;
   if (!m.attachments.length) return null;
   return (
@@ -514,7 +524,7 @@ const Quote = ({ author, body }: { author: string; body: string }) => (
   </div>
 );
 
-function Reactions({ th, m }: { th: ThreadState; m: ThreadMsg }) {
+function Reactions({ th, m }: { th: MessageView; m: ThreadMsg }) {
   if (!m.reactions.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">
@@ -538,8 +548,8 @@ function Reactions({ th, m }: { th: ThreadState; m: ThreadMsg }) {
 
 /** Nút "…" của một tin: trả lời, ghim, sửa / thu hồi (tin của mình), lịch sử, nút gói khác góp cho tin (vd "Tạo việc") — chỉ hiện việc
  *  server cho phép. */
-function MessageMenu({ th, m, tile = false }: { th: ThreadState; m: ThreadMsg; tile?: boolean }) {
-  const keep = useKeep();
+function MessageMenu({ th, m, tile = false }: { th: MessageView; m: ThreadMsg; tile?: boolean }) {
+  const { keep } = th;
   const save = tile ? m.attachments[0]?.keep : undefined;
   const write = th.t.can_post && !m.recalled;
   if (!write && !m.history && !m.actions.length) return null;
@@ -613,7 +623,7 @@ function MessageMenu({ th, m, tile = false }: { th: ThreadState; m: ThreadMsg; t
 }
 
 /** Dấu nhỏ dưới tin (vd "Đã tạo việc · <việc> · <trạng thái>") — server chỉ gửi cho người thấy thứ dấu dẫn tới; bấm mở thẻ đó. */
-function Marks({ th, m }: { th: ThreadState; m: ThreadMsg }) {
+function Marks({ th, m }: { th: MessageView; m: ThreadMsg }) {
   if (!m.marks.length) return null;
   return (
     <div className={cn("mt-0.5 flex max-w-full flex-wrap gap-1", m.mine && "justify-end")}>
@@ -650,7 +660,7 @@ function Stamp({ m }: { m: ThreadMsg }) {
 }
 
 /** Bong bóng tin: trả lời trích dẫn, chữ (tin thu hồi vẽ nhạt), tệp, thẻ, cảm xúc, giờ. */
-function Bubble({ th, m }: { th: ThreadState; m: ThreadMsg }) {
+function Bubble({ th, m }: { th: MessageView; m: ThreadMsg }) {
   const tools = (
     <>
       {th.t.can_post && !m.recalled ? <ReactButton choices={th.t.reaction_choices} onPick={(e) => void th.react(m, e)} /> : null}
@@ -693,7 +703,7 @@ function BlockActions({ th }: { th: ThreadState }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {th.t.actions.map((a) => (
-        <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => th.act(a)}>
+        <button key={a.command + a.title} type="button" className={cn(actionClass(a.style), "h-7 text-[13px]")} onClick={() => th.view.act(a)}>
           {a.title}
         </button>
       ))}
@@ -809,24 +819,45 @@ function Messages({ th }: { th: ThreadState }) {
         const last = !row.outgoing.length && (next ? !sameSender(next, end) || Date.parse(next.at) - Date.parse(end.at) > NEAR : !(end.mine && after));
         const album = row.messages.length + row.outgoing.length > 1;
         return (
-          <li key={m.id} className={cn("group flex flex-col", first && i > 0 && "pt-2")}>
-            {m.id === firstUnread ? <Divider /> : null}
-            <div className={cn("flex items-start gap-2", m.mine ? "justify-end pl-10" : "pr-10")}>
-              {!m.mine && !direct ? <span className="w-7 shrink-0 pt-[18px]">{first ? <Initials name={m.author} size={28} /> : null}</span> : null}
-              <div className={cn("flex min-w-0 max-w-[640px] flex-col", m.mine ? "items-end" : "items-start")}>
-                {!m.mine && first && !direct ? <span className="t12m pb-0.5 text-muted-foreground">{m.author}</span> : null}
-                {album ? <Album th={th} row={row} /> : <Bubble th={th} m={m} />}
-                {last || row.messages.some((x) => x.pinned || x.edited) ? <Stamp m={row.messages.find((x) => x.pinned) ?? end} /> : null}
-              </div>
-            </div>
-          </li>
+          <MessageRow key={m.id} view={th.view} m={m} direct={direct} first={first} gap={first && i > 0} divider={m.id === firstUnread}
+            album={album ? <Album th={th} row={row} /> : null}
+            stamp={last || row.messages.some((x) => x.pinned || x.edited) ? row.messages.find((x) => x.pinned) ?? end : null} />
         );
       })}
     </ul>
   );
 }
 
+const MessageRow = memo(function MessageRow({ view, m, first, gap, direct, divider, album, stamp }: {
+  view: MessageView; m: ThreadMsg; first: boolean; gap: boolean; direct: boolean; divider: boolean;
+  album: React.ReactNode; stamp: ThreadMsg | null;
+}) {
+  return (
+    <li className={cn("group flex flex-col", gap && "pt-2")}>
+      {divider ? <Divider /> : null}
+      <div className={cn("flex items-start gap-2", m.mine ? "justify-end pl-10" : "pr-10")}>
+        {!m.mine && !direct ? <span className="w-7 shrink-0 pt-[18px]">{first ? <Initials name={m.author} size={28} /> : null}</span> : null}
+        <div className={cn("flex min-w-0 max-w-[640px] flex-col", m.mine ? "items-end" : "items-start")}>
+          {!m.mine && first && !direct ? <span className="t12m pb-0.5 text-muted-foreground">{m.author}</span> : null}
+          {album ?? <Bubble th={view} m={m} />}
+          {stamp ? <Stamp m={stamp} /> : null}
+        </div>
+      </div>
+    </li>
+  );
+});
+
 const TILE = "size-full object-cover";
+
+const PhotoTile = memo(function PhotoTile({ th, m }: { th: MessageView; m: ThreadMsg }) {
+  return (
+    <div id={`msg-${m.id}`} className={cn("group/tile relative aspect-square overflow-hidden rounded-lg bg-surface2", th.t.focus_id === m.id && "ring-2 ring-primary/60")}>
+      <PhotoLink th={th} m={m} f={m.attachments[0]} className="block size-full" imgClass={TILE} />
+      <span className="absolute right-1 top-1"><MessageMenu th={th} m={m} tile /></span>
+      <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)]"><Reactions th={th} m={m} /></span>
+    </div>
+  );
+});
 
 /** Cụm ảnh gửi liền nhau (cả ảnh đang gửi): lưới ô vuông, mỗi ô vẫn là một tin nên có nút "…", cảm xúc và "Gửi lại" riêng. */
 function Album({ th, row }: { th: ThreadState; row: Row }) {
@@ -847,13 +878,7 @@ function Album({ th, row }: { th: ThreadState; row: Row }) {
         <p className="t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[18px] bg-primary px-3.5 py-[7px] text-primary-foreground"><Body text={lead.body} mine /></p>
       ) : null}
       <div className={cn("mt-1 grid max-w-full gap-1", two ? "w-[284px] grid-cols-2" : "w-[360px] grid-cols-3")} role="group" aria-label={`${count} ảnh`}>
-        {row.messages.map((m) => (
-          <div key={m.id} id={`msg-${m.id}`} className={cn("group/tile relative aspect-square overflow-hidden rounded-lg bg-surface2", th.t.focus_id === m.id && "ring-2 ring-primary/60")}>
-            <PhotoLink th={th} m={m} f={m.attachments[0]} className="block size-full" imgClass={TILE} />
-            <span className="absolute right-1 top-1"><MessageMenu th={th} m={m} tile /></span>
-            <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)]"><Reactions th={th} m={m} /></span>
-          </div>
-        ))}
+        {row.messages.map((m) => <PhotoTile key={m.id} th={th.view} m={m} />)}
         {row.outgoing.map((x) => (
           <div key={x.key} className="relative aspect-square overflow-hidden rounded-lg bg-surface2">
             <LocalPhoto file={x.file as File} className={cn(TILE, x.messageId === null && "opacity-60")} />

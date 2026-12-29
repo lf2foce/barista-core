@@ -1,10 +1,10 @@
 "use client";
 
 import { ChevronLeft, Files, MessageSquarePlus, PanelRight, Send, TriangleAlert, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { badgeText, isDirect, isRoom, preview, roomColor, roomInitials, splitInbox, stamp, talkItemFor, unreadSummary, type TalkItem } from "@/lib/talk";
-import type { OpenRef, ThreadBlockData } from "@/lib/types";
+import type { Input, OpenRef, ThreadBlockData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { IconTile, moduleIcon, moduleTint } from "@/components/icons";
 import { Initials, Spinner } from "@/components/primitives";
@@ -329,6 +329,12 @@ function ThreadDetail({ item }: { item: TalkItem }) {
     };
   }, [item.subject_kind, item.subject_id, openTarget]);
 
+  const openCard = useCallback((q: string, input: Input, title?: string) => {
+    void openTarget(q, input, title, false);
+    setFilesOpen(false);
+    setInspectorOpen(true);
+  }, [openTarget, setInspectorOpen]);
+
   const room = isRoom(item);
   const direct = isDirect(item);
   const title = item.title || state?.title || "Trao đổi";
@@ -394,11 +400,7 @@ function ThreadDetail({ item }: { item: TalkItem }) {
               block={state.block}
               fill
               jump={jump}
-              onOpenCard={(q, input, t) => {
-                void openTarget(q, input, t, false);
-                setFilesOpen(false);
-                setInspectorOpen(true);
-              }}
+              onOpenCard={openCard}
             />
             </ThreadHeadSlot.Provider>
           ) : error ? (

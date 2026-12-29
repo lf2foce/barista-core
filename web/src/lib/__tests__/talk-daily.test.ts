@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { talkUploadForm } from "../api";
 import { decodeBlock } from "../decode";
 import { connectAction, SseParser, signalAction, signalThreads } from "../sse";
-import { decodeInbox, fileSize, jumpTarget, mergeOlder, splitInbox, talkFileUrl, talkItemFor } from "../talk";
+import { decodeInbox, fileSize, jumpTarget, mergeOlder, reuseHistory, splitInbox, talkFileUrl, talkItemFor } from "../talk";
 
 // Trao đổi dùng hằng ngày (0115): giải mã dung thứ các trường mới, kênh báo tức thì, tách hộp tin, tin cũ tải thêm.
 
@@ -43,6 +43,21 @@ describe("kênh tức thì: chỉ gone là mất quyền", () => {
 });
 
 describe("khối trao đổi: trường mới", () => {
+  it("chỉ dùng lại tin giữ nguyên, tôn trọng đổi quyền, thu hồi, xoá và chuyển phòng", () => {
+    const prev = decodeBlock({ type: "thread", subject_kind: "talk.room", subject_id: "s", reaction_choices: ["👍"],
+      messages: [{ id: 1, body: "giữ" }, { id: 2, body: "sửa", can_edit: true }, { id: 3, body: "cũ" }, { id: 4, body: "xoá" }] });
+    if (prev.type !== "thread") throw new Error("không phải khối trao đổi");
+    const fresh = structuredClone(prev);
+    fresh.messages[1].can_edit = false;
+    fresh.messages[2] = { ...fresh.messages[2], body: "", recalled: true };
+    fresh.messages.pop();
+    const result = reuseHistory(prev, fresh);
+    expect(result).toEqual(fresh);
+    expect(result.messages[0]).toBe(prev.messages[0]);
+    expect(result.reaction_choices).toBe(prev.reaction_choices);
+    const other = { ...fresh, subject_id: "other" };
+    expect(reuseHistory(prev, other)).toBe(other);
+  });
   it("server cũ (không có trường mới) ⇒ mặc định an toàn", () => {
     const b = decodeBlock({ type: "thread", subject_kind: "crm.lead", subject_id: "s", messages: [{ id: 1, author: "An", body: "chào" }] });
     if (b.type !== "thread") throw new Error("không phải khối trao đổi");
