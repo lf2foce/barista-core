@@ -81,6 +81,10 @@ async def source() -> AsyncIterator[dict[str, Any]]:
     other = await _one(SOURCE_URL, "SELECT id FROM core.tenants WHERE name = 'Cửa hàng mẫu'")
     assert tid and other
     key = await plant_file(SOURCE_URL, files_dir, tid, b"%PDF-1.4 chuyen nha")
+    # cây thư mục (ADR 0303): gốc + con; trigger cấp quyền quản lý ở nguồn, sang đích phải chép nguyên chứ không cấp lại
+    await _run(SOURCE_URL, sql.SQL("""INSERT INTO core.folders (id, tenant_id, name, created_by)
+        SELECT gen_random_uuid(), {0}, 'Hồ sơ chung', user_id FROM core.memberships WHERE tenant_id = {0} AND active ORDER BY user_id LIMIT 1""").format(sql.Literal(tid)),
+        sql.SQL("INSERT INTO core.folders (id, tenant_id, parent_id, name, created_by) SELECT gen_random_uuid(), tenant_id, id, 'Báo giá', created_by FROM core.folders WHERE tenant_id = {}").format(sql.Literal(tid)))
     yield {"url": SOURCE_URL, "files_dir": files_dir, "tenant": tid, "other": other, "file": key}
     await _drop(SOURCE_URL)
     shutil.rmtree(files_dir, ignore_errors=True)
@@ -110,10 +114,11 @@ async def test_a_company_moves_to_an_empty_install_with_identical_content_and_no
     out = tmp_path / "goi"
     manifest = await _export(source, out)
     assert manifest["tables"]["core.memberships"]["rows"] > 5 and manifest["tables"]["ledger.postings"]["rows"] > 0
+    assert (manifest["tables"]["core.folders"]["rows"], manifest["tables"]["core.folder_grants"]["rows"]) == (2, 1)
     assert key in manifest["files"] and set(manifest["not_carried"]) == set(tenant_move.NOT_CARRIED)
     # mọi trigger mà lượt nạp phải quyết đều đã khai hợp lệ; mọi phép kiểm trạng thái cuối chạy được và nguồn sạch
     assert len(manifest["load_triggers"]) > 30 and all(t["action"] == "skip" and not t["problem"] for t in manifest["load_triggers"])
-    assert {"ledger.journals_balanced", "acct.receivables_match_receipts", "core.team_terms_match_members"} <= set(manifest["integrity"])
+    assert {"ledger.journals_balanced", "acct.receivables_match_receipts", "core.team_terms_match_members", "core.root_folders_have_manager"} <= set(manifest["integrity"])
     assert len(manifest["integrity"]) >= 10 and all(v["violations"] == 0 for v in manifest["integrity"].values()), manifest["integrity"]
 
     async def refused(bundle: Path, match: str, exc: type[BaseException] = tenant_move.Refused) -> None:
