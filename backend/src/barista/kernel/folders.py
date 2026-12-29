@@ -17,6 +17,10 @@ class Branch(Input):
     parent_id: UUID | None = field("Thư mục mẹ", None)
 
 
+class ListFolders(Branch):
+    tree: bool = field("Toàn bộ cây thấy được", False)
+
+
 class NewFolder(Branch):
     name: str = field("Tên thư mục", max_length=100)
 
@@ -40,8 +44,16 @@ async def _require(ctx: Ctx, folder: UUID, level: int) -> None:
 
 
 @m.query("folders", resource=None, title="Thư mục của tôi và được chia sẻ", agent="deny")
-async def folders(ctx: Ctx, inp: Branch) -> dict[str, Any]:
+async def folders(ctx: Ctx, inp: ListFolders) -> dict[str, Any]:
     """Đầu cây gồm cả các nhánh được chia riêng. Không lộ tên hoặc mã của cha mà người hỏi không thấy."""
+    if inp.tree:
+        rows = await ctx.all("""WITH rights AS MATERIALIZED (SELECT * FROM core.my_folder_roles())
+            SELECT f.id, f.name, p.folder_id AS parent_id, r.access_level, f.created_by=core.me() AS mine
+            FROM core.folders f JOIN rights r ON r.folder_id=f.id LEFT JOIN rights p ON p.folder_id=f.parent_id
+            ORDER BY lower(f.name), f.id""")
+        for row in rows:
+            row["role"] = _ROLES[row.pop("access_level")]
+        return {"folders": rows}
     if inp.parent_id is not None:
         await _require(ctx, inp.parent_id, 1)
     rows = await ctx.all("""WITH rights AS MATERIALIZED (SELECT * FROM core.my_folder_roles())
@@ -63,13 +75,23 @@ async def create_folder(ctx: Ctx, inp: NewFolder) -> dict[str, Any]:
     return {"folder_id": str(fid), "summary": f"Đã tạo thư mục {inp.name}"}
 
 
+class FolderPeople(Folder):
+    q: str = field("Tên hoặc email đồng nghiệp", "", max_length=320, audit=False)
+
+
 @m.query("folder_people", resource=None, title="Người và đội được chia sẻ thư mục", agent="deny")
-async def folder_people(ctx: Ctx, inp: Folder) -> dict[str, Any]:
+async def folder_people(ctx: Ctx, inp: FolderPeople) -> dict[str, Any]:
     await _require(ctx, inp.folder_id, 3)
+    if inp.q:
+        matches = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id=u.id
+            WHERE x.tenant_id=core.tenant() AND x.active AND u.id<>core.me()
+              AND strpos(core.vn_fold(u.name || ' ' || u.email),core.vn_fold(%s))>0
+            ORDER BY lower(u.name),u.email LIMIT 10""", (inp.q,)) if len(inp.q.strip()) >= 2 else []
+        return {"matches": matches}
     rows = await ctx.all("""WITH RECURSIVE path AS (
         SELECT id,name,parent_id FROM core.folders WHERE id=%s
         UNION ALL SELECT f.id,f.name,f.parent_id FROM core.folders f JOIN path p ON p.parent_id=f.id)
-        SELECT p.id AS folder_id, p.name AS folder, g.user_id, u.email, g.team_id, coalesce(u.name,t.name) AS name, g.access_level
+        SELECT p.id AS folder_id, p.name AS folder, g.user_id, g.user_id=core.me() AS self, u.email, g.team_id, coalesce(u.name,t.name) AS name, g.access_level
         FROM path p JOIN core.folder_grants g ON g.folder_id=p.id
         LEFT JOIN core.users u ON u.id=g.user_id LEFT JOIN core.teams t ON t.id=g.team_id
         ORDER BY p.id, name, g.id""", (inp.folder_id,))

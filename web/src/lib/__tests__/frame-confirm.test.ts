@@ -15,3 +15,11 @@ it("keeps undo in Files, and confirms transfer and permanent deletion in the hos
   expect(ask("purge")?.effect).toContain("Không thể khôi phục");
   expect(ask("handover")?.effect).toContain("mất quyền");
 });
+
+it("confirms access changes even for commands marked reversible", () => {
+  const form = { confirm: "none" };
+  expect(frameConfirmation("core.share_folder", { role: "manager", email: "lan@example.com" }, form)?.effect).toContain("lan@example.com");
+  expect(frameConfirmation("core.share_folder", { role: "remove" }, form)?.effect).toContain("thư mục mẹ");
+  expect(frameConfirmation("core.place_document", { remove: true }, form)?.effect).toContain("nhận xét");
+  expect(frameConfirmation("core.place_document", {}, form)?.effect).toContain("phiên bản");
+});

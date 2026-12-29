@@ -208,6 +208,10 @@ async def session_key() -> bytes:
     return db._session_key
 
 
+# Chỉ dùng trong lúc dựng một bản xem. Không kế thừa sang tác vụ khác hoặc người khác.
+_folder_render: ContextVar[tuple[Any, Principal, str, str] | None] = ContextVar("folder_render", default=None)
+
+
 def claims_of(p: Principal) -> dict[str, Any]:
     """Những gì RLS cần biết về người gọi — đúng tám biến phiên cũ, giờ là một JSON ký."""
     return {
@@ -224,7 +228,11 @@ def claims_of(p: Principal) -> dict[str, Any]:
 
 async def signed_claims(conn: Conn, p: Principal) -> tuple[str, str, int]:
     """(claims JSON, chữ ký, giờ ký) cho ``core.open_session`` — chữ ký gắn với backend của ĐÚNG kết nối này."""
-    claims = json.dumps(claims_of(p), separators=(",", ":"), sort_keys=True)
+    values = claims_of(p)
+    scope = _folder_render.get()
+    if scope and scope[0] is asyncio.current_task() and scope[1] is p:
+        values.update(folder_kind=scope[2], folder_doc=scope[3])
+    claims = json.dumps(values, separators=(",", ":"), sort_keys=True)
     ts = int(time.time())   # giờ ký: DB từ chối chữ ký lệch quá 5 phút ⇒ không dùng lại được ở giao dịch sau trên cùng backend
     mac = hmac.new(await session_key(), f"{claims}:{conn.info.backend_pid}:{ts}".encode(), hashlib.sha256).hexdigest()
     return claims, mac, ts

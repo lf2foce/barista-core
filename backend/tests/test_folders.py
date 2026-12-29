@@ -23,6 +23,9 @@ async def test_only_the_shared_branch_is_visible_and_an_editor_cannot_elevate(wh
     root = await create(lan)
     child = await create(lan, root)
     sibling = await create(lan, root)
+    matches = (await q(lan, "core.folder_people", folder_id=child, q=minh.email))["matches"]
+    assert [m["email"] for m in matches] == [minh.email]
+    assert not (await q(lan, "core.folder_people", folder_id=child, q=other.email))["matches"]
     await ok(lan, "core.share_folder", folder_id=child, email=minh.email.upper())
     assert (await visible(minh))[child] == "viewer"
     for person, expected in ((lan, True), (minh, False), (other, False)):

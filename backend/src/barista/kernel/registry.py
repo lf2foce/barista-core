@@ -560,8 +560,20 @@ class AppUI:
 APP_UIS: dict[str, AppUI] = {}
 # Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
 FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
+    "sheet_preview", "folders", "folder_people", "share_folder", "create_folder", "place_document",
     "team_folders", "create_team_folder", "drop_team_folder", "place_in_team", "document_history", "restore_document", "document_bin", "document_life",
     "documents", "document_page", "document_original", "shared_with_me", "shared_by_me", "unshare_document", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
+
+
+def allow_frame(module: Module, *names: str) -> None:
+    """Module cung cấp chỉ mở được thao tác của chính nó, sau khi đã khai báo."""
+    global FRAME_OPS
+    keys = {f"{module.key}.{name}" for name in names}
+    if any(key not in OPS or OPS[key].module != module.key or OPS[key].internal for key in keys):
+        raise ValueError("Chỉ được mở thao tác công khai của chính module")
+    FRAME_OPS = FRAME_OPS.union(keys)
+
+
 APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -590,6 +602,7 @@ class DocumentKind:
     ext: str = ""
     start: str = ""
     managed: tuple[str, str] | None = None
+    folder_download: bool = False
 
 
 DOCUMENTS: dict[str, DocumentKind] = {}
@@ -1034,6 +1047,7 @@ def validate() -> None:
     sản): phần đó coi như tắt mãi (``packs.missing`` trả gói thiếu; ``admin.set_pack`` không bật được gói không cài) — lõi vẫn chạy. Gõ sai khoá
     trong ``needs`` bắt ở ``tests/test_meta.py`` (bản cài đủ gói của repo: ``needs`` ⊆ gói đã nạp)."""
     bad = []
+    bad += [f"giao diện {frame.key}: {op} chưa được mở cho khung" for frame in APP_UIS.values() for op in frame.uses if op not in FRAME_OPS]
     bad += [f"module {m}: gói {p} lạ" for m, p in MODULE_PACK.items() if p not in PACKS]
     bad += [f"tệp của hồ sơ: {k} chưa khai m.subject (Module.record_files chỉ cho đối tượng đã khai)" for k in RECORD_FILES if k not in SUBJECTS]
     bad += [f"loại tài liệu {d.kind}: {d.copy} phải là truy vấn đã khai của module {d.module} (Module.document copy=)" for d in DOCUMENTS.values()
@@ -1489,9 +1503,10 @@ class Module:
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
-    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = "", managed: tuple[str, str] | None = None):
+    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = "", managed: tuple[str, str] | None = None, folder_download: bool = False):
         """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
         ``managed=(table, title_column)`` (2.41): bảng riêng trong schema module, khoá id, tenant_id, owner_id, version, trashed_at.
+        ``folder_download`` (2.42): cho người chỉnh sửa thư mục tải tệp nguyên trạng. Mặc định tắt.
         Gói tự lọc bản trong thùng rác khi đọc. Gói cung cấp versions và restore, giữ dữ liệu theo dạng gốc.
         Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?, customer?}``: chỉ tài liệu
         người đó thấy, mới sửa trước. ``stamp`` đổi khi nội dung đổi; ``mine`` = họ là người giữ (được gửi ra ngoài không cần quyền riêng).
@@ -1510,7 +1525,7 @@ class Module:
         find = f"documents_{kind.split('.')[1]}"
         if managed is not None and (seen_by or len(managed) != 2 or not all(KEY.fullmatch(x) for x in managed)):
             raise ValueError("Chỉ tài liệu riêng có bảng và cột tên hợp lệ mới dùng vòng đời chung")
-        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start, managed)
+        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start, managed, folder_download)
         return self.query(find, resource=None, title=f"Tài liệu: {label}", internal=True, agent="deny", family="document")
 
     def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = (), visits: tuple[str, ...] = ()) -> str:
@@ -1521,7 +1536,8 @@ class Module:
         ``uses`` (2.34): thao tác của LÕI mà khung được gọi thêm — chỉ những thao tác lõi đã mở cho khung (``FRAME_OPS``: chia sẻ tài liệu).
         ``visits`` (2.34): tên miền ngoài mà khung được nhờ Web mở ở thẻ mới (``{type: "barista.visit", url}``, chỉ https, đúng từng tên miền) — vd lối tắt tới Google Drive.
         Trả khoá ``"<module>.<key>"`` để truyền vào ``ui.b_frame(...)``."""
-        if bad := [u for u in uses if u not in FRAME_OPS]:
+        # Gói cung cấp có thể nạp sau gói dùng. Kiểm đủ mọi tên ở validate() trước khi chạy.
+        if bad := [u for u in uses if u.startswith("core.") and u not in FRAME_OPS]:
             raise ValueError(f"giao diện {self.key}.{key}: lõi không mở cho khung các thao tác {bad}")
         if bad := [v for v in visits if not re.fullmatch(r"([a-z0-9-]+\.)+[a-z]{2,}", v)]:
             raise ValueError(f"giao diện {self.key}.{key}: tên miền không hợp lệ {bad}")

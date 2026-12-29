@@ -80,6 +80,7 @@ export function AppFrameBlock({
   const error = loaded.src === block.src ? loaded.error : null;
   // Dùng nhãn từ lần đọc của chính khung. Không in cả payload (ảnh, mã kết nối…) ra hộp hỏi.
   const binTitles = useRef(new Map<string, string>());
+  const branchTitles = useRef(new Map<string, string>());
   const folderTitles = useRef(new Map<string, string>());
   const waiting = useRef(false);
   const [confirming, setConfirming] = useState<PendingConfirm | null>(null);
@@ -218,6 +219,10 @@ export function AppFrameBlock({
               binTitles.current.clear();
               for (const t of data.output.items) binTitles.current.set(t.kind + "/" + t.id, t.title);
             }
+            if (name === "core.folders") {
+              branchTitles.current.clear();
+              for (const f of data.output.folders) branchTitles.current.set(f.id, f.name);
+            }
             if (name === "core.team_folders") {
               folderTitles.current.clear();
               for (const f of data.output.folders) folderTitles.current.set(f.id, f.team + " · " + f.name);
@@ -231,7 +236,8 @@ export function AppFrameBlock({
         const formRes = await fetch(`/api/core/v1/forms/${encodeURIComponent(name)}`, { cache: "no-store" });
         if (!formRes.ok) throw new Error("Không đọc được yêu cầu xác nhận. Vui lòng thử lại.");
         const prompt = frameConfirmation(name, input, await formRes.json());
-        const target = name === "core.drop_team_folder" ? folderTitles.current.get(String(input.folder_id)) :
+        const target = name === "core.share_folder" || name === "core.place_document" ? branchTitles.current.get(String(input.folder_id)) :
+          name === "core.drop_team_folder" ? folderTitles.current.get(String(input.folder_id)) :
           name === "core.document_life" && input.action === "purge" ? binTitles.current.get(String(input.kind) + "/" + String(input.id)) : null;
         if (prompt && !(await askHostConfirm(id, name, prompt.title, target ? target + " — " + prompt.effect : prompt.effect, input))) {
           reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });

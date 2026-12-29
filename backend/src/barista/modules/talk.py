@@ -220,7 +220,7 @@ async def _block(ctx: Ctx, kind: str, sid: UUID, subj: dict[str, Any], *, before
                 e["actions"] += row.get("actions") or []
                 e["marks"] += row.get("marks") or []
     writer = ctx.p.can("talk", "write")
-    can_post = writer and not _closed(kind, subj)
+    can_post = writer and not _closed(kind, subj) and subj.get("can_comment", True)
     unread = sum(1 for x in msgs if x["id"] > last_read and x["author_id"] != me and x["recalled_at"] is None)
     title = subj["title"]
 
@@ -341,6 +341,42 @@ class MessagesIn(SubjectIn):
     messages: list[MessageBrief]
 
 
+class DocumentThread(Input):
+    item_id: UUID = field("Tài liệu trong thư mục")
+    before: int | None = field("Trước tin", None, ge=1)
+
+
+@m.query("document_comments", resource="talk", title="Nhận xét trong thư mục", agent="deny")
+async def document_comments(ctx: Ctx, inp: DocumentThread) -> dict[str, Any]:
+    """Khung Tệp chỉ được đọc trao đổi trên vị trí chung còn hiệu lực, không có quyền đọc phòng chat."""
+    subj = await _subject(ctx, "core.folder_item", inp.item_id)
+    if not subj:
+        raise NotFound("Không thấy tài liệu trong thư mục")
+    block = await _block(ctx, "core.folder_item", inp.item_id, subj, before=inp.before)
+    return {"can_post": block["can_post"], "has_more": block["has_more"],
+            "messages": [{k: x[k] for k in ("id", "author", "body", "at", "recalled", "mentions_me")} for x in block["messages"]]}
+
+
+class DocumentComment(Input):
+    item_id: UUID = field("Tài liệu trong thư mục")
+    body: str = field("Nhận xét", max_length=3000, audit=False)
+    anchor: str = field("Vị trí", "", max_length=80, audit=False)
+    mentions: list[str] = field("Nhắc tên", [], max_length=10, audit=False)
+
+
+@m.command("comment_document", resource="talk", subject=("core.folder_item", "item_id"), title="Gửi nhận xét", agent="deny",
+           reversible="Có thể thu hồi tin trong trao đổi")
+async def comment_document(ctx: Ctx, inp: DocumentComment) -> dict[str, Any]:
+    """Nhắc tên chỉ thông báo tới người có quyền, không chia thêm tài liệu."""
+    if not inp.body.strip():
+        raise Invalid("Cần nhập nhận xét")
+    body = f"{inp.anchor} · {inp.body}" if inp.anchor else inp.body
+    return await _deliver(ctx, "core.folder_item", inp.item_id, body, inp.mentions, None, None)
+
+
+registry.allow_frame(m, "document_comments", "comment_document")
+
+
 class Post(Input):
     subject_kind: str = field("Loại đối tượng", hidden=True)
     subject_id: UUID = field("Đối tượng", hidden=True)
@@ -363,6 +399,8 @@ async def _deliver(ctx: Ctx, kind: str, sid: UUID, body: str, mentions: list[str
     subj = await _subject(ctx, kind, sid)
     if subj is None:
         raise NotFound("Không thấy hồ sơ / khách này (hoặc bạn không có quyền xem)")
+    if not subj.get("can_comment", True):
+        raise Denied("Bạn chỉ được xem tài liệu này")
     if _closed(kind, subj):
         raise Invalid(f"{subj['title']} không còn làm trong công ty — không gửi tin riêng được nữa")
     card = _check_card(card) if card else None

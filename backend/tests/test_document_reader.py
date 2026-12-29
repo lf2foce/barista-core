@@ -266,3 +266,43 @@ async def test_attended_authoring_can_request_local_settings_but_does_not_grant_
 
     monkeypatch.setitem(registry.OPS, op.name, replace(op, agent="allow", prepare=unrelated))
     assert (await executor.run(p, op.name, args, attended=True)).status == "denied"
+
+
+async def test_folder_reader_keeps_live_word_when_writer_leaves_then_stops(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b, c = await who("sale1"), await who("sale2"), await who("sale3")
+    tag = uuid.uuid4().hex[:12]
+    doc = await _typed(a, tag, "PRIVATE_ORIGINAL")
+    root = (await ok(a, "core.create_folder", name="Chung"))["folder_id"]
+    await ok(a, "core.place_document", folder_id=root, **doc)
+    assert not await _find(b, tag)
+    await ok(a, "core.share_folder", folder_id=root, email=b.email)
+    await ok(a, "core.share_folder", folder_id=root, email=c.email, role="manager")
+    item = (await q(b, "core.document_access", **doc))["folder_item"]
+    comment = dict(item_id=item, anchor="Trang 2", body="Xem lại", mentions=[b.email])
+    assert not (await executor.run(b, "talk.comment_document", comment)).ok
+    assert not (await executor.run(c, "talk.comment_document", {**comment, "mentions": [(await who("admin")).email]})).ok
+    await ok(c, "talk.comment_document", **comment)
+    thread = await q(b, "talk.document_comments", item_id=item)
+    assert not thread["can_post"] and thread["messages"][0]["mentions_me"]
+    assert thread["messages"][0]["body"] == "Trang 2 · Xem lại"
+    await ok(a, "word.rename", document_id=doc["id"], title="Mới " + tag)
+    row, = await _find(b, tag)
+    assert row["title"] == "Mới " + tag and row["scope"] == "shared"
+
+    async def view(*_: Any) -> bytes:
+        return PDF
+    monkeypatch.setattr(convert, "to_pdf", view)
+    ref = _ref(row)
+    try:
+        await owner_val("UPDATE core.memberships SET active=false WHERE tenant_id=%s AND user_id=%s RETURNING user_id", (a.tenant_id, a.user_id))
+        assert (await q(b, "core.document_page", **doc))["pages"] == 2
+        assert "A-0610" in (await q(b.as_agent(), "core.read_document", **ref))["text"]
+        for name, args in (("word.document_copy", {"document_id": doc["id"]}), ("word.view", {"document_id": doc["id"]}), ("core.document_original", doc)):
+            assert not (await executor.query(b, name, args)).ok
+        await ok(c, "core.share_folder", folder_id=root, email=b.email, role="remove")
+        assert not await _find(b, tag)
+        assert not (await executor.query(b, "talk.document_comments", {"item_id": item})).ok
+        assert (await executor.query(b, "core.document_page", doc)).status == "not_found"
+        assert (await executor.query(b.as_agent(), "core.read_document", ref)).status == "not_found"
+    finally:
+        await owner_val("UPDATE core.memberships SET active=true WHERE tenant_id=%s AND user_id=%s RETURNING user_id", (a.tenant_id, a.user_id))

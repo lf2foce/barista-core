@@ -34,7 +34,7 @@ from pydantic import BaseModel
 from pydantic import Field as PField
 
 from barista import pageshot
-from barista.db import db
+from barista.db import _folder_render, db
 from barista.kernel import (
     auth,
     company_settings,
@@ -47,6 +47,7 @@ from barista.kernel import (
     packs,
     registry,
     sharing_page,
+    sheet_preview,
     story,
 )
 from barista.kernel.clock import shown, zone
@@ -218,7 +219,13 @@ async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
         """SELECT d.doc_kind, d.doc_id, array_agg(d.folder_id ORDER BY d.folder_id) AS folders
            FROM core.team_documents d JOIN core.team_folders f ON f.id=d.folder_id
            WHERE d.shared_by=core.me() GROUP BY 1, 2""")}
-    return {"documents": [{**r, "in_groups": groups.get((r["kind"], r["id"]), []), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
+    placed = {}
+    for item in await ctx.all("""SELECT id,folder_id,doc_kind,doc_id FROM core.folder_items
+                                 WHERE added_by=core.me() AND doc_id=ANY(%s::uuid[])""", ([r["id"] for r in rows],)):
+        key = item["doc_kind"], str(item["doc_id"])
+        groups.setdefault(key, []).append(item["folder_id"])
+        placed[key] = {"folder_item": str(item["id"]), "folder_id": str(item["folder_id"])}
+    return {"documents": [{**r, **placed.get((r["kind"], r["id"]), {}), "in_groups": groups.get((r["kind"], r["id"]), []), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
             "next": {"at": rows[-1]["updated_at"], "kind": rows[-1]["kind"], "id": rows[-1]["id"]} if more and rows else None,
             "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start, "managed": bool(d.managed)} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
             "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
@@ -411,11 +418,75 @@ async def restore_document(ctx: Ctx, inp: RestoreVersion) -> dict[str, Any]:
     return dict(await ctx.call(f"{d.module}.restore", document_id=inp.id, version=inp.version))
 
 
+class Placement(DocRef):
+    folder_id: UUID = field("Thư mục")
+    remove: bool = field("Gỡ khỏi thư mục", False)
+
+
+@m.command("place_document", resource=None, title="Xếp tài liệu vào thư mục", agent="deny", subject=("core.folder", "folder_id"),
+           reversible="Người quản lý có thể gỡ khỏi thư mục, bản riêng vẫn còn")
+async def place_document(ctx: Ctx, inp: Placement) -> dict[str, Any]:
+    from barista.kernel.folders import _require
+
+    await _require(ctx, inp.folder_id, 3 if inp.remove else 2)
+    args = (inp.folder_id, inp.kind, inp.id)
+    if inp.remove:
+        if not await ctx.exec("DELETE FROM core.folder_items WHERE folder_id=%s AND doc_kind=%s AND doc_id=%s", args):
+            raise NotFound("Không thấy tài liệu trong thư mục")
+        return {"summary": "Đã gỡ tài liệu và trao đổi khỏi thư mục"}
+    doc, table, title = _managed(ctx, inp.kind)
+    # Chỉ module đã cài quy tắc dựng bản xem và đồng bộ vòng đời. Khoá bản gốc trong lúc xếp.
+    if doc.seen_by or not await ctx.val("""SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(%s)
+            AND tgname='sync_folder_item' AND tgenabled<>'D'""", (f"{doc.module}.{doc.managed[0] if doc.managed else ''}",)):
+        raise Invalid("Loại tài liệu này chưa thể chia theo thư mục")
+    row = await ctx.one(sql.SQL("""SELECT {} AS title,updated_at,(to_jsonb(d)->>'version')::integer AS revision FROM {} AS d WHERE id=%s AND owner_id=core.me()
+            AND trashed_at IS NULL AND to_jsonb(d)->>'subject_id' IS NULL AND to_jsonb(d)->>'customer_id' IS NULL FOR UPDATE""").format(title, table), (inp.id,))
+    if row is None or not await _one(ctx, inp.kind, inp.id, ctx.p):
+        raise Invalid("Chỉ thêm tài liệu của bạn, chưa gắn hồ sơ hoặc khách hàng")
+    if not await ctx.exec("""INSERT INTO core.folder_items(folder_id,doc_kind,doc_id,title,updated_at,revision)
+            VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", (*args, row["title"], row["updated_at"], row["revision"])):
+        raise Conflict("Tài liệu đã ở trong một thư mục. Hãy gỡ ở đó trước.")
+    return {"summary": "Đã thêm tài liệu vào thư mục"}
+
+
+_FOLDER_ROWS: LiteralString = """
+    SELECT i.id, i.created_at, i.doc_kind, i.doc_id, i.added_by AS shared_by,
+           f.name AS note, i.folder_id, i.title, i.updated_at, i.revision, r.access_level
+      FROM core.folder_items i JOIN core.folders f ON f.id=i.folder_id
+      JOIN core.my_folder_roles() r ON r.folder_id=i.folder_id
+"""
+
+
+def _folder_row(ctx: Ctx, item: dict[str, Any]) -> dict[str, Any] | None:
+    kind = item["doc_kind"]
+    d = registry.DOCUMENTS.get(kind)
+    if not d or d.seen_by or not d.managed or (_off(kind, ctx.p) and not company_settings.on(ctx.p.settings, KEEP)):
+        return None
+    return {"kind": kind, "id": str(item["doc_id"]), "title": item["title"], "label": d.label,
+            "stamp": str(item["updated_at"].timestamp()), "updated_at": item["updated_at"],
+            "ext": d.ext or item["title"].rpartition(".")[2].lower(), "mine": item["shared_by"] == ctx.p.user_id,
+            "via": str(item["shared_by"]), "from": item["note"], "open": None, "about": "", "source": "",
+            "state": "", "hold": "", "folder_item": str(item["id"]), "folder_id": str(item["folder_id"]), "folder_level": item["access_level"], "revision": item["revision"], "download": d.folder_download and item["access_level"] >= 2,
+            "off": bool(_off(kind, ctx.p)), "shared_at": item["created_at"]}
+
+
+@m.subject("core.folder_item", "Tài liệu trong thư mục")
+async def folder_item(ctx: Ctx, inp: registry.SubjectRef) -> dict[str, Any]:
+    row = await ctx.one(_FOLDER_ROWS + " WHERE i.id=%s", (inp.subject_id,))
+    if not row or not _folder_row(ctx, row):
+        raise NotFound("Không thấy tài liệu")
+    return {"title": row["title"], "owner_id": row["shared_by"], "team_id": None, "state": "active", "open": None,
+            "can_comment": row["access_level"] >= 2}
+
+
 @m.query("document_access", resource=None, title="Tôi xem tài liệu này bằng đường nào", agent="deny")
 async def document_access(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     """Thấy bằng quyền của mình, hoặc một đồng nghiệp đang chia cho mình và họ còn thấy nó. ``via`` = người mà bản xem được dựng bằng quyền của họ."""
     if (doc := await _one(ctx, inp.kind, inp.id, ctx.p)) is not None:
         return {**doc, "via": str(ctx.p.user_id), "from": ""}
+    item = await ctx.one(_FOLDER_ROWS + " WHERE i.doc_kind=%s AND i.doc_id=%s", (inp.kind, inp.id))
+    if item and (current := _folder_row(ctx, item)):
+        return current
     for s in await ctx.all("""SELECT s.shared_by, u.name FROM (""" + _RECEIVED + """) s JOIN core.users u ON u.id = s.shared_by
                               WHERE s.doc_kind = %s AND s.doc_id = %s ORDER BY s.created_at DESC""", (inp.kind, inp.id)):
         who = await ctx.principal_of(s["shared_by"])
@@ -438,17 +509,26 @@ async def _render(who: Principal, kind: str, doc_id: UUID, *, original: bool) ->
     return r.output
 
 
-async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: bool) -> dict[str, Any]:
-    """Bản cố định (module không tự dựng bản xem ⇒ lõi dựng từ tệp gốc), bằng quyền của ``via`` (chính mình, hoặc người đã chia — nơi gọi vừa kiểm lượt chia ở ``document_access``)."""
+async def _source(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: bool, folder: bool = False) -> dict[str, Any]:
+    """Thư mục dùng chính người đọc cho đúng tài liệu. Chỉ lượt chia trực tiếp cũ còn cần người chia."""
     who: Principal | None = p
-    if via != p.user_id:
+    if not folder and via != p.user_id:
         async with db.tenant_tx(p, read_only=True) as conn:
             who = await auth.load(conn, p.tenant_id, user_id=via)
     if who is None:
         raise NotFound("Người chia sẻ không còn làm ở công ty này")
     if p.via == "agent" and via != p.user_id:
         who = who.as_agent()
-    got = await _render(who, kind, doc_id, original=original)
+    if folder:
+        with _folder_render.set((asyncio.current_task(), who, kind, str(doc_id))):
+            got = await _render(who, kind, doc_id, original=original)
+    else:
+        got = await _render(who, kind, doc_id, original=original)
+    return got
+
+
+async def _copy(p: Principal, kind: str, doc_id: UUID, via: UUID, *, original: bool, folder: bool = False) -> dict[str, Any]:
+    got = await _source(p, kind, doc_id, via, original=original, folder=folder)
     o = got.get("original")
     view = got.get("view") or (await viewable(o["filename"], o["content_type"], base64.b64decode(o["data_b64"])) if o else None)
     return {"title": got["title"], "view": view, "original": o if original else None, "unfilled": int(got.get("unfilled") or 0)}
@@ -544,37 +624,71 @@ async def prepare_page(prep: Prep, inp: PageIn) -> dict[str, Any]:
     async def view() -> _View:
         if (kept := _views.get(key)) is not None:
             return kept
-        got = (await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=False))["view"]
+        got = (await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=False, folder=bool(doc.get("folder_item"))))["view"]
         if got is None:
             raise Invalid("Loại tệp này chưa xem được ở đây. Mời tải về để xem.")
         made = _View(got["content_type"], base64.b64decode(got["data_b64"]))
         _views.put(key, made, len(made.data))
         return made
     img, count, size = await _page(key, view(), inp.page)
-    return {"document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at", "state", "off")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
+    return {"branch": doc.get("folder_item"), "stamp": doc["stamp"], "document": {k: doc[k] for k in ("id", "kind", "title", "label", "mine", "from", "open", "updated_at", "state", "off")}, "page": inp.page, "pages": count, "width": size[0], "height": size[1],
             "image": "data:image/webp;base64," + base64.b64encode(img).decode()}
 
 
 @m.query("document_page", resource=None, title="Xem một trang của tài liệu", prepare=prepare_page, agent="deny")
 async def document_page(ctx: Ctx, inp: PageIn) -> dict[str, Any]:
     """Ảnh một trang của bản ĐANG LÀM: tài liệu của mình, hoặc của đồng nghiệp đang chia cho mình."""
-    return ctx.prepared
+    result = dict(ctx.prepared)
+    branch, stamp = result.pop("branch"), result.pop("stamp")
+    if branch:
+        current = await ctx.call("core.document_access", kind=inp.kind, id=inp.id)
+        if current.get("folder_item") != branch or current["stamp"] != stamp:
+            raise Conflict("Nội dung hoặc quyền truy cập đã thay đổi. Hãy mở lại tài liệu.")
+    return result
+
+
+class SheetWindow(DocRef):
+    sheet: int = field("Trang tính", 0, ge=0, le=999)
+    row: int = field("Dòng đầu", 1, ge=1, le=1048576)
+    col: int = field("Cột đầu", 1, ge=1, le=16384)
+
+
+async def prepare_sheet(prep: Prep, inp: SheetWindow) -> dict[str, Any]:
+    doc = await prep.query("core.document_access", kind=inp.kind, id=inp.id)
+    if not registry.DOCUMENTS[inp.kind].folder_download or doc["ext"] != "xlsx":
+        raise Invalid("Chỉ hỗ trợ tệp XLSX tải lên")
+    got = await _source(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=False, folder=bool(doc.get("folder_item")))
+    data = base64.b64decode(got["original"]["data_b64"])
+    return {"stamp": doc["stamp"], "grid": await asyncio.to_thread(sheet_preview.grid, data, inp.sheet, inp.row, inp.col)}
+
+
+@m.query("sheet_preview", resource=None, title="Xem trang tính", prepare=prepare_sheet, agent="deny")
+async def preview_sheet(ctx: Ctx, inp: SheetWindow) -> dict[str, Any]:
+    """Kiểm lại quyền và đúng phiên bản sau khi đọc bảng tính."""
+    current = await ctx.call("core.document_access", kind=inp.kind, id=inp.id)
+    if current["stamp"] != ctx.prepared["stamp"]:
+        raise Conflict("Bảng tính đã thay đổi, hãy mở lại")
+    return dict(ctx.prepared["grid"])
 
 
 async def prepare_original(prep: Prep, inp: DocRef) -> dict[str, Any]:
     doc = await prep.query("core.document_access", kind=inp.kind, id=inp.id)
-    if doc["via"] != str(prep.p.user_id):
+    if doc["via"] != str(prep.p.user_id) and not (doc.get("folder_level", 0) >= 2 and registry.DOCUMENTS[inp.kind].folder_download):
         raise Denied("Đồng nghiệp chia sẻ để bạn xem. Cần tệp thì nhờ họ gửi.")
-    got = await _copy(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=True)
-    if got["original"]:
-        return dict(got["original"])
-    return {"filename": _stem(got["title"]) + _EXT[got["view"]["content_type"]], **got["view"]}
+    got = await _source(prep.p, inp.kind, inp.id, UUID(doc["via"]), original=True, folder=bool(doc.get("folder_item")))
+    if got.get("original"):
+        return {"file": got["original"], "folder_item": doc.get("folder_item"), "stamp": doc["stamp"]}
+    return {"file": {"filename": _stem(got["title"]) + _EXT[got["view"]["content_type"]], **got["view"]}, "folder_item": None}
 
 
 @m.query("document_original", resource=None, title="Tải tài liệu về máy", prepare=prepare_original, agent="deny")
 async def document_original(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
-    """Tệp gốc của tài liệu người hỏi tự thấy (không qua lượt chia của người khác), kể cả khi gói soạn ra nó đã tắt."""
-    return ctx.prepared
+    """Bản gốc của chính mình hoặc tệp tải lên mà thư mục còn cho phép sửa."""
+    if ctx.prepared["folder_item"]:
+        current = await ctx.call("core.document_access", kind=inp.kind, id=inp.id)
+        if not current.get("download") or current["folder_item"] != ctx.prepared["folder_item"] or current["stamp"] != ctx.prepared["stamp"]:
+            raise Denied("Nội dung hoặc quyền tải đã thay đổi. Hãy mở lại tài liệu.")
+    return dict(ctx.prepared["file"])
 
 
 # ── Chia sẻ ──
@@ -961,20 +1075,32 @@ async def shared_with_me(ctx: Ctx, inp: SharedIn) -> dict[str, Any]:
     whos: dict[UUID, Principal | None] = {}
 
     async def look(rows: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+        direct = [r for r in rows if not r["branch"]]
         seen: dict[tuple[UUID, str, str], dict[str, Any]] = {}
-        for by, kind in {(r["shared_by"], r["doc_kind"]) for r in rows if r["doc_kind"] in registry.DOCUMENTS}:
+        for by, kind in {(r["shared_by"], r["doc_kind"]) for r in direct if r["doc_kind"] in registry.DOCUMENTS}:
             if by not in whos:
                 whos[by] = await ctx.principal_of(by)
             if (who := whos[by]) is not None:
-                seen |= {(by, kind, d["id"]): d for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in rows if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=FIND_MAX, **ask)}
-        return [{**d, "mine": r["shared_by"] == ctx.p.user_id, "open": d["open"] if r["shared_by"] == ctx.p.user_id else None, "about": "", "from": "" if r["shared_by"] == ctx.p.user_id else r["name"], "note": r["note"], "shared_at": r["at"]} if (d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"])))) else None for r in rows]
+                seen |= {(by, kind, d["id"]): d for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in direct if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=FIND_MAX, **ask)}
+        def branch(r: dict[str, Any]) -> dict[str, Any] | None:
+            item = _folder_row(ctx, r)
+            if not item or inp.source or (inp.type and item["ext"] not in TYPES[inp.type]):
+                return None
+            return item
 
-    docs, more = await _book(ctx, """SELECT DISTINCT ON (s.shared_by, s.doc_kind, s.doc_id) s.id, s.created_at AS at, s.doc_kind, s.doc_id, s.shared_by, s.note, u.name
-                                     FROM (""" + _RECEIVED + """) s JOIN core.users u ON u.id=s.shared_by
+        return [branch(r) if r["branch"] else {**d, "mine": r["shared_by"] == ctx.p.user_id, "open": d["open"] if r["shared_by"] == ctx.p.user_id else None, "about": "", "from": "" if r["shared_by"] == ctx.p.user_id else r["name"], "note": r["note"], "shared_at": r["at"]} if (d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"])))) else None for r in rows]
+
+    docs, more = await _book(ctx, """SELECT DISTINCT ON (s.shared_by, s.doc_kind, s.doc_id) s.id, s.created_at AS at, s.doc_kind, s.doc_id, s.shared_by, s.note, u.name,
+                                            s.branch,s.folder_id,s.title,s.updated_at,s.access_level,s.revision,s.created_at
+                                     FROM (SELECT h.*,NULL::text AS title,NULL::timestamptz AS updated_at,NULL::integer AS revision,NULL::smallint AS access_level,false AS branch
+                                           FROM (""" + _RECEIVED + """) h
+                                           UNION ALL SELECT b.*, true FROM (""" + _FOLDER_ROWS + """) b
+                                           WHERE strpos(core.vn_fold(b.title),core.vn_fold(%(q)s))>0) s
+                                     LEFT JOIN core.users u ON u.id=s.shared_by
                                      WHERE CASE WHEN %(folder)s::uuid IS NULL THEN s.shared_by<>core.me() ELSE s.folder_id=%(folder)s END
                                      AND (%(refs)s::text[] IS NULL OR s.doc_kind || '|' || s.doc_id = ANY(%(refs)s))
-                                     ORDER BY s.shared_by, s.doc_kind, s.doc_id, s.created_at DESC, s.id DESC""",
-                             {"folder": inp.folder_id, "refs": None if inp.refs is None else [f"{r.kind}|{r.id}" for r in inp.refs]}, inp, look, whole=inp.refs is not None)
+                                     ORDER BY s.shared_by, s.doc_kind, s.doc_id, s.branch DESC, s.created_at DESC, s.id DESC""",
+                             {"q": inp.q.strip(), "folder": inp.folder_id, "refs": None if inp.refs is None else [f"{r.kind}|{r.id}" for r in inp.refs]}, inp, look, whole=inp.refs is not None)
     return {"documents": docs, "next": more}
 
 

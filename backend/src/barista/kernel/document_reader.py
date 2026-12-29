@@ -128,7 +128,7 @@ async def _file(prep: Prep, row: dict[str, Any]) -> tuple[str, bytes]:
         own = await sharing.whole(prep.p, kind, doc_id)
         return own.filename, own.data
     # Cùng bản xem và cùng quyền với màn Tệp. Không đọc bản gốc qua lượt chia (ghi chú, sửa đổi ẩn…).
-    view = (await sharing._copy(prep.p, kind, doc_id, via, original=False))["view"]
+    view = (await sharing._copy(prep.p, kind, doc_id, via, original=False, folder=bool(row.get("folder_item"))))["view"]
     if not view or view["content_type"] != "application/pdf":
         raise Invalid("Chưa có bản xem có chữ để đọc")
     return "view.pdf", base64.b64decode(view["data_b64"])
