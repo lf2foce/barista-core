@@ -29,6 +29,7 @@ from itertools import batched
 from typing import Any, Literal, LiteralString
 from uuid import UUID
 
+from psycopg import sql
 from pydantic import BaseModel
 from pydantic import Field as PField
 
@@ -109,6 +110,9 @@ async def _find(ctx: Ctx, kind: str, who: Principal, **ask: Any) -> list[dict[st
     off = _off(kind, who) is not None
     made = [{**r, "id": str(r["id"]), "kind": kind, "label": d.label, "about": r.get("about", ""), "ext": r.get("ext") or d.ext, "source": r.get("source", ""), "group": r.get("group", ""),
              "state": r.get("state", ""), "hold": r.get("hold", ""), "open": None if off else r["open"], "off": off} for r in rows]
+    if who.user_id != ctx.p.user_id:
+        for r in made:
+            r.pop("handover_block", None)
     # module nhiều nguồn / kệ / đuôi đã lọc trong SQL; loại một nguồn không cần biết các ô này nên lọc lại ở đây
     return [r for r in made if (want.source is None or r["source"] == want.source) and (not want.group or r["group"] == want.group) and (want.exts is None or r["ext"] in want.exts)]
 
@@ -210,9 +214,13 @@ async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_shares WHERE shared_by = core.me() AND revoked_at IS NULL GROUP BY 1, 2")}
     outside = {(r["doc_kind"], str(r["doc_id"])): r["n"] for r in await ctx.all(
         "SELECT doc_kind, doc_id, count(*) AS n FROM core.document_sends WHERE revoked_at IS NULL AND expires_at > now() GROUP BY 1, 2")}
-    return {"documents": [{**r, "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
+    groups = {(r["doc_kind"], str(r["doc_id"])): r["folders"] for r in await ctx.all(
+        """SELECT d.doc_kind, d.doc_id, array_agg(d.folder_id ORDER BY d.folder_id) AS folders
+           FROM core.team_documents d JOIN core.team_folders f ON f.id=d.folder_id
+           WHERE d.shared_by=core.me() GROUP BY 1, 2""")}
+    return {"documents": [{**r, "in_groups": groups.get((r["kind"], r["id"]), []), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
             "next": {"at": rows[-1]["updated_at"], "kind": rows[-1]["kind"], "id": rows[-1]["id"]} if more and rows else None,
-            "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
+            "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start, "managed": bool(d.managed)} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
             "may_send": await company_settings.enabled(ctx.conn, ctx.p.tenant_id, SEND_OUT)}
 
 
@@ -223,13 +231,180 @@ class DocRef(Input):
     id: UUID = field("Tài liệu", hidden=True)
 
 
+# Một lượt cấp quyền trực tiếp hoặc qua đội. Cả danh sách, trang xem và trợ lý đều đi qua đây.
+# Kiểm thành viên ngay lúc đọc, không sao chép danh sách thành viên thành các lượt chia sẻ riêng.
+_RECEIVED: LiteralString = """
+    SELECT s.id, s.created_at, s.doc_kind, s.doc_id, s.shared_by, s.note, NULL::uuid AS folder_id
+    FROM core.document_shares s WHERE s.user_id = core.me() AND s.revoked_at IS NULL
+    UNION ALL
+    SELECT d.id, d.created_at, d.doc_kind, d.doc_id, d.shared_by, 'Thư mục nhóm · ' || f.name, f.id
+    FROM core.team_documents d JOIN core.team_folders f ON f.id = d.folder_id
+    JOIN core.team_members sender ON sender.team_id = f.team_id AND sender.user_id = d.shared_by
+"""
+
+
+@m.query("team_folders", resource=None, title="Thư mục làm việc của các đội tôi tham gia", agent="deny")
+async def team_folders(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    teams = await ctx.all("""SELECT t.id, t.name, tm.is_lead FROM core.teams t JOIN core.team_members tm ON tm.team_id=t.id
+                             WHERE tm.user_id=core.me() ORDER BY t.name""")
+    folders = await ctx.all("""SELECT f.id, f.name, f.team_id, t.name AS team, tm.is_lead OR f.created_by=core.me() AS manage
+                               FROM core.team_folders f JOIN core.teams t ON t.id=f.team_id
+                               JOIN core.team_members tm ON tm.team_id=t.id AND tm.user_id=core.me() ORDER BY t.name, f.name""")
+    return {"teams": teams, "folders": folders}
+
+
+class NewFolder(Input):
+    team_id: UUID = field("Đội")
+    name: str = field("Tên thư mục", max_length=100)
+
+
+@m.command("create_team_folder", resource=None, title="Tạo thư mục nhóm", agent="deny", reversible="Người tạo hoặc trưởng nhóm có thể bỏ thư mục")
+async def create_team_folder(ctx: Ctx, inp: NewFolder) -> dict[str, Any]:
+    name = inp.name.strip()
+    if not name or not await ctx.val("SELECT 1 FROM core.team_members WHERE user_id=core.me() AND team_id=%s", (inp.team_id,)):
+        raise Invalid("Cần tên thư mục và đội bạn đang tham gia")
+    fid = await ctx.val("INSERT INTO core.team_folders(team_id,name) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING id", (inp.team_id, name))
+    if not fid:
+        raise Invalid("Đội này đã có thư mục trùng tên")
+    return {"folder_id": str(fid), "summary": f"Đã tạo thư mục {name}"}
+
+
+class TeamFolder(Input):
+    folder_id: UUID = field("Thư mục nhóm")
+
+
+class PlaceInTeam(DocRef):
+    folder_id: UUID = field("Thư mục nhóm")
+    remove: bool = field("Gỡ khỏi thư mục", False)
+
+
+async def _lock_for_share(ctx: Ctx, inp: DocRef) -> None:
+    """Cùng khoá với thao tác xoá / bàn giao. Không để một lượt chia đang chạy sống lại sau khi khôi phục."""
+    d = registry.DOCUMENTS.get(inp.kind)
+    if d and d.managed:
+        table = sql.Identifier(d.module, d.managed[0])
+        if not await ctx.val(sql.SQL("SELECT id FROM {} WHERE tenant_id=core.tenant() AND id=%s AND owner_id=core.me() AND trashed_at IS NULL FOR SHARE").format(table), (inp.id,)):
+            raise NotFound("Không thấy tài liệu của bạn")
+
+
+@m.command("place_in_team", resource=None, title="Thay đổi tài liệu trong thư mục nhóm", agent="deny", irreversible=True, effect="Thêm vào thư mục cho phép cả đội xem bản đang làm. Gỡ khỏi thư mục chỉ dừng quyền qua thư mục này.")
+async def place_in_team(ctx: Ctx, inp: PlaceInTeam) -> dict[str, Any]:
+    args = (inp.folder_id, inp.kind, inp.id)
+    if inp.remove:
+        if not await ctx.exec("DELETE FROM core.team_documents WHERE folder_id=%s AND doc_kind=%s AND doc_id=%s", args):
+            raise NotFound("Bạn không thể gỡ tài liệu này")
+        return {"summary": "Đã gỡ khỏi thư mục, bản gốc vẫn còn"}
+    await _lock_for_share(ctx, inp)
+    doc = await _one(ctx, inp.kind, inp.id, ctx.p)
+    if not doc or not doc["mine"] or not registry.DOCUMENTS[inp.kind].managed or doc["off"]:
+        raise Denied("Chỉ đưa tài liệu của chính bạn vào thư mục nhóm")
+    if not await ctx.val("SELECT 1 FROM core.team_folders WHERE id=%s", (inp.folder_id,)):
+        raise NotFound("Không thấy thư mục của đội bạn")
+    await ctx.exec("INSERT INTO core.team_documents(folder_id,doc_kind,doc_id) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", args)
+    return {"summary": "Cả đội xem được bản đang làm"}
+
+
+@m.command("drop_team_folder", resource=None, title="Bỏ thư mục nhóm", agent="deny", irreversible=True, effect="Dừng quyền xem qua thư mục này. Bản gốc và những lượt chia sẻ riêng vẫn còn.")
+async def drop_team_folder(ctx: Ctx, inp: TeamFolder) -> dict[str, Any]:
+    if not await ctx.exec("DELETE FROM core.team_folders WHERE id=%s", (inp.folder_id,)):
+        raise NotFound("Chỉ người tạo hoặc trưởng nhóm được bỏ thư mục")
+    return {"summary": "Đã bỏ thư mục nhóm"}
+
+
+async def _withdraw_document(ctx: Ctx, inp: DocRef) -> None:
+    args = (inp.kind, inp.id)
+    await ctx.exec("UPDATE core.document_shares SET revoked_at=now() WHERE doc_kind=%s AND doc_id=%s AND shared_by=core.me() AND revoked_at IS NULL", args)
+    await ctx.exec("UPDATE core.document_sends SET revoked_at=now() WHERE doc_kind=%s AND doc_id=%s AND sent_by=core.me() AND revoked_at IS NULL", args)
+    await ctx.exec("DELETE FROM core.team_documents WHERE doc_kind=%s AND doc_id=%s AND shared_by=core.me()", args)
+
+
+def _managed(ctx: Ctx, kind: str) -> tuple[registry.DocumentKind, sql.Identifier, sql.Identifier]:
+    doc = registry.DOCUMENTS.get(kind)
+    if not doc or not doc.managed or _off(kind, ctx.p):
+        raise NotFound("Tài liệu chưa hỗ trợ thao tác này hoặc gói đang tắt")
+    return doc, sql.Identifier(doc.module, doc.managed[0]), sql.Identifier(doc.managed[1])
+
+
+@m.query("document_bin", resource=None, title="Thùng rác của tôi", agent="deny")
+async def document_bin(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    rows = []
+    for kind, d in registry.DOCUMENTS.items():
+        if not d.managed or _off(kind, ctx.p):
+            continue
+        _, table, title = _managed(ctx, kind)
+        rows.extend(await ctx.all(sql.SQL("""SELECT id, {} AS title, %s::text AS kind, %s::text AS label, trashed_at,
+                    trashed_at + interval '30 days' AS until FROM {} WHERE owner_id=core.me() AND tenant_id=core.tenant()
+                    AND trashed_at>now()-interval '30 days' ORDER BY trashed_at DESC""").format(title, table), (kind, d.label)))
+    return {"items": sorted(rows, key=lambda r: r["trashed_at"], reverse=True)}
+
+
+class LifeIn(DocRef):
+    action: Literal["trash", "recover", "handover"] = field("Thao tác")
+    email: str = field("Người nhận bàn giao", "", max_length=254)
+
+
+@m.command("document_life", resource=None, title="Đổi trạng thái tài liệu", agent="deny", irreversible=True,
+           effect="Khi xoá hoặc bàn giao, mọi lượt chia sẻ cũ bị thu hồi. Bàn giao chuyển cả lịch sử và dữ liệu soạn thảo cho người nhận.")
+async def document_life(ctx: Ctx, inp: LifeIn) -> dict[str, Any]:
+    d, table, _ = _managed(ctx, inp.kind)
+    args = (inp.id,)
+    where = sql.SQL(" WHERE id=%s AND owner_id=core.me() AND tenant_id=core.tenant()")
+    if inp.action == "recover":
+        if not await ctx.exec(sql.SQL("UPDATE {} SET trashed_at=NULL, updated_at=now()").format(table) + where
+                              + sql.SQL(" AND trashed_at>now()-interval '30 days'"), args):
+            raise NotFound("Không còn tài liệu này trong thùng rác")
+        return {"summary": "Đã khôi phục, các quyền chia sẻ cũ vẫn tắt"}
+    row = await ctx.one(sql.SQL("SELECT id FROM {}").format(table) + where + sql.SQL(" AND trashed_at IS NULL FOR UPDATE"), args)
+    if not row or not (source := await _one(ctx, inp.kind, inp.id, ctx.p)) or not source["mine"]:
+        raise NotFound("Không thấy tài liệu của bạn")
+    await _withdraw_document(ctx, inp)
+    if inp.action == "trash":
+        await ctx.exec(sql.SQL("UPDATE {} SET trashed_at=now()").format(table) + where, args)
+        return {"summary": "Đã chuyển vào thùng rác trong 30 ngày"}
+    dest = await ctx.val("""SELECT u.id FROM core.users u JOIN core.memberships mb ON mb.user_id=u.id
+                            WHERE mb.tenant_id=core.tenant() AND mb.active AND u.email=%s AND u.id<>core.me()""", (inp.email.strip().lower(),))
+    if not dest or (who := await ctx.principal_of(dest)) is None or _off(inp.kind, who):
+        raise Invalid("Cần email của đồng nghiệp còn hoạt động trong công ty")
+    if source.get("handover_block"):
+        raise Invalid(str(source["handover_block"]))
+    if not await ctx.val(sql.SQL("SELECT {}(%s,%s)").format(sql.Identifier(d.module, "handover_document")), (inp.id, dest)):
+        raise Conflict("Tài liệu đã đổi chủ")
+    return {"summary": "Đã bàn giao tài liệu và các phiên bản"}
+
+
+class RestoreVersion(DocRef):
+    version: int = field("Bản cần khôi phục", ge=1)
+    expected: int = field("Bản đang xem", ge=1)
+
+
+@m.query("document_history", resource=None, title="Lịch sử phiên bản", agent="deny")
+async def document_history(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
+    d, _, _ = _managed(ctx, inp.kind)
+    if not (doc := await _one(ctx, inp.kind, inp.id, ctx.p)) or not doc["mine"]:
+        raise NotFound("Chỉ người giữ tài liệu được xem lịch sử")
+    return dict(await ctx.call(f"{d.module}.versions", document_id=inp.id))
+
+
+@m.command("restore_document", resource=None, title="Khôi phục thành bản mới", agent="deny", reversible="Mở lịch sử để khôi phục bản trước")
+async def restore_document(ctx: Ctx, inp: RestoreVersion) -> dict[str, Any]:
+    d, table, _ = _managed(ctx, inp.kind)
+    current = await ctx.val(sql.SQL("SELECT version FROM {} WHERE id=%s AND owner_id=core.me() AND trashed_at IS NULL FOR UPDATE").format(table), (inp.id,))
+    if not current or not await _one(ctx, inp.kind, inp.id, ctx.p):
+        raise NotFound("Không thấy tài liệu của bạn")
+    if current != inp.expected:
+        raise Conflict("Đã có bản mới hơn, mời mở lại lịch sử")
+    if inp.version >= current:
+        raise Invalid("Hãy chọn một phiên bản cũ")
+    return dict(await ctx.call(f"{d.module}.restore", document_id=inp.id, version=inp.version))
+
+
 @m.query("document_access", resource=None, title="Tôi xem tài liệu này bằng đường nào", agent="deny")
 async def document_access(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     """Thấy bằng quyền của mình, hoặc một đồng nghiệp đang chia cho mình và họ còn thấy nó. ``via`` = người mà bản xem được dựng bằng quyền của họ."""
     if (doc := await _one(ctx, inp.kind, inp.id, ctx.p)) is not None:
         return {**doc, "via": str(ctx.p.user_id), "from": ""}
-    for s in await ctx.all("""SELECT s.shared_by, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
-                              WHERE s.doc_kind = %s AND s.doc_id = %s AND s.user_id = core.me() AND s.revoked_at IS NULL ORDER BY s.created_at DESC""", (inp.kind, inp.id)):
+    for s in await ctx.all("""SELECT s.shared_by, u.name FROM (""" + _RECEIVED + """) s JOIN core.users u ON u.id = s.shared_by
+                              WHERE s.doc_kind = %s AND s.doc_id = %s ORDER BY s.created_at DESC""", (inp.kind, inp.id)):
         who = await ctx.principal_of(s["shared_by"])
         if who is not None and (doc := await _one(ctx, inp.kind, inp.id, who)) is not None:
             return {**doc, "mine": False, "open": None, "via": str(s["shared_by"]), "from": s["name"]}
@@ -492,6 +667,7 @@ async def _event(ctx: Ctx, send_id: UUID, what: str, device: str = "") -> None:
            purpose="Cho đồng nghiệp xem bản đang làm, hoặc gửi khách và đối tác một bản cố định mở bằng email.", reversible="Bỏ chia sẻ hoặc thu hồi lúc nào cũng được")
 async def share_document(ctx: Ctx, inp: ShareIn) -> dict[str, Any]:
     """Email của đồng nghiệp ⇒ họ xem bản đang làm. Email khác ⇒ mỗi người một link riêng tới bản cố định lúc này, mở bằng mã gửi vào email đó. Link chỉ hiện một lần."""
+    await _lock_for_share(ctx, inp)
     to = await sort_recipients(ctx, inp)
     doc, note = to["document"], inp.note.strip()
     for u in to["inside"]:
@@ -554,6 +730,7 @@ async def prepare_link(prep: Prep, inp: LinkIn) -> _Fixed:
            purpose="Gửi khách không dùng email, vd qua Zalo.", reversible="Thu hồi lúc nào cũng được; tệp họ đã tải về máy thì không lấy lại được")
 async def make_open_link(ctx: Ctx, inp: LinkIn) -> dict[str, Any]:
     """Một link tới bản cố định lúc này, ai cầm cũng xem được, không nhập mã. Link chỉ hiện một lần."""
+    await _lock_for_share(ctx, inp)
     doc, f = await target_of_link(ctx, inp), ctx.prepared
     if doc["stamp"] != f.stamp:
         raise Conflict("Tài liệu vừa thay đổi. Mời kiểm tra và tạo lại.")
@@ -758,6 +935,7 @@ async def _book(ctx: Ctx, sql: LiteralString, args: dict[str, Any], inp: GivenIn
 
 
 class SharedIn(GivenIn):
+    folder_id: UUID | None = field("Thư mục nhóm", None, hidden=True)
     refs: list[Named] | None = field("Đúng các tài liệu này", None, hidden=True, max_length=500, help="Bỏ qua ``limit``")
     source: str | None = field("Nơi lưu bản gốc", None, hidden=True, max_length=40)
     type: TypeOf | None = field("Loại tệp", None, hidden=True)
@@ -776,11 +954,14 @@ async def shared_with_me(ctx: Ctx, inp: SharedIn) -> dict[str, Any]:
                 whos[by] = await ctx.principal_of(by)
             if (who := whos[by]) is not None:
                 seen |= {(by, kind, d["id"]): d for d in await _find(ctx, kind, who, ids=[r["doc_id"] for r in rows if (r["shared_by"], r["doc_kind"]) == (by, kind)], limit=FIND_MAX, **ask)}
-        return [{**d, "mine": False, "open": None, "about": "", "from": r["name"], "note": r["note"], "shared_at": r["at"]} if (d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"])))) else None for r in rows]
+        return [{**d, "mine": r["shared_by"] == ctx.p.user_id, "open": d["open"] if r["shared_by"] == ctx.p.user_id else None, "about": "", "from": "" if r["shared_by"] == ctx.p.user_id else r["name"], "note": r["note"], "shared_at": r["at"]} if (d := seen.get((r["shared_by"], r["doc_kind"], str(r["doc_id"])))) else None for r in rows]
 
-    docs, more = await _book(ctx, """SELECT s.id, s.created_at AS at, s.doc_kind, s.doc_id, s.shared_by, s.note, u.name FROM core.document_shares s JOIN core.users u ON u.id = s.shared_by
-                                     WHERE s.user_id = core.me() AND s.revoked_at IS NULL AND (%(refs)s::text[] IS NULL OR s.doc_kind || '|' || s.doc_id = ANY(%(refs)s))""",
-                             {"refs": None if inp.refs is None else [f"{r.kind}|{r.id}" for r in inp.refs]}, inp, look, whole=inp.refs is not None)
+    docs, more = await _book(ctx, """SELECT DISTINCT ON (s.shared_by, s.doc_kind, s.doc_id) s.id, s.created_at AS at, s.doc_kind, s.doc_id, s.shared_by, s.note, u.name
+                                     FROM (""" + _RECEIVED + """) s JOIN core.users u ON u.id=s.shared_by
+                                     WHERE CASE WHEN %(folder)s::uuid IS NULL THEN s.shared_by<>core.me() ELSE s.folder_id=%(folder)s END
+                                     AND (%(refs)s::text[] IS NULL OR s.doc_kind || '|' || s.doc_id = ANY(%(refs)s))
+                                     ORDER BY s.shared_by, s.doc_kind, s.doc_id, s.created_at DESC, s.id DESC""",
+                             {"folder": inp.folder_id, "refs": None if inp.refs is None else [f"{r.kind}|{r.id}" for r in inp.refs]}, inp, look, whole=inp.refs is not None)
     return {"documents": docs, "next": more}
 
 

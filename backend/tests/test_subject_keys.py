@@ -32,8 +32,9 @@ loader.load()
 # (kb 10 = 9 + ``kb.publish_document`` của ADR 0299 — tài liệu trên kệ chưa là loại hồ sơ của kb, như ``add_document`` / ``update_document``.)
 # (admin 37 = 35 + ``design_setup`` / ``apply_setting_baseline``, core 41 = 39 + ``design_skill`` / ``propose_workflow`` của ADR 0300 — soạn thử và đổi cấu hình
 #  của công ty, không tác động hồ sơ nào; dấu vết nằm ở ``core.setting_history``, ``core.ai_skills`` và phiếu duyệt.)
+# (core 46 = 41 + ba lệnh thư mục nhóm, đổi trạng thái và khôi phục phiên bản của m.document theo ADR 0299.)
 WITHOUT_SUBJECT = {
-    "acct": 43, "admin": 37, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 41, "crm": 3, "flow": 4, "hr": 12, "kb": 10,
+    "acct": 43, "admin": 37, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 46, "crm": 3, "flow": 4, "hr": 12, "kb": 10,
     "kpi": 4, "leadflow": 11, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 13, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
     "schedule": 20, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }

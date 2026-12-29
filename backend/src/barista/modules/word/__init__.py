@@ -69,7 +69,7 @@ NOTE = "Sửa trực tiếp trên file gốc: chữ, đoạn, phông / cỡ / m�
 
 
 async def _doc(ctx: Ctx, document_id: UUID, *, lock: bool = False) -> dict[str, Any]:
-    d = await ctx.one("SELECT * FROM word.documents WHERE id = %s" + (" FOR UPDATE" if lock else ""), (document_id,))
+    d = await ctx.one("SELECT * FROM word.documents WHERE id = %s AND trashed_at IS NULL" + (" FOR UPDATE" if lock else ""), (document_id,))
     if d is None:
         raise NotFound("Không thấy văn bản")
     return d
@@ -198,7 +198,7 @@ class AddIn(Input):
 async def add(ctx: Ctx, inp: AddIn) -> dict[str, Any]:
     """Nhận một file .docx (qua đường tải lên của gói), kiểm đọc được rồi lưu thành văn bản mới, phiên bản 1."""
     name, data, _ = _read_upload(inp.filename, inp.data_b64)
-    if int(await ctx.val("SELECT count(*) FROM word.documents WHERE archived_at IS NULL") or 0) >= MAX_DOCS:
+    if int(await ctx.val("SELECT count(*) FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL") or 0) >= MAX_DOCS:
         raise Invalid(f"Đã có {MAX_DOCS} văn bản — cất bớt văn bản cũ rồi thêm tiếp")
     title = (inp.title.strip() or name[:-5].strip() or "Văn bản")[:200]
     kind, sid = await _check_subject(ctx, inp.subject_kind, inp.subject_id)
@@ -219,7 +219,7 @@ class CreateIn(Input):
 async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
     """Văn bản TRẮNG khổ A4 (thể thức hành chính) ở khu vực riêng của người tạo, phiên bản 1 — mở thẳng trình soạn; viết bằng tay hoặc nhờ trợ lý
     soạn thảo viết từ trang trắng. Không hỏi gì thêm (0225): tên mặc định, đổi tên tại chỗ."""
-    if int(await ctx.val("SELECT count(*) FROM word.documents WHERE archived_at IS NULL") or 0) >= MAX_DOCS:
+    if int(await ctx.val("SELECT count(*) FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL") or 0) >= MAX_DOCS:
         raise Invalid(f"Đã có {MAX_DOCS} văn bản — cất bớt văn bản cũ rồi thêm tiếp")
     title = (inp.title.strip() or "Văn bản mới")[:200]
     # KHUNG THỂ THỨC (0251 lát 2): code dựng bố cục theo loại (người chọn, hoặc nhận theo lời mô tả) — AI chỉ viết chữ vào khung. Không loại nào khớp ⇒ trang trắng
@@ -349,7 +349,7 @@ def _review_text(model: dict[str, Any]) -> str:
 async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Trang của phân hệ: khối ``word`` ở chế độ THƯ VIỆN (web vẽ nút tải lên + danh sách, bấm mở trình sửa) + bảng chữ cho app chưa vẽ được."""
     rows = await ctx.all("""SELECT d.id, d.title, d.version, d.updated_at FROM word.documents d
-                            WHERE d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 500""")
+                            WHERE d.trashed_at IS NULL AND d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 500""")
     block = {"type": "word", "document_id": "", "title": "Văn bản Word", "version": 0, "editable": False, "page": {}, "blocks": [],
              "notes": ["Chỉ mình bạn thấy các văn bản này.", NOTE],
              **CLIENT_OPS,
@@ -368,7 +368,7 @@ class ListIn(Input):
 async def list_(ctx: Ctx, inp: ListIn) -> dict[str, Any]:
     rows = await ctx.all("""SELECT d.id, d.title, d.origin, d.version, d.updated_at, v.size_bytes
                             FROM word.documents d JOIN word.versions v ON v.document_id = d.id AND v.version = d.version
-                            WHERE d.archived_at IS NULL AND (%(sid)s::uuid IS NULL OR (d.subject_kind = %(sk)s AND d.subject_id = %(sid)s))
+                            WHERE d.trashed_at IS NULL AND d.archived_at IS NULL AND (%(sid)s::uuid IS NULL OR (d.subject_kind = %(sk)s AND d.subject_id = %(sid)s))
                             ORDER BY d.updated_at DESC LIMIT 500""", {"sk": inp.subject_kind, "sid": inp.subject_id})
     for r in rows:
         r["size"] = f"{max(1, round(r.pop('size_bytes') / 1024))} KB"
@@ -386,7 +386,7 @@ class OfSubject(Input):
 async def of_subject(ctx: Ctx, inp: OfSubject) -> dict[str, Any]:
     """Khối "Văn bản Word" cho màn hồ sơ của module / gói sở hữu hồ sơ (ADR 0270 mục E): các văn bản CỦA NGƯỜI XEM đã gắn vào hồ sơ đó + nút soạn mới / gắn
     văn bản đang có — đã điền sẵn hồ sơ, người dùng không gõ mã."""
-    rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND subject_kind = %s AND subject_id = %s
+    rows = await ctx.all("""SELECT id, title, version, updated_at FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL AND subject_kind = %s AND subject_id = %s
                             ORDER BY updated_at DESC LIMIT 20""", (inp.subject_kind, inp.subject_id))
     items = [{"title": r["title"], "subtitle": f"Phiên bản {r['version']} · sửa {r['updated_at'].astimezone(zone()):%d/%m/%Y %H:%M}", "tone": "accent",
               "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows] or \
@@ -419,7 +419,7 @@ async def parse(ctx: Ctx, inp: ParseIn) -> dict[str, Any]:
 
 @m.query("options", resource=None, title="Chọn văn bản Word", agent="deny")
 async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
-    rows = await ctx.all("SELECT id, title FROM word.documents WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 300")
+    rows = await ctx.all("SELECT id, title FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 300")
     return [{"value": str(r["id"]), "label": r["title"]} for r in rows]
 
 
@@ -961,10 +961,11 @@ async def file(ctx: Ctx, inp: FileIn) -> dict[str, Any]:
 
 # ── Chia sẻ (ADR 0299): văn bản tự hiện ở màn Tệp, người khác xem qua bản cố định dưới đây ──
 
-@m.document(DOC, "Văn bản Word", copy="document_copy", ext="docx", start="word.home")
+@m.document(DOC, "Văn bản Word", managed=("documents", "title"), copy="document_copy", ext="docx", start="word.home")
 async def documents_document(ctx: Ctx, inp: DocumentFind) -> list[dict[str, Any]]:
-    rows = await ctx.all("SELECT id, title, version, updated_at FROM word.documents WHERE archived_at IS NULL AND " + inp.where("title") + inp.order(), inp.args())
+    rows = await ctx.all("SELECT id, title, version, updated_at, (subject_id IS NOT NULL OR draft IS NOT NULL OR jsonb_array_length(chat)>0) AS private FROM word.documents WHERE trashed_at IS NULL AND archived_at IS NULL AND " + inp.where("title") + inp.order(), inp.args())
     return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "stamp": f"{r['version']}:{r['updated_at'].timestamp()}", "mine": True, "ext": "docx",
+             "handover_block": "Văn bản gắn hồ sơ, có trao đổi riêng hoặc chưa lưu. Hãy lưu bản sạch và bàn giao bản đó." if r["private"] else "",
              "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows]
 
 

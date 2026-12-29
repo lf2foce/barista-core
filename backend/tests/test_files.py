@@ -387,3 +387,18 @@ def test_disposition_is_sanitised() -> None:
     d = files.disposition("attachment", '../../Hợp đồng "A"\r\n.pdf')
     assert d.startswith('attachment; filename="') and "\r" not in d and "\n" not in d and "../" not in d and d.count('"') == 2
     assert "%22" not in d and d.endswith("A.pdf")
+
+
+async def test_upload_parts_expire_separately_from_documents(who: Who) -> None:
+    p = await who("giamdoc")
+    async with as_module(p, "kb") as ctx:
+        pieces = [await files.put(ctx, b"part", "part.bin", "application/octet-stream", upload_part=True) for _ in range(3)]
+        await files.release(ctx, pieces[0].id)
+    keys = [await _key(v.id) for v in pieces]
+    async with db.owner_tx() as c:
+        await c.execute("UPDATE core.files SET staged_until=now()-interval '1 hour', legal_hold=(id=%s) WHERE id=ANY(%s)",
+                        (pieces[2].id, [pieces[1].id, pieces[2].id]))
+        gone = await files.purge_expired(c)
+    assert set(keys[:2]) <= set(gone) and keys[2] not in gone
+    for key in gone:
+        await files.store().delete(key)

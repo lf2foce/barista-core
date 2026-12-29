@@ -560,6 +560,7 @@ class AppUI:
 APP_UIS: dict[str, AppUI] = {}
 # Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
 FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
+    "team_folders", "create_team_folder", "drop_team_folder", "place_in_team", "document_history", "restore_document", "document_bin", "document_life",
     "documents", "document_page", "document_original", "shared_with_me", "shared_by_me", "unshare_document", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
 APP_UI_MAX_BYTES = 2 * 1024 * 1024
 
@@ -588,6 +589,7 @@ class DocumentKind:
     seen_by: str = ""
     ext: str = ""
     start: str = ""
+    managed: tuple[str, str] | None = None
 
 
 DOCUMENTS: dict[str, DocumentKind] = {}
@@ -1487,8 +1489,10 @@ class Module:
         RECORD_FILES[kind] = RecordFiles(kind, self.key, clean, managed_by)
         return kind
 
-    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = ""):
+    def document(self, kind: str, label: str, *, copy: str, seen_by: str = "", ext: str = "", start: str = "", managed: tuple[str, str] | None = None):
         """Khai một LOẠI TÀI LIỆU của module (ADR 0299, api 2.34) ⇒ tài liệu tự hiện ở màn Tệp và có nút Chia sẻ, module không viết link, mã hay quyền gửi.
+        ``managed=(table, title_column)`` (2.41): bảng riêng trong schema module, khoá id, tenant_id, owner_id, version, trashed_at.
+        Gói tự lọc bản trong thùng rác khi đọc. Gói cung cấp versions và restore, giữ dữ liệu theo dạng gốc.
         Hàm được gắn nhận ``DocumentFind``, chạy bằng QUYỀN NGƯỜI HỎI, trả danh sách ``{id, title, updated_at, stamp, open: {query, input}, mine, ext?, about?, customer?}``: chỉ tài liệu
         người đó thấy, mới sửa trước. ``stamp`` đổi khi nội dung đổi; ``mine`` = họ là người giữ (được gửi ra ngoài không cần quyền riêng).
         ``customer``: ``(loại, mã)`` của khách mà tài liệu làm riêng cho (vd ``("crm.lead", id)``) ⇒ khách mở lần đầu thì lõi phát ``core.document_opened`` kèm khách đó.
@@ -1504,7 +1508,9 @@ class Module:
         if kind in DOCUMENTS:
             raise ValueError(f"loại tài liệu {kind} khai hai lần")
         find = f"documents_{kind.split('.')[1]}"
-        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start)
+        if managed is not None and (seen_by or len(managed) != 2 or not all(KEY.fullmatch(x) for x in managed)):
+            raise ValueError("Chỉ tài liệu riêng có bảng và cột tên hợp lệ mới dùng vòng đời chung")
+        DOCUMENTS[kind] = DocumentKind(kind, self.key, label, f"{self.key}.{find}", f"{self.key}.{copy}", seen_by, ext, start, managed)
         return self.query(find, resource=None, title=f"Tài liệu: {label}", internal=True, agent="deny", family="document")
 
     def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = (), visits: tuple[str, ...] = ()) -> str:

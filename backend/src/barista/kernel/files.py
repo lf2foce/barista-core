@@ -587,7 +587,7 @@ def _new_key(tenant_id: UUID) -> str:
     return f"t/{tenant_id}/{uuid4()}"
 
 
-async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max_bytes: int | None = None) -> Stored:
+async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max_bytes: int | None = None, upload_part: bool = False) -> Stored:
     """Cất một tệp cho module đang chạy (``ctx.module``) ⇒ dòng ``core.files`` trong giao dịch của lệnh. Nhận LUỒNG: băm + đếm cỡ trong lúc đẩy,
     vượt ``max_bytes`` (không quá trần chung ``BARISTA_FILES_MAX_MB``) ⇒ dừng đọc ngay, không để lại đối tượng. Module thêm dòng của mình trỏ
     ``file_id`` vào kết quả trong CÙNG giao dịch."""
@@ -607,6 +607,7 @@ async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max
             sha.update(c)
             yield c
 
+    # Chỉ dùng upload_part cho mảnh tạm, khoá ngoại từ bảng các mảnh phải ON DELETE CASCADE.
     key = _new_key(ctx.p.tenant_id)
     try:
         await store().write(key, counted())
@@ -617,9 +618,9 @@ async def put(ctx: Ctx, source: Source, filename: str, content_type: str, *, max
         raise Invalid("Tệp rỗng")
     digest = sha.hexdigest()
     async with _ledger(ctx):
-        fid = await ctx.val("""INSERT INTO core.files (object_key, filename, content_type, size_bytes, sha256, module, created_by)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                            (key, fit_name(filename), content_type or "application/octet-stream", size, digest, _mod(ctx), ctx.p.user_id))
+        fid = await ctx.val("""INSERT INTO core.files (object_key, filename, content_type, size_bytes, sha256, module, created_by, staged_until)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now()+interval '24 hours' END) RETURNING id""",
+                            (key, fit_name(filename), content_type or "application/octet-stream", size, digest, _mod(ctx), ctx.p.user_id, upload_part))
     return Stored(fid, digest, size)
 
 
@@ -779,7 +780,8 @@ async def grant(ctx: Ctx, file_id: UUID, to_module: str, *, granted_to: UUID | N
     cùng giao dịch; hạn chỉ là dự phòng."""
     if not re.fullmatch(r"[a-z_]+", to_module):
         raise Invalid("Phân hệ đích không hợp lệ")
-    await _own_row(ctx, file_id)
+    if (await _own_row(ctx, file_id))["staged_until"] is not None:
+        raise Invalid("Không thể chia sẻ một phần của tệp đang tải")
     return await ctx.val("""INSERT INTO core.file_copy_grants (file_id, to_module, granted_to, created_by, expires_at)
                             VALUES (%s, %s, %s, %s, now() + make_interval(secs => %s)) RETURNING id""",
                          (file_id, to_module, granted_to or ctx.p.user_id, ctx.p.user_id, max(1, min(ttl, GRANT_TTL))))
@@ -838,11 +840,14 @@ async def release_orphan_rows(conn: Any) -> int:
 async def purge_expired(conn: Any) -> list[str]:
     """Xoá dòng sổ đã ``release`` quá thời hạn lưu CỦA CÔNG TY (trống = giữ mãi), không ``legal_hold``, không ai trỏ tới ⇒ trả khoá để xoá đối
     tượng SAU khi commit (xoá đối tượng hỏng ⇒ thành mồ côi, vòng sau xoá)."""
+    # Phần đã ghép xong hoặc bỏ dở. Không đụng đến bản hoàn chỉnh, kể cả bản đã nhả.
+    parts = await (await conn.execute("""DELETE FROM core.files WHERE staged_until IS NOT NULL AND NOT legal_hold
+                                        AND (staged_until <= now() OR released_at IS NOT NULL) RETURNING object_key""")).fetchall()
     q = sql.SQL("""DELETE FROM core.files f USING core.tenant_profile tp
-                   WHERE tp.tenant_id = f.tenant_id AND tp.file_retention_days IS NOT NULL AND f.released_at IS NOT NULL AND NOT f.legal_hold
+                   WHERE f.staged_until IS NULL AND tp.tenant_id = f.tenant_id AND tp.file_retention_days IS NOT NULL AND f.released_at IS NOT NULL AND NOT f.legal_hold
                      AND f.released_at < now() - make_interval(days => tp.file_retention_days) AND {}
                    RETURNING f.object_key""").format(_unreferenced(await _references(conn)))
-    return [r["object_key"] if isinstance(r, dict) else r[0] for r in await (await conn.execute(q)).fetchall()]
+    return [r["object_key"] if isinstance(r, dict) else r[0] for r in [*parts, *await (await conn.execute(q)).fetchall()]]
 
 
 async def delete_orphan_objects(conn: Any, *, age: timedelta | None = None) -> int:
