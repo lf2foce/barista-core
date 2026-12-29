@@ -297,6 +297,11 @@ select:not([multiple]):not([size]) {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
+/* chỗ "……" còn phải điền (word-gaps.ts) */
+::highlight(word-gap) {
+  background-color: #ffe9b8;
+  color: #7a4d00;
+}
 /* đoạn đang nhờ trợ lý sửa, khi con trỏ đã sang ô nhập (word-toolbar.tsx) — cùng màu với vệt bôi đen trên trang giấy */
 ::highlight(word-ask) {
   background-color: #b3d7ff;
@@ -308,6 +313,35 @@ select:not([multiple]):not([size]) {
 }
 ::highlight(word-review-active) {
   background-color: color-mix(in oklab, var(--warn) 24%, transparent);
+}
+
+/* Màn VĂN BẢN có bộ màu riêng, cùng họ với màn Tệp: nền xanh nhạt chuyển sắc, chữ mực, nút chàm. Bảng chọn / hộp thoại vẽ ngoài cây nên nhận màu qua
+   body[data-tone] (studio.tsx đặt khi màn đang mở). */
+.paper-app,
+body[data-tone="paper"] :is([data-slot="popover-content"], [data-slot="dialog-content"]) {
+  --foreground: #17163a;
+  --muted-foreground: #5f5e80;
+  --primary: #3d3ae0;
+  --cold: #3d3ae0;
+  --ring: #3d3ae0;
+  --surface2: #f4f3fa;
+}
+.paper-app {
+  color: var(--foreground);
+  background: linear-gradient(165deg, #c3dbff, #dbe9ff 48%, #ccd6ee);
+}
+.dark .paper-app,
+.dark body[data-tone="paper"] :is([data-slot="popover-content"], [data-slot="dialog-content"]),
+body.dark[data-tone="paper"] :is([data-slot="popover-content"], [data-slot="dialog-content"]) {
+  --foreground: #f1f0fb;
+  --muted-foreground: #a9a8c6;
+  --primary: #6f6cf5;
+  --cold: #5a57e8;
+  --ring: #8b89ff;
+  --surface2: #2d2d3a;
+}
+.dark .paper-app {
+  background: linear-gradient(165deg, #1c2342, #20263f 48%, #191c2e);
 }
 
 /* Nút kính (Liquid Glass của iOS) đặt trên giao diện riêng của gói: trong, lấy màu nền phía sau, mép bắt sáng. */

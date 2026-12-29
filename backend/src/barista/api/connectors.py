@@ -28,6 +28,7 @@ from barista.kernel.connectors import (
     client_for,
     connections,
     drop,
+    house_secret,
     human_errors,
     open,
     save,
@@ -36,4 +37,4 @@ from barista.kernel.connectors import (
 )
 
 __all__ = ["Batch", "Connector", "ConnectorError", "Delivery", "Hook", "Secret", "check_public_url", "check_url_setting", "client", "client_for", "connections", "drop",
-           "human_errors", "open", "save", "take", "use_transport"]
+           "house_secret", "human_errors", "open", "save", "take", "use_transport"]

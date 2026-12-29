@@ -156,6 +156,7 @@ async def test_late_plan_card_offers_remind_reassign_and_add_and_they_follow_the
     card = await q(lead, "flow.plan", plan_id=pid)
     acts = next(b for b in card["blocks"] if b.get("type") == "callout")["actions"]
     assert [x["command"] for x in acts] == ["flow.remind_plan"]                                       # MỘT nút nhắc; giao lại / dời hạn ở thẻ của từng việc
+    assert acts[0]["title"].startswith("Nhắc ") and "người" not in acts[0]["title"] and acts[0]["values"]["note"]          # nút nêu tên người sẽ nhận, lời nhắn soạn sẵn
     assert [b["type"] for b in card["blocks"][:2]] == ["project", "callout"]                           # trang dự án, rồi câu trạng thái cho app chưa biết khối này
     task_card = await q(lead, "flow.task", task_id=str(late_id))
     assert "flow.adjust_task" in str(task_card)                                                       # việc trễ: giao lại / dời hạn ngay trên thẻ việc

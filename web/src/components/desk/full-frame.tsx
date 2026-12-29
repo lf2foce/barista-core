@@ -37,7 +37,7 @@ export function SoloScreenFrame({ tools, flush = false, center, children }: { to
   return (
     <div className="@container flex h-full min-h-0 flex-col bg-canvas">
       {/* màn danh sách: cùng thanh trên với trang mở từ nó — tên bên trái, góc nhìn ở giữa, nút bên phải; hẹp thì xếp thành ba hàng */}
-      <header className={!flush ? "grid min-h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2.5 px-3 py-3 min-[980px]:px-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @min-[960px]:py-0" : cn(PANE_HEADER, "px-3 min-[980px]:px-6")}>
+      <header className={!flush ? "grid min-h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2.5 pr-3 pl-4 py-3 min-[980px]:pr-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @min-[960px]:py-0" : cn(PANE_HEADER, "pr-3 pl-4 min-[980px]:pr-6")}>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {/* phân hệ nhiều màn: cột danh sách bên trái đã có nút này; chỉ màn hẹp (không có cột) mới cần thêm ở đây */}
           <span className={cn("contents", !only && !desk.menuAway && "min-[980px]:hidden")}><RailToggle /></span>

@@ -106,6 +106,17 @@ def head(d: Any, *, org: str, number: str, dated: str, about: str = "") -> None:
     para(d, "", size=8)
 
 
+def nation(d: Any, *, dated: str = "") -> None:
+    """Quốc hiệu, tiêu ngữ giữa trang (hợp đồng, đơn, giấy uỷ quyền: không có cột tên cơ quan); ``dated``: địa danh, ngày tháng bên phải, dòng dưới."""
+    para(d, NATION, size=13, bold=True, align="center")
+    para(d, MOTTO, size=14, bold=True, align="center")
+    line = para(d, "", size=6, align="center", rule=True)
+    line.paragraph_format.left_indent = line.paragraph_format.right_indent = Cm(5.6)
+    if dated:
+        para(d, dated, size=14, italic=True, align="right", after=6)
+    para(d, "", size=8)
+
+
 def title(d: Any, name: str, about: str = "") -> None:
     """Tên loại văn bản + trích yếu, giữa trang (văn bản có tên loại)."""
     para(d, name.upper(), size=14, bold=True, align="center")
@@ -140,7 +151,7 @@ def sign_columns(d: Any, signers: list[tuple[str, str]], *, note: str = "(Ký, g
     cells = grid(d, tuple(16.0 / len(signers) for _ in signers)).rows[0].cells
     for cell, (who, name) in zip(cells, signers, strict=True):
         para(cell, who.upper(), size=13, bold=True, align="center")
-        if note:
+        if note and who:   # cột không tên = chỗ trống để người ký duy nhất đứng bên phải
             para(cell, note, size=12, italic=True, align="center")
         para(cell, "", size=13)
         para(cell, "", size=13)

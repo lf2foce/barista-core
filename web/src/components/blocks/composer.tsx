@@ -243,7 +243,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
       <section id={`${tabsId}-panel-chat`} role={hasDraft ? "tabpanel" : undefined}
                className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", panes && "@3xl:flex-none @3xl:basis-(--draft)",
                              hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label="Trò chuyện với AI">
-        <header className={cn(PANE_HEADER, "px-3")}>
+        <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
           <Orb busy={!!live} size={34} />
           <div className="min-w-0 flex-1">

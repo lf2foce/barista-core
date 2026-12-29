@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # Danh mục gói BÁN ĐƯỢC nhưng chưa cài trên bản này (0160): file JSON do `deploy/packs.py bundle` ghi vào tar phát hành (mặc định
     # `barista/pack_catalog.json` cạnh mã; không có file ⇒ chợ gói chỉ hiện gói đã cài). Đặt đường dẫn khác chỉ để thử.
     pack_catalog_file: str = ""
+    # GOOGLE DRIVE của bản cài: tệp JSON của một tài khoản dịch vụ Google (đặt ngoài repo). Gói đọc bằng ``connectors.house_secret("google_drive")``. Trống = chưa nối.
+    google_drive_key_file: str = ""
     # KHUNG KẾT NỐI (ADR 0244): khoá mã hoá khoá kết nối của công ty (AES-GCM, ≥ 32 ký tự). Trống ⇒ app không nhận khoá kết nối (nói rõ), phần khác chạy
     # như thường. Mất / đổi khoá này ⇒ khoá đã lưu không giải được (quản trị dán lại). deploy/ops/bootstrap.py sinh một lần cho bản cài.
     connector_key: str = ""

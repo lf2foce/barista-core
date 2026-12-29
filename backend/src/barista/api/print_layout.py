@@ -3,7 +3,7 @@ phần đầu (tên cơ quan + số, ký hiệu | quốc hiệu, tiêu ngữ + �
 họ tên người ký) hoặc khối ký nhiều bên theo cột. Gói dựng tệp riêng (vd khung soạn) dùng đúng khuôn này thay vì tự kẻ — giấy của công ty trông như một.
 
 ``new_document(size)`` · ``para(container, text, size=, bold=, italic=, align=, indent=, after=, rule=)`` · ``grid(d, widths)`` (bảng không viền, cm) ·
-``date_line(place, day | None)`` (ngày / tháng 1–2 có số 0; None ⇒ chỗ trống ``GAP``) · ``head(d, org=, number=, dated=, about=)`` · ``title(d, name, about)`` ·
+``date_line(place, day | None)`` (ngày / tháng 1–2 có số 0; None ⇒ chỗ trống ``GAP``) · ``head(d, org=, number=, dated=, about=)`` · ``nation(d, dated=)`` (quốc hiệu giữa trang) · ``title(d, name, about)`` ·
 ``to(d, recipient)`` · ``sign_single(d, receivers=, authority=, name=)`` · ``sign_columns(d, [(nhãn, họ tên)], note=)``. Hợp đồng: ``kernel/print_layout.py``."""
 
 from barista.kernel.print_layout import (
@@ -13,6 +13,7 @@ from barista.kernel.print_layout import (
     date_line,
     grid,
     head,
+    nation,
     new_document,
     para,
     sign_columns,
@@ -21,4 +22,4 @@ from barista.kernel.print_layout import (
     to,
 )
 
-__all__ = ["GAP", "MOTTO", "NATION", "date_line", "grid", "head", "new_document", "para", "sign_columns", "sign_single", "title", "to"]
+__all__ = ["GAP", "MOTTO", "NATION", "date_line", "grid", "head", "nation", "new_document", "para", "sign_columns", "sign_single", "title", "to"]

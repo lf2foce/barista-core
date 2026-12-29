@@ -3,10 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowUp, Baseline, Bold, Check, ChevronDown, IndentDecrease, IndentIncrease, Italic, List, ListMinus, ListOrdered, Redo2, Rows3,
-  Sparkles, Underline, Undo2,
+  Underline, Undo2,
 } from "lucide-react";
 import type { ListKind } from "@/components/blocks/word-paste";
 import type { PenState, WordPen } from "@/components/blocks/word-pen";
+import { Orb } from "@/components/desk/column";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { WordAlign, WordData } from "@/lib/word";
 import { cn } from "@/lib/utils";
@@ -59,7 +60,8 @@ function Row({ on, onPress, children }: { on: boolean; onPress: () => void; chil
   );
 }
 
-export function WordToolbar({ pen, state, kinds }: { pen: WordPen | null; state: PenState | null; kinds: WordData["listKinds"] }) {
+/** Dải công cụ dài đúng bằng tờ giấy bên dưới (`pageW`: bề ngang khổ giấy, pt) — cùng cách tính với `Fit` trong word-editor.tsx. */
+export function WordToolbar({ pen, state, kinds, pageW }: { pen: WordPen | null; state: PenState | null; kinds: WordData["listKinds"]; pageW: number }) {
   const s = state;
   const run = (fn: (p: WordPen) => void) => { if (pen) fn(pen); };
   const fonts = s?.font && !FONTS.includes(s.font) ? [s.font, ...FONTS] : FONTS;
@@ -67,7 +69,8 @@ export function WordToolbar({ pen, state, kinds }: { pen: WordPen | null; state:
   const align = ALIGNS.find((a) => a.key === s?.align) ?? ALIGNS[0];
   const gap = <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />;
   return (
-    <div role="toolbar" aria-label="Định dạng" className="no-scrollbar mx-4 mb-2 flex max-w-[calc(100%-2rem)] items-center gap-0.5 self-center overflow-x-auto rounded-full border border-border bg-surface px-2 py-1 @max-md:mx-2 @max-md:max-w-[calc(100%-1rem)]">
+    <div role="toolbar" aria-label="Định dạng" style={{ "--page": `${(pageW * 96) / 72 + 2}px` } as React.CSSProperties}
+         className="no-scrollbar mb-2 flex w-[min(var(--page),calc(100%-3rem))] shrink-0 items-center justify-between gap-0.5 self-center overflow-x-auto rounded-[10px] bg-surface px-1.5 py-1 shadow-[0_1px_2px_rgb(23_22_58/0.08),0_4px_14px_rgb(50_70_160/0.1)] @max-[640px]:w-[calc(100%-1rem)]">
       <Tool title={`Hoàn tác (${mod}Z)`} disabled={!s?.undo} onPress={() => run((p) => p.undo())}><Undo2 className="size-4" /></Tool>
       <Tool title={`Làm lại (${mod}Y)`} disabled={!s?.redo} onPress={() => run((p) => p.redo())}><Redo2 className="size-4" /></Tool>
       {gap}
@@ -183,7 +186,7 @@ export function SelectionBar({ pen, state, box, busy, onAsk }: {
       {asking ? (
         <form className="flex w-80 flex-col gap-1.5 p-1" onSubmit={(e) => { e.preventDefault(); ask(text); }}>
           <span className="flex items-center gap-1.5 rounded-lg bg-surface2 pl-2.5">
-            <Sparkles className="size-4 shrink-0 text-primary" aria-hidden />
+            <Orb size={18} />
             <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Nhờ trợ lý sửa đoạn này…" aria-label="Nhờ trợ lý sửa đoạn đang chọn"
                    onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAsking(false); pen?.focus(); } }}
                    className="t14 h-9 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
@@ -201,7 +204,7 @@ export function SelectionBar({ pen, state, box, busy, onAsk }: {
           {onAsk ? (
             <button type="button" disabled={busy} onMouseDown={keep} onClick={() => setAsking(true)}
                     className={cn("t12m ml-0.5 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-primary hover:bg-primary/10 disabled:opacity-40", RING)}>
-              <Sparkles className="size-4" aria-hidden />Nhờ trợ lý
+              <Orb size={16} />Nhờ trợ lý
             </button>
           ) : null}
         </div>

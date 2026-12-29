@@ -477,6 +477,10 @@ def test_new_documents_get_the_official_layout_by_kind() -> None:
     assert forms.infer("Biên bản họp giao ban tuần") == "bien_ban"
     assert forms.infer("Thư cảm ơn khách hàng") == "thu"
     assert forms.infer("viết giúp một đoạn giới thiệu") == "trang"
+    for ask, key in (("soạn hợp đồng xin tiền đi công tác", "de_nghi"), ("Soạn giúp em một hợp đồng thuê xe", "hop_dong"), ("Quyết định bổ nhiệm trưởng phòng", "quyet_dinh"),
+                     ("viết đơn xin nghỉ phép 3 ngày", "don"), ("Giấy uỷ quyền ký hồ sơ", "uy_quyen"), ("giấy giới thiệu nhân viên", "giay"), ("Biên bản thanh lý hợp đồng", "bien_ban"),
+                     ("Đoạn văn nhắc khách ký hợp đồng", "trang"), ("giải thích quyết định tăng giá", "trang")):
+        assert forms.infer(ask) == key, ask
     assert print_layout.date_line("", date(2026, 2, 5)) == "……, ngày 05 tháng 02 năm 2026"
     assert print_layout.date_line("", date(2026, 11, 22)) == "……, ngày 22 tháng 11 năm 2026"
     for key in forms.FORMS:
@@ -485,7 +489,9 @@ def test_new_documents_get_the_official_layout_by_kind() -> None:
         if key == "trang":
             assert not any(b["t"] == "table" for b in model["blocks"])
             continue
-        assert "CÔNG TY MẪU" in text and forms.BODY in text and model["blocks"][0]["t"] == "table"
+        assert forms.BODY in text
+        if not forms.FORMS[key].plain_head:
+            assert "CÔNG TY MẪU" in text and model["blocks"][0]["t"] == "table"
         if key != "thu":
             assert "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in text and "Độc lập - Tự do - Hạnh phúc" in text
     cv = dm.plain_text(dm.read(forms.build("cong_van", {"name": "Công ty Mẫu"}, date(2026, 11, 22))))

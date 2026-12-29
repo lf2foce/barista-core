@@ -1,6 +1,8 @@
-import { splitParagraphs, type AssistResult } from "@/lib/word";
+import { type LineLook, lineLook, splitParagraphs, type AssistResult } from "@/lib/word";
 
 // Đặt chữ trợ lý đề xuất lên TRANG GIẤY (trình soạn tự lưu như chữ người gõ). Dùng chung: màn Soạn thảo (studio) và rà soát (word-review).
+
+const BODY = "[Nội dung]";   // chỗ viết nội dung trong khung thể thức (máy chủ: word/forms.py)
 
 /** Đặt chữ mới cho một đoạn trên trang giấy: giữ định dạng của lượt chữ đầu (mã nguồn + kiểu), bỏ phần còn lại. */
 export function setText(p: HTMLElement, text: string) {
@@ -22,6 +24,17 @@ export function newParaAfter(ref: HTMLElement, model: HTMLElement, text: string)
   return p;
 }
 
+/** Đoạn trợ lý viết mới: định dạng theo LOẠI DÒNG (``lineLook``), không theo đoạn được chép — sau tên điều in đậm là nội dung chữ thường. */
+function dress(p: HTMLElement, look: LineLook) {
+  const span = p.querySelector<HTMLElement>("span");
+  if (!span) return;
+  span.style.fontWeight = look.b ? "700" : "400";
+  span.style.fontStyle = look.i ? "italic" : "normal";
+  if (!look.center) return;
+  p.dataset.align = "center";
+  p.style.textAlign = "center";
+}
+
 /** Áp TẤT CẢ đề xuất lên trang giấy (màn "Soạn": agent viết thẳng, người hoàn tác bằng phiên bản) — cùng cách đặt chữ / thêm đoạn như "Áp dụng". Trả số mục đã áp. */
 export function applyAll(root: HTMLElement, result: Pick<AssistResult, "edits" | "additions">): number {
   const find = (id: string) => root.querySelector<HTMLElement>(`[data-seg] > p[data-id="${CSS.escape(id)}"]`);
@@ -30,16 +43,22 @@ export function applyAll(root: HTMLElement, result: Pick<AssistResult, "edits" |
     const p = find(e.id);
     if (!p) continue;
     const [head, ...rest] = splitParagraphs(e.text);
+    const fresh = !e.before.trim() || e.before.trim() === BODY;   // chỗ trống để viết nội dung; đoạn đã có chữ thì giữ định dạng của người viết
+    const model = p.cloneNode(true) as HTMLElement;
+    const page = !root.querySelector("table");   // trang trắng: chưa có khung thể thức, trợ lý tự viết cả tên văn bản
     setText(p, head);
+    if (fresh) dress(p, lineLook(head, page));
     flash(p);
     let tail = p;
     for (const line of rest) {
-      tail = newParaAfter(tail, p, line);
+      tail = newParaAfter(tail, model, line);
+      if (fresh) dress(tail, lineLook(line, page));
       flash(tail);
     }
     n += 1;
   }
   const tail = new Map<string, HTMLElement>();
+  const page = !root.querySelector("table");
   for (const a of result.additions) {
     const ref = tail.get(a.after) ?? find(a.after);
     const model = find(a.after) ?? ref;
@@ -47,6 +66,7 @@ export function applyAll(root: HTMLElement, result: Pick<AssistResult, "edits" |
     let last = ref;
     for (const line of splitParagraphs(a.text)) {
       last = newParaAfter(last, model, line);
+      dress(last, lineLook(line, page));
       flash(last);
     }
     tail.set(a.after, last);

@@ -111,7 +111,7 @@ function ChatHeader() {
   const subtitle = m ? [m.user.role_label, m.user.team && m.user.team !== m.tenant.name ? m.user.team : "", m.tenant.name].filter(Boolean).join(" · ") : "";   // tên đội trùng tên công ty ⇒ không lặp
   const appTitle = chat.builder?.appId ? desk.screenByKey(`app-${chat.builder.appId}`)?.title : undefined;
   return (
-    <header className={cn(PANE_HEADER, "px-3")}>
+    <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
       <RailToggle />
       <Orb busy={!!chat.live} size={36} />
       <div className="min-w-0 flex-1">

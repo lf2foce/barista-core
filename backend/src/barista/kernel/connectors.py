@@ -24,6 +24,7 @@ import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -268,6 +269,13 @@ def use_transport(t: httpx.AsyncBaseTransport | None) -> None:
     """Test / dữ liệu mẫu: mọi lời gọi HTTP của bộ nối đi qua ``t``. None = mạng thật."""
     global _transport
     _transport = t
+
+
+def house_secret(name: Literal["google_drive"]) -> str:
+    """Khoá DÙNG CHUNG của cả bản cài (người vận hành đặt tệp trên máy chủ, không công ty nào nhập). Trống = bản cài chưa có. Gọi hệ ngoài bằng khoá này thì chỉ được
+    đọc thứ người dùng tự chỉ ra; không lấy của công ty này cho công ty khác thấy."""
+    path = {"google_drive": settings.google_drive_key_file}[name]
+    return Path(path).read_text() if path else ""
 
 
 async def client_for(base_url: str, headers: Mapping[str, str] | None = None, *, timeout_s: float = TIMEOUT_S) -> httpx.AsyncClient:

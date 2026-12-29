@@ -52,7 +52,7 @@ export function ProjectBlock({ block, page, timeline, onChanged }: {
     ...(timeline ? [{ key: "tasks" as const, title: "Việc" }, { key: "timeline" as const, title: "Dòng thời gian" }] : []),
     ...(talk ? [{ key: "talk" as const, title: "Trao đổi & tệp" }] : []),
   ];
-  const side = back ? "px-4 @min-[760px]:px-6" : "";
+  const side = back ? "px-4 @min-[760px]:pr-6" : "";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className={cn("grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 pb-3 @min-[960px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]", side, back && "pt-3")}>

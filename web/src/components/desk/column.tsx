@@ -41,7 +41,8 @@ export function AwayToggle() {
 }
 
 /** MỌI đầu ngăn (cột, khung làm việc, ngăn tin nhắn / trò chuyện) dùng đúng lớp này: cao cố định 64px, NỔI trên nền của chính ngăn — không dải nền,
- *  không đường kẻ dưới (anh Anh 18/11: cùng kiểu ô nhập trợ lý / đầu khung làm việc). Thêm đệm ngang riêng ở nơi dùng. */
+ *  không đường kẻ dưới (anh Anh 18/11: cùng kiểu ô nhập trợ lý / đầu khung làm việc). Đệm phải tuỳ nơi dùng; đệm TRÁI luôn 16px (``pl-4``) ở ngăn có nút ☰:
+ *  đổi màn thì nút đứng yên một chỗ, thẳng mép thẻ trắng (gói tự vẽ: app-frame.tsx đặt cùng tâm). */
 export const PANE_HEADER = "flex h-16 shrink-0 items-center gap-2.5 bg-transparent";
 
 /** Đầu cột: cùng chiều cao với đầu khung làm việc (PANE_HEADER) ⇒ các đường kẻ ngang thẳng hàng. */
@@ -59,7 +60,7 @@ export function ColumnHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <header className={cn(PANE_HEADER, "px-3")}>
+    <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
       <RailToggle />
       {back ? (
         <button type="button" onClick={back} className={headerBtn} aria-label="Về danh sách" title="Về danh sách">

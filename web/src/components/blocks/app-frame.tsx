@@ -107,14 +107,16 @@ export function AppFrameBlock({
     iframeRef.current?.contentWindow?.postMessage({ type: "barista.reply", id, ...payload }, "*");
   }, []);
 
+  const corner = back || otherScreens.length ? 98 : 56;   // nút của Barista ở góc trên trái chiếm tới đâu: gói đặt nút quay lại của nó sát ngay sau
   const tellTheme = useCallback(() => {
-    iframeRef.current?.contentWindow?.postMessage({ type: "barista.theme", dark: document.documentElement.classList.contains("dark") }, "*");
-  }, []);
+    iframeRef.current?.contentWindow?.postMessage({ type: "barista.theme", dark: document.documentElement.classList.contains("dark"), corner }, "*");
+  }, [corner]);
   const begin = useCallback(() => {
     tellTheme();
     if (block.start) iframeRef.current?.contentWindow?.postMessage({ type: "barista.start", start: block.start }, "*");
   }, [tellTheme, block.start]);
   useEffect(() => {
+    tellTheme();
     const seen = new MutationObserver(tellTheme);
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => seen.disconnect();
@@ -246,7 +248,7 @@ export function AppFrameBlock({
   return (
     <div className={wrapClass} style={!full ? { height: block.height > 0 ? block.height : "78vh", minHeight: 560 } : undefined}>
       {/* Góc trên trái cạnh logo app: ≡ luôn là 1 chạm ẩn/hiện Rail (nhất quán toàn Barista) + ⚙ là menu màn phụ & cấu hình riêng của app */}
-      <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+      <div className="absolute top-[14px] left-[14px] z-20 flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => desk.toggleRail()}

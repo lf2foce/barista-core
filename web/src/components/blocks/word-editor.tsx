@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BookOpen, Download, Ellipsis, ListChecks, Maximize2, Minimize2, Printer, RefreshCw, Users } from "lucide-react";
+import { findGaps, paintGaps, selectNextGap } from "@/components/blocks/word-gaps";
 import { ChangesButton, PILL, RecordPill, SendButton, VersionsButton, type Notify } from "@/components/blocks/word-menus";
 import { WordPen, type PenState } from "@/components/blocks/word-pen";
 import { WordSaver, type SaveState } from "@/components/blocks/word-saver";
@@ -22,8 +23,10 @@ export async function loadWord(query: string, input: Record<string, string>): Pr
   return b?.type === "word" ? b : null;
 }
 
-/** Điều khiển trình soạn từ BÊN NGOÀI (màn Soạn thảo — trợ lý bên trái). `write` = một bước hoàn tác; `commit` = chốt thành một phiên bản. */
-export type WordHandle = { sheet: () => HTMLDivElement | null; range: () => Range | null; write: <T>(fn: () => T) => T; commit: (note?: string) => Promise<boolean> };
+/** Điều khiển trình soạn từ BÊN NGOÀI (màn Văn bản — trợ lý bên trái). `write` = một bước hoàn tác; `commit` = chốt thành một phiên bản. */
+export type WordHandle = {
+  sheet: () => HTMLDivElement | null; range: () => Range | null; write: <T>(fn: () => T) => T; commit: (note?: string) => Promise<boolean>; rename: (title: string) => void;
+};
 
 const STATUS: Record<SaveState, string> = { saved: "Đã tự lưu", dirty: "Đang lưu…", saving: "Đang lưu…", error: "Chưa lưu được", conflict: "Có bản mới hơn" };
 const RING = "outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -33,9 +36,9 @@ const countWords = (el: HTMLElement | null): number => (el?.innerText.match(/\S+
  * TRÌNH SỬA văn bản Word (0227): tờ giấy vẽ từ mô hình máy chủ đọc trong file gốc, `WordPen` lo việc gõ, `WordSaver` tự lưu. Trang giấy chỉ vẽ lại khi nội
  * dung đến từ nơi khác (khôi phục bản cũ, nhận / bỏ thay đổi, tải lại) — lưu không bao giờ vẽ lại.
  */
-export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, reviewRefs = 0, onAsk, busy = false, onTitle, maximize }: {
+export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, reviewRefs = 0, onAsk, busy = false, onTitle, maximize, assistant, sheetClass, aside }: {
   initial: WordData; notify: Notify; handleRef?: React.RefObject<WordHandle | null>;
-  /** Nút đặt ĐẦU hàng (hiện / ẩn trợ lý) và CUỐI hàng (nút của khung chứa). */
+  /** Nút đặt ĐẦU hàng (☰, quay lại) và CUỐI hàng (nút của khung chứa). */
   lead?: React.ReactNode; trail?: React.ReactNode;
   /** Nút "Rà soát" — nơi chứa chạy rà soát (kết quả hiện ở cột trò chuyện). `reviewRefs`: số tài liệu tham chiếu đang tích ⇒ rà soát kiêm đối chiếu. */
   onReview?: () => void; reviewRefs?: number;
@@ -44,6 +47,8 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
   onTitle?: (title: string) => void;
   /** Màn phóng to được (màn Soạn thảo trọn khung): giữ nguyên giao diện, chỉ ẩn thanh bên và cột menu. */
   maximize?: { on: boolean; toggle: () => void };
+  /** Ngăn đứng cạnh trang giấy (trợ lý), nút gọi lại khi ngăn đang ẩn, và lớp thêm cho ngăn giấy (màn hẹp: một ngăn một lúc). */
+  aside?: React.ReactNode; assistant?: React.ReactNode; sheetClass?: string;
 }) {
   const [data, setData] = useState(initial);      // mô hình đang vẽ trên trang giấy
   const [drawn, setDrawn] = useState(0);
@@ -53,6 +58,7 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
   const [state, setState] = useState<PenState | null>(null);
   const [pen, setPen] = useState<WordPen | null>(null);
   const [words, setWords] = useState(0);
+  const [gaps, setGaps] = useState(0);   // số chỗ "……" còn phải điền
   const sheet = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const saver = useRef<WordSaver | null>(null);
@@ -66,7 +72,12 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const count = (wait: number) => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setWords(countWords(el)), wait);
+      timer = setTimeout(() => {
+        setWords(countWords(el));
+        const open = data.editable ? findGaps(el) : [];
+        setGaps(open.length);
+        paintGaps(open);
+      }, wait);
     };
     count(0);
     if (!data.editable) return () => { if (timer) clearTimeout(timer); };
@@ -83,6 +94,7 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("beforeunload", unload);
       if (timer) clearTimeout(timer);
+      paintGaps([]);
       s.leave();
       p.destroy();
     };
@@ -99,11 +111,13 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
     setDrawn((n) => n + 1);
   }, [data.documentId, data.ops.view]);
 
+  const renameRef = useRef<(next: string) => Promise<void>>(async () => undefined);
+  useEffect(() => { renameRef.current = rename; });
   const commit = useCallback(async (note?: string) => (saver.current ? saver.current.commit(note) : true), []);
 
   useEffect(() => {
     if (!handleRef) return;
-    handleRef.current = { sheet: () => sheet.current, range: () => pen?.range() ?? null, write: (fn) => (pen ? pen.write(fn) : fn()), commit };
+    handleRef.current = { sheet: () => sheet.current, range: () => pen?.range() ?? null, write: (fn) => (pen ? pen.write(fn) : fn()), commit, rename: (t) => void renameRef.current(t) };
     return () => { handleRef.current = null; };
   }, [handleRef, pen, commit]);
 
@@ -152,60 +166,65 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
   const wrong = save.state === "error" || save.state === "conflict";
   const status = !data.editable ? "Đã cất, chỉ xem" : busy ? "Trợ lý đang viết…" : STATUS[save.state];
   const changes = data.revisions.length > 0 || data.comments.some((c) => !c.done);
+  const plain = cn("t14m inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-2.5 hover:bg-foreground/6 disabled:opacity-50", RING);
   return (
-    <div className="@container flex h-full min-h-0 flex-col bg-canvas">
-      {/* đầu trang nằm thẳng trên nền xám: tên + nút, rồi một dải công cụ trắng; tờ giấy là mặt trắng duy nhất còn lại */}
-      <div className="flex shrink-0 flex-col">
-        <header className="flex h-16 items-center gap-2 px-4">
-          {lead}
-          <div className="min-w-0 flex-1">
-            <Title value={title} editable={data.editable && !!data.ops.rename} onRename={(t) => void rename(t)} />
-            <p className={cn("t12 truncate px-1.5", wrong ? "text-bad" : "text-muted-foreground")} role="status">{status} · {words.toLocaleString("vi-VN")} từ</p>
-          </div>
+    <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex h-16 shrink-0 items-center gap-2.5 pr-3 pl-4 @max-xl:h-auto @max-xl:flex-wrap @max-xl:gap-y-1 @max-xl:pt-3.5 @max-xl:pb-2">
+        {lead}
+        {assistant}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 @max-3xl:flex-col @max-3xl:items-start @max-3xl:gap-0">
+          <Title value={title} editable={data.editable && !!data.ops.rename} onRename={(t) => void rename(t)} />
+          <p className={cn("t12 flex shrink-0 items-center gap-2 whitespace-nowrap @max-3xl:px-1.5", wrong ? "text-bad" : "text-muted-foreground")}>
+            <span role="status" title={`${words.toLocaleString("vi-VN")} từ`}>{status}</span>
+            {gaps ? (
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (sheet.current) selectNextGap(sheet.current); }} title="Tới chỗ cần điền tiếp theo"
+                      className={cn("t12m rounded-full bg-[#ffe9b8] px-2 py-0.5 text-[#7a4d00] hover:bg-[#ffdf98]", RING)}>Còn {gaps} chỗ cần điền</button>
+            ) : null}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5 @max-xl:w-full">
           {changes ? <ChangesButton data={data} settle={settle} notify={notify} onResolved={reload} onFocusBlock={(id) => focusBlock(sheet.current, id)} /> : null}
-          {data.record ? <span className="@max-3xl:hidden"><RecordPill data={data} onDetached={() => void commit().then((ok) => (ok ? reload() : undefined))} notify={notify} /></span> : null}
+          {data.record ? <span className="@max-5xl:hidden"><RecordPill data={data} onDetached={() => void commit().then((ok) => (ok ? reload() : undefined))} notify={notify} /></span> : null}
           {onReview && data.editable ? (
-            <button type="button" onClick={onReview} disabled={busy} aria-label="Rà soát"
-                    title={`Rà soát văn bản (hoặc đoạn đang bôi đen): chính tả, câu chữ, số liệu lệch nhau${reviewRefs ? ` — và đối chiếu với ${reviewRefs} tài liệu tham chiếu đang tích` : ""}`}
-                    className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary/10 px-3 text-primary hover:bg-primary/16 disabled:opacity-50", RING)}>
-              <ListChecks className="size-4" /><span className="@max-xl:hidden">Rà soát</span>
-              {reviewRefs ? <span className="t12m inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-px" aria-label={`đối chiếu ${reviewRefs} tài liệu`}><BookOpen className="size-3" aria-hidden />{reviewRefs}</span> : null}
+            <button type="button" onClick={onReview} disabled={busy} aria-label="Rà soát" className={plain}
+                    title={`Rà soát văn bản (hoặc đoạn đang bôi đen): chính tả, câu chữ, số liệu lệch nhau${reviewRefs ? ` — và đối chiếu với ${reviewRefs} tài liệu tham chiếu đang tích` : ""}`}>
+              <ListChecks className="size-[18px]" /><span className="@max-4xl:hidden">Rà soát</span>
+              {reviewRefs ? <span className="t12m inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-px text-primary" aria-label={`đối chiếu ${reviewRefs} tài liệu`}><BookOpen className="size-3" aria-hidden />{reviewRefs}</span> : null}
             </button>
           ) : null}
+          <button type="button" className={cn(plain, "@max-xl:hidden")} onClick={() => void download()} title="Tải file Word" aria-label="Tải file Word"><Download className="size-[18px]" /><span className="@max-4xl:hidden">Tải về</span></button>
+          <span className="inline-flex h-9 items-center [&>button]:rounded-xl">
+            {data.share && data.ops.send ? <SendButton op={data.ops.send} documentId={data.documentId} targets={data.share.targets} commit={commit} notify={notify} /> : null}
+            <VersionsButton documentId={data.documentId} ops={data.ops} commit={commit} onRestored={reload} notify={notify} />
+            <More onPrint={() => void print()} onDownload={() => void download()} maximize={maximize} />
+          </span>
           {data.kind ? (
             <button type="button" onClick={() => void commit().then((ok) => { if (ok) setSharing(true); })} title="Chia sẻ cho đồng nghiệp hoặc khách" aria-label="Chia sẻ"
-                    className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90", RING)}>
-              <Users className="size-4" aria-hidden /><span className="@max-2xl:hidden">Chia sẻ</span>
+                    className={cn("t14m ml-1 inline-flex h-9 shrink-0 @max-xl:ml-auto items-center gap-2 rounded-xl bg-primary px-3 text-primary-foreground hover:bg-primary/90", RING)}>
+              <Users className="size-4" aria-hidden /><span className="@max-3xl:hidden">Chia sẻ</span>
             </button>
           ) : null}
           {sharing ? <ShareDialog kind={data.kind} id={data.documentId} onClose={() => setSharing(false)} /> : null}
-          <span className="inline-flex h-8 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface">
-            {data.share && data.ops.send ? <SendButton op={data.ops.send} documentId={data.documentId} targets={data.share.targets} commit={commit} notify={notify} /> : null}
-            <VersionsButton documentId={data.documentId} ops={data.ops} commit={commit} onRestored={reload} notify={notify} />
-            <button type="button" className={cn(PILL, "@max-xl:hidden")} onClick={() => void download()} title="Tải file Word" aria-label="Tải file Word"><Download className="size-4" /></button>
-            {maximize ? (
-              <button type="button" className={cn(PILL, "@max-xl:hidden")} onClick={maximize.toggle} aria-pressed={maximize.on} aria-label={maximize.on ? "Thu nhỏ" : "Phóng to"}
-                      title={maximize.on ? "Thu nhỏ (Esc)" : "Phóng to — ẩn thanh bên và cột menu"}>
-                {maximize.on ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-              </button>
-            ) : null}
-            <More onPrint={() => void print()} onDownload={() => void download()} />
-          </span>
           {trail}
-        </header>
-        {data.editable ? <WordToolbar pen={pen} state={state} kinds={data.listKinds} /> : null}
-      </div>
+        </div>
+      </header>
       {wrong ? (
-        <div role="alert" className="t14 flex shrink-0 items-center gap-3 bg-bad/8 px-4 py-2 text-bad">
+        <div role="alert" className="t14 mx-3 mb-2 flex shrink-0 items-center gap-3 rounded-xl bg-surface px-4 py-2 text-bad">
           <span className="min-w-0 flex-1">{save.state === "conflict" ? "Văn bản vừa được sửa ở nơi khác nên chữ mới gõ ở đây chưa được lưu. Chép lại phần cần giữ, rồi tải lại để sửa tiếp trên bản mới." : save.error}</span>
           {save.state === "conflict"
             ? <button type="button" className={cn("t14m inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-bad/10", RING)} onClick={() => void reload()}><RefreshCw className="size-4" />Tải lại</button>
             : <button type="button" className={cn("t14m shrink-0 rounded-md px-2 py-1 hover:bg-bad/10", RING)} onClick={() => void saver.current?.flush()}>Lưu lại</button>}
         </div>
       ) : null}
-      <div ref={box} className="relative min-h-0 flex-1 overflow-auto bg-canvas">
-        <Fit width={data.page.w}><Sheet key={drawn} data={data} sheetRef={sheet} /></Fit>
-        <SelectionBar key={`bar${drawn}`} pen={pen} state={state} box={box} busy={busy} onAsk={onAsk} />
+      <div className="flex min-h-0 flex-1">
+        {aside}
+        <div className={cn("@container flex min-h-0 min-w-0 flex-1 flex-col", sheetClass)}>
+          {data.editable ? <WordToolbar pen={pen} state={state} kinds={data.listKinds} pageW={data.page.w} /> : null}
+          <div ref={box} className="relative min-h-0 flex-1 overflow-auto">
+            <Fit width={data.page.w}><Sheet key={drawn} data={data} sheetRef={sheet} /></Fit>
+            <SelectionBar key={`bar${drawn}`} pen={pen} state={state} box={box} busy={busy} onAsk={onAsk} />
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -235,8 +254,8 @@ function Title({ value, editable, onRename }: { value: string; editable: boolean
   );
 }
 
-/** Nút "…": bản in và tải file. */
-function More({ onPrint, onDownload }: { onPrint: () => void; onDownload: () => void }) {
+/** Nút "…": bản in, tải file, phóng to. */
+function More({ onPrint, onDownload, maximize }: { onPrint: () => void; onDownload: () => void; maximize?: { on: boolean; toggle: () => void } }) {
   const [open, setOpen] = useState(false);
   const row = cn("t14 flex items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent", RING);
   return (
@@ -245,6 +264,11 @@ function More({ onPrint, onDownload }: { onPrint: () => void; onDownload: () => 
       <PopoverContent align="end" className="w-48 gap-0.5 p-1.5">
         <button type="button" className={row} onClick={() => { setOpen(false); onPrint(); }}><Printer className="size-4" aria-hidden />Bản in (PDF)</button>
         <button type="button" className={row} onClick={() => { setOpen(false); onDownload(); }}><Download className="size-4" aria-hidden />Tải file Word</button>
+        {maximize ? (
+          <button type="button" className={row} aria-pressed={maximize.on} onClick={() => { setOpen(false); maximize.toggle(); }}>
+            {maximize.on ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}{maximize.on ? "Thu nhỏ" : "Phóng to"}
+          </button>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

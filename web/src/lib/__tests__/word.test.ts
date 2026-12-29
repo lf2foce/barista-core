@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAGE, buildOps, changeGroups, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, listLabels, remapRevisions, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
+import { PAGE, buildOps, changeGroups, changedSpans, clipSame, decodeAssist, decodeWord, diffWords, lineLook, listLabels, remapRevisions, splitParagraphs, indexParas, normalize, originalRuns, type EditedPara, type EditedRun, type WordPara, writtenSummary } from "@/lib/word";
 
 const RAW = {
   type: "word", document_id: "d1", title: "Hợp đồng", version: 2, editable: true, page: { w: 612, ml: 90 },
@@ -243,5 +243,19 @@ describe("tìm lại thay đổi có theo dõi sau khi chốt phiên bản", () 
     const after = [rev("w1", "ins", "mới"), rev("w2", "ins", "a"), rev("w3", "ins", "a"), rev("w4", "ins", "c", "Bình")];
     expect(remapRevisions(before, after, ["v2", "v4"])).toEqual(["w3", "w4"]);
     expect(remapRevisions(before, after, ["v3", "lạ"])).toEqual([]);
+  });
+});
+
+describe("lineLook: thể thức của dòng trợ lý viết", () => {
+  it("tên điều / chương / mục La Mã đậm, căn cứ nghiêng, câu văn để thường", () => {
+    for (const t of ["Điều 1. Nội dung công việc", "Chương II. QUYỀN VÀ NGHĨA VỤ", "I. Mục đích"]) expect(lineLook(t)).toEqual({ b: true, i: false, center: false });
+    expect(lineLook("Căn cứ Bộ luật Dân sự năm 2015;").i).toBe(true);
+    for (const t of ["Điều kiện thanh toán như sau:", "1. Mục đích công tác: ……", "Căn cứ kế hoạch, tôi đề nghị như sau:"]) expect(lineLook(t)).toEqual({ b: false, i: false, center: false });
+  });
+  it("chỉ trang trắng mới đưa quốc hiệu, tên văn bản ra giữa", () => {
+    for (const t of ["CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", "Độc lập - Tự do - Hạnh phúc", "GIẤY ĐỀ NGHỊ TẠM ỨNG"]) {
+      expect(lineLook(t, true).center).toBe(true);
+      expect(lineLook(t).center).toBe(false);
+    }
   });
 });

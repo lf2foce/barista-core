@@ -18,6 +18,11 @@ export function isSelfFramed(page: Page | null | undefined): boolean {
   return page?.kind === "card" && page.blocks.some((b) => b.type === "composer" || b.type === "project" || b.type === "studio" || b.type === "frame" || (b.type === "word" && !!b.documentId));
 }
 
+/** Trang là MỘT văn bản đang mở (trình soạn) — luôn dùng trọn khung làm việc. */
+export function isDocument(page: Page | null | undefined): boolean {
+  return page?.kind === "card" && page.blocks.some((b) => b.type === "word" && !!b.documentId);
+}
+
 /** Trang chỉ có khối Lịch: khối đã có khung + thanh công cụ riêng ⇒ màn trọn khung không bọc thêm thẻ, bộ lọc của màn lên hàng tên màn. */
 export function isCalendarPage(page: Page | null | undefined): boolean {
   return page?.kind === "card" && page.blocks.length === 1 && page.blocks[0].type === "calendar";

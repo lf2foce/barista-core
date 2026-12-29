@@ -429,6 +429,18 @@ export function decodeAssist(x: unknown): AssistResult {
   };
 }
 
+export type LineLook = { b: boolean; i: boolean; center: boolean };
+
+/** Thể thức của MỘT DÒNG trợ lý viết (Nghị định 30): tên chương / điều / mục La Mã in đậm, căn cứ in nghiêng. ``page`` = trang trắng không có khung: quốc hiệu, tiêu ngữ và
+ *  tên văn bản viết hoa cũng đậm, giữa trang. Dòng dài là câu văn, không phải tên mục. */
+export function lineLook(text: string, page = false): LineLook {
+  const t = text.trim();
+  const short = t.length <= 120;
+  const title = page && short && (/^Độc lập\s*[-–]\s*Tự do\s*[-–]\s*Hạnh phúc$/i.test(t) || (t.length >= 6 && /\p{L}/u.test(t) && t === t.toLocaleUpperCase("vi") && !/[;,:.…]$/.test(t)));
+  const heading = short && /^(?:(?:Phần|Chương|Mục|Điều)\s+(?:\d+|[IVXLC]+)(?=[\s.:]|$)|[IVXLC]+\.\s)/iu.test(t);
+  return { b: title || heading, i: /^Căn cứ\s.*[;.]$/u.test(t), center: title };
+}
+
 /** Chữ trợ lý trả về có nhiều dòng ⇒ mỗi dòng (bỏ dòng trống, cắt khoảng trắng hai đầu) là một ĐOẠN riêng trên trang giấy — không dồn thành xuống dòng
  *  trong một đoạn (Word hiểu là một đoạn có ngắt dòng, khác hẳn khi in / đánh số). Chữ một dòng ⇒ một đoạn. */
 /** Câu nói trợ lý đã viết gì vào văn bản — đếm theo ĐOẠN trên trang ("Sửa 2 đoạn, thêm 18 đoạn"), không phải "20 chỗ" khó hiểu. "" ⇒ không đổi gì. */

@@ -236,8 +236,7 @@ class PlanRemind(Input):
 
 
 @m.command("remind_plan", needs=PROJECT, subject=("flow.plan", "plan_id"), resource="flow", title="Nhắc người đang chậm",
-           description="Gửi mỗi người một thông báo về các việc quá hạn hoặc tới hạn trong 3 ngày. Người phụ trách dự án nhắc được cả việc của "
-                       "phòng khác; người khác chỉ nhắc được việc mình xem được.")
+           description="Mỗi người nhận một thông báo về việc của chính họ đang quá hạn hoặc tới hạn trong 3 ngày.")
 async def remind_plan(ctx: Ctx, inp: PlanRemind) -> dict[str, Any]:
     """Một thông báo / người cho các việc QUÁ HẠN hoặc tới hạn trong 3 ngày của dự án. Người phụ trách / quản lý dự án nhắc được MỌI việc
     của dự án (cả việc phòng khác họ không xem được — nhắc chỉ là thông báo cho chính người nhận); người khác chỉ nhắc việc mình thấy (RLS)."""
@@ -481,6 +480,17 @@ def _lagging(tasks: list[dict[str, Any]], soon: date) -> list[dict[str, Any]]:
     return [t for t in tasks if t["status"] in moves.OPEN and t["due_on"] and t["due_on"] <= soon and (t["assignee_id"] or not t["seen"])]
 
 
+REMIND_NOTE = "Việc này còn vướng gì không? Nhờ bạn cập nhật tiến độ, hoặc hẹn lại ngày xong giúp mình."
+
+
+def _remind_whom(names: list[str], hidden: int) -> str:
+    """Chữ trên nút nhắc: nêu TÊN người sẽ nhận, để người bấm biết đang nhắn cho ai. Việc phòng khác không nêu tên."""
+    shown = names if len(names) <= 2 else [*names[:2], f"{len(names) - 2} người khác"]
+    if hidden:
+        shown = [*shown, "người của phòng khác"]
+    return "Nhắc " + (shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " và " + shown[-1])
+
+
 @m.query("plan", needs=PROJECT, resource="flow", title="Dự án")
 async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
     """Một dự án: đang vướng việc nào và ai giữ, các mốc, việc sắp tới hạn (code tính) + từng việc theo người. Trợ lý đề xuất nhắc / dời hạn / giao lại dựa trên
@@ -530,7 +540,7 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
         names = Counter(r["who"] for r in slow if r["who"])
         hidden = sum(1 for r in slow if not r["seen"])   # việc phòng khác: không nêu tên người
         if names or hidden:
-            fixes.append(ui.act("flow.remind_plan", f"Nhắc {len(names)} người đang chậm" if names and not hidden else "Nhắc người đang chậm", {"plan_id": str(p["id"])}, "primary"))
+            fixes.append(ui.act("flow.remind_plan", _remind_whom(list(names), hidden), {"plan_id": str(p["id"])}, "primary", values={"note": REMIND_NOTE}))
             who = ", ".join(f"{n} ({c} việc)" for n, c in names.items())
             if hidden:
                 who += (" và " if who else "") + f"người làm {hidden} việc của phòng khác"
@@ -625,15 +635,12 @@ async def plans(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                           WHERE pl.status = 'open' ORDER BY pl.due_on NULLS LAST, pl.created_at DESC LIMIT 200""")
     tasks = await _plan_view(ctx, [p["id"] for p in ps])
     asked = await ctx.call_system("flow.plan_requests", plan_ids=[p["id"] for p in ps]) if ps else []
-    soon = today() + timedelta(days=3)
     rows = []
     for p in ps:
         ts = [t for t in tasks if t["plan_id"] == p["id"]]
         g = standing(p, ts, today(), await _goal(ctx, p), [r for r in asked if r["plan_id"] == p["id"]])
-        # nút theo dòng chỉ hiện khi bấm được: người phụ trách / quản lý nhắc mọi việc; người khác chỉ nhắc việc chậm mình xem được (như remind_plan)
-        slow = _lagging(ts if p["runs"] else [t for t in ts if t["seen"]], soon)
         rows.append({"id": p["id"], "title": p["title"], "owner": p["owner"], "due_on": p["due_on"], "progress": f"{g['done']}/{g['total']}", "risk": g["risk"],
-                     "why": f"{g['headline']}. {g['text']}", "brief": g["brief"], "remind": "yes" if g["risk"] in ("risk", "late") and slow else "", "close": "yes" if p["runs"] else ""})
+                     "why": f"{g['headline']}. {g['text']}", "brief": g["brief"], "close": "yes" if p["runs"] else ""})
     rows.sort(key=lambda r: ({"late": 0, "risk": 1, "review": 2}.get(r["risk"], 3), r["due_on"] or today() + timedelta(days=3650)))
     bad = sum(1 for r in rows if r["risk"] in ("late", "risk"))
     review = sum(1 for r in rows if r["risk"] == "review")

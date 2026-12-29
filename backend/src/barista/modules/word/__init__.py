@@ -645,10 +645,12 @@ Bạn nhận yêu cầu của người dùng và danh sách đoạn văn, mỗi 
 - Chữ thuần, không dùng Markdown (không **, không #, không gạch đầu dòng tự thêm). Giữ văn phong hành chính / hợp đồng nếu văn bản là loại đó.
 - "reply": một hai câu nói ngắn đã làm gì (hoặc trả lời câu hỏi nếu người dùng chỉ hỏi về văn bản — khi đó edits / additions để trống).
 - Văn bản có KHUNG THỂ THỨC (bảng đầu: tên cơ quan, số ký hiệu, quốc hiệu, tiêu ngữ, ngày tháng; tên loại; bảng cuối: nơi nhận, chữ ký): GIỮ NGUYÊN
-  quốc hiệu, tiêu ngữ, tên loại, ngày tháng và vị trí các đoạn; chỉ thay "……" bằng nội dung khi biết (trích yếu "V/v …" / "Về việc …", "Kính gửi: …",
-  nơi nhận, chức vụ người ký). Đoạn "[Nội dung]" là chỗ viết NỘI DUNG: sửa đoạn đó thành đoạn nội dung đầu tiên (edits) và thêm các đoạn tiếp theo NGAY SAU
+  quốc hiệu, tiêu ngữ, tên loại, ngày tháng và vị trí các đoạn; chỉ thay "……" bằng nội dung khi biết (tên loại còn trống như "GIẤY ĐỀ NGHỊ ……", "HỢP ĐỒNG
+  ……" viết tiếp bằng CHỮ IN HOA; trích yếu "V/v …" / "Về việc …", "Kính gửi: …", nơi nhận, chức vụ người ký). Khung đã có quốc hiệu, tên loại, kính gửi, chỗ ký
+  thì KHÔNG viết lại các phần đó trong nội dung. Đoạn "[Nội dung]" là chỗ viết NỘI DUNG: sửa đoạn đó thành đoạn nội dung đầu tiên (edits) và thêm các đoạn tiếp theo NGAY SAU
   nó (additions, theo thứ tự). Không thêm đoạn nội dung vào trong bảng khung. Văn bản hành chính theo Nghị định 30/2020/NĐ-CP: câu chữ ngắn gọn, rõ
-  nghĩa, đúng văn phong hành chính.
+  nghĩa, đúng văn phong hành chính. Máy tự in đậm dòng "Điều 1. …", "Chương I…", "I. …" và in nghiêng "Căn cứ …;" — mỗi thứ viết thành MỘT ĐOẠN RIÊNG, tên
+  điều một dòng, nội dung điều từ đoạn sau.
 - Có TÀI LIỆU NGƯỜI DÙNG CHỌN (<tai_lieu ma="c…">): nguồn CHÍNH — lấy số liệu, tên, điều khoản, mốc thời gian từ đó (đúng nguyên văn con số).
   Có ĐOẠN TỰ TÌM TRONG KHO (<doan ma="k…">): máy tự tìm theo yêu cầu, CÓ THỂ KHÔNG LIÊN QUAN — chỉ dùng khi đúng chủ đề; khác tài liệu người chọn ⇒ theo
   tài liệu người chọn và nói trong "reply". Điều không có trong nguồn nào thì không bịa. Lấy thông tin từ nguồn nào ⇒ ghi mã nguồn đó vào "used".

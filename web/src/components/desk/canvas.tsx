@@ -24,7 +24,7 @@ import { useChat } from "./chat-context";
 import { ProposalRow, ResolveActions } from "./chat-cards";
 import { BriefView, SettledLine } from "./brief";
 import { FullFrameProvider } from "./full-frame";
-import { FrameHeadProvider, FrameShellProvider, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
+import { FrameHeadProvider, FrameShellProvider, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
 import { ClampNote } from "@/components/clamp-note";
 
@@ -58,6 +58,15 @@ export function CanvasView() {
         <CardFrame key={hero.id} item={hero} inCanvasView back={back} />
       </div>
     );
+  }
+  // một VĂN BẢN đang mở trong phân hệ nhiều màn: màn riêng dùng trọn khung (29/12) — không hàng màn ghim, nút quay lại đóng văn bản về màn vừa đứng
+  if (desk.section.kind === "workspace" && !chat.builder && hero?.kind === "card" && isDocument(hero.card.page)) {
+    const back = () => {
+      const first = desk.canvas.length < 2 && desk.section.kind === "workspace" ? menuScreens(desk.manifest?.workspaces.find((w) => desk.section.kind === "workspace" && w.key === desk.section.key))[0] : null;
+      desk.closeItem(hero.id);
+      if (first) desk.openScreen(first);
+    };
+    return <div className="relative flex h-full min-h-0 flex-col bg-canvas"><CardFrame key={hero.id} item={hero} inCanvasView back={back} /></div>;
   }
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-canvas">
@@ -117,7 +126,7 @@ function CanvasHeader() {
   const nowTitle = hero ? itemStyle(hero).title : null;
   const tabs = !title && desk.canvas.length + pins.length > 0;
   return (
-    <header className={cn(PANE_HEADER, "gap-2 px-3 min-[980px]:px-4")}>
+    <header className={cn(PANE_HEADER, "pr-3 pl-4 min-[980px]:pr-4")}>
       {solo ? <RailToggle /> : <AwayToggle />}
       <button type="button" onClick={() => desk.setNarrowShowsCanvas(false)} className={cn("grid size-8 shrink-0 place-items-center rounded-full border border-border bg-surface hover:bg-accent min-[980px]:hidden", solo && "!hidden")} aria-label="Quay lại" title="Quay lại">
         <ChevronLeft className="size-4" />
@@ -135,7 +144,7 @@ function CanvasHeader() {
                       {nowTitle ? <><ChevronRight className="size-4 shrink-0 text-muted-foreground min-[980px]:hidden" aria-hidden /><span className="min-w-0 truncate min-[980px]:hidden">{nowTitle}</span></> : null}
                       <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     </>}
-                    className={cn("t16 inline-flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 hover:bg-foreground/5 data-popup-open:bg-foreground/5 min-[980px]:shrink-0", !desk.menuAway && "min-[980px]:hidden")} label={`${menu.title} — chọn màn`} />
+                    className={cn("t16 -ml-2 inline-flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 hover:bg-foreground/5 data-popup-open:bg-foreground/5 min-[980px]:shrink-0", !desk.menuAway && "min-[980px]:hidden")} label={`${menu.title} — chọn màn`} />
       ) : null}
       {tabs ? <OpenTabs pins={pins} className={cn(showMenu && "max-[979px]:hidden")} /> : <span className="flex-1" />}
       {tabs && showMenu ? <span className="flex-1 min-[980px]:hidden" /> : null}

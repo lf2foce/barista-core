@@ -1299,10 +1299,7 @@ def render_contract(d: dict[str, Any], s: dict[str, Any]) -> bytes:
     doc = pl.new_document(13)
     if d["status"] == "draft":
         pl.para(doc, FAMILIES[family_of(d["authority"])]["draft_mark"], size=12, bold=True, align="right")
-    pl.para(doc, pl.NATION, size=12, bold=True, align="center")
-    pl.para(doc, pl.MOTTO, size=13, bold=True, align="center")
-    pl.para(doc, "", size=6, align="center", rule=True)
-    pl.para(doc, "", size=8)
+    pl.nation(doc)
     pl.para(doc, (c.get("title") or d["kind_label"]).upper(), size=14, bold=True, align="center")
     number = d["symbol"] or (f"    /{d['abbr']}-{s['short_name'] or 'CT'}" if d["abbr"] else f"    /{s['short_name'] or 'CT'}")
     pl.para(doc, f"Số: {number}", size=13, align="center", after=8)

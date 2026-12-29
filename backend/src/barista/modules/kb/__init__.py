@@ -1539,7 +1539,7 @@ async def extracted(ctx: Ctx, inp: DocTypeIn) -> dict[str, Any] | None:
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 # 0231: phân hệ VĂN BẢN (giấy tờ có số hiệu, soạn theo mẫu, sửa file Word — góp từ papers / word) + KHO tài liệu cho trợ lý trích dẫn
-m.workspace(Workspace("docs", "Văn bản & tài liệu", "books.vertical.fill", (
+m.workspace(Workspace("docs", "Văn bản", "books.vertical.fill", (
     Screen("kb", "Kho tài liệu", "books.vertical.fill", "kb.documents", tint="brown", actions=(A("kb.add_document", style="primary"),),
            row_actions=(A("kb.delete_document", bind={"document_id": "id"}, when={"source_kind": ["internal"]}, style="destructive"),),
            row_click="open", open=Open("kb.document", {"document_id": "id"}, "Đọc tài liệu")),

@@ -39,7 +39,5 @@ m.workspace(Workspace("project", "[[project]]", "flag.fill", (
     Screen("plans", "[[project]]", "flag.fill", "flow.plans", tint="indigo", row_click="open", open=Open("flow.plan", {"plan_id": "id"}, "[[project]]"),
            desk=Desk("watch", say=_attn_plans, menu=True, rank=125),
            actions=(A("flow.propose_plan", "Lập dự án", style="primary"), A("flow.import_plan", "Nhập từ Excel")),
-           row_actions=(A("flow.remind_plan", "Nhắc người đang chậm", bind={"plan_id": "id"}, when={"remind": ["yes"]}),
-                        A("flow.set_plan", "Nghiệm thu", bind={"plan_id": "id"}, preset={"status": "done"}, when={"risk": ["review"], "close": ["yes"]},
-                          style="primary"))),
+           row_actions=(A("flow.set_plan", "Nghiệm thu", bind={"plan_id": "id"}, preset={"status": "done"}, when={"risk": ["review"], "close": ["yes"]}, style="primary"),)),
 ), order=78))
