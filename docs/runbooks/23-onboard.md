@@ -308,6 +308,10 @@ Chưa có lệnh — làm tay theo danh sách việc (không bịa bước tự 
 
 ## Gói khai phần của mình (cho người viết gói)
 
+- **Câu hỏi thiết lập**: `Pack(..., questions=(Question(khoá, câu hỏi, lựa chọn, mặc định, lý do, ai quyết, lệnh ghi, topic=),))` — hiện ở Quản trị › Thiết lập theo gói; quản trị trả
+  lời bằng lời, hệ thống đề xuất, người có quyền mới áp dụng. Khoá `grant:<vai>:<tài nguyên>` chỉ nêu phạm vi mà tài nguyên đó hỗ trợ.
+- **Kỹ năng vận hành**: `skill(...)` trong `Pack(records=)` cho việc hằng ngày của nghề (ADR 0198); nói cách làm và công cụ, không chép tỷ lệ hay mức tiền.
+- **Số dư đang dở ở hệ cũ** (buổi còn lại, tiền trong thẻ…): lệnh `importable` với mã hệ cũ làm khoá, nhập lại chỉ ghi phần lệch, không lập khoản phải thu hay doanh thu.
 - **Việc trong danh sách**: `Pack(..., onboard_steps=(OnboardStep("khoa", chặng, "Việc gì", role="vai", required=True, evidence="Bằng chứng gì"),))` — khoá đầy đủ
   `<gói>.<khoa>`, chỉ hiện khi công ty bật gói.
 - **Bước ngày chuyển** (việc làm được bằng cơ chế sẵn có của module): `@m.cutover("buoc", "Nhãn", order=30, resource="<tài nguyên>", why="…")` trên hàm

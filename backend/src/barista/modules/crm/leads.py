@@ -417,8 +417,8 @@ async def merge_interest(ctx: Ctx, inp: MergeInterest) -> dict[str, Any]:
 
 @m.query("lead_need", resource="crm", title="Nhu cầu của một lead", internal=True, agent="deny")
 async def lead_need(ctx: Ctx, inp: LeadRef) -> dict[str, Any]:
-    """Gói ngành gợi ý hàng cho khách qua ``call_as`` (quyền người gọi: lead không thấy ⇒ NotFound). Trả nhu cầu, id thứ khách quan tâm, tên khách; không SĐT."""
-    lead = await ctx.one("SELECT l.interest, l.offering_id, c.name FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s", (inp.lead_id,))
+    """Gói ngành gợi ý hàng cho khách qua ``call_as`` (quyền người gọi: lead không thấy ⇒ NotFound). Trả nhu cầu, id thứ khách quan tâm, tên và định danh khách (để gói khớp hồ sơ của mình); không SĐT."""
+    lead = await ctx.one("SELECT l.interest, l.offering_id, c.name, c.party_id FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id WHERE l.id = %s", (inp.lead_id,))
     if lead is None:
         raise NotFound("Không thấy lead")
     return {**lead, "interest_text": interest_text(lead["interest"])}
