@@ -1417,11 +1417,13 @@ async def http_thread_stream(thread_id: UUID, request: web.Request) -> web.Strea
                         return
                     yield web.PING
                     continue
-                await web.settle(q)
                 if (state := await who.access("talk.can_read", can)) != "ok":
                     yield web.EVENT[state]
                     return
                 yield web.CHANGED
+                # Báo ngay sau khi kiểm quyền. Hàng đợi của subscribe chỉ giữ một tín hiệu:
+                # các thay đổi trong 250 ms kế tiếp gộp vào lượt sau, vẫn kiểm quyền trước khi báo.
+                await asyncio.sleep(0.25)
 
     return web.sse(lines())
 
