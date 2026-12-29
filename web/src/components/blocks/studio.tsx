@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, FilePlus, FileText, History, MessageSquarePlus, Sparkles } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FilePlus, FileText, History, MessageSquarePlus, PanelLeftClose, Sparkles } from "lucide-react";
 import { applyAll } from "@/components/blocks/word-apply";
 import { collect, SourcesLine } from "@/components/blocks/word-assist";
 import { ReviewList } from "@/components/blocks/word-review";
@@ -208,11 +208,11 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
   const empty = msgs.length === 0 && !busy;
 
   return (
-    <div ref={row} className={cn("@container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
+    <div ref={row} className={cn("@container/studio relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
          style={{ "--chat": `${pct}%` } as React.CSSProperties}>
       <section id={`${tabsId}-panel-chat`} role="region"
-               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", hasDraft && "@5xl:flex-none @5xl:basis-(--chat)", hasDraft && view === "draft" && "@max-5xl:hidden",
-                         hasDraft && agentHidden && "@5xl:hidden")}
+               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", hasDraft && "@5xl/studio:flex-none @5xl/studio:basis-(--chat)", hasDraft && view === "draft" && "@max-5xl/studio:hidden",
+                         hasDraft && agentHidden && "@5xl/studio:hidden")}
                aria-label="Trò chuyện với trợ lý soạn thảo">
         <header className={cn(PANE_HEADER, "px-3")}>
           {/* màn trọn khung trong phân hệ nhiều màn: màn rộng đã có cột danh sách (kèm nút ẩn thanh bên) ⇒ không lặp nút */}
@@ -227,7 +227,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
           </div>
           {/* một ngăn một lúc (khung hẹp): về lại tờ giấy */}
           {hasDraft ? (
-            <button type="button" onClick={() => setView("draft")} className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90 @5xl:hidden", RING)}>
+            <button type="button" onClick={() => setView("draft")} className={cn("t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90 @5xl/studio:hidden", RING)}>
               <FileText className="size-4" aria-hidden />Văn bản
             </button>
           ) : null}
@@ -238,7 +238,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
             </button>
           </HeaderGroup>
           {/* có văn bản ⇒ nút của khung nằm ở góc phải của tờ giấy (ngăn ngoài cùng bên phải) */}
-          <span className={cn("flex shrink-0 items-center empty:hidden", hasDraft && "@5xl:hidden")}>{frameActions}</span>
+          <span className={cn("flex shrink-0 items-center empty:hidden", hasDraft && "@5xl/studio:hidden")}>{frameActions}</span>
         </header>
 
         <div className="relative min-h-0 flex-1">
@@ -246,7 +246,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
             <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
               {empty && word ? (
                 // đang mở một văn bản (chưa nhắn gì): KHÔNG mời "soạn mới" — câu nhắn lúc này sửa chính văn bản này
-                <div className="flex flex-col gap-3 pt-6 @5xl:pt-10">
+                <div className="flex flex-col gap-3 pt-6 @5xl/studio:pt-10">
                   <h2 className="t20">Cần sửa gì?</h2>
                   <p className="t14 text-muted-foreground">Nhắn việc cần sửa cho cả văn bản, hoặc bôi đen một đoạn rồi bấm “Nhờ trợ lý” để sửa riêng đoạn đó.</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -257,7 +257,7 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                   </div>
                 </div>
               ) : empty ? (
-                <div className="flex flex-col gap-6 pt-6 @5xl:pt-10">
+                <div className="flex flex-col gap-6 pt-6 @5xl/studio:pt-10">
                   <div className="flex flex-col gap-1.5">
                     <h2 className="t20">{block.title}</h2>
                     <p className="t14 text-muted-foreground">{block.subtitle}</p>
@@ -334,20 +334,23 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
                  else return;
                  e.preventDefault();
                }}
-               className={cn("group relative z-10 -mx-1 hidden w-2 shrink-0 cursor-col-resize justify-center outline-none", !agentHidden && "@5xl:flex")}>
+               className={cn("group relative z-10 -mx-1 hidden w-2 shrink-0 cursor-col-resize justify-center outline-none", !agentHidden && "@5xl/studio:flex")}>
             <span className="w-px bg-hairline transition-colors group-hover:bg-primary group-focus-visible:w-0.5 group-focus-visible:bg-primary" />
           </div>
           <section id={`${tabsId}-panel-draft`} role="region"
-                   className={cn("min-h-0 min-w-0 flex-1 flex-col bg-canvas", view === "draft" ? "flex" : "hidden", "@5xl:flex")}
+                   className={cn("min-h-0 min-w-0 flex-1 flex-col bg-canvas", view === "draft" ? "flex" : "hidden", "@5xl/studio:flex")}
                    aria-label="Khung làm việc — văn bản">
             <WordEditor key={word.documentId} initial={word} notify={desk.show} handleRef={handle} onReview={() => void review()} reviewRefs={sources.length}
                         busy={busy} onAsk={(t) => void send(t, true)} trail={frameActions}
                         onTitle={(title) => { setWord((w) => (w ? { ...w, title } : w)); frameTitle(title); void refreshDocs(); }}
                         maximize={full ? { on: desk.canvasMax, toggle: desk.toggleCanvasMax } : undefined}
                         lead={<>
-                          {/* khung rộng: ẩn / hiện cột trợ lý; khung hẹp: sang ngăn trợ lý */}
-                          <AssistantButton on={!agentHidden} onPress={() => setAgentHidden((x) => !x)} className="hidden @5xl:inline-flex" />
-                          <AssistantButton on={false} onPress={() => setView("chat")} className="@5xl:hidden" />
+                          {/* đo theo bề ngang CẢ màn soạn (@…/studio), không theo ngăn giấy: cột trợ lý đang hiện ⇒ chỉ một nút ẩn cột; cột đang ẩn hoặc màn hẹp ⇒ nút gọi trợ lý */}
+                          {agentHidden
+                            ? <AssistantButton onPress={() => setAgentHidden(false)} className="hidden @5xl/studio:inline-flex" />
+                            : <button type="button" onClick={() => setAgentHidden(true)} aria-label="Ẩn trợ lý" title="Ẩn trợ lý — văn bản chiếm trọn bề ngang"
+                                      className={cn("hidden size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-foreground/6 hover:text-foreground @5xl/studio:grid", RING)}><PanelLeftClose className="size-4" /></button>}
+                          <AssistantButton onPress={() => setView("chat")} className="inline-flex @5xl/studio:hidden" />
                         </>} />
           </section>
         </>
@@ -356,11 +359,11 @@ export function StudioBlock({ block, initial }: { block: StudioData; initial?: W
   );
 }
 
-function AssistantButton({ on, onPress, className }: { on: boolean; onPress: () => void; className: string }) {
+function AssistantButton({ onPress, className }: { onPress: () => void; className: string }) {
   return (
-    <button type="button" onClick={onPress} aria-pressed={on} title={on ? "Ẩn trợ lý — văn bản chiếm trọn bề ngang" : "Trợ lý"} aria-label="Trợ lý"
-            className={cn("t14m h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5", on ? "border-transparent bg-primary/12 text-primary hover:bg-primary/18" : "border-border bg-surface hover:bg-accent", RING, className)}>
-      <Sparkles className="size-4" aria-hidden /><span className="@max-3xl:hidden">Trợ lý</span>
+    <button type="button" onClick={onPress} title="Mở trợ lý" aria-label="Trợ lý"
+            className={cn("t14m h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2.5 text-primary hover:bg-primary/16", RING, className)}>
+      <Sparkles className="size-4" aria-hidden /><span className="@max-xl:hidden">Trợ lý</span>
     </button>
   );
 }

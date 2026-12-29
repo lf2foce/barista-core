@@ -153,9 +153,10 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
   const status = !data.editable ? "Đã cất, chỉ xem" : busy ? "Trợ lý đang viết…" : STATUS[save.state];
   const changes = data.revisions.length > 0 || data.comments.some((c) => !c.done);
   return (
-    <div className="@container flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-hairline bg-surface">
-        <header className="flex h-14 items-center gap-2 px-3">
+    <div className="@container flex h-full min-h-0 flex-col bg-canvas">
+      {/* đầu trang nằm thẳng trên nền xám: tên + nút, rồi một dải công cụ trắng; tờ giấy là mặt trắng duy nhất còn lại */}
+      <div className="flex shrink-0 flex-col">
+        <header className="flex h-16 items-center gap-2 px-4">
           {lead}
           <div className="min-w-0 flex-1">
             <Title value={title} editable={data.editable && !!data.ops.rename} onRename={(t) => void rename(t)} />
@@ -181,7 +182,6 @@ export function WordEditor({ initial, notify, handleRef, lead, trail, onReview, 
           <span className="inline-flex h-8 shrink-0 items-center overflow-hidden rounded-full border border-border bg-surface">
             {data.share && data.ops.send ? <SendButton op={data.ops.send} documentId={data.documentId} targets={data.share.targets} commit={commit} notify={notify} /> : null}
             <VersionsButton documentId={data.documentId} ops={data.ops} commit={commit} onRestored={reload} notify={notify} />
-            <button type="button" className={cn(PILL, "@max-xl:hidden")} onClick={() => void print()} title="Bản in đúng từng trang (PDF)" aria-label="Bản in"><Printer className="size-4" /></button>
             <button type="button" className={cn(PILL, "@max-xl:hidden")} onClick={() => void download()} title="Tải file Word" aria-label="Tải file Word"><Download className="size-4" /></button>
             {maximize ? (
               <button type="button" className={cn(PILL, "@max-xl:hidden")} onClick={maximize.toggle} aria-pressed={maximize.on} aria-label={maximize.on ? "Thu nhỏ" : "Phóng to"}
@@ -217,7 +217,7 @@ function Title({ value, editable, onRename }: { value: string; editable: boolean
   if (draft === null) {
     return (
       <button type="button" disabled={!editable} onClick={() => setDraft(value)} title={editable ? "Đổi tên văn bản" : value}
-              className={cn("t14m block max-w-full truncate rounded-md px-1.5 text-left enabled:hover:bg-foreground/6", RING)}>{value}</button>
+              className={cn("t16 block max-w-full truncate rounded-md px-1.5 text-left enabled:hover:bg-foreground/6", RING)}>{value}</button>
     );
   }
   const done = (keep: boolean) => {
@@ -231,17 +231,17 @@ function Title({ value, editable, onRename }: { value: string; editable: boolean
              if (e.key === "Enter") e.currentTarget.blur();
              if (e.key === "Escape") { e.stopPropagation(); done(false); }
            }}
-           className="t14m block w-full max-w-96 rounded-md bg-field px-1.5 outline-none ring-2 ring-ring/40" />
+           className="t16 block w-full max-w-96 rounded-md bg-field px-1.5 outline-none ring-2 ring-ring/40" />
   );
 }
 
-/** Khung hẹp: Bản in + Tải file nằm trong nút "…". */
+/** Nút "…": bản in và tải file. */
 function More({ onPrint, onDownload }: { onPrint: () => void; onDownload: () => void }) {
   const [open, setOpen] = useState(false);
   const row = cn("t14 flex items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent", RING);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className={cn(PILL, "@xl:hidden")} title="Thêm" aria-label="Thêm"><Ellipsis className="size-4" /></PopoverTrigger>
+      <PopoverTrigger className={PILL} title="Thêm" aria-label="Thêm"><Ellipsis className="size-4" /></PopoverTrigger>
       <PopoverContent align="end" className="w-48 gap-0.5 p-1.5">
         <button type="button" className={row} onClick={() => { setOpen(false); onPrint(); }}><Printer className="size-4" aria-hidden />Bản in (PDF)</button>
         <button type="button" className={row} onClick={() => { setOpen(false); onDownload(); }}><Download className="size-4" aria-hidden />Tải file Word</button>
@@ -271,7 +271,7 @@ function Fit({ width, children }: { width: number; children: React.ReactNode }) 
     return () => ro.disconnect();
   }, [width]);
   return (
-    <div ref={box} className={fit.fluid ? "word-fluid min-h-full bg-white" : "p-6"}>
+    <div ref={box} className={fit.fluid ? "word-fluid min-h-full bg-white" : "px-6 pt-3 pb-10"}>
       <div className={fit.fluid ? "" : "mx-auto w-fit"} style={{ zoom: fit.zoom }}>{children}</div>
     </div>
   );

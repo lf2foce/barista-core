@@ -151,9 +151,9 @@ function Blocks({ blocks, editable }: { blocks: WordBlock[]; editable: boolean }
 
 function Table({ t, editable }: { t: WordTable; editable: boolean }) {
   const total = t.cols.reduce((a, b) => a + b, 0) || 1;   // cột luôn là tỷ lệ của bảng ⇒ màn điện thoại bảng co theo, không tràn trang
-  const line = (on: boolean) => (on ? "1px solid #000" : "1px dotted #e4e4e7");   // ô không viền: nét chấm mờ để thấy ô khi sửa (không có trong file)
+  const line = (on: boolean) => (on ? "1px solid #000" : "1px dotted var(--cell-line, transparent)");   // ô không viền: nét chấm mờ chỉ hiện khi rê chuột / đang sửa bảng đó (không có trong file)
   return (
-    <table style={{ borderCollapse: "collapse", tableLayout: t.cols.length ? "fixed" : "auto", margin: t.wPct ? 0 : "0 0 0 -5.4pt",
+    <table className="hover:[--cell-line:#d4d4d8] focus-within:[--cell-line:#d4d4d8]" style={{ borderCollapse: "collapse", tableLayout: t.cols.length ? "fixed" : "auto", margin: t.wPct ? 0 : "0 0 0 -5.4pt",
       ...(t.wPct ? { width: `${t.wPct}%` } : t.cols.length ? { width: `${total}pt`, maxWidth: "calc(100% + 10.8pt)" } : {}) }}>
       {t.cols.length > 0 && <colgroup>{t.cols.map((w, i) => <col key={i} style={{ width: `${(w / total) * 100}%` }} />)}</colgroup>}
       <tbody>
@@ -179,10 +179,10 @@ export const Sheet = memo(function Sheet({ data, sheetRef }: { data: WordData; s
   return (
     <div ref={sheetRef} className="word-sheet mx-auto"
       style={{ width: `${pg.w}pt`, minHeight: `${Math.min(pg.h, 1200)}pt`, padding: `${pg.mt}pt ${pg.mr}pt ${pg.mb}pt ${pg.ml}pt`, background: "#fff", color: "#000",
-        border: "1px solid #d4d4d8", fontFamily: '"Times New Roman", serif', fontSize: "11pt", boxSizing: "border-box" }}>
+        borderRadius: "3px", boxShadow: "0 0 0 .5px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .05), 0 10px 28px rgb(0 0 0 / .08)", fontFamily: '"Times New Roman", serif', fontSize: "11pt", boxSizing: "border-box" }}>
       <style>{`.word-sheet p.word-li::before{content:attr(data-label);display:inline-block;min-width:var(--hang,0);padding-right:.35em;box-sizing:border-box;text-indent:0;white-space:pre}
 .word-sheet ::selection{background:#b3d7ff;color:inherit} .word-sheet.word-all [data-seg]{background:#b3d7ff}
-.word-fluid .word-sheet{width:auto!important;min-height:100%!important;padding:20px 18px 48px!important;border:0!important}`}</style>
+.word-fluid .word-sheet{width:auto!important;min-height:100%!important;padding:20px 18px 48px!important;box-shadow:none!important;border-radius:0!important}`}</style>
       <style>{`.word-sheet [data-id].word-flash{animation:word-flash 1.6s ease-out} @keyframes word-flash{0%{background:#fde68a}100%{background:transparent}}`}</style>
       <RevContext.Provider value={info}><Blocks blocks={data.blocks} editable={data.editable} /></RevContext.Provider>
     </div>

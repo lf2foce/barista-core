@@ -67,7 +67,7 @@ export function WordToolbar({ pen, state, kinds }: { pen: WordPen | null; state:
   const align = ALIGNS.find((a) => a.key === s?.align) ?? ALIGNS[0];
   const gap = <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />;
   return (
-    <div role="toolbar" aria-label="Định dạng" className="no-scrollbar flex items-center gap-0.5 overflow-x-auto px-2 pb-1.5 @max-3xl:[mask-image:linear-gradient(to_right,black_90%,transparent)]">
+    <div role="toolbar" aria-label="Định dạng" className="no-scrollbar mx-4 mb-2 flex max-w-[calc(100%-2rem)] items-center gap-0.5 self-center overflow-x-auto rounded-full border border-border bg-surface px-2 py-1 @max-md:mx-2 @max-md:max-w-[calc(100%-1rem)]">
       <Tool title={`Hoàn tác (${mod}Z)`} disabled={!s?.undo} onPress={() => run((p) => p.undo())}><Undo2 className="size-4" /></Tool>
       <Tool title={`Làm lại (${mod}Y)`} disabled={!s?.redo} onPress={() => run((p) => p.redo())}><Redo2 className="size-4" /></Tool>
       {gap}
