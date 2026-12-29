@@ -109,7 +109,7 @@ function InboxList() {
                 type="button"
                 className="t12m inline-flex min-h-8 items-center gap-1 rounded-full border border-border px-2.5 hover:bg-accent"
                 aria-label="Nhắn riêng cho một người"
-                title="Nhắn riêng — chỉ hai người đọc được"
+                title="Nhắn riêng"
                 onClick={() =>
                   desk.openForm(
                     { command: "talk.start_direct", title: "Nhắn riêng", style: "primary", bind: {}, preset: {}, when: {}, importable: false },
@@ -353,7 +353,7 @@ function ThreadDetail({ item }: { item: TalkItem }) {
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <DetailHeader
         title={title}
-        subtitle={room ? "Phòng · chỉ thành viên phòng đọc được" : direct ? "Tin riêng · chỉ hai người đọc được" : `${kindLabel} · chỉ người xem được hồ sơ mới đọc được`}
+        subtitle={room ? "Phòng · chỉ thành viên phòng đọc được" : direct ? "Tin riêng" : `${kindLabel} · chỉ người xem được hồ sơ mới đọc được`}
         icon={room ? <RoomAvatar name={title} size={32} /> : direct ? <Initials name={title} size={32} /> : <IconTile icon={moduleIcon(item.subject_kind)} tint={moduleTint(item.subject_kind)} size={32} />}
       >
         {state?.subject ? (

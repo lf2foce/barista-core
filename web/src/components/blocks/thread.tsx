@@ -1080,7 +1080,7 @@ function Filled({ th }: { th: ThreadState }) {
         <div className="flex min-h-full flex-col py-3.5">
         <OlderButton th={th} />
         {messages.length === 0 && !th.outgoing.length ? (
-          <p className="t14 m-auto max-w-[32ch] py-8 text-center text-muted-foreground">{isRoom(t) ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên." : direct ? "Chưa có tin nào — chỉ hai người đọc được cuộc này." : EMPTY}</p>
+          <p className="t14 m-auto max-w-[32ch] py-8 text-center text-muted-foreground">{isRoom(t) ? "Chưa có tin nào trong phòng — gửi lời chào đầu tiên." : direct ? "Chưa có tin nào." : EMPTY}</p>
         ) : null}
         <Messages th={th} />
         {t.has_newer ? (
