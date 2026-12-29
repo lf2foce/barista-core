@@ -219,12 +219,9 @@ async def documents(ctx: Ctx, inp: DocumentsIn) -> dict[str, Any]:
         """SELECT d.doc_kind, d.doc_id, array_agg(d.folder_id ORDER BY d.folder_id) AS folders
            FROM core.team_documents d JOIN core.team_folders f ON f.id=d.folder_id
            WHERE d.shared_by=core.me() GROUP BY 1, 2""")}
-    placed = {}
-    for item in await ctx.all("""SELECT id,folder_id,doc_kind,doc_id FROM core.folder_items
-                                 WHERE added_by=core.me() AND doc_id=ANY(%s::uuid[])""", ([r["id"] for r in rows],)):
-        key = item["doc_kind"], str(item["doc_id"])
-        groups.setdefault(key, []).append(item["folder_id"])
-        placed[key] = {"folder_item": str(item["id"]), "folder_id": str(item["folder_id"])}
+    placed = await _placements(ctx, [r["id"] for r in rows])
+    for key, place in placed.items():
+        groups.setdefault(key, []).append(place["folder_id"])
     return {"documents": [{**r, **placed.get((r["kind"], r["id"]), {}), "in_groups": groups.get((r["kind"], r["id"]), []), "inside": inside.get((r["kind"], r["id"]), 0), "outside": outside.get((r["kind"], r["id"]), 0)} for r in rows],
             "next": {"at": rows[-1]["updated_at"], "kind": rows[-1]["kind"], "id": rows[-1]["id"]} if more and rows else None,
             "kinds": [{"kind": d.kind, "label": d.label, "ext": d.ext, "start": d.start, "managed": bool(d.managed)} for d in registry.DOCUMENTS.values() if ctx.p.packs is None or registry.MODULE_PACK[d.module] in ctx.p.packs],
@@ -389,7 +386,7 @@ async def document_life(ctx: Ctx, inp: LifeIn) -> dict[str, Any]:
         raise Conflict("Tài liệu đã đổi chủ")
     await ctx.notify([dest], kind="document_handover", title="Bạn được bàn giao tài liệu",
                      body=source["title"], push="Bạn được bàn giao một tài liệu", open=source.get("open"))
-    return {"summary": "Đã bàn giao tài liệu và các phiên bản"}
+    return {"summary": "Đã bàn giao tài liệu và các phiên bản. Quyền qua cây thư mục vẫn giữ nguyên."}
 
 
 class RestoreVersion(DocRef):
@@ -418,22 +415,38 @@ async def restore_document(ctx: Ctx, inp: RestoreVersion) -> dict[str, Any]:
     return dict(await ctx.call(f"{d.module}.restore", document_id=inp.id, version=inp.version))
 
 
+async def _placements(ctx: Ctx, ids: list[str]) -> dict[tuple[str, str], dict[str, str]]:
+    if not ids:
+        return {}
+    # Hàm SQL chỉ trả vị trí của chính chủ. JOIN bên ngoài vẫn chịu RLS của nhánh và của luồng trao đổi.
+    rows = await ctx.all("""SELECT p.doc_kind,p.doc_id,p.folder_id,f.name,i.id
+                            FROM core.my_placements(%s::uuid[]) p
+                            LEFT JOIN core.folders f ON f.id=p.folder_id
+                            LEFT JOIN core.folder_items i ON i.id=p.item_id""", (ids,))
+    return {(r["doc_kind"], str(r["doc_id"])): {"folder_id": str(r["folder_id"]), "folder_name": r["name"] or "",
+                                               **({"folder_item": str(r["id"])} if r["id"] else {})} for r in rows}
+
+
 class Placement(DocRef):
     folder_id: UUID = field("Thư mục")
     remove: bool = field("Gỡ khỏi thư mục", False)
 
 
 @m.command("place_document", resource=None, title="Xếp tài liệu vào thư mục", agent="deny", subject=("core.folder", "folder_id"),
-           reversible="Người quản lý có thể gỡ khỏi thư mục, bản riêng vẫn còn")
+           reversible="Chủ tài liệu hoặc người quản lý có thể gỡ khỏi thư mục, bản riêng vẫn còn")
 async def place_document(ctx: Ctx, inp: Placement) -> dict[str, Any]:
     from barista.kernel.folders import _require
 
-    await _require(ctx, inp.folder_id, 3 if inp.remove else 2)
     args = (inp.folder_id, inp.kind, inp.id)
     if inp.remove:
-        if not await ctx.exec("DELETE FROM core.folder_items WHERE folder_id=%s AND doc_kind=%s AND doc_id=%s", args):
-            raise NotFound("Không thấy tài liệu trong thư mục")
+        # Một chủ tệp có thể rút bản của mình sau khi rời nhóm. Không mở quyền vào thư mục hoặc luồng nhận xét.
+        removed = await ctx.val("SELECT core.withdraw_own_item(%s,%s,%s)", args)
+        if not removed:
+            await _require(ctx, inp.folder_id, 3)
+            if not await ctx.exec("DELETE FROM core.folder_items WHERE folder_id=%s AND doc_kind=%s AND doc_id=%s", args):
+                raise NotFound("Không thấy tài liệu trong thư mục")
         return {"summary": "Đã gỡ tài liệu và trao đổi khỏi thư mục"}
+    await _require(ctx, inp.folder_id, 2)
     doc, table, title = _managed(ctx, inp.kind)
     # Chỉ module đã cài quy tắc dựng bản xem và đồng bộ vòng đời. Khoá bản gốc trong lúc xếp.
     if doc.seen_by or not await ctx.val("""SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(%s)
@@ -1028,6 +1041,8 @@ async def document_people(ctx: Ctx, inp: DocRef) -> dict[str, Any]:
     staff = await ctx.all("""SELECT u.name, u.email FROM core.users u JOIN core.memberships x ON x.user_id = u.id WHERE x.tenant_id = core.tenant() AND x.active AND u.id <> core.me() ORDER BY u.name LIMIT 300""")
     switches = await _switches(ctx)
     on = switches[0]
+    if doc["mine"]:
+        doc.update((await _placements(ctx, [str(inp.id)])).get((inp.kind, str(inp.id)), {}))
     return {"document": doc, "inside": [{**r, "id": str(r["id"])} for r in inside], "outside": [_said(r, doc, switches) for r in sends], "colleagues": staff,
             "may_send": on and not doc["hold"] and (doc["mine"] or ctx.p.can("core.send_out", "write")), "why_not": doc["hold"] if on else "Công ty đang tắt việc gửi tài liệu ra ngoài", "mail": mailer.configured(),
             "no_open_link": await _no_open_link(ctx, doc), "seen_by": registry.DOCUMENTS[inp.kind].seen_by, "takes": TAKES, "days": DAYS, "days_max": links.MAX_DAYS}

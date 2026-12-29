@@ -306,3 +306,56 @@ async def test_folder_reader_keeps_live_word_when_writer_leaves_then_stops(who: 
         assert (await executor.query(b.as_agent(), "core.read_document", ref)).status == "not_found"
     finally:
         await owner_val("UPDATE core.memberships SET active=true WHERE tenant_id=%s AND user_id=%s RETURNING user_id", (a.tenant_id, a.user_id))
+
+
+async def test_contributor_can_withdraw_without_regaining_branch_or_chat(who: Who) -> None:
+    manager, owner, viewer = await who("sale1"), await who("sale2"), await who("sale3")
+    folder = (await ok(manager, "core.create_folder", name="Nội bộ"))["folder_id"]
+    await ok(manager, "core.share_folder", folder_id=folder, email=owner.email, role="editor")
+    await ok(manager, "core.share_folder", folder_id=folder, email=viewer.email, role="editor")
+    place = "core.place_document"
+    doc = await _typed(owner, uuid.uuid4().hex)
+    args = dict(folder_id=folder, **doc)
+    await ok(owner, place, **args)
+    assert not (await executor.run(viewer, place, dict(args, remove=True))).ok
+    await ok(owner, place, **args, remove=True)
+    await ok(owner, place, **args)
+    item = (await q(viewer, "core.document_access", **doc))["folder_item"]
+    await ok(manager, "talk.comment_document", item_id=item, body="Góp ý")
+    await ok(manager, "core.share_folder", folder_id=folder, email=owner.email, role="remove")
+    row, = (await q(owner, "core.documents", refs=[doc]))["documents"]
+    assert row["in_groups"] == [folder] and row["folder_id"] == folder and not row["folder_name"] and "folder_item" not in row
+    assert (await q(owner, "core.document_people", **doc))["document"]["folder_id"] == folder
+    assert not (await executor.query(owner, "talk.document_comments", {"item_id": item})).ok
+    assert not (await q(owner, "core.shared_with_me", folder_id=folder))["documents"]
+    assert (await q(viewer, "core.document_access", **doc))["folder_item"] == item
+    await ok(owner, place, **args, remove=True)
+    assert not (await executor.query(viewer, "core.document_access", doc)).ok
+    assert not (await executor.query(viewer, "talk.document_comments", {"item_id": item})).ok
+    new = (await ok(owner, "core.create_folder", name="Chỗ mới"))["folder_id"]
+    await ok(owner, place, folder_id=new, **doc)
+
+
+async def test_handover_keeps_folder_and_comments_but_direct_share_ends(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b, c, outsider = [await who(u) for u in ("sale1", "sale2", "sale3", "giamdoc")]
+    doc = await _typed(a, uuid.uuid4().hex)
+    folder = (await ok(b, "core.create_folder", name="Hồ sơ chung"))["folder_id"]
+    await ok(b, "core.share_folder", folder_id=folder, email=a.email, role="editor")
+    await ok(a, "core.place_document", folder_id=folder, **doc)
+    await ok(a, "core.share_document", **doc, emails=[outsider.email])
+    item = (await q(b, "core.document_access", **doc))["folder_item"]
+    await ok(b, "talk.comment_document", item_id=item, body="Giữ lại")
+    await ok(a, "core.document_life", **doc, action="handover", email=c.email)
+    assert (await q(b, "core.document_access", **doc))["folder_item"] == item
+
+    async def view(*_: Any) -> bytes:
+        return PDF
+
+    monkeypatch.setattr(convert, "to_pdf", view)
+    assert (await q(b, "core.document_page", **doc))["pages"] == 2
+    assert (await q(b, "talk.document_comments", item_id=item))["messages"][0]["body"] == "Giữ lại"
+    assert not (await executor.query(outsider, "core.document_access", doc)).ok
+    assert not (await executor.run(a, "core.place_document", dict(**doc, folder_id=folder, remove=True))).ok
+    assert not (await executor.query(c, "talk.document_comments", {"item_id": item})).ok
+    await ok(c, "core.place_document", folder_id=folder, **doc, remove=True)
+    assert not (await executor.query(b, "core.document_access", doc)).ok

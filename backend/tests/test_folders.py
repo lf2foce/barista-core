@@ -72,3 +72,38 @@ async def test_strongest_of_team_and_personal_grants_then_membership_loss() -> N
     assert (await visible(tam, root))[child] == "manager"
     await ok(tam, "core.share_folder", folder_id=child, email=minh.email, role="remove")
     assert await visible(minh) == {}
+
+
+async def test_recover_only_shared_branch_without_any_active_manager() -> None:
+    domain = f"folder-{uuid4().hex[:7]}.demo"
+    people = [("admin", "QT", "admin", "QT", True), ("lan", "Lan", "staff", "HCNS", False), ("minh", "Minh", "staff", "HCNS", True)]
+    tid = await seed.create_tenant("Thay quản lý", domain, people=people)
+    admin, lan, minh = [await seed.who(tid, name, domain) for name, *_ in people]
+    root = await create(lan)
+    child = await create(lan, root)
+    leaf = await create(lan, child)
+    await ok(lan, "core.share_folder", folder_id=child, email=minh.email)
+    recover = "core.assign_folder_manager"
+    ask = "core.unmanaged_folders"
+    args = dict(folder_id=child, email=minh.email)
+    assert not (await q(admin, ask))["folders"]
+    assert not (await executor.run(admin, recover, args)).ok
+    await owner_val("UPDATE core.memberships SET active=false WHERE tenant_id=%s AND user_id=%s RETURNING user_id", (tid, lan.user_id))
+    assert not (await executor.query(minh, ask, {})).ok
+    assert not (await executor.run(minh, recover, args)).ok
+    assert not (await executor.run(admin.as_agent(), recover, args)).ok
+    assert [str(f["id"]) for f in (await q(admin, ask))["folders"]] == [child]
+    action, = (await q(admin, "admin.users"))["header"][0]["actions"]
+    assert action["command"] == recover and action["preset"] == {"folder_id": child}
+    assert not (await executor.run(admin, recover, dict(args, folder_id=root))).ok
+    assert not (await executor.run(admin, recover, dict(args, email=lan.email))).ok
+    assert not (await executor.run(admin, recover, dict(args, email="someone@example.com"))).ok
+    await ok(admin, recover, **args)
+    assert (await visible(minh))[child] == "manager" and (await visible(minh, child))[leaf] == "manager"
+    assert not (await q(admin, "admin.users")).get("header")
+    assert not await visible(admin) and root not in await visible(minh)
+    assert not (await q(admin, ask))["folders"]
+    assert not (await executor.run(admin, recover, dict(args, email=admin.email))).ok
+    assert await owner_val("""SELECT count(*) FROM core.audit_log WHERE tenant_id=%s AND user_id=%s
+                              AND subject_kind='core.folder' AND subject_id=%s AND command=%s AND status='ok' AND input->>'email'=%s""",
+                           (tid, admin.user_id, child, recover, minh.email)) == 1

@@ -13,7 +13,8 @@ it("keeps undo in Files, and confirms transfer and permanent deletion in the hos
   expect(ask("trash")).toBeNull();
   expect(ask("recover")).toBeNull();
   expect(ask("purge")?.effect).toContain("Không thể khôi phục");
-  expect(ask("handover")?.effect).toContain("mất quyền");
+  expect(ask("handover")?.effect).toContain("mất quyền chủ tài liệu");
+  expect(ask("handover")?.effect).toContain("Quyền qua thư mục vẫn giữ nguyên");
 });
 
 it("confirms access changes even for commands marked reversible", () => {

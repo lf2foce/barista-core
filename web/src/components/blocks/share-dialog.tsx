@@ -39,6 +39,7 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
   const [label, setLabel] = useState("");
   const [made, setMade] = useState<Made | null>(null);
   const [busy, setBusy] = useState("");
+  const [withdraw, setWithdraw] = useState("");
   const box = useRef<HTMLInputElement>(null);
   const changed = useRef(false);
 
@@ -197,9 +198,29 @@ export function ShareDialog({ kind, id, look, shelf, onClose, onChanged }: { kin
 
               {people.document.mine && !all.length ? <ShelfSection kind={kind} id={id} onChanged={() => { changed.current = true; }} onOpen={close} /> : null}
 
-              {people.inside.length || people.outside.length ? (
+              {people.inside.length || people.outside.length || people.document.folder_id ? (
                 <section className="flex flex-col">
                   <h3 className="t14m pb-1">Đang xem được</h3>
+                  {people.document.folder_id ? (
+                    <div className="flex flex-wrap items-center gap-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{people.document.folder_name || "Thư mục đã chia sẻ"}</p>
+                        <p className="t14 text-muted-foreground">{withdraw === people.document.folder_id
+                          ? "Gỡ tệp sẽ ngắt quyền qua thư mục và đóng luồng nhận xét. Bản gốc vẫn còn."
+                          : people.document.folder_name ? "Người có quyền vào thư mục xem được bản mới nhất." : "Bạn đã rời thư mục. Người ở lại vẫn xem được tệp này."}</p>
+                      </div>
+                      {withdraw === people.document.folder_id ? (
+                        <>
+                          <button type="button" disabled={!!busy} onClick={() => setWithdraw("")}>Huỷ</button>
+                          <button type="button" disabled={!!busy} className={actionClass("destructive")}
+                            onClick={() => void run("withdraw", "core.place_document", { kind, id, folder_id: withdraw, remove: true },
+                              (o: { summary?: string }) => { setWithdraw(""); if (o.summary) show(o.summary); })}>Xác nhận gỡ</button>
+                        </>
+                      ) : (
+                        <button type="button" disabled={!!busy} onClick={() => setWithdraw(people.document.folder_id ?? "")} className={actionClass("destructive")}>Gỡ khỏi thư mục</button>
+                      )}
+                    </div>
+                  ) : null}
                   {people.inside.map((p) => (
                     <div key={p.id} className="flex items-center gap-3 border-t border-hairline py-2.5">
                       <div className="min-w-0 flex-1"><p className="t14 truncate">{p.name}</p><p className="t12 text-muted-foreground">Cùng công ty, xem bản đang làm</p></div>

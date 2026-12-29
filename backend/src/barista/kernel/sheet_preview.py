@@ -1,17 +1,56 @@
 """Xem từng vùng của XLSX. Chỉ trả chữ, không thực thi công thức hoặc mở liên kết."""
 
 import importlib
+import re
+from datetime import date, datetime, time
+from decimal import Decimal
 from io import BytesIO
 from typing import Any
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.cell import coordinate_to_tuple
 
 from barista.kernel.errors import Invalid
 
 etree: Any = importlib.import_module("lxml.etree")
 ROWS, COLS = 80, 24
+
+
+def _display(cell: Any) -> str:
+    """Định dạng thông dụng theo cách đọc tiếng Việt, không tính lại công thức."""
+    value = cell.value
+    fmt = (cell.number_format or "General").split(";", 1)[0]
+    if value is None:
+        return ""
+    if isinstance(value, date):
+        text = value.strftime("%d/%m/%Y")
+        if isinstance(value, datetime) and "h" in fmt.lower():
+            text += value.strftime(" %H:%M:%S" if "s" in fmt.lower() else " %H:%M")
+        return text
+    if isinstance(value, time):
+        return value.strftime("%H:%M:%S" if "s" in fmt.lower() else "%H:%M")
+    if type(value) not in (int, float) or fmt.lower() == "general":
+        return str(value)[:500]
+    number = re.search(r"[#0][#0,]*(?:[.][#0]+)?", fmt)
+    if not number or "E+" in fmt.upper() or "/" in fmt:
+        return str(value)[:500]
+    whole, _, frac = number.group().partition(".")
+    percent = "%" in fmt
+    currency = re.search(r"₫|đ|VND|USD|€|£", fmt, re.IGNORECASE)
+    suffix = "%" if percent else " " + currency.group() if currency else ""
+    if not suffix and "$" in fmt.replace("[$-", ""):
+        suffix = " $"
+    places = min(len(frac), 15)
+    amount = Decimal(str(value)) * (100 if percent else 1)
+    raw = format(amount, f"{',' if ',' in whole else ''}.{places}f")
+    if frac.endswith("#"):
+        optional = len(frac) - len(frac.rstrip("#"))
+        raw = raw[:max(len(raw.rstrip("0")), len(raw) - optional)].rstrip(".")
+    if len(whole) > 1 and not whole.strip("0") and not frac:
+        raw = raw.zfill(min(100, len(whole)))
+    return raw.translate(str.maketrans(",.", ".,")) + suffix
 
 
 def _grid(data: bytes, sheet: int, row: int, col: int) -> dict[str, Any]:
@@ -33,24 +72,34 @@ def _grid(data: bytes, sheet: int, row: int, col: int) -> dict[str, Any]:
             # openpyxl ở chế độ đọc tuần tự không cung cấp row_dimensions / column_dimensions.
             hidden_rows: set[int] = set()
             hidden_cols: set[int] = set()
-            last_row = min(row + ROWS - 1, ws.max_row or row + ROWS - 1)
-            last_col = min(col + COLS - 1, ws.max_column or col + COLS - 1)
+            # Một số phần mềm ghi dimension="A1" dù còn dữ liệu. Đo luôn trong lần quét hàng/cột ẩn.
+            ws.reset_dimensions()
+            max_row = max_col = 0
+            row_id = col_id = 0
             with archive.open(ws._worksheet_path) as src:
                 for _, el in etree.iterparse(src, events=("start",), no_network=True, resolve_entities=False):
-                    if el.get("hidden") in ("true", "1"):
-                        if el.tag.endswith("}row"):
-                            hidden_rows.add(int(el.attrib["r"]))
-                        if el.tag.endswith("}col"):
-                            hidden_cols.update(range(max(col, int(el.attrib["min"])), min(last_col, int(el.attrib["max"])) + 1))
-                    if el.tag.endswith("}sheetFormatPr") and el.get("zeroHeight") in ("true", "1"):
+                    hidden = el.get("hidden") in ("true", "1")
+                    if el.tag.endswith("}row"):
+                        row_id = int(el.get("r", row_id + 1))
+                        col_id = 0
+                        if hidden:
+                            hidden_rows.add(row_id)
+                    elif el.tag.endswith("}c"):
+                        col_id = coordinate_to_tuple(el.attrib["r"])[1] if "r" in el.attrib else col_id + 1
+                        if row_id > 1048576 or col_id > 16384:
+                            raise Invalid("Địa chỉ ô nằm ngoài trang tính")
+                        max_row, max_col = max(max_row, row_id), max(max_col, col_id)
+                    elif hidden and el.tag.endswith("}col"):
+                        hidden_cols.update(range(max(col, int(el.attrib["min"])), min(col + COLS, int(el.attrib["max"]) + 1)))
+                    elif el.tag.endswith("}sheetFormatPr") and el.get("zeroHeight") in ("true", "1"):
                         raise Invalid("Không hỗ trợ trang tính ẩn dòng mặc định")
                     el.clear()
+            last_row, last_col = min(row + ROWS - 1, max_row), min(col + COLS - 1, max_col)
             cols = [i for i in range(col, last_col + 1) if i not in hidden_cols]
-            values = ws.iter_rows(min_row=row, max_row=last_row, min_col=col, max_col=last_col, values_only=True)
-            rows = [[n, *[("" if cells[i-col] is None else str(cells[i-col])[:500]) for i in cols]]
-                    for n, cells in enumerate(values, row) if n not in hidden_rows]
+            values = ws.iter_rows(min_row=row, max_row=last_row, min_col=col, max_col=last_col) if row <= last_row and cols else ()
+            rows = [[n, *[_display(cells[i-col]) for i in cols]] for n, cells in enumerate(values, row) if n not in hidden_rows]
             return {"sheets": [s.title for s in sheets], "columns": [get_column_letter(i) for i in cols], "rows": rows,
-                    "more_rows": last_row < (ws.max_row or 0), "more_cols": last_col < (ws.max_column or 0),
+                    "more_rows": last_row < max_row, "more_cols": last_col < max_col,
                     "row_step": ROWS, "col_step": COLS}
         finally:
             book.close()

@@ -14,7 +14,7 @@ export type Publication = {
   now: { document_id: string; title: string; shelf: string; shelf_name: string; audience: string; everyone: boolean; state: string; state_label: string; since: string | null; until: string | null; changed: boolean } | null;
 };
 export type DocumentPeople = {
-  document: { id: string; kind: string; title: string; mine: boolean };
+  document: { id: string; kind: string; title: string; mine: boolean; folder_id?: string; folder_name?: string };
   inside: { id: string; name: string }[]; outside: Sent[]; colleagues: { name: string; email: string }[];
   may_send: boolean; why_not: string;
   /** Vì sao không tạo được link ai có cũng xem được; rỗng = tạo được. */ no_open_link: string;

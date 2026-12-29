@@ -42,6 +42,14 @@ async def users(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         r["state"] = "active" if r["active"] else "inactive"
         r["google"] = "linked" if r.pop("google_linked") else "none"
         r["owner_badge"] = "Chủ tài khoản" if r["owner"] else ""
+    header = []
+    if (ctx.p.via == "human" and not ctx.p.system and not ctx.p.app_id and not ctx.p.seat_id and not ctx.p.link_ref
+            and ctx.p.can("core.admin", "manage") and ctx.p.scope("core.admin") == "all"):
+        missing = (await ctx.call("core.unmanaged_folders"))["folders"]
+        if missing:
+            header.append(ui.b_callout("warn", "Thư mục chung chưa có người quản lý",
+                                       "Chọn thư mục rồi nhập email người thay. Người này được xem và chia sẻ cả nhánh.",
+                                       actions=[ui.act("core.assign_folder_manager", f["name"], {"folder_id": str(f["id"])}) for f in missing]))
     active = sum(1 for r in rows if r["active"])
     owners = sum(1 for r in rows if r["active"] and r["owner"])
     return ui.table(rows, [
@@ -53,7 +61,7 @@ async def users(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                tones={"active": "green", "inactive": "gray"}),
         ui.col("google", "Google", "badge", labels={"linked": "Đã liên kết", "none": "Chưa đăng nhập"}, tones={"linked": "blue", "none": "gray"}),
         ui.col("last_login_at", "Đăng nhập gần nhất", "datetime"),
-    ], title="Người dùng", kpis=[ui.kpi("Đang hoạt động", active), ui.kpi("Đã khoá", len(rows) - active),
+    ], title="Người dùng", header=header, kpis=[ui.kpi("Đang hoạt động", active), ui.kpi("Đã khoá", len(rows) - active),
                                  ui.kpi("Chủ tài khoản", owners, tone="orange" if owners < 2 else None,
                                         hint="Chỉ có một chủ tài khoản: thay đổi quyền của người đó chạy không qua người duyệt thứ hai — "
                                              "giao thêm một người (Sửa người dùng › Chủ tài khoản)" if owners < 2 else "")],

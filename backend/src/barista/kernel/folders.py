@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from barista.kernel.core_ops import m
 from barista.kernel.errors import Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx
-from barista.kernel.fields import Input, field
+from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.registry import SubjectRef
 
 _ROLES = ("remove", "viewer", "editor", "manager")
@@ -142,3 +142,37 @@ async def subject_folder(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
         raise NotFound("Không thấy thư mục này")
     return {"title": row["name"], "owner_id": None, "team_id": None, "state": "active",
             "open": {"query": "core.folders", "input": {"parent_id": str(inp.subject_id)}}}
+
+
+class Successor(Folder):
+    email: str = field("Email người quản lý mới", max_length=320, help="Người được chọn có toàn quyền quản lý nhánh này, kể cả các thư mục con.")
+
+
+def _require_company_admin(ctx: Ctx) -> None:
+    if ctx.p.system or ctx.p.via != "human" or ctx.p.app_id or ctx.p.link_ref or ctx.p.seat_id:
+        raise Denied("Quản trị công ty cần thao tác trực tiếp")
+
+
+@m.query("unmanaged_folders", resource="core.admin", action="manage", min_scope="all", agent="deny",
+         title="Thư mục chung không còn người quản lý")
+async def unmanaged_folders(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Chỉ trả mã và tên nhánh cần bàn giao. Không cấp quyền đọc tài liệu."""
+    _require_company_admin(ctx)
+    return {"folders": await ctx.all("SELECT id,name FROM core.unmanaged_folders() ORDER BY lower(name),id")}
+
+
+@m.command("assign_folder_manager", resource="core.admin", action="manage", min_scope="all", agent="deny",
+           subject=("core.folder", "folder_id"), title="Chỉ định quản lý thay thế cho thư mục chung",
+           reversible="Người quản lý mới có thể chỉ định người thay thế")
+async def assign_folder_manager(ctx: Ctx, inp: Successor) -> dict[str, Any]:
+    """Chỉ khôi phục quản lý trên nhánh chung không còn người quản lý đang hoạt động."""
+    _require_company_admin(ctx)
+    person = await ctx.val("""SELECT u.id FROM core.memberships m JOIN core.users u ON u.id=m.user_id
+                              WHERE m.tenant_id=core.tenant() AND m.active AND u.email=%s""", (inp.email.strip().lower(),))
+    if not person:
+        raise Invalid("Cần email đồng nghiệp đang làm việc trong công ty")
+    if not await ctx.val("SELECT core.assign_folder_manager(%s,%s)", (inp.folder_id, person)):
+        raise NotFound("Không thấy thư mục chung cần chỉ định người thay")
+    await ctx.notify([person], kind="folder_manager", title="Bạn được giao quản lý thư mục",
+                     body="Mở Tệp để xem thư mục được giao", push="Bạn được giao quản lý thư mục", open=None)
+    return {"summary": "Đã chỉ định người quản lý thư mục", "manager_id": str(person)}
