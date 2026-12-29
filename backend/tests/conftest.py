@@ -282,6 +282,12 @@ async def approved(p: Principal, name: str, /, **inp: Any) -> Any:
     return r.output
 
 
+async def visible_rows(p: Principal, sql: Any, params: Any = None) -> list[dict[str, Any]]:
+    async with db.tenant_tx(p, read_only=True) as conn:
+        cur = await conn.execute(sql, params)
+        return await cur.fetchall()
+
+
 async def owner_val(sql: Any, params: Any = None) -> Any:
     async with db.owner.connection() as conn:
         cur = await conn.execute(sql, params)

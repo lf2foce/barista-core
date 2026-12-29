@@ -3,12 +3,8 @@ phiếu duyệt, khoá kỳ, quyền (sale không, kế toán có, trợ lý ch�
 xác minh, báo cáo kết quả kinh doanh bằng đúng tổng sổ cái, tháng theo ngày của công ty. Dữ liệu giả, Postgres thật, công ty thử riêng (danh mục khoản chi
 của công ty mẫu không bị đổi)."""
 
-import json
-import shutil
 import uuid
-from collections.abc import Iterator
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,16 +14,16 @@ import pytest_asyncio
 
 from barista import seed
 from barista.db import db
-from barista.kernel import executor, imports, regulations
+from barista.kernel import executor, imports
 from barista.kernel.clock import today
 from barista.kernel.clock import today as clock_today  # xuất MISA mặc định = tháng đang kê khai (18/11/2026) ⇒ test nêu tháng này
 from barista.kernel.errors import Invalid
 from barista.kernel.principal import Principal
 from barista.modules.acct.expenses import CASH, credit_decision, line_vat, pnl_from
 from tests.conftest import approved, ok, owner_val, q
+from tests.rule_fixtures import verified_law as verified_law
 
 DOMAIN = "chiphi.demo"
-SHIPPED = regulations.ROOT
 
 
 @pytest_asyncio.fixture(scope="module")
@@ -252,21 +248,6 @@ async def test_period_lock_blocks_recording_and_cancelling(co: dict[str, Any]) -
         assert r.status == "invalid"
     await approved(kt, "acct.cancel_expense", bill_id=str(early["bill_id"]), reason="thử khoá")
     assert await _journal_sums(early["bill_id"]) == [0, 0]
-
-
-@pytest.fixture
-def verified_law(tmp_path: Path) -> Iterator[None]:
-    root = tmp_path / "regulations"
-    shutil.copytree(SHIPPED, root)
-    f = root / "vn-vat" / "2025-07-01.json"
-    raw = json.loads(f.read_text(encoding="utf-8"))
-    raw["status"], raw["verified_by"] = "verified", "Kế toán thử — 11/11/2026"
-    for p in raw["params"].values():
-        p["status"], p["verified_by"] = "verified", "Kế toán thử — 11/11/2026"
-    f.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-    regulations.reload(root)
-    yield
-    regulations.reload(SHIPPED)
 
 
 async def test_input_vat_posts_only_with_switch_and_verified_rule_and_shows_in_vat_summary(co: dict[str, Any], verified_law: None) -> None:

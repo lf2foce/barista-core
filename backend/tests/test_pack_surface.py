@@ -851,6 +851,7 @@ def test_pack_samples_and_tests_write_no_sql_against_other_modules() -> None:
     known = _schemas()
     assert foreign_sql("SELECT 1 FROM acct.payables p JOIN deals.deals d ON true", {"deals"}, known) == ["acct"]
     assert foreign_sql("x = await ctx.call('acct.receivables')  # from the docs", {"deals"}, known) == []
+    ceilings: dict[str, int] = {}   # khoá "<sample|tests>|<schema>" lặp giữa các gói ⇒ đọc từng file gói (``declared`` đòi khoá duy nhất toàn cục)
     found: Counter[str] = Counter()
     for o in outside():
         own = set(o.modules)
@@ -860,12 +861,12 @@ def test_pack_samples_and_tests_write_no_sql_against_other_modules() -> None:
             for f in files:
                 for schema in foreign_sql(f.read_text(encoding="utf-8"), own, known):
                     found[f"{o.key}|{area}|{schema}"] += 1
-    ceilings: dict[str, int] = {}   # khoá "<sample|tests>|<schema>" lặp giữa các gói ⇒ đọc từng file gói (``declared`` đòi khoá duy nhất toàn cục)
-    for o in outside():
         data = json.loads((o.root / "core_guards.json").read_text(encoding="utf-8")).get("foreign_sql", {}) if (o.root / "core_guards.json").is_file() else {}
         for k, why in data.items():
             head = why.split(":", 1)[0].strip()
             assert head.isdigit() and why.split(":", 1)[1].strip(), f"{o.key}: foreign_sql[{k!r}] phải dạng \"<số>: <lý do>\""
+            if k.startswith("tests|") and int(head) and not tests.is_dir():
+                pytest.fail(f"{o.key}: thiếu {tests} để kiểm SQL. Cài gói từ cây nguồn (editable) rồi kiểm lại trước khi sửa trần foreign_sql.")
             ceilings[f"{o.key}|{k}"] = int(head)
     over = {k: (n, ceilings.get(k, 0)) for k, n in sorted(found.items()) if n > ceilings.get(k, 0)}
     assert not over, (f"dữ liệu mẫu / test của gói viết SQL chạm schema ngoài gói (gói|chỗ|schema: (đang có, trần gói khai)) {over} — dùng thao tác / truy vấn "

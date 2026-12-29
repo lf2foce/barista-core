@@ -94,10 +94,7 @@ async def enabled(conn: Conn, tenant_id: UUID) -> frozenset[str]:
     hit = _cache.get(tenant_id)
     if hit and time.monotonic() - hit[0] < TTL_S:
         return hit[1]
-    cur = await conn.execute("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tenant_id,))
-    out = registry.always_on() | {r["pack"] for r in await cur.fetchall()}
-    _cache[tenant_id] = (time.monotonic(), out)
-    return out
+    return await _fresh(conn, tenant_id)
 
 
 def module_on(packs: frozenset[str], module: str) -> bool:
@@ -156,9 +153,14 @@ async def lock_shared(conn: Conn, tenant_id: UUID) -> frozenset[str]:
     return await _fresh(conn, tenant_id)
 
 
-async def _fresh(conn: Conn, tenant_id: UUID) -> frozenset[str]:
+async def read_enabled(conn: Conn, tenant_id: UUID) -> frozenset[str]:
+    """Đọc cả gói luôn bật trong giao dịch hiện tại. Không dùng hoặc cập nhật bộ nhớ đệm chung khi đang đổi gói."""
     cur = await conn.execute("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tenant_id,))
-    fresh = registry.always_on() | {r["pack"] for r in await cur.fetchall()}
+    return registry.always_on() | {r["pack"] for r in await cur.fetchall()}
+
+
+async def _fresh(conn: Conn, tenant_id: UUID) -> frozenset[str]:
+    fresh = await read_enabled(conn, tenant_id)
     _cache[tenant_id] = (time.monotonic(), fresh)
     return fresh
 

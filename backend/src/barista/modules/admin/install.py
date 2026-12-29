@@ -149,7 +149,7 @@ async def _blockers(ctx: Ctx, pack: str) -> list[str]:
 async def _plan(ctx: Ctx, packs_: list[str], enabled: set[str]) -> list[Any]:
     from barista import presets
 
-    new = registry.pack_closure(set(packs_)) | ({"base"} if "base" in packs_ else set())
+    new = registry.pack_closure(set(packs_))
     return presets.plan(new & enabled, enabled, {r["key"] for r in await ctx.all("SELECT key FROM core.roles")})
 
 

@@ -2,21 +2,16 @@
 bút toán đảo, điều chỉnh giảm qua đường giấy báo có, tổng hợp kỳ theo pháp nhân, quyền (sale không ghi, kế toán ghi, trợ lý chỉ đề xuất), công tắc mặc
 định tắt, quy tắc chưa xác minh ⇒ chỉ xem trước. Dữ liệu giả, Postgres thật."""
 
-import json
-import shutil
 import uuid
-from collections.abc import AsyncIterator, Iterator
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
-import pytest_asyncio
 
 from barista import seed
 from barista.db import db
-from barista.kernel import events, executor, regulations
+from barista.kernel import events, executor
 from barista.kernel.clock import today
 from barista.kernel.errors import Invalid
 from barista.kernel.principal import Principal
@@ -25,9 +20,8 @@ from barista.modules.acct.receivables import INVOICE_LIST
 from barista.modules.acct.vat import ROUNDING, period_bounds, rate_on, split
 from tests import money_source
 from tests.conftest import Who, approved, edge, ok, owner_val, q
-
-SHIPPED = regulations.ROOT
-
+from tests.rule_fixtures import vat_on as vat_on
+from tests.rule_fixtures import verified_law as verified_law
 
 # ── Hàm thuần: mức theo ngày, làm tròn ──
 
@@ -74,30 +68,6 @@ def test_period_bounds_month_and_quarter() -> None:
 
 
 # ── Ghi thật trên dữ liệu mẫu ──
-
-@pytest.fixture
-def verified_law(tmp_path: Path) -> Iterator[None]:
-    """Bản sao bộ quy định đang phát hành, riêng vn-vat ghi "đã xác minh" (như sau khi kế toán soát — runbook 13) ⇒ lần ghi thật chạy được."""
-    root = tmp_path / "regulations"
-    shutil.copytree(SHIPPED, root)
-    f = root / "vn-vat" / "2025-07-01.json"
-    raw = json.loads(f.read_text(encoding="utf-8"))
-    raw["status"], raw["verified_by"] = "verified", "Kế toán thử — 11/11/2026"
-    for p in raw["params"].values():
-        p["status"], p["verified_by"] = "verified", "Kế toán thử — 11/11/2026"
-    f.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-    regulations.reload(root)
-    yield
-    regulations.reload(SHIPPED)
-
-
-@pytest_asyncio.fixture
-async def vat_on(who: Who) -> AsyncIterator[None]:
-    admin = await who("admin")
-    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=True)
-    yield
-    await ok(admin, "admin.set_setting", key="acct.vat_enabled", enabled=False)
-
 
 async def _fee(who: Who) -> dict[str, Any]:
     """Một khoản phải thu doanh thu mới của nguồn tiền đang dùng (``tests/money_source.py``): lõi — nguồn giả, doanh thu revenue:services; test của

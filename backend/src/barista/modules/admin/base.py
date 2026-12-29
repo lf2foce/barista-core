@@ -4,7 +4,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from barista.api import Ctx, Input, Invalid, Module, NotFound
-from barista.kernel import packs, registry, vocab
+from barista.kernel import packs, vocab
 
 m = Module("admin", "Quản trị", pack="base")
 
@@ -90,7 +90,7 @@ async def _team_id(ctx: Ctx, code: str | None) -> Any:
 
 
 async def _enabled(ctx: Ctx) -> set[str]:
-    return {*registry.always_on(), *(r["pack"] for r in await ctx.all("SELECT pack FROM core.tenant_packs"))}
+    return set(await packs.read_enabled(ctx.conn, ctx.p.tenant_id))
 
 
 async def _company_name(ctx: Ctx) -> str:

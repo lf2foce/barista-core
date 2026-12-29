@@ -217,7 +217,7 @@ def profile_packs(profile: str) -> tuple[str, ...]:
 
 async def sample_finish(tid: UUID) -> None:
     """Bước cuối của phần mẫu các gói công ty ĐANG BẬT (``finish`` — vd nạp dữ liệu cần mọi thứ khác đã có); in dòng gói trả về."""
-    on = {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}
+    on = await _packs_on(tid)
     for key, mod in samples().items():
         if key in on and (fn := getattr(mod, "finish", None)) is not None and (line := await fn(tid)):
             print(line)
@@ -319,7 +319,7 @@ async def seed_titles(tid: UUID, admin: Principal, since: str, titles: dict[str,
 
 async def _samples_on(tid: UUID) -> dict[str, ModuleType]:
     """Phần mẫu của các gói công ty ĐANG BẬT (theo khoá gói)."""
-    on = {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}
+    on = await _packs_on(tid)
     return {k: mod for k, mod in samples().items() if k in on}
 
 
@@ -433,7 +433,7 @@ async def seed_business(tid: UUID) -> dict[str, Any]:
     for mod in mods.values():   # nghiệp vụ của ngành trên khách / lead đã có — chỉ gói công ty bật
         if (fn := getattr(mod, "seed", None)) is not None and isinstance(got := await fn(tid), dict):
             out |= got
-    if "training" in {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}:
+    if "training" in await _packs_on(tid):
         await seed_training(tid)
     await seed_plan(tid)
     await seed_kpi(tid)
@@ -461,7 +461,7 @@ KPI_CALLS = {"sale1": 60, "sale2": 50, "sale3": 45, "sale4": 30}
 
 async def seed_kpi(tid: UUID) -> None:
     """Chỉ tiêu nhập qua đúng lệnh kpi.set_target (như quản lý nhập tay / Excel). Chạy lặp lại an toàn (đặt lại cùng số)."""
-    if "kpi" not in {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}:
+    if "kpi" not in await _packs_on(tid):
         return
     admin = await who(tid, "admin")
     this = today().replace(day=1)
@@ -604,7 +604,7 @@ async def upgrade_demo(profile: str = "sample") -> None:
     if len(rows) != 1:
         raise SystemExit(f"Dừng: bản demo phải đúng một công ty (đang có {len(rows)})")
     tid = rows[0]["id"]
-    on = {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}
+    on = await _packs_on(tid)
     if (prof := pack_profile(profile)) is not None:
         if (fn := getattr(prof, "upgrade", None)) is None:
             await upgrade_pack_demo(tid, on, prof.PACK)
@@ -626,7 +626,7 @@ async def upgrade_sample(tid: UUID) -> None:
     if not any(e.endswith(f"@{DOMAIN}") for e in members):
         raise SystemExit("Dừng: công ty demo không phải công ty mẫu của lõi — chạy --upgrade với --profile của bản cài này (vd --profile bank)")
     old = (await _owner_rows("SELECT name FROM core.tenants WHERE id = %s", (tid,)))[0]["name"]
-    on = {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}
+    on = await _packs_on(tid)
     if settings.demo_company.strip() and old != TENANT:
         await _owner_rows("UPDATE core.tenants SET name = %s WHERE id = %s RETURNING id", (TENANT, tid))
         await _owner_rows("UPDATE core.teams SET name = %s WHERE tenant_id = %s AND code = 'HQ' RETURNING id", (COMPANY, tid))

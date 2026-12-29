@@ -26,7 +26,7 @@ from barista.db import db
 from barista.kernel import events, executor
 from barista.kernel.clock import VN, add_months, month_of, today
 from barista.kernel.principal import Principal, system_principal
-from barista.seed import DOMAIN, _owner_rows, run, samples, seed_training, who
+from barista.seed import DOMAIN, _owner_rows, _packs_on, run, samples, seed_training, who
 from barista.seed_pay import coming_friday
 
 MARK_EMAIL = f"luong@{DOMAIN}"   # người chỉ lớp này thêm — có rồi ⇒ đã bồi
@@ -34,10 +34,6 @@ MARK_EMAIL = f"luong@{DOMAIN}"   # người chỉ lớp này thêm — có rồi
 
 async def q(p: Principal, name: str, /, **inp: Any) -> Any:
     return executor.raise_for(await executor.query(p, name, inp))
-
-
-async def _packs(tid: UUID) -> set[str]:
-    return {r["pack"] for r in await _owner_rows("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))}
 
 
 async def _sql(sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
@@ -452,7 +448,7 @@ async def ads(tid: UUID, f: Fake) -> str:
 async def build(tid: UUID, mode: str = "all") -> list[str]:
     """Bồi dữ liệu dev vào công ty mẫu ``tid`` — trả các dòng báo cáo (dòng ``!`` = phần hỏng). ``mode``: ``static`` = phần nặng, dựng MỘT lần vào DB mẫu (``dev_reset.sh``
     nhân bản DB mẫu cho mỗi lần reset); ``daily`` = phần RẺ tính theo hôm nay (lead cho thẻ buổi sáng, lịch hẹn, đợt đóng tiền), chạy sau MỖI lần nhân bản; ``all`` = cả hai."""
-    on = await _packs(tid)
+    on = await _packs_on(tid)
     f = Fake(seed=11, phone0=100210001) if mode == "daily" else Fake(seed=7)   # hai dải SĐT riêng: phần tĩnh (khách của giao dịch) và phần hôm nay không đụng nhau
     f.know([r["name"] for r in await _owner_rows("SELECT name FROM crm.customers WHERE tenant_id = %s", (tid,))])
     lines: list[str] = []
@@ -483,7 +479,7 @@ async def build(tid: UUID, mode: str = "all") -> list[str]:
         # rút / ứng của sàn mẫu rỗng. Hoa hồng đã về ví ở trên giữ nguyên; từ đây hoa hồng mới phát sinh mới đi qua kỳ lương.
         if "pay" not in on:
             await step("bật gói Lương", lambda: enable_pack(tid, "pay"))
-            on = await _packs(tid)
+            on = await _packs_on(tid)
             await step("người của Lương", lambda: people(tid, on))   # vai payroll chỉ có từ khi bật gói
         await step("chấm công + lương", lambda: timekeeping_pay(tid, on))
         await step("đào tạo", lambda: training(tid, on))

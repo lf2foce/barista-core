@@ -95,30 +95,40 @@ def declared(name: str) -> dict[str, str]:
     return out
 
 
+# Danh mục gói cố định trong một lần pytest (như outside). Tra ngược theo đường dẫn đã chuẩn hoá
+# để mỗi lần kiểm một file không phải resolve lại mọi file của mọi gói.
+@cache
+def _roots() -> dict[Path, Outside]:
+    return {o.root.resolve(): o for o in outside()}
+
+
+@cache
+def _owners() -> dict[Path, str]:
+    return {f.resolve(): key for o in outside() for key, files in o.modules.items() for f in files}
+
+
+def _pack_path(p: Path) -> tuple[Outside, str] | None:
+    roots = _roots()
+    for parent in (p, *p.parents):
+        if owner := roots.get(parent):
+            return owner, p.relative_to(parent).as_posix()
+    return None
+
+
 def rel(path: Path) -> str:
-    """Tên file để báo lỗi / so danh sách cho phép: tính từ ``src/barista`` (lõi) hoặc ``<package của gói>/…`` (gói ngoài)."""
+    """Tên tương đối với src/barista hoặc có tiền tố tên package ngoài lõi."""
     p = path.resolve()
-    try:
-        return p.relative_to(SRC.resolve()).as_posix()
-    except ValueError:
-        pass
-    for o in outside():
-        try:
-            return f"{o.root.name}/{p.relative_to(o.root.resolve()).as_posix()}"
-        except ValueError:
-            continue
+    if p.is_relative_to(SRC):
+        return p.relative_to(SRC).as_posix()
+    if match := _pack_path(p):
+        return f"{match[0].root.name}/{match[1]}"
     return str(path)
 
 
 def in_pack(path: Path) -> tuple[str, str] | None:
-    """(khoá gói, đường dẫn tính từ package của gói) nếu file thuộc một gói ngoài đang cài; file của lõi ⇒ None."""
-    p = path.resolve()
-    for o in outside():
-        try:
-            return o.key, p.relative_to(o.root.resolve()).as_posix()
-        except ValueError:
-            continue
-    return None
+    """Khoá gói và đường dẫn tương đối, kể cả migration và công cụ không thuộc module."""
+    match = _pack_path(path.resolve())
+    return (match[0].key, match[1]) if match else None
 
 
 def py_files() -> list[Path]:
@@ -161,28 +171,17 @@ def _module_files(root: Path) -> dict[str, list[Path]]:
 def module_of(path: Path, root: Path | None = None) -> str | None:
     """File này thuộc module nào (``modules/flow.py`` và ``modules/flow/plans.py`` đều là ``flow``; file của gói ngoài đang cài: module của gói chứa
     nó); ngoài mã module ⇒ None."""
-    try:
-        rel_ = path.resolve().relative_to((root or SRC / "modules").resolve())
-    except ValueError:
-        if root is None:
-            p = path.resolve()
-            return next((k for o in outside() for k, files in o.modules.items() if any(p == f.resolve() for f in files)), None)
-        return None
-    return rel_.parts[0].removesuffix(".py") if rel_.parts and rel_.parts[0] != "__init__.py" else None
-
-
-def outside_packs() -> set[str]:
-    """Khoá gói của bản phân phối NGOÀI repo lõi đang cài trong môi trường này (``barista.packs`` có ``dist`` khác ``barista``; ADR 0155). Bộ test lõi
-    chạy được cả khi không cài gói nào lẫn khi cài (``BARISTA_PACKS`` trống ⇒ nạp mọi gói) — test MÔ TẢ REPO LÕI (bản đồ module, lịch sử migration của
-    lõi) dùng hai hàm này để chỉ tính phần lõi; test CẤU TRÚC thì quét cả gói ngoài (đầu file)."""
-    from barista.kernel import loader
-
-    return {e.key for e in loader.LOADED if e.dist != "barista"}
+    p = path.resolve()
+    base = root.resolve() if root is not None else SRC / "modules"
+    if not p.is_relative_to(base):
+        return _owners().get(p) if root is None else None
+    parts = p.relative_to(base).parts
+    return parts[0].removesuffix(".py") if parts and parts[0] != "__init__.py" else None
 
 
 def core_modules() -> set[str]:
-    """Module (kể cả ``core``) thuộc gói của repo lõi — loại module của gói ngoài đang cài."""
-    from barista.kernel import registry
+    """Các module thuộc bản phân phối lõi, kể cả khi đang kiểm cùng gói ngoài."""
+    from barista.kernel import loader, registry
 
-    out = outside_packs()
-    return {m for m, pk in registry.MODULE_PACK.items() if pk not in out}
+    packs = {e.key for e in loader.LOADED if e.dist == "barista"}
+    return {m for m, p in registry.MODULE_PACK.items() if p in packs}

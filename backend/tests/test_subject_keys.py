@@ -14,7 +14,7 @@ from barista.agent import morning
 from barista.kernel import executor, loader, registry
 from barista.kernel.clock import today
 from tests.conftest import Who, approved, ok, owner_val
-from tests.module_src import declared
+from tests.module_src import core_modules, declared
 
 loader.load()
 
@@ -43,13 +43,8 @@ def _writes() -> list[registry.Op]:
     return [o for o in registry.OPS.values() if o.kind == "command" and not o.internal]
 
 
-def _ours() -> set[str]:
-    packs = {e.key for e in loader.LOADED if e.dist == "barista"}
-    return {m for m, p in registry.MODULE_PACK.items() if p in packs}
-
-
 def test_core_write_commands_without_a_record_only_go_down() -> None:
-    ours = _ours()
+    ours = core_modules()
     missing = Counter(o.module for o in _writes() if o.module in ours and registry.subject_decl(o) is None)
     assert sum(1 for o in _writes() if o.module in ours) >= 300   # cách liệt kê hỏng thì không để test xanh vì danh sách rỗng
     over = {m: (n, WITHOUT_SUBJECT.get(m, 0)) for m, n in sorted(missing.items()) if n > WITHOUT_SUBJECT.get(m, 0)}
@@ -66,7 +61,7 @@ def _ceiling(why: str) -> int:
 def test_pack_write_commands_without_a_record_only_go_down() -> None:
     """Gói ngoài repo: mỗi MODULE của gói còn lệnh ghi chưa khai hồ sơ nêu con số + lý do ở ``<package>/core_guards.json``:
     ``"commands_without_subject": {"<module>": "<số>: <lý do / khi nào khai>"}`` — số chỉ được GIẢM, hết thì xoá dòng."""
-    ours, allowed = _ours(), declared("commands_without_subject")
+    ours, allowed = core_modules(), declared("commands_without_subject")
     missing = Counter(o.module for o in _writes() if o.module not in ours and registry.subject_decl(o) is None)
     over = {m: (n, _ceiling(allowed[m]) if m in allowed else 0) for m, n in sorted(missing.items()) if m not in allowed or n > _ceiling(allowed[m])}
     assert not over, (f"lệnh ghi của gói chưa khai hồ sơ (module: (đang có, trần gói khai)) {over} — khai subject= ở lệnh (ADR 0270 mục A), hoặc ghi "

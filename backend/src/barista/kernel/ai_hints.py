@@ -14,8 +14,8 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Any
 
-from barista.kernel import registry, ui
-from barista.kernel.core_ops import m
+from barista.kernel import packs, registry, ui
+from barista.kernel.core_ops import RoleKey, m, require_role
 from barista.kernel.errors import Invalid, NotFound
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
@@ -94,16 +94,6 @@ async def for_role(conn: Any, role: str) -> list[dict[str, Any]]:
     return [dict(r) for r in await cur.fetchall()]
 
 
-async def _on(ctx: Ctx) -> set[str]:
-    return {*registry.always_on(), *(r["pack"] for r in await ctx.all("SELECT pack FROM core.tenant_packs"))}
-
-
-async def _role(ctx: Ctx, role: str) -> str:
-    if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (role,)):
-        raise NotFound(f"Không có vai {role}")
-    return role
-
-
 class HintsIn(Input):
     role: str = field("Vai", "", options_query="admin.role_options", help="Trống = mọi vai")
 
@@ -115,7 +105,7 @@ ORIGIN = {"pack": "Mặc định của gói", "edited": "Công ty sửa chữ", 
 async def role_hints(ctx: Ctx, inp: HintsIn) -> dict[str, Any]:
     """Mỗi câu gợi ý của mỗi vai một dòng: chữ đang dùng, chữ gốc của gói, công cụ trả lời, đang bật / tắt, do gói hay công ty. Lọc quyền từng người
     vẫn áp khi hiện (câu chỉ hiện cho người chạy được công cụ của câu)."""
-    on = await _on(ctx)
+    on = await packs.read_enabled(ctx.conn, ctx.p.tenant_id)
     roles = await ctx.all("SELECT key, label FROM core.roles WHERE %s = '' OR key = %s ORDER BY label", (inp.role, inp.role))
     rows_by: dict[str, list[dict[str, Any]]] = {}
     for r in await ctx.all("SELECT role, key, enabled, text, tool FROM core.role_hints"):
@@ -141,8 +131,7 @@ async def role_hints(ctx: Ctx, inp: HintsIn) -> dict[str, Any]:
                          "Câu chỉ hiện cho người chạy được công cụ của câu — sửa chữ không cấp quyền. Nâng gói không ghi đè chữ công ty đã sửa.")
 
 
-class SetHint(Input):
-    role: str = field("Vai", options_query="admin.role_options")
+class SetHint(RoleKey):
     key: str = field("Câu", "", hidden=True, help="Trống = thêm câu riêng của công ty cho vai này", max_length=200)   # dòng được bấm điền sẵn — không ai gõ khoá câu
     text: str = field("Chữ câu gợi ý", "", max_length=300, help="Trống = giữ chữ gốc của gói (câu mặc định)")
     tool: str = field("Công cụ trả lời câu", "", options_query="core.hint_tool_options",
@@ -152,7 +141,7 @@ class SetHint(Input):
 
 @m.query("hint_tool_options", resource=RESOURCE, title="Công cụ trả lời câu gợi ý")
 async def hint_tool_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
-    on = await _on(ctx)
+    on = await packs.read_enabled(ctx.conn, ctx.p.tenant_id)
     return ui.options([{"value": n, "label": f"{registry.MODULES.get(op.module, op.module)} › {op.title}"} for n, op in sorted(registry.OPS.items())
                        if op.kind == "query" and not op.internal and op.public is None and registry.MODULE_PACK.get(op.module, "base") in on])
 
@@ -168,7 +157,7 @@ def _tool(name: str) -> str:
 async def set_role_hint(ctx: Ctx, inp: SetHint) -> dict[str, Any]:
     """Câu mặc định của gói: bật / tắt, sửa chữ (trống = chữ gốc). Không nêu câu ⇒ thêm câu riêng (cần chữ + công cụ). Câu gợi ý không cấp quyền nên
     không qua chuỗi đổi quyền; trợ lý chỉ đề xuất (người bấm xác nhận)."""
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     text = " ".join(inp.text.split())
     key = inp.key.strip()
     if not key or key.startswith(CUSTOM):
@@ -179,7 +168,7 @@ async def set_role_hint(ctx: Ctx, inp: SetHint) -> dict[str, Any]:
             raise Invalid("Câu riêng cần công cụ trả lời — chọn trong danh sách")
         key = key or CUSTOM + uuid.uuid4().hex[:10]
     else:
-        default = next((h for h in defaults(role, await _on(ctx)) if h.key == key), None)
+        default = next((h for h in defaults(role, await packs.read_enabled(ctx.conn, ctx.p.tenant_id)) if h.key == key), None)
         if default is None:
             raise NotFound(f"Vai {role} không có câu mặc định {key}")
         tool, text = None, (text if text and text != default.default_text else "")
@@ -201,7 +190,7 @@ class HintKey(Input):
 @m.command("reset_role_hint", resource=RESOURCE, title="Câu gợi ý về mặc định / xoá câu riêng", category="setup", risk="low",
            irreversible=True, effect="Xoá phần công ty đã sửa cho câu gợi ý này — câu quay về mặc định của gói, chữ đã sửa không khôi phục được.")
 async def reset_role_hint(ctx: Ctx, inp: HintKey) -> dict[str, Any]:
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     n = await ctx.exec("DELETE FROM core.role_hints WHERE role = %s AND key = %s", (role, inp.key.strip()))
     return {"role": role, "key": inp.key, "summary": ("Đã xoá câu riêng" if inp.key.startswith(CUSTOM) else "Câu về mặc định của gói") if n
             else "Câu vốn theo mặc định"}

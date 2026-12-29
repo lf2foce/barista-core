@@ -18,9 +18,9 @@ from barista.db import db
 from barista.kernel import business_calendar, executor, registry
 from barista.kernel.agent_policy import risk_of
 from barista.kernel.clock import VN, today
-from barista.kernel.principal import Principal
 from barista.modules.timekeeping import common, sheet
 from tests.conftest import edge, ok, owner_val, q
+from tests.conftest import visible_rows as _sql
 
 HC = {"weekdays": [1, 2, 3, 4, 5], "starts": "08:00", "ends": "17:00", "break_minutes": 60, "grace_minutes": 5}
 
@@ -28,12 +28,6 @@ HC = {"weekdays": [1, 2, 3, 4, 5], "starts": "08:00", "ends": "17:00", "break_mi
 @pytest.fixture(scope="module")
 async def co() -> dict[str, Any]:
     return await seed_pay.office(f"tk{uuid.uuid4().hex[:6]}.demo", "Văn phòng thử (test)")
-
-
-async def _sql(p: Principal, sql: Any, params: Any = None) -> list[dict[str, Any]]:
-    async with db.tenant_tx(p, read_only=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 def _at(d: date, hm: str) -> datetime:

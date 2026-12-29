@@ -10,6 +10,7 @@ from uuid import UUID
 from barista.kernel import executor
 from barista.kernel.principal import Principal
 from tests.conftest import ok, owner_val, q
+from tests.test_lead_safety import _holders_match_owners
 from tests.test_leadflow_plus import _exec, _intake, _kinds, _state, _sweep
 from tests.test_leadflow_steps import OFF, _owner, _sees, _stepped_company
 
@@ -26,13 +27,6 @@ async def _invited(pp: dict[str, Principal]) -> UUID:
 
 async def _owner_set_count(lead: UUID) -> int:
     n: int = await owner_val("SELECT count(*) FROM crm.stage_events WHERE lead_id = %s AND kind = 'assigned' AND data ->> 'to' IS NOT NULL", (lead,))
-    return n
-
-
-async def _holders_match_owners(tid: UUID) -> int:
-    n: int = await owner_val("""SELECT count(*) FROM leadflow.lead_state s JOIN crm.leads l ON l.id = s.lead_id
-                                WHERE s.tenant_id = %s AND s.status IN ('offered', 'waiting', 'contacted', 'queued')
-                                  AND s.holder_id IS DISTINCT FROM l.owner_id""", (tid,))
     return n
 
 

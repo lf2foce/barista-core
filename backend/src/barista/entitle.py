@@ -27,6 +27,7 @@ def _month(tz: str) -> date:
 async def main(tenant: str, grant: str, by: str, note: str, ai_budget: str = "", ai_warn: int | None = None) -> None:
     await db.open(settings.database_url, settings.owner_database_url)
     try:
+        fixed = registry.always_on()
         async with db.owner_tx() as c:
             cur = await c.execute("SELECT id, name, timezone FROM core.tenants WHERE id::text = %s OR name ILIKE %s ORDER BY created_at", (tenant, f"%{tenant}%"))
             rows = await cur.fetchall()
@@ -34,11 +35,11 @@ async def main(tenant: str, grant: str, by: str, note: str, ai_budget: str = "",
                 raise SystemExit(f"Cần đúng một công ty khớp “{tenant}”, đang có {len(rows)}: " + "; ".join(r["name"] for r in rows))
             t = rows[0]
             if grant:
-                if grant not in registry.PACKS or grant in registry.always_on():
-                    raise SystemExit(f"Gói lạ hoặc luôn bật: {grant}. Có: {', '.join(k for k in registry.PACKS if k not in registry.always_on())}")
+                if grant not in registry.PACKS or grant in fixed:
+                    raise SystemExit(f"Gói lạ hoặc luôn bật: {grant}. Có: {', '.join(k for k in registry.PACKS if k not in fixed)}")
                 if not by.strip():
                     raise SystemExit("Cần --by (ai cấp)")
-                for p in sorted(registry.pack_closure({grant}) - registry.always_on()):   # gói bắt buộc đi kèm cũng được quyền
+                for p in sorted(registry.pack_closure({grant}) - fixed):   # gói bắt buộc đi kèm cũng được quyền
                     await c.execute("""INSERT INTO core.tenant_entitlements (tenant_id, pack, granted_by, note) VALUES (%s, %s, %s, %s)
                                        ON CONFLICT (tenant_id, pack) DO NOTHING""", (t["id"], p, by.strip(), note))
             if ai_budget:   # hạn mức chi AI / tháng (0092): bên trả tiền model đặt — không có trong app
@@ -50,9 +51,8 @@ async def main(tenant: str, grant: str, by: str, note: str, ai_budget: str = "",
                                   (_month(t["timezone"]), t["id"]))
             ai = await cur.fetchone()
             have = await packs.entitled(c, t["id"])
-            cur = await c.execute("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (t["id"],))
-            on = {r["pack"] for r in await cur.fetchall()} | registry.always_on()
-        print(f"{t['name']} — gói mặc định của bản cài: {', '.join(sorted(packs.defaults() - registry.always_on()))}")
+            on = await packs.read_enabled(c, t["id"])
+        print(f"{t['name']} — gói mặc định của bản cài: {', '.join(sorted(packs.defaults() - fixed))}")
         if ai:
             cap = f"{ai['ai_monthly_usd']:.2f} USD / tháng, báo ở {ai['ai_warn_pct']}%" if ai["ai_monthly_usd"] is not None else "không trần"
             print(f"  Trợ lý AI: {'bật' if ai['ai_enabled'] else 'TẮT'} · hạn mức {cap} · tháng này đã dùng {ai['spent']:.2f} USD")
@@ -60,7 +60,7 @@ async def main(tenant: str, grant: str, by: str, note: str, ai_budget: str = "",
             label = pk.title
             if k != "base":
                 print(f"  {'■' if k in on else '□'} {label:<28} "
-                      f"{'luôn bật' if k in registry.always_on() else 'đang bật' if k in on else 'có quyền, chưa bật' if k in have else 'chưa có quyền'}")
+                      f"{'luôn bật' if k in fixed else 'đang bật' if k in on else 'có quyền, chưa bật' if k in have else 'chưa có quyền'}")
     finally:
         await db.close()
 

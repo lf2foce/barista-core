@@ -19,6 +19,7 @@ from barista.kernel import background, events, executor, loader, registry
 from barista.kernel.clock import today
 from barista.kernel.executor import core_ctx
 from tests.conftest import Who, approved, background_on, fresh_phone, ok, owner_val, q
+from tests.module_src import core_modules
 
 loader.load()
 
@@ -31,13 +32,8 @@ ALWAYS = {"core.purge_idempotency", "core.purge_import_rows", "admin.review_agen
 UNDECLARED: set[str] = set()
 
 
-def _ours() -> set[str]:
-    packs = {e.key for e in loader.LOADED if e.dist == "barista"}
-    return {m for m, p in registry.MODULE_PACK.items() if p in packs}
-
-
 def test_every_sweep_is_a_switchable_job_or_says_why_it_always_runs() -> None:
-    ours = _ours()
+    ours = core_modules()
     for command in registry.SWEEPS:
         assert (command in registry.SWEEP_JOB) != (command in registry.SWEEP_ALWAYS), command
         if (job := registry.SWEEP_JOB.get(command)) is not None:

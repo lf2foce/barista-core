@@ -15,6 +15,7 @@ from barista.kernel.principal import Principal, system_principal
 from barista.modules.meet import tally
 from barista.workspaces import manifest
 from tests.conftest import fresh_phone, ok, owner_val, q
+from tests.conftest import visible_rows as _rows
 
 PEOPLE = [("admin", "Quản trị thử", "admin", "QT", True), ("truong", "Trưởng nhóm thử", "team_lead", "KD-A", True),
           ("sale1", "Tư vấn một", "sale", "KD-A", False), ("sale2", "Tư vấn hai", "sale", "KD-A", False),
@@ -36,12 +37,6 @@ async def _people(co: tuple[Any, str]) -> dict[str, Principal]:
 async def _lead(sale: Principal) -> dict[str, str]:
     out = await ok(sale, "crm.create_lead", name=f"Khách gọi {uuid.uuid4().hex[:4]}", phone=fresh_phone())
     return {"subject_kind": "crm.lead", "subject_id": str(out["lead_id"])}
-
-
-async def _rows(p: Principal, sql: Any, params: Any = None) -> list[dict[str, Any]]:
-    async with db.tenant_tx(p, read_only=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 def _thread(page: dict[str, Any]) -> dict[str, Any]:

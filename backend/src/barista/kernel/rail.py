@@ -13,10 +13,10 @@ from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 
 from barista.kernel import registry, screens, ui
-from barista.kernel.core_ops import m
-from barista.kernel.errors import Invalid, NotFound
+from barista.kernel.core_ops import RoleKey, m, require_role
+from barista.kernel.errors import Invalid
 from barista.kernel.executor import Ctx
-from barista.kernel.fields import Input, NoInput, field
+from barista.kernel.fields import NoInput, field
 
 RESOURCE = "core.admin"   # như từ vựng công ty: quản trị / công nghệ chỉnh dữ liệu cấu hình theo vai
 
@@ -50,27 +50,16 @@ def _known(ctx: Ctx) -> dict[str, str]:
             if w.key != workspaces.ACCOUNT and not (ctx.p.packs is not None and w.pack and w.pack not in ctx.p.packs)}
 
 
-class SetRoleRail(Input):
-    role: str = field("Vai", options_query="admin.role_options")
+class SetRoleRail(RoleKey):
     workspaces: list[str] = field("Phân hệ hiện sẵn trên thanh bên", options_query="core.workspace_options",
                                   help=f"Tối đa {registry.RAIL_MAX}, xếp theo thứ tự menu. Người giữ vai chỉ thấy phân hệ họ có quyền; ai cũng ghim thêm được")
-
-
-class RoleKey(Input):
-    role: str = field("Vai", options_query="admin.role_options")
-
-
-async def _role(ctx: Ctx, role: str) -> str:
-    if not await ctx.val("SELECT 1 FROM core.roles WHERE key = %s", (role,)):
-        raise NotFound(f"Không có vai {role}")
-    return role
 
 
 @m.command("set_role_rail", resource=RESOURCE, title="Đặt phân hệ hiện sẵn trên thanh bên của vai", agent="deny", category="setup", risk="low")
 async def set_role_rail(ctx: Ctx, inp: SetRoleRail) -> dict[str, Any]:
     """Thay TOÀN BỘ danh sách phân hệ mặc định của một vai (thay cho khai báo của gói; gói nâng cấp không ghi đè). Không cấp quyền — chỉ là cái hiện sẵn:
     người giữ vai không có quyền một phân hệ thì không bao giờ thấy nó ở đây. Có hiệu lực ở lần tải menu sau của họ."""
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     keys = list(dict.fromkeys(k.strip() for k in inp.workspaces if k.strip()))
     known = _known(ctx)
     if bad := [k for k in keys if k not in known]:
@@ -84,7 +73,7 @@ async def set_role_rail(ctx: Ctx, inp: SetRoleRail) -> dict[str, Any]:
 @m.command("clear_role_rail", resource=RESOURCE, title="Đưa thanh bên của vai về mặc định của gói", agent="deny", category="setup", risk="low")
 async def clear_role_rail(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
     """Xoá phần công ty đã đặt ⇒ vai theo khai báo của gói (không khai ⇒ thanh bên vẽ hết phân hệ như trước)."""
-    role = await _role(ctx, inp.role.strip())
+    role = await require_role(ctx, inp.role)
     n = await ctx.exec("UPDATE core.roles SET rail = NULL WHERE key = %s AND rail IS NOT NULL", (role,))
     return {"role": role, "summary": f"Vai {role}: thanh bên theo mặc định của gói" if n else f"Vai {role} vốn đang theo mặc định của gói"}
 

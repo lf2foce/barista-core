@@ -47,18 +47,6 @@ def sample_plan_rows(t0: date) -> list[list[Any]]:
     ]
 
 
-def xlsx_unused(rows: list[list[Any]]) -> bytes:
-    wb = Workbook()
-    ws = wb.active
-    assert ws is not None
-    ws.title = "Kế hoạch"
-    for r in rows:
-        ws.append(r)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-
 def revised_plan_rows(t0: date, title: str | None = None) -> list[list[Any]]:
     """Bản sửa: "Chốt ngân sách" (đã xong) có ngày mới — giữ nguyên; "Thiết kế key visual" có ngày rõ; "Viết nội dung bài" lùi; "Dựng landing page" đổi tên; thêm 2.4; bỏ 2.2."""
     rows = sample_plan_rows(t0)
