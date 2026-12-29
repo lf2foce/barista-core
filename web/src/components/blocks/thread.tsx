@@ -5,7 +5,7 @@ import { createContext, memo, useMemo, useCallback, useContext, useEffect, useLa
 import { createPortal } from "react-dom";
 import { api, ApiError, listenSignals } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
-import { sameSender, NEAR, toRows, type Row } from "@/lib/album";
+import { endsTurn, sameSender, toRows, type Row } from "@/lib/album";
 import { closeEmoticon, typeEmoticon } from "@/lib/emoji";
 import { needsSlim, slimPhoto } from "@/lib/images";
 import { createOutbox, type Outgoing } from "@/lib/outbox";
@@ -808,15 +808,14 @@ function Messages({ th }: { th: ThreadState }) {
         if (!m || !end) {
           // chỉ có tin đang gửi
           return (
-            <li key={row.outgoing[0].key} className={cn("flex flex-col items-end pl-10", before && !before.mine && "pt-2")}>
+            <li key={row.outgoing[0].key} className={cn("flex flex-col items-end pl-10", i > 0 && (before?.mine === false || row.outgoing[0].reply) && "pt-2")}>
               {row.outgoing.length > 1 ? <Album th={th} row={row} /> : <Sending th={th} x={row.outgoing[0]} last={!after} />}
             </li>
           );
         }
-        const next = after?.messages[0];
         const first = !before || !sameSender(before, m) || m.id === firstUnread || !!m.reply;
         // giờ chỉ ghi ở tin cuối của lượt nói, hoặc khi tin sau cách quá 5 phút
-        const last = !row.outgoing.length && (next ? !sameSender(next, end) || Date.parse(next.at) - Date.parse(end.at) > NEAR : !(end.mine && after));
+        const last = !row.outgoing.length && endsTurn(end, after);
         const album = row.messages.length + row.outgoing.length > 1;
         return (
           <MessageRow key={m.id} view={th.view} m={m} direct={direct} first={first} gap={first && i > 0} divider={m.id === firstUnread}
@@ -918,7 +917,14 @@ function Sending({ th, x, last }: { th: ThreadState; x: Outgoing; last: boolean 
   return (
     <div className="flex min-w-0 max-w-[640px] flex-col items-end">
       {x.reply ? <Quote author={x.reply.author} body={x.reply.body} /> : null}
-      {x.body ? <p className="t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[18px] bg-primary px-3.5 py-[7px] text-primary-foreground"><Body text={x.body} mine /></p> : null}
+      {x.body ? (
+        <div className="flex flex-row-reverse items-start gap-1">
+          <p className="t14 max-w-full select-text whitespace-pre-wrap break-words rounded-[18px] bg-primary px-3.5 py-[7px] text-primary-foreground"><Body text={x.body} mine /></p>
+          {/* Chừa chỗ cho hai nút của Bubble để chữ giữ nguyên dòng khi nhận mã tin. */}
+          {th.t.can_post && th.t.reaction_choices.length > 0 ? <span aria-hidden className="size-6 shrink-0" /> : null}
+          {th.t.can_post ? <span aria-hidden className="size-6 shrink-0" /> : null}
+        </div>
+      ) : null}
       {x.file ? <SendingFile file={x.file} /> : null}
       {x.error ? (
         <span className="t12 mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-bad" role="alert">

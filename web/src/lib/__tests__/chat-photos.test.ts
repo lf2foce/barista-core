@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toRows } from "../album";
+import { endsTurn, toRows } from "../album";
 import { closeEmoticon, typeEmoticon } from "../emoji";
 import { needsSlim, slimPhoto } from "../images";
 import type { Outgoing } from "../outbox";
@@ -18,6 +18,18 @@ const out = (key: string, over: Partial<Outgoing> = {}): Outgoing => ({
   key, subject: "s", input: {}, file: new File(["x"], "a.png", { type: "image/png" }), original: false, body: "", reply: null, at: at(4), error: null, messageId: null, ...over,
 });
 const shape = (rows: ReturnType<typeof toRows>) => rows.map((r) => [...r.messages.map((m) => m.id), ...r.outgoing.map((x) => x.key)]);
+
+it("giờ tin trước không nháy khi tin mới nhận mã, kể cả lúc cách nhau hơn 5 phút", () => {
+  const prev = msg(1, { photo: false });
+  for (const minute of [6, 7]) {
+    const atNext = at(minute);
+    const pending = toRows([], [out("k", { file: null, body: "ok", at: atNext })])[0];
+    const sent = toRows([msg(2, { at: atNext, photo: false })], [])[0];
+    expect(endsTurn(prev, pending)).toBe(minute === 7);
+    expect(endsTurn(prev, sent)).toBe(endsTurn(prev, pending));
+    expect(endsTurn({ ...prev, mine: false }, pending)).toBe(true);
+  }
+});
 
 describe("gom ảnh gửi liền nhau", () => {
   it("cùng người, sát giờ thì một cụm; ảnh đầu được mang chữ", () => {

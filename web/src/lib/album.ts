@@ -4,11 +4,18 @@ import type { ThreadMsg } from "@/lib/types";
 /** Ảnh gửi liền nhau của một người gom thành một cụm. Mỗi ảnh vẫn là một tin (ghim, thu hồi, thả cảm xúc riêng); chỉ cách vẽ là chung. */
 export type Row = { messages: ThreadMsg[]; outgoing: Outgoing[] };
 
-export const NEAR = 5 * 60_000;
+const NEAR = 5 * 60_000;
 
 // Lõi cũ thiếu khoá người gửi. Chỉ có thể chắc chắn hai tin của chính mình là cùng người.
 export const sameSender = (a: ThreadMsg, b: ThreadMsg) =>
   a.mine === b.mine && (a.mine || (!!a.author_key && a.author_key === b.author_key));
+
+/** Khi tin kế tiếp đang chờ xác nhận, vẫn nhóm theo đúng mốc giờ như khi đã gửi. */
+export function endsTurn(m: ThreadMsg, after?: Row): boolean {
+  const next = after?.messages[0];
+  const at = next?.at ?? after?.outgoing[0]?.at;
+  return !at || (next ? !sameSender(m, next) : !m.mine) || Date.parse(at) - Date.parse(m.at) > NEAR;
+}
 
 const isPhoto = (m: ThreadMsg) => !m.recalled && !m.card && !m.marks.length && m.attachments.length === 1 && m.attachments[0].is_image;
 const isPhotoOut = (x: Outgoing) => !!x.file?.type.startsWith("image/");
