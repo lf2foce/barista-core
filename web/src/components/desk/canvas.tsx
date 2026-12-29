@@ -52,7 +52,7 @@ export function CanvasView() {
   }
   if (pageMode && hero) {
     return (
-      <div className="relative flex h-full min-h-0 flex-col bg-canvas">
+      <div className="relative flex h-full min-h-0 flex-col bg-canvas p-2 sm:p-3 min-[980px]:p-4">
         <CardFrame key={hero.id} item={hero} page />
       </div>
     );
@@ -227,9 +227,9 @@ function iconOfCard(c: ChatCard): string {
   return c.page?.kind === "card" && c.page.icon ? c.page.icon : "list.bullet.rectangle";
 }
 
-/** Thẻ lớn: mặt thẻ bo 20, viền mảnh, không đổ bóng; đầu thẻ = ô biểu tượng + tên + nút đóng. */
+/** Thẻ lớn: MỌI màn chuẩn là một mặt trắng bo 20, viền mảnh, chiếm trọn khung; khối con trong thẻ là ô xám nhạt. Màn tự vẽ khung (dự án, soạn thảo, giao diện riêng của gói) đứng ngoài. */
 /** `onClose`: thay hành vi nút đóng (vd ngăn kiểm tra cạnh cuộc trò chuyện chỉ ẩn ngăn, không đóng thẻ). */
-/** `page`: màn của phân hệ xem trọn màn — không viền / bo thẻ, không nút phóng to / đóng (màn là cả ngăn); hẹp thì có nút về cột bên trái như đầu khung. */
+/** `page`: màn của phân hệ xem trọn màn — không hàng thẻ phía trên, không nút phóng to / đóng (màn là cả ngăn); hẹp thì có nút về cột bên trái như đầu khung. */
 export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvasView = false, page = false, back = null }: { item: CanvasItem; back?: (() => void) | null; onClose?: () => void; closeLabel?: string; inCanvasView?: boolean; page?: boolean }) {
   const desk = useDesk();
   const st = itemStyle(item);
@@ -274,8 +274,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   return (
     <FrameShellProvider value={{ actions: bare ? actions : null, back, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
       {/* điện thoại: CẢ thẻ cuộn (đầu thẻ + bộ lọc trôi đi theo) — đầu thẻ ghim cố định ăn mất nửa màn hình nhỏ, bảng chỉ còn vài dòng */}
-      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "on-canvas gap-3.5 max-sm:overflow-y-auto",
-                               !bare && (page ? "p-3 min-[980px]:px-6 min-[980px]:py-4" : "px-1 pt-1 min-[980px]:px-2"))} aria-label={st.title}>
+      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "gap-3 rounded-[20px] border border-border bg-surface p-3 max-sm:overflow-y-auto min-[980px]:p-4")} aria-label={st.title}>
         {bare ? null : (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto]">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -287,8 +286,9 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
                 </button>
               </>
             ) : null}
+            <IconTile icon={st.icon} tint={st.tint} />
             <div className="min-w-0 flex-1">
-              <h3 className="t20 truncate">{st.title}</h3>
+              <h3 className="t16 truncate">{st.title}</h3>
               <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p>
             </div>
             </div>
@@ -298,7 +298,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
         )}
         <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible",
                          // vạch cuộn nằm sát mép thẻ (bù đúng lề của thẻ)
-                         !bare && (page ? "-mx-3 px-3 min-[980px]:-mx-6 min-[980px]:px-6" : "-mx-1 px-1 pb-3 min-[980px]:-mx-2 min-[980px]:px-2"))}>
+                         !bare && "-mx-3 px-3 min-[980px]:-mx-4 min-[980px]:px-4")}>
           <FrameHeadProvider value={head}>
             <FrameContent item={item} />
           </FrameHeadProvider>
@@ -341,7 +341,7 @@ function FrameContent({ item }: { item: CanvasItem }) {
   const desk = useDesk();
   if (item.kind === "screen") return <ScreenView spec={item.spec} refresh={item.rev} onChanged={() => void desk.refreshInbox()} />;
   const card = item.card;
-  if (card.kind === "proposal") return <div className="sheet"><ProposalBody card={card} /></div>;
+  if (card.kind === "proposal") return <ProposalBody card={card} />;
   const spec = desk.screenFor(card.query ?? "");
   // cùng truy vấn với một màn ghim ⇒ có luôn bộ lọc, nút thao tác dòng, xuất Excel của màn đó
   if (spec) return <ScreenView spec={spec} initialFilters={card.input ?? {}} initialPage={card.page ?? null} onChanged={() => void desk.refreshInbox()} />;

@@ -963,7 +963,7 @@ function Boxed({ th }: { th: ThreadState }) {
         <BlockActions th={th} />
       </div>
       <CatchUp th={th} boxed />
-      <DropToSend th={th} className="sheet flex min-w-0 flex-col gap-3">
+      <DropToSend th={th} className="flex min-w-0 flex-col gap-3">
       {showFiles && t.files ? (
         <ThreadFiles files={t.files} className="max-h-96" onClose={() => setShowFiles(false)} onJump={(id) => {
           setShowFiles(false);

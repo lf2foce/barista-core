@@ -377,7 +377,7 @@ export function ScreenView({
               />
             </div>
           ) : mode === "timeline" && table.views?.timeline ? (
-            <div className="sheet"><TimelineBlock data={table.views.timeline} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} /></div>
+            <TimelineBlock data={table.views.timeline} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} />
           ) : mode === "calendar" && table.views?.calendar ? (
             <div className={"min-h-0 flex-1 overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"}>
               <Agenda rows={table.rows} spec={table.views.calendar} onOpen={spec.open ? openRow : undefined} />

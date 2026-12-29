@@ -89,7 +89,7 @@ export function RecordFilesBlock({ title, items, attach, onOpen, onChanged }: {
         ) : <button type="button" className={cn(actionClass("default"), "h-7 rounded-full px-3 text-[13px]")} disabled={!!busy} onClick={() => pick("")} title={`Nhận ${attach.file_kinds}`}>{add}</button>}
       </div>
       {kept.length ? (
-        <ul className="sheet">
+        <ul>
           {kept.map((it, i) => (
             <li key={i} className="border-b border-hairline last:border-0">
               <button type="button" onClick={() => onOpen(it.open!.query, it.open!.input, it.open!.title ?? it.title)} className="flex w-full items-center gap-3 rounded-lg py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring">

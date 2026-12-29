@@ -348,7 +348,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </div>
             ) : <KpiRow key={i} kpis={b.items} inset={!dash} dash={dash} onChanged={onChanged} />;
           case "steps":
-            return <Section key={i} title={b.title}><div className="sheet"><StepStrip steps={b.steps} /></div></Section>;
+            return <Section key={i} title={b.title}><StepStrip steps={b.steps} /></Section>;
           case "stages":
             return <Section key={i} title={b.title}><StageList stages={b.stages} /></Section>;
           case "brief":
@@ -385,7 +385,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </Section>
             );
           case "text":
-            return <Section key={i} title={b.title}><div className="sheet"><Markdown text={b.markdown} /></div></Section>;
+            return <Section key={i} title={b.title}><Markdown text={b.markdown} /></Section>;
           case "image":
             return <ImageBlock key={i} src={b.src} caption={b.caption} alt={b.alt} note={b.note} />;
           case "frame":
@@ -456,7 +456,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
           case "timeline":
             return (
               <Section key={i} title={b.title}>
-                <div className="sheet"><TimelineBlock data={b} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} /></div>
+                <TimelineBlock data={b} onOpen={(o) => desk.openPage(o.query, o.input, o.title)} />
               </Section>
             );
           case "thread":

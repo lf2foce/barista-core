@@ -25,7 +25,7 @@ export function useFullFrame(): boolean {
 /**
  * Màn THƯỜNG (bảng, lịch, thẻ…) của phân hệ một màn: khung để trần là dành cho màn tự vẽ ngăn (Soạn với AI) — màn thường vẫn cần đầu khung (tên phân
  * hệ, ẩn / hiện thanh bên trái, tải lại) và thẻ bọc có lề như mọi màn khác, không thì nội dung dính sát mép và nút cuối hàng bị cắt.
- * Nội dung đứng thẳng trên nền xám, chính các khối là mặt trắng — không thẻ bọc lồng ngoài (0297).
+ * Nội dung nằm trong thẻ lớn như mọi màn chuẩn (CardFrame).
  * `flush`: nội dung đã có khung riêng (Lịch) ⇒ thẻ bọc không vẽ thêm viền + lề lần nữa; `tools`: bộ lọc của màn, đặt cùng hàng tên màn.
  */
 export function SoloScreenFrame({ tools, flush = false, center, children }: { tools?: React.ReactNode; flush?: boolean; center?: React.ReactNode; children: React.ReactNode }) {
@@ -56,7 +56,7 @@ export function SoloScreenFrame({ tools, flush = false, center, children }: { to
       {/* thẻ VỪA một màn hình (rà UI 21/11): phần tự cuộn bên trong (lịch, bảng) có chiều cao giới hạn nên cuộn trong thẻ, không đội thẻ cao rồi cuộn cả trang;
           nội dung thường dài hơn màn hình thì chính thẻ cuộn. Lề trên nhỏ để thẻ sát tiêu đề. */}
       <div className="min-h-0 flex-1 overflow-hidden px-3 pb-3 pt-0.5 min-[980px]:px-4 min-[980px]:pb-4">
-        <section className={cn("flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-y-auto", !flush && "on-canvas px-1 pb-8 pt-2 min-[980px]:px-2")} aria-label={solo?.screen.title}>
+        <section className={cn("flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-y-auto", !flush && "rounded-[20px] border border-border bg-surface p-3.5 min-[980px]:p-[18px]")} aria-label={solo?.screen.title}>
           {children}
         </section>
       </div>
