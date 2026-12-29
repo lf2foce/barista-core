@@ -1018,6 +1018,7 @@ from barista.kernel import (  # noqa: E402, F401
     docread_policy,
     document_reader,
     embed_policy,
+    folders,
     form_draft,
     guided_skills,
     history,
