@@ -21,6 +21,8 @@ const AXIS_TICK = { fontSize: 12, fill: "var(--muted-foreground)" };
 
 /** Nhãn trục X khi nhiều nhãn / nhãn dài (biểu đồ hẹp cạnh nhau): nghiêng và chừa chỗ theo nhãn dài nhất, chỉ cắt đuôi khi quá 24 ký tự (tên đầy đủ vẫn ở ô số khi rê chuột). */
 export function xAxisFit(labels: string[]): { tickFormatter?: (v: string) => string; angle?: number; textAnchor?: "end"; height?: number; padding?: { left: number } } {
+  if (labels.length && labels.every((l) => /^\d{2}\/\d{4}$/.test(l)))   // dãy tháng: "T4/26 T5 … T12 T1/27", ô số vẫn ghi đủ 04/2026
+    return { tickFormatter: (v: string) => `T${Number(v.slice(0, 2))}${v === labels[0] || v.startsWith("01/") ? `/${v.slice(5)}` : ""}` };
   const longest = Math.max(0, ...labels.map((l) => l.length));
   if (labels.length <= 6 && longest <= 9) return {};
   const cut = 24;

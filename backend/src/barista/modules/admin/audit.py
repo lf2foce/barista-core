@@ -192,3 +192,13 @@ async def delivery_health(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     assert r is not None
     errors = await ctx.val("SELECT count(*) FROM core.audit_log WHERE status = 'error' AND at > now() - interval '7 days'")
     return {**r, "errors": int(errors)}
+
+
+@m.query("records_on_file", resource="core.audit", internal=True, agent="deny", callers=("onboard",), title="Công ty đã có hồ sơ gì",
+         why="Màn đưa công ty vào dùng cảnh báo khi công ty đã có dữ liệu trước lúc bấm bắt đầu. Chỉ trả số hồ sơ theo loại, không trả nội dung.")
+async def records_on_file(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Đếm hồ sơ của các gói nghiệp vụ từ nhật ký lệnh đã chạy. Phần nền và trao đổi không tính: công ty mới nào cũng có."""
+    rows = await ctx.all("""SELECT subject_kind AS kind, count(DISTINCT subject_id) AS n FROM core.audit_log
+                            WHERE status='ok' AND subject_kind IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1""")
+    return {"rows": [{"kind": r["kind"], "label": registry.SUBJECTS[r["kind"]][0].lower(), "n": r["n"]} for r in rows
+                     if r["kind"] in registry.SUBJECTS and registry.MODULE_PACK.get(r["kind"].split(".")[0], "base") not in ("base", "talk")]}

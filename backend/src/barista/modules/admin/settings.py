@@ -321,18 +321,27 @@ async def setting_impact(ctx: Ctx, inp: SettingKey) -> dict[str, Any]:
     history = [{**r, "scope": "Toàn bộ dữ liệu" if r["is_baseline"] else f"{r['effective_from']:%d/%m/%Y}",
                 "before": _label(r["previous"]), "after": "Huỷ lịch" if r["cancels"] else _label(r["enabled"])} for r in rows]
     blocks = [ui.b_callout("default", "Tác động", s.help, facts=facts, actions=[action])]
-    if not pending and _may_compare(ctx, s) and await _baseline_open(ctx):
-        timeline = await company_settings.timeline(ctx.conn, ctx.p.tenant_id, inp.key)
-        blocks.append(ui.b_tiles([{"title": _label(flag) + " cho toàn bộ dữ liệu",
-                                   "open": {"query": "admin.setting_baseline_preview", "input": {"key": inp.key, "enabled": flag}}}
-                                  for flag in (True, False) if any(old != flag for _, old in timeline)],
-                                 "Trước khi chuyển chính thức · so sánh rồi gửi người thứ hai duyệt"))
+    if s.history_preview:
+        if pending:
+            blocks.append(ui.b_callout("muted", "Đổi cho cả dữ liệu cũ", "Huỷ lịch đã hẹn trước khi chọn lại mốc cho toàn bộ dữ liệu."))
+        elif not await _baseline_open(ctx):
+            blocks.append(ui.b_callout("muted", "Đổi cho cả dữ liệu cũ", BASELINE_CLOSED))
+        else:
+            timeline = await company_settings.timeline(ctx.conn, ctx.p.tenant_id, inp.key)
+            how = ("So từng tháng rồi gửi người thứ hai duyệt" if _may_compare(ctx, s)
+                   else "Gửi đề nghị, người duyệt xem số tiền")
+            waiting = [{"title": "Đang chờ người thứ hai duyệt", "subtitle": "Mở phiếu bạn đã gửi", "module": "admin",
+                        "open": {"query": "core.approval", "input": {"approval_id": str(sent)}}}] if (sent := await _sent(ctx, inp.key)) else []
+            blocks.append(ui.b_tiles(waiting + [{"title": _label(flag) + " cho toàn bộ dữ liệu", "subtitle": how, "module": "admin",
+                                       "open": {"query": "admin.setting_baseline_preview", "input": {"key": inp.key, "enabled": flag}}}
+                                      for flag in (True, False) if any(old != flag for _, old in timeline)],
+                                     "Đổi cho cả dữ liệu cũ · chỉ trước khi chuyển chính thức", rows=True))
     if reports := impact_links(ctx, s):
-        blocks.append(ui.b_tiles([{"title": title, "open": {"query": name, "input": {}}} for name, title in reports.items()],
-                                 "Xem số liệu trước khi đổi"))
+        blocks.append(ui.b_tiles([{"title": title, "module": name.split(".")[0], "open": {"query": name, "input": {}}} for name, title in reports.items()],
+                                 "Xem số liệu trước khi đổi", rows=True))
     blocks.append(ui.b_table(ui.table(history, [ui.col("scope", "Áp dụng từ"), ui.col("before", "Trước"), ui.col("after", "Sau"),
                                       ui.col("actor", "Người thay đổi"), ui.col("reviewed", "Người duyệt"), ui.col("changed_at", "Ghi lúc", "datetime")],
-                            title="100 thay đổi gần nhất", empty="Chưa có thay đổi kể từ khi bắt đầu lưu lịch sử")))
+                            title="Lịch sử thay đổi", note="100 lần gần nhất." if len(rows) == 100 else "", empty="Chưa có thay đổi kể từ khi bắt đầu lưu lịch sử")))
     return ui.card(s.label, blocks)
 
 
@@ -345,21 +354,57 @@ class ApplyBaseline(Baseline):
     revision: str = field("Bản so sánh", hidden=True, max_length=64)
 
 
+BASELINE_CLOSED = "Công ty đã chuyển chính thức hoặc đã chốt báo cáo tháng. Chỉ được đổi từ hôm nay trở đi."
+
+
 def _may_compare(ctx: Ctx, s: company_settings.Setting) -> bool:
     op = registry.get(s.history_preview) if s.history_preview else None
     return bool(op and op.kind == "query" and executor.can_run(ctx.p, s.history_preview))
+
+
+async def _sent(ctx: Ctx, key: str, revision: str | None = None) -> UUID | None:
+    """Phiếu đổi mốc chính người này đã gửi, còn chờ duyệt. Có ``revision`` ⇒ chỉ phiếu trên đúng số liệu đang xem."""
+    return await ctx.val("""SELECT id FROM core.approvals WHERE tenant_id=core.tenant() AND command='admin.apply_setting_baseline' AND status='pending'
+                              AND requested_by=core.me() AND input->>'key'=%s AND (%s::text IS NULL OR input->>'revision'=%s)
+                            ORDER BY created_at DESC LIMIT 1""", (key, revision, revision))
 
 
 async def _baseline_open(ctx: Ctx) -> bool:
     return bool((await ctx.call_system("onboard.baseline_open"))["open"])
 
 
-async def _compare(ctx: Ctx, inp: Baseline, *, requester: UUID | None = None) -> dict[str, Any]:
+def _mark(data: dict[str, Any]) -> str:
+    """Dấu của trọn bảng so sánh: số liệu đổi thì phiếu đã gửi hết hiệu lực."""
+    return config_bundle.version({"report": [data]})
+
+
+class BaselineMark(Baseline):
+    requester: UUID = field("Người gửi", hidden=True)
+
+
+@m.query("baseline_mark", resource="core.admin", internal=True, agent="deny", callers=("admin",), title="Dấu số liệu của mốc gốc",
+         why="Người gửi thiếu quyền xem báo cáo vẫn đề nghị được đổi mốc. Số tính bằng quyền của người khác trong công ty đang xem được báo cáo; "
+             "chỉ trả dấu để đối chiếu lúc duyệt, không trả số tiền.")
+async def baseline_mark(ctx: Ctx, inp: BaselineMark) -> dict[str, Any]:
     s = await _setting(ctx, inp.key)
-    if not _may_compare(ctx, s):
-        raise Denied("Cài đặt này không cho tính lại lịch sử hoặc bạn thiếu quyền xem báo cáo.")
+    # chủ tài khoản trước (người duyệt mặc định), rồi mỗi vai một người
+    people = await ctx.all("""SELECT user_id FROM (SELECT DISTINCT ON (owner, role) user_id, owner, role FROM core.memberships
+                                                   WHERE active AND user_id <> %s ORDER BY owner, role, user_id) x ORDER BY owner DESC, role""", (inp.requester,))
+    for row in people:
+        who = await ctx.principal_of(row["user_id"])
+        if who and s.history_preview and executor.can_run(who, s.history_preview):
+            data = await ctx.call_as(s.history_preview, who, enabled=inp.enabled)
+            return {"mark": _mark(data), "warning": data["warning"]}
+    raise Conflict("Chưa có người nào khác xem được báo cáo này nên chưa ai duyệt được. Hãy cấp quyền xem báo cáo cho người duyệt trước.")
+
+
+async def _compare(ctx: Ctx, inp: Baseline, *, requester: UUID | None = None) -> dict[str, Any]:
+    """``rows`` chỉ có khi CHÍNH người gọi xem được báo cáo. Người thiếu quyền vẫn gửi được đề nghị: họ nhận dấu của số liệu, không nhận số."""
+    s = await _setting(ctx, inp.key)
+    if not s.history_preview:
+        raise Denied("Cài đặt này không cho tính lại lịch sử.")
     if not await _baseline_open(ctx):
-        raise Conflict("Công ty đã chuyển chính thức hoặc đã chốt báo cáo tháng. Chỉ được đổi từ hôm nay trở đi.")
+        raise Conflict(BASELINE_CLOSED)
     last = (await _latest(ctx)).get(inp.key)
     current = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, inp.key)
     if _pending(last, current):
@@ -367,30 +412,44 @@ async def _compare(ctx: Ctx, inp: Baseline, *, requester: UUID | None = None) ->
     timeline = await company_settings.timeline(ctx.conn, ctx.p.tenant_id, inp.key)
     if all(flag == inp.enabled for _, flag in timeline):
         raise Conflict("Toàn bộ lịch sử đã dùng mốc này.")
-    data = await ctx.call(s.history_preview, enabled=inp.enabled)
+    if _may_compare(ctx, s):
+        data = await ctx.call(s.history_preview, enabled=inp.enabled)
+        mark = _mark(data)
+    else:
+        seen = await ctx.call_system("admin.baseline_mark", key=inp.key, enabled=inp.enabled, requester=requester or ctx.p.user_id)
+        data, mark = {"rows": None, "warning": seen["warning"]}, seen["mark"]
     revision = config_bundle.version({"comparison": [{"tenant": str(ctx.p.tenant_id), "user": str(requester or ctx.p.user_id),
-        "key": inp.key, "enabled": inp.enabled, "current": current, "last": last, "report": data}]})
-    changed = sum(r["trial"] != r["current"] for r in data["rows"])
+        "key": inp.key, "enabled": inp.enabled, "current": current, "last": last, "report": mark}]})
+    changed = "" if data["rows"] is None else f" · {sum(r['trial'] != r['current'] for r in data['rows'])} tháng thay đổi"
     return {**data, "revision": revision, "current": current, "label": s.label,
-            "summary": f"{_label(inp.enabled)} “{s.label}” cho toàn bộ dữ liệu · {changed} tháng thay đổi"}
+            "summary": f"{_label(inp.enabled)} “{s.label}” cho toàn bộ dữ liệu{changed}"}
 
 
 @m.query("setting_baseline_preview", resource="core.admin", action="manage", title="So sánh toàn bộ dữ liệu", agent="deny")
 async def setting_baseline_preview(ctx: Ctx, inp: Baseline) -> dict[str, Any]:
     data = await _compare(ctx, inp)
+    if await _sent(ctx, inp.key, data["revision"]):   # cùng số liệu, đã gửi rồi: không cho ra phiếu thứ hai y hệt
+        return ui.card("Áp dụng cho toàn bộ dữ liệu", _comparison_blocks(data, note="Bạn đã gửi đề nghị này. Đang chờ người thứ hai duyệt."))
     action = ui.act("admin.apply_setting_baseline", "Gửi người thứ hai duyệt",
                     {**inp.model_dump(), "revision": data["revision"]},
                     confirm="Gửi duyệt thay đổi mốc cho toàn bộ lịch sử, kể cả dữ liệu trước hôm nay?")
     return ui.card("Áp dụng cho toàn bộ dữ liệu", _comparison_blocks(data, [action]))
 
 
-def _comparison_blocks(data: dict[str, Any], actions: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    rows = [{**r, "id": r["month"], "delta": r["trial"] - r["current"]} for r in data["rows"]]
+def _comparison_blocks(data: dict[str, Any], actions: list[dict[str, Any]] | None = None, *, title: str = "", note: str = "") -> list[dict[str, Any]]:
+    title, notes = title or data["summary"], [note] if note else []
+    if data["rows"] is None:
+        return [ui.b_callout("warn", title, data["warning"], actions=actions,
+                             facts=[*notes, "Bạn chưa có quyền xem báo cáo nên màn này không hiện số tiền. Người duyệt sẽ thấy bảng so từng tháng trên phiếu."])]
+    rows = [{**r, "id": r["month"], "label": f"{r['month'][5:7]}/{r['month'][:4]}", "delta": r["trial"] - r["current"]} for r in data["rows"]]
+    chart = [ui.b_chart("bar", [r["label"] for r in rows], [{"name": "Hiện tại", "values": [r["current"] for r in rows]},
+                                                             {"name": "Tính lại", "values": [r["trial"] for r in rows]}],
+                        title="Hiện tại và tính lại", unit="vnd")] if len(rows) > 1 else []
     return [
-        ui.b_callout("warn", data["summary"], data["warning"], actions=actions),
-        ui.b_table(ui.table(rows, [ui.col("month", "Tháng"), ui.col("current", "Hiện tại", "money"),
+        ui.b_callout("warn", title, data["warning"], facts=notes, actions=actions), *chart,
+        ui.b_table(ui.table(rows, [ui.col("label", "Tháng"), ui.col("current", "Hiện tại", "money"),
                                    ui.col("trial", "Tính lại", "money"), ui.col("delta", "Chênh lệch", "money")],
-                            limit=len(rows) or 1, title="So sánh theo tháng", empty="Chưa có phát sinh theo cả hai mốc"))]
+                            limit=len(rows) + 1, title="So sánh theo tháng", empty="Chưa có phát sinh theo cả hai mốc"))]
 
 
 async def _check_baseline(ctx: Ctx, inp: ApplyBaseline, *, requester: UUID | None = None) -> dict[str, Any]:
@@ -414,8 +473,11 @@ async def baseline_review(ctx: Ctx, inp: BaselineReview) -> dict[str, Any]:
                              AND status='pending' AND core.me()=ANY(approver_ids) AND requested_by<>core.me()""", (inp.approval_id,))
     if not row:
         raise Denied("Phiếu không còn chờ bạn duyệt.")
-    data = await _check_baseline(ctx, ApplyBaseline.model_validate(row["input"]), requester=row["requested_by"])
-    return {"blocks": _comparison_blocks(data)}
+    ask = ApplyBaseline.model_validate(row["input"])
+    if not _may_compare(ctx, await _setting(ctx, ask.key)):   # người gửi được phép không thấy số; người DUYỆT thì không
+        raise Denied("Bạn cần quyền xem báo cáo của cả công ty để duyệt thay đổi này.")
+    data = await _check_baseline(ctx, ask, requester=row["requested_by"])
+    return {"blocks": _comparison_blocks(data, title="Kiểm trước khi duyệt")}
 
 
 async def _baseline_request(ctx: Ctx, inp: ApplyBaseline) -> str:

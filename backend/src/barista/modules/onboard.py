@@ -820,6 +820,11 @@ async def baseline_open(ctx: Ctx, inp: NoInput) -> dict[str, bool]:
     return {"open": bool(await ctx.val("SELECT core.setting_baseline_open()"))}
 
 
+async def _existing(ctx: Ctx) -> str:
+    """Hồ sơ nghiệp vụ công ty đã ghi — để không ai bấm "bắt đầu từ đầu" mà quên dữ liệu đang có."""
+    return ", ".join(f"{r['n']:,} {r['label']}".replace(",", ".") for r in (await ctx.call_system("admin.records_on_file"))["rows"][:3])
+
+
 @m.query("checklist", resource="onboard", title="Đưa công ty vào dùng", min_scope="all")
 async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Danh sách việc theo 7 chặng (khảo sát → cấu hình → chuyển thử → kiểm thử → đào tạo → ngày chuyển → trực sau chuyển): ai chịu trách nhiệm, bắt
@@ -835,8 +840,11 @@ async def checklist(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    facts=[f"{x['label']}: {x['summary']}" for x in live["steps"]]))
         unavailable["onboard.go_live"] = "Công ty đã chuyển"
     elif not await ctx.val("SELECT 1 FROM onboard.runs LIMIT 1"):
-        company = await ctx.company()
-        header.append(ui.b_callout("default", f"Bắt đầu sử dụng Barista · {company}",
+        company, existing = await ctx.company(), await _existing(ctx)
+        header.append(ui.b_callout("warn" if existing else "default",
+                                   f"{company} đang có dữ liệu" if existing else f"Bắt đầu sử dụng Barista · {company}",
+                                   f"Đã ghi {existing}. Nếu đây là dữ liệu chuyển từ hệ cũ, hãy đối chiếu theo danh sách bên dưới trước. Bắt đầu ngay sẽ khoá "
+                                   "việc nạp chuyển đổi và việc đổi chính sách cho toàn bộ lịch sử." if existing else
                                    "Chủ tài khoản có thể bắt đầu ngay nếu công ty chưa có dữ liệu cũ. Nếu có, hãy nạp thử và đối chiếu theo danh sách bên dưới.",
                                    actions=[ui.act("onboard.go_live", "Bắt đầu hôm nay, không nạp dữ liệu cũ",
                                                    {"fresh": True, "cut_date": today().isoformat(), "note": ""},
@@ -910,7 +918,8 @@ async def _gate(ctx: Ctx, inp: GoLive) -> str:
         company = await ctx.company()
         if not company or not inp.confirm_company.strip() or inp.confirm_company.strip() != company.strip():
             raise Invalid(f"Nhập đúng tên công ty “{company}” để xác nhận bắt đầu trực tiếp.")
-        return f"Bắt đầu trực tiếp từ {inp.cut_date:%d/%m/%Y}, không chuyển dữ liệu cũ"
+        existing = await _existing(ctx)
+        return f"Bắt đầu trực tiếp từ {inp.cut_date:%d/%m/%Y}, không chuyển dữ liệu cũ" + (f" (đang có {existing})" if existing else "")
     if inp.cut_date > today():
         raise Invalid("Ngày chuyển không sau hôm nay — bấm vào đúng ngày chuyển (hoặc sau)")
     if inp.cut_date < today() - timedelta(days=31):

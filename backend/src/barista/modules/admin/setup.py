@@ -143,9 +143,9 @@ async def setup_preview(ctx: Ctx, inp: Preview) -> Row:
             name = key.removeprefix("setting:")
             setting = company_settings.SETTINGS[name]
             links.update(impact_links(ctx, setting))
-            if setting.history_preview and executor.can_run(ctx.p, setting.history_preview):
+            if setting.history_preview:
                 blocks.append(ui.b_tiles([{"title": "Xem lịch sử và phạm vi áp dụng · " + setting.label,
-                                           "open": {"query": "admin.setting_impact", "input": {"key": name}}}]))
+                                           "module": "admin", "open": {"query": "admin.setting_impact", "input": {"key": name}}}], rows=True))
             if current != choice and not r.get("scheduled"):
                 dated = company_settings.SETTINGS[name].dated
                 preset = {"key": name, "enabled": choice == "on", "setup_preview_id": str(inp.preview_id)}

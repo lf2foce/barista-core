@@ -85,6 +85,7 @@ export function StageList({ stages }: { stages: Stage[] }) {
 /** Khung lưu ý: tông màu + lý do + dữ kiện + (tuỳ chọn) tin nhắn soạn sẵn để sale tự gửi + nút thao tác. */
 export function Callout({ tone, title, text, facts, draft, actions, onAction }: { tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[]; onAction: (a: ActionSpec) => void }) {
   const c = cardToneVar(tone);
+  const plain = !tone || tone === "muted" || tone === "default";   // không mang tông ⇒ mặt của khối thường (trắng trên nền xám), chữ tiêu đề đậm màu thường
   // ghi chú nhạt (muted / không tông) mà chỉ là chữ: gấp còn tiêu đề + một dòng, "Xem thêm" mở — không đẩy số xuống (rà bố cục 18/11).
   // Cảnh báo thật (warn / bad), callout có nút / tin soạn sẵn: luôn mở.
   const quiet = (tone === "muted" || !tone) && !actions.length && !draft;
@@ -112,8 +113,8 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
     );
   }
   return (
-    <div className="flex flex-col gap-2 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: tone === "muted" || !tone ? "var(--panel)" : `color-mix(in oklab, ${c} 9%, var(--surface))` }}>
-      <p className="t14m" style={{ color: tone === "muted" ? undefined : c }}>{title}</p>
+    <div className="flex flex-col gap-2 rounded-[var(--panel-r)] px-3.5 py-3" style={{ background: plain ? "var(--panel)" : `color-mix(in oklab, ${c} 9%, var(--surface))` }}>
+      <p className="t14m" style={{ color: plain ? undefined : c }}>{title}</p>
       {text ? <p className="t14 select-text">{text}</p> : null}
       {facts.map((f, i) => (
         <p key={i} className="t12 flex gap-1.5 text-muted-foreground"><span aria-hidden>•</span>{f}</p>

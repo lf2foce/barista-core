@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1339 thao tác (377 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1341 thao tác (379 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -33,7 +33,7 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (30 file) | 89 | 121 | 76 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 66 | 16 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 68 | 18 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 20 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
@@ -143,8 +143,10 @@
 - **Mã:** `admin/__init__.py`, `admin/assistant.py`, `admin/audit.py`, `admin/base.py`, `admin/config.py`, `admin/install.py`, `admin/instance.py`, `admin/options.py`, `admin/people.py`, `admin/roles.py`, `admin/rules.py`, `admin/screens.py`, `admin/settings.py`, `admin/setup.py`, `admin/store.py`
 - **Tài nguyên quyền:** —
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
+  - `admin.baseline_mark` ← `admin`
   - `admin.delivery_health` ← `health`
   - `admin.members_with_grant` ← `acct`
+  - `admin.records_on_file` ← `onboard`
 - **Mở cho gói ngoài** (thao tác → họ; gói khai `consumes`):
   - `admin.brand` → `brand`
   - `admin.members_with_grant` → `follow_up`
