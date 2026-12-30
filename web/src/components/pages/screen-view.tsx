@@ -352,7 +352,7 @@ export function ScreenView({
       {dash ? null : pageTabs}
       {cardExport && excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
       {cardExport && excelAt === "row" ? <div className="flex justify-end">{exportButton}</div> : null}
-      {appDashboard ? <DashboardLook suggested={reportLayout(page)?.kind} key={lookKey} storageKey={lookKey}>{card}</DashboardLook> : card}
+      {appDashboard ? <DashboardLook suggested={page.dash?.appearance ? "custom" : reportLayout(page)?.kind} key={lookKey} storageKey={lookKey}>{card}</DashboardLook> : card}
       {table ? (
         <>
           {/* khối đầu bảng: "chọn mức" và CẢNH BÁO (kèm nút việc nên làm) — trước đây khối cảnh báo bị bỏ qua lặng lẽ nên nút trên đó không bao giờ hiện (rà UI 20/11) */}

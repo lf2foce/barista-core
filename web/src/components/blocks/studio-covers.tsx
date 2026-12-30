@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { AppTile } from "@/lib/types";
 import { SfIcon } from "@/components/icons";
 
@@ -48,8 +49,9 @@ export function SampleCover({ type, index }: { type: string; index: number }) {
 }
 
 export function SavedCover({ app }: { app: AppTile }) {
+  const colors = app.appearance ? { "--cover-main": app.appearance.accent, "--cover-alt": app.appearance.secondary } as CSSProperties : undefined;
   return (
-    <span aria-hidden className="appstudio-cover">
+    <span aria-hidden className="appstudio-cover" style={colors} data-designed={colors ? "" : undefined}>
       {app.sketch.length ? (
         <span className="appstudio-layout">
           {app.sketch.slice(0, 10).map((b, i) => (
@@ -62,7 +64,7 @@ export function SavedCover({ app }: { app: AppTile }) {
                 </>
               ) : ["line", "area"].includes(b.kind) ? (
                 <svg viewBox="0 0 100 35" preserveAspectRatio="none">
-                  <path d="M0 31L14 23 30 27 51 13 64 17 74 10 85 14 100 3" stroke="#218477" fill="none" strokeWidth="2" />
+                  <path d="M0 31L14 23 30 27 51 13 64 17 74 10 85 14 100 3" stroke="var(--cover-main,#218477)" fill="none" strokeWidth="2" />
                 </svg>
               ) : ["pie", "donut"].includes(b.kind) ? (
                 <b />

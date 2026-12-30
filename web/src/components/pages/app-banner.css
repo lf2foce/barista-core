@@ -1,0 +1,57 @@
+[data-app-layout] {
+  container: designed-app / inline-size;
+  --app-paper: color-mix(in srgb, var(--app-ink) 9%, var(--surface));
+  --app-strong: color-mix(in srgb, var(--app-ink) 32%, var(--foreground));
+  --app-line: color-mix(in srgb, var(--app-ink) 14%, var(--hairline));
+  --app-type: var(--font-sans,system-ui),sans-serif;
+  --chart-blue: light-dark(color-mix(in srgb,var(--app-ink) 89%,#111e31),color-mix(in srgb,var(--app-ink) 65%,white));
+  --chart-teal: light-dark(color-mix(in srgb,var(--app-pair) 91%,#122035),color-mix(in srgb,var(--app-pair) 74%,white));
+  --chart-orange: color-mix(in srgb,var(--app-ink) 45%,#59c9ac);
+  --chart-purple: color-mix(in srgb,var(--app-pair) 30%,#a38cda);
+  --chart-pink: color-mix(in srgb,var(--app-ink) 22%,#f18881);
+}
+[data-app-type=serif] {--app-type:Georgia,"Times New Roman",serif}
+[data-app-type=mono] {--app-type:ui-monospace,"SFMono-Regular",Consolas,monospace}
+[data-app-layout] :is(.report-chart figcaption,.report-detail h3,.report-summary>p) {
+  font-family:var(--app-type);letter-spacing:-.02em;line-height:1.3;overflow-wrap:anywhere;
+}
+[data-app-type=serif] :is(.report-chart figcaption,.report-detail h3,.report-summary>p) {font-size:19px;font-weight:600}
+[data-app-layout] .report-detail thead {background:var(--app-paper)}
+[data-app-layout] .report-kpi .tnum.text-foreground {color:var(--app-strong)}
+.app-banner {
+  position:relative;isolation:isolate;overflow:hidden;background:var(--app-paper);color:var(--app-strong);
+  border-radius:16px;min-height:clamp(148px,17cqw,230px);padding:26px 39% 26px 3.2%;
+  display:flex;align-items:center;overflow-wrap:anywhere;
+}
+.app-banner .app-art {position:absolute;bottom:0;right:0;width:43%;z-index:-1;color:var(--chart-blue)}
+.app-banner[data-art=landscape] {background:#eaf4ef;color:#163c36}
+.app-banner[data-art=landscape]::before {
+  --app-paper:#eaf4ef;content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(90deg,var(--app-paper) 30%,transparent 82%),url(/studio/valley.svg) right 30%/74% auto no-repeat;
+}
+.app-kicker {display:block;font-size:11px;font-weight:650;letter-spacing:.12em;text-transform:uppercase;opacity:.82;margin-bottom:10px}
+.app-kicker:empty {display:none}
+.app-banner p:first-of-type {font-family:var(--app-type);font-size:clamp(24px,3.1cqw,44px);line-height:1.13;font-weight:600;letter-spacing:-.035em;text-wrap:balance}
+.app-banner p+p {font-size:14px;line-height:1.5;margin-top:9px}
+[data-app-layout=editorial] {gap:20px}
+[data-app-layout=editorial] :is(.report-chart,.report-detail,.report-kpi) {
+  border:none;background:transparent;border-radius:0;border-bottom:1px solid var(--app-line);padding:4px 6px 18px;
+}
+[data-app-layout=editorial] .report-kpi .tnum {font-size:clamp(24px,3cqw,40px);letter-spacing:-.04em;line-height:1.18}
+[data-app-layout=tiles] :is(.report-kpi,.report-detail,.report-chart) {border:1px solid var(--app-line);border-radius:18px}
+[data-app-layout=tiles] .report-kpi {background:var(--app-paper);border-color:transparent}
+[data-app-layout=tiles] .report-kpi .tnum {font-size:clamp(23px,2.6cqw,36px)}
+[data-app-layout=compact] {gap:9px}
+[data-app-layout=compact] :is(.report-kpi,.report-chart,.report-detail) {padding:11px;border:1px solid var(--app-line);border-radius:8px;gap:4px}
+[data-app-layout=compact] .report-kpi {border-left:3px solid var(--chart-blue)}
+[data-app-layout=compact] .report-kpi .tnum {font-size:22px}
+[data-app-layout=compact] .report-detail :is(th,td) {padding-block:7px}
+[data-app-layout] button.report-kpi:hover {background:color-mix(in srgb,var(--app-ink) 15%,var(--surface))}
+@container designed-app (max-width:640px) {
+  .app-banner {padding:20px 23% 20px 18px;min-height:145px}
+  .app-banner .app-art {width:54%;right:-15%;opacity:.5;mask-image:linear-gradient(90deg,transparent 25%,black 74%)}
+  .app-banner[data-art=landscape]::before {background-size:cover;background-position:center;opacity:.28}
+  .app-kicker {font-size:10px;margin-bottom:7px}
+  [data-app-layout] .report-kpi .tnum {font-size:21px}
+  [data-app-layout=tiles] .report-kpi {padding:12px}
+}

@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import "./dashboard-look.css";
 
-const names = { work: "Xử lý công việc", brief: "Báo cáo quản trị", explore: "Phân tích" };
+const names = { custom: "Theo thiết kế app", work: "Xử lý công việc", brief: "Báo cáo quản trị", explore: "Phân tích" };
 type Style = keyof typeof names;
 const LookContext = createContext<{ suggested: Style; classic: boolean; choose: (classic: boolean) => void } | null>(null);
 export const useDashboardLook = () => {
@@ -55,7 +55,7 @@ export function LayoutOptions() {
       <DropdownMenuRadioGroup value={view.classic ? "classic" : "auto"} onValueChange={(value) => view.choose(value === "classic")}>
         <DropdownMenuLabel>Bố cục trên máy này</DropdownMenuLabel>
         <DropdownMenuRadioItem closeOnClick value="auto">{names[view.suggested]}</DropdownMenuRadioItem>
-        <DropdownMenuRadioItem closeOnClick value="classic">Theo thứ tự khối</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem closeOnClick value="classic">{view.suggested === "custom" ? "Barista tiêu chuẩn" : "Theo thứ tự khối"}</DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>
     </>
   );

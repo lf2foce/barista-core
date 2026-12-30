@@ -42,6 +42,7 @@ import { AppHome, AppTiles } from "@/components/blocks/app-home";
 import { EditFrame } from "./edit-block";
 import { reportLayout } from "@/lib/report-layout";
 import { ReportCanvas } from "./report-canvas";
+import { AppBanner, designProps } from "./app-banner";
 import { useDashboardLook } from "./dashboard-look";
 import { DashHead, EditMenu } from "./dash-head";
 import { ResponsiveGrid } from "./responsive-grid";
@@ -184,7 +185,9 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   const tools = head?.tools ?? null;
   const dash = !!page.dash;
   const look = useDashboardLook();
-  const plan = look ? reportLayout(page) : undefined;
+  const design = look === "custom" ? page.dash?.appearance : undefined;
+  const plan = look && !design ? reportLayout(page) : undefined;
+  const banner = design && design.banner !== "none" ? design : undefined;
   // bộ lọc đứng ngay đầu dashboard ⇒ không đọc lại chúng thành câu phụ đề
   useFrameSub(tools ? head : null, dash && controls ? (page.dash?.note ?? null) : page.subtitle);
 
@@ -280,7 +283,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   const top = dash ? (
     <>
       {tools && editMenu ? createPortal(editMenu, tools) : null}
-      <DashHead page={page} summary={!plan} title={!tools} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
+      <DashHead page={page} summary={!plan && !banner} title={!tools && (!banner || !!page.dash?.headline.length || !!page.dash?.note)} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
     </>
   ) : (
     <>
@@ -309,8 +312,9 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   );
   const content = (
     <SourcesGathered value={dash}>
-    <div data-report={dash ? look : undefined} className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
+    <div {...(design ? designProps(design) : {})} data-report={dash && !design ? look : undefined} className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
       {top}
+      {banner && <AppBanner design={banner} page={page}/>}
       {plan ? (
         <ReportCanvas page={page} plan={plan} onChanged={onChanged} render={(b) =>
           <EditFrame edit={b.edit} onChanged={onChanged}>{b.type === "chart" ? <ChartCard block={b} /> : blockView(0, { ...b, edit: undefined })}</EditFrame>

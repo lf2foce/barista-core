@@ -56,3 +56,20 @@ describe("dashboard presentation", () => {
     expect(comparisonSeries({ ...c, pick: { param: "other", values: ["a", "b"] } }, t)).toEqual([]);
   });
 });
+
+describe("app appearance", () => {
+  function appearance(raw?: unknown) {
+    const page = decodePage({ kind: "card", dash: { headline: [], appearance: raw }, blocks: [metrics] });
+    if (page.kind !== "card") throw Error();
+    return page.dash?.appearance;
+  }
+  it("keeps legacy dashboards untouched and accepts a design with arbitrary blocks", () => {
+    expect(appearance()).toBeUndefined();
+    const design = { accent: "#173242", secondary: "#eb9988", typography: "serif", banner: "orbit", layout: "compact" };
+    expect(appearance(design)).toEqual(design);
+  });
+  it("only accepts internal artwork and literal RGB colours", () => {
+    expect(appearance({ accent: "url(image)", secondary: "#123;display:none", banner: "https://example.org", typography: "url(font)" }))
+      .toEqual({ accent: "#2756bc", secondary: "#db7846", typography: "sans", banner: "none", layout: "tiles" });
+  });
+});

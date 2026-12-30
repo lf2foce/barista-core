@@ -71,6 +71,11 @@
 .appstudio-layout b{border:6px solid #6acaba;border-right-color:#f1bb6a;border-top-color:#328577;border-radius:50%;width:36px;height:36px;margin:auto}
 .appstudio-layout em{display:flex;gap:4%;align-items:end;height:38px}
 .appstudio-layout em i{background:#56b6ac}
+.appstudio-cover[data-designed]{background:color-mix(in srgb,var(--cover-main) 17%,white);color:var(--cover-main)}
+.appstudio-cover[data-designed] .appstudio-layout span{background:color-mix(in srgb,var(--cover-main) 5%,white)}
+.appstudio-cover[data-designed] .appstudio-layout i{background:color-mix(in srgb,var(--cover-main) 36%,white)}
+.appstudio-cover[data-designed] .appstudio-layout :is(i:nth-of-type(2),em i){background:var(--cover-main)}
+.appstudio-cover[data-designed] .appstudio-layout b{border-color:var(--cover-main);border-right-color:var(--cover-alt)}
 .appstudio-layout svg{height:36px;width:100%}
 .appstudio-empty,.appstudio-wait{gap:9px;justify-content:center;border:1px dashed var(--border);border-radius:14px;color:var(--muted);padding:32px 12px;margin-top:14px;font-size:14px}
 .appstudio-empty button,.appstudio-notice button{color:var(--primary)}
