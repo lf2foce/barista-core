@@ -23,14 +23,19 @@ def _deployment(tmp_path: Path, **inst: Any) -> Any:
     return d
 
 
-def test_fill_runs_from_the_new_image_and_prints_the_report(tmp_path, monkeypatch, capsys):
+def _fake_run(monkeypatch: pytest.MonkeyPatch, code: int, out: str = "") -> list[list[str]]:
     calls: list[list[str]] = []
 
     def run(args: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         calls.append(args)
-        return subprocess.CompletedProcess(args, 0, "Công ty A: 2 chờ quản trị duyệt", "")
+        return subprocess.CompletedProcess(args, code, out, "")
 
     monkeypatch.setattr(ops.subprocess, "run", run)
+    return calls
+
+
+def test_fill_runs_from_the_new_image_and_prints_the_report(tmp_path, monkeypatch, capsys):
+    calls = _fake_run(monkeypatch, 0, "Công ty A: 2 chờ quản trị duyệt")
     _deployment(tmp_path).fill_defaults(API)
     (call,) = calls
     assert call[-4:] == [API, "-m", "barista.defaults_report", "--fill"] and "--env-file" in call
