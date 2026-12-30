@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CircleAlert, Copy, Download, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
+  ChevronDown, CircleAlert, Copy, Download, ImagePlus, Pencil, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
@@ -54,7 +54,7 @@ function splitSlides(blocks: ComposerItem[]): ComposerItem[][] {
  *    chế độ Slide tách từng khung 16:9 riêng có số trang, nút sửa khối chỉ hiện nhẹ khi bấm vào khối. */
 export function ComposerPaper({
   doc, live, busy, title, docs, frameActions, onClose,
-  onRevise, onEdit, onRemove, onRefresh, onRestore, onExport, onDownload, onLayout, onSlot, onCover, onShare, onDuplicate,
+  onRevise, onEdit, onRemove, onRefresh, onRestore, onExport, onDownload, onLayout, onSlot, onCover, onImage, onShare, onDuplicate,
 }: {
   doc: ComposerData; live: LiveTurn | null; busy: string | null; title: string;
   docs: React.ReactNode; frameActions: React.ReactNode; onClose: () => void;
@@ -68,9 +68,11 @@ export function ComposerPaper({
   onLayout: (template: string) => void;
   onSlot: (block: string, slot: string) => void;
   onCover: (block: string) => void;
+  onImage: (stock: string, slot: string) => void;
   onShare: () => void;
   onDuplicate: (leadId: string) => Promise<void>;
 }) {
+  const [exportOpen, setExportOpen] = useState(false);
   const locked = !!busy || !!live;
   const blocks = live?.blocks ?? doc.blocks;
   const ready = doc.blocks.length > 0 && !live?.blocks;
@@ -114,19 +116,22 @@ export function ComposerPaper({
         <div className="flex shrink-0 items-center gap-1">
           {ready ? (
             <>
-              {doc.formats.map((f, i) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  disabled={locked || doc.stats.flagged > 0}
-                  onClick={() => onExport(f.key)}
-                  title={doc.stats.flagged ? "Còn khối có số không khớp số liệu — sửa hoặc xoá trước khi xuất" : `Xuất ${f.label}`}
-                  className={cn(actionClass(i === 0 ? "primary" : "default"), "h-8 px-2.5 text-[12px]")}
-                >
-                  <FileDown className="size-3.5" aria-hidden />
-                  <span className="@max-xl:sr-only">{f.label}</span>
-                </button>
-              ))}
+              {doc.commands.stock_gallery && doc.commands.add_illustration && !doc.layout.html && !isSlides &&
+                <PictureMenu key={doc.session_id} doc={doc} locked={locked} onImage={onImage} />}
+              {doc.formats.length > 0 && <Popover open={exportOpen} onOpenChange={setExportOpen}>
+                <PopoverTrigger disabled={locked || doc.stats.flagged > 0}
+                  title={doc.stats.flagged ? "Sửa số liệu chưa khớp trước khi xuất" : "Xuất tệp"}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#174f43] px-2.5 text-xs font-medium text-white disabled:opacity-50">
+                  <FileDown size={14}/> Xuất <ChevronDown size={13}/>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-48 gap-1 p-1.5">
+                  {doc.formats.map(f => <button key={f.key} type="button" disabled={locked || doc.stats.flagged > 0}
+                    className="t14 flex items-center gap-2 rounded-md p-2 hover:bg-accent"
+                    onClick={() => { setExportOpen(false); onExport(f.key); }}>
+                    <Download size={14}/>{f.label}
+                  </button>)}
+                </PopoverContent>
+              </Popover>}
               {doc.document_kind ? (
                 <button type="button" disabled={locked} onClick={onShare} title="Chia sẻ cho đồng nghiệp hoặc khách" className={cn(actionClass("default"), "h-8 px-2.5 text-[12px]")}>
                   <Users className="size-3.5" aria-hidden /><span className="@max-xl:sr-only">Chia sẻ</span>
@@ -207,7 +212,7 @@ export function ComposerPaper({
           /* Tờ giấy trắng phẳng kiểu ReportDocument (phenau_v3) */
           <article
             aria-label="Ấn phẩm"
-            className="mx-auto w-full max-w-[820px] overflow-hidden rounded-sm border border-black/10 bg-white px-6 pb-12 @3xl:px-12"
+            className="pub-document mx-auto w-full max-w-[820px] overflow-hidden rounded-md border border-black/10 bg-white px-6 pb-12 @3xl:px-12"
             style={{ color: BODY, fontFamily: doc.brand.font || undefined }}
           >
             {/* Dải màu đầu trang — bỏ qua nếu phần cover đã tràn lề trên */}
@@ -284,6 +289,48 @@ export function ComposerPaper({
         )}
       </div>
     </div>
+  );
+}
+
+type Illustration = { id: string; thumb: string; label: string };
+
+function PictureMenu({ doc, locked, onImage }: {
+  doc: ComposerData; locked: boolean; onImage: (id: string, slot: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [images, setImages] = useState<Illustration[] | null>(null);
+  const [error, setError] = useState(false);
+  const cover = doc.layout.sections.some(s => s.kind === "cover" && !s.hero);
+  const query = doc.commands.stock_gallery;
+  useEffect(() => {
+    if (!open || images || !query) return;
+    let current = true;
+    api.queryRaw<{ images: Illustration[] }>(query, {}).then(
+      r => { if (current) setImages(r.images); },
+      () => { if (current) setError(true); },
+    );
+    return () => { current = false; };
+  }, [query, open, images]);
+  return (
+    <Popover open={open} onOpenChange={o => { setError(false); setOpen(o); }}>
+      <PopoverTrigger disabled={locked} aria-label="Thêm ảnh minh hoạ" title="Thêm ảnh minh hoạ"
+        className={cn(actionClass("default"), "h-8 px-2.5 text-xs")}>
+        <ImagePlus size={15}/><span className="@max-xl:sr-only">Ảnh</span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] gap-2 p-3">
+        <b className="t14m">{cover ? "Chọn ảnh bìa" : "Thêm ảnh vào bài"}</b>
+        <p className="t12 text-muted-foreground">Ảnh do AI tạo sẵn, có nhãn “Ảnh minh hoạ” khi xuất.</p>
+        <div className="grid max-h-[52vh] grid-cols-3 gap-2 overflow-auto">
+          {!images && <span className="t12 col-span-3">{error ? "Không tải được ảnh. Mở lại để thử tiếp." : "Đang tải ảnh…"}</span>}
+          {images?.map(pic => <button type="button" className="min-w-0 rounded-lg text-left hover:bg-accent"
+            title={pic.label} key={pic.id} disabled={locked} onClick={() => { setOpen(false); onImage(pic.id, cover ? "cover" : ""); }}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- thumbnail returned as embedded JPEG */}
+            <img alt="" className="aspect-[4/3] w-full rounded-lg object-cover" src={pic.thumb}/>
+            <span className="t12 block truncate py-1">{pic.label}</span>
+          </button>)}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -450,10 +497,12 @@ function LayoutBody({ doc, title, metaLine, color, busy, onRevise, onEdit, onRem
           const b = by.get(id);
           return !(b && b.type === "heading" && norm(b.text) === norm(title));
         });
+        const image = by.get(s.hero);
+        const photo = s.style === "hero" && image?.type === "image" && (image.thumb || (image.document_id && !image.derived)) && !image.caption;
         return (
-          <section key={i} aria-label="Bìa" className="-mx-6 mb-4 overflow-hidden @3xl:-mx-12">
+          <section key={i} aria-label="Bìa" className={cn("-mx-6 mb-4 overflow-hidden @3xl:-mx-12", photo && "pub-photo")}>
             {s.hero ? row(s.hero, { imgClass: "max-h-80 w-full object-cover" }) : null}
-            <div className="flex flex-col gap-2 px-6 py-7 text-white @3xl:px-12 @3xl:py-9" style={{ background: DARK_BAND }}>
+            <div className="pub-copy flex flex-col gap-2 px-6 py-7 text-white @3xl:px-12 @3xl:py-9" style={{ background: photo ? undefined : DARK_BAND }}>
               <div className="flex items-center justify-between gap-4">
                 <p className="text-[12px] font-semibold tracking-[0.08em] text-white/75">
                   {doc.kind_label || "Ấn phẩm"}
@@ -465,7 +514,7 @@ function LayoutBody({ doc, title, metaLine, color, busy, onRevise, onEdit, onRem
               </div>
               <h1 className="text-[26px] font-semibold leading-[1.2] tracking-[-0.02em] @3xl:text-[32px]">{title}</h1>
               {coverText.map((id) => row(id, { onDark: true }))}
-              {metaLine ? <p className="mt-2 text-[12px] text-white/70">{metaLine}</p> : null}
+              {metaLine && !photo ? <p className="mt-2 text-[12px] text-white/70">{metaLine}</p> : null}
             </div>
           </section>
         );
@@ -625,9 +674,12 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
       aria-label={`Khối ${ORIGIN[b.origin] ?? ""}`.trim()}
       tabIndex={busy ? -1 : 0}
       data-open={sticky || mode ? "true" : undefined}
-      onClick={() => !busy && setSticky(true)}
+      onClick={e => {
+        if (busy || (e.target as Element).closest("button,select,textarea,a")) return;
+        setSticky(true);
+      }}
       onFocus={(e) => { if (!busy && e.target === e.currentTarget) setSticky(true); }}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close(); }}
+      onBlur={(e) => { if (mode !== "edit" && !e.currentTarget.contains(e.relatedTarget as Node | null)) close(); }}
       onKeyDown={(e) => { if (e.key === "Escape" && (mode || sticky)) { e.stopPropagation(); close(); e.currentTarget.blur(); } }}
       className={cn(
         "group relative -mx-2 rounded-lg px-2 py-1.5 outline-none transition-colors",
@@ -636,6 +688,13 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
         slideBreak && "mt-5 border-t border-dashed border-[#d6d3cd] pt-5",
       )}
     >
+      {editable && !mode && !busy && (
+        <button type="button" aria-label="Sửa nội dung" title="Sửa nội dung"
+          onClick={() => { setText(b.text); setMode("edit"); }}
+          className="absolute -top-2 right-0 z-10 rounded-md bg-[#174f43] p-1.5 text-white opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100">
+          <Pencil size={13}/>
+        </button>
+      )}
       <div className="min-w-0">
         {mode === "edit" ? (
           <textarea
@@ -643,6 +702,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
             onChange={(e) => setText(e.target.value)}
             rows={Math.max(2, Math.ceil(b.text.length / 70))}
             autoFocus
+            onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit(); }}
             aria-label="Nội dung"
             className="w-full rounded-lg border border-black/20 bg-white px-2.5 py-1.5 text-[15px] leading-7 text-[#1a1917] outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
@@ -685,7 +745,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
             <CircleAlert className="size-3.5 shrink-0" aria-hidden /> {f}
           </p>
         ))}
-        {mode === "edit" ? <p className="mt-1 text-[12px]" style={{ color: MUTED }}>Khối sửa tay thành “Người sửa” — số trong đó do bạn chịu trách nhiệm.</p> : null}
+        {mode === "edit" ? <p className="mt-1 text-[12px]" style={{ color: onDark ? "#eee" : MUTED }}>Hãy kiểm tra lại số liệu trước khi lưu.</p> : null}
       </div>
 
       {busy ? null : (
@@ -701,7 +761,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
             {mode === "edit" ? (
               <>
                 <button type="button" disabled={!text.trim()} onClick={submit} className={cn(bar, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50")}>Lưu</button>
-                <button type="button" onClick={close} className={cn(bar, "text-[#575550] hover:bg-black/5")}>Huỷ</button>
+                <button type="button" onClick={close} className={cn(bar, onDark ? "text-white hover:bg-white/15" : "text-[#575550] hover:bg-black/5")}>Huỷ</button>
               </>
             ) : (
               <>
