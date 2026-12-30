@@ -1,6 +1,5 @@
-"""Kết nối & kỹ năng (ADR 0261): Ứng dụng (có sẵn, gói ngành, app bên ngoài NỐI VÀO — ChatGPT / Claude của tôi, app của công ty), Kết nối (Barista NỐI RA lấy dữ
-liệu), Kỹ năng — mỗi người thấy đúng tầng của mình. Phần của công ty đọc bằng chính truy vấn của module và quyền người xem: nhân viên không thấy; quản trị thấy.
-Ngắt ứng dụng AI chỉ thu hồi token của CHÍNH mình."""
+"""Ứng dụng (ADR 0305): mỗi gói là một ứng dụng có icon và câu ngắn. Đang dùng = lưới icon mở thẳng phân hệ; Khám phá = mọi gói + app bên ngoài NỐI VÀO; Nguồn dữ
+liệu = Barista NỐI RA; Kỹ năng; Cập nhật. Mỗi người thấy đúng tầng của mình. Ngắt ứng dụng AI chỉ thu hồi token của CHÍNH mình."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -8,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from barista.config import settings
+from barista.kernel import pack_art, registry
 from barista.workspaces import manifest, workspaces
 from tests.conftest import Who, approved, ok, owner_val, q
 
@@ -34,10 +34,9 @@ async def test_skills_are_reachable_with_the_production_menu_filter(who: Who, mo
 
 async def test_each_person_sees_their_layer_and_the_company_layer_only_with_rights(who: Who) -> None:
     sale, admin = await who("sale1"), await who("admin")
-    mine = await q(sale, "core.plugin_apps")
+    mine = await q(sale, "core.app_store")
     assert _titles(mine, OUTSIDE) == ["ChatGPT", "Claude"]                                          # của tôi: ai cũng có; app công ty: chỉ ai quản lý
-    assert not any(a["command"] == "connect.install" for a in mine.get("actions", []))          # nút chỉ hiện cho ai chạy được
-    assert any(a["command"] == "connect.install" for a in (await q(admin, "core.plugin_apps")).get("actions", []))
+    assert len(_titles(await q(admin, "core.app_store"), OUTSIDE)) > 2                              # người quản lý kết nối: thêm dòng app của công ty
     for who_ in (sale, admin):                                                                   # kết nối: tài khoản của bạn trước; công ty chưa nối gì ⇒ không khung trống
         card = await q(who_, "core.connections")
         assert "Gmail" in _titles(card, "Của bạn") and _titles(card, "Của công ty") == [] and not any(b["type"] == "callout" for b in card["blocks"])
@@ -57,33 +56,55 @@ async def test_disconnecting_ai_apps_revokes_only_my_own_tokens(who: Who) -> Non
     assert await owner_val("SELECT count(*) FROM core.mcp_tokens WHERE client_id = %s AND user_id = %s AND revoked_at IS NULL", (client, other.user_id)) == 1
 
 
-def test_the_hub_is_a_main_workspace_fixed_on_everyones_rail_with_three_sub_screens_and_the_store_is_off_the_menu() -> None:
+def test_apps_are_one_fixed_workspace_with_tabs_and_settings_no_longer_lists_packs() -> None:
     by_key = {w.key: w for w in workspaces()}
     hub = by_key["plugins"]
-    assert hub.fixed and [s.key for s in hub.screens] == ["plugin_apps", "connections", "my_skills"]   # phân hệ chính, menu con kiểu ChatGPT
+    assert hub.fixed and [s.key for s in hub.screens if not s.tab_of] == ["plugin_apps"]               # một mục trên menu, còn lại là tab
+    assert [s.key for s in hub.screens] == ["plugin_apps", "app_store", "connections", "my_skills", "instance_update"]
     assert all(s.about for s in hub.screens)
-    assert "plugins" not in {s.key for s in by_key["account"].screens}                                  # không còn là màn cá nhân
-    assert not any(s.query == "admin.pack_store" for w in workspaces() for s in w.screens)
+    assert not any(s.query in ("admin.pack_store", "admin.packs", "admin.instance_update") for w in workspaces() if w.key != "plugins" for s in w.screens)
 
 
 async def test_an_installed_outside_app_shows_in_the_company_layer_for_people_who_manage_it(who: Who) -> None:
     admin, sale = await who("admin"), await who("sale1")
     name = f"App thử {uuid.uuid4().hex[:6]}"
     await approved(admin, "connect.install", name=name, grants="crm:own:read")
-    assert name in _titles(await q(admin, "core.plugin_apps"), OUTSIDE)
-    assert name not in _titles(await q(sale, "core.plugin_apps"), OUTSIDE)
+    assert name in _titles(await q(admin, "core.app_store"), OUTSIDE)
+    assert name not in _titles(await q(sale, "core.app_store"), OUTSIDE)
 
 
-async def test_apps_view_is_the_store_for_admins_and_the_list_in_use_for_everyone_else(who: Who) -> None:
-    """Ứng dụng kiểu App Store (hàng): có sẵn / gói ngành; quản trị thấy cả gói có thể thêm, bấm mở trang gói (có nút bật); nhân viên chỉ thấy gói công ty đang dùng,
-    không mở được trang bật gói. Gói lõi không hiện."""
+def _apps(card: dict) -> dict[str, dict]:
+    return {t["pack"]: t for b in card["blocks"] if b.get("type") == "tiles" for t in b["items"] if t.get("pack")}
+
+
+async def test_discover_lets_admins_open_a_pack_and_everyone_else_only_look(who: Who) -> None:
+    full, mine = [_apps(await q(await who(u), "core.app_store")) for u in ("admin", "sale1")]
+    assert set(full) == set(mine) and "base" not in full                                              # cùng thấy một kho, gói lõi không hiện
+    assert all(t["open"]["query"] == "admin.pack_info" for t in full.values())
+    assert all("open" not in t and t["badge"] in ("Đang dùng", "Chưa bật") for t in mine.values())
+    assert {k for k, t in full.items() if t["state"] == "on"} == {k for k, t in mine.items() if t["state"] == "on"}
+    found = _apps(await q(await who("admin"), "core.app_store", q="tinh luong"))                          # tìm không cần gõ dấu
+    assert "pay" in found and len(found) < len(full)
+
+
+async def test_apps_in_use_open_their_own_screen_and_people_only_see_what_they_can_open(who: Who) -> None:
     admin, sale = await who("admin"), await who("sale1")
-    def packs(card: dict) -> dict[str, list[dict]]:
-        return {b["title"]: b["items"] for b in card["blocks"] if b.get("type") == "tiles" and b["title"] != OUTSIDE}
-    full, mine = packs(await q(admin, "core.plugin_apps")), packs(await q(sale, "core.plugin_apps"))
-    assert "Có sẵn trong Barista" in full and all(t["open"]["query"] == "admin.pack_info" for items in full.values() for t in items)
-    assert all(t.get("kind") != "core" for items in full.values() for t in items)
-    assert all("open" not in t and t["badge"] in ("Đang dùng", "Chưa bật") for items in mine.values() for t in items)   # thấy cả gói chưa bật, chỉ xem
-    in_use = {t["title"] for items in full.values() for t in items if t["state"] == "on"}
-    assert {t["title"] for items in mine.values() for t in items if t["badge"] == "Đang dùng"} == in_use
-    assert {t["title"] for items in mine.values() for t in items} == {t["title"] for items in full.values() for t in items}
+    full, mine = _apps(await q(admin, "core.plugin_apps")), _apps(await q(sale, "core.plugin_apps"))
+    assert set(mine) < set(full)                                                                       # quản trị thấy cả gói không có màn (mở trang gói)
+    for p, apps in ((admin, full), (sale, mine)):
+        menu = manifest(p, "Mẫu")
+        seen = {s["query"] for w in menu["workspaces"] for s in w["screens"]} | {s["query"] for s in menu["desk"]}
+        for key, t in apps.items():
+            assert t["open"]["query"] in seen or (p is admin and t["open"] == {"query": "admin.pack_info", "input": {"pack": key}}), (key, t["open"])
+    assert mine["crm"]["open"]["query"].startswith("crm.") and "badge" not in mine["crm"]
+    assert not any(t.get("dot") for t in full.values())                                                # máy chủ không báo bản mới ⇒ không chấm đỏ
+
+
+def test_every_pack_in_the_core_has_an_icon_and_a_one_line_summary() -> None:
+    for key, pk in registry.PACKS.items():
+        if pk.kind == "core" or registry.PACK_MODULE.get(key) is None:
+            continue
+        assert pk.tagline and not pk.tagline.endswith("."), key
+        data = pack_art.content(key, "icon")
+        assert data is not None and data[8:12] == b"WEBP" and len(data) < 60_000, key
+        assert pack_art.image(key)["image"].startswith(f"/v1/pack-art/{key}/icon?v=")

@@ -336,10 +336,10 @@ async def setting_impact(ctx: Ctx, inp: SettingKey) -> dict[str, Any]:
             blocks.append(ui.b_tiles(waiting + [{"title": _label(flag) + " cho toàn bộ dữ liệu", "subtitle": how, "module": "admin",
                                        "open": {"query": "admin.setting_baseline_preview", "input": {"key": inp.key, "enabled": flag}}}
                                       for flag in (True, False) if any(old != flag for _, old in timeline)],
-                                     "Đổi cho cả dữ liệu cũ · chỉ trước khi chuyển chính thức", rows=True))
+                                     "Đổi cho cả dữ liệu cũ · chỉ trước khi chuyển chính thức", style="rows"))
     if reports := impact_links(ctx, s):
         blocks.append(ui.b_tiles([{"title": title, "module": name.split(".")[0], "open": {"query": name, "input": {}}} for name, title in reports.items()],
-                                 "Xem số liệu trước khi đổi", rows=True))
+                                 "Xem số liệu trước khi đổi", style="rows"))
     blocks.append(ui.b_table(ui.table(history, [ui.col("scope", "Áp dụng từ"), ui.col("before", "Trước"), ui.col("after", "Sau"),
                                       ui.col("actor", "Người thay đổi"), ui.col("reviewed", "Người duyệt"), ui.col("changed_at", "Ghi lúc", "datetime")],
                             title="Lịch sử thay đổi", note="100 lần gần nhất." if len(rows) == 100 else "", empty="Chưa có thay đổi kể từ khi bắt đầu lưu lịch sử")))

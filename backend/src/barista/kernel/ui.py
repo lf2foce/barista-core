@@ -479,15 +479,22 @@ def b_split(left: list[dict[str, Any]], right: list[dict[str, Any]], *, ratio: s
     return gated({"type": "split", "left": left, "right": right, "ratio": ratio}, needs)
 
 
-def b_list(items: list[dict[str, Any]], title: str = "", *, needs: Needs = None) -> dict[str, Any]:
-    """Mục của danh sách có thể tự khai ``needs`` (``gated(mục, …)``) — vd gợi ý dựa trên doanh thu chỉ cho người thấy doanh thu."""
-    return gated({"type": "list", "title": title, "items": items}, needs)
+def b_list(items: list[dict[str, Any]], title: str = "", *, folded: bool = False, needs: Needs = None) -> dict[str, Any]:
+    """``folded``: chỉ hiện dòng tên, bấm mới mở (chi tiết ít người cần). Mục của danh sách có thể tự khai ``needs`` (``gated(mục, …)``) — vd gợi ý dựa trên doanh thu chỉ cho người thấy doanh thu."""
+    return gated({"type": "list", "title": title, "items": items, **({"folded": True} if folded else {})}, needs)
 
 
-def b_tiles(items: list[dict[str, Any]], title: str = "", *, rows: bool = False, needs: Needs = None) -> dict[str, Any]:
-    """Lưới thẻ: ô {title, subtitle?, badge?, tone?, module? (biểu tượng + màu theo phân hệ), open?}. ``rows`` ⇒ vẽ thành hàng kiểu cửa hàng ứng dụng
-    (biểu tượng · tên · một dòng mô tả · nút nhãn bên phải), cùng dữ liệu; app chưa biết ``style`` vẫn vẽ lưới."""
-    return gated({"type": "tiles", "title": title, "items": items, **({"style": "rows"} if rows else {})}, needs)
+TILE_STYLES = ("", "rows", "home", "hero", "facts", "shots", "parts")
+
+
+def b_tiles(items: list[dict[str, Any]], title: str = "", *, style: str = "", needs: Needs = None) -> dict[str, Any]:
+    """Lưới thẻ: ô {title, subtitle?, badge?, tone?, image? (đường ảnh ``/v1/…``), module? (biểu tượng + màu theo phân hệ khi không có ảnh),
+    icon? (biểu tượng riêng), dot?, open?}.
+    ``style`` đổi cách vẽ cùng dữ liệu: ``rows`` hàng kiểu cửa hàng ứng dụng (tên · một dòng mô tả · nhãn bên phải), ``home`` lưới icon như màn hình điện
+    thoại (``dot`` = chấm đỏ), ``hero`` đầu trang của một ứng dụng, ``facts`` dải thông tin ngắn (nhãn nhỏ ·
+    giá trị), ``shots`` ảnh màn hình xếp ngang, ``parts`` lưới biểu tượng + tên. App chưa biết ``style`` vẫn vẽ lưới."""
+    assert style in TILE_STYLES, style
+    return gated({"type": "tiles", "title": title, "items": items, **({"style": style} if style else {})}, needs)
 
 
 def b_text(markdown: str, title: str = "", *, needs: Needs = None) -> dict[str, Any]:

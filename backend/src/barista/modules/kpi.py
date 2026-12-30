@@ -37,7 +37,9 @@ from barista.kernel import packs, registry
 # Gói 'kpi' tự khai (0124): năng lực dùng chung — chỉ tiêu theo tháng cho người / đội, thực tế tính từ CHỈ SỐ các gói khác khai (``Module.metric``). Không bắt buộc
 # gói nào: công ty có bao nhiêu chỉ số thì chọn bấy nhiêu. Quyền mặc định của các vai làm việc với khách khai ở đây (vai thuộc gói Khách hàng chỉ được cài khi gói đó bật).
 Pack("kpi", "KPI & xếp hạng",
-     "Chỉ tiêu tháng cho từng người / đội, thực tế tính từ số liệu của các gói đang bật, nhịp so với đường cần đạt, bảng xếp hạng, chốt kỳ — dùng được cho mọi ngành",
+     "Giao chỉ tiêu tháng cho từng người, từng đội. Kết quả tự tính từ số liệu đang có, cho biết đang nhanh hay chậm hơn mức cần đạt, kèm "
+     "bảng xếp hạng",
+     tagline="Chỉ tiêu tháng và bảng xếp hạng",
      kind="capability",
      grants=(("admin", "kpi", "all", "read write manage"), ("director", "kpi", "all", "read write manage"),
              ("team_lead", "kpi", "team", "read write"), ("sale", "kpi", "own", "read"), ("sales_admin", "kpi", "all", "read write")),

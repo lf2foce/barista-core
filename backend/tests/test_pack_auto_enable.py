@@ -57,7 +57,7 @@ async def test_the_whole_enable_is_refused_when_a_required_pack_is_not_entitled_
         await owner_val("INSERT INTO core.tenant_entitlements (tenant_id, pack, granted_by) VALUES (%s, 'pay', 'nhà cung cấp') RETURNING 1", (tid,))
         store = await q(admin, "admin.pack_store")
         cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-        assert cards["Lương & thù lao"]["badge"].startswith("Cần ") and "Tài chính" in cards["Lương & thù lao"]["badge"], cards["Lương & thù lao"]
+        assert cards["Tính lương"]["badge"].startswith("Cần ") and "Tài chính" in cards["Tính lương"]["badge"], cards["Tính lương"]
         info = await q(admin, "admin.pack_info", pack="pay")
         assert not any(a["command"] == "admin.set_pack" for a in info["actions"])           # không có nút Bật khi thiếu quyền gói kèm
         r = await executor.run(admin, "admin.set_pack", {"pack": "pay", "enabled": True})
@@ -76,10 +76,10 @@ async def test_the_store_says_available_and_the_preview_says_what_will_be_enable
     tid, admin = await _bare()
     store = await q(admin, "admin.pack_store")
     cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-    assert cards["Lương & thù lao"]["badge"] == "Có sẵn" and cards["Tài chính"]["badge"] == "Có sẵn"   # chưa bật ≠ "Cần …"
+    assert cards["Tính lương"]["badge"] == "Có sẵn" and cards["Tài chính"]["badge"] == "Có sẵn"   # chưa bật ≠ "Cần …"
     info = await q(admin, "admin.pack_info", pack="pay")
-    head = info["blocks"][0]
-    assert "Sẽ bật kèm: " in head["text"] and "Tài chính" in head["text"] and "Cần bật trước" not in head["text"]
+    facts = {t["subtitle"]: t["title"] for t in info["blocks"][1]["items"]}
+    assert "Tài chính" in facts["Sẽ bật kèm"]
     titles = [b["title"] for b in info["blocks"] if b["type"] == "list"]
     assert any(t.startswith("Bật kèm “Tài chính” sẽ thêm") for t in titles), titles
     assert any(a["command"] == "admin.set_pack" and a["preset"] == {"pack": "pay", "enabled": True} for a in info["actions"])
@@ -92,7 +92,7 @@ async def test_disabling_stays_blocked_while_an_enabled_pack_requires_it() -> No
     tid, admin = await _bare()
     await ok(admin, "admin.set_pack", pack="pay", enabled=True)
     r = await executor.run(admin, "admin.set_pack", {"pack": "finance", "enabled": False})
-    assert r.status == "invalid" and "gói đang bật cần nó" in r.error and "Lương & thù lao" in r.error, r.error
+    assert r.status == "invalid" and "gói đang bật cần nó" in r.error and "Tính lương" in r.error, r.error
     r = await executor.run(admin, "admin.set_pack", {"pack": "directory", "enabled": False})
     assert r.status == "invalid" and "gói đang bật cần nó" in r.error, r.error
     assert await _rows(tid) == {"directory", "finance", "hr", "pay"}

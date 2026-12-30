@@ -51,6 +51,12 @@ describe("BFF: header gửi core", () => {
     expect(h.get("x-accel-buffering")).toBe("no");
     expect(h.get("cache-control")).toContain("no-store");
   });
+  it("icon của gói (core nói không bao giờ đổi): trình duyệt được giữ; đường khác vẫn không cache", () => {
+    const kept = "private, max-age=31536000, immutable";
+    expect(downstreamHeaders(new Headers({ "cache-control": kept })).get("cache-control")).toBe(kept);
+    expect(downstreamHeaders(new Headers({ "cache-control": "private, max-age=60" })).get("cache-control")).toContain("no-store");
+    expect(downstreamHeaders(new Headers({ "cache-control": "public, max-age=1, immutable" })).get("cache-control")).toContain("no-store");
+  });
   it("Server-Timing: chặng của core đi tiếp, chặng của BFF nối sau; không có số đo nào ⇒ không có tiêu đề", () => {
     const h = downstreamHeaders(new Headers({ "server-timing": "principal;dur=2.0, executor;dur=4.1, app;dur=7.0" }), { "bff-session": 0.21, bff: 8.04 });
     expect(h.get("server-timing")).toBe("principal;dur=2.0, executor;dur=4.1, app;dur=7.0, bff-session;dur=0.2, bff;dur=8.0");

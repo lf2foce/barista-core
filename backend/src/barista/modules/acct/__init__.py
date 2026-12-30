@@ -19,7 +19,7 @@ from barista.kernel import ledger
 
 # Gói 'finance' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
 Pack("finance", "Tài chính",
-     "Sổ cái, sao kê & đối soát tiền về, dòng tiền, xuất MISA, việc trợ lý theo dõi — dùng chung mọi ngành",
+     "Tiền vào, tiền ra và số dư ở một chỗ: nạp sao kê, đối soát tiền về, theo dõi công nợ và dòng tiền, xuất sang MISA",
      roles={
          "accountant": Role("Kế toán", ai_tier="manager",
                             tools=("acct.receivables", "acct.receivable_detail", "acct.cashflow", "acct.reconcile", "acct.unapplied", "acct.cash_brief",
@@ -67,6 +67,7 @@ Pack("finance", "Tài chính",
                      ("acct.write_off_dossier", "receivable_correction"),
                      # ADR 0192: ghi / đảo cặp công nợ giữa hai pháp nhân là tiền ghi tay vào hai sổ — cùng chuỗi, người duyệt khác người xin
                      ("acct.intercompany_record", "receivable_correction"), ("acct.intercompany_reverse", "receivable_correction")),
+     tagline="Sổ cái, sao kê, đối soát và dòng tiền",
      kind="capability", requires=("directory",),
      rules="""- ĐỐI SOÁT TIỀN VỀ: ảnh / PDF SAO KÊ TÀI KHOẢN CỦA CÔNG TY ⇒ ĐỀ XUẤT acct__add_statement_line cho TỪNG dòng tiền VÀO (người xác nhận; source="image"; ngày, số tiền,
   nội dung chuyển khoản, bên chuyển, mã giao dịch chép đúng như ảnh — ô không đọc rõ để trống, KHÔNG đoán), rồi acct__reconcile để code khớp

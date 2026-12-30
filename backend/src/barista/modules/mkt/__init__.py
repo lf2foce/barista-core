@@ -106,6 +106,7 @@ Pack("marketing", "Marketing",
   không tự cộng. Tạm dừng / bật lại / đổi ngân sách ngày (mkt__set_ad_status, mkt__set_ad_budget) chỉ SOẠN thành thẻ; người bấm mới gọi kênh. "Đã làm tay"
   (mkt__record_ad_manual) là việc người tự khai — trợ lý không khai thay. Phát hiện "tiêu tiền chưa ra kết quả" là gợi ý KIỂM TRA, không đổ lỗi cho sale.
 """,
+     tagline="Chiến dịch, chi phí, nguồn khách",
      kind="capability",   # năng lực dùng chung (0124): chỉ cần Khách hàng; số kết quả bán / phí chỉ hiện khi có gói cắm vào ``crm.lead_outcome``
      requires=("crm",))
 

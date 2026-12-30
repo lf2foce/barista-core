@@ -62,7 +62,8 @@ BOOKS_FLOW = """# Thu chứng từ | Kế toán phụ trách | tối đa 10 ngà
 
 # Gói 'books' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
 Pack("books", "Sổ sách & nghĩa vụ",
-     "Kỳ sổ sách tháng tự mở theo chặng (thu chứng từ → hạch toán → soát xét → nộp), danh mục nghĩa vụ + hạn nộp, căn cứ đã nộp — phần mềm kế toán vẫn giữ sổ; ngành nào cũng dùng",
+     "Sổ sách mỗi tháng tự mở theo từng chặng: thu chứng từ, hạch toán, soát xét, nộp. Nhìn là biết còn thiếu gì, hạn nào sắp tới và đã "
+     "nộp theo căn cứ nào. Phần mềm kế toán đang dùng vẫn giữ sổ",
      roles={
          "bookkeeper": Role("Kế toán phụ trách", ai_tier="manager",
                             home=("books", ("periods", "filings", "client_requests")),   # gói dịch vụ nhiều khách góp phân hệ + màn của nó qua Pack.pins
@@ -84,6 +85,7 @@ Pack("books", "Sổ sách & nghĩa vụ",
      grants=(("admin", "books", "all", "read write manage"), ("admin", "books.setup", "all", "read write"),
              ("director", "books", "all", "read"), ("director", "books.setup", "all", "read write"),),
      flows=(Flow("so_sach_ky", "Sổ sách kỳ (giả định)", "books.period", True, BOOKS_FLOW),),
+     tagline="Kỳ sổ sách, hạn nộp và căn cứ đã nộp",
      kind="capability",
      rules="""- SỔ SÁCH: kỳ nào còn thiếu gì / tiến độ ⇒ books__periods (chặng, "Còn thiếu", hạn gần nhất); chi tiết các mục của một kỳ ⇒ flow__case
   (subject_kind="books.period", subject_id = id kỳ). Nghĩa vụ & hạn ⇒ books__filings.

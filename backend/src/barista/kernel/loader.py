@@ -42,13 +42,17 @@ class Entry:
     requires: tuple[str, ...]
 
     @property
-    def migrations(self) -> Path:
-        """Thư mục migration của gói: ``<package gốc của module điểm vào>/migrations/<khoá gói>/`` (gói trong repo:
-        ``barista/migrations/<gói>/``; gói ngoài: ``<package của nó>/migrations/<gói>/``)."""
+    def root(self) -> Path:
+        """Thư mục package gốc của module điểm vào (gói trong repo: ``barista/``; gói ngoài: package của nó)."""
         spec = PathFinder.find_spec(self.module.split(".")[0])
         if spec is None or not spec.submodule_search_locations:
             raise RuntimeError(f"gói {self.key}: không tìm thấy package của {self.module}")
-        return Path(next(iter(spec.submodule_search_locations))) / "migrations" / self.key
+        return Path(next(iter(spec.submodule_search_locations)))
+
+    @property
+    def migrations(self) -> Path:
+        """Thư mục migration của gói: ``<package gốc>/migrations/<khoá gói>/``."""
+        return self.root / "migrations" / self.key
 
 
 LOADED: list[Entry] = []   # gói đã nạp, theo thứ tự nạp (migration chạy theo đúng thứ tự này)

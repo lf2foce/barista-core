@@ -22,8 +22,9 @@ from barista.api.brochure import recipe as bro_recipe
 log = logging.getLogger("barista.findings")
 
 Pack("findings", "Báo cáo chạy song song",
-     "Khi công ty chạy hệ thống mới song song với hệ đang dùng: thấy ngay hệ thống BẮT ĐƯỢC gì (chi phí không ra kết quả, việc chưa ai nhận, dữ liệu trùng, phân chia lệch…) "
-     "kèm tác động ước tính, công thức, độ tin cậy và dòng gốc; thứ chưa đo được nói rõ vì sao. Xuất thành tờ gửi hội đồng quản trị.",
+     "Chạy Barista song song với hệ thống đang dùng và xem ngay nó bắt được gì: chi phí không ra kết quả, việc chưa ai nhận, dữ liệu "
+     "trùng. Mỗi phát hiện có mức ảnh hưởng, cách tính và dòng dữ liệu gốc, xuất thành tờ gửi ban lãnh đạo",
+     tagline="Hệ thống bắt được gì khi chạy song song",
      kind="capability",
      grants=(("admin", "findings", "all", "read"), ("director", "findings", "all", "read")),
      tools={"director": ("findings.overview",)})

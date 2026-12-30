@@ -11,7 +11,9 @@ from barista.api import Desk, Module, Open, Pack, Screen, Workspace
 from barista.modules.flow.plans import _attn_plans
 
 Pack("project", "Dự án",
-     "Dự án nhiều bước, nhiều người: các mốc, việc đang vướng ở ai, dòng thời gian, nhập từ Excel, trang tình hình gửi đối tác. Việc tới lượt tự hiện ở mục Việc của người làm",
+     "Quản lý dự án nhiều bước, nhiều người: các mốc, việc đang vướng ở ai, dòng thời gian. Việc tới lượt ai thì tự hiện ở mục Việc của "
+     "người đó; có trang tình hình để gửi đối tác",
+     tagline="Mốc, việc đang vướng, dòng thời gian",
      kind="capability",
      rules="""- LẬP DỰ ÁN / GIAO NHIỀU VIỆC ("lên kế hoạch …", "lập dự án …", "giao cho đội … làm …"): (1) flow__assignees (XẾP HẠNG theo khối lượng, cột Đội / Vai) —
   chỉ đặt team_code khi người dùng giới hạn một đội, mục tiêu cần nhiều phòng (mở bán, sự kiện, ra mắt) thì KHÔNG lọc. Dự án mang tên một phòng vẫn

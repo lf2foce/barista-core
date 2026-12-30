@@ -1,6 +1,6 @@
 "use client";
 
-import { Layers, LayoutGrid, ListChecks, LogOut, MessagesSquare, Moon, Pin, Search, Sun, SunMoon } from "lucide-react";
+import { Ellipsis, Layers, ListChecks, LogOut, MessagesSquare, Moon, Pin, Search, Sun, SunMoon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
@@ -191,7 +191,7 @@ function AllItems({ layout }: { layout: RailLayout }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger className={RAIL_BUTTON} title="Mọi phân hệ bạn được dùng — ghim cái hay dùng lên thanh bên" aria-label="Tất cả mục">
           <RailFace title="Tất cả mục" selected={open}>
-            <LayoutGrid className="size-[18px]" />
+            <Ellipsis className="size-[18px]" />
           </RailFace>
         </PopoverTrigger>
         <PopoverContent side={narrow ? "top" : "right"} align={narrow ? "center" : "end"} sideOffset={8}

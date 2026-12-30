@@ -41,7 +41,9 @@ from barista.api import (
 Pack(
     "directory",
     "Cá nhân & tổ chức",
-    "Định danh dùng chung, độc lập tài khoản đăng nhập",
+    "Khách hàng, nhà cung cấp, đối tác, cộng tác viên nằm chung một danh bạ. Mỗi người, mỗi tổ chức chỉ có một hồ sơ, dùng lại ở mọi ứng "
+    "dụng khác",
+    tagline="Một hồ sơ cho mỗi người, mỗi tổ chức",
     kind="capability",
     grants=(
         ("admin", "parties", "all", "read write manage"),

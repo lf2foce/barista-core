@@ -419,7 +419,11 @@ export type StepItem = { label: string; state: string; at?: Json; note?: string;
 export type StageItem = { label: string; status: string; required: boolean; hidden: boolean; value?: string; note?: string };
 export type Stage = { key: string; name: string; owner: string; state: string; items: StageItem[] };
 /** `logo`: khoá logo thương hiệu (components/brand-logos.tsx) — có thì vẽ logo thay biểu tượng phân hệ. */
-export type Tile = { title: string; subtitle?: string; badge?: string; tone?: string; module?: string; logo?: string; open?: OpenRef; /** thẻ app (`style: "apps"`) */ app?: AppTile };
+/** Cách vẽ cùng một lưới thẻ (ui.b_tiles): hàng cửa hàng · màn hình ứng dụng · đầu trang, dải thông tin, ảnh màn hình, các phần của một ứng dụng; trống = ô lớn. */
+export const TILE_STYLES = ["rows", "home", "hero", "facts", "shots", "parts"] as const;
+export type TileStyle = (typeof TILE_STYLES)[number];
+/** `image`: đường ảnh `/v1/…` của core (icon của gói). `dot`: chấm đỏ trên icon (có bản mới). */
+export type Tile = { title: string; subtitle?: string; badge?: string; tone?: string; module?: string; logo?: string; image?: string; icon?: string; dot?: boolean; open?: OpenRef; /** thẻ app (`style: "apps"`) */ app?: AppTile };
 /** Một app của người xem trên màn App của tôi. `sketch`: khối của trang đầu (loại + bề rộng 12 cột) để vẽ hình thu nhỏ, không có số liệu. */
 export type AppTile = { key: string; id: string; icon: string; tint: string; at: string; pinned: boolean; sketch: { kind: string; w: number }[]; actions: ActionSpec[] };
 /** Ô mô tả mở một chế độ trò chuyện (vd trình tạo app) kèm gợi ý bấm được. */
@@ -498,8 +502,8 @@ export type Block = (
   | { type: "stages"; title: string; stages: Stage[] }
   | ({ type: "brief" } & Brief)
   | { type: "callout"; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[] }
-  | { type: "list"; title: string; items: ListItem[]; attach?: ListAttach }
-  | { type: "tiles"; title: string; items: Tile[]; style?: "rows" | "apps" }
+  | { type: "list"; title: string; items: ListItem[]; folded?: boolean; attach?: ListAttach }
+  | { type: "tiles"; title: string; items: Tile[]; style?: TileStyle | "apps" }
   | ({ type: "prompt" } & PromptData)
   | { type: "text"; title: string; markdown: string }
   /** Ảnh trong thẻ (ui.b_image): `src` link ký ngắn hạn / đường /v1/…; trống ⇒ hiện `note` */

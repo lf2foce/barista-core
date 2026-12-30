@@ -57,8 +57,8 @@ from barista.kernel import registry
 log = logging.getLogger("barista.talk")
 
 # Gói 'talk' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
-Pack("talk", "Trao đổi",
-     "Trao đổi gắn vào hồ sơ / khách / đối tượng nghiệp vụ, phòng nhóm, tin riêng, @nhắc tên",
+Pack("talk", "Tin nhắn",
+     "Nhắn tin trong công ty: phòng nhóm, tin riêng, @nhắc tên, trao đổi gắn vào hồ sơ và khách",
      grants=(("admin", "talk", "all", "read write"), ("director", "talk", "all", "read write"),
              ("office", "talk", "team", "read write"), ("staff", "talk", "team", "read write"),
              ("admin", "talk.audit", "all", "read"),),
@@ -68,6 +68,7 @@ Pack("talk", "Trao đổi",
   giá anh X gửi tuần trước") ⇒ core__find (theo chữ, tên tệp, chú thích): thẻ dẫn tới đúng tin, KHÔNG đọc / tóm tắt nội dung tệp (chỉ đọc được khi đã
   lưu vào kho tài liệu).
 """,
+     tagline="Phòng nhóm, tin riêng, nhắc tên",
      kind="capability")
 
 m = Module("talk", "Trao đổi", pack="talk", resources={"talk": "Trao đổi trên hồ sơ / khách, phòng nhắn tin nhóm, tin riêng",

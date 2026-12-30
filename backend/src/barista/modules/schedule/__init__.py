@@ -55,9 +55,10 @@ from barista.modules.schedule import rrule
 
 Pack(
     "schedule",
-    "Lịch & nguồn lực",
-    "Một lịch cho mọi thứ chiếm thời gian: người, phòng, thiết bị; người tham dự và bên ngoài; lặp lại; giờ rảnh theo tuần; đặt lịch không trùng; "
-    "tìm ai / phòng nào rảnh, tìm giờ cho nhiều người",
+    "Lịch làm việc",
+    "Một lịch chung cho người, phòng và thiết bị, đặt không bao giờ trùng. Tìm nhanh ai rảnh, phòng nào trống, giờ nào cả nhóm cùng họp "
+    "được",
+    tagline="Người, phòng và giờ rảnh",
     kind="capability",
     always_on=True,   # 0157: mọi công ty đều có người / phòng / lịch — gói khác cần nó khỏi "cần bật trước"
     grants=(
@@ -85,7 +86,7 @@ Pack(
 """,
 )
 
-m = Module("schedule", "Lịch & nguồn lực", pack="schedule",
+m = Module("schedule", "Lịch làm việc", pack="schedule",
            resources={"schedule": "Lịch, người / phòng / thiết bị và giờ rảnh (xem bận / rảnh của mọi người)",
                       "schedule.details": "Chi tiết lịch của người khác (tên việc, người tham dự, bên ngoài, ghi chú)"},
            ordinary=("schedule",))

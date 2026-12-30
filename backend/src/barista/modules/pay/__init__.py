@@ -30,9 +30,10 @@ regulations.declare(LAW, required=engine.RULE_CODES, open_kind=engine.CONTRIBUTI
 
 Pack(
     "pay",
-    "Lương & thù lao",
-    "Sổ công từ nguồn (buổi đã xác nhận, hoa hồng đã mở, nhập Excel), mức trả theo ngày hiệu lực, kỳ lương nháp → duyệt → chốt ghi sổ, phiếu "
-    "lương từng người, bảo hiểm và thuế thu nhập theo quy tắc luật đã xác minh",
+    "Tính lương",
+    "Gom công, hoa hồng và các khoản khác thành một kỳ lương: lập nháp, duyệt, chốt rồi ghi sổ. Mỗi người có phiếu lương riêng; bảo hiểm "
+    "và thuế thu nhập tính theo quy định hiện hành",
+    tagline="Sổ công, kỳ lương, duyệt và chốt",
     kind="capability",
     requires=("directory", "finance", "hr"),
     info_groups=(InfoGroup("payslips", "Lương từng người", "pay.slips", "Phiếu lương và số tiền lương của từng người trong kỳ lương"),),   # 0239 phần 3
@@ -60,7 +61,7 @@ Pack(
 """,
 )
 
-m = Module("pay", "Lương & thù lao", pack="pay",
+m = Module("pay", "Tính lương", pack="pay",
            resources={"pay": "Kỳ lương & sổ công", "pay.slips": "Phiếu lương (tiền từng người)", "pay.policy": "Khoản lương & mức trả"},
            setup=("pay.policy",))
 # Nợ phải trả GỘP của mọi phiếu lương (review 09/11): sổ cái không mở tài khoản theo tên người, nên người đọc sổ cái (giám đốc) không thấy lương từng người;

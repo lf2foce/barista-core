@@ -40,7 +40,9 @@ from barista.api import (
 Pack(
     "hr",
     "Hồ sơ làm việc",
-    "Mã nhân viên theo pháp nhân, chức danh, lịch sử đội và người quản lý; chứng chỉ / giấy phép hành nghề có hạn và nhắc hết hạn. Không gồm lương, thuế, bảo hiểm",
+    "Hồ sơ của từng nhân viên: mã, chức danh, các đội đã qua và người quản lý. Chứng chỉ, giấy phép hành nghề được nhắc trước khi hết "
+    "hạn",
+    tagline="Chức danh, đội và chứng chỉ có hạn",
     kind="capability",
     requires=("directory",),
     grants=(

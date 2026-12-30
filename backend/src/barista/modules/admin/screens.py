@@ -8,8 +8,6 @@ from barista.modules.admin.base import m
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 _STORE_SCREENS = (
-    # Store (chợ gói) ẨN khỏi menu 24/11/2026 (anh Anh, ADR 0261): tầng hệ thống — nhà vận hành bật gói khi cài; người dùng thấy "Kết nối & kỹ năng".
-    Screen("packs", "Gói đang dùng", "square.stack.3d.up", "admin.packs", open=Open("admin.pack_info", {"pack": "id"}, "Trang gói")),
     Screen("profile", "Hồ sơ công ty cho trợ lý", "building.columns", "admin.profile",
            row_actions=(A("admin.set_profile", "Sửa", prefill={"about": "about"}, style="primary"),)),
     Screen("brand", "Nhận diện thương hiệu", "paintpalette", "admin.brand_view",
@@ -28,8 +26,6 @@ _STORE_SCREENS = (
            actions=(A("admin.save_field", "Thêm trường", style="primary"),),
            row_actions=(A("admin.save_field", "Sửa", bind={"key": "key", "subject": "subject", "kind": "kind"},
                           prefill={"label": "label", "options": "choices", "help": "help", "active": "active"}),)),
-    Screen("instance_update", "Bản cài", "arrow.triangle.2.circlepath", "admin.instance_update",
-           about="Phiên bản của Barista và từng gói đang bật. Có bản mới thì một nút cập nhật cả bộ."),
     Screen("timezone", "Múi giờ công ty", "globe", "admin.timezone",
            row_actions=(A("admin.set_timezone", "Đổi", prefill={"timezone": "timezone"}, style="primary"),)),
     Screen("country", "Quốc gia công ty", "flag", "admin.country",
@@ -106,11 +102,9 @@ _ADMIN_SCREENS = (
 _SETTINGS_GROUPS = {
     "Hồ sơ công ty": ("profile", "brand", "settings", "company_setup", "legal_entities", "timezone", "country"),
     "Người & quyền": ("users", "teams", "permissions", "chains", "info_access", "role_rail"),
-    "Gói & kết nối": ("packs",),
     "Trợ lý AI": ("agent", "agent_groups", "role_hints", "role_tools", "ai_tiers", "ai_role_tiers"),
     "Tự động hoá": ("background",),
     "Dữ liệu": ("vocabulary", "field_defs", "import_retention", "import_mappings", "idempotency_retention"),
-    "Cập nhật phần mềm": ("instance_update",),
 }
 _ADMIN_BY_KEY = {screen.key: screen for screen in (*_STORE_SCREENS, *_ADMIN_SCREENS)}
 _SETTINGS_KEYS = {key for keys in _SETTINGS_GROUPS.values() for key in keys}
@@ -121,6 +115,11 @@ m.workspace(Workspace("settings", "Cài đặt", "gearshape", tuple(
 ), order=99, fixed=True))
 m.workspace(Workspace("admin", "Vận hành", "gearshape.2.fill",
                       tuple(s for s in _ADMIN_BY_KEY.values() if s.key not in _SETTINGS_KEYS), order=100))
+# Gói bật ở đâu, bản mới xem ở đâu: màn Ứng dụng (ADR 0305) — Cài đặt không lặp lại
+m.screens("plugins", (
+    Screen("instance_update", "Cập nhật", "arrow.triangle.2.circlepath", "admin.instance_update", tint="green", pinnable=False, tab_of="plugin_apps",
+           about="Phiên bản của Barista và từng gói đang bật. Có bản mới thì một nút cập nhật cả bộ."),
+), rank=10)
 m.screens("admin", (
     Screen("deliveries", "Sự kiện lỗi", "exclamationmark.triangle.fill", "admin.deliveries", tint="red", group="Hệ thống",
            row_actions=(A("admin.retry_delivery", bind={"delivery_id": "id"}, style="primary"),

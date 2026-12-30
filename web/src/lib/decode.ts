@@ -2,7 +2,9 @@ import { CHART_KINDS } from "./chart";
 import { decodeBrief } from "./brief";
 import { httpsUrl } from "./links";
 import { decodeWord } from "./word";
+import { TILE_STYLES } from "./types";
 import type {
+  TileStyle,
   StudioData,
   ComposerData,
   ComposerKind,
@@ -98,6 +100,9 @@ const stringMap = (v: unknown): Record<string, string> =>
   Object.fromEntries(Object.entries(obj(v)).map(([k, x]) => [k, str(x)]));
 
 const int = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
+
+/** Đường ảnh của chính core (`/v1/…`, không chứa ký tự lạ); khác ⇒ bỏ. */
+const corePath = (x: unknown): string | undefined => (typeof x === "string" && /^\/v1(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+(\?[^\s"'<>]*)?$/.test(x) ? x : undefined);
 
 /** Khối "Trao đổi" (0046 / 0089 / 0115): dung thứ — trường thiếu có mặc định, trường lạ bỏ qua. */
 export function decodeThread(o: Obj): ThreadBlockData {
@@ -730,6 +735,7 @@ function decodeBlockBody(raw: unknown): Block {
         return {
           type: "list",
           title: str(o.title),
+          ...(o.folded === true ? { folded: true } : {}),
           ...(decodeAttach(o.attach) ? { attach: decodeAttach(o.attach)! } : {}),
           items: arr(o.items).map((i) => {
             const io = obj(i);
@@ -746,10 +752,10 @@ function decodeBlockBody(raw: unknown): Block {
           title: str(o.title),
           items: arr(o.items).map((i) => {
             const io = obj(i);
-            return { title: str(io.title), subtitle: optStr(io.subtitle), badge: optStr(io.badge), tone: optStr(io.tone), module: optStr(io.module), logo: optStr(io.logo), open: decodeOpen(io.open),
+            return { title: str(io.title), subtitle: optStr(io.subtitle), badge: optStr(io.badge), tone: optStr(io.tone), module: optStr(io.module), logo: optStr(io.logo), image: corePath(io.image), icon: optStr(io.icon), dot: io.dot === true || undefined, open: decodeOpen(io.open),
                      ...(o.style === "apps" && io.app_id ? { app: decodeAppTile(io) } : {}) };
           }),
-          ...(o.style === "rows" || o.style === "apps" ? { style: o.style } : {}),
+          ...(o.style === "apps" ? { style: "apps" as const } : TILE_STYLES.some((x) => x === o.style) ? { style: o.style as TileStyle } : {}),
         };
       case "prompt":
         return { type: "prompt", mode: str(o.mode), title: str(o.title), placeholder: str(o.placeholder), submit: str(o.submit, "Gửi"), note: str(o.note),
@@ -759,7 +765,7 @@ function decodeBlockBody(raw: unknown): Block {
       case "image": {
         // ảnh (ui.b_image): link ký của kho tệp (http/https) hoặc đường /v1/… của core; khác ⇒ coi như chưa có ảnh (hiện `note`), không vẽ link lạ
         const src = str(o.src);
-        const safe = /^https?:\/\/[^\s"'<>]+$/.test(src) || /^\/v1(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+(\?[^\s"'<>]*)?$/.test(src) ? src : "";
+        const safe = /^https?:\/\/[^\s"'<>]+$/.test(src) ? src : corePath(src) ?? "";
         return { type: "image", src: safe, caption: str(o.caption), alt: str(o.alt), note: str(o.note) };
       }
       case "frame": {

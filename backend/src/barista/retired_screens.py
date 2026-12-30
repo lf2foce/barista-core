@@ -62,7 +62,7 @@ RETIRED: frozenset[str] = frozenset({
 
 
 def off_menu() -> frozenset[str]:
-    """Màn không lên menu ở bản cài này: danh sách trên, và "Bản cài" khi máy chủ không nối đường cập nhật (khách của cloud chung không tự cập nhật được gì — ADR 0304)."""
+    """Màn không lên menu ở bản cài này: danh sách trên, và "Cập nhật" khi máy chủ không nối đường cập nhật (khách của cloud chung không tự cập nhật được gì — ADR 0304)."""
     if not settings.retire_screens:
         return frozenset()
     return RETIRED if settings.updates_dir else RETIRED | {"admin.instance_update"}

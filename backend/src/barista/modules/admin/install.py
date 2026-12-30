@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, ui
 from barista.kernel import approvals, background, company_settings, executor, operator_door, packs, registry, sharing, vocab
 from barista.kernel.principal import system_principal
-from barista.modules.admin.base import _enabled, _first_owner, _forget, _forget_vocab, m
+from barista.modules.admin.base import ACTION_LABEL, SCOPE_LABEL, _enabled, _first_owner, _forget, _forget_vocab, m
 from barista.modules.admin.settings import _setting_label
 
 # ── Gói nghiệp vụ (quyết định 0045) — công ty dùng gói nào; tắt ⇒ menu, nút, công cụ trợ lý của gói đó biến mất, dữ liệu vẫn giữ ──
@@ -517,7 +517,8 @@ def _default_line(i: Any) -> dict[str, Any]:
 
     d = i.data
     what = {"role": d.get("label"), "team": f"@{i.key} {d.get('name', '')}", "grant": f"{presets.role_label(d.get('role', ''))} — "
-            f"{registry.RESOURCES.get(d.get('resource', ''), d.get('resource'))} ({d.get('scope')}: {' '.join(d.get('actions', []))})",
+            f"{registry.RESOURCES.get(d.get('resource', ''), d.get('resource'))} ({', '.join(ACTION_LABEL.get(a) or a for a in d.get('actions', []))}, "
+            f"{(SCOPE_LABEL.get(d.get('scope', '')) or '').lower()})",
             "chain": d.get("label"), "rule": f"{i.key} qua chuỗi {d.get('chain')}", "flow": d.get("name"),
             "vocab": f"{vocab.TERMS[i.key].meaning[:1].upper()}{vocab.TERMS[i.key].meaning[1:]} gọi là “{d.get('label')}”" if i.key in vocab.TERMS else "",
             "setting": f"{_setting_label(i.key)}: {'bật' if d.get('enabled') else 'tắt'}",

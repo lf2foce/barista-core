@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1366 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1367 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -20,10 +20,10 @@
 | `marketing` | Marketing | năng lực | `crm` | `mkt` |
 | `meet` | Gọi video | năng lực | — | `meet` |
 | `mgmt` | Báo cáo quản trị | năng lực | — | `mgmt` |
-| `pay` | Lương & thù lao | năng lực | `directory`, `finance`, `hr` | `pay` |
+| `pay` | Tính lương | năng lực | `directory`, `finance`, `hr` | `pay` |
 | `project` | Dự án | năng lực | — | `project` |
-| `schedule` | Lịch & nguồn lực | năng lực (luôn bật) | — | `schedule` |
-| `talk` | Trao đổi | năng lực | — | `talk` |
+| `schedule` | Lịch làm việc | năng lực (luôn bật) | — | `schedule` |
+| `talk` | Tin nhắn | năng lực | — | `talk` |
 | `timekeeping` | Chấm công | năng lực | `hr` | `timekeeping` |
 | `training` | Đào tạo nội bộ | năng lực | — | `training` |
 | `word` | Văn bản Word | năng lực | — | `word` |
@@ -39,7 +39,7 @@
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/folders.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 74 | 97 | 20 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/folders.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 74 | 98 | 20 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
 | `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 8 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 58 | 39 |
@@ -56,9 +56,9 @@
 | `outbound` | Hộp thư đi | `base` | `outbound` | `modules/outbound.py` | 7 | 2 | 2 |
 | `papers` | Giấy tờ | `base` | `papers` | `modules/papers/` (5 file) | 14 | 21 | 5 |
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 27 | 33 |
-| `pay` | Lương & thù lao | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
+| `pay` | Tính lương | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
-| `schedule` | Lịch & nguồn lực | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
+| `schedule` | Lịch làm việc | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 18 | 21 | 9 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
@@ -516,7 +516,7 @@
 - **Đối tượng:** `parties.party`
 - **Vòng quét:** `parties.end_guardians_of_age`
 
-### `pay` — Lương & thù lao
+### `pay` — Tính lương
 
 - **Mã:** `pay/__init__.py`, `pay/cashflow.py`, `pay/engine.py`, `pay/policy.py`, `pay/runs.py`, `pay/screens.py`, `pay/work.py`
 - **Tài nguyên quyền:** `pay`, `pay.policy`, `pay.slips`
@@ -530,7 +530,7 @@
 
 - **Tài nguyên quyền:** —
 
-### `schedule` — Lịch & nguồn lực
+### `schedule` — Lịch làm việc
 
 - **Mã:** `schedule/__init__.py`, `schedule/calendar.py`, `schedule/ical.py`, `schedule/imported.py`, `schedule/outside.py`, `schedule/rrule.py`, `schedule/view.py`
 - **Tài nguyên quyền:** `schedule`, `schedule.details`

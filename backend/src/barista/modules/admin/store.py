@@ -5,22 +5,27 @@ from typing import Any
 from uuid import UUID
 
 from barista.api import Ctx, Input, NoInput, NotFound, field, ui
-from barista.kernel import alerts, clock, executor, pack_catalog, packs, registry
+from barista.api import __version__ as CORE_VERSION
+from barista.kernel import alerts, clock, executor, loader, pack_art, pack_catalog, packs, plugins, registry
 from barista.modules.admin.base import GrantQuery, _enabled, m, members_with_grant
 from barista.modules.admin.install import _blockers, _default_line, _plan
 
 # ── Chợ gói (0059): thẻ từng gói → xem gói gồm gì, bật sẽ thêm gì, rồi bật. App chỉ vẽ thẻ do server mô tả. ──
 
-KIND_LABEL = {"core": "Lõi", "capability": "Năng lực dùng chung", "industry": "Nghiệp vụ ngành", "company": "Riêng công ty"}
+KIND_LABEL = {"core": "Lõi", "capability": "Ngành nào cũng dùng", "industry": "Theo ngành", "company": "Riêng công ty"}
 
 
-def _pack_screens(pack: str) -> list[str]:
+def _pack_screens(pack: str) -> list[dict[str, Any]]:
     """Màn của gói = màn có truy vấn thuộc module của gói (đọc menu do server mô tả — không khai lại ở đây)."""
     from barista.workspaces import workspaces
 
-    return [f"{w.title} › {sc.title}" for w in workspaces() for sc in w.screens
-            if registry.MODULE_PACK.get(sc.query.split(".")[0]) == pack and registry.OPS[sc.query].kind == "query"
-            and not registry.operator_command(sc.query)]   # màn của nhà vận hành (0193) không giới thiệu cho khách
+    seen: dict[str, dict[str, Any]] = {}
+    for w in workspaces():
+        for sc in w.screens:
+            if registry.MODULE_PACK.get(sc.query.split(".")[0]) == pack and sc.in_menu and registry.OPS[sc.query].kind == "query" \
+                    and not registry.operator_command(sc.query):   # màn của nhà vận hành (0193) không giới thiệu cho khách
+                seen.setdefault(sc.title, {"title": sc.title, "icon": sc.icon, "module": sc.query.split(".")[0]})
+    return list(seen.values())
 
 
 @m.query("pack_store", resource="core.admin", title="Gói & ứng dụng")
@@ -34,17 +39,16 @@ async def pack_store(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for key, pk in registry.PACKS.items():
         if key in hidden:
             continue
-        label, desc = pk.title, pk.description
         # gói cần mà công ty chưa bật thì bật KÈM (0157) — chỉ khi công ty chưa có quyền dùng gói cần đó thì mới "Cần …"
         no_right = [registry.pack_title(r) for r in registry.pack_order(key)[:-1] if r not in on and r not in allowed_]
         badge, tone = (("Luôn bật", "muted") if key in fixed else ("Đang bật", "ok") if key in on
                        else ("Liên hệ để mở", "muted") if key not in allowed_      # gói trả tiền: nhà cung cấp cấp quyền
                        else (f"Cần {', '.join(no_right)}", "muted") if no_right else ("Có sẵn", "accent"))
-        # ``state``: trạng thái máy đọc (màn "Kết nối & kỹ năng" chia nhóm theo nó — ADR 0261), không đọc theo chữ trên nhãn
+        # ``state``: trạng thái máy đọc (màn Ứng dụng xếp theo nó — ADR 0305), không đọc theo chữ trên nhãn
         state = "on" if key in on else "locked" if key not in allowed_ or no_right else "available"
         tiles[pk.kind].append(
-            {"title": label, "subtitle": desc, "badge": badge, "tone": tone, "module": registry.pack_module(key),   # biểu tượng + màu thẻ = của module khai gói (ModuleStyle)
-             "open": {"query": "admin.pack_info", "input": {"pack": key}}, "state": state, "kind": pk.kind})
+            {"title": pk.title, "subtitle": pk.tagline or pk.description, "badge": badge, "tone": tone, "module": registry.pack_module(key), **pack_art.image(key),
+             "open": {"query": "admin.pack_info", "input": {"pack": key}}, "state": state, "kind": pk.kind, "pack": key})
     titles = {"company": "Riêng của công ty bạn", "industry": "Nghiệp vụ theo ngành", "capability": "Năng lực dùng chung — ngành nào cũng dùng", "core": "Lõi"}
     # gói bán được nhưng CHƯA có mã trên bản cài (0163): chỉ thẻ chữ — không thao tác, không màn; bấm ⇒ trang mô tả (``admin.catalog_pack``)
     absent = [{"title": c.title, "subtitle": c.description, "badge": "Chưa có trên bản cài · Liên hệ", "tone": "warn",
@@ -245,47 +249,53 @@ async def pack_info(ctx: Ctx, inp: PackRef) -> dict[str, Any]:
     allowed = await packs.entitled(ctx.conn, ctx.p.tenant_id)
     no_right = [registry.pack_title(p) for p in extras if p not in allowed]
     fixed = inp.pack in registry.always_on()
-    state = "Luôn bật" if fixed else "Đang bật" if inp.pack in on else "Chưa bật"
-    blocks: list[dict[str, Any]] = [ui.b_callout("ok" if inp.pack in on else "muted", f"{state} · {KIND_LABEL.get(registry.pack_kind(inp.pack), '')}",
-                                                 desc + (f". Sẽ bật kèm: {', '.join(registry.pack_title(p) for p in extras)}" if extras and inp.pack not in on else ""))]
+    pk = registry.PACKS[inp.pack]
     screens = _pack_screens(inp.pack)
+    home = plugins.homes(ctx).get(inp.pack) if inp.pack in on else None
+    state = {"badge": "Luôn bật", "tone": "muted"} if fixed else {"badge": "Đang bật", "tone": "ok"} if inp.pack in on and not home else {}   # có nút Mở là đủ biết đang bật
+    along = ", ".join(registry.pack_title(p) for p in (extras if inp.pack not in on else pk.requires))
+    facts = [("Nhóm", KIND_LABEL.get(pk.kind, "")), ("Phiên bản", loader.outside_versions().get(inp.pack, CORE_VERSION)),
+             ("Màn hình", str(len(screens)) if screens else ""), ("Sẽ bật kèm" if inp.pack not in on else "Dùng cùng", along)]
+    blocks: list[dict[str, Any]] = [
+        ui.b_tiles([{"title": label, "subtitle": pk.tagline, **state, "module": registry.pack_module(inp.pack), **pack_art.image(inp.pack),
+                     **({"open": {"query": home, "input": {}}} if home else {})}], style="hero"),
+        ui.b_tiles([{"title": v, "subtitle": k} for k, v in facts if v], style="facts")]
+    if pictures := pack_art.shots(inp.pack):
+        blocks.append(ui.b_tiles([{"title": f"Màn hình {n} của {label}", **p} for n, p in enumerate(pictures, 1)], style="shots"))
+    blocks.append(ui.b_text(desc.rstrip(".") + "."))
     if screens:
-        blocks.append(ui.b_list([{"title": t} for t in screens], "Màn hình của gói"))
-    blocks.append(ui.b_list([_default_line(i) for i in todo] or [{"title": "Không có gì mới — mặc định của gói đã cài đủ", "tone": "ok"}],
-                            ("Khi bật sẽ thêm" if inp.pack not in on else "Mặc định mới chưa cài") + f" ({len(todo)})"))
-    blocks += [ui.b_list([_default_line(i) for i in per_pack[p]], f"Bật kèm “{registry.pack_title(p)}” sẽ thêm ({len(per_pack[p])})") for p in extras if per_pack[p]]
+        blocks.append(ui.b_tiles(screens, "Bên trong có gì", style="parts"))
+    if todo:
+        blocks.append(ui.b_list([_default_line(i) for i in todo], ("Khi bật sẽ thêm" if inp.pack not in on else "Mặc định mới chưa cài") + f" ({len(todo)})", folded=True))
+    blocks += [ui.b_list([_default_line(i) for i in per_pack[p]], f"Bật kèm “{registry.pack_title(p)}” sẽ thêm ({len(per_pack[p])})", folded=True) for p in extras if per_pack[p]]
     if removed:
-        blocks.append(ui.b_list([{**_default_line(i), "tone": "muted"} for i in removed], "Công ty đã gỡ — giữ nguyên, không cài lại"))
+        blocks.append(ui.b_list([{**_default_line(i), "tone": "muted"} for i in removed], "Công ty đã gỡ — giữ nguyên, không cài lại", folded=True))
     if newer:
         blocks.append(ui.b_list([{**_default_line(i), "subtitle": "Có bản mới của mẫu — bấm Cập nhật để thêm phiên bản mới (hồ sơ đang mở giữ bản cũ)",
                                   "tone": "accent"} for i in newer], "Mẫu có bản mới"))
     blockers = await _blockers(ctx, inp.pack) if inp.pack in on and not fixed else []
     users = [p.title for k, p in registry.PACKS.items() if inp.pack in p.requires and k in on]
     if inp.pack in on and not fixed:
-        why = ([f"Gói đang bật cần nó: {', '.join(users)}"] if users else []) + blockers
-        blocks.append(ui.b_callout("warn" if why else "muted", "Chưa tắt được" if why else "Khi tắt",
-                                   "Còn việc / tiền chưa xử lý — xử lý xong mới tắt được (dữ liệu không bị bỏ dở)." if why else
-                                   "Màn hình, nút và công cụ trợ lý của gói ẩn đi; hồ sơ quy trình bám đối tượng của gói ẩn theo; dữ liệu giữ "
-                                   "nguyên, bật lại là thấy lại.", facts=why))
+        if why := ([f"Gói đang bật cần nó: {', '.join(users)}"] if users else []) + blockers:
+            blocks.append(ui.b_callout("warn", "Chưa tắt được", "Còn việc / tiền chưa xử lý — xử lý xong mới tắt được (dữ liệu không bị bỏ dở).", facts=why))
     actions = []
     if not fixed and inp.pack not in on and inp.pack not in allowed:
         blocks.insert(1, ui.b_callout("accent", "Liên hệ để mở gói", "Công ty chưa có quyền dùng gói này. Nhà cung cấp mở gói sau khi thống nhất "
-                                                                     "phí — mở xong, bấm Bật gói ở đây."))
+                                                                     "phí — mở xong, bấm Bật ở đây."))
     elif not fixed and inp.pack not in on and no_right:
         blocks.insert(1, ui.b_callout("accent", "Liên hệ để mở gói kèm", f"Gói này cần bật kèm {', '.join(no_right)} nhưng công ty chưa có quyền dùng. "
-                                                                         "Nhà cung cấp mở gói rồi bấm Bật gói ở đây — chưa bật gì cả."))
+                                                                         "Nhà cung cấp mở gói rồi bấm Bật ở đây — chưa bật gì cả."))
     elif not fixed and inp.pack not in on:
-        actions.append(ui.act("admin.set_pack", "Bật gói", {"pack": inp.pack, "enabled": True}, "primary"))
+        actions.append(ui.act("admin.set_pack", "Bật", {"pack": inp.pack, "enabled": True}, "primary"))
     elif fixed and todo and inp.pack != "base":   # luôn bật: không bật / tắt, chỉ còn việc cài phần mặc định thiếu
         actions.append(ui.act("admin.set_pack", "Cài phần mặc định còn thiếu", {"pack": inp.pack, "enabled": True}, "primary"))
     elif inp.pack in on and not fixed:
         if todo:
             actions.append(ui.act("admin.set_pack", "Cài phần mặc định còn thiếu", {"pack": inp.pack, "enabled": True}, "primary"))
         if not (blockers or users):
-            actions.append(ui.act("admin.set_pack", "Tắt gói", {"pack": inp.pack, "enabled": False}, "destructive"))
+            actions.append(ui.act("admin.set_pack", "Tắt", {"pack": inp.pack, "enabled": False}, "destructive"))
     actions += [ui.act("admin.upgrade_flow", f"Cập nhật mẫu “{i.data['name']}”", {"key": i.key}) for i in newer]
-    return ui.card(label, blocks, subtitle="Gói đang bật" if inp.pack in on else "Xem trước khi bật — chưa thay đổi gì",
-                   icon="square.stack.3d.up", actions=actions)
+    return ui.card(label, blocks, icon="square.stack.3d.up", actions=actions)
 
 
 class FlowKey(Input):

@@ -90,6 +90,15 @@ describe("decode dung thứ", () => {
     expect(b.items[1]?.title).toBe("5");                                  // cùng luật str() của mọi khối
     expect(b.items[1]?.open).toBeUndefined();
   });
+  it("lưới ứng dụng: ảnh chỉ nhận đường của core, chấm đỏ, kiểu vẽ lạ ⇒ ô thường", () => {
+    const tiles = (style: string, item: object) => decodeBlock({ type: "tiles", title: "", style, items: [{ title: "Spa", ...item }] });
+    const b = tiles("home", { image: "/v1/pack-art/spa/icon?v=0a1b", dot: true });
+    expect(b).toMatchObject({ style: "home", items: [{ image: "/v1/pack-art/spa/icon?v=0a1b", dot: true }] });
+    const odd = tiles("chưa-biết", { image: "https://la.example/x.png" });
+    if (odd.type !== "tiles") throw new Error("không phải tiles");
+    expect(odd.style).toBeUndefined();
+    expect(odd.items[0]?.image).toBeUndefined();
+  });
 });
 
 describe("thẻ gọn (0094)", () => {

@@ -35,7 +35,8 @@ from barista.api import (
 from barista.api import __version__ as API_VERSION
 
 Pack("mgmt", "Báo cáo quản trị",
-     "Menu báo cáo cho ban giám đốc: bảng điều khiển do gói ngành góp (vd Doanh thu, Hoa hồng, Dòng tiền) cộng dashboard tự tạo đưa vào menu",
+     "Các bảng điều khiển dành cho ban giám đốc: doanh thu, hoa hồng, dòng tiền và những bảng công ty tự tạo, gom vào một menu",
+     tagline="Bảng điều khiển cho ban giám đốc",
      kind="capability",
      grants=(("admin", "mgmt", "all", "read manage"), ("director", "mgmt", "all", "read manage")))
 

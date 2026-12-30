@@ -37,6 +37,7 @@ from barista.kernel import (
     live,
     oauth,
     oidc,
+    pack_art,
     packs,
     principal,
     push,
@@ -439,6 +440,16 @@ def _check_bridge_op(p: principal.Principal, module: str, name: str, kind: str) 
     if op.module != module and (name not in registry.FRAME_OPS or not any(name in u.uses for u in registry.APP_UIS.values() if u.module == module)):
         raise HTTPException(403, f"Khung giao diện của {module} không được gọi thao tác của {op.module}")
     return op
+
+
+@app.get("/v1/pack-art/{pack}/{name}")
+async def pack_art_image(pack: str, name: str, request: Request, x_dev_user: DevUser = None, x_tenant_id: TenantId = None) -> Response:
+    """Icon, ảnh màn hình của một gói (``kernel/pack_art.py``). Đường có mã nội dung (``?v=``) ⇒ trình duyệt giữ lâu; ``private`` vì phải đăng nhập mới đọc được."""
+    await current(x_dev_user, x_tenant_id, request, apps=False)
+    data = pack_art.content(pack, name)
+    if data is None:
+        raise HTTPException(404, "Gói này chưa có hình đó")
+    return Response(content=data, media_type="image/webp", headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @app.get("/v1/app-frames/{module}/{key}")

@@ -11,6 +11,7 @@ import { usePage } from "@/hooks/use-page";
 import { undoOfOutput } from "@/lib/autonomy";
 import { saveBlob } from "@/lib/download";
 import { menuChanged, resultView } from "@/lib/form";
+import { cn } from "@/lib/utils";
 import type { ImportReport } from "@/lib/types";
 import { cardId, useDesk, type FormRequest, type ImportRequest, type PageRequest } from "@/components/desk/desk-context";
 import { FormBody } from "./form-body";
@@ -102,13 +103,14 @@ function PageDialog({ req }: { req: PageRequest }) {
   });
   useReloadAfterChild(reload, req.id);
   const guard = useOpenGuard(() => closePage(req.id));
+  const app = page?.kind === "card" && page.blocks[0]?.type === "tiles" && page.blocks[0].style === "hero";   // trang của một ứng dụng tự mang tên cạnh icon
   if (card) return null;
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="flex max-h-[90vh] min-h-[50vh] flex-col sm:max-w-3xl" showCloseButton
         onMouseDownCapture={guard.onMouseDownCapture}>
         <DialogHeader>
-          <DialogTitle className="t20 pr-8">{page?.title || req.title || "Chi tiết"}</DialogTitle>
+          <DialogTitle className={cn("t20 pr-8", app && "sr-only")}>{page?.title || req.title || "Chi tiết"}</DialogTitle>
           <DialogDescription className="sr-only">Chi tiết đọc đúng quyền của bạn</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">

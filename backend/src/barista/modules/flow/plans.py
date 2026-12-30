@@ -582,7 +582,7 @@ async def plan(ctx: Ctx, inp: PlanRef) -> dict[str, Any]:
         *([ui.b_list([{"title": r["title"], "subtitle": f"Nhờ {r['team']}" + (f" · hạn {r['due_on']:%d/%m}" if r["due_on"] else ""),
                        "badge": "Chờ nhận", "tone": "warn"} for r in pending], "Đang nhờ phòng khác")] if pending else []),
         ui.b_list(items or [{"title": "Chưa có việc", "subtitle": ""}], title),
-        *([ui.b_tiles(by_team, "Theo phòng", rows=True)] if len(by_team) > 1 else []),   # hàng gọn, sau danh sách việc
+        *([ui.b_tiles(by_team, "Theo phòng", style="rows")] if len(by_team) > 1 else []),   # hàng gọn, sau danh sách việc
         *([talk] if talk else []),
         *([kept] if kept else []),
     ], subtitle=f"{PLAN_STATUS[p['status']]} · phụ trách {p['owner'] or '—'}" + (f" · hạn gốc chốt {p['baseline_at'].astimezone(zone()):%d/%m/%Y}" if p["baseline_at"] else ""),

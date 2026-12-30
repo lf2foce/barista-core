@@ -960,10 +960,14 @@ class Pack:
     # GÓI DÙNG NGAY (ADR 0299, api 2.34): công ty MỚI được bật sẵn gói này nếu bản cài có nó (``operator.create_company``; có cờ bỏ qua). Công ty đang chạy không đổi gì.
     # Chỉ cho gói mà ai cũng dùng từ ngày đầu (văn phòng): không tự liên hệ ai, không tự tốn tiền
     starter: bool = False
+    # CÂU NGẮN dưới tên gói ở màn Ứng dụng (ADR 0305, api 2.48): gói làm được gì, một dòng. ``description`` là đoạn đầy đủ ở trang của gói
+    tagline: str = ""
 
     def __post_init__(self) -> None:
         if self.key in PACKS:
             raise ValueError(f"gói {self.key} khai hai lần")
+        if len(self.tagline) > TAGLINE_MAX:
+            raise ValueError(f"gói {self.key}: câu ngắn dài quá {TAGLINE_MAX} ký tự")
         for role, keys in self.rail.items():
             if not KEY.fullmatch(role) or not keys or len(keys) > RAIL_MAX or len(set(keys)) != len(keys) or not all(WORKSPACE_KEY.fullmatch(k) for k in keys):
                 raise ValueError(f"gói {self.key}: thanh bên của vai {role!r} phải là 1–{RAIL_MAX} khoá phân hệ khác nhau (chữ thường, gạch dưới)")
@@ -981,6 +985,7 @@ class Pack:
 
 
 PACKS: dict[str, Pack] = {}
+TAGLINE_MAX = 60   # vừa một dòng dưới tên gói ở màn Ứng dụng
 RAIL_MAX = 6   # số phân hệ tối đa một vai có trên thanh bên (gói khai hoặc công ty đặt) — thanh bên là để GỌN; phần còn lại ở "Tất cả mục"
 
 

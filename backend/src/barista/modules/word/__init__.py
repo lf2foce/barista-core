@@ -60,7 +60,8 @@ from barista.modules.word import revisions as rv
 log = logging.getLogger("barista.word")
 
 Pack("word", "Văn bản Word",
-     "Mở file Word ngay trong app, sửa đơn giản đúng trình bày gốc, lưu từng phiên bản, tải lại file Word hoặc xem bản in PDF",
+     "Mở file Word ngay trong Barista, sửa mà vẫn giữ đúng trình bày gốc, lưu từng phiên bản, tải lại file hoặc xem bản in",
+     tagline="Mở, sửa file Word và xem bản in",
      kind="capability", starter=True)
 m = Module("word", "Văn bản Word", pack="word")
 

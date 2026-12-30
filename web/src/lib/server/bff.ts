@@ -81,7 +81,8 @@ export function serverTiming(upstream: string | null, bff: BffTiming = {}): stri
   return [upstream?.trim() ?? "", ...own].filter(Boolean).join(", ");
 }
 
-/** Header trả về trình duyệt: chỉ loại nội dung / tên file + số đo thời gian; không đệm, không cache (stream NDJSON / SSE chạy thẳng). */
+/** Header trả về trình duyệt: chỉ loại nội dung / tên file + số đo thời gian; không đệm, không cache (stream NDJSON / SSE chạy thẳng),
+ *  trừ thứ core nói không bao giờ đổi (`immutable` — icon của gói, đường mang mã nội dung). */
 export function downstreamHeaders(upstream: Headers, timing?: BffTiming): Headers {
   const h = new Headers();
   // nosniff: tệp người dùng gửi (trao đổi — 0115) giữ đúng kiểu server đã nhận diện, trình duyệt không đoán lại thành HTML
@@ -93,7 +94,8 @@ export function downstreamHeaders(upstream: Headers, timing?: BffTiming): Header
   }
   const st = serverTiming(upstream.get("server-timing"), timing);
   if (st) h.set("server-timing", st);
-  h.set("cache-control", "no-store, no-transform");
+  const kept = upstream.get("cache-control") ?? "";
+  h.set("cache-control", /^private\b.*\bimmutable\b/.test(kept) ? kept : "no-store, no-transform");
   h.set("x-accel-buffering", "no");
   return h;
 }

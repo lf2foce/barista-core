@@ -24,7 +24,9 @@ from barista.api import Ctx, Hints, InfoGroup, Module, NotFound, OnboardStep, Pa
 
 # Gói 'crm' tự khai (0069, 0110): năng lực dùng chung — ngành nào cũng có khách, lead, chăm sóc, lịch hẹn. Phần ngành cắm vào qua điểm cắm ``crm.*``.
 Pack("crm", "Khách hàng",
-     "Khách, lead, chăm sóc, lịch hẹn, chia lead và hạn xử lý — dùng được cho mọi ngành",
+     "Từ lúc khách để lại thông tin tới lúc thành khách quen: chia khách cho nhân viên, nhắc gọi đúng hạn, ghi lại mọi lần chăm sóc và "
+     "lịch hẹn",
+     tagline="Khách, lead, chăm sóc và lịch hẹn",
      kind="capability",
      requires=("directory", "schedule"),   # lịch hẹn nằm trên lịch chung (0158): giờ + người ở schedule, phần nghiệp vụ ở crm.appointments
      # ngày chuyển (ADR 0263): lead nạp từ hệ cũ nằm ĐỖ (0185) — chưa có lệnh kích hoạt hàng loạt ⇒ việc tay trong danh sách, không bịa bước tự chạy

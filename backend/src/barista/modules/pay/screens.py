@@ -16,7 +16,7 @@ def _say_anomalies(o: Any) -> list[Line | None]:
             line("warn", f"{n} việc lương cần xử lý", "Thiếu mức, thiếu loại hợp đồng, phiếu dừng, quy tắc chờ xác minh") if n else None]
 
 
-m.workspace(Workspace("pay", "Lương & thù lao", "banknote", (
+m.workspace(Workspace("pay", "Tính lương", "banknote", (
     # màn ĐỐI TƯỢNG của chính người xem (không phải hộp việc): mỗi người thấy phiếu đã chốt của mình, mở ra là phiếu (dùng được trên điện thoại)
     Screen("pay_my", "Phiếu lương", "doc.text", "pay.my_slips", tint="green",
            row_click="open", open=Open("pay.slip", {"slip_id": "id"}, "Phiếu lương")),

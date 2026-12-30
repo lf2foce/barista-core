@@ -313,7 +313,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
             <IconTile icon={st.icon} tint={st.tint} />
             <div className="min-w-0 flex-1">
               <h3 className="t16 truncate">{st.title}</h3>
-              <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p>
+              {(ownSub ?? sub) !== st.title ? <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p> : null}
             </div>
             </div>
             <div ref={setTools} className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden @min-[760px]:col-span-1 @min-[760px]:col-start-2 @min-[760px]:row-start-1 @min-[760px]:justify-end" />

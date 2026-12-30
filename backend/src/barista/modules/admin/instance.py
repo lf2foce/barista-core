@@ -44,7 +44,7 @@ def _changes(up: dict[str, Any]) -> list[tuple[str, str, str, str]]:
     return [(k, title, have, new if new != have else "") for k, title, have, new in out]
 
 
-@m.query("instance_update", resource="core.admin", title="Bản cài")
+@m.query("instance_update", resource="core.admin", title="Cập nhật")
 async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Barista và từng gói công ty đang bật ở phiên bản nào, bản mới gồm những gì; một nút cập nhật cho cả bộ. Bản cài nhiều công ty / không bật nút: chỉ xem."""
     up = _update()
@@ -61,7 +61,7 @@ async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         "managed": lambda: ui.b_callout("ok", "Nhà vận hành cập nhật", ""),
     }[up["state"]]()
     return ui.table(sorted(rows, key=lambda r: not r["new"]), [ui.col("name", "Tên", width=280), ui.col("current", "Đang dùng", width=140), ui.col("new", "Bản mới", width=140)],
-                    title="Bản cài", header=[head], note=f"Máy chủ kiểm lúc {up['checked']}" if up["checked"] else "")
+                    title="Cập nhật", header=[head], note=f"Máy chủ kiểm lúc {up['checked']}" if up["checked"] else "")
 
 
 @m.command("request_update", purpose="Cập nhật Barista và các gói trên máy chủ này lên bản mới — máy chủ tự kiểm chữ ký rồi cài trong vài phút.",

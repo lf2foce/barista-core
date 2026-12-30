@@ -34,8 +34,9 @@ OBSERVED_IP: contextvars.ContextVar[str | None] = contextvars.ContextVar("timeke
 Pack(
     "timekeeping",
     "Chấm công",
-    "Chấm công vào / ra kiểm theo IP văn phòng (gắn cờ, không từ chối), giờ làm cố định, bảng công tính từ giờ chấm, nghỉ phép có sổ phép, làm thêm "
-    "giờ có duyệt và trần, ngày lễ theo luật lao động, chốt bảng công theo tháng và người lao động xác nhận — đẩy công đã chốt sang Lương",
+    "Nhân viên chấm vào, chấm ra ngay trên điện thoại hay máy tính. Bảng công tự tính từ giờ chấm, có đơn nghỉ phép, làm thêm và ngày lễ "
+    "theo luật. Cuối tháng mỗi người xác nhận bảng công của mình rồi công chuyển sang Tính lương",
+    tagline="Vào, ra, nghỉ phép và bảng công",
     kind="capability",
     requires=("hr",),
     roles={

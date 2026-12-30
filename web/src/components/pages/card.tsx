@@ -1,7 +1,7 @@
 "use client";
 
 import { BriefView } from "@/components/desk/brief";
-import { Check, MessagesSquare, Sparkles } from "lucide-react";
+import { Check, ChevronDown, LayoutGrid, MessagesSquare, Sparkles } from "lucide-react";
 import type { ChartData } from "@/lib/chart";
 import type { Block } from "@/lib/types";
 import { ChartCard, ChartGrid } from "@/components/blocks/chart";
@@ -10,7 +10,6 @@ import { fillSpans, isGridRow, layoutRows, type Placed } from "@/lib/layout";
 import { layoutOf } from "@/lib/arrange";
 import { DesignProvider } from "./block-panel";
 import type { Selection } from "./dashboard-editor";
-import { LayoutGrid } from "lucide-react";
 import { api } from "@/lib/api";
 import { formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
@@ -22,7 +21,8 @@ import { TimelineBlock } from "@/components/blocks/timeline";
 import { PickerBlock } from "@/components/blocks/picker";
 import { ImageBlock } from "@/components/blocks/image-block";
 import { AppFrameBlock } from "@/components/blocks/app-frame";
-import { Callout, ListBlock, StageList, StepStrip, TilesBlock } from "@/components/blocks/misc";
+import { Callout, ListBlock, StageList, StepStrip } from "@/components/blocks/misc";
+import { HeroTile, TilesBlock } from "@/components/blocks/tiles";
 import { FindingCard } from "@/components/blocks/finding";
 import { RecordFilesBlock } from "@/components/blocks/record-files";
 import { ThreadBlock } from "@/components/blocks/thread";
@@ -159,7 +159,17 @@ function segments(blocks: Block[], dash = false): Segment[] {
   return out;
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, folded, children }: { title: string; folded?: boolean; children: React.ReactNode }) {
+  if (folded)
+    return (
+      <details className="group/fold border-t border-hairline pt-3">
+        <summary className="t14m flex cursor-pointer list-none items-center justify-between gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          {title}
+          <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/fold:rotate-180" aria-hidden />
+        </summary>
+        <div className="pt-3">{children}</div>
+      </details>
+    );
   return (
     <section className="flex flex-col gap-2">
       {title ? <h3 className="t16">{title}</h3> : null}
@@ -265,7 +275,10 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   const editMenu = dash && onChanged ? (
     <EditMenu onHand={arrange ? () => setEditing({ selected: null }) : undefined} onAsk={onAskEdit} share={page.dash?.share} onChanged={onChanged} />
   ) : null;
-  const top = dash ? (
+  // trang của một ứng dụng: khối đầu mang icon + tên + nút của trang, không lặp phụ đề và hàng nút phía trên
+  const lead = page.blocks[0];
+  const hero = lead?.type === "tiles" && lead.style === "hero" ? lead.items[0] : undefined;
+  const top = hero ? <HeroTile tile={hero} onClose={onClose}>{pageButtons}{removeButtons}</HeroTile> : dash ? (
     <>
       {tools && editMenu ? createPortal(editMenu, tools) : null}
       <DashHead page={page} title={!tools} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
@@ -299,7 +312,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
     <SourcesGathered value={dash}>
     <div className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
       {top}
-      {segments(page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
+      {segments(hero ? page.blocks.slice(1) : page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
         if (solo) return <EditFrame key={i} edit={solo.edit} onChanged={onChanged}><ChartCard block={solo} /></EditFrame>;
         if (row) {
           // hàng chỉ gồm ô số ⇒ xếp bằng flex-wrap (mỗi ô ≥ 170px): hẹp thì xuống hàng, KHÔNG cắt số / nhãn; hàng có biểu đồ ⇒ lưới 12 cột
@@ -369,7 +382,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               );
             }
             return (
-              <Section key={i} title={b.title}>
+              <Section key={i} title={b.title} folded={b.folded}>
                 <ListBlock
                   items={b.items}
                   // mục trỏ tới cả một màn (không tham số, vd "Sức khoẻ dữ liệu" → Khách & lead) ⇒ mở màn đó trên khung làm việc;
@@ -384,7 +397,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
           case "tiles":
             return b.style === "apps" ? <AppTiles key={i} title={b.title} items={b.items} onChanged={onChanged} /> : (
               <Section key={i} title={b.title}>
-                <TilesBlock items={b.items} rows={b.style === "rows"} onOpen={(q, input, title) => desk.openPage(q, input, title)} />
+                <TilesBlock items={b.items} style={b.style} onOpen={(q, input, title) => desk.openPage(q, input, title)} />
               </Section>
             );
           case "text":

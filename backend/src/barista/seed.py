@@ -916,7 +916,7 @@ async def main(reset: bool, profile: str, upgrade: bool = False, extra_packs: tu
         if profile == "pay-demo":   # gói Lương (0150): dịch vụ (lượt, Excel), văn phòng (chấm công IP) + công ty mẫu của gói ngành đã cài
             from barista.seed_pay import OFFICE_DOMAIN, SERVICE_DOMAIN, seed_pay
             got = await seed_pay()
-            print(f"OK: Lương & thù lao mẫu · {got['service']['imported']} dòng lượt dịch vụ nhập Excel · "
+            print(f"OK: Tính lương mẫu · {got['service']['imported']} dòng lượt dịch vụ nhập Excel · "
                   f"kỳ nháp (cộng tác viên chờ kế toán xác minh quy tắc 10%) + kỳ chạy bóng · đăng nhập dev: luong (phụ trách lương) / ketoan / "
                   f"giamdoc @{SERVICE_DOMAIN}; người được trả: ktvlan, ktvmai · VĂN PHÒNG "
                   f"@{OFFICE_DOMAIN}: chấm công theo IP, {got['office']['closed']} bảng công tháng trước đã chốt — nhansu (Nhân sự), truongkd (trưởng đội), "

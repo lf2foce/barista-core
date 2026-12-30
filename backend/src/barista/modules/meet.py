@@ -47,12 +47,13 @@ from barista.config import settings
 from barista.kernel import registry
 
 Pack("meet", "Gọi video",
-     "Cuộc gọi gắn vào hồ sơ / khách / phòng trao đổi, dùng Google Meet hoặc Zoom sẵn có của công ty; ghi lại ai đã bấm tham gia",
+     "Mở cuộc gọi ngay từ hồ sơ khách hay phòng nhắn tin, bằng Google Meet hoặc Zoom công ty đang dùng, và lưu lại ai đã tham gia",
      grants=(("admin", "meet", "all", "read write"), ("admin", "meet.settings", "all", "read manage"),
              ("director", "meet", "all", "read write"), ("director", "meet.settings", "all", "read manage"),
              ("office", "meet", "team", "read write"), ("staff", "meet", "team", "read write"),
              ("team_lead", "meet", "team", "read write"), ("sale", "meet", "own", "read write"),
              ("sales_admin", "meet", "team", "read write"), ("coordinator", "meet", "team", "read write"),),
+     tagline="Họp ngay trong hồ sơ hoặc phòng nhắn tin",
      kind="capability",
      rules="""- CUỘC GỌI (meet): danh sách người tham dự chỉ là những người đã BẤM nút trong app, không chứng minh họ ở trong cuộc gọi và không có người vào thẳng bằng link. Khi nói về
   ai đã dự, nói rõ "theo lần bấm" và đừng suy ra số phút. Xác nhận người tham dự (meet.confirm_attendance) chỉ soạn thành thẻ để người bấm, không tự kết luận ai đã dự.

@@ -38,13 +38,14 @@ from barista.api import (
 
 # Gói 'training' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
 Pack("training", "Đào tạo nội bộ",
-     "Khoá học dựng từ tài liệu đang hiệu lực, câu hỏi trích nguyên văn (trợ lý soạn, người duyệt), giao bài theo đội, chấm điểm — ngành nào cũng dùng",
+     "Biến tài liệu công ty thành khoá học: trợ lý soạn câu hỏi, người phụ trách duyệt, giao cho từng đội rồi chấm điểm",
      grants=(("admin", "training", "all", "read write"), ("admin", "training.manage", "all", "read write"),
              ("director", "training", "all", "read write"), ("director", "training.manage", "all", "read write"),
              ("office", "training", "own", "read write"), ("staff", "training", "own", "read write"),),
      hints={"sale": Hints(suggest=(("training.my", "Kiểm tra giúp tôi bài đào tạo đang có: hỏi từng câu"),)),
             "team_lead": Hints(suggest=(("training.progress", "Ai trong đội chưa đạt bài đào tạo?"),))},
      tools={"sale": ("training.my",), "team_lead": ("training.progress",), "office": ("training.my",), "staff": ("training.my",)},   # 0218
+     tagline="Khoá học soạn từ tài liệu công ty",
      kind="capability",
      rules="""- ĐÀO TẠO: hỏi bài của tôi ⇒ training__my; người dùng muốn được KIỂM TRA bài ⇒ training__take lấy các câu chưa trả lời, hỏi TỪNG câu
   (đọc đủ lựa chọn A/B/C/D), người dùng chọn xong mới gọi training__answer (choice: A=0, B=1…); KHÔNG nói đáp án hay gợi ý trước khi họ chọn.

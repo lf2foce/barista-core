@@ -102,16 +102,16 @@ async def test_a_new_company_has_schedule_on_with_its_defaults_and_no_pack_row()
     assert next(c for c in cols if c["key"] == "status")["labels"]["always"] == "Luôn bật"
     store = await q(admin, "admin.pack_store")
     cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-    assert cards["Lịch & nguồn lực"]["badge"] == "Luôn bật"
+    assert cards["Lịch làm việc"]["badge"] == "Luôn bật"
     info = await q(admin, "admin.pack_info", pack="schedule")
-    assert info["blocks"][0]["title"].startswith("Luôn bật")
+    assert info["blocks"][0]["items"][0]["badge"] == "Luôn bật"
     assert not any(a["command"] == "admin.set_pack" and not a["preset"]["enabled"] for a in info["actions"])   # không có nút Tắt
 
 
 async def test_turning_an_always_on_pack_off_is_refused_with_a_clear_message_and_nothing_changes() -> None:
     tid, admin = await _company("finance")
     r = await executor.run(admin, "admin.set_pack", {"pack": "schedule", "enabled": False})
-    assert r.status == "invalid" and r.error == "Gói “Lịch & nguồn lực” luôn bật cho mọi công ty — không tắt được", r.error
+    assert r.status == "invalid" and r.error == "Gói “Lịch làm việc” luôn bật cho mọi công ty — không tắt được", r.error
     assert "schedule" in ((await seed.who(tid, "admin", admin.email.split("@")[1])).packs or ())
     assert (await executor.query(admin, "schedule.week", {})).status == "ok"
     out = await ok(admin, "admin.set_pack", pack="schedule", enabled=True)                    # "bật" = chỉ cài phần mặc định còn thiếu, không thêm dòng
@@ -125,7 +125,7 @@ async def test_a_pack_that_requires_it_can_be_enabled_directly_and_never_says_ne
     cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
     assert cards["Khách hàng"]["badge"] == "Có sẵn", cards["Khách hàng"]
     info = await q(admin, "admin.pack_info", pack="crm")
-    assert "Cần bật trước" not in info["blocks"][0]["text"] or "Lịch" not in info["blocks"][0]["text"], info["blocks"][0]["text"]
+    assert "Sẽ bật kèm" not in str(info["blocks"]), info["blocks"]
     await ok(admin, "admin.set_pack", pack="crm", enabled=True)
     assert "crm" in ((await seed.who(tid, "admin", admin.email.split("@")[1])).packs or ())
     r = await executor.run(admin, "admin.set_pack", {"pack": "schedule", "enabled": False})   # crm cần nó, nhưng chặn đã ở "luôn bật"
@@ -145,7 +145,7 @@ async def test_barista_packs_filter_never_hides_an_always_on_pack() -> None:
         assert "schedule" in (again.packs or ())
         store = await q(again, "admin.pack_store")
         cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-        assert cards["Lịch & nguồn lực"]["badge"] == "Luôn bật" and cards["Đào tạo nội bộ"]["badge"] == "Liên hệ để mở"
+        assert cards["Lịch làm việc"]["badge"] == "Luôn bật" and cards["Đào tạo nội bộ"]["badge"] == "Liên hệ để mở"
     finally:
         settings.packs = old
 
