@@ -1,9 +1,7 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Check, FileText, LockKeyhole } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowRight, Check, Layers } from "lucide-react";
 import type { ComposerData, ComposerKind } from "@/lib/types";
-import { datetime } from "@/lib/format";
 import "./publication.css";
 
 // Decorative print samples, independent of the pack's kind keys and export templates.
@@ -16,9 +14,9 @@ const prints = [
   <div className="print-city" key="city"><small>01 &nbsp; / &nbsp; TỔNG QUAN</small><strong>Nhịp sống<br/>đô thị</strong><span>URBAN VIEW &nbsp; ↗</span></div>,
 ];
 
-export function PublicationHome({ doc, input, selected, choose, open }: {
-  doc: ComposerData; input: ReactNode; selected: string;
-  choose: (k: ComposerKind) => void; open: (id: string) => void;
+export function PublicationHome({ doc, selected, choose }: {
+  doc: ComposerData; selected: string;
+  choose: (k: ComposerKind) => void;
 }) {
   const kinds = doc.kinds.filter(k => k.example);
   return (
@@ -31,20 +29,11 @@ export function PublicationHome({ doc, input, selected, choose, open }: {
             <div className="pub-sheet pub-book"><span>N° 01 &nbsp; / &nbsp; ARCHITECTURE</span><b>Forma</b><small>KIẾN TRÚC<br/>ĐƯƠNG ĐẠI</small></div>
           </div>
           <div className="pub-intro">
-            <h2>Bạn muốn <em>soạn gì?</em></h2>
-            {input}
-            <p><LockKeyhole size={13} aria-hidden/>Chỉ mình bạn thấy bản nháp đến khi chia sẻ.</p>
+            <span><Layers size={15}/> STUDIO &nbsp; / &nbsp; ẤN PHẨM</span>
+            <h2>Từ ý tưởng<br/>đến <em>trang in.</em></h2>
           </div>
         </div>
         <div className="pub-content">
-          {doc.history.length > 0 && <section>
-            <h3>Tiếp tục soạn</h3>
-            <div className="pub-recents">{doc.history.slice(0,3).map(h =>
-              <button key={h.id} type="button" onClick={() => open(h.id)}>
-                <FileText size={18}/><span><b>{h.title}</b><small>{h.kind_label} · {datetime(h.at).slice(0,16)}</small></span>
-                <ArrowUpRight size={15} />
-              </button>)}</div>
-          </section>}
           {kinds.length > 0 && <section>
             <div className="pub-line"><h3>Bắt đầu từ gợi ý</h3><span>Chọn để sửa lời mô tả</span></div>
             <div className="pub-grid">{kinds.map((k,i) =>

@@ -1,5 +1,5 @@
 {
- "version": "2.47.0",
+ "version": "2.48.0",
  "names": [
   "Action",
   "Ask",
@@ -549,7 +549,7 @@
   "ai.catalog": "ctx, *, skip=",
   "ai.digest": "page, rows=",
   "ai.image": "ctx, prompt, *, category, modules, aspect=, references=, model=",
-  "ai.run": "ctx, prompt, *, instructions, output_type, category, modules, model=, usage=, thinking=, tools=, max_requests=, timeout_s=, check=",
+  "ai.run": "ctx, prompt, *, instructions, output_type, category, modules, model=, usage=, thinking=, tools=, max_requests=, timeout_s=, check=, on_preview=",
   "basis_token": "basis",
   "brochure.data": "query, title=, input=, *, slot=, required=, empty=",
   "brochure.excerpts": "doc_kind, context, *, limit=, chars=, slot=, title=",

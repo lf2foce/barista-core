@@ -20,6 +20,7 @@ export type LiveTurn = {
   steps: LiveStep[];
   /** bảng vừa lấy (hiện trước khi AI viết xong) */
   data: ComposerItem[];
+  preview: ComposerItem[];
   /** bản soạn đầy đủ khi xong */
   blocks: ComposerItem[] | null;
   title: string;
@@ -30,7 +31,7 @@ export type LiveTurn = {
 
 /** `sessionId` chỉ có khi server đã nhận lượt (sự kiện `session`) — chưa có ⇒ lượt chưa được lưu, lỗi hiện tại chỗ. */
 export function liveTurn(text: string, block = "", mode = ""): LiveTurn {
-  return { text, block, mode, status: "Đang bắt đầu…", steps: [], data: [], blocks: null, title: "", sessionId: "", error: "", done: false };
+  return { text, block, mode, status: "Đang bắt đầu…", steps: [], data: [], preview: [], blocks: null, title: "", sessionId: "", error: "", done: false };
 }
 
 /** Ghép một sự kiện luồng vào lượt đang chạy (thuần, không đổi lượt cũ). */
@@ -53,12 +54,16 @@ export function applyComposeEvent(t: LiveTurn, ev: StreamEvent): LiveTurn {
     }
     case "data":
       return ev.block ? { ...t, data: [...t.data, decodeComposerItem(ev.block)] } : t;
+    case "preview":
+      if (t.done || t.blocks || !Array.isArray(ev.blocks)) return t;
+      return { ...t, preview: ev.blocks.map(decodeComposerItem).filter(b => b.type === "heading" || b.type === "paragraph"),
+        title: ev.title ?? t.title, status: "Đang viết nội dung…" };
     case "blocks":
-      return { ...t, blocks: Array.isArray(ev.blocks) ? ev.blocks.map(decodeComposerItem) : [], title: ev.title ?? t.title };
+      return { ...t, preview: [], blocks: Array.isArray(ev.blocks) ? ev.blocks.map(decodeComposerItem) : [], title: ev.title ?? t.title };
     case "error":
-      return { ...t, done: true, error: ev.message || "Chưa soạn được — thử lại" };
+      return { ...t, preview: [], done: true, error: ev.message || "Chưa soạn được — thử lại" };
     case "done":
-      return { ...t, done: true, error: ev.status === "failed" ? ev.error || "Chưa soạn được — thử lại" : "" };
+      return { ...t, preview: [], done: true, error: ev.status === "failed" ? ev.error || "Chưa soạn được — thử lại" : "" };
     default:
       return t;
   }

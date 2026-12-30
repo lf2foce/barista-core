@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, MessageSquarePlus,
+  ArrowUp, ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, MessageSquarePlus,
   RotateCcw, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { api, composeStream, type ComposeTurnBody } from "@/lib/api";
@@ -10,14 +10,14 @@ import { saveBlob } from "@/lib/download";
 import { newKey } from "@/lib/idempotency";
 import { applyComposeEvent, currentOverflow, groupSteps, liveTurn, overflowActions, pickDocs, retryTarget, startBody, type LiveStep, type LiveTurn } from "@/lib/composer";
 import { datetime, text as jsonText } from "@/lib/format";
-import type { ComposerData, ComposerKind, ComposerOverflowBlock, ComposerOverflowPage, ComposerTurn, Input, Option } from "@/lib/types";
+import type { ComposerData, ComposerItem, ComposerKind, ComposerOverflowBlock, ComposerOverflowPage, ComposerTurn, Input, Option } from "@/lib/types";
 import { actionClass } from "@/components/primitives";
 import { useDesk } from "@/components/desk/desk-context";
 import { useFrameActions } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
-import { HeaderGroup, Orb, PANE_HEADER, pillBtn, RailToggle } from "@/components/desk/column";
+import { HeaderGroup, PANE_HEADER, pillBtn, RailToggle } from "@/components/desk/column";
 import { DictateMic } from "@/components/desk/dictate-mic";
-import { COMPOSER_PILL, COMPOSER_TEXT, SendStopButton } from "@/components/desk/send-button";
+import { SendStopButton } from "@/components/desk/send-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { PublicationHome } from "./publication-home";
@@ -44,9 +44,9 @@ async function loadComposer(query: string, sid: string): Promise<ComposerData | 
 export type KbRef = { id: string; title: string; shelf: string };
 
 /**
- * Ấn phẩm kiểu Data Analyst Artifact Canvas (phenau_v3):
+ * Studio Ấn phẩm
  * - Trái = hội thoại tự nhiên + thư viện tài liệu gần đây + chọn loại / hồ sơ / kho tài liệu gọn trên ô nhập;
- * - Phải = Artifact Canvas trượt ra khi có ấn phẩm (đầu 56px tối giản + tờ giấy trắng hoặc bộ slide 16:9).
+ * - Phải = mẫu gợi ý, bản tạm theo luồng, rồi bản đã lưu có thể chỉnh từng đoạn.
  */
 export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () => void }) {
   const desk = useDesk();
@@ -60,6 +60,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   const [kindLocked, setKindLocked] = useState(false);
   const [kbRef, setKbRef] = useState<KbRef | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [target, setTarget] = useState<ComposerItem | null>(null);
   const [draftOpen, setDraftOpen] = useState(block.blocks.length > 0);
   const [view, setView] = useState<"chat" | "draft">(block.blocks.length > 0 ? "draft" : "chat");
   const [pct, setPct] = useState(67);
@@ -73,14 +74,15 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   if (seen !== block) {
     setSeen(block);
     setDoc(block);
+    setTarget(null);
     setLocal(null);
   }
 
-  const hasDraft = doc.blocks.length > 0 || (!!live && (live.data.length > 0 || !!live.blocks));
+  const hasDraft = doc.blocks.length > 0 || (!!live && (live.data.length > 0 || live.preview.length > 0 || !!live.blocks));
   const [hadDraft, setHadDraft] = useState(hasDraft);
   if (hasDraft !== hadDraft) {
     setHadDraft(hasDraft);
-    if (hasDraft) setDraftOpen(true);
+    if (hasDraft) { setDraftOpen(true); if (live) setView("draft"); }
     else setView("chat");
   }
   const [sess, setSess] = useState(doc.session_id);
@@ -94,7 +96,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     if (!sid || !viewQuery) return;
     try {
       const next = await loadComposer(viewQuery, sid);
-      if (next) setDoc(next);
+      if (next) { setTarget(null); setDoc(next); }
     } catch (e) {
       desk.show(e instanceof Error ? e.message : "Không tải được ấn phẩm", true);
     }
@@ -119,7 +121,9 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
       : startBody(raw, opts.kind ?? (kindLocked ? kind : null), kbRef ? [kbRef.id] : []);
     let turn = liveTurn(raw, opts.block ?? "", opts.mode ?? "");
     setLocal(null);
+    setTarget(null);
     setLive(turn);
+    setDraftOpen(true);
     try {
       for await (const ev of composeStream(body, doc.stream)) {
         turn = applyComposeEvent(turn, ev);
@@ -212,6 +216,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     if (live) return;
     setLocal(null);
     recipe.clear();
+    setTarget(null);
     setKindLocked(false);
     setKind(doc.default_kind);
     setKbRef(null);
@@ -237,7 +242,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   const newData = !!live && live.data.length > 0 && !live.blocks;
   const tabs = (where: "chat" | "draft") => (hasDraft ? <ViewTabs id={tabsId} where={where} view={view} onView={onView} fresh={newData} /> : null);
   const docs = <HistoryMenu doc={doc} disabled={!!live} onOpen={open} onNew={fresh} onDelete={remove} />;
-  const title = live?.blocks ? live.title || doc.title : doc.session_id ? doc.title : "Ấn phẩm mới";
+  const title = (live?.block ? "" : live?.title) || (doc.session_id ? doc.title : "Ấn phẩm mới");
   const frameActions = useFrameActions();
   const home = !doc.session_id && !live && !local && !hasDraft;
 
@@ -245,18 +250,12 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     <div ref={row} className={cn("pub-studio @container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
          style={{ "--draft": `${100 - pct}%` } as React.CSSProperties}>
       <section id={`${tabsId}-panel-chat`} role={hasDraft ? "tabpanel" : undefined}
-               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", panes && "@3xl:flex-none @3xl:basis-(--draft)",
+               className={cn("pub-chat flex min-h-0 min-w-0 flex-1 flex-col bg-background", home && "pub-hello", panes && "@3xl:flex-none @3xl:basis-(--draft)",
                              hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label="Trò chuyện với AI">
         <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
-          {home ? <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span> : <Orb busy={!!live} size={34} />}
-          <div className="min-w-0 flex-1">
-            <h1 className="t16 truncate">Ấn phẩm</h1>
-            {!home && <p className="t12 flex items-center gap-1.5 text-muted-foreground">
-              <span className={cn("size-[7px] shrink-0 rounded-full", live ? "bg-primary" : "bg-ok")} />
-              <span className="truncate">{live ? "đang soạn…" : doc.session_id ? title : "Số liệu đúng quyền · bản in tức thì"}</span>
-            </p>}
-          </div>
+          <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span>
+          <h1 className="t16 min-w-0 flex-1 truncate">Ấn phẩm</h1>
           <HeaderGroup>
             {docs}
             {hasDraft && !draftOpen ? (
@@ -272,7 +271,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
         </header>
         {tabs("chat")}
         {!home && <Conversation
-          doc={doc} live={live} local={local} showDraft={hasDraft ? showDraft : undefined} draftOpen={draftOpen}
+          doc={doc} live={live} local={local} showDraft={hasDraft ? showDraft : undefined}
           onRetry={(t, retry) => void send(t.text, { block: t.block, mode: t.mode, retry })}
           onContinue={() => void send(CONTINUE)}
           onFit={(b) => { if (b.action) void send(b.action.input.instruction, { block: b.action.input.block, mode: b.action.input.mode }); }}
@@ -283,7 +282,8 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
           autoKind={() => { setKind(doc.default_kind); setKindLocked(false); }}
           recipe={recipe} kbRef={kbRef} setKbRef={setKbRef}
           running={!!live} stopping={stopping} canStop={!!live?.sessionId}
-          onSend={(t) => void send(t)} onStop={() => void stop()}
+          target={target} unselect={() => setTarget(null)}
+          onSend={(t) => void send(t, target ? { block: target.id, mode: "rewrite" } : {})} onStop={() => void stop()}
         />
       </section>
 
@@ -317,6 +317,10 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
             {tabs("draft")}
             <ComposerPaper
               doc={doc} live={live} busy={busy} title={title} docs={docs} frameActions={frameActions}
+              selection={{ id: target?.id || live?.block || "", choose: b => {
+                setTarget(b); setView("chat");
+                requestAnimationFrame(() => row.current?.querySelector<HTMLTextAreaElement>(".pub-box textarea")?.focus());
+              } }}
               onClose={() => { setDraftOpen(false); setView("chat"); }}
               onRevise={(b, instruction, mode) => { setView("chat"); void send(instruction, { block: b, mode }); }}
               onEdit={(b, text) => void act(c.edit, { session_id: doc.session_id, block: b, text }, "Đang lưu…")}
@@ -503,9 +507,9 @@ export function ViewTabs({ id, where, view, onView, fresh }: {
 
 // ── Hội thoại bên trái ──
 
-function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onContinue, onFit }: {
+function Conversation({ doc, live, local, showDraft, onRetry, onContinue, onFit }: {
   doc: ComposerData; live: LiveTurn | null; local: { user: LiveTurn; error: string } | null;
-  showDraft?: () => void; draftOpen: boolean;
+  showDraft?: () => void;
   onRetry: (t: { text: string; block: string; mode: string }, retry: boolean) => void;
   onContinue: () => void;
   onFit: (b: ComposerOverflowBlock) => void;
@@ -514,7 +518,7 @@ function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onConti
   const retry = retryTarget(doc.turns);
   const empty = !doc.turns.length && !live && !local;
   const over = live ? [] : currentOverflow(doc.turns, doc.version);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [doc.turns.length, live, local]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [doc.turns.length, live?.steps.length, live?.status, local]);
   return (
     <div className="relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto px-4 py-4" role="log" aria-live="polite" aria-label="Hội thoại với AI soạn">
@@ -523,7 +527,6 @@ function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onConti
           {doc.turns.map((t, i) => (
             <TurnBubble key={i} t={t} onRetry={i === doc.turns.length - 1 && retry && !live ? () => onRetry(retry, true) : undefined}
                         onContinue={i === doc.turns.length - 1 && t.partial && !live ? onContinue : undefined}
-                        onShowDraft={i === doc.turns.length - 1 && t.version && showDraft ? showDraft : undefined} draftOpen={draftOpen}
                         overflow={i === doc.turns.length - 1 ? over : undefined} onFit={onFit} fitting={!!doc.fitting} />
           ))}
           {doc.status === "drafting" && !live ? <Working status="Em đang soạn — bản xem sẽ tự hiện bên cạnh" steps={[]} /> : null}
@@ -542,6 +545,11 @@ function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onConti
               <Working status={live.status} steps={live.steps} />
             </>
           ) : null}
+          {showDraft && !live && doc.blocks.length > 0 && (
+            <button type="button" className="pub-result" onClick={showDraft}>
+              <BookOpenText size={22}/><span><b>{doc.title}</b><small>{doc.kind_label} · Phiên bản {doc.version}</small></span><ArrowUpRight size={16}/>
+            </button>
+          )}
           <div ref={end} />
         </div>
       </div>
@@ -573,8 +581,8 @@ export function CopyButton({ text }: { text: string }) {
   );
 }
 
-function TurnBubble({ t, onRetry, onContinue, onShowDraft, draftOpen, overflow, onFit, fitting }: {
-  t: ComposerTurn; onRetry?: () => void; onContinue?: () => void; onShowDraft?: () => void; draftOpen?: boolean;
+function TurnBubble({ t, onRetry, onContinue, overflow, onFit, fitting }: {
+  t: ComposerTurn; onRetry?: () => void; onContinue?: () => void;
   overflow?: ComposerOverflowPage[]; onFit?: (b: ComposerOverflowBlock) => void; fitting?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -588,13 +596,8 @@ function TurnBubble({ t, onRetry, onContinue, onShowDraft, draftOpen, overflow, 
           : t.partial ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden /> : <Check className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />}
         <span>{t.text}</span>
       </p>
-      {onContinue || onRetry || onShowDraft ? (
+      {onContinue || onRetry ? (
         <div className="ml-6 flex flex-wrap gap-2">
-          {onShowDraft ? (
-            <button type="button" onClick={onShowDraft} className={cn(actionClass(onContinue ? "default" : "primary"), "h-8 w-fit px-3", draftOpen && "@3xl:hidden")}>
-              <FileText className="size-3.5" aria-hidden /> Mở bản xem
-            </button>
-          ) : null}
           {onContinue ? (
             <button type="button" onClick={onContinue} className={cn(actionClass("primary"), "h-8 w-fit px-3")}>
               <Sparkles className="size-3.5" aria-hidden /> Tiếp tục
@@ -695,19 +698,19 @@ export function Working({ status, steps }: { status: string; steps: LiveStep[] }
  *  (`commands.kb_documents`, đúng quyền kệ của người dùng); không xem được kho ⇒ báo gọn, không vỡ ô nhập. Danh sách lấy trọn một trang (máy chủ trả tới 1.000
  *  tài liệu), lọc theo chữ gõ, chỉ hiện 50 dòng đầu — còn nữa thì nhắc gõ để thu hẹp. */
 /** Tài liệu Kho người gọi xem được (bảng của truy vấn ``query``) — tải một lần khi mở bộ chọn lần đầu. */
-function useKbDocs(query: string, open: boolean): { docs: KbRef[] | null; failed: boolean } {
+function useKbDocs(query: string, open: boolean, activeOnly = false): { docs: KbRef[] | null; failed: boolean } {
   const [docs, setDocs] = useState<KbRef[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!open || docs !== null) return;
-    api.query(query, {}).then((page) => {
+    api.query(query, activeOnly ? { state: "active" } : {}).then((page) => {
       setDocs(page.kind === "table" ? page.rows.map((r) => ({
         id: r.id,
         title: jsonText(r.values.title) || jsonText(r.values.name),
         shelf: jsonText(r.values.shelf_name),
       })).filter((d) => d.id && d.title) : []);
     }, () => { setFailed(true); setDocs([]); });
-  }, [open, docs, query]);
+  }, [open, docs, query, activeOnly]);
   return { docs, failed };
 }
 
@@ -770,18 +773,18 @@ export function KbMultiPicker({ query, picked, max, onChange }: { query: string;
 export function KbPicker({ query, picked, onPick }: { query: string; picked: KbRef | null; onPick: (d: KbRef | null) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const { docs, failed } = useKbDocs(query, open);
+  const { docs, failed } = useKbDocs(query, open, true);
   const { shown, more } = pickDocs(docs ?? [], q);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={cn("t12m inline-flex h-7 items-center gap-1 rounded-full border px-2.5", RING,
                                     picked ? "border-primary/40 bg-primary/10 text-primary" : "border-hairline bg-surface text-muted-foreground hover:bg-accent hover:text-foreground")}>
         <BookOpen className="size-3.5" aria-hidden />
-        <span className="max-w-[14rem] truncate">{picked ? picked.title : "Kho tài liệu"}</span>
+        <span className="max-w-[14rem] truncate">{picked ? picked.title : "Kho công ty"}</span>
         <ChevronDown className="size-3" aria-hidden />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))] gap-2 p-2.5">
-        <p className="t12m text-muted-foreground">Tham khảo từ Kho tài liệu (kệ bạn có quyền xem)</p>
+        <p className="t12m text-muted-foreground">Kho công ty · Tài liệu đang hiệu lực bạn được đọc</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên tài liệu…" aria-label="Tìm tài liệu trong kho"
                className="t14 h-8 w-full rounded-lg border border-border bg-surface px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         <ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto" aria-label="Tài liệu trong kho">
@@ -807,7 +810,8 @@ export function KbPicker({ query, picked, onPick }: { query: string; picked: KbR
   );
 }
 
-function ChatInput({ home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+  target: ComposerItem | null; unselect: () => void;
   home: boolean; onOpenHistory: (id: string) => void;
   doc: ComposerData; hasDraft: boolean; kinds: ComposerData["kinds"]; kind: string; kindLocked: boolean; setKind: (k: string) => void; autoKind: () => void;
   recipe: Recipe; kbRef: KbRef | null; setKbRef: (d: KbRef | null) => void;
@@ -937,7 +941,6 @@ function ChatInput({ home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked
       ref={ta}
       value={draft}
       rows={1}
-      autoFocus={!home}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -945,41 +948,55 @@ function ChatInput({ home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked
           submit();
         }
       }}
-      placeholder={fromRecord ? "Thêm ý riêng (không bắt buộc), Enter để dựng…" : hasDraft ? "Yêu cầu sửa ấn phẩm…" : "Ví dụ, soạn tờ giới thiệu bộ sưu tập nội thất mới cho khách hàng…"}
+      placeholder={fromRecord ? "Thêm ý riêng (không bắt buộc), Enter để dựng…" : target ? "Bạn muốn sửa đoạn này thế nào?" : hasDraft ? "Yêu cầu sửa ấn phẩm…" : "Mô tả nội dung, người đọc và phong cách…"}
       aria-label={fresh ? "Cần soạn gì" : "Muốn sửa gì"}
-      className={home ? undefined : COMPOSER_TEXT}
     />
   );
   const mic = <DictateMic onText={(text) => { setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text)); ta.current?.focus(); }} />;
-  if (home) {
-    const choose = (k: ComposerKind) => {
-      setKind(k.key);
-      setDraft((d) => !d.trim() || kinds.some((other) => other.example === d) ? k.example : d);
-      ta.current?.focus({ preventScroll: true });
-      ta.current?.scrollIntoView({ block: "center" });
-    };
-    return <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} open={onOpenHistory}
-      input={<div className="pub-box">
+  const choose = (k: ComposerKind) => {
+    setKind(k.key);
+    setDraft((d) => !d.trim() || kinds.some((other) => other.example === d) ? k.example : d);
+    ta.current?.focus({ preventScroll: true });
+  };
+  return <>
+    {home && <div className="pub-welcome">
+      <div className="pub-greet">
+        <Sparkles size={26} strokeWidth={1.7} />
+        <h2>Hôm nay bạn muốn<br/>soạn gì?</h2>
+        <p>Gửi mình vài ý chính hoặc chọn tài liệu từ Kho công ty. Mình sẽ viết bản đầu để bạn chỉnh trực tiếp.</p>
+      </div>
+      {doc.history.length > 0 && <div className="pub-recents">
+        <h3>Tiếp tục soạn</h3>
+        {doc.history.slice(0,3).map(h =>
+          <button key={h.id} type="button" onClick={() => onOpenHistory(h.id)}>
+            <FileText size={18}/><span><b>{h.title}</b><small>{h.kind_label} · {datetime(h.at).slice(0,16)}</small></span>
+            <ArrowUpRight size={15} />
+          </button>)}
+      </div>}
+    </div>}
+    {home && <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} />}
+    <div className="pub-compose">
+      {hasDraft && !running && !draft && !target && <div className="pub-prompts">
+        {["Viết ngắn hơn", "Đổi tiêu đề", "Thêm lời mời liên hệ"].map(t =>
+          <button key={t} type="button" onClick={() => { setDraft(t); ta.current?.focus(); }}>{t}</button>)}
+      </div>}
+      <div className="pub-box">
+        {target && <div className="pub-target">
+          <Sparkles size={15}/><span>{target.text}</span>
+          <button type="button" aria-label="Bỏ chọn đoạn" onClick={unselect}><X size={15}/></button>
+        </div>}
         {field}
         <div className="pub-tools">
           {controls}
-          {mic}
-          <button type="button" className="pub-create" onClick={submit} disabled={!has || recipe.busy}>
-            {recipe.busy ? "Đang dựng…" : fromRecord ? "Dựng bản" : "Soạn với AI"} <ArrowUpRight size={16}/>
-          </button>
-        </div>
-      </div>} />;
-  }
-  return (
-    <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
-        {controls}
-        <div className={cn(COMPOSER_PILL, "pl-3")}>
-          {field}
-          {mic}
-          <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />
+          <div className="pub-submit">
+            {mic}
+            {home ? <button type="button" className="pub-create" aria-label={fromRecord ? "Dựng bản" : "Soạn với AI"} title="Gửi (Enter)" onClick={submit} disabled={!has || recipe.busy}>
+              <ArrowUp size={19} strokeWidth={2.3}/>
+            </button> : <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />}
+          </div>
         </div>
       </div>
+      <small>{home ? "Bản nháp riêng tư cho đến khi bạn chia sẻ" : "Enter để gửi · Shift + Enter để xuống dòng"}</small>
     </div>
-  );
+  </>;
 }

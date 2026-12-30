@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown, CircleAlert, Copy, Download, ImagePlus, Pencil, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
+  Minus, Plus, ChevronDown, CircleAlert, Copy, Download, ImagePlus, Pencil, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
@@ -14,6 +14,9 @@ import { actionClass } from "@/components/primitives";
 import { useDesk } from "@/components/desk/desk-context";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+
+type Selection = { id: string; choose: (b: ComposerItem) => void };
+const SelectionContext = createContext<Selection | null>(null);
 
 const ORIGIN: Record<string, string> = { ai: "AI viết", human: "Người sửa", data: "Số liệu", kb: "Tài liệu", template: "Mẫu gói" };
 const VIA: Record<string, string> = { ai: "AI", agent: "Trợ lý", human: "Bạn" };
@@ -53,10 +56,10 @@ function splitSlides(blocks: ComposerItem[]): ComposerItem[][] {
  *  - Mặt giấy trắng chuẩn in ở giữa: không lặp tiêu đề khi đã có khối bìa, dải số phẳng + bảng kẻ mảnh kiểu ReportExhibit,
  *    chế độ Slide tách từng khung 16:9 riêng có số trang, nút sửa khối chỉ hiện nhẹ khi bấm vào khối. */
 export function ComposerPaper({
-  doc, live, busy, title, docs, frameActions, onClose,
+  doc, live, busy, title, docs, frameActions, onClose, selection,
   onRevise, onEdit, onRemove, onRefresh, onRestore, onExport, onDownload, onLayout, onSlot, onCover, onImage, onShare, onDuplicate,
 }: {
-  doc: ComposerData; live: LiveTurn | null; busy: string | null; title: string;
+  selection: Selection; doc: ComposerData; live: LiveTurn | null; busy: string | null; title: string;
   docs: React.ReactNode; frameActions: React.ReactNode; onClose: () => void;
   onRevise: (block: string, instruction: string, mode: "rewrite" | "insert_after") => void;
   onEdit: (block: string, text: string) => void;
@@ -73,7 +76,21 @@ export function ComposerPaper({
   onDuplicate: (leadId: string) => Promise<void>;
 }) {
   const [exportOpen, setExportOpen] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const page = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const writing = live && !live.block && !live.blocks;
+  useEffect(() => {
+    const el = page.current;
+    if (!el) return;
+    if (writing) {
+      if (follow.current && live?.preview.length) el.scrollTop = el.scrollHeight;
+    } else {
+      follow.current = true;
+    }
+  }, [writing, live?.preview]);
   const locked = !!busy || !!live;
+  const editing = !!live?.block && !live.blocks;
   const blocks = live?.blocks ?? doc.blocks;
   const ready = doc.blocks.length > 0 && !live?.blocks;
   const brandHex = `#${doc.brand.color || "1F4E79"}`;
@@ -90,11 +107,12 @@ export function ComposerPaper({
   ].filter(Boolean).join(" · ");
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#f3f2ee] dark:bg-canvas" style={{ "--brand": brandHex } as React.CSSProperties}>
+    <SelectionContext.Provider value={selection}>
+    <div className="pub-canvas relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--brand": brandHex } as React.CSSProperties}>
       {/* Thanh đầu Artifact 56px */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface px-3 @3xl:px-4">
         <div className="flex min-w-0 items-center gap-2">
-          {doc.kind_label ? (
+          {!live && doc.kind_label ? (
             <span className="t12m shrink-0 rounded-md border border-hairline bg-surface2 px-2 py-0.5 text-muted-foreground">
               {doc.kind_label}
             </span>
@@ -104,7 +122,7 @@ export function ComposerPaper({
             <VersionsPopover doc={doc} locked={locked} onRestore={onRestore} onDownload={onDownload} />
           ) : null}
           {live ? (
-            <span className="t12 shrink-0 text-primary">đang viết…</span>
+            <span className="t12 shrink-0 text-primary">Bản tạm</span>
           ) : busy ? (
             <span className="t12 flex shrink-0 items-center gap-1.5 text-muted-foreground" role="status">
               <span className="block size-3 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary" aria-hidden />
@@ -139,9 +157,7 @@ export function ComposerPaper({
               ) : null}
               <MoreMenu doc={doc} locked={locked} docs={docs} onRefresh={onRefresh} onLayout={onLayout} onDuplicate={onDuplicate} />
             </>
-          ) : (
-            docs
-          )}
+          ) : null}
           <span className="contents @3xl:hidden">{frameActions}</span>
           <button
             type="button"
@@ -156,11 +172,32 @@ export function ComposerPaper({
       </header>
 
       {/* Vùng trang thành phẩm */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5 @3xl:px-8 @3xl:py-8">
+      {ready && !live && <div className="pub-zoom" role="group" aria-label="Thu phóng">
+        <button type="button" aria-label="Thu nhỏ" disabled={zoom <= 60} onClick={() => setZoom(zoom - 10)}><Minus size={15}/></button>
+        <button type="button" title="Kích thước ban đầu" onClick={() => setZoom(100)}>{zoom}%</button>
+        <button type="button" aria-label="Phóng to" disabled={zoom >= 160} onClick={() => setZoom(zoom + 10)}><Plus size={15}/></button>
+      </div>}
+      <div ref={page} key={writing ? "writing" : "paper"}
+        onScroll={e => {
+          const el = e.currentTarget;
+          if (writing) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+        }}
+        className="min-h-0 flex-1 overflow-auto px-3 py-5 pb-24 @3xl:px-8 @3xl:pt-8" style={{zoom: live ? 1 : zoom/100}}>
+        {editing && live.preview.length > 0 && <div className="pub-change">
+          <small>{live.mode === "insert_after" ? "Phần chèn thêm" : "Đang viết lại đoạn đã chọn"}</small>
+          {live.preview.map(b => <p key={b.id}>{b.text}</p>)}
+        </div>}
+        {writing && live.preview.length > 0 ? <article className="pub-stream" aria-label="Bản tạm đang viết">
+          <small>Đang soạn · Chưa lưu</small>
+          {live.preview.map(b => b.type === "heading"
+            ? <h3 key={b.id}>{b.text}</h3> : <p key={b.id}>{b.text}</p>)}
+          {live.data.map(b => <DataView key={b.id} b={b} color={brandHex}/>)}
+        </article> : <>
+
         {ready && (doc.stats.flagged > 0 || doc.stats.placeholders > 0) ? (
           <div className="mx-auto mb-4 w-full max-w-[960px]" role="status"><DataWarning doc={doc} /></div>
         ) : null}
-        {(!live || live.blocks) && !live?.blocks && doc.layout.html ? (
+        {!writing && !live?.blocks && doc.layout.html ? (
           <div className="mx-auto w-full max-w-[960px] overflow-hidden rounded-sm border border-black/10 bg-white">
             <iframe
               title="Xem trước ấn phẩm"
@@ -169,7 +206,7 @@ export function ComposerPaper({
               className="block h-[calc(100vh-9.5rem)] min-h-[560px] w-full bg-white"
             />
           </div>
-        ) : isSlides && (!live || live.blocks) && blocks.length > 0 ? (
+        ) : isSlides && !writing && blocks.length > 0 ? (
           /* Chế độ trình chiếu (DeckViewer kiểu phenau_v3): từng trang slide 16:9 sắc nét */
           <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6">
             {splitSlides(blocks).map((slideBlocks, idx, all) => (
@@ -238,7 +275,7 @@ export function ComposerPaper({
             ) : null}
 
 
-            {live && !live.blocks ? (
+            {writing ? (
               <div className="flex flex-col gap-5 py-7" aria-label="AI đang viết">
                 <div className="flex flex-col gap-2.5">
                   <div className="h-5 w-2/5 animate-pulse rounded bg-black/[0.07]" />
@@ -260,7 +297,7 @@ export function ComposerPaper({
               </div>
             ) : null}
 
-            {(!live || live.blocks) && blocks.length > 0 ? (
+            {!writing && blocks.length > 0 ? (
               <div className={cn("flex flex-col gap-2", hasCover ? "pt-0" : "pt-6")}>
                 {hasLayout ? (
                   <LayoutBody
@@ -287,8 +324,10 @@ export function ComposerPaper({
             ) : null}
           </article>
         )}
+        </>}
       </div>
     </div>
+    </SelectionContext.Provider>
   );
 }
 
@@ -656,6 +695,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
 }) {
   const [mode, setMode] = useState<Mode>(null);
   const [text, setText] = useState("");
+  const selection = useContext(SelectionContext);
   const [sticky, setSticky] = useState(false);
   if (!["heading", "paragraph", "data", "quote", "image", "placeholder"].includes(b.type)) return null;
   const editable = b.type === "heading" || b.type === "paragraph";
@@ -673,6 +713,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
       role="group"
       aria-label={`Khối ${ORIGIN[b.origin] ?? ""}`.trim()}
       tabIndex={busy ? -1 : 0}
+      data-selected={selection?.id === b.id || undefined}
       data-open={sticky || mode ? "true" : undefined}
       onClick={e => {
         if (busy || (e.target as Element).closest("button,select,textarea,a")) return;
@@ -690,7 +731,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
     >
       {editable && !mode && !busy && (
         <button type="button" aria-label="Sửa nội dung" title="Sửa nội dung"
-          onClick={() => { setText(b.text); setMode("edit"); }}
+          onClick={() => { setText(b.text); setMode("edit"); setSticky(true); }}
           className="absolute -top-2 right-0 z-10 rounded-md pub-action p-1.5 text-white opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100">
           <Pencil size={13}/>
         </button>
@@ -765,7 +806,9 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
               </>
             ) : (
               <>
-                {(b.type === "placeholder" ? [] : [["rewrite", "Viết lại"], ["insert_after", "Chèn số liệu"], ...(editable ? [["edit", "Sửa tay"]] : [])]).map(([k, label]) => (
+                {editable && selection && <button type="button" className={cn(bar, "pub-action inline-flex items-center gap-1")}
+                  onClick={() => { close(); selection.choose(b); }}><Sparkles size={13}/> Sửa qua chat</button>}
+                {(b.type === "placeholder" ? [] : [...(editable && selection ? [] : [["rewrite", "Viết lại"]]), ["insert_after", "Chèn số liệu"], ...(editable ? [["edit", "Sửa tay"]] : [])]).map(([k, label]) => (
                   <button key={k} type="button" aria-pressed={mode === k} onClick={() => { setMode(k as Mode); setText(k === "edit" ? b.text : ""); }}
                           className={cn(bar, mode === k ? "bg-primary text-primary-foreground" : onDark ? "text-white hover:bg-white/15" : "text-[#0f172a] hover:bg-black/5")}>
                     {label}

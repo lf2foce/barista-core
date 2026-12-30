@@ -3,6 +3,20 @@ import { applyComposeEvent, currentOverflow, groupSteps, liveTurn, overflowActio
 import { decodePage } from "../decode";
 
 describe("composer", () => {
+  it("bản tạm được thay theo luồng, dừng thì bỏ, không ghi đè bản đã lưu", () => {
+    const part = { type: "preview", blocks: [{ id: "b1", type: "heading", text: "Góc" }] };
+    const first = applyComposeEvent(liveTurn("soạn"), part);
+    expect(first.preview[0].text).toBe("Góc");
+    expect(first.blocks).toBeNull();
+    const next = applyComposeEvent(first, { type: "preview", blocks: [{ ...part.blocks[0], text: "Góc đọc" }] });
+    expect(next.preview.map(b => b.text)).toEqual(["Góc đọc"]);
+    expect(applyComposeEvent(next, { type: "done", status: "stopped" }).preview).toEqual([]);
+    expect(applyComposeEvent(next, { type: "error" }).preview).toEqual([]);
+    const saved = applyComposeEvent(next, { type: "blocks", blocks: next.preview });
+    expect(saved.preview).toEqual([]);
+    expect(applyComposeEvent(saved, part)).toBe(saved);
+  });
+
   it("tách chỗ giữ cần số liệu", () => {
     expect(splitPlaceholders("Có [cần số liệu: số căn] căn.")).toEqual([
       { text: "Có ", hole: false },
