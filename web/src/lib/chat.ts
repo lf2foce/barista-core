@@ -24,6 +24,12 @@ export type ChatMessage = {
 
 export const newTurn = (): LiveTurn => ({ status: "Đang suy nghĩ…", text: "", steps: [], cards: [] });
 
+/** apps.create chỉ trả về khung rỗng. Giữ đề xuất cho tới khi có khối đầu tiên, kể cả khi AI phải thử lại. */
+export function waitingForAppContent(steps: readonly Pick<Step, "tool" | "status">[]): boolean {
+  return steps.some(s => s.tool === "apps.create" && (s.status === "running" || s.status === "ok")) &&
+    !steps.some(s => s.tool === "apps.add_block" && s.status === "ok");
+}
+
 export function decodeCard(raw: ChatCard): ChatCard {
   const why = Array.isArray(raw.why) ? raw.why.filter((w): w is string => typeof w === "string" && w.trim() !== "") : [];
   const u = (raw.undo ?? null) as { command?: unknown; input?: unknown; title?: unknown } | null;

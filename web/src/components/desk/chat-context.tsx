@@ -29,7 +29,7 @@ type ChatValue = {
   decideMany: (kind: DecideItem["kind"], ids: string[]) => Promise<BatchResult[]>;
   decideMorning: (card: ChatCard, decision: Decision, input: Input, key: string) => Promise<MorningOutcome>;
   /** ``documents``: tài liệu người thả vào chat và chọn "chỉ dùng trong cuộc trò chuyện này" (ADR 0249) — đi kèm câu hỏi, không vào kho / hồ sơ. */
-  send: (text: string, images?: ChatImage[], documents?: ChatDocument[]) => void;
+  send: (text: string, images?: ChatImage[], documents?: ChatDocument[], displayText?: string) => void;
   newThread: () => void;
   openThread: (id: string) => Promise<void>;
   /** Xác nhận / Bỏ một đề xuất của lượt đang dừng (0049). Trả kết quả của chính lệnh cho form ngay ở dòng đầu; phần trợ lý chạy tiếp
@@ -40,7 +40,7 @@ type ChatValue = {
   /** TRÌNH TẠO APP (0098 — kiểu Claude Design): chế độ trò chuyện riêng (lời dặn + công cụ riêng), app xem thử trên khung làm việc. `null` = trợ lý
    *  cá nhân như thường. Vào trình tạo cất cuộc trò chuyện đang có; "Xong" trả lại nguyên vẹn. */
   builder: Builder | null;
-  openBuilder: (opts?: { prompt?: string; appId?: string }) => void;
+  openBuilder: (opts?: { prompt?: string; appId?: string; brief?: string; report?: boolean }) => void;
   exitBuilder: () => void;
   /** "Dừng" lượt đang chạy (chat gõ chữ / trình tạo): server huỷ lượt; phần đã làm vẫn lưu. `canStop` = lượt hiện tại dừng được. */
   stop: () => void;
@@ -48,7 +48,7 @@ type ChatValue = {
 };
 
 /** `origin`: mở trình tạo từ đâu (vd phân hệ "App của tôi") — thanh bên vẫn sáng mục đó, "Xong" quay lại đúng chỗ (như Claude Design mở dự án riêng). */
-export type Builder = { appId: string | null; origin: Section };
+export type Builder = { appId: string | null; origin: Section; entryId: string | null; report: boolean };
 
 const Ctx = createContext<ChatValue | null>(null);
 export function useChat(): ChatValue {
@@ -77,6 +77,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [builder, setBuilder] = useState<Builder | null>(null);
   const builderRef = useRef<Builder | null>(null);
   const saved = useRef<{ messages: ChatMessage[]; threadId: string | null } | null>(null);
+  const section = useRef(desk.section.kind);
+  useEffect(() => { section.current = desk.section.kind; }, [desk.section.kind]);
   const messagesRef = useRef<ChatMessage[]>([]);
   useEffect(() => {
     messagesRef.current = messages;
@@ -90,7 +92,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         await desk.reloadManifest();
         spec = desk.screenByKey(`app-${appId}`);
       }
-      if (spec) desk.openScreenFresh(spec);
+      if (spec && section.current === "assistant" && builderRef.current?.appId === appId) desk.openScreenFresh(spec);
     },
     [desk],
   );
@@ -150,15 +152,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               builderRef.current = { ...builderRef.current, appId };   // trình tạo vừa tạo / sửa app ⇒ các lượt sau làm trên app này
               setBuilder(builderRef.current);
               void showBuilderApp(appId);       // HIỆN DẦN: app lên khung ngay sau từng bước, không đợi hết lượt
-            } else if (builderRef.current) {
-              // trình tạo: khung bên phải dành cho app — thẻ khác (câu hỏi, mô tả nguồn) chỉ ở trong chat
-            } else if (r.card && opensOnCanvas(r.card)) openCard(r.card, false);
+            } else if (!builderRef.current && r.card && opensOnCanvas(r.card)) openCard(r.card, false);
             if (r.reply !== undefined) reply = r.reply;
             if (r.cont) cont = r.cont;
           }
         } catch (e) {
           if (!reply) reply = `⚠︎ ${e instanceof Error ? e.message : "Trợ lý không trả lời"}`;
         }
+        if (section.current === "assistant" && builderRef.current && !builderRef.current.appId) desk.setNarrowShowsCanvas(turn.cards.some(c => c.query === "apps.brief"));
         const done = builderRef.current?.appId;   // hết lượt: tải lại menu (tên / ghim có thể vừa đổi) rồi hiện bản cuối
         if (done) void desk.reloadManifest().then(() => showBuilderApp(done));
         setMessages((m) => [...m, { id: mid(), role: "assistant", text: reply || turn.text, cards: turn.cards, steps: turn.steps, at: new Date(), cont }]);
@@ -173,13 +174,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const send = useCallback(
-    (raw: string, images: ChatImage[] = [], documents: ChatDocument[] = []) => {
+    (raw: string, images: ChatImage[] = [], documents: ChatDocument[] = [], displayText?: string) => {
       // chỉ gửi ảnh / tài liệu, không gõ gì ⇒ câu mặc định
       const text = raw.trim() || (images.length ? IMAGE_ONLY_TEXT : documents.length ? DOCUMENT_ONLY_TEXT : "");
       if (!text || busy.current) return;
       busy.current = true;
-      setMessages((m) => [...m, { id: mid(), role: "user", text, cards: [], steps: [], at: new Date(), images: images.map((i) => i.preview), documents: documents.map((d) => d.filename) }]);
+      setMessages((m) => [...m, { id: mid(), role: "user", text: displayText ?? text, cards: [], steps: [], at: new Date(), images: images.map((i) => i.preview), documents: documents.map((d) => d.filename) }]);
       const b = builderRef.current;
+      if (b && section.current === "assistant") desk.setNarrowShowsCanvas(true);
       turnKey.current = crypto.randomUUID();
       setCanStop(true);
       // hỏi từ khối trao đổi (shareTarget) ⇒ gửi kèm loại + mã đối tượng: trợ lý đọc đúng luồng đó bằng quyền người hỏi (0115)
@@ -188,7 +190,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const working = !b && desk.working ? desk.working.context : null;
       runTurn(chatStream(text, threadRef.current, undefined, images, { ...(b ? { mode: "builder", app_id: b.appId } : {}), turn_key: turnKey.current, subject, documents, working }));
     },
-    [runTurn, desk.shareTarget, desk.working],
+    [runTurn, desk],
   );
 
   const newThread = useCallback(() => {
@@ -234,22 +236,28 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     (opts = {}) => {
       if (busy.current) return;
       const cur = builderRef.current;
-      if (cur && (opts.appId === undefined || opts.appId === cur.appId)) {   // đang ở trình tạo trên đúng app này ⇒ giữ cuộc trò chuyện
+      if (cur && opts.appId && opts.appId === cur.appId && desk.section.kind === "assistant") {   // đang ở trình tạo trên đúng app này ⇒ giữ cuộc trò chuyện
         if (opts.prompt?.trim()) send(opts.prompt);
         return;
       }
       if (!cur) saved.current = { messages: messagesRef.current, threadId: threadRef.current };
-      builderRef.current = { appId: opts.appId ?? null, origin: cur?.origin ?? desk.section };
+      builderRef.current = { appId: opts.appId ?? null, origin: desk.section.kind === "assistant" && cur ? cur.origin : desk.section, entryId: desk.activeId, report: !!opts.report };
       setBuilder(builderRef.current);
       setMessages([]);
       threadRef.current = null;
       setThreadId(null);
       desk.select({ kind: "assistant" });
-      if (opts.appId) void showBuilderApp(opts.appId);
+      if (desk.canvasMax) desk.toggleCanvasMax();
+      desk.setNarrowShowsCanvas(!!opts.appId || !!opts.prompt?.trim());
+      if (opts.appId) {
+        const spec = desk.screenByKey("app-" + opts.appId);
+        if (spec) desk.openScreenFresh(spec);
+        else void showBuilderApp(opts.appId);
+      }
       const prompt = opts.prompt?.trim();
       if (prompt) {
         busy.current = true;
-        setMessages([{ id: mid(), role: "user", text: prompt, cards: [], steps: [], at: new Date() }]);
+        setMessages([{ id: mid(), role: "user", text: opts.brief ?? prompt, cards: [], steps: [], at: new Date() }]);
         turnKey.current = crypto.randomUUID();
         setCanStop(true);
         runTurn(chatStream(prompt, null, undefined, [], { mode: "builder", app_id: opts.appId ?? null, turn_key: turnKey.current }));
@@ -276,6 +284,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     threadRef.current = back?.threadId ?? null;
     setThreadId(back?.threadId ?? null);
     void desk.reloadManifest();
+    if (desk.canvasMax) desk.toggleCanvasMax();
     if (origin) desk.select(origin);   // về đúng chỗ đã mở trình tạo; app vừa làm vẫn ở khung bên cạnh
   }, [desk]);
 

@@ -71,7 +71,7 @@ export function AppHome({ b, items, onChanged, renderPreview }: HomeProps) {
     const prompt = current === "report"
       ? "Tạo báo cáo nội bộ theo yêu cầu dưới đây. Có bộ lọc thời gian, chỉ tiêu tổng hợp, so sánh theo kỳ và bảng chi tiết khi nguồn cho phép.\n" + text.trim()
       : text.trim();
-    chat.openBuilder({ prompt });
+    chat.openBuilder({ prompt, brief: text.trim(), report: current === "report" });
   }
   function choose(key: string, sample?: string) {
     setCurrent(key);

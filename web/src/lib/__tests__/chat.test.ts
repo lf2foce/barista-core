@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, continueOf, asideCards, newTurn, resultCards, stepDone } from "../chat";
+import { waitingForAppContent, applyEvent, continueOf, asideCards, newTurn, resultCards, stepDone } from "../chat";
 import { NdjsonParser } from "../ndjson";
 import { isNearBottom } from "../scroll";
 import type { ChatCard, StreamEvent } from "../types";
@@ -74,4 +74,13 @@ describe("chạm trần bước", () => {
     expect(continueOf(null)).toBeUndefined();
     expect(continueOf({ continue: "  Tiếp  " })).toBe("Tiếp");
   });
+});
+
+it("keeps a new app's outline until its first successful block and leaves existing apps visible during edits", () => {
+  const create = { tool: "apps.create", status: "ok" } as const;
+  const adding = { tool: "apps.add_block", status: "running" } as const;
+  expect(waitingForAppContent([create])).toBe(true);
+  expect(waitingForAppContent([create, { ...adding, status: "invalid" }, adding])).toBe(true);
+  expect(waitingForAppContent([create, { ...adding, status: "ok" }, adding])).toBe(false);
+  expect(waitingForAppContent([adding])).toBe(false);
 });

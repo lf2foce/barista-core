@@ -1,7 +1,7 @@
 "use client";
 
 import { greetingOf } from "@/lib/to-decide";
-import { ArrowUp, Brain, Check, ChevronRight, CircleAlert, FileText, History, ImageIcon, ImagePlus, MessageSquarePlus, Play, Share2, Sparkles, TriangleAlert, X } from "lucide-react";
+import { ArrowUp, PanelsTopLeft, Brain, Check, ChevronRight, CircleAlert, FileText, History, ImageIcon, ImagePlus, MessageSquarePlus, Play, Share2, Sparkles, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { confirmAll, waitingProposals } from "@/lib/confirm-all";
 import { newKey } from "@/lib/idempotency";
@@ -109,24 +109,25 @@ function ChatHeader() {
   const m = desk.manifest;
   const first = m?.user.name.trim().split(/\s+/).pop() ?? "bạn";
   const subtitle = m ? [m.user.role_label, m.user.team && m.user.team !== m.tenant.name ? m.user.team : "", m.tenant.name].filter(Boolean).join(" · ") : "";   // tên đội trùng tên công ty ⇒ không lặp
-  const appTitle = chat.builder?.appId ? desk.screenByKey(`app-${chat.builder.appId}`)?.title : undefined;
+
   return (
     <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
       <RailToggle />
       <Orb busy={!!chat.live} size={36} />
       <div className="min-w-0 flex-1">
         <h1 className="t16 truncate">
-          {chat.builder ? `Trình tạo app${appTitle ? ` · ${appTitle}` : ""}` : `Trợ lý của ${first}`}
+          {chat.builder ? "Trình tạo app" : `Trợ lý của ${first}`}
         </h1>
         <p className="t12 flex items-center gap-1.5 text-muted-foreground">
           <span className={cn("size-[7px] shrink-0 rounded-full", desk.loadError ? "bg-muted-foreground/50" : chat.builder ? "bg-primary" : "bg-ok")} />
           <span className="truncate">
-            {chat.live ? "đang làm…" : chat.builder ? (chat.builder.appId ? "Đang sửa app — xem bên cạnh" : "App mới — em hỏi vài câu rồi dựng") : subtitle}
+            {chat.builder ? (chat.live ? "Đang thực hiện" : chat.builder.appId ? "Đang chỉnh sửa" : "Tạo app mới") : chat.live ? "đang làm…" : subtitle}
           </span>
         </p>
       </div>
-      {/* trình tạo app (0098): không nút "Xong" — người dùng tự điều hướng; cuộc trò chuyện mới / mở cuộc cũ / bấm "Trợ lý" là thoát trình tạo */}
-      <HeaderGroup>
+      {chat.builder && <button type="button" className="t12m inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-2 text-primary min-[980px]:hidden"
+        onClick={() => desk.setNarrowShowsCanvas(true)}><PanelsTopLeft size={15}/> Bản xem</button>}
+      {!chat.builder ? <HeaderGroup>
       <button type="button" className={pillBtn} onClick={chat.newThread} aria-label="Cuộc trò chuyện mới" title="Cuộc trò chuyện mới">
         <MessageSquarePlus className="size-4" />
       </button>
@@ -145,7 +146,8 @@ function ChatHeader() {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      </HeaderGroup>
+      </HeaderGroup> : <button type="button" onClick={chat.exitBuilder} disabled={!!chat.live}
+        className="t12m rounded-full border border-hairline px-3 py-1.5 hover:bg-accent disabled:opacity-40">Xong</button>}
     </header>
   );
 }
@@ -358,9 +360,9 @@ function Bubble({ message }: { message: ChatMessage }) {
               ))}
             </div>
           ) : null}
-        <div className="max-w-full rounded-[18px] bg-cold px-3 pt-1.5 pb-1 text-white">
+        <div className={cn("max-w-full rounded-[18px] px-3", chat.builder ? "bg-primary/10 py-3 text-foreground" : "bg-cold pt-1.5 pb-1 text-white")}>
           <p className="t14 select-text whitespace-pre-wrap break-words">{withoutDocumentIds(message.text)}</p>
-          <p className="text-right text-[10px] text-white/80">{clock(message.at)}</p>
+          {!chat.builder && <p className="text-right text-[10px] text-white/80">{clock(message.at)}</p>}
         </div>
         </div>
       </div>
@@ -369,10 +371,14 @@ function Bubble({ message }: { message: ChatMessage }) {
   if (message.role === "system") {
     return <p className="t12 mx-auto rounded-lg bg-surface2 px-2.5 py-1 text-muted-foreground">{message.text}</p>;
   }
+  const splitAt = chat.builder && message.text.length > 480 && message.cards.some(c => c.query === "apps.open")
+    ? message.text.indexOf("\n\n") : -1;
   const target = desk.shareTarget;
-  const results = resultCards(message.cards);
+  const results = resultCards(message.cards).filter(c =>
+    !chat.builder || (c.query !== "apps.open" && (c.query !== "apps.brief" || (!!chat.builder.appId && chat.messages.at(-1) === message))),
+  );
   // khung lớn nằm cạnh chat ⇒ chi tiết hiện ở đó, trong chat chỉ còn MỘT dòng (không vẽ cùng một bảng hai lần); hẹp ⇒ thẻ đầy đủ ngay trong câu trả lời.
-  // Thẻ hỏi lại người (khối chọn) và trình tạo app (khung dành cho app) luôn đầy đủ trong chat
+  // Trong trình tạo, bản hỏi và app đã có trên khung chính.
   // "kể lại buổi gặp" thường ra nhiều thẻ cùng lượt ⇒ một nút xác nhận hết; trợ lý chạy tiếp sau thẻ cuối (0050)
   const waiting = waitingProposals(message.cards, desk.confirmed);
   const runConfirmAll = async () => {
@@ -427,7 +433,13 @@ function Bubble({ message }: { message: ChatMessage }) {
           {showSteps ? <StepList steps={message.steps} cards={message.cards} /> : null}
         </>
       ) : null}
-      <Markdown text={message.text} />
+      {splitAt > 0 && splitAt < 320 ? <>
+        <Markdown text={message.text.slice(0, splitAt)} />
+        <details>
+          <summary className="t12m cursor-pointer text-primary">Xem đầy đủ phản hồi</summary>
+          <Markdown text={message.text.slice(splitAt).trim()} />
+        </details>
+      </> : <Markdown text={message.text} />}
       {message.cont && chat.messages[chat.messages.length - 1]?.id === message.id && !chat.live ? (
         // lượt dừng vì chạm trần bước: làm tiếp từ chỗ dừng (cuộc trò chuyện giữ nguyên lịch sử) — câu gửi do lõi soạn
         <button type="button" className={cn(actionClass("primary"), "h-7 w-fit text-[13px]")} onClick={() => chat.send(message.cont!)}>
@@ -586,6 +598,15 @@ function AsideRow({ card }: { card: ChatCard }) {
 }
 
 function LiveBubble({ turn }: { turn: LiveTurn }) {
+  const { builder } = useChat();
+  if (builder) return <div className="flex flex-col gap-3 px-1">
+    <div className="t14m flex items-center gap-2"><Sparkles size={16} className="text-primary"/>{turn.status}</div>
+    {turn.steps.length > 0 && <details className="t12 text-muted-foreground">
+      <summary className="cursor-pointer">{turn.steps.filter(s => stepDone(s)).length} bước đã xong</summary>
+      <StepList steps={turn.steps} cards={turn.cards}/>
+    </details>}
+    {turn.text && <Markdown text={turn.text}/>}
+  </div>;
   return (
     <div className="flex flex-col gap-2 px-1">
       <p className="flex items-center gap-2">
@@ -686,7 +707,7 @@ function Composer({ pending, docs, setDocs }: {
     // ô nhập NỔI trên nền màn (kiểu ChatGPT, anh Anh 18/11): không dải nền / đường kẻ riêng; ảnh · chữ · mic · gửi nằm trong MỘT viên
     <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
       {desk.working && !chat.builder ? <WorkingBar busy={busy} /> : null}
-      {chat.messages.length > 0 && !has && !busy && chat.suggestions.length && !desk.working ? (
+      {!chat.builder && chat.messages.length > 0 && !has && !busy && chat.suggestions.length && !desk.working ? (
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
           {chat.suggestions.map((s) => (
             <button key={s} type="button" onClick={() => chat.send(s)} className="t12 shrink-0 rounded-full border border-border bg-surface px-2.5 py-1.5 whitespace-nowrap hover:bg-accent">
@@ -781,7 +802,7 @@ function Composer({ pending, docs, setDocs }: {
               submit();
             }
           }}
-          placeholder={withImages ? "Nhờ trợ lý làm gì với ảnh này…" : "Hỏi trợ lý…"}
+          placeholder={withImages ? "Nhờ trợ lý làm gì với ảnh này…" : chat.builder ? "Sửa app…" : "Hỏi trợ lý…"}
           aria-label="Hỏi trợ lý"
           className={COMPOSER_TEXT}
         />

@@ -41,7 +41,8 @@ function Shell() {
   const chat = useChat();
   const solo = useSolo();
   const fullScreen = useFullScreen();   // màn tự vẽ trọn khung (vd Soạn) đang mở ⇒ như phân hệ một màn
-  const colWidth = useColumnWidth(desk.section.kind === "workspace" ? "menu" : "chat");   // cột chọn màn hẹp hơn cột trò chuyện; kéo mép để đổi
+  const building = chat.builder && desk.section.kind === "assistant";
+  const colWidth = useColumnWidth(building ? "builder" : desk.section.kind === "workspace" ? "menu" : "chat");   // cột chọn màn hẹp hơn cột trò chuyện; kéo mép để đổi
   // phần vẽ biểu đồ không nằm trong JS tải lần đầu; tải sẵn ngay sau lần vẽ đầu, song song với lúc chờ dữ liệu màn chủ (không đợi dữ liệu về rồi mới tải mã)
   useEffect(preloadCharts, []);
   // ⌘K (cmdk) chỉ tải khi mở lần đầu; mở rồi thì giữ để hoạt hoạ đóng / mở lần sau như cũ
@@ -101,13 +102,13 @@ function Shell() {
           "relative min-h-0 w-full min-w-0 max-sm:flex-1 min-[980px]:block min-[980px]:w-[var(--col-w)] min-[980px]:shrink-0 min-[980px]:border-r min-[980px]:border-hairline",
           showRight ? "hidden" : "block",
           desk.canvasMax && "min-[980px]:hidden",
-          desk.menuAway && "min-[980px]:hidden",   // danh sách màn trượt ra khi rê chuột ⇒ không chiếm chỗ
+          !building && desk.menuAway && "min-[980px]:hidden",   // danh sách màn trượt ra khi rê chuột ⇒ không chiếm chỗ
           solo && "!hidden",
           // màn trọn khung (vd Soạn): màn rộng (≥ 1280px) vẫn giữ cột danh sách màn bên cạnh — đủ chỗ, chuyển màn một lần bấm; hẹp hơn thì cột nhường chỗ,
           // danh sách màn ở menu đầu ngăn của màn (ScreensMenu)
           fullScreen && "max-[1280px]:!hidden min-[1280px]:max-w-[320px]",
         )}
-        style={{ "--col-w": colWidth.css } as React.CSSProperties}
+        style={{ "--col-w": building ? `min(${colWidth.css}, 38%)` : colWidth.css } as React.CSSProperties}
       >
         {sec.kind === "assistant" ? <ChatColumn /> : sec.kind === "desk" ? <DeskColumn /> : sec.kind === "messages" ? <MessagesColumn /> : <WorkspaceColumn wsKey={sec.key} />}
         <ColumnResizer w={colWidth} />

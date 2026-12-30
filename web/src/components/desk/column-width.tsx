@@ -6,9 +6,10 @@ import { cn } from "@/lib/utils";
 // Độ rộng CỘT GIỮA của khung (danh sách phân hệ / trò chuyện…): kéo mép phải để đổi, nhớ riêng cho từng loại cột trong trình duyệt.
 // Cột trò chuyện cần rộng (mặc định như cũ); cột chọn màn của phân hệ chỉ là danh sách nút nên mặc định hẹp hơn.
 
-export type ColumnKind = "chat" | "menu" | "word";
+export type ColumnKind = "chat" | "menu" | "word" | "builder";
 
 const LIMITS: Record<ColumnKind, { min: number; max: number; def: string }> = {
+  builder: { min: 290, max: 540, def: "clamp(300px,29%,400px)" },
   chat: { min: 300, max: 720, def: "clamp(330px,34%,440px)" },
   menu: { min: 200, max: 520, def: "264px" },
   word: { min: 300, max: 720, def: "368px" },   // ngăn trợ lý cạnh trang giấy (màn Văn bản)
@@ -27,7 +28,7 @@ function read(kind: ColumnKind): number | null {
 /** Độ rộng đang dùng (`css` cho biến CSS) + tay nắm kéo; mặc định theo loại cột cho tới khi người dùng kéo. */
 export function useColumnWidth(kind: ColumnKind) {
   // mọi loại cột đọc một lần khi mở khung (khung chỉ vẽ sau khi tải xong menu ⇒ không lệch với bản dựng sẵn); đổi loại cột ⇒ dùng giá trị của loại đó
-  const [saved, setSaved] = useState<Record<ColumnKind, number | null>>(() => ({ chat: read("chat"), menu: read("menu"), word: read("word") }));
+  const [saved, setSaved] = useState<Record<ColumnKind, number | null>>(() => ({ chat: read("chat"), menu: read("menu"), word: read("word"), builder: read("builder") }));
   const px = saved[kind];
 
   const set = useCallback(

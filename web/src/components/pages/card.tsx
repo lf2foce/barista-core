@@ -49,7 +49,7 @@ import { ClampNote } from "@/components/clamp-note";
 
 /** Câu hỏi TRƯỚC khi làm (0098, như Claude Design hỏi lại): chọn đáp án cho từng câu (+ ghi thêm nếu muốn) rồi gửi MỘT tin nhắn — trợ lý
  *  ghép tiếp theo lựa chọn. Gửi rồi thì khoá lại (lượt mới đã chạy). */
-function ChoicesBlock({ block, onSend }: { block: { questions: Question[]; submit: string; prefix: string }; onSend: (text: string) => void }) {
+export function ChoicesBlock({ block, onSend }: { block: { questions: Question[]; submit: string; prefix: string }; onSend: (text: string, answers: string) => void }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [note, setNote] = useState("");
   const [sent, setSent] = useState(false);
@@ -61,7 +61,8 @@ function ChoicesBlock({ block, onSend }: { block: { questions: Question[]; submi
   const ready = block.questions.every((q) => (picked[q.key] ?? []).length > 0);
   const send = () => {
     const lines = block.questions.map((q) => `- ${q.question} ${(picked[q.key] ?? []).join(", ")}`);
-    onSend([block.prefix || "Trả lời:", ...lines, ...(note.trim() ? [`- Ghi thêm: ${note.trim()}`] : [])].join("\n"));
+    const answers = [...block.questions.flatMap(q => picked[q.key] ?? []), note.trim()].filter(Boolean).join("\n");
+    onSend([block.prefix || "Trả lời:", ...lines, ...(note.trim() ? [`- Ghi thêm: ${note.trim()}`] : [])].join("\n"), answers);
     setSent(true);
   };
   return (
