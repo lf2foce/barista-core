@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   Minus, Plus, ChevronDown, CircleAlert, Copy, Download, ImagePlus, Pencil, FileDown, FileSpreadsheet, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, X, Users,
 } from "lucide-react";
+import { PublicationSheet } from "./publication-sheet";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
 import { paperOf, splitPlaceholders, type LiveTurn } from "@/lib/composer";
@@ -94,6 +95,7 @@ export function ComposerPaper({
   const blocks = live?.blocks ?? doc.blocks;
   const ready = doc.blocks.length > 0 && !live?.blocks;
   const brandHex = `#${doc.brand.color || "1F4E79"}`;
+  const art = doc.layout.html?.startsWith('<!doctype html><html lang="vi" data-print="art">');
   const hasLayout = !live?.blocks && !doc.layout.html && !!doc.layout.template && doc.layout.sections.length > 0;
   const hasCover = hasLayout && doc.layout.sections.some((s) => s.kind === "cover");
   const slideKind = paperOf(doc) === "deck";
@@ -134,7 +136,7 @@ export function ComposerPaper({
         <div className="flex shrink-0 items-center gap-1">
           {ready ? (
             <>
-              {doc.commands.stock_gallery && doc.commands.add_illustration && !doc.layout.html && !isSlides &&
+              {doc.commands.stock_gallery && doc.commands.add_illustration && (!doc.layout.html || art) && !isSlides &&
                 <PictureMenu key={doc.session_id} doc={doc} locked={locked} onImage={onImage} />}
               {doc.formats.length > 0 && <Popover open={exportOpen} onOpenChange={setExportOpen}>
                 <PopoverTrigger disabled={locked || doc.stats.flagged > 0}
@@ -197,7 +199,10 @@ export function ComposerPaper({
         {ready && (doc.stats.flagged > 0 || doc.stats.placeholders > 0) ? (
           <div className="mx-auto mb-4 w-full max-w-[960px]" role="status"><DataWarning doc={doc} /></div>
         ) : null}
-        {!writing && !live?.blocks && doc.layout.html ? (
+        {!writing && !live?.blocks && art ? (
+          <PublicationSheet key={doc.session_id + ":" + doc.version} doc={doc} locked={locked}
+            onChoose={selection.choose} onEdit={onEdit} onRemove={onRemove} onCover={onCover} />
+        ) : !writing && !live?.blocks && doc.layout.html ? (
           <div className="mx-auto w-full max-w-[960px] overflow-hidden rounded-sm border border-black/10 bg-white">
             <iframe
               title="Xem trước ấn phẩm"

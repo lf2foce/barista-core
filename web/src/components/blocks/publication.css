@@ -206,3 +206,7 @@
 @container(max-width:47.99rem){
   .pub-zoom {position:static;transform:none;order:3;box-shadow:none;padding:0;border-radius:0;justify-content:center}
 }
+
+.pub-clarify {padding:.65rem .85rem;background:#edf4ff;color:#174497;border-radius:12px;font-size:14px;line-height:1.5;margin:0 0 .4rem}
+.pub-artwork {margin:auto;width:100%;max-width:820px;position:relative;flex:none}
+.pub-edit {position:sticky;top:0;z-index:2;height:0;max-width:480px;margin:auto;padding-inline:8px}

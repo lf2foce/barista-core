@@ -51,6 +51,7 @@ export type KbRef = { id: string; title: string; shelf: string };
 export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () => void }) {
   const desk = useDesk();
   const [doc, setDoc] = useState(block);
+  const [question, setQuestion] = useState<{ brief: string; text: string } | null>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [sharing, setSharing] = useState(false);
   const [local, setLocal] = useState<{ user: LiveTurn; error: string } | null>(null);
@@ -75,6 +76,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     setSeen(block);
     setDoc(block);
     setTarget(null);
+    setQuestion(null);
     setLocal(null);
   }
 
@@ -120,12 +122,19 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
       ? { session_id: sid, instruction: raw, block: opts.block ?? "", mode: opts.mode ?? "rewrite", retry: !!opts.retry }
       : startBody(raw, opts.kind ?? (kindLocked ? kind : null), kbRef ? [kbRef.id] : []);
     let turn = liveTurn(raw, opts.block ?? "", opts.mode ?? "");
+    setQuestion(null);
     setLocal(null);
     setTarget(null);
     setLive(turn);
     setDraftOpen(true);
     try {
       for await (const ev of composeStream(body, doc.stream)) {
+        if (!sid && ev.type === "question" && ev.text) {
+          setQuestion({ brief: raw, text: ev.text });
+          setLive(null);
+          setDraftOpen(false);
+          return;
+        }
         turn = applyComposeEvent(turn, ev);
         setLive(turn);
       }
@@ -208,12 +217,14 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
 
   async function open(id: string) {
     if (id === doc.session_id || live) return;
+    setQuestion(null);
     setLocal(null);
     await reload(id);
   }
 
   function fresh() {
     if (live) return;
+    setQuestion(null);
     setLocal(null);
     recipe.clear();
     setTarget(null);
@@ -276,7 +287,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
           onContinue={() => void send(CONTINUE)}
           onFit={(b) => { if (b.action) void send(b.action.input.instruction, { block: b.action.input.block, mode: b.action.input.mode }); }}
         />}
-        <ChatInput key={doc.session_id || (home ? "new" : "sending")} home={home} onOpenHistory={(id) => void open(id)}
+        <ChatInput question={question} key={doc.session_id || (home ? "new" : "sending")} home={home} onOpenHistory={(id) => void open(id)}
           doc={doc} hasDraft={hasDraft} kinds={doc.kinds} kind={kind} kindLocked={kindLocked}
           setKind={(k) => { setKind(k); setKindLocked(true); }}
           autoKind={() => { setKind(doc.default_kind); setKindLocked(false); }}
@@ -810,7 +821,8 @@ export function KbPicker({ query, picked, onPick }: { query: string; picked: KbR
   );
 }
 
-function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+function ChatInput({ question, target, unselect, home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+  question: { brief: string; text: string } | null;
   target: ComposerItem | null; unselect: () => void;
   home: boolean; onOpenHistory: (id: string) => void;
   doc: ComposerData; hasDraft: boolean; kinds: ComposerData["kinds"]; kind: string; kindLocked: boolean; setKind: (k: string) => void; autoKind: () => void;
@@ -818,10 +830,11 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
   running: boolean; stopping: boolean; canStop: boolean;
   onSend: (text: string) => void; onStop: () => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(question ? question.brief + " " : "");
   const [kindOpen, setKindOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (question) ta.current?.focus(); }, [question]);
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -955,7 +968,7 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
   const mic = <DictateMic onText={(text) => { setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text)); ta.current?.focus(); }} />;
   const choose = (k: ComposerKind) => {
     setKind(k.key);
-    setDraft((d) => !d.trim() || kinds.some((other) => other.example === d) ? k.example : d);
+    setDraft((d) => !d.trim() || d.trim() === question?.brief || kinds.some((other) => other.example === d) ? k.example : d);
     ta.current?.focus({ preventScroll: true });
     ta.current?.closest(".pub-start")?.scrollTo({ top: 0 });
   };
@@ -967,6 +980,7 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
           <button key={t} type="button" onClick={() => { setDraft(t); ta.current?.focus(); }}>{t}</button>)}
       </div>}
       <div className="pub-box">
+        {question && !kbRef && draft.trim() === question.brief && <p role="status" className="pub-clarify">{question.text}</p>}
         {target && <div className="pub-target">
           <Sparkles size={15}/><span>{target.text}</span>
           <button type="button" aria-label="Bỏ chọn đoạn" onClick={unselect}><X size={15}/></button>
