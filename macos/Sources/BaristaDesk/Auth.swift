@@ -62,6 +62,14 @@ extension API {
         return d
     }
 
+    /// Các công ty hiện tại của người đang đăng nhập (phiên sống lâu ⇒ danh sách lúc đăng nhập sẽ cũ). Lỗi mạng / hết phiên ⇒ nil, giữ danh sách đang có.
+    func currentTenants() async -> [TenantChoice]? {
+        var req = URLRequest(url: base.appending(path: "/v1/auth/tenants"))
+        identify(&req)
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode([TenantChoice].self, from: d)
+    }
+
     /// Thu hồi phiên ở core (máy khác của cùng người vẫn đăng nhập).
     func logout() async {
         var req = URLRequest(url: base.appending(path: "/v1/auth/logout"))

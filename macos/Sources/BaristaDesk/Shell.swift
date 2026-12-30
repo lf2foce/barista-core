@@ -5,7 +5,7 @@ import SwiftUI
 struct RootView: View {
     @AppStorage("email") private var email = ""
     @AppStorage("tenant") private var tenant = ""
-    /// Các công ty của phiên (core trả lúc đăng nhập) — để đổi công ty mà không đăng nhập lại. Phiên đăng nhập từ bản cũ chưa có ⇒ rỗng, đăng nhập lại là có.
+    /// Các công ty của phiên (core trả lúc đăng nhập, hỏi lại mỗi lần mở app) — để đổi công ty mà không đăng nhập lại.
     @AppStorage("tenants") private var tenantsJSON = ""
     @State private var token: String? = SessionStore.load()
 
@@ -19,6 +19,10 @@ struct RootView: View {
             MainView(api: API(base: API.defaultBase, email: email, tenant: tenant, token: token),
                      companies: companies, onCompany: { tenant = $0 }) { signOut() }
                 .id(token + tenant)
+                .task(id: token) {
+                    let api = API(base: API.defaultBase, email: email, tenant: tenant, token: token)
+                    if let now = await api.currentTenants(), now != companies { keep(now) }
+                }
         } else if token == nil, !email.isEmpty, !tenant.isEmpty {
             MainView(api: API(base: API.defaultBase, email: email, tenant: tenant)) { email = "" }   // dev: đổi vai
                 .id(email + tenant)
@@ -28,12 +32,16 @@ struct RootView: View {
                 email = login.email
             }, onSession: { grant, tenantId in
                 SessionStore.save(grant.token)
-                tenantsJSON = (try? String(data: JSONEncoder().encode(grant.tenants), encoding: .utf8)) ?? ""
+                keep(grant.tenants)
                 email = grant.email
                 tenant = tenantId
                 token = grant.token
             })
         }
+    }
+
+    private func keep(_ list: [TenantChoice]) {
+        tenantsJSON = (try? String(data: JSONEncoder().encode(list), encoding: .utf8)) ?? ""
     }
 
     private func signOut() {
@@ -379,10 +387,13 @@ private struct RoleRow: View {
 struct MainView: View {
     @State private var desk: Desk
 
+    private let companies: [TenantChoice]
+
     init(api: API, companies: [TenantChoice] = [], onCompany: @escaping (String) -> Void = { _ in }, onSwitch: @escaping () -> Void) {
         let d = Desk(api: api)
         d.switchPersona = onSwitch
         d.companies = companies
+        self.companies = companies
         d.switchCompany = onCompany
         _desk = State(initialValue: d)
     }
@@ -416,6 +427,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .baristaOpenNotice)) { _ in
             if let t = PushInbox.pendingOpen { PushInbox.pendingOpen = nil; Task { await desk.openTargetOrTalk(query: t.query, input: t.input, title: "") } }
         }
+        .onChange(of: companies) { desk.companies = companies }
         .onDisappear { desk.stopNotices() }
         .task {
             #if os(macOS)

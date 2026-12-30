@@ -147,6 +147,39 @@ async def test_expired_session_is_refused(who: Who) -> None:
         assert (await c.get("/v1/manifest", headers=h)).status_code == 401
 
 
+async def test_using_a_session_keeps_it_alive_for_another_thirty_days(who: Who) -> None:
+    """Hạn tính từ lần dùng cuối: phiên sắp hết hạn mà còn dùng thì được gia hạn; phiên đã hết hạn thì không sống lại."""
+    email = await _invite(await who("admin"), "giahan")
+    uid = "(SELECT id FROM core.users WHERE email = %s)"
+    left = f"SELECT extract(epoch FROM expires_at - now()) / 86400 FROM core.sessions WHERE user_id = {uid}"
+    async with client() as c:
+        s = (await login(c, token(email))).json()
+        h = {"Authorization": f"Bearer {s['token']}", "X-Tenant-Id": s["tenants"][0]["id"]}
+        assert 29.9 < float(await owner_val(left, (email,)) or 0) <= 30
+        async with db.owner_tx() as conn:
+            await conn.execute(f"UPDATE core.sessions SET expires_at = now() + interval '1 hour', last_seen_at = now() - interval '29 days' WHERE user_id = {uid}", (email,))
+        assert (await c.get("/v1/manifest", headers=h)).status_code == 200
+        assert 29.9 < float(await owner_val(left, (email,)) or 0) <= 30
+        async with db.owner_tx() as conn:
+            await conn.execute(f"UPDATE core.sessions SET expires_at = now() - interval '1 minute', last_seen_at = now() - interval '30 days' WHERE user_id = {uid}", (email,))
+        assert (await c.get("/v1/manifest", headers=h)).status_code == 401
+        assert float(await owner_val(left, (email,)) or 0) < 0
+
+
+async def test_the_company_list_follows_the_membership_not_the_moment_of_sign_in(who: Who) -> None:
+    email = await _invite(await who("admin"), "congtymoi")
+    async with client() as c:
+        s = (await login(c, token(email))).json()
+        h = {"Authorization": f"Bearer {s['token']}"}
+        assert (await c.get("/v1/auth/tenants", headers=h)).json() == s["tenants"]
+        async with db.owner_tx() as conn:
+            await conn.execute("UPDATE core.memberships SET active = false WHERE user_id = (SELECT id FROM core.users WHERE email = %s)", (email,))
+        assert (await c.get("/v1/auth/tenants", headers=h)).json() == []
+        assert (await c.get("/v1/auth/tenants")).status_code == 401
+        assert (await c.post("/v1/auth/logout", headers=h)).status_code == 200
+        assert (await c.get("/v1/auth/tenants", headers=h)).status_code == 401
+
+
 async def test_last_seen_is_written_at_most_once_a_minute_and_validity_is_still_checked_every_request(who: Who) -> None:
     """Đo 12/11/2026: mỗi request từng GHI một dòng phiên (WAL + fsync) chỉ để giữ ``last_seen_at``. Giờ chỉ ghi khi dấu đã cũ hơn 60 giây; phiên thu hồi vẫn
     bị từ chối ngay ở request kế tiếp."""

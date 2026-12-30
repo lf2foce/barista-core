@@ -5,7 +5,10 @@ import type { TenantChoice } from "../types";
 //  - mode "dev":   core bật BARISTA_DEV_AUTH — giữ {email, tenant}, BFF gửi X-Dev-User (core chỉ nhận từ máy local).
 
 export const COOKIE = "barista_session";
-export const SESSION_MAX_AGE_S = 7 * 24 * 3600;
+export const DEV_MAX_AGE_S = 7 * 24 * 3600;
+/** Hạn của phiên thật do CORE giữ (30 ngày từ lần dùng cuối, mỗi lần dùng tự gia hạn); cookie chỉ cần sống lâu hơn — 400 ngày là mức trình duyệt cho phép.
+ *  Core báo phiên đã hết ⇒ `/api/auth/session` xoá cookie. */
+export const SESSION_MAX_AGE_S = 400 * 24 * 3600;
 
 export type Session = {
   v: 1;

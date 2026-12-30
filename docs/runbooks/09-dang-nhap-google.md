@@ -12,7 +12,7 @@ Quyết định: 0040.
    BARISTA_GOOGLE_CLIENT_IDS='["123-abc.apps.googleusercontent.com"]'   # mọi client của bản cài (thêm web / iOS sau)
    BARISTA_GOOGLE_APP_CLIENT_ID='123-abc.apps.googleusercontent.com'    # client app Mac dùng
    BARISTA_GOOGLE_HOSTED_DOMAINS='["tencongty.vn"]'                     # tuỳ chọn — chỉ khi mọi người dùng Workspace
-   BARISTA_SESSION_TTL_HOURS=12
+   BARISTA_SESSION_IDLE_DAYS=30                                         # tuỳ chọn — giữ đăng nhập mấy ngày kể từ lần dùng cuối (mặc định 30)
    ```
 4. Khởi động lại core; mở app ⇒ nút "Đăng nhập bằng Google".
 
@@ -43,4 +43,4 @@ mới sẽ thấy ví hoa hồng / lịch sử của người cũ.
 - "Không xác thực được tài khoản Google": xem log core (`barista.http_api`) — thường do `aud` (client ID chưa nằm trong `BARISTA_GOOGLE_CLIENT_IDS`),
   đồng hồ máy chủ lệch (> 60 giây), hoặc tài khoản ngoài tên miền khi đã đặt `BARISTA_GOOGLE_HOSTED_DOMAINS`.
 - "Email này chưa được mời": thêm người dùng đúng email Google của họ.
-- App báo "Phiên đăng nhập đã hết hạn": bình thường sau 12 giờ — bấm "Đăng nhập lại".
+- App báo "Phiên đăng nhập đã hết hạn": bình thường khi bỏ không dùng quá 30 ngày (mỗi lần dùng tự gia hạn) — bấm "Đăng nhập lại".

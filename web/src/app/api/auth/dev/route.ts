@@ -1,6 +1,6 @@
 import { coreBase, demoHeaders } from "@/lib/server/bff";
 import { detail, json, originOk, writeSession } from "@/lib/server/handler";
-import { devLoginAllowed, SESSION_MAX_AGE_S } from "@/lib/server/session";
+import { DEV_MAX_AGE_S, devLoginAllowed } from "@/lib/server/session";
 import type { SessionInfo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   const manifest: unknown = await check.json().catch(() => null);
   await writeSession(
-    { v: 1, mode: "dev", email: body.email, tenant: body.tenant_id, tenants: [], exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_S },
+    { v: 1, mode: "dev", email: body.email, tenant: body.tenant_id, tenants: [], exp: Math.floor(Date.now() / 1000) + DEV_MAX_AGE_S },
     request,
   );
   const session: SessionInfo = { email: body.email, tenant_id: body.tenant_id, mode: "dev", tenants: [] };

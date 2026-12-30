@@ -52,25 +52,26 @@ async def tenants_of(conn: Conn, user_id: UUID) -> list[dict[str, Any]]:
 
 async def open_session(conn: Conn, user_id: UUID, *, provider: str, client: str = "") -> tuple[str, datetime]:
     token = secrets.token_urlsafe(32)
-    expires = datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours)
+    expires = datetime.now(UTC) + timedelta(days=settings.session_idle_days)
     await conn.execute("INSERT INTO core.sessions (token_hash, user_id, provider, expires_at, client) VALUES (%s, %s, %s, %s, %s)",
                        (_hash(token), user_id, provider, expires, client[:200]))
     return token, expires
 
 
-SEEN_EVERY_S = 60   # ``last_seen_at`` ghi tối đa mỗi chừng này giây một lần cho một phiên
+SEEN_EVERY_S = 60   # ``last_seen_at`` + hạn mới ghi tối đa mỗi chừng này giây một lần cho một phiên
 
 
 async def user_for(conn: Conn, token: str) -> UUID | None:
     """Người của phiên còn hiệu lực (chưa thu hồi, chưa hết hạn), hoặc None. Dấu ``last_seen_at`` chỉ GHI khi đã cũ hơn ``SEEN_EVERY_S`` giây: trước
     đây MỌI request ghi một dòng (một lần ghi nhật ký WAL + fsync khi commit, dòng chết cho vacuum) chỉ để giữ dấu không ai đọc theo giây (đo 12/11/2026).
+    Cùng lần ghi đó gia hạn phiên thêm ``session_idle_days`` ngày: còn dùng thì không phải đăng nhập lại.
     Phiên hết hạn / thu hồi vẫn bị từ chối NGAY ở request kế tiếp — phần kiểm hiệu lực không đổi."""
     cur = await conn.execute(
         """WITH s AS (SELECT token_hash, user_id, last_seen_at FROM core.sessions
                       WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > now()),
-                touch AS (UPDATE core.sessions c SET last_seen_at = now() FROM s
+                touch AS (UPDATE core.sessions c SET last_seen_at = now(), expires_at = now() + make_interval(days => %s) FROM s
                           WHERE c.token_hash = s.token_hash AND s.last_seen_at < now() - make_interval(secs => %s))
-           SELECT user_id FROM s""", (_hash(token), SEEN_EVERY_S))
+           SELECT user_id FROM s""", (_hash(token), settings.session_idle_days, SEEN_EVERY_S))
     row = await cur.fetchone()
     return row["user_id"] if row else None
 

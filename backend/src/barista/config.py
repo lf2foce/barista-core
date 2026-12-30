@@ -194,7 +194,8 @@ class Settings(BaseSettings):
     # dụng nhận được mang ``aud`` này nên không đổi được thành phiên Barista ở /v1/auth/google. Trống ⇒ cửa đăng nhập Google của ứng dụng đóng.
     google_signin_client_ids: list[str] = []
     google_hosted_domains: list[str] = []  # trống = nhận cả Gmail cá nhân (quyền vào vẫn theo danh sách được mời)
-    session_ttl_hours: int = 12
+    # Phiên đăng nhập sống chừng này ngày kể từ LẦN DÙNG CUỐI (mỗi lần dùng gia hạn thêm — ``kernel/sessions.user_for``); bỏ lâu hơn mới phải đăng nhập lại.
+    session_idle_days: int = 30
     # Gửi email hệ thống (0205 §5c — mã đăng nhập): SMTP chuẩn (kernel/mailer.py). Trống ⇒ không đăng nhập bằng mã email được (máy dev: mã ghi ra log).
     smtp_url: str = ""                    # smtps://<user>:<mật khẩu / khoá API>@<host>:465 — Resend: smtps://resend:<khoá>@smtp.resend.com:465
     mail_from: str = ""                   # "Công ty <no-reply@vi-du.test>" — tên miền gửi phải khai SPF / DKIM

@@ -19,11 +19,10 @@ export async function loginThroughCore(path: string, payload: unknown, request: 
     cache: "no-store",
   }).catch(() => null);
   if (!r) return detail("Không nối được máy chủ lõi", 502);
-  const data = (await r.json().catch(() => ({}))) as { token?: string; email?: string; expires_at?: string; tenants?: TenantChoice[]; detail?: string };
+  const data = (await r.json().catch(() => ({}))) as { token?: string; email?: string; tenants?: TenantChoice[]; detail?: string };
   if (!r.ok || !data.token || !data.email) return detail(data.detail ?? "Đăng nhập không thành công", r.status >= 400 && r.status < 500 ? r.status : 502);
   const tenants = data.tenants ?? [];
-  const expires = data.expires_at ? Date.parse(data.expires_at) / 1000 : NaN;
-  const exp = Number.isFinite(expires) ? Math.min(expires, Date.now() / 1000 + SESSION_MAX_AGE_S) : Date.now() / 1000 + SESSION_MAX_AGE_S;
+  const exp = Date.now() / 1000 + SESSION_MAX_AGE_S;
   await writeSession(
     { v: 1, mode: "token", email: data.email, token: data.token, tenant: tenants.length === 1 ? tenants[0].id : null, tenants, exp },
     request,

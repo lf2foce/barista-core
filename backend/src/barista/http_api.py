@@ -355,6 +355,18 @@ async def auth_email_verify(request: Request, body: Annotated[dict[str, Any], Bo
                         headers={"Cache-Control": "no-store"})
 
 
+@app.get("/v1/auth/tenants")
+async def auth_tenants(request: Request) -> JSONResponse:
+    """Các công ty HIỆN TẠI của người đang đăng nhập. Phiên sống lâu (gia hạn khi dùng) nên danh sách trả lúc đăng nhập sẽ cũ: vừa được thêm vào công ty
+    mới thì thấy ngay, không phải đăng nhập lại. Phiên hết hạn / bị thu hồi ⇒ 401."""
+    bearer = request.headers.get("authorization", "")
+    async with db.owner_tx() as conn:
+        uid = await sessions.user_for(conn, bearer[7:].strip()) if bearer[:7].lower() == "bearer " else None
+        if uid is None:
+            raise HTTPException(401, "Phiên đăng nhập đã hết hạn hoặc bị thu hồi — đăng nhập lại")
+        return JSONResponse(executor.jsonable(await sessions.tenants_of(conn, uid)), headers={"Cache-Control": "no-store"})
+
+
 @app.post("/v1/auth/logout")
 async def auth_logout(request: Request) -> dict[str, str]:
     bearer = request.headers.get("authorization", "")
