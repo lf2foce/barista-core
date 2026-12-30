@@ -188,6 +188,8 @@ async def test_exact_match_builds_dossier_assigns_owner_and_closes_itself_after_
     item = await owner_val("SELECT to_jsonb(i) FROM work.items i WHERE kind = 'discrepancy' AND subject_ref = %s", (d["code"],))
     assert item["owner_id"] == str(owner.user_id) and item["status"] == "active"
     # đề xuất không động tiền: truy vấn gợi ý + chạy thử bằng quyền trợ lý ⇒ chỉ là thẻ đề xuất
+    async with db.owner_tx() as conn:   # gợi ý chỉ nêu 3 hồ sơ tới hạn sớm nhất — dữ liệu mẫu của gói đang cài có thể chiếm chỗ
+        await conn.execute("UPDATE acct.discrepancy_dossiers SET due_on = due_on - 60 WHERE code = %s", (d["code"],))
     sug = [s for s in await q(owner, "acct.discrepancy_suggestions") if s["key"] == f"dossier:{d['code']}"]
     assert sug and sug[0]["command"] == "acct.apply_line"
     r = await executor.propose(owner.as_agent(), sug[0]["command"], sug[0]["input"])
