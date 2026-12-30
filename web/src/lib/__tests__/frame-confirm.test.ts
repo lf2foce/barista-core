@@ -25,3 +25,12 @@ it("confirms access changes even for commands marked reversible", () => {
   expect(frameConfirmation("core.place_document", {}, form, { quiet: true })).toBeNull();
   expect(frameConfirmation("core.place_document", { remove: true }, form, { quiet: true })).not.toBeNull();
 });
+
+it("thư mục: đổi tên không hỏi, chuyển chỉ hỏi khi đổi người xem, xoá luôn hỏi", () => {
+  const form = { confirm: "consequence" };
+  expect(frameConfirmation("core.rename_folder", {}, form)).toBeNull();
+  expect(frameConfirmation("core.move_folder", {}, form, { quiet: true })).toBeNull();
+  expect(frameConfirmation("core.move_folder", {}, form)?.effect).toContain("nơi cũ");
+  expect(frameConfirmation("core.drop_folder", {}, form, { quiet: true, shared: false })?.effect).not.toContain("Những người xem");
+  expect(frameConfirmation("core.drop_folder", {}, form)?.effect).toContain("Những người xem");
+});

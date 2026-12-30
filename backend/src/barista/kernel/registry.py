@@ -560,7 +560,7 @@ class AppUI:
 APP_UIS: dict[str, AppUI] = {}
 # Thao tác của lõi MỞ CHO KHUNG của gói (``Module.app_ui(uses=…)``, api 2.34). Lõi chọn từng thao tác: khung vẫn chỉ gọi được thao tác của module mình và những tên ở đây.
 FRAME_OPS: frozenset[str] = frozenset(f"core.{x}" for x in (
-    "sheet_preview", "folders", "create_folder", "place_document",
+    "sheet_preview", "folders", "create_folder", "rename_folder", "move_folder", "drop_folder", "place_document",
     "document_history", "restore_document", "document_bin", "document_life",
     "documents", "document_page", "document_original", "shared_with_me", "shared_by_me", "unshare_document", "sent_documents", "refresh_send", "renew_send", "revoke_send"))   # chia sẻ KHÔNG nằm đây: khung nhờ Web mở hộp Chia sẻ (``barista.share``)
 

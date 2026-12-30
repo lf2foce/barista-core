@@ -107,3 +107,76 @@ async def test_recover_only_shared_branch_without_any_active_manager() -> None:
     assert await owner_val("""SELECT count(*) FROM core.audit_log WHERE tenant_id=%s AND user_id=%s
                               AND subject_kind='core.folder' AND subject_id=%s AND command=%s AND status='ok' AND input->>'email'=%s""",
                            (tid, admin.user_id, child, recover, minh.email)) == 1
+
+
+async def tree(p: Principal) -> dict[str, dict[str, Any]]:
+    return {str(f["id"]): f for f in (await q(p, "core.folders", tree=True))["folders"]}
+
+
+async def test_rename_needs_an_editor(who: Who) -> None:
+    lan, minh, other = await who("sale1"), await who("sale2"), await who("sale1", other=True)
+    root = await create(lan)
+    new = {"folder_id": root, "name": "Báo giá tháng 1"}
+    assert (await executor.run(minh, "core.rename_folder", new)).status == "not_found"
+    await ok(lan, "core.share_folder", folder_id=root, email=minh.email)
+    assert (await executor.run(minh, "core.rename_folder", new)).status == "denied"
+    assert (await executor.run(other, "core.rename_folder", new)).status == "not_found"
+    await ok(lan, "core.share_folder", folder_id=root, email=minh.email, role="editor")
+    await ok(minh, "core.rename_folder", **new)
+    assert (await tree(lan))[root]["name"] == new["name"]
+    assert (await executor.run(lan, "core.rename_folder", {**new, "name": "  "})).status == "invalid"
+
+
+async def test_moving_changes_inherited_access_and_keeps_the_mover_in_charge(who: Who) -> None:
+    lan, minh, chu, other = await who("sale1"), await who("sale2"), await who("admin"), await who("sale1", other=True)
+    old, new, foreign = await create(lan), await create(chu), await create(other)
+    child = await create(lan, old)
+    leaf = await create(lan, child)
+    await ok(lan, "core.share_folder", folder_id=old, email=minh.email, role="editor")
+
+    async def move(p: Principal, folder: str, parent: str | None) -> str:
+        return (await executor.run(p, "core.move_folder", {"folder_id": folder, "parent_id": parent})).status
+
+    assert await move(minh, child, None) == "denied"                          # người chỉnh sửa không lấy nhánh đi
+    assert await move(lan, child, new) == "not_found"                         # nơi đến chưa thấy
+    await ok(chu, "core.share_folder", folder_id=new, email=lan.email)
+    assert await move(lan, child, new) == "denied"                            # nơi đến chỉ được xem
+    assert [await move(lan, child, x) for x in (child, leaf)] == ["invalid", "invalid"]
+    assert await move(lan, child, foreign) == "not_found"
+    await ok(chu, "core.share_folder", folder_id=new, email=lan.email, role="editor")
+    assert await move(lan, child, new) == "ok"
+    assert leaf not in await tree(minh) and (await tree(chu))[leaf]["role"] == "manager"
+    seen = await tree(lan)
+    assert seen[leaf]["role"] == "manager" and str(seen[child]["parent_id"]) == new and seen[child]["movable"] and not seen[new]["movable"]
+    assert await move(lan, child, old) == "ok" and leaf in await tree(minh) and leaf not in await tree(chu)      # chuyển nhầm thì lấy lại được
+    assert await move(lan, child, None) == "ok"
+    assert (await tree(lan))[child]["parent_id"] is None and leaf not in await tree(minh)
+    assert await owner_val("SELECT count(*) FROM core.folder_grants WHERE folder_id=%s AND user_id=%s AND access_level=3", (child, lan.user_id)) == 1
+
+
+async def test_a_branch_manager_cannot_take_it_out_of_someone_elses_folder(who: Who) -> None:
+    lan, minh = await who("sale1"), await who("sale2")
+    root = await create(lan)
+    child = await create(lan, root)
+    leaf = await create(lan, child)
+    await ok(lan, "core.share_folder", folder_id=child, email=minh.email, role="manager")
+    assert not (await tree(minh))[child]["movable"] and (await tree(minh))[leaf]["movable"]
+    for op in ("core.move_folder", "core.drop_folder"):
+        assert (await executor.run(minh, op, {"folder_id": child})).status == "denied"
+    async with db.tenant_tx(minh) as conn:                                    # RLS tự chặn, không chỉ nhờ lệnh
+        assert (await conn.execute("DELETE FROM core.folders WHERE id=%s", (child,))).rowcount == 0
+    await ok(minh, "core.drop_folder", folder_id=leaf)
+    assert leaf not in await tree(lan) and child in await tree(lan)
+
+
+async def test_drop_removes_the_whole_branch_only(who: Who) -> None:
+    lan, minh = await who("sale1"), await who("sale2")
+    root = await create(lan)
+    child, keep = await create(lan, root), await create(lan)
+    leaf = await create(lan, child)
+    await ok(lan, "core.share_folder", folder_id=root, email=minh.email, role="editor")
+    assert (await executor.run(minh, "core.drop_folder", {"folder_id": child})).status == "denied"
+    assert (await ok(lan, "core.drop_folder", folder_id=root))["folders"] == 3
+    assert not {root, child, leaf} & set(await tree(lan)) and keep in await tree(lan) and root not in await tree(minh)
+    assert await owner_val("SELECT count(*) FROM core.folder_grants WHERE folder_id=ANY(%s::uuid[])", ([root, child, leaf],)) == 0
+    assert (await executor.run(lan, "core.drop_folder", {"folder_id": root})).status == "not_found"

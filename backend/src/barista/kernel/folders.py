@@ -4,13 +4,14 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from barista.kernel.core_ops import m
-from barista.kernel.errors import Denied, Invalid, NotFound
+from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx
 from barista.kernel.fields import Input, NoInput, field
 from barista.kernel.registry import SubjectRef
 
 _ROLES = ("remove", "viewer", "editor", "manager")
 _LABELS = ("Xoá quyền truy cập", "Người xem", "Người chỉnh sửa", "Người quản lý")
+_OUTSIDE = "Thư mục này nằm trong thư mục của người khác. Nhờ người quản lý thư mục đó làm giúp"
 
 
 class Branch(Input):
@@ -43,6 +44,11 @@ async def _require(ctx: Ctx, folder: UUID, level: int) -> None:
         raise Denied("Bạn chưa có quyền thực hiện thao tác này trong thư mục")
 
 
+async def _lock(ctx: Ctx) -> None:
+    """Cùng thứ tự cho cả nhánh cha và con. Hai quản lý không thể đồng thời gỡ quyền của nhau."""
+    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('folders:' || core.tenant()::text, 0))")
+
+
 @m.query("folders", resource=None, title="Thư mục của tôi và được chia sẻ", agent="deny")
 async def folders(ctx: Ctx, inp: ListFolders) -> dict[str, Any]:
     """Đầu cây gồm cả các nhánh được chia riêng. Không lộ tên hoặc mã của cha mà người hỏi không thấy."""
@@ -50,7 +56,8 @@ async def folders(ctx: Ctx, inp: ListFolders) -> dict[str, Any]:
         rows = await ctx.all("""WITH rights AS MATERIALIZED (SELECT * FROM core.my_folder_roles())
             SELECT f.id, f.name, p.folder_id AS parent_id, r.access_level, f.created_by=core.me() AS mine,
                    r.access_level<3 OR f.created_by<>core.me() OR (f.parent_id IS NOT NULL AND p.folder_id IS NULL)
-                   OR EXISTS (SELECT 1 FROM core.folder_grants g WHERE g.folder_id=f.id AND g.user_id IS DISTINCT FROM core.me()) AS shared
+                   OR EXISTS (SELECT 1 FROM core.folder_grants g WHERE g.folder_id=f.id AND g.user_id IS DISTINCT FROM core.me()) AS shared,
+                   r.access_level=3 AND (f.parent_id IS NULL OR coalesce(p.access_level,0)>=2) AS movable
             FROM core.folders f JOIN rights r ON r.folder_id=f.id LEFT JOIN rights p ON p.folder_id=f.parent_id
             ORDER BY lower(f.name), f.id""")
         nodes = {row["id"]: row for row in rows}
@@ -74,15 +81,66 @@ async def folders(ctx: Ctx, inp: ListFolders) -> dict[str, Any]:
 
 
 @m.command("create_folder", resource=None, title="Tạo thư mục", agent="deny", subject=("core.folder", "folder_id"),
-           reversible="Có thể bỏ thư mục khi không còn tài liệu")
+           reversible="Người quản lý xoá được thư mục, tài liệu bên trong vẫn còn")
 async def create_folder(ctx: Ctx, inp: NewFolder) -> dict[str, Any]:
     if not inp.name:
         raise Invalid("Cần tên thư mục")
     if inp.parent_id is not None:
+        await _lock(ctx)      # thư mục mẹ có thể đang được xoá hoặc chuyển
         await _require(ctx, inp.parent_id, 2)
     fid = uuid4()
     await ctx.exec("INSERT INTO core.folders(id,parent_id,name) VALUES (%s,%s,%s)", (fid, inp.parent_id, inp.name))
     return {"folder_id": str(fid), "summary": f"Đã tạo thư mục {inp.name}"}
+
+
+class RenameFolder(Folder):
+    name: str = field("Tên mới", max_length=100)
+
+
+@m.command("rename_folder", resource=None, title="Đổi tên thư mục", agent="deny", subject=("core.folder", "folder_id"),
+           reversible="Đổi lại được bất cứ lúc nào")
+async def rename_folder(ctx: Ctx, inp: RenameFolder) -> dict[str, Any]:
+    if not inp.name:
+        raise Invalid("Cần tên thư mục")
+    await _require(ctx, inp.folder_id, 2)
+    await ctx.exec("UPDATE core.folders SET name=%s WHERE id=%s", (inp.name, inp.folder_id))
+    return {"summary": f"Đã đổi tên thành “{inp.name}”"}
+
+
+class MoveFolder(Folder):
+    parent_id: UUID | None = field("Vào thư mục", None, help="Trống = ra ngoài cùng")
+
+
+@m.command("move_folder", resource=None, title="Chuyển thư mục", agent="deny", subject=("core.folder", "folder_id"),
+           reversible="Chuyển lại được. Người xem được đổi theo thư mục chứa nó, quyền cấp riêng tại thư mục giữ nguyên")
+async def move_folder(ctx: Ctx, inp: MoveFolder) -> dict[str, Any]:
+    await _require(ctx, inp.folder_id, 3)
+    if inp.parent_id is not None:
+        await _require(ctx, inp.parent_id, 2)
+    why = await ctx.val("SELECT core.move_folder(%s,%s)", (inp.folder_id, inp.parent_id))
+    if why == "cycle":
+        raise Invalid("Không chuyển được một thư mục vào chính nó hoặc vào thư mục con của nó")
+    if why == "source":
+        raise Denied(_OUTSIDE)
+    if why:
+        raise Conflict("Quyền thư mục vừa thay đổi. Mời mở lại Tệp")
+    return {"summary": "Đã chuyển thư mục"}
+
+
+@m.command("drop_folder", resource=None, title="Xoá thư mục", agent="deny", subject=("core.folder", "folder_id"),
+           purpose="Không cần thư mục này nữa.", reversible="Tài liệu bên trong vẫn còn ở chỗ người giữ. Thư mục và quyền đã chia thì phải tạo lại")
+async def drop_folder(ctx: Ctx, inp: Folder) -> dict[str, Any]:
+    """Xoá cả nhánh. Tài liệu chỉ rời chỗ xếp chung, bản gốc và lịch sử vẫn thuộc người giữ."""
+    await _lock(ctx)
+    await _require(ctx, inp.folder_id, 3)
+    row = await ctx.one("SELECT f.name FROM core.folders f WHERE f.id=%s", (inp.folder_id,))
+    gone = await ctx.exec("""WITH RECURSIVE branch AS (
+            SELECT id FROM core.folders WHERE id=%(top)s AND (parent_id IS NULL OR parent_id IN (SELECT folder_id FROM core.my_folder_roles() WHERE access_level>=2))
+            UNION SELECT f.id FROM core.folders f JOIN branch b ON f.parent_id=b.id)
+        DELETE FROM core.folders WHERE id IN (SELECT id FROM branch)""", {"top": inp.folder_id})
+    if not gone or row is None:
+        raise Denied(_OUTSIDE)
+    return {"folders": gone, "summary": f"Đã xoá thư mục “{row['name']}”, tài liệu bên trong vẫn còn"}
 
 
 class FolderPeople(Folder):
@@ -117,8 +175,7 @@ async def folder_people(ctx: Ctx, inp: FolderPeople) -> dict[str, Any]:
 @m.command("share_folder", resource=None, title="Đổi quyền truy cập thư mục", agent="deny", subject=("core.folder", "folder_id"),
            reversible="Người quản lý có thể sửa hoặc thu hồi quyền tại thư mục đã cấp")
 async def share_folder(ctx: Ctx, inp: Grant) -> dict[str, Any]:
-    # Cùng thứ tự cho cả nhánh cha và con. Hai quản lý không thể đồng thời gỡ quyền của nhau.
-    await ctx.exec("SELECT pg_advisory_xact_lock(hashtextextended('folders:' || core.tenant()::text, 0))")
+    await _lock(ctx)
     await _require(ctx, inp.folder_id, 3)
     if bool(inp.email) == (inp.team_id is not None):
         raise Invalid("Chọn một đồng nghiệp hoặc một đội")

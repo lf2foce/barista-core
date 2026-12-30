@@ -233,8 +233,10 @@ export function AppFrameBlock({
         const formRes = await fetch(`/api/core/v1/forms/${encodeURIComponent(name)}`, { cache: "no-store" });
         if (!formRes.ok) throw new Error("Không đọc được yêu cầu xác nhận. Vui lòng thử lại.");
         const folderId = String(input.folder_id), branch = branches.current.get(folderId);
-        const prompt = frameConfirmation(name, input, await formRes.json(), { quiet: branch?.shared === false || agreed.current.has(folderId) });
-        const target = name === "core.place_document" ? branch?.name :
+        const alone = branch?.shared === false;
+        const quiet = name === "core.move_folder" ? alone && (!input.parent_id || branches.current.get(String(input.parent_id))?.shared === false) : alone || agreed.current.has(folderId);
+        const prompt = frameConfirmation(name, input, await formRes.json(), { quiet, shared: !alone });
+        const target = ["core.place_document", "core.move_folder", "core.drop_folder"].includes(name) ? branch?.name :
           name === "core.document_life" && input.action === "purge" ? binTitles.current.get(String(input.kind) + "/" + String(input.id)) : null;
         if (prompt && !(await askHostConfirm(id, name, prompt.title, target ? target + " — " + prompt.effect : prompt.effect, input))) {
           reply(id, { ok: false, error: "Người dùng đã huỷ xác nhận" });
@@ -242,6 +244,7 @@ export function AppFrameBlock({
         }
 
         if (name === "core.place_document" && prompt && !input.remove) agreed.current.add(folderId);
+        if (name === "core.move_folder") agreed.current.clear();   // cả nhánh đổi người xem: lần thêm tài liệu tới phải hỏi lại
 
         const res = await fetch(`/api/core/v1/app-bridge/${encodeURIComponent(block.module)}/commands/${encodeURIComponent(name)}`, {
           method: "POST",
