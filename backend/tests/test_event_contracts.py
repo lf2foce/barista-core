@@ -1,10 +1,10 @@
-"""HỢP ĐỒNG SỰ KIỆN (ADR 0282) — ba sự kiện tiền ``acct.payment_received``, ``acct.payout_transferred``, ``deals.deal_signed`` (gói Bất động sản).
+"""HỢP ĐỒNG SỰ KIỆN (ADR 0282) — các sự kiện tiền: thu, đảo thu, ghi hoá đơn, chi (``acct``); ký, đổi giá / phí, huỷ giao dịch (``deals`` — gói Bất động sản).
 
 Phía PHÁT: module chủ khai thân (``Module.event`` — trường bắt buộc, kiểu, nhãn, phiên bản); ``ctx.emit`` kiểm mỗi lần phát, mọi môi trường.
 Phía NGHE: bên nghe ghim ``version=`` và kê ``reads=``; ``registry.validate`` chặn lúc nạp trường ngoài hợp đồng / phiên bản khác; test này đọc MÃ của từng
 bên nghe (cả hàm phụ cùng file nhận thân sự kiện) và đòi ``reads`` đúng bằng các trường mã đọc — gồm cả gói ngoài đang cài (``tests/pack_guards.txt``).
 
-Mở rộng cho sự kiện thứ tư: module chủ đổi ``m.trigger`` / thêm ``m.event(...)`` với lớp ``EventPayload``; mọi bên nghe của sự kiện đó thêm
+Mở rộng cho sự kiện khác: module chủ đổi ``m.trigger`` / thêm ``m.event(...)`` với lớp ``EventPayload``; mọi bên nghe của sự kiện đó thêm
 ``version=`` + ``reads=`` (test dưới liệt kê bên nào thiếu)."""
 
 import ast
@@ -23,11 +23,12 @@ from barista.db import db
 from barista.kernel import loader, registry
 from barista.kernel.executor import core_ctx
 from tests import money_source
-from tests.conftest import Who, ok, owner_val
+from tests.conftest import Who, approved, ok, owner_val
 
 loader.load()
 
-MONEY_EVENTS = ("acct.payment_received", "acct.payout_transferred", "deals.deal_signed")
+MONEY_EVENTS = ("acct.payment_received", "acct.receipt_reversed", "acct.invoice_recorded", "acct.payout_transferred",
+                "deals.deal_signed", "deals.deal_amended", "deals.deal_cancelled")
 
 
 # ── Đọc mã bên nghe: trường nào của thân sự kiện được đọc ──
@@ -48,17 +49,18 @@ def _params(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
     return [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
 
 
-def payload_reads(handler: Callable[..., Any]) -> tuple[set[str], list[str]]:
-    """(các khoá thân sự kiện mã đọc, chỗ không phân tích được). Theo dõi ``event.payload`` / bí danh của nó và đi theo khi thân (hoặc cả ``event``) được
+def payload_reads(handler: Callable[..., Any]) -> tuple[set[str], list[str], set[str]]:
+    """(các khoá thân sự kiện mã đọc, chỗ không phân tích được, khoá đọc bằng ``.get``). Theo dõi ``event.payload`` / bí danh của nó và đi theo khi thân (hoặc cả ``event``) được
     truyền vào HÀM PHỤ cùng file. Dùng cả thân (``**p``, ``dict(p)``, truyền cho hàm ngoài file, khoá không phải chữ cố định) ⇒ ghi là chỗ không phân tích
     được — sửa mã cho đọc từng khoá."""
     file = inspect.getsourcefile(handler)
     assert file is not None
     root = _def(file, handler.__name__, handler.__code__.co_firstlineno)
     if root is None:
-        return set(), [f"không tìm thấy mã của {handler.__qualname__} trong {file}"]
+        return set(), [f"không tìm thấy mã của {handler.__qualname__} trong {file}"], set()
     keys: set[str] = set()
     problems: list[str] = []
+    soft: set[str] = set()
     seen: set[tuple[int, str, str]] = set()
 
     def scan(fn: ast.FunctionDef | ast.AsyncFunctionDef, name: str, kind: str) -> None:
@@ -116,6 +118,7 @@ def payload_reads(handler: Callable[..., Any]) -> tuple[set[str], list[str]]:
             elif isinstance(up, ast.Attribute) and up.attr == "get" and isinstance(call := parent.get(up), ast.Call) and call.args \
                     and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
                 keys.add(call.args[0].value)
+                soft.add(call.args[0].value)
             elif isinstance(up, ast.Compare) and n in up.comparators and isinstance(up.left, ast.Constant) and isinstance(up.left.value, str):
                 keys.add(up.left.value)
             elif isinstance(up, ast.Assign) and up.value is n:
@@ -129,9 +132,9 @@ def payload_reads(handler: Callable[..., Any]) -> tuple[set[str], list[str]]:
 
     params = _params(root)
     if len(params) < 2:
-        return set(), [f"{handler.__qualname__}: bên nghe phải nhận (ctx, event)"]
+        return set(), [f"{handler.__qualname__}: bên nghe phải nhận (ctx, event)"], set()
     scan(root, params[1], "event")
-    return keys, problems
+    return keys, problems, soft
 
 
 def listener_problems(s: registry.Subscriber) -> list[str]:
@@ -140,8 +143,10 @@ def listener_problems(s: registry.Subscriber) -> list[str]:
         return [f"{s.name}: nghe {s.event_type} (có hợp đồng v{c.version}) mà chưa ghim — thêm version={c.version}, reads=(…)"]
     out = [f"{s.name}: ghim v{s.version}, hợp đồng v{c.version}"] if s.version != c.version else []
     out += [f"{s.name}: đọc trường ngoài hợp đồng {k}" for k in s.reads if k not in c.payload.model_fields]
-    keys, problems = payload_reads(s.handler)
+    keys, problems, soft = payload_reads(s.handler)
     out += [f"{s.name}: {p}" for p in problems]
+    if hedged := sorted(k for k in soft if k in c.payload.model_fields and c.payload.model_fields[k].is_required()):
+        out.append(f"{s.name}: {hedged} bắt buộc có trong hợp đồng — đọc p[\"…\"], bỏ .get và giá trị thay thế")
     if undeclared := sorted(keys - set(s.reads)):
         out.append(f"{s.name}: mã đọc {undeclared} nhưng reads= không kê")
     if unused := sorted(set(s.reads) - keys):
@@ -151,7 +156,7 @@ def listener_problems(s: registry.Subscriber) -> list[str]:
 
 # ── Phía nghe: mọi bên nghe đang nạp (lõi + gói đang cài) ──
 
-def test_the_three_money_events_carry_a_contract_when_their_owner_is_loaded() -> None:
+def test_the_money_events_carry_a_contract_when_their_owner_is_loaded() -> None:
     for e in MONEY_EVENTS:
         if e.split(".")[0] in registry.MODULES:
             c = registry.CONTRACTS[e]
@@ -187,7 +192,7 @@ def test_triggers_of_contracted_events_take_keys_and_labels_from_the_contract() 
 
 async def _reads_one_undeclared(ctx: Any, event: Any) -> None:
     p = event.payload
-    if p["source"] == "x" and p.get("bank_secret"):
+    if p.get("source") == "x" and p.get("bank_secret"):
         await _helper_reads(ctx, p)
 
 
@@ -206,10 +211,10 @@ def _sub(fn: Callable[..., Any], *, version: int = 1, reads: tuple[str, ...] = (
 
 
 def test_the_guard_catches_an_undeclared_read_through_a_helper_and_a_whole_body_use() -> None:
-    keys, problems = payload_reads(_reads_one_undeclared)
-    assert (keys, problems) == ({"source", "bank_secret", "paid_vnd", "code"}, [])   # đi theo hàm phụ cùng file
+    assert payload_reads(_reads_one_undeclared) == ({"source", "bank_secret", "paid_vnd", "code"}, [], {"source", "bank_secret"})   # đi theo hàm phụ cùng file
     got = listener_problems(_sub(_reads_one_undeclared, reads=("source", "paid_vnd", "code")))
     assert any("bank_secret" in p and "reads= không kê" in p for p in got), got
+    assert any("['source'] bắt buộc" in p for p in got), got   # trường bắt buộc mà đọc kèm đường lui
     assert any("ngoài hợp đồng bank_secret" in p for p in listener_problems(_sub(_reads_one_undeclared, reads=("source", "paid_vnd", "code", "bank_secret"))))
     assert any("hàm ngoài file" in p for p in listener_problems(_sub(_uses_whole_body))), "dùng cả thân phải bị gọi tên"
     assert any("chưa ghim" in p for p in listener_problems(_sub(_reads_one_undeclared, version=0)))
@@ -278,3 +283,20 @@ async def test_the_real_flows_emit_payloads_that_match_their_contracts(who: Who,
     sent = await _stored("acct.payout_transferred", "payout_id", str(payout["payout_id"]), kt.tenant_id)
     registry.CONTRACTS["acct.payout_transferred"].payload.model_validate_json(json.dumps(sent))
     assert sent["amount_vnd"] == 2_000_000 and sent["source"] == f"{money_source.MODULE}.payment"
+
+
+async def test_reversing_a_receipt_and_recording_an_invoice_emit_payloads_that_match_their_contracts(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    money_source.use(monkeypatch)
+    kt = await who("ketoan")
+    fee = await money_source.revenue(who, amount=3_000_000)
+    no = f"C26TAA-{uuid4().int % 10**8:08d}"
+    await ok(kt, "acct.record_invoice", code=fee["code"], invoice_no=no)
+    issued = await _stored("acct.invoice_recorded", "code", fee["code"], kt.tenant_id)
+    registry.CONTRACTS["acct.invoice_recorded"].payload.model_validate_json(json.dumps(issued))
+    assert issued["source"].startswith(money_source.MODULE) and issued["invoice_no"]
+
+    await ok(kt, "acct.record_payment", code=fee["code"], amount_vnd=2_000_000, bank_ref=f"FT{uuid4().hex[:8].upper()}")
+    await approved(kt, "acct.reverse_receipt", code=fee["code"], amount_vnd=500_000, reason="Ghi nhầm khoản")
+    undone = await _stored("acct.receipt_reversed", "code", fee["code"], kt.tenant_id)
+    registry.CONTRACTS["acct.receipt_reversed"].payload.model_validate_json(json.dumps(undone))
+    assert (undone["reversed_vnd"], undone["paid_vnd"], undone["amount_vnd"]) == (500_000, 1_500_000, 3_000_000)

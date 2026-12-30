@@ -141,9 +141,32 @@ class PayoutTransferred(EventPayload):
     amount_vnd: int = field("Số tiền chuyển (đồng)")
 
 
+class ReceiptReversed(EventPayload):
+    """Một phần / toàn bộ tiền đã thu của một khoản phải thu vừa bị ĐẢO về "chưa phân bổ" (``corrections.release``)."""
+    receivable_id: UUID = field("Khoản phải thu")
+    code: str = field("Mã thanh toán")
+    source: str = field("Nguồn", help="Module / loại nghiệp vụ lập khoản phải thu — bên nghe lọc khoản của mình theo trường này")
+    source_ref: str = field("Mã ở nguồn")
+    reversed_vnd: int = field("Số tiền vừa đảo (đồng)", help="Số dương, của RIÊNG lần đảo này")
+    paid_vnd: int = field("Đã thu luỹ kế (đồng)", help="Tổng còn đã thu của khoản SAU lần đảo này")
+    amount_vnd: int = field("Phải thu (đồng)", help="Tổng phải thu của khoản")
+
+
+class InvoiceRecorded(EventPayload):
+    """Một khoản phải thu vừa được ghi lên hoá đơn (``invoices``) — hoá đơn nhiều khoản phát MỖI KHOẢN một sự kiện."""
+    receivable_id: UUID = field("Khoản phải thu")
+    code: str = field("Mã thanh toán")
+    source: str = field("Nguồn", help="Module / loại nghiệp vụ lập khoản phải thu — bên nghe lọc khoản của mình theo trường này")
+    source_ref: str = field("Mã ở nguồn")
+    invoice_id: UUID = field("Hoá đơn")
+    invoice_no: str = field("Số hoá đơn", help="Ký hiệu + số như in trên hoá đơn")
+
+
 m.event("acct.payment_received", "Có tiền về", PaymentReceived, version=1, trigger=("code", "payment_vnd", "amount_vnd"),
         open=("acct.receivables", {}))
 m.event("acct.payout_transferred", "Lệnh chi đã chuyển khoản", PayoutTransferred, version=1)
+m.event("acct.receipt_reversed", "Đảo phiếu thu", ReceiptReversed, version=1)
+m.event("acct.invoice_recorded", "Ghi hoá đơn cho khoản phải thu", InvoiceRecorded, version=1)
 
 # Khối nghiệp vụ của Tài chính — mỗi file một khối của docs/MONEY-INVARIANTS.md; nạp TRƯỚC khi khai màn (màn trỏ thao tác của chúng)
 from barista.modules.acct import cash_in, integrity, payouts, receivables, reconcile, reports  # noqa: E402, F401 — đăng ký thao tác
