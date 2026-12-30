@@ -29,6 +29,9 @@ class FakeDeployment(ops.Deployment):
         self.calls.append("plan")
         return {"maintenance": ["179.sql"] if self.needs else []}
 
+    def pending_check(self, image):
+        self.calls.append("pending")
+
     def apply(self, stack, title):
         self.calls.append(("apply", json.loads(stack)))
 
@@ -97,7 +100,7 @@ def test_first_release_of_a_new_install_may_roll_through_maintenance_migrations(
     d = FakeDeployment(tmp_path)
     d.current = lambda: {"composeFile": json.dumps(boot)}
     d.release(SHA, 0, json.dumps(boot))
-    assert d.calls[:2] == ["plan", "migrate"] and "backup" not in d.calls
+    assert d.calls[:3] == ["plan", "pending", "migrate"] and "backup" not in d.calls
     assert json.loads((tmp_path / "release.json").read_text())["sha"] == SHA
     d2 = FakeDeployment(tmp_path)
     d2.current = lambda: {"composeFile": json.dumps(boot)}
@@ -108,7 +111,7 @@ def test_first_release_of_a_new_install_may_roll_through_maintenance_migrations(
 def test_maintenance_stops_old_workers_then_backs_up_then_migrates(tmp_path):
     d = FakeDeployment(tmp_path)
     d.release(SHA, 1, json.dumps(OLD), maintenance=True)
-    assert d.calls[:5] == ["plan", ("apply", {"services": {s: {"image": f"legacy-{s}:old", "deploy": {"replicas": 0}}
+    assert d.calls[:6] == ["plan", "pending", ("apply", {"services": {s: {"image": f"legacy-{s}:old", "deploy": {"replicas": 0}}
                                                         for s in ("api", "web")}}), "wait_stopped", "backup", "migrate"]
     assert json.loads((tmp_path / "release.json").read_text())["sha"] == SHA
     assert json.loads((tmp_path / "rollback.json").read_text())["restore_database_before_old_code"] is True

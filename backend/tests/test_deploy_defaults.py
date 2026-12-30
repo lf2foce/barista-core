@@ -74,6 +74,7 @@ def test_rolling_release_checks_after_migrate_and_a_block_stops_before_switching
     old = {"services": {s: {"image": f"barista-{s}:" + "a" * 40} for s in ops.SERVICES}}
     monkeypatch.setattr(d, "current", lambda: {"composeFile": json.dumps(old)}, raising=False)
     monkeypatch.setattr(d, "migration_plan", lambda _img: {"maintenance": []}, raising=False)
+    monkeypatch.setattr(d, "pending_check", lambda _img: steps.append("pending"), raising=False)
     monkeypatch.setattr(d, "migrate", lambda _img: steps.append("migrate"), raising=False)
     monkeypatch.setattr(d, "apply", lambda *_: steps.append("apply"), raising=False)
 
@@ -84,7 +85,7 @@ def test_rolling_release_checks_after_migrate_and_a_block_stops_before_switching
     monkeypatch.setattr(d, "defaults_check", check, raising=False)
     with pytest.raises(RuntimeError, match="thiếu"):
         d.release("c" * 40, 1, json.dumps(old))
-    assert steps == ["migrate", "check:True"]                                               # chưa đổi bản
+    assert steps == ["pending", "migrate", "check:True"]                                               # chưa đổi bản
 
 
 def test_instance_file_only_accepts_warn_or_block(tmp_path):

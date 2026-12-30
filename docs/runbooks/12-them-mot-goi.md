@@ -150,12 +150,18 @@ sau đó nạp gói (thứ tự theo tầng + `requires`) và chạy migration c
 chạy; bảng và dòng sổ migration của gói còn nguyên (cài lại không chạy lại). Kiểm trước khi cài: `tests/test_pack_surface.py` (chỉ dùng
 `barista.api`), `tests/test_pack_loading.py` (cách cài thử vào thư mục site tạm), `tests/test_dummy_pack.py` (tự hiện ở menu / chợ gói / mặc định).
 
-**Gói cũ trên lõi mới** (ADR 0270): lõi sửa bên trong thì gói đã phát hành vẫn phải chạy. Ba hàng rào: (1) bề mặt `barista.api` chỉ THÊM (`tests/api_surface.json`);
+**Lõi và gói phát hành cùng một bộ** (chốt 30/12/2026, giai đoạn chưa mở chợ gói): lõi mới KHÔNG phải chạy gói cũ. Đổi bề mặt thì sửa mọi gói dùng nó trong cùng lượt rồi xoá
+bản cũ, không để lớp chuyển đổi. Thứ phải giữ là DỮ LIỆU của khách: migration, đường phục hồi, sự kiện và phiếu duyệt đang chờ (`barista.pending_work`, runbook 11). Ba hàng rào để
+đúng bộ: (1) bề mặt `barista.api` gồm tên, tham số và phương thức ghi ở `tests/api_surface.json`; đổi mà chưa nâng phiên bản là đỏ, nâng xong ghi lại bằng `python -m tests.test_pack_surface`;
 (2) `[tool.barista] requires-core` của gói được kiểm lúc đóng gói phát hành (`deploy/packs.py` — lõi không thoả ⇒ từ chối, không gửi lên máy chủ) và ở
 `scripts/check_packs.sh` của repo gói; (3) mã, dữ liệu mẫu và TEST của gói không viết SQL chạm schema của module ngoài gói
 (`tests/test_meta.py` cho mã module; `tests/test_pack_surface.py::test_pack_samples_and_tests_write_no_sql_against_other_modules` cho `sample/` + `tests/` —
 chỗ đang có do gói khai ở `core_guards.json` › `foreign_sql`: `"<sample|tests>|<schema>": "<số>: lý do"`, số chỉ được giảm). Kiểm mọi gói với lõi đang sửa:
 `bash scripts/all_packs.sh [--worktree] [--pack <gói>]` (lõi = commit HEAD; gọi `scripts/check_packs.sh` của repo gói — lần lượt cài từng gói + gói nó cần).
+
+**Việc dài sau khi lệnh ghi xong** (`barista.api` 2.45). Lệnh ghi trạng thái "đang làm" rồi gọi `ctx.follow_up(fn)`; `fn(prep)` chạy sau commit, không giữ kết nối, gọi model bằng
+`ai.run(prep, …)`. Trong `fn`, `prep.query` đọc bằng quyền của người bấm; `prep.run` chỉ gọi được lệnh `internal=True` của chính module để ghi kết quả. Kiểm câu trả lời bằng code thì truyền
+`ai.run(check=...)`: hàm trả lời nhắc, model sửa một lần. Lỗi nhà cung cấp là `ai.ModelError` (`.kind`, câu tiếng Việt sẵn để báo người dùng). Danh sách truy vấn người này chạy được: `ai.catalog(prep)`.
 
 ## Gói cần gói khác — chọn mức nào (18/12/2026, Claude Opus 5.5)
 

@@ -136,11 +136,13 @@ def tool_name(op_name: str) -> str:
     return op_name.replace(".", "__")
 
 
-async def catalog(p: Principal) -> list[tuple[registry.Op, str]]:
-    """Công cụ của người này: thao tác người chạy được ∩ chế độ agent khác ``deny``."""
-    async with db.tenant_tx(p, read_only=True) as conn:
-        overrides = await executor.policy_overrides(conn)
-        autorun, _ = await executor.autorun_switch(conn)
+async def catalog(p: Principal, conn: Conn | None = None) -> list[tuple[registry.Op, str]]:
+    """Công cụ của người này: thao tác người chạy được ∩ chế độ agent khác ``deny``. ``conn``: giao dịch bên gọi đang giữ (không mượn kết nối thứ hai)."""
+    if conn is None:
+        async with db.tenant_tx(p, read_only=True) as own:
+            return await catalog(p, own)
+    overrides = await executor.policy_overrides(conn)
+    autorun, _ = await executor.autorun_switch(conn)
     out = []
     for op in registry.OPS.values():
         if op.internal or op.name.endswith("_options") or not executor.allowed(p, op):   # gồm nghiệp vụ công ty đã tắt (``executor.feature_off``)

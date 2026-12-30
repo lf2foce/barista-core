@@ -18,6 +18,8 @@ Một lần phát hành:
    GÓI NGOÀI LÕI (0155): mã nhận được có thể kèm ``deploy/packs/<khoá>/`` + ``manifest.json`` (máy phát hành lấy đúng tag từ barista-packs —
    deploy/packs.py); bộ gói phải ĐÚNG ``"packs"`` của file bản cài trên máy này, không thì dừng. Có gói ⇒ ảnh api mang thẻ
    ``<sha>-p<dấu bộ gói>`` (lớp mỏng api-packs.Dockerfile cài từng gói lên ảnh lõi); VPS vẫn không cần quyền đọc GitHub.
+   Trước khi đụng DB, cũng từ ảnh mới: VIỆC CÒN CHỜ (``python -m barista.pending_work`` — chỉ đọc). Sự kiện chưa giao / phiếu chờ duyệt mà bản mới không
+   chạy tiếp được, hoặc không đọc được trạng thái ⇒ DỪNG, bản đang chạy không bị đụng.
 2. Chạy `python -m barista.seed` từ ẢNH MỚI, một lần, ngoài Traefik (migration có advisory lock; DB trống thì nạp mẫu — bản cài
    ``"env": "production"`` KHÔNG nạp mẫu, chỉ migration: ``production``). Migration chỉ được
    THÊM — bản cũ vẫn chạy được trên schema mới trong lúc chuyển / khi quay lui. Migration lỗi ⇒ bản đang chạy không bị đụng.
@@ -376,6 +378,17 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             print("⚠ Thiếu phần mặc định quan trọng — phát hành TIẾP (\"defaults_check\": \"warn\"); báo quản trị công ty cài thêm (runbook 11).",
                   flush=True)
 
+    def pending_check(self, api_image: str) -> None:
+        """Trước migration, từ ẢNH MỚI: sự kiện chưa giao xong + phiếu chờ duyệt của MỌI công ty phải chạy tiếp được trên bản mới (``barista.pending_work`` —
+        chỉ đọc). Còn việc không hiểu, hoặc không kiểm được ⇒ dừng. Không tự duyệt, không tự bỏ việc nào của khách."""
+        r = subprocess.run(["docker", "run", "--rm", "--network", "dokploy-network", "--label", "traefik.enable=false",
+                            "--env-file", str(self.root / "runtime.env"), "--entrypoint", "python", api_image,
+                            "-m", "barista.pending_work"], capture_output=True, text=True, timeout=300)
+        print(f"Kiểm việc còn chờ (chỉ đọc):\n{r.stdout.rstrip()}", flush=True)
+        if r.returncode:
+            raise RuntimeError("Việc còn chờ chưa qua — DỪNG trước migration, bản đang chạy không bị đụng. Để bản đang chạy giao hết sự kiện / người duyệt "
+                               f"quyết phiếu, rồi phát hành lại. {r.stderr.strip()[-400:]}")
+
     def migration_plan(self, api_image: str) -> dict:
         script = ("import asyncio,json; from barista.config import settings; from barista.kernel.migrate import pending_plan; "
                   "print(json.dumps(asyncio.run(pending_plan(settings.owner_database_url))))")
@@ -478,6 +491,7 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         if plan["maintenance"] and not maintenance and not first:
             raise ValueError("Bản này cần maintenance trước migration: " + ", ".join(plan["maintenance"]) +
                              ". Dùng RELEASE_MODE=maintenance; bản đang chạy chưa bị thay đổi.")
+        self.pending_check(images["api"])
         if maintenance:
             self.maintenance_release(sha, candidate, old_file, old_images, images)
             write_private(state_file, {"sha": sha, "generation": generation, "at": datetime.now(UTC).isoformat(), "mode": "maintenance",

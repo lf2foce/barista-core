@@ -15,6 +15,7 @@ from barista.kernel.principal import Lease, system_principal
 
 log = logging.getLogger("barista.events")
 MAX_ATTEMPTS = 8
+NO_SUBSCRIBER = "không còn bên nghe"
 
 
 async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
@@ -36,8 +37,7 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
             on = await packs.lock_shared(conn, tenant_id)
             sub = registry.SUBSCRIBERS.get(d["subscriber"]) or registry.SUBSCRIBERS.get(registry.REPLACED.get(d["subscriber"], ""))
             if sub is None:
-                await conn.execute("UPDATE core.deliveries SET status = 'dead', last_error = 'không còn bên nghe' WHERE id = %s",
-                                   (delivery_id,))
+                await conn.execute("UPDATE core.deliveries SET status = 'dead', last_error = %s WHERE id = %s", (NO_SUBSCRIBER, delivery_id))
                 return False
             if not packs.subscriber_on(on, sub):
                 # chỉ còn ở việc tạo TRƯỚC 0059 (từ nay việc chỉ tạo cho bên nghe của gói đang bật, và còn việc chờ thì không tắt được gói)

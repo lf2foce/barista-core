@@ -170,17 +170,19 @@ class Prep:
     preview: bool = False   # cùng tên với ``Ctx.preview`` để ``ai.run`` nhận cả hai — bước chuẩn bị không bao giờ là chạy thử
     # tệp gửi KÈM lệnh (lệnh nhận tệp — ADR 0262): cùng nội dung ``Ctx.files`` mà handler sẽ thấy ⇒ đọc / gọi model trên tệp NGOÀI giao dịch
     files: dict[str, bytes | bytearray] = field(default_factory=dict)
+    committed: bool = False   # việc nối tiếp của lệnh ĐÃ commit (``Ctx.follow_up``) — không phải bước chuẩn bị trước handler
 
     def __post_init__(self) -> None:
         if not _MINTING.get():
             raise TypeError("Prep chỉ do lõi dựng (executor) — 0130")
 
-    async def query(self, name: str, **inp: Any) -> Any:
-        """Kết quả truy vấn ``name`` bằng quyền người gọi; không chạy được ⇒ ném lỗi cùng loại (``Denied`` / ``NotFound`` / ``Conflict`` / ``Invalid``)."""
+    async def query(self, name: str, /, **inp: Any) -> Any:
+        """Kết quả truy vấn ``name`` bằng quyền người gọi; không chạy được ⇒ ném lỗi cùng loại (``Denied`` / ``NotFound`` / ``Conflict`` / ``Invalid``; lỗi hệ
+        thống ⇒ ``OpError``)."""
         r = await query(self.p, name, inp)
         if r.ok:
             return r.output
-        raise {"denied": Denied, "not_found": NotFound, "conflict": Conflict}.get(r.status, Invalid)(r.error or name)
+        raise {"denied": Denied, "not_found": NotFound, "conflict": Conflict, "invalid": Invalid}.get(r.status, OpError)(r.error or name)
 
     async def for_seat(self, seat_id: UUID | str) -> Prep:
         """Bước chuẩn bị của GHẾ AGENT (ADR 0284 mục C, api 2.4): vòng quét / việc nền của gói (quyền hệ thống) hoặc chính người ủy quyền xin một ``Prep`` mang
@@ -195,12 +197,21 @@ class Prep:
         return await seat_gate.of_module(self.p, self.module)
 
     async def run(self, name: str, /, *, key: str | None = None, **inp: Any) -> dict[str, Any]:
-        """Chạy LỆNH ``name`` bằng quyền GHẾ (chỉ ``Prep`` của ``for_seat``) — giao dịch riêng, qua đúng executor: kiểm ghế đang chạy, năng lực + phạm vi hồ sơ,
-        người ủy quyền, chính sách ``agent=``, hạn mức tiền (vượt ⇒ ``proposed``). Trả ``{status, output, error, approval_id}`` (``status``: ok · proposed ·
-        pending_approval · denied · invalid · conflict · not_found · error) — bước 3 của mẫu chuẩn (khoá, kiểm lại căn cứ, ghi) nằm trong handler của lệnh."""
-        if self.p.seat_id is None:
-            raise Denied("prep.run chỉ chạy trong lượt của một ghế agent (prep.for_seat)")
-        r = await run(self.p, name, inp, key=key)
+        """Chạy LỆNH ``name`` trong giao dịch riêng, qua đúng executor. Trả ``{status, output, error, approval_id}`` (``status``: ok · proposed ·
+        pending_approval · denied · invalid · conflict · not_found · error). Hai chỗ được gọi:
+
+        * GHẾ AGENT (``Prep`` của ``for_seat``): bằng quyền ghế — kiểm ghế đang chạy, năng lực + phạm vi hồ sơ, người ủy quyền, chính sách ``agent=``, hạn mức
+          tiền (vượt ⇒ ``proposed``); bước 3 của mẫu chuẩn (khoá, kiểm lại căn cứ, ghi) nằm trong handler của lệnh.
+        * VIỆC NỐI TIẾP (``Ctx.follow_up``, 2.45): ghi kết quả bằng một lệnh NỘI BỘ (``internal=True``) của chính module, quyền hệ thống của người đã chạy lệnh."""
+        p = self.p
+        if self.committed:
+            op = registry.get(name)
+            if op is None or op.module != self.module or not op.internal:
+                raise Denied(f"việc nối tiếp chỉ ghi kết quả bằng lệnh nội bộ của chính module {self.module or '(không rõ)'} — không phải {name}")
+            p = principal.elevate(p)
+        elif p.seat_id is None:
+            raise Denied("prep.run chỉ chạy trong lượt của một ghế agent (prep.for_seat) hoặc việc nối tiếp của lệnh (ctx.follow_up)")
+        r = await run(p, name, inp, key=key)
         return {"status": r.status, "output": r.output, "error": r.error, "approval_id": r.approval_id}
 
     async def plugs(self, point: str, /, **inp: Any) -> list[Any]:
@@ -230,7 +241,7 @@ class _LocalReadPrep(Prep):
     """Bản xem (0299) và lệnh trợ lý đang làm theo yêu cầu người dùng có thể cần dữ liệu phụ của chính gói
     (bố cục, thông tin công ty…). Dùng cùng luật gọi lồng như ctx.call. Không đưa truy vấn phụ ra thành công cụ."""
 
-    async def query(self, name: str, **inp: Any) -> Any:
+    async def query(self, name: str, /, **inp: Any) -> Any:
         op = registry.get(name)
         if op is None or op.module != self.module or op.kind != "query" or op.internal or op.prepare is not None:
             return await super().query(name, **inp)
@@ -240,11 +251,11 @@ class _LocalReadPrep(Prep):
         return visible_actions(self.p, jsonable(out))
 
 
-def _prep(p: Principal, module: str, files: dict[str, bytes | bytearray] | None = None, *, local_reads: bool = False) -> Prep:
+def _prep(p: Principal, module: str, files: dict[str, bytes | bytearray] | None = None, *, local_reads: bool = False, committed: bool = False) -> Prep:
     nested = local_reads and p.via == "agent" and p.user_id and not p.system and p.seat_id is None and p.app_id is None and p.link_ref is None
     token = _MINTING.set(True)
     try:
-        return (_LocalReadPrep if nested else Prep)(p, module, files=dict(files or {}))
+        return (_LocalReadPrep if nested else Prep)(p, module, files=dict(files or {}), committed=committed)
     finally:
         _MINTING.reset(token)
 
@@ -388,6 +399,13 @@ class Ctx:
 
     def after_commit(self, fn: Callable[[], Awaitable[None]]) -> None:
         self.after.append(fn)
+
+    def follow_up(self, fn: Callable[[Prep], Awaitable[None]]) -> None:
+        """VIỆC NỐI TIẾP của lệnh (2.45): chạy SAU KHI commit, ngoài mọi giao dịch, nhận ``Prep`` mang đúng người gọi của lệnh — đọc bằng ``prep.query``, gọi
+        model bằng ``ai.run(prep, …)``, ghi kết quả bằng ``prep.run("<module>.<lệnh nội bộ>")``. Cho việc dài mà lệnh chỉ ghi "đang làm" (lượt AI nhiều vòng).
+        Lệnh lỗi / chạy thử ⇒ không chạy. Việc lỗi không làm hỏng kết quả lệnh: module tự ghi trạng thái lỗi cho người thấy."""
+        p, module = self.p, self.module
+        self.after.append(lambda: fn(_prep(p, module, committed=True)))
 
     def _read_only_sql(self, query: SQL) -> None:
         if _readonly(self):

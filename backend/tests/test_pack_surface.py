@@ -8,6 +8,7 @@ trước (bề mặt nhỏ, có phiên bản), miễn là ngoại lệ."""
 import ast
 import importlib
 import importlib.util
+import inspect
 import json
 import re
 from collections import Counter
@@ -21,7 +22,7 @@ from barista.kernel import registry
 from barista.kernel.executor import core_ctx
 from barista.kernel.principal import elevate
 from tests.conftest import Who
-from tests.module_src import SRC, declared, module_files, outside, rel, sql_files
+from tests.module_src import SRC, module_files, outside, rel, sql_files
 
 SURFACE = Path(__file__).with_name("api_surface.json")
 
@@ -103,41 +104,70 @@ def _internal(name: str) -> bool:
     return not (name == "barista.api" or name.startswith(("barista.api.", "barista.modules")))
 
 
-def _pack_core_imports() -> dict[tuple[str, str], Why]:
-    """Ngoại lệ tạm do gói ngoài khai trong ``core_guards.json`` (``core_imports``): ``'<module>|<barista.*>' → 'lý do | người gỡ | kế hoạch'``.
-    Mỗi dòng phải đủ ba phần một dòng như ``Why`` của lõi."""
-    out: dict[tuple[str, str], Why] = {}
-    for k, raw in declared("core_imports").items():
-        parts = k.split("|", 1)
-        assert len(parts) == 2 and parts[0] and parts[1].startswith("barista."), f"core_imports khoá sai dạng '<module>|<barista.*>': {k!r}"
-        fields = [s.strip() for s in raw.split("|")]
-        assert len(fields) == 3 and all(fields) and "\n" not in raw, f"core_imports[{k!r}] phải là 'lý do | người gỡ | kế hoạch' trên một dòng"
-        out[(parts[0], parts[1])] = Why(*fields)
-    return out
-
-
 def test_pack_modules_import_only_the_published_surface() -> None:
-    allowed = {**ALLOWED, **_pack_core_imports()}
     bad, used = [], set()
     for mod, files in module_files().items():
         if registry.pack_kind(registry.MODULE_PACK[mod]) == "core":
             continue
         for p in files:
             for name in sorted(filter(_internal, _imports(p))):
-                if (mod, name) in allowed:
+                if (mod, name) in ALLOWED:
                     used.add((mod, name))
                 else:
                     bad.append(f"{rel(p)}: import {name} — dùng barista.api (thiếu thì thêm vào bề mặt + tăng phiên bản)")
     assert not bad, "\n".join(bad)
-    assert used == set(allowed), f"miễn trừ không còn dùng — xoá: {set(allowed) - used}"
+    assert used == set(ALLOWED), f"miễn trừ không còn dùng — xoá: {set(ALLOWED) - used}"
+
+
+def _params(f: Any) -> str:
+    """Tham số của một hàm theo cách gói GỌI nó: ``ô`` bắt buộc, ``ô=`` có mặc định (kiểu và giá trị mặc định không tính)."""
+    if inspect.isclass(f) and f.__init__ in (object.__init__, BaseException.__init__, Exception.__init__):   # lớp không khai cách dựng riêng (vd lỗi)
+        return ""
+    out, star, slash = [], False, False
+    for q in inspect.signature(f).parameters.values():
+        if slash and q.kind is not q.POSITIONAL_ONLY:
+            out.append("/")
+        slash = q.kind is q.POSITIONAL_ONLY
+        if q.kind is q.KEYWORD_ONLY and not star:
+            out.append("*")
+        star = star or q.kind in (q.KEYWORD_ONLY, q.VAR_POSITIONAL)
+        out.append({q.VAR_POSITIONAL: "*", q.VAR_KEYWORD: "**"}.get(q.kind, "") + q.name + ("" if q.default is q.empty else "="))
+    return ", ".join([*out, *(["/"] if slash else [])])
+
+
+def _calls(name: str, obj: Any) -> dict[str, str]:
+    """``{tên: tham số}`` của một tên công bố: hàm ⇒ chính nó; lớp (gồm bí danh kiểu ``Ctx`` / ``Prep``) ⇒ cách dựng + mọi phương thức công khai của lõi."""
+    obj = getattr(obj, "__value__", obj)
+    if not getattr(obj, "__module__", "").startswith("barista"):
+        return {}
+    if inspect.isfunction(obj):
+        return {name: _params(obj)}
+    if not inspect.isclass(obj):
+        return {}
+    out = {name: _params(obj)}
+    for c in reversed(obj.__mro__):
+        if c.__module__.startswith("barista"):
+            out |= {f"{name}.{k}": _params(inspect.unwrap(getattr(obj, k))) for k, v in vars(c).items()
+                    if not k.startswith("_") and (inspect.isfunction(v) or isinstance(v, classmethod | staticmethod))}
+    return out
+
+
+def _surface() -> dict[str, Any]:
+    subs = {n: sorted(getattr(api, n).__all__) for n in api.__all__ if getattr(getattr(api, n), "__name__", "").startswith("barista.api.")}
+    calls = [_calls(n, getattr(api, n)) for n in api.__all__ if n not in subs]
+    calls += [_calls(f"{sub}.{n}", getattr(getattr(api, sub), n)) for sub, names in subs.items() for n in names]
+    return {"version": api.__version__, "names": sorted(api.__all__), "modules": subs, "calls": dict(sorted((k, v) for c in calls for k, v in c.items()))}
 
 
 def test_the_surface_is_versioned_and_changes_only_on_purpose() -> None:
-    """Đổi bề mặt (thêm / bỏ tên) phải đi kèm đổi phiên bản semver ở ``barista.api`` VÀ ở ``tests/api_surface.json`` — một lần cố ý."""
-    pinned = json.loads(SURFACE.read_text())
-    subs = {n: sorted(getattr(api, n).__all__) for n in api.__all__ if getattr(getattr(api, n), "__name__", "").startswith("barista.api.")}
-    assert sorted(api.__all__) == pinned["names"] and subs == pinned["modules"], "bề mặt đổi — sửa tests/api_surface.json + tăng __version__"
-    assert api.__version__ == pinned["version"]
+    """Đổi bề mặt — thêm / bỏ TÊN hay THAM SỐ — phải đi kèm đổi phiên bản semver ở ``barista.api`` VÀ ở ``tests/api_surface.json``, một lần cố ý. Tham số tính
+    cùng tên (30/12/2026): hai bản lõi từng cùng mang 2.42.0 mà một bản không nhận ``Module.document(cache_by_stamp=)`` ⇒ gói khai ``>=2.42`` vẫn vỡ lúc nạp."""
+    pinned, now = json.loads(SURFACE.read_text()), _surface()
+    changed = sorted({k for k in {*pinned["calls"], *now["calls"]} if pinned["calls"].get(k) != now["calls"].get(k)})
+    assert {k: pinned[k] for k in ("names", "modules")} == {k: now[k] for k in ("names", "modules")} and not changed, (
+        f"bề mặt đổi {changed} — tăng barista.api.__version__ rồi ghi lại bằng `python -m tests.test_pack_surface`")
+    assert api.__version__ == pinned["version"], "phiên bản đổi — ghi lại bằng `python -m tests.test_pack_surface`"
+    subs = now["modules"]
     major, minor, patch = (int(x) for x in api.__version__.split("."))
     assert major >= 1 and minor >= 0 and patch >= 0
     for name in api.__all__:
@@ -873,3 +903,10 @@ def test_pack_samples_and_tests_write_no_sql_against_other_modules() -> None:
                       "công bố (ok / q / ctx.call), hoặc ghi \"<sample|tests>|<schema>\": \"<số>: <lý do>\" vào <package>/core_guards.json › foreign_sql")
     stale = sorted(k for k, c in ceilings.items() if found.get(k, 0) < c)
     assert not stale, f"core_guards.json › foreign_sql: {stale} đã giảm — hạ số (hết thì xoá dòng) để không tăng lại"
+
+
+if __name__ == "__main__":   # ghi lại bề mặt đã đổi CÓ CHỦ ĐÍCH (sau khi tăng ``barista.api.__version__``)
+    kept = json.loads(SURFACE.read_text())
+    if kept["version"] == api.__version__ and any(kept.get(k) != v for k, v in _surface().items()):
+        raise SystemExit(f"bề mặt đổi mà barista.api.__version__ vẫn là {api.__version__} — tăng phiên bản trước")
+    SURFACE.write_text(json.dumps({**kept, **_surface()}, ensure_ascii=False, indent=1) + "\n")

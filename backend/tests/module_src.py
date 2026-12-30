@@ -22,7 +22,6 @@ GUARD_LISTS = {
     "write_verb_queries": "tests/test_guards.py — {'<thao tác>': lý do}: truy vấn mở đầu bằng động từ ghi",
     "read_verb_commands": "tests/test_guards.py — {'<thao tác>': lý do}: lệnh mở đầu bằng động từ đọc",
     "vn_allowed": "tests/test_timezone.py — {'<file, tính từ package của gói>': lý do}: file được dùng VN (múi của luật Việt Nam / dữ liệu mẫu Việt Nam)",
-    "core_imports": "tests/test_pack_surface.py — {'<module>|<barista.internal>': 'lý do | người gỡ | kế hoạch'}: ngoại lệ tạm của gói nội bộ nhập phần lõi chưa có trên barista.api (gói đối tác pack.sh check vẫn bị chặn)",
     "any_kind_reads": "tests/test_guards.py — {'<file>|<hàm>|<bảng>': lý do}: câu đọc acct.bank_lines / acct.payouts cố ý không lọc theo loại (ADR 0269)",
     "commands_without_subject": "tests/test_subject_keys.py — {'<module>': '<số>: lý do'}: số lệnh ghi công khai của module CHƯA khai hồ sơ (subject= / shows= màn hồ sơ — ADR 0270 mục A), chỉ được giảm",
     "foreign_sql": "tests/test_pack_surface.py — {'<sample|tests>|<schema>': '<số>: lý do'}: số chỗ dữ liệu mẫu / test của gói viết SQL chạm schema của module NGOÀI gói (lõi hay gói khác), chỉ được giảm",

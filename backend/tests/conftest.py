@@ -346,3 +346,23 @@ def tomorrow_is_today(monkeypatch: pytest.MonkeyPatch) -> Callable[[], date]:
         return d
 
     return pin
+
+
+async def hand_over(tenant_id: Any, *, newest_first: bool = False) -> None:
+    """Giao mọi sự kiện đang chờ của một công ty theo đúng thứ tự chỉ định tới khi hết — worker thật không hứa thứ tự nào."""
+    from barista.kernel import events
+    while ids := await owner_val("SELECT array_agg(id ORDER BY id) FROM core.deliveries WHERE tenant_id = %s AND status = 'pending'", (tenant_id,)):
+        for i in reversed(ids) if newest_first else ids:
+            await events._deliver(tenant_id, i)
+
+
+async def redeliver(*codes: str) -> int:
+    """Đặt lại CHỜ GIAO mọi sự kiện đã giao của các mã này (máy chết trước khi đánh dấu xong). Trả số lượt giao."""
+    return await owner_val("""WITH x AS (UPDATE core.deliveries d SET status = 'pending', next_at = now(), done_at = NULL FROM core.events e
+                                WHERE e.id = d.event_id AND d.status = 'done' AND e.payload->>'code' = ANY(%s) RETURNING 1) SELECT count(*) FROM x""", (list(codes),))
+
+
+async def money_trail() -> dict[str, int]:
+    """Số bút toán, nghĩa vụ / thu hồi, việc đang có: giao lại sự kiện tiền mà số nào tăng là đã ghi hai lần."""
+    return await owner_val("""SELECT jsonb_build_object('journals', (SELECT count(*) FROM ledger.journals), 'payables', (SELECT count(*) FROM acct.payables),
+                                'work', (SELECT count(*) FROM work.items), 'tasks', (SELECT count(*) FROM flow.tasks))""")

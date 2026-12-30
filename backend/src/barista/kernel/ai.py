@@ -1,17 +1,36 @@
 """MỘT LƯỢT MODEL cho gói (bề mặt ``barista.api.ai`` 1.2.0 — 0149; vẽ ảnh 2.24): MỘT lượt model qua công tắc AI + hạn mức tháng của công ty, ghi lượt dùng vào ``core.ai_usage`` — gói không tự dựng
-model, không tự ghi hạn mức. Công ty tắt AI / hết hạn mức ⇒ ``Denied`` (lý do người đọc được), không gửi gì ra nhà cung cấp model."""
+model, không tự ghi hạn mức. Công ty tắt AI / hết hạn mức ⇒ ``Denied`` (lý do người đọc được), không gửi gì ra nhà cung cấp model; model không trả lời
+được ⇒ ``ModelError`` (2.45). ``catalog`` + ``digest`` (2.45): danh mục truy vấn người gọi chạy được, để gói cho model tự tìm số liệu."""
 
+import logging
 import math
-from collections.abc import Awaitable, Callable, Sequence
+import re
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
+from barista.kernel import registry, vocab
 from barista.kernel.errors import Denied, Invalid
 from barista.kernel.executor import Ctx, Prep
+
+log = logging.getLogger("barista.ai")
+WAITING = 6       # số lần gọi model tối đa của một lượt có người đang chờ kết quả lệnh
+FOLLOWING = 60    # …của việc nối tiếp sau commit (``Ctx.follow_up``): lưới chặn chạy vô hạn, không phải hạn mức
+
+
+class ModelError(Invalid):
+    """Model không trả lời được (2.45). ``str(e)`` = câu cho người đọc. ``kind``: ``limit`` = chạm ``max_requests``; còn lại là loại lỗi nhà cung cấp —
+    ``timeout`` · ``unavailable`` · ``rate_limit`` · ``quota`` · ``config`` · ``safety`` · ``bad_request``."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type: type[T], category: str, modules: list[str],
                  model: Any = None, usage: Any = None, thinking: Literal["low", "medium", "high"] | None = None,
-                 tools: Sequence[Callable[..., Awaitable[Any]]] = (), max_requests: int = 3, timeout_s: float = 180.0) -> T:
+                 tools: Sequence[Callable[..., Awaitable[Any]]] = (), max_requests: int = 3, timeout_s: float = 180.0,
+                 check: Callable[[T], str] | None = None) -> T:
     """``ctx``: ngữ cảnh handler, hoặc — tốt hơn cho lệnh ghi — bước chuẩn bị ``Prep`` của ``Module.command(prepare=…)`` (ADR 0200): model chạy khi KHÔNG
     giữ giao dịch / khoá dòng nào. Gọi trong handler vẫn được (lượt dùng ghi sau khi handler trả kết nối, không mượn thêm kết nối).
     ``usage``: ``RunUsage`` do bên gọi đưa vào để ĐỌC số token của lượt (vd đo chi phí của một bước) — không đưa thì lõi tự dựng.
@@ -21,8 +40,10 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     chậm hơn nhiều). Việc đọc / chấm có khuôn rõ nên đặt ``"low"`` như trợ lý chat (``agent_thinking``).
     ``tools`` (api 2.21): hàm ``async`` của gói cho model TỰ GỌI khi cần (tên, docstring và tham số có kiểu thành mô tả công cụ). Hàm chạy trong
     tiến trình này bằng quyền người gọi — tra dữ liệu qua ``prep.query`` / ``ctx.call``, không giữ giao dịch, không ghi. Model không cần công cụ ⇒ một
-    lượt như cũ. ``max_requests``: số lượt gọi model tối đa của cả lượt (mỗi vòng gọi công cụ thêm một lượt, 2–6); vượt ⇒ ``Invalid``, không trả nửa
-    chừng. Lượt dùng AI, chi phí và quyết toán ghế tính trên cả các vòng.
+    lượt như cũ. ``max_requests``: số lượt gọi model tối đa của cả lượt (mỗi vòng gọi công cụ thêm một lượt, 2–6; việc nối tiếp ``Ctx.follow_up`` không ai
+    chờ: tới 60); vượt ⇒ ``ModelError`` ``limit``, không trả nửa chừng. Lượt dùng AI, chi phí và quyết toán ghế tính trên cả các vòng.
+    ``check`` (api 2.45): kiểm đầu ra BẰNG CODE — trả câu nói chỗ sai ⇒ model sửa lại MỘT lần trong cùng lượt (thấy đủ những gì đã tra), "" ⇒ đạt. Lần sửa vẫn
+    sai ⇒ vẫn trả về, bên gọi tự đánh dấu.
     ``timeout_s`` (api 2.24): hạn của MỘT lần gọi model; kể cả thử lại thì không quá hai lần số đó. Trước đây không có hạn: nhà cung cấp mở kết nối rồi im
     (gặp 24/12/2026, hơn 4 phút) là màn của người dùng treo theo. Việc ngắn có người đang chờ nên đặt thấp (20–30).
 
@@ -34,18 +55,20 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     VÀ ngân sách model của ghế (tiền): lõi giữ chỗ mức tối đa của lượt trước khi gửi, quyết toán theo chi phí thật sau (không tra được giá ⇒ tính đủ mức đã giữ).
     Ghế chỉ gọi model ở bước chuẩn bị (``Prep`` — ngoài giao dịch), không trong handler."""
     p = ctx.p
-    if tools and not 2 <= max_requests <= 6:
-        raise ValueError("max_requests phải từ 2 đến 6 khi có công cụ")
+    most = FOLLOWING if isinstance(ctx, Prep) and ctx.committed else WAITING
+    if tools and not 2 <= max_requests <= most:
+        raise ValueError(f"max_requests phải từ 2 đến {most} khi có công cụ")
     if p.system or p.user_id is None:
         raise Denied("Lượt AI của gói chỉ chạy trong thao tác của một người (không chạy bằng quyền hệ thống)")
     if ctx.preview:
         raise Denied("Chạy thử không gửi gì cho model")
     if p.seat_id is not None and not isinstance(ctx, Prep):
         raise Denied("Ghế agent gọi model ở bước chuẩn bị (prep.for_seat) — ngoài giao dịch, không trong handler (ADR 0284)")
-    from pydantic_ai import ModelSettings, Tool
+    from pydantic_ai import ModelRetry, ModelSettings, Tool
     from pydantic_ai.exceptions import UsageLimitExceeded
     from pydantic_ai.usage import RunUsage, UsageLimits
 
+    from barista.agent import reliability
     from barista.agent import usage as metering
     from barista.agent.llm import AIDisabled, make_agent, model_for
     from barista.config import settings
@@ -54,33 +77,97 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     hold: tuple[str, int] | None = await seat_gate.model_hold(p, category=category) if p.seat_id is not None else None
     try:
         m = model_for(p, model, media=not isinstance(prompt, str))   # ảnh / âm thanh ⇒ model mặc định của bản cài (0193)
-    except AIDisabled as e:
+    except Exception as e:   # chưa gửi gì: AI tắt / hết hạn mức, hoặc bản cài thiếu khoá / sai tên model
         if hold is not None and p.seat_id is not None:
-            await seat_gate.mark(p, p.seat_id, hold[0], "release", kind="model", note="AI tắt / hết hạn mức — không gửi")
-        raise Denied(str(e)) from None
+            await seat_gate.mark(p, p.seat_id, hold[0], "release", kind="model", note="không dựng được model — không gửi")
+        if isinstance(e, AIDisabled):
+            raise Denied(str(e)) from None
+        kind = reliability.classify(e) or "config"
+        log.warning("ai.run %s: không dựng được model (%s)", category, kind, exc_info=True)
+        raise ModelError(kind, reliability.message(kind)) from None
     used, ok, msgs = usage if usage is not None else RunUsage(), False, []
     failure: BaseException | None = None
+    fixes: list[str] = []
     try:
         extra: dict[str, Any] = {"tools": [Tool(f, takes_ctx=False) for f in tools]} if tools else {}
-        result = await make_agent(m, instructions=instructions, output_type=output_type, **extra).run(
+        if check is not None:
+            extra["retries"] = {"output": 2}   # một lần cho đầu ra sai khuôn, một lần cho ``check``
+        agent = make_agent(m, instructions=instructions, output_type=output_type, **extra)
+        if check is not None:
+            def once(out: T) -> T:
+                if not fixes and (fix := check(out)):
+                    fixes.append(fix)
+                    raise ModelRetry(fix)
+                return out
+            agent.output_validator(once)
+        result = await agent.run(
             prompt, usage=used, model_settings=ModelSettings(timeout=timeout_s, request_timeout=2 * timeout_s, **({"thinking": thinking} if thinking else {})),  # type: ignore[typeddict-item]
             usage_limits=UsageLimits(request_limit=max_requests) if tools else None)
         ok, msgs = True, result.new_messages()
         return result.output
     except UsageLimitExceeded as e:   # gói không import pydantic_ai: trả lỗi của lõi, người đọc được
         failure = e
-        raise Invalid("Trợ lý cần tra quá nhiều lần cho yêu cầu này. Hãy hỏi cụ thể hơn.") from None
-    except Exception as e:   # loại lỗi nhà cung cấp vào lượt đo (agent/reliability); ngoại lệ vẫn đi ra như cũ cho gói xử lý
+        raise ModelError("limit", "Trợ lý cần tra quá nhiều lần cho yêu cầu này. Hãy hỏi cụ thể hơn.") from None
+    except Exception as e:   # lỗi nhà cung cấp ⇒ câu người đọc được + loại lỗi vào lượt đo; lỗi khác (code, đầu ra sai khuôn mãi) đi ra nguyên
         failure = e
-        raise
+        if (kind := reliability.classify(e)) is None:
+            raise
+        log.warning("ai.run %s: model không trả lời (%s)", category, kind, exc_info=True)
+        raise ModelError(kind, reliability.message(kind)) from None
     finally:
         # mặt "work" = lượt nền / lệnh của gói, không phải chat (ràng buộc core.ai_usage.surface); loại việc ở ``category``
-        await metering.record(p, surface="work", category=category, modules=modules, usage=used,
-                              model=getattr(m, "model_name", ""), messages=msgs, ok=ok, error=failure)
+        mine = {f.__name__ for f in tools}
+        steps = [{"tool": part.tool_name, "status": "ok"} for msg in msgs for part in msg.parts if part.part_kind == "tool-return" and part.tool_name in mine]
+        await metering.record(p, surface="work", category=category, modules=modules, usage=used, model=getattr(m, "model_name", ""), messages=msgs, ok=ok, error=failure,
+                              steps=[*steps, *({"tool": "check", "status": "error"} for _ in fixes)])
         if hold is not None and p.seat_id is not None:
             cost = metering.cost_usd(msgs) if ok else None
             spent = hold[1] if cost is None else math.ceil(cost * settings.ai_vnd_per_usd)
             await seat_gate.mark(p, p.seat_id, hold[0], "settle", kind="model", amount=spent)
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """Truy vấn (báo cáo, danh sách) người gọi CHẠY ĐƯỢC — đúng danh mục trợ lý của họ thấy: quyền, gói đang bật, chính sách trợ lý của công ty. Gói dùng để
+    cho model tự tìm số liệu (``find`` trong một công cụ) rồi chạy bằng ``prep.query`` / ``ctx.call`` như mọi truy vấn."""
+
+    _ops: Mapping[str, registry.Op]
+    _terms: Mapping[str, str] | None
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._ops
+
+    def title(self, name: str) -> str:
+        return vocab.resolve(self._ops[name].title, self._terms)
+
+    def inputs(self, name: str) -> dict[str, Any]:
+        """Lược đồ các ô đầu vào của truy vấn (tên ⇒ kiểu, giá trị hợp lệ, mô tả) — đưa cho model."""
+        from barista.agent import chat
+
+        return chat.tool_schema(self._ops[name], self._terms).get("properties", {})
+
+    def find(self, need: str, k: int = 8) -> list[dict[str, Any]]:
+        """Tối đa ``k`` truy vấn hợp nhu cầu nhất: ``[{query, title, about, input}]``."""
+        from barista.agent import toolset
+
+        return [{"query": n, "title": self.title(n), "input": self.inputs(n),
+                 "about": vocab.resolve(re.sub(r"\s+", " ", self._ops[n].description or ""), self._terms)[:300]}
+                for n in toolset.retrieve_for(need, list(self._ops), k)]
+
+
+async def catalog(ctx: Ctx | Prep, *, skip: Collection[str] = ()) -> Catalog:
+    """Danh mục truy vấn của người gọi (2.45). ``skip``: khoá module bỏ qua (vd module của chính gói, kho tài liệu đã có công cụ riêng)."""
+    from barista.agent import chat
+
+    ops = await chat.catalog(ctx.p, ctx.conn if isinstance(ctx, Ctx) else None)
+    return Catalog({op.name: op for op, _ in ops if op.kind == "query" and op.module not in skip}, ctx.p.vocab)
+
+
+def digest(page: dict[str, Any], rows: int = 12) -> dict[str, Any]:
+    """Bản rút gọn một trang kết quả truy vấn cho MODEL đọc (2.45): nhãn, ô số, ``rows`` dòng đầu."""
+    from barista.agent import chat
+
+    return chat.compact(page, rows)
 
 
 ASPECTS = ("1:1", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "16:9", "9:16", "21:9")
