@@ -1,5 +1,5 @@
 {
- "version": "2.46.0",
+ "version": "2.47.0",
  "names": [
   "Action",
   "Ask",
@@ -463,11 +463,11 @@
   "Invalid": "message",
   "Measure": "label, expr, fmt=, needs=",
   "MetricIn": "*, since, until=, context_code=, group_by=",
-  "Module": "key, title, *, pack, resources=, setup=",
+  "Module": "key, title, *, pack, resources=, setup=, ordinary=",
   "Module.app_ui": "self, key, path, *, title=, resource=, uses=, visits=",
   "Module.background": "self, name, label, *, help",
   "Module.checker": "self, name, label, subject, args=, *, sees=",
-  "Module.command": "self, name, *, resource, title, action=, description=, internal=, importable=, agent=, shows=, needs=, public=, category=, sweep=, basis=, callers=, why=, family=, aside=, sensitive=, apps=, promotable=, target=, undone_by=, risk=, min_scope=, import_rows=, pin=, prepare=, consistent=, import_key=, import_table=, extra=, auto=, intent=, basis_required=, subject=, purpose=, effect=, irreversible=, reversible=, prepare_writes=, upload=, background=, always=, spend=, outcome=, provider_capped=",
+  "Module.command": "self, name, *, resource, title, action=, description=, internal=, importable=, agent=, shows=, needs=, public=, category=, sweep=, basis=, callers=, why=, family=, aside=, sensitive=, apps=, promotable=, target=, undone_by=, risk=, min_scope=, import_rows=, pin=, prepare=, consistent=, import_key=, import_table=, extra=, auto=, intent=, basis_required=, subject=, purpose=, effect=, irreversible=, reversible=, prepare_writes=, upload=, background=, always=, spend=, outcome=, provider_capped=, auto_default=",
   "Module.config": "self, key, label, *, read, write, order, match, mutable=",
   "Module.connector": "self, cls",
   "Module.consumes": "self, *families",

@@ -18,8 +18,5 @@
   "BARISTA_GOOGLE_WEB_CLIENT_ID": "123-fake.apps.googleusercontent.com"
  },
  "env": "demo",
- "packs": {
-  "commission": "v1.0.0",
-  "real_estate": "v1.0.0"
- }
+ "packs": ["commission", "real_estate"]
 }

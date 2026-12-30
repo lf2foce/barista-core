@@ -1,12 +1,13 @@
 """Bật / tắt gói cho công ty và các mặc định gói cài vào."""
 
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, ui
-from barista.kernel import background, company_settings, executor, operator_door, packs, registry, sharing, vocab
+from barista.kernel import approvals, background, company_settings, executor, operator_door, packs, registry, sharing, vocab
 from barista.kernel.principal import system_principal
 from barista.modules.admin.base import _enabled, _first_owner, _forget, _forget_vocab, m
 from barista.modules.admin.settings import _setting_label
@@ -115,10 +116,13 @@ async def _install(ctx: Ctx, packs_: list[str]) -> dict[str, Any]:
     """Người bấm quyết BẬT GÓI NÀO (quyền quản trị, đã kiểm ở cửa); phần mặc định là lời khai của gói trong mã nguồn ⇒ cài bằng quyền hệ thống mang tên người
     bấm, như lúc tạo công ty (``seed.create_tenant``). Cài bằng quyền người bấm thì hụt: phiên của họ chưa có gói vừa bật, và chưa chắc họ giữ quyền
     của gói đó (vd quản trị bật Tài chính). Quyền mở rộng thẩm quyền của gói đã cài vẫn chờ chủ tài khoản (0059) — vòng cài giữ, không theo người chạy."""
+    return await _as_system(ctx, "admin.install_defaults", {"packs": packs_})
+
+
+async def _as_system(ctx: Ctx, command: str, inp: dict[str, Any]) -> dict[str, Any]:
+    """Phần cài chạy bằng quyền hệ thống mang tên người bấm, thấy đúng danh sách gói mà lượt ghi này vừa đổi (cửa ngoài đã kiểm quyền người bấm)."""
     with packs.changing(ctx.conn, frozenset(await _enabled(ctx))):
-        out = await executor.invoke(ctx, "admin.install_defaults", {"packs": packs_}, as_principal=system_principal(ctx.p.tenant_id, ctx.p.user_id),
-                                    allow_internal=True, trusted=True)
-    return dict(out)
+        return dict(await executor.invoke(ctx, command, inp, as_principal=system_principal(ctx.p.tenant_id, ctx.p.user_id), allow_internal=True, trusted=True))
 
 
 async def _blockers(ctx: Ctx, pack: str) -> list[str]:
@@ -145,11 +149,12 @@ async def _blockers(ctx: Ctx, pack: str) -> list[str]:
     return out
 
 
-async def _plan(ctx: Ctx, packs_: list[str], enabled: set[str]) -> list[Any]:
+async def _plan(ctx: Ctx, new: set[str] | None = None, on: set[str] | None = None) -> list[Any]:
+    """Phần mặc định của các gói ``new`` (None = mọi gói đang bật); ``on`` = giả định danh sách gói bật (xem trước ở Kho ứng dụng)."""
     from barista import presets
 
-    new = registry.pack_closure(set(packs_))
-    return presets.plan(new & enabled, enabled, {r["key"] for r in await ctx.all("SELECT key FROM core.roles")})
+    on = on or await _enabled(ctx)
+    return presets.plan(on if new is None else new & on, on, {r["key"] for r in await ctx.all("SELECT key FROM core.roles")})
 
 
 async def _flow_exists(ctx: Ctx, key: str) -> bool:
@@ -164,15 +169,27 @@ async def _flow_exists(ctx: Ctx, key: str) -> bool:
 async def install_defaults(ctx: Ctx, inp: InstallDefaults) -> dict[str, Any]:
     """Cài phần mặc định đi kèm các gói (``barista/presets.py``) theo NHẬT KÝ cài (``core.pack_installs``): mục chưa từng cài ⇒ thêm (công ty đã có
     sẵn cùng khoá ⇒ giữ của công ty) và ghi nhật ký; mục ĐÃ từng cài ⇒ bỏ qua dù công ty đã xoá / sửa — bật lại gói không khôi phục quyết định của
-    công ty. Mẫu quy trình không cài được (vd công ty đổi tên đội) ⇒ bỏ qua, nói lý do, lần sau thử lại."""
+    công ty. Mẫu quy trình không cài được (vd công ty đổi tên đội) ⇒ bỏ qua, nói lý do, lần sau thử lại.
+    Đây là đường TẠO CÔNG TY / BẬT GÓI (người bấm đồng ý cả gói): gói vào công ty lần đầu nhận đủ, trừ quyền tiền / phân quyền trên gói đã có từ trước
+    (0059). Bản mới của gói đang chạy đi đường khác (``admin.fill_defaults``, ADR 0304)."""
     from barista import presets
 
     # mỗi công ty có ít nhất MỘT pháp nhân mặc định (0099) — tên công ty; công ty nhiều pháp nhân thêm ở Quản trị › Pháp nhân
     await ctx.exec("""INSERT INTO core.legal_entities (code, name, is_default) SELECT 'CHINH', name, true FROM core.tenants WHERE id = core.tenant()
                       AND NOT EXISTS (SELECT 1 FROM core.legal_entities WHERE is_default)""")
     # cài phần nền ("base") kéo theo mặc định của gói luôn bật (0157): công ty mới và công ty có trước (seed --upgrade) đều nhận
-    wanted = [*inp.packs, *sorted(registry.always_on() - set(inp.packs))] if "base" in inp.packs else inp.packs
-    n, skipped, held, _ = await _install_items(ctx, await _plan(ctx, wanted, await _enabled(ctx)))
+    wanted = set(inp.packs) | (registry.always_on() if "base" in inp.packs else set())
+    fresh = registry.pack_closure(wanted) - {r["pack"] for r in await ctx.all("SELECT DISTINCT pack FROM core.pack_installs")}   # gói vào công ty lần đầu
+    mine = presets.roles()
+
+    def hold(it: Any) -> bool:
+        if presets.tier(it) != presets.OWNER or it.pack in fresh:
+            return False
+        return mine.get(it.data["role"], ("", ""))[1] not in fresh or presets.widens_authority(it.data["resource"], it.data["actions"])
+
+    n, skipped, held, _ = await _install_items(ctx, await _plan(ctx, wanted | fresh), hold)
+    if held:
+        await _tell(ctx, held=held)
     # chủ tài khoản (0029): công ty chưa có ai đang hoạt động ⇒ gán theo quy tắc cố định — công ty mới lẫn công ty có trước (seed --upgrade)
     owners = await _first_owner(ctx)
     # vai nhập môn (0029): công ty chưa có vai nào được đánh dấu (công ty có trước 043, hoặc vai đã có trước khi gói cài) ⇒ đánh dấu theo gói
@@ -189,38 +206,39 @@ INSTALL_LABELS = {"role": "vai", "team": "đội", "grant": "quyền", "chain": 
 def _install_summary(n: dict[str, int], skipped: list[str], held: list[str], extra: list[str]) -> str:
     summary = ", ".join([*(f"{v} {INSTALL_LABELS[k]}" for k, v in n.items() if v), *extra])
     return (("cài thêm " + summary if summary else "") + ("; chưa cài " + "; ".join(skipped) if skipped else "")
-            + (f"; {len(held)} quyền mới mở rộng thẩm quyền tiền / quyền CHƯA cài — chủ tài khoản cấp nếu muốn (Quản trị › Vai trò & quyền): "
-               + "; ".join(held) if held else ""))
+            + (f"; {len(held)} quyền mới CHƯA cài, chờ chủ tài khoản quyết: " + "; ".join(held) if held else ""))
 
 
-async def _install_items(ctx: Ctx, items: list[Any]) -> tuple[dict[str, int], list[str], list[str], list[str]]:
-    """Vòng cài DUY NHẤT của phần mặc định (``install_defaults`` — nút Cài phần còn thiếu — và lệnh vận hành ``install-defaults`` cài có chọn lọc dùng
-    chung): mục chưa có nhật ký ⇒ thêm (chỉ thêm, giữ của công ty), ghi nhật ký; quyền mở rộng thẩm quyền của gói đã cài ⇒ giữ lại chờ chủ tài khoản.
-    Trả (số đã thêm theo loại, mục bỏ qua kèm lý do, quyền bị giữ, "loại khoá" của mục đã thêm)."""
+def _grant_line(d: dict[str, Any]) -> str:
+    return f"{d['role']} → {d['resource']} ({'/'.join(d['actions'])})"
+
+
+async def _install_items(ctx: Ctx, items: list[Any], hold: Callable[[Any], bool] = lambda it: False) -> tuple[dict[str, int], list[str], list[str], list[str]]:
+    """Vòng cài DUY NHẤT của phần mặc định — bật gói, tự bổ sung khi nâng cấp, nút của quản trị, phiếu của chủ tài khoản, cửa vận hành dùng chung; ai được cài
+    gì là việc của bên gọi (chọn ``items`` / ``hold``). Mục chưa có nhật ký ⇒ thêm (chỉ thêm, giữ của công ty), ghi nhật ký; mục gắn một vai công ty chưa có ⇒
+    chờ vai, không ghi nhật ký. Trả (số đã thêm theo loại, mục bỏ qua kèm lý do, quyền bị giữ, "loại khoá" của mục đã thêm)."""
     from barista import presets
 
-    installs = await ctx.all("SELECT kind, key, pack FROM core.pack_installs")
-    logged = {(r["kind"], r["key"]) for r in installs}
-    # gói ĐÃ cài ở công ty này từ trước (nâng cấp / chạy lại): quyền MỚI mở rộng thẩm quyền tiền / quyền KHÔNG cài lặng lẽ — để chủ tài khoản cấp (0059)
-    known = {r["pack"] for r in installs}
+    logged = {(r["kind"], r["key"]) for r in await ctx.all("SELECT kind, key FROM core.pack_installs")}
+    have_roles = {r["key"] for r in await ctx.all("SELECT key FROM core.roles")} | {i.key for i in items if i.kind == "role" and (i.kind, i.key) not in logged}
     n: dict[str, int] = dict.fromkeys(presets.KIND_ORDER, 0)
     skipped: list[str] = []
     held: list[str] = []
     done: list[str] = []
     root = await ctx.val("SELECT id FROM core.teams WHERE parent_id IS NULL ORDER BY created_at LIMIT 1")
     for it in items:
-        if (it.kind, it.key) in logged:
+        if (it.kind, it.key) in logged or ((role := presets.needs_role(it)) and role not in have_roles):
             continue
         d = it.data
+        if hold(it):
+            held.append(_grant_line(d))
+            continue   # không ghi nhật ký ⇒ còn hiện ở Phần mặc định chưa cài tới khi chủ tài khoản quyết
         if it.kind == "role":
             added = await ctx.exec("INSERT INTO core.roles (key, label, entry) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
                                    (it.key, d["label"], bool(d.get("entry"))))
         elif it.kind == "team":
             added = await ctx.exec("INSERT INTO core.teams (code, name, kind, parent_id) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                                    (it.key, d["name"], d["kind"], root))
-        elif it.kind == "grant" and it.pack in known and presets.widens_authority(d["resource"], d["actions"]):
-            held.append(f"{d['role']} → {d['resource']} ({'/'.join(d['actions'])})")
-            continue                               # không ghi nhật ký ⇒ còn hiện ở đây tới khi chủ tài khoản quyết (cấp tay hoặc bỏ qua)
         elif it.kind == "grant":
             added = await ctx.exec("INSERT INTO core.grants (role, resource, scope, actions) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                                    (d["role"], d["resource"], d["scope"], d["actions"]))
@@ -228,6 +246,9 @@ async def _install_items(ctx: Ctx, items: list[Any]) -> tuple[dict[str, int], li
             added = await ctx.exec("INSERT INTO core.approval_chains (key, label, steps) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
                                    (it.key, d["label"], Jsonb(d["steps"])))
         elif it.kind == "rule":
+            if not await ctx.val("SELECT 1 FROM core.approval_chains WHERE key = %s", (d["chain"],)):
+                skipped.append(f"luật duyệt {it.key}: công ty không còn chuỗi {d['chain']}")
+                continue
             added = await ctx.exec("INSERT INTO core.approval_rules (command, chain) VALUES (%s, %s) ON CONFLICT DO NOTHING", (it.key, d["chain"]))
         elif it.kind == "vocab":   # nhãn mặc định của ngành (0124): công ty đã đặt nhãn cho khái niệm đó thì giữ của công ty
             added = await ctx.exec("INSERT INTO core.vocabulary (term, label, updated_by) VALUES (%s, %s, core.me()) ON CONFLICT DO NOTHING", (it.key, d["label"]))
@@ -262,25 +283,34 @@ async def _install_items(ctx: Ctx, items: list[Any]) -> tuple[dict[str, int], li
             done.append(f"{it.kind} {it.key}")
         await ctx.exec("INSERT INTO core.pack_installs (kind, key, pack, version) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                        (it.kind, it.key, it.pack, it.version if added else None))
-    if held:   # quyền mới chưa cài vì mở rộng thẩm quyền ⇒ CHỦ TÀI KHOẢN thấy rõ việc phải quyết (một thông báo / bộ quyền), không lặng im
-        keep = [r["user_id"] for r in await ctx.all("SELECT user_id FROM core.memberships WHERE owner AND active")]
-        await ctx.notify(keep, kind="system", title=f"{len(held)} quyền mới chờ chủ tài khoản cấp",
-                         body="Bản cập nhật có quyền mới mở rộng thẩm quyền tiền / quyền nên KHÔNG tự cài: " + "; ".join(held)
-                              + ". Chưa cấp thì việc cần quyền đó chưa ai làm được — cấp ở Quản trị › Vai trò & quyền.",
-                         push="Có quyền mới chờ chủ tài khoản cấp", open={"query": "admin.permissions", "input": {}},
-                         key="held_grants:" + ",".join(sorted(held)))
     return n, skipped, held, done
+
+
+async def _tell(ctx: Ctx, *, held: list[str], asks: int = 0) -> None:
+    """Người phải quyết thấy việc của mình, không lặng im: quyền chờ ⇒ chủ tài khoản; phần đổi cách làm ⇒ quản trị. Một thông báo mỗi bộ việc."""
+    where: dict[str, Any] = {"query": "admin.defaults_drift", "input": {}}
+    if held:
+        owners = [r["user_id"] for r in await ctx.all("SELECT user_id FROM core.memberships WHERE owner AND active")]
+        await ctx.notify(owners, kind="system", title=f"{len(held)} quyền mới chờ chủ tài khoản",
+                         body="Bản mới có quyền chạm tiền, phân quyền hoặc dữ liệu nhạy cảm nên không tự cài: " + "; ".join(held)
+                              + ". Chưa cấp thì việc cần quyền đó chưa ai làm được.",
+                         push="Có quyền mới chờ chủ tài khoản", open=where, key="held_grants:" + ",".join(sorted(held)))
+    if asks:
+        admins = [r["user_id"] for r in await ctx.all("""SELECT mb.user_id FROM core.memberships mb JOIN core.grants g ON g.tenant_id = mb.tenant_id AND g.role = mb.role
+                                                         WHERE mb.active AND g.resource = 'core.admin' AND g.scope = 'all' AND 'manage' = ANY(g.actions)""")]
+        await ctx.notify(admins, kind="system", title=f"Bản mới có {asks} mục chờ quản trị duyệt",
+                         body="Vai, luật duyệt, mẫu quy trình hoặc quyền mới. Công ty vẫn chạy như trước tới khi duyệt.",
+                         push="Bản mới có mục chờ duyệt", open=where, key=f"new_defaults:{asks}")
 
 
 async def _defaults_current(ctx: Ctx, items: list[Any]) -> Any:
     """Ảnh chụp cấu hình công ty cho ``presets.drift`` (chỉ đọc). Mẫu quy trình nằm ở module quy trình ⇒ hỏi qua ``flow.template`` (chỉ mẫu chưa có nhật ký)."""
     from barista import presets
 
-    installs = await ctx.all("SELECT kind, key, pack FROM core.pack_installs")
-    logged = {(r["kind"], r["key"]) for r in installs}
+    logged = {(r["kind"], r["key"]) for r in await ctx.all("SELECT kind, key FROM core.pack_installs")}
     flows = {i.key for i in items if i.kind == "flow" and (i.kind, i.key) not in logged and await _flow_exists(ctx, i.key)}
     return presets.Current(
-        logged=logged, known_packs={r["pack"] for r in installs},
+        logged=logged,
         roles={r["key"] for r in await ctx.all("SELECT key FROM core.roles")},
         teams={r["code"] for r in await ctx.all("SELECT code FROM core.teams")},
         grants={(r["role"], r["resource"]): (r["scope"], set(r["actions"]))
@@ -291,52 +321,129 @@ async def _defaults_current(ctx: Ctx, items: list[Any]) -> Any:
         vocab={r["term"] for r in await ctx.all("SELECT term FROM core.vocabulary")}, flows=flows)
 
 
-DRIFT_STATUS = {"missing": "Chưa cài", "held": "Chờ chủ tài khoản cấp", "changed": "Công ty đổi khác"}
+async def _gaps(ctx: Ctx) -> tuple[list[Any], list[Any]]:
+    """(kế hoạch mặc định của mọi gói đang bật, chỗ công ty khác kế hoạch) — MỘT danh sách cho màn, các nút, bước nâng cấp và cửa vận hành."""
+    from barista import presets
+
+    items = await _plan(ctx)
+    return items, presets.drift(items, await _defaults_current(ctx, items))
+
+
+def _pick(items: list[Any], gaps: list[Any]) -> list[Any]:
+    want = {(g.kind, g.key) for g in gaps}
+    return [it for it in items if (it.kind, it.key) in want]
+
+
+@m.command("fill_defaults", resource="core.admin", action="manage", title="Bổ sung phần mặc định sau nâng cấp", internal=True, agent="deny")
+async def fill_defaults(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Bước cuối của một lần nâng cấp, cho từng công ty (ADR 0304): cài phần chỉ thêm lựa chọn (mức ``auto``), rồi báo người phải quyết phần còn lại.
+    Không vai, quyền, luật duyệt, quy trình, kỹ năng nào vào công ty ở đây."""
+    from barista import presets
+
+    items, gaps = await _gaps(ctx)
+    n, skipped, _, done = await _install_items(ctx, _pick(items, [g for g in gaps if g.status == presets.PENDING[presets.AUTO]]))
+    asks, held = [g for g in gaps if g.status == "missing"], [_grant_line(g.data) for g in gaps if g.status == "held"]
+    await _tell(ctx, held=held, asks=len(asks))
+    return {"installed": done, "skipped": skipped, "asks": len(asks), "held": held, "summary": _install_summary(n, skipped, [], [])}
+
+
+DRIFT_STATUS = {"auto": "Tự bổ sung", "missing": "Chờ quản trị duyệt", "held": "Chờ chủ tài khoản", "changed": "Công ty đổi khác"}
 
 
 @m.query("defaults_drift", resource="core.admin", title="Phần mặc định chưa cài")
 async def defaults_drift(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """CHỈ ĐỌC: phần mặc định của các gói đang bật (vai, quyền, đội, chuỗi / luật duyệt, cài đặt, mẫu quy trình…) đối chiếu với cấu hình công ty —
-    "chưa cài" (nút Cài thêm an toàn — ``admin.install_defaults`` chỉ thêm phần thiếu), "chờ chủ tài khoản" (quyền mở rộng thẩm quyền tiền / quyền: không tự
-    cài), "công ty đổi khác" (đã gỡ / hẹp hơn / khác mặc định — quyết định của công ty, chỉ báo). Bước kiểm của phát hành (``barista.defaults_report``)
-    đọc đúng truy vấn này."""
+    """CHỈ ĐỌC: phần mặc định của các gói đang bật (vai, quyền, đội, chuỗi / luật duyệt, cài đặt, mẫu quy trình…) đối chiếu với cấu hình công ty. Bốn tình
+    trạng (``presets.drift``): hệ thống tự bổ sung · chờ quản trị duyệt · chờ chủ tài khoản · công ty đổi khác (chỉ báo). Nút gửi đúng các mục đang hiện.
+    Báo cáo sau phát hành (``barista.defaults_report``) đọc đúng truy vấn này."""
     from barista import presets
 
-    on = await _enabled(ctx)
-    items = await _plan(ctx, ["base", *sorted(on - {"base"})], on)
-    gaps = presets.drift(items, await _defaults_current(ctx, items))
+    _, gaps = await _gaps(ctx)
     if not ctx.p.system:   # dòng cấu hình của nhà vận hành (hạng trợ lý AI — 0193) không hiện cho khách
         gaps = [g for g in gaps if not (g.kind == "record" and registry.operator_command(g.data.get("command", "")))]
-    order = {"held": 0, "missing": 1, "changed": 2}
+    order = {"held": 0, "missing": 1, "auto": 2, "changed": 3}
     rows = [{"id": f"{g.kind}|{g.key}", "kind": g.kind, "key": g.key, "item": _default_line(g)["title"], "type": ITEM_LABEL[g.kind],
-             "pack": registry.pack_title(g.pack), "pack_key": g.pack, "status": g.status, "detail": g.detail, "important": g.important}
+             "pack": registry.pack_title(g.pack), "pack_key": g.pack, "status": g.status, "detail": g.detail, "waiting": g.waiting}
             for g in sorted(gaps, key=lambda g: (order[g.status], presets.KIND_ORDER.index(g.kind), g.pack, g.key))]
-    n = {k: sum(1 for r in rows if r["status"] == k) for k in order}
-    actions = [ui.act("admin.install_missing_defaults", "Cài phần còn thiếu", style="primary")] if n["missing"] else []
-    head = (ui.b_callout("warn", f"{n['missing']} mục mặc định chưa cài", "Thường do bản cập nhật thêm vai / quyền / chuỗi duyệt mới sau khi công ty đã bật "
-                         "gói. Cài thêm chỉ THÊM phần thiếu — không sửa chỗ công ty đã đổi.", actions=actions) if n["missing"]
-            else ui.b_callout("ok", "Mặc định của các gói đang bật đã cài đủ", ""))
+    ids = {k: [r["id"] for r in rows if r["status"] == k] for k in order}
+    head = []
+    if ids["missing"]:
+        head.append(ui.b_callout("warn", f"{len(ids['missing'])} mục chờ quản trị duyệt", "Bản mới thêm vai, luật duyệt, mẫu quy trình hoặc quyền thường. "
+                                 "Duyệt chỉ thêm đúng các mục dưới đây, không sửa chỗ công ty đã đổi.",
+                                 actions=[ui.act("admin.install_missing_defaults", "Duyệt và cài", {"items": ids["missing"]}, style="primary")]))
+    if ids["held"]:
+        head.append(ui.b_callout("warn", f"{len(ids['held'])} quyền chờ chủ tài khoản", "Quyền chạm tiền, phân quyền hoặc dữ liệu nhạy cảm. Một phiếu cho cả nhóm; "
+                                 "muốn cấp từng quyền thì vào Vai trò & quyền.",
+                                 actions=[ui.act("admin.grant_held_defaults", "Xin chủ tài khoản cấp", {"items": ids["held"]}, style="primary")]))
     return ui.table(rows, [
         ui.col("item", "Mục", width=360), ui.col("type", "Loại"), ui.col("pack", "Gói"),
-        ui.col("status", "Tình trạng", "badge", labels=DRIFT_STATUS, tones={"missing": "orange", "held": "red", "changed": "gray"}),
+        ui.col("status", "Tình trạng", "badge", labels=DRIFT_STATUS, tones={"auto": "blue", "missing": "orange", "held": "red", "changed": "gray"}),
         ui.col("detail", "Chi tiết", width=320),
-    ], title="Phần mặc định chưa cài", header=[head], empty="Không có khác biệt — cấu hình công ty khớp mặc định của các gói đang bật",
-        kpis=[ui.kpi("Chưa cài", n["missing"], tone="orange" if n["missing"] else "green"), ui.kpi("Chờ chủ tài khoản", n["held"], tone="red" if n["held"] else None),
-              ui.kpi("Công ty đổi khác", n["changed"])],
-        note="“Chờ chủ tài khoản”: quyền mới mở rộng thẩm quyền tiền / quyền — không tự cài, cấp ở Vai trò & quyền. “Công ty đổi khác”: chỉ để biết, "
-             "nút cài không ghi đè.")
+    ], title="Phần mặc định chưa cài", header=head or [ui.b_callout("ok", "Không có mục nào chờ duyệt", "")],
+        empty="Không có khác biệt — cấu hình công ty khớp mặc định của các gói đang bật",
+        kpis=[ui.kpi("Chờ quản trị", len(ids["missing"]), tone="orange" if ids["missing"] else "green"),
+              ui.kpi("Chờ chủ tài khoản", len(ids["held"]), tone="red" if ids["held"] else None), ui.kpi("Công ty đổi khác", len(ids["changed"]))],
+        note="“Công ty đổi khác” chỉ để biết, không nút nào ghi đè. “Tự bổ sung” chỉ thêm lựa chọn, hệ thống cài ở lần nâng cấp.")
+
+
+class PendingItems(Input):
+    items: list[str] = field("Các mục đang hiện", hidden=True, max_length=2000)
+
+
+async def _wanted(ctx: Ctx, inp: PendingItems, status: str) -> tuple[list[Any], list[Any]]:
+    """Mục người bấm ĐÃ THẤY (nút gửi khoá) và lúc chạy vẫn đang ở đúng tình trạng đó — máy chủ không cài thêm mục nào ngoài danh sách."""
+    items, gaps = await _gaps(ctx)
+    seen = set(inp.items)
+    gaps = [g for g in gaps if g.status == status and f"{g.kind}|{g.key}" in seen]
+    return items, gaps
 
 
 @m.command("install_missing_defaults",
-           purpose="Cài phần mặc định còn thiếu (vai, quyền, đội, chuỗi duyệt, mẫu quy trình) của các gói đang bật.", irreversible=True, effect="Thêm mọi phần mặc định còn thiếu của các gói đang bật; chỗ công ty đã đổi giữ nguyên. Phần đã thêm muốn bỏ phải gỡ từng mục.",
-           resource="core.admin", action="manage", title="Cài phần mặc định còn thiếu", agent="deny")
-async def install_missing_defaults(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Người bấm (trợ lý không làm thay): ``admin.install_defaults`` cho MỌI gói đang bật — chỉ thêm mục chưa từng cài; quyền mở rộng thẩm quyền của gói
-    đã cài vẫn chờ chủ tài khoản; chỗ công ty đã đổi giữ nguyên."""
-    on = await _enabled(ctx)
-    out = await _install(ctx, ["base", *sorted(on - {"base"})])
+           purpose="Duyệt phần mặc định bản mới thêm vào (vai, đội, luật duyệt, mẫu quy trình, kỹ năng, quyền thường) cho công ty.", irreversible=True,
+           effect="Thêm đúng các mục đang hiện; chỗ công ty đã đổi giữ nguyên. Phần đã thêm muốn bỏ phải gỡ từng mục.",
+           resource="core.admin", action="manage", title="Duyệt phần mặc định của bản mới", agent="deny")
+async def install_missing_defaults(ctx: Ctx, inp: PendingItems) -> dict[str, Any]:
+    """Người bấm (trợ lý không làm thay): cài đúng các mục "chờ quản trị duyệt" đang hiện. Quyền chờ chủ tài khoản và chỗ công ty đã đổi không bị đụng."""
+    out = await _as_system(ctx, "admin.apply_defaults", {"items": inp.items, "status": "missing"})
     ctx.after_commit(_forget(ctx.p.tenant_id))
-    return {**out, "summary": out["summary"] or "Mặc định của các gói đang bật đã cài đủ — không thêm gì"}
+    return {**out, "summary": out["summary"] or "Không còn mục nào chờ duyệt — không thêm gì"}
+
+
+async def _held_text(ctx: Ctx, inp: PendingItems) -> str | None:
+    """Phiếu gửi chủ tài khoản liệt kê ĐỦ từng quyền sẽ cấp (nhãn và mã vai, tài nguyên, phạm vi, hành động) — như phiếu của Đặt quyền."""
+    from barista.modules.admin.roles import SetGrant, _grant_access
+
+    _, gaps = await _wanted(ctx, inp, "held")
+    if not gaps:
+        raise Invalid("Không còn quyền nào trong danh sách đang chờ — tải lại màn")
+    return "; ".join([str(await _grant_access(ctx, SetGrant(**g.data))) for g in gaps])
+
+
+@m.command("grant_held_defaults", purpose="Cấp các quyền bản mới cần (chạm tiền, phân quyền, dữ liệu nhạy cảm) để việc mới có người làm.",
+           reversible="Thu từng quyền ở Quản trị › Vai trò & quyền", resource="core.admin", action="manage", title="Cấp quyền của bản mới", agent="deny",
+           sensitive=_held_text, auto_default=True)
+async def grant_held_defaults(ctx: Ctx, inp: PendingItems) -> dict[str, Any]:
+    """Một phiếu cho cả nhóm quyền "chờ chủ tài khoản" đang hiện, đi đúng chuỗi "Thay đổi quyền truy cập" như ``admin.set_grant`` (0029). Công ty chưa có
+    luật duyệt cho lệnh này ⇒ từ chối, không chạy thẳng."""
+    await approvals.require_rule(ctx.conn, "admin.grant_held_defaults", "cấp quyền của bản mới")
+    out = await _as_system(ctx, "admin.apply_defaults", {"items": inp.items, "status": "held"})
+    ctx.after_commit(_forget(ctx.p.tenant_id))
+    return {**out, "summary": out["summary"] or "Không còn quyền nào đang chờ — không cấp gì"}
+
+
+class ApplyDefaults(PendingItems):
+    status: str
+
+
+@m.command("apply_defaults", resource="core.admin", action="manage", title="Cài các mục đã duyệt", internal=True, agent="deny")
+async def apply_defaults(ctx: Ctx, inp: ApplyDefaults) -> dict[str, Any]:
+    """Phần chạy của hai nút trên: cài đúng các mục đã duyệt, rồi bổ sung phần ``auto`` vừa đủ điều kiện (vd hạng trợ lý của vai vừa thêm)."""
+    items, gaps = await _wanted(ctx, inp, inp.status)
+    n, skipped, _, done = await _install_items(ctx, _pick(items, gaps))
+    if n["role"]:
+        items, gaps = await _gaps(ctx)
+        more, late, _, extra = await _install_items(ctx, _pick(items, [g for g in gaps if g.status == "auto"]))
+        n, skipped, done = {k: v + more[k] for k, v in n.items()}, skipped + late, done + extra
+    return {"installed": done, "skipped": skipped, "summary": _install_summary(n, skipped, [], [])}
 
 
 class OperatorInstallDefaults(Input):
@@ -353,7 +460,7 @@ class OperatorInstallDefaults(Input):
 async def operator_install_defaults(ctx: Ctx, inp: OperatorInstallDefaults) -> dict[str, Any]:
     """Cài CÓ CHỌN LỌC phần mặc định chưa cài (cùng danh sách màn Quản trị › Phần mặc định chưa cài / ``barista.defaults_report``): chỉ mục thuộc loại
     ``kinds`` và / hoặc khoá ``only`` — không cấp gì ngoài phần được chọn; cùng vòng cài với nút Cài phần còn thiếu (``_install_items``: chỉ thêm, giữ
-    chỗ công ty đã đổi, quyền mở rộng thẩm quyền của gói đã cài vẫn chờ chủ tài khoản — nhà vận hành cấp những quyền đó bằng ``set-grant``). Không
+    chỗ công ty đã đổi, quyền mức chủ tài khoản vẫn chờ — nhà vận hành cấp những quyền đó bằng ``set-grant``). Không
     chạy phần đi kèm của ``install_defaults`` (pháp nhân, chủ tài khoản, vai nhập môn). Khoá ``only`` không có trong mặc định của các gói đang bật ⇒
     từ chối (gõ sai không được lặng im); khoá đã cài / công ty đã đổi ⇒ báo, không đụng."""
     from barista import presets
@@ -363,19 +470,19 @@ async def operator_install_defaults(ctx: Ctx, inp: OperatorInstallDefaults) -> d
         raise Invalid(f"Loại lạ: {', '.join(bad)} — chọn trong {', '.join(presets.KIND_ORDER)}")
     if not (inp.kinds or inp.only or inp.everything):
         raise Invalid("Chọn phần cần cài: --kind và / hoặc --only (cài hết mọi mục còn thiếu: --all)")
-    on = await _enabled(ctx)
-    items = await _plan(ctx, ["base", *sorted(on - {"base"})], on)
+    items, gaps = await _gaps(ctx)
+
     def names(it: Any) -> set[str]:
         return {it.key, f"{it.kind}|{it.key}", f"{it.kind} {it.key}"}
 
     wanted = {x.strip() for x in inp.only if x.strip()}
     if unknown := sorted(wanted - {x for it in items for x in names(it)}):
         raise Invalid("Không có trong phần mặc định của các gói đang bật: " + "; ".join(unknown))
-    open_ = {(g.kind, g.key) for g in presets.drift(items, await _defaults_current(ctx, items)) if g.status in ("missing", "held")}
+    open_ = {(g.kind, g.key) for g in gaps if g.status != "changed"}
     picked = [it for it in items if (not inp.kinds or it.kind in inp.kinds) and (not wanted or names(it) & wanted)]
     todo = [it for it in picked if (it.kind, it.key) in open_]
     not_open = [f"{it.kind} {it.key}" for it in picked if (it.kind, it.key) not in open_ and wanted and names(it) & wanted]
-    n, skipped, held, done = await _install_items(ctx, todo)
+    n, skipped, held, done = await _install_items(ctx, todo, lambda it: presets.tier(it) == presets.OWNER)
     ctx.after_commit(_forget(ctx.p.tenant_id))
     summary = _install_summary(n, skipped, held, []) or "Không có mục nào được chọn còn thiếu — không thêm gì"
     return {"installed": done, "skipped": skipped, "held": held, "not_missing": not_open,

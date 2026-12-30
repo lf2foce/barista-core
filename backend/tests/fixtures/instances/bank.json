@@ -18,10 +18,5 @@
   "BARISTA_WEB_URL": "https://bank.vi-du.test",
   "BARISTA_DEMO_TODAY": "2026-11-30"
  },
- "packs": {
-  "trade_finance": {
-   "version": "v1.0.0",
-   "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  }
- }
+ "packs": ["trade_finance"]
 }

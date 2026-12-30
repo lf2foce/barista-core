@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1363 thao tác (383 nội bộ) · 29 bên nghe sự kiện.
+18 gói · 32 module · 1366 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -33,7 +33,7 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (30 file) | 89 | 121 | 76 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 49 | 69 | 19 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 52 | 69 | 21 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 21 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |

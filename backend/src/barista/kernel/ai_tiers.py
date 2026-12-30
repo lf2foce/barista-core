@@ -137,7 +137,7 @@ class DefaultTierIn(Input):
     sort: int = field("Thứ tự", 100, ge=0, le=10_000)
 
 
-@m.command("default_ai_tier", resource=POLICY, action="manage", title="Cài hạng trợ lý AI mặc định", internal=True, agent="deny", callers=("admin",),
+@m.command("default_ai_tier", resource=POLICY, action="manage", auto_default=True, title="Cài hạng trợ lý AI mặc định", internal=True, agent="deny", callers=("admin",),
            why="admin.install_defaults cài hạng mặc định gói nền khai (Pack(records=…)) cho công ty — kể cả khi quản trị công ty bật gói (họ không có "
                "core.ai_policy). Chỉ thêm hạng chưa có; hạng còn đúng giá trị bản 081 đã cài (model + trần 2 USD, chưa ai đổi) thì nâng lên model / "
                "hạn mức token hiện hành. Trả {key, added}.")
@@ -185,7 +185,7 @@ class DefaultRoleIn(Input):
     tier: str = field("Hạng", max_length=40)
 
 
-@m.command("default_role_ai_tier", resource=POLICY, action="manage", title="Cài hạng trợ lý AI mặc định của vai", internal=True, agent="deny",
+@m.command("default_role_ai_tier", resource=POLICY, action="manage", auto_default=True, title="Cài hạng trợ lý AI mặc định của vai", internal=True, agent="deny",
            callers=("admin",),
            why="admin.install_defaults gán hạng gói khai cho vai (Role(ai_tier=…)) khi cài / bật gói — kể cả khi quản trị công ty bật gói. Chỉ thêm: vai "
                "đã có hạng thì giữ; vai / hạng không còn thì bỏ qua. Trả {added}.")

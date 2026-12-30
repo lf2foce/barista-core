@@ -44,7 +44,7 @@ class TemplateIn(Input):
 @m.command("default_seat_template", resource=RESOURCE, title="Cài mẫu ghế agent của gói", internal=True, agent="deny", callers=("admin",),
            why="admin.install_defaults cài MẪU GHẾ gói khai (Module.seat — ADR 0284) khi bật gói, kể cả khi quản trị chưa có quyền core.seats. Chỉ THÊM mẫu "
                "còn thiếu, nội dung đọc từ sổ đăng ký theo khoá (không theo đầu vào); mẫu không có trong sổ ⇒ Invalid. Không tạo ghế, không cấp quyền. "
-               "Trả {key, added}.")
+               "Trả {key, added}.", auto_default=True)
 async def default_seat_template(ctx: Ctx, inp: TemplateIn) -> dict[str, Any]:
     t = registry.SEATS.get(inp.key)
     if t is None:

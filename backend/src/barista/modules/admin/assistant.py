@@ -5,8 +5,8 @@ from typing import Any, Literal
 
 from psycopg.types.json import Jsonb
 
-from barista.api import Ctx, Denied, Input, Invalid, NoInput, NotFound, field, today, ui
-from barista.kernel import executor, packs, registry
+from barista.api import Ctx, Input, Invalid, NoInput, NotFound, field, today, ui
+from barista.kernel import approvals, executor, packs, registry
 from barista.kernel.fields import Money
 from barista.kernel.forms import field_specs
 from barista.modules.admin.base import m
@@ -168,14 +168,6 @@ async def _reversals(ctx: Ctx, reverse_days: int) -> dict[str, int]:
     return out
 
 
-async def _rule_required(ctx: Ctx, command: str) -> None:
-    """FAIL CLOSED (review an ninh 08/11): nới tự chủ / hạ ngưỡng chỉ chạy khi công ty CÓ luật duyệt cho lệnh đó (executor đã bắt qua chủ tài khoản,
-    hoặc ngoại lệ một chủ tài khoản). Công ty chưa có luật (cài trước bản này mà chưa chạy nâng cấp, hoặc ai đó đã bỏ) ⇒ từ chối, không chạy thẳng."""
-    if not await ctx.val("SELECT 1 FROM core.approval_rules WHERE command = %s", (command,)):
-        raise Denied(f"Công ty chưa có luật duyệt cho “{command}” — cài cấu hình mặc định (luật “Thay đổi quyền truy cập” → chủ tài khoản) trước khi "
-                     "nới tự chủ cho trợ lý")
-
-
 async def _trust(ctx: Ctx) -> dict[str, int]:
     """Ngưỡng tin cậy CÔNG TY đặt (core.agent_trust) — chưa đặt ⇒ mặc định."""
     row = await ctx.one("""SELECT min_proposals, min_approved_pct, window_days, max_errors_7d, reverse_days, autorun_low_risk::int AS autorun_low_risk,
@@ -281,7 +273,7 @@ async def set_agent_policy(ctx: Ctx, inp: SetAgentPolicy) -> dict[str, Any]:
     if modes.index(inp.mode) > modes.index(op.agent):
         if inp.mode != "allow":
             raise Invalid(f"Trần của “{op.title}” là “{AGENT_MODE_LABEL[op.agent]}” — chỉ siết thêm được, không nới")
-        await _rule_required(ctx, "admin.set_agent_policy")   # không có luật ⇒ không chạy thẳng (fail closed)
+        await approvals.require_rule(ctx.conn, "admin.set_agent_policy", "nới tự chủ cho trợ lý")   # không có luật ⇒ không chạy thẳng (fail closed)
         basis = await _promotion_check(ctx, op, inp)   # kiểm lại sau duyệt: thành tích lúc chạy mới là căn cứ
     await ctx.exec("""INSERT INTO core.agent_policies (command, mode, daily_cap, money_cap_vnd, basis, set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s, now())
                       ON CONFLICT (tenant_id, command) DO UPDATE SET mode = EXCLUDED.mode, daily_cap = EXCLUDED.daily_cap,
@@ -327,7 +319,7 @@ async def set_agent_trust(ctx: Ctx, inp: SetAgentTrust) -> dict[str, Any]:
     """Ngưỡng để một lệnh được nới lên Tự làm là DỮ LIỆU công ty (0143): công ty cẩn thận giữ 95%, công ty tin trợ lý đặt 90% — code chỉ kiểm."""
     cur = await _trust(ctx)
     if _loosens(cur, inp):
-        await _rule_required(ctx, "admin.set_agent_trust")   # nới ngưỡng mà không có luật duyệt ⇒ từ chối (fail closed)
+        await approvals.require_rule(ctx.conn, "admin.set_agent_trust", "nới tự chủ cho trợ lý")   # nới ngưỡng mà không có luật duyệt ⇒ từ chối (fail closed)
     await ctx.exec("""INSERT INTO core.agent_trust (min_proposals, min_approved_pct, window_days, max_errors_7d, reverse_days, autorun_low_risk,
                                                     autorun_daily_cap, updated_by, updated_at)
                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
@@ -439,7 +431,7 @@ async def set_agent_preset(ctx: Ctx, inp: SetAgentPreset) -> dict[str, Any]:
     cur, _, _ = await _autonomy(ctx)
     new, new_on, loose, cap_up = await _preset_change(ctx, inp)
     if loose or cap_up:
-        await _rule_required(ctx, "admin.set_agent_preset")   # nới mà công ty không có luật duyệt ⇒ từ chối (fail closed)
+        await approvals.require_rule(ctx.conn, "admin.set_agent_preset", "nới tự chủ cho trợ lý")   # nới mà công ty không có luật duyệt ⇒ từ chối (fail closed)
     cap = PRESET_CAP[inp.preset]
     for command in set(cur) - set(new):
         await ctx.exec("DELETE FROM core.agent_policies WHERE command = %s", (command,))

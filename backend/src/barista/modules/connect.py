@@ -20,7 +20,7 @@ from pydantic import BeforeValidator, field_validator
 from barista.api import Action as A
 from barista.api import Ctx, Denied, Input, Invalid, Module, NoInput, NotFound, Screen, field, ui
 from barista.config import settings
-from barista.kernel import operator_door, registry, remote_apps, webhooks
+from barista.kernel import approvals, operator_door, registry, remote_apps, webhooks
 from barista.kernel.principal import Grant
 
 m = Module("connect", "Ứng dụng kết nối", pack="base")
@@ -57,14 +57,6 @@ def clean_name(v: str) -> str:
     if not v or len(v) > NAME_MAX or any(unicodedata.category(c).startswith("C") for c in v):
         raise ValueError(f"tên một dòng, 1–{NAME_MAX} ký tự, không ký tự điều khiển")
     return v
-
-
-async def _rule_required(ctx: Ctx, command: str) -> None:
-    """FAIL CLOSED (review 08/11): cài / đổi quyền / xoay khoá app chỉ chạy khi công ty CÓ luật duyệt cho lệnh đó (executor đã bắt qua chủ tài khoản,
-    hoặc ngoại lệ một chủ tài khoản). Công ty chưa cài luật (chưa chạy seed --upgrade, hoặc ai đó đã bỏ) ⇒ từ chối, không chạy thẳng."""
-    if not await ctx.val("SELECT 1 FROM core.approval_rules WHERE command = %s", (command,)):
-        raise Denied(f"Công ty chưa có luật duyệt cho “{command}” — cài cấu hình mặc định (luật “Thay đổi quyền truy cập” → chủ tài khoản) "
-                     "trước khi cài / đổi quyền / xoay khoá ứng dụng")
 
 
 def _describe(grants_text: str, events_text: str, url: str) -> str:
@@ -149,12 +141,12 @@ async def _install_access(ctx: Ctx, inp: Install) -> str:
     return f"cài app “{inp.name}” · {_describe(_grants_text(inp.access, inp.grants), inp.events, inp.webhook_url)}"
 
 
-@m.command("install",
+@m.command("install", auto_default=True,   # luật duyệt của lệnh này tự có khi nâng cấp: thiếu luật thì lệnh từ chối chạy
            purpose="Cho một ứng dụng bên ngoài kết nối Barista với đúng quyền và sự kiện nó cần.", reversible="Thu hồi ứng dụng ở màn Ứng dụng kết nối",
            resource="core.admin", action="manage", title="Cài ứng dụng kết nối", agent="deny", sensitive=_install_access)
 async def install(ctx: Ctx, inp: Install) -> dict[str, Any]:
     """Tạo app (client OAuth của công ty này). Chạy sau khi chủ tài khoản duyệt; người xin là người bảo lãnh và là người DUY NHẤT nhận khoá lần đầu."""
-    await _rule_required(ctx, "connect.install")
+    await approvals.require_rule(ctx.conn, "connect.install", "cài, đổi quyền hoặc xoay khoá ứng dụng")
     grants, events = await _check(ctx, _grants_text(inp.access, inp.grants), inp.events, inp.webhook_url.strip())
     app_id = uuid4()
     user_id = await ctx.val("SELECT core.ensure_user(%s, %s)", (remote_apps.service_email(app_id), f"Ứng dụng {inp.name.strip()}"))
@@ -202,13 +194,13 @@ async def _access_change(ctx: Ctx, inp: SetAccess) -> str:
             " · người xin thành người bảo lãnh")
 
 
-@m.command("set_access",
+@m.command("set_access", auto_default=True,   # luật duyệt của lệnh này tự có khi nâng cấp: thiếu luật thì lệnh từ chối chạy
            purpose="Đổi quyền, sự kiện hoặc địa chỉ nhận thông báo của ứng dụng kết nối cho khớp nhu cầu.", reversible="Chạy lại lệnh với quyền và sự kiện cũ",
            resource="core.admin", action="manage", title="Đổi quyền ứng dụng kết nối", agent="deny", sensitive=_access_change)
 async def set_access(ctx: Ctx, inp: SetAccess) -> dict[str, Any]:
     """Thay toàn bộ quyền + sự kiện + địa chỉ webhook. Người xin (đã được duyệt) thành người bảo lãnh — quản trị rời công ty thì quản trị khác nhận
     bảo lãnh bằng lệnh này."""
-    await _rule_required(ctx, "connect.set_access")
+    await approvals.require_rule(ctx.conn, "connect.set_access", "cài, đổi quyền hoặc xoay khoá ứng dụng")
     app = await _app(ctx, inp.app_id, lock=True)
     before = remote_apps.format_grants(await remote_apps.app_grants(ctx.conn, inp.app_id))
     grants, events = await _check(ctx, _grants_text(inp.access, inp.grants), inp.events, inp.webhook_url.strip())
@@ -232,12 +224,12 @@ async def _rotate_access(ctx: Ctx, inp: AppRef) -> str:
     return f"cấp khoá mới cho app “{name or inp.app_id}” (khoá cũ hết hiệu lực khi người xin nhận khoá mới)"
 
 
-@m.command("rotate_secret",
+@m.command("rotate_secret", auto_default=True,   # luật duyệt của lệnh này tự có khi nâng cấp: thiếu luật thì lệnh từ chối chạy
            purpose="Khoá của ứng dụng bị lộ hoặc đến hạn đổi — cấp khoá mới.", irreversible=True, effect="Cấp khoá mới cho ứng dụng: khoá cũ hết hiệu lực khi người xin nhận khoá mới, ứng dụng phải cập nhật khoá; không quay lại khoá cũ.",
            resource="core.admin", action="manage", title="Xoay khoá ứng dụng", agent="deny", sensitive=_rotate_access)
 async def rotate_secret(ctx: Ctx, inp: AppRef) -> dict[str, Any]:
     """Sau duyệt: người xin được nhận MỘT khoá mới ("Nhận khoá"). Khoá cũ vẫn chạy tới lúc đó (đổi không gián đoạn); lộ khoá ⇒ thu hồi app."""
-    await _rule_required(ctx, "connect.rotate_secret")
+    await approvals.require_rule(ctx.conn, "connect.rotate_secret", "cài, đổi quyền hoặc xoay khoá ứng dụng")
     app = await _app(ctx, inp.app_id, lock=True)
     await ctx.exec("UPDATE core.remote_apps SET secret_claim_by = %s WHERE id = %s", (ctx.p.user_id, inp.app_id))
     return {"app_id": inp.app_id, "subject": {"label": f"Ứng dụng “{app['name']}”", "open": None}}

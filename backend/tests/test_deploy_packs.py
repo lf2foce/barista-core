@@ -64,6 +64,14 @@ def _pack_repo(tmp_path: Path, *, version: str = "1.0.0", requires: str = ">=1.3
     return repo
 
 
+LC = {"name": "lc", "packs": ["demo_pack"]}   # bản cài chỉ khai TÊN gói; phiên bản + commit ở bộ phát hành chung (ADR 0304)
+
+
+def _set(repo: Path, version: str = "v1.0.0", **over: str) -> dict:
+    """Bộ phát hành một gói, ghim commit đang trỏ của repo."""
+    return {"demo_pack": {"version": version, "commit": _git(repo, "rev-parse", "HEAD"), **over}}
+
+
 def test_requires_core_is_checked_against_the_published_surface_version() -> None:
     assert packs.api_version((REPO / packs.API).read_text()) == barista.api.__version__
     assert packs.satisfies("1.3.0", ">=1.3,<2") and packs.satisfies("1.9.4", ">=1.3, <2")
@@ -92,52 +100,65 @@ def test_the_instance_file_comes_only_from_barista_ops(tmp_path: Path) -> None:
 def test_staging_takes_the_tagged_pack_only_and_writes_a_manifest(tmp_path: Path) -> None:
     repo = _pack_repo(tmp_path)
     out = tmp_path / "stage"
-    manifest = packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, repo, out, "1.3.0")
+    manifest = packs.stage(LC, _set(repo), repo, out, "1.3.0")
     assert manifest == {"demo_pack": {"version": "v1.0.0", "commit": _git(repo, "rev-parse", "HEAD"), "dist": "barista-pack-demo"}}
     staged = out / "deploy" / "packs"
     assert json.loads((staged / "manifest.json").read_text()) == manifest
     assert (staged / "demo_pack" / "WIP.txt").read_text() == "đã commit"     # đúng tag, không phải thư mục làm việc
-    assert packs.stage({"name": "demo"}, repo, tmp_path / "none", "1.3.0") == {} and not (tmp_path / "none").exists()
+    assert packs.stage({"name": "demo"}, _set(repo), repo, tmp_path / "none", "1.3.0") == {} and not (tmp_path / "none").exists()
 
 
-@pytest.mark.parametrize(("kw", "packs_", "error"), [
-    ({"tag": None}, {"demo_pack": "v1.0.0"}, "không có tag demo_pack/v1.0.0"),
-    ({}, {"demo_pack": "v1.0.1"}, "không có tag demo_pack/v1.0.1"),
-    ({"version": "1.0.1"}, {"demo_pack": "v1.0.0"}, "pyproject ghi version"),
-    ({"requires": ">=2,<3"}, {"demo_pack": "v1.0.0"}, "cần lõi >=2,<3"),
-    ({}, {"demo_pack": "1.0.0"}, "dạng v1.2.3"),
-    ({}, {"other_pack": "v1.0.0"}, "không có tag other_pack/v1.0.0"),
+@pytest.mark.parametrize(("kw", "version", "error"), [
+    ({"tag": None}, "v1.0.0", "không có tag demo_pack/v1.0.0"),
+    ({}, "v1.0.1", "không có tag demo_pack/v1.0.1"),
+    ({"version": "1.0.1"}, "v1.0.0", "pyproject ghi version"),
+    ({"requires": ">=2,<3"}, "v1.0.0", "cần lõi >=2,<3"),
 ])
-def test_staging_refuses_a_missing_tag_a_wrong_version_or_a_core_mismatch(tmp_path: Path, kw: dict, packs_: dict, error: str) -> None:
+def test_staging_refuses_a_missing_tag_a_wrong_version_or_a_core_mismatch(tmp_path: Path, kw: dict, version: str, error: str) -> None:
     repo = _pack_repo(tmp_path, **kw)
     with pytest.raises(SystemExit, match=error):
-        packs.stage({"name": "lc", "env": "demo", "packs": packs_}, repo, tmp_path / "stage", "1.3.0")
+        packs.stage(LC, _set(repo, version), repo, tmp_path / "stage", "1.3.0")
+
+
+def test_one_release_set_serves_every_installation(tmp_path: Path) -> None:
+    """ADR 0304: ``barista-ops/packs.json`` giữ phiên bản + commit của MỌI gói; bản cài liệt kê tên. Nâng một gói = sửa một dòng, không bản cài nào mắc
+    lại ở bản cũ. Mục sai dạng, thiếu commit, gói chưa có trong bộ ⇒ dừng."""
+    commit = "a" * 40
+    good = {"b": {"version": "v1.0.0", "commit": commit}, "a": {"version": "v2.0.0", "commit": commit, "repo": "goi-doi-tac"}, "c": {"version": "v3.0.0", "commit": commit}}
+    with pytest.raises(SystemExit, match="Không có bộ phát hành"):
+        packs.release_set(tmp_path)
+    (tmp_path / packs.RELEASE_SET).write_text(json.dumps(good))
+    release = packs.release_set(tmp_path)
+    assert packs.chosen({"name": "x", "packs": ["b", "a"]}, release) == {"a": good["a"], "b": good["b"]} and packs.chosen({"name": "x"}, release) == {}
+    with pytest.raises(SystemExit, match="gói moi chưa có trong bộ phát hành"):
+        packs.chosen({"name": "x", "packs": ["b", "moi"]}, release)
+    for bad in ("v1.0.0", {"version": "v1.0.0"}, {"version": "1.0.0", "commit": commit}, {"version": "v1.0.0", "commit": commit[:12]}, {"commit": commit},
+                {"version": "v1.0.0", "commit": commit, "repo": "../leo-ra-ngoai"},                    # tên thư mục, không đường dẫn
+                {"version": "v1.0.0", "commit": commit, "repo": "https://example.test/x.git"}):         # không URL: máy phát hành không tự tải
+        (tmp_path / packs.RELEASE_SET).write_text(json.dumps({"b": bad}))
+        with pytest.raises(SystemExit, match="đủ 40 ký tự hex"):
+            packs.release_set(tmp_path)
 
 
 def test_a_pack_can_come_from_a_partners_own_repo_pinned_to_a_reviewed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Gói của ĐỐI TÁC (ADR 0242 phần 3): mục ``"packs"`` nêu ``"repo": "<thư mục>"`` ⇒ lấy đúng tag + commit ghim từ repo đó (cạnh repo lõi), gói khác
-    của cùng bản cài vẫn từ repo gói chính thức; manifest ghi nguồn. Luôn phải ghim commit (kể cả bản demo); thiếu repo / tên lạ ⇒ dừng."""
+    """Gói của ĐỐI TÁC (ADR 0242 phần 3): mục của bộ phát hành nêu ``"repo": "<thư mục>"`` ⇒ lấy đúng tag + commit ghim từ repo đó (cạnh repo lõi), gói khác
+    của cùng bản cài vẫn từ repo gói chính thức; manifest ghi nguồn. Thiếu repo / tag bị dời ⇒ dừng."""
     official = _pack_repo(tmp_path / "ours")
     (tmp_path / "partners").mkdir()
     theirs = _pack_repo(tmp_path / "partners")
     theirs = theirs.rename(tmp_path / "partners" / "goi-doi-tac")
     monkeypatch.setenv("BARISTA_PACK_REPOS_DIR", str(tmp_path / "partners"))
     pin = _git(theirs, "rev-parse", "demo_pack/v1.0.0^{commit}")
-    inst = {"name": "x", "env": "demo", "packs": {"demo_pack": {"version": "v1.0.0", "commit": pin, "repo": "goi-doi-tac"}}}
-    manifest = packs.stage(inst, tmp_path / "no-official-repo-needed", tmp_path / "out", "1.3.0")
+    release = {"demo_pack": {"version": "v1.0.0", "commit": pin, "repo": "goi-doi-tac"}}
+    manifest = packs.stage(LC, release, tmp_path / "no-official-repo-needed", tmp_path / "out", "1.3.0")
     assert manifest["demo_pack"] == {"version": "v1.0.0", "commit": pin, "dist": "barista-pack-demo", "repo": "goi-doi-tac"}
     assert (tmp_path / "out" / "deploy" / "packs" / "demo_pack" / "WIP.txt").read_text() == "đã commit"
-    assert ops.shipped_packs(tmp_path / "out", inst) == manifest                         # VPS: đối chiếu version + commit như mọi gói, bỏ qua "repo"
+    assert ops.shipped_packs(tmp_path / "out", LC) == manifest
     # gói chính thức đi cùng gói đối tác thì repo chính thức vẫn phải có
-    assert packs.stage({"name": "x", "packs": {"demo_pack": {"version": "v1.0.0", "commit": _git(official, "rev-parse", "HEAD")}}},
-                       official, tmp_path / "out2", "1.3.0")["demo_pack"].get("repo") is None
-    for bad, error in (({"version": "v1.0.0", "repo": "goi-doi-tac"}, "phải ghim commit đã review"),             # demo cũng phải ghim
-                       ({"version": "v1.0.0", "commit": pin, "repo": "khong-co"}, "không thấy repo của đối tác"),
-                       ({"version": "v1.0.0", "commit": "d" * 40, "repo": "goi-doi-tac"}, "tag đã bị dời"),          # commit ghim khác tag của họ
-                       ({"version": "v1.0.0", "commit": pin, "repo": "../leo-ra-ngoai"}, "khoá chữ thường"),         # tên thư mục, không đường dẫn
-                       ({"version": "v1.0.0", "commit": pin, "repo": "https://example.test/x.git"}, "khoá chữ thường")):   # không URL: máy phát hành không tự tải
+    assert packs.stage(LC, _set(official), official, tmp_path / "out2", "1.3.0")["demo_pack"].get("repo") is None
+    for over, error in (({"repo": "khong-co"}, "không thấy repo của đối tác"), ({"commit": "d" * 40, "repo": "goi-doi-tac"}, "tag đã bị dời")):
         with pytest.raises(SystemExit, match=error):
-            packs.stage({"name": "x", "env": "demo", "packs": {"demo_pack": bad}}, official, tmp_path / "bad", "1.3.0")
+            packs.stage(LC, {"demo_pack": {**release["demo_pack"], **over}}, official, tmp_path / "bad", "1.3.0")
 
 
 def test_staging_stops_when_a_packs_tests_need_a_pack_the_instance_does_not_list(tmp_path: Path) -> None:
@@ -149,105 +170,68 @@ def test_staging_stops_when_a_packs_tests_need_a_pack_the_instance_does_not_list
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "test cần gói khác")
     _git(repo, "tag", "-f", "-a", "demo_pack/v1.0.0", "-m", "dời tag")
     with pytest.raises(SystemExit, match=r"bộ test của gói cần gói other_pack \(test-requires\)"):
-        packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, repo, tmp_path / "s1", "1.3.0")
+        packs.stage(LC, _set(repo), repo, tmp_path / "s1", "1.3.0")
     toml.write_text(toml.read_text().replace('["other_pack"]', '["demo_pack"]'))
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "test cần gói đã khai")
     _git(repo, "tag", "-f", "-a", "demo_pack/v1.0.0", "-m", "dời tag")
-    assert "demo_pack" in packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, repo, tmp_path / "s2", "1.3.0")
+    assert "demo_pack" in packs.stage(LC, _set(repo), repo, tmp_path / "s2", "1.3.0")
 
 
-def test_an_instance_can_pin_the_tag_commit_and_a_moved_tag_stops_the_release(tmp_path: Path) -> None:
-    """Tag xoá / tạo lại được (kể cả tag có chú thích) ⇒ bản cài GHIM commit của tag (``{"version", "commit"}``): đúng commit ⇒ như dạng ngắn; tag
-    bị dời sang commit khác ⇒ dừng trước khi đóng gói. Dạng ngắn ``"v1.2.3"`` vẫn nhận; commit phải là sha đủ 40 ký tự."""
+def test_a_moved_tag_stops_the_release(tmp_path: Path) -> None:
+    """Tag xoá / tạo lại được (kể cả tag có chú thích) ⇒ bộ phát hành ghim commit của tag; tag bị dời sang commit khác ⇒ dừng trước khi đóng gói."""
     repo = _pack_repo(tmp_path)
-    head = _git(repo, "rev-parse", "HEAD")
-    got = packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": {"version": "v1.0.0", "commit": head}}}, repo, tmp_path / "s1", "1.3.0")
-    assert got["demo_pack"]["commit"] == head
-    assert packs.declared({"env": "demo", "packs": {"b": "v1.0.0", "a": {"version": "v2.0.0", "commit": head}}}) == {"a": ("v2.0.0", head), "b": ("v1.0.0", "")}
+    release = _set(repo)
+    assert packs.stage(LC, release, repo, tmp_path / "s1", "1.3.0")["demo_pack"]["commit"] == release["demo_pack"]["commit"]
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "sửa sau tag")
     _git(repo, "tag", "-f", "-a", "demo_pack/v1.0.0", "-m", "dời tag")                     # ai đó dời tag sang commit mới
     with pytest.raises(SystemExit, match="tag đã bị dời"):
-        packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": {"version": "v1.0.0", "commit": head}}}, repo, tmp_path / "s2", "1.3.0")
-    for bad in ({"version": "v1.0.0", "commit": head[:12]}, {"version": "v1.0.0", "sha": head}, {"commit": head}):
-        with pytest.raises(SystemExit, match="40 ký tự"):
-            packs.declared({"name": "lc", "env": "demo", "packs": {"demo_pack": bad}})
+        packs.stage(LC, release, repo, tmp_path / "s2", "1.3.0")
 
 
 def test_premerge_can_stage_the_packs_at_a_branch_instead_of_the_pinned_tag(tmp_path: Path) -> None:
     """``scripts/premerge.sh --packs-main``: gói của bản cài lấy ở một ref của repo gói (chưa tag) — bắt gói vỡ trước khi gói được tag. Bỏ kiểm tag /
     ghim (ghim trỏ commit cũ vẫn qua), vẫn kiểm ``requires-core``; ref không có ⇒ dừng."""
     repo = _pack_repo(tmp_path, tag=None)
-    old = _git(repo, "rev-parse", "HEAD")
+    release = _set(repo)
     toml = repo / "demo_pack" / "pyproject.toml"
     toml.write_text(toml.read_text().replace('version = "1.0.0"', 'version = "1.0.1"'))
     (repo / "demo_pack" / "WIP.txt").write_text("đã commit")
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "bản chưa tag")
     (repo / "demo_pack" / "WIP.txt").write_text("sửa dở")
-    inst = {"name": "lc", "packs": {"demo_pack": {"version": "v1.0.0", "commit": old}}}
-    got = packs.stage(inst, repo, tmp_path / "s1", "1.3.0", "HEAD")
+    got = packs.stage(LC, release, repo, tmp_path / "s1", "1.3.0", "HEAD")
     assert got == {"demo_pack": {"version": "v1.0.1", "commit": _git(repo, "rev-parse", "HEAD"), "dist": "barista-pack-demo"}}
     assert (tmp_path / "s1" / "deploy" / "packs" / "demo_pack" / "WIP.txt").read_text() == "đã commit"   # commit của ref, không thư mục làm việc
     with pytest.raises(SystemExit, match="cần lõi"):
-        packs.stage(inst, repo, tmp_path / "s2", "2.0.0", "HEAD")
+        packs.stage(LC, release, repo, tmp_path / "s2", "2.0.0", "HEAD")
     with pytest.raises(SystemExit, match="không có ref nope"):
-        packs.stage(inst, repo, tmp_path / "s3", "1.3.0", "nope")
+        packs.stage(LC, release, repo, tmp_path / "s3", "1.3.0", "nope")
 
 
 def test_a_pinned_tag_must_be_annotated_and_the_same_on_the_shared_remote(tmp_path: Path) -> None:
     """14/11/2026: 7 tag gói chỉ có ở một máy, một tag trên GitHub là tag trần khác tag ở máy ⇒ máy / phiên khác không dựng lại được bản đang
     chạy. Phát hành DỪNG khi tag ghim không có chú thích, chưa có trên ``origin``, hoặc khác trên ``origin``; đúng cả ba ⇒ qua."""
-    inst = {"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}
     plain = _pack_repo(tmp_path / "a", tag=None)
     _git(plain, "tag", "demo_pack/v1.0.0")                                                    # tag trần
     with pytest.raises(SystemExit, match="không có chú thích"):
-        packs.stage(inst, plain, tmp_path / "s0", "1.3.0")
+        packs.stage(LC, _set(plain), plain, tmp_path / "s0", "1.3.0")
 
     repo = _pack_repo(tmp_path / "b")                                                         # tag có chú thích, chưa có kho chung
-    assert "demo_pack" in packs.stage(inst, repo, tmp_path / "s1", "1.3.0")                  # repo tạm không có origin ⇒ chỉ kiểm chú thích
+    assert "demo_pack" in packs.stage(LC, _set(repo), repo, tmp_path / "s1", "1.3.0")                  # repo tạm không có origin ⇒ chỉ kiểm chú thích
     remote = tmp_path / "remote.git"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
     _git(repo, "remote", "add", "origin", str(remote))
     _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
     with pytest.raises(SystemExit, match="chưa có trên origin"):
-        packs.stage(inst, repo, tmp_path / "s2", "1.3.0")
+        packs.stage(LC, _set(repo), repo, tmp_path / "s2", "1.3.0")
     _git(repo, "push", "-q", "origin", "refs/tags/demo_pack/v1.0.0")
-    assert packs.stage(inst, repo, tmp_path / "s3", "1.3.0")["demo_pack"]["commit"] == _git(repo, "rev-parse", "HEAD")
+    assert packs.stage(LC, _set(repo), repo, tmp_path / "s3", "1.3.0")["demo_pack"]["commit"] == _git(repo, "rev-parse", "HEAD")
     commit = _git(repo, "rev-parse", "demo_pack/v1.0.0^{commit}")
     _git(repo, "push", "-q", "--force", "origin", f"{commit}:refs/tags/demo_pack/v1.0.0")    # GitHub giữ tag trần, máy giữ tag có chú thích
     with pytest.raises(SystemExit, match="khác trên origin"):
-        packs.stage(inst, repo, tmp_path / "s4", "1.3.0")
+        packs.stage(LC, _set(repo), repo, tmp_path / "s4", "1.3.0")
 
 
-def test_production_instances_must_pin_the_pack_commit_and_only_demo_may_not(tmp_path: Path) -> None:
-    """Review 11/11: tag xoá / tạo lại được ⇒ bản cài THẬT bắt buộc ghim commit; chỉ ``"env": "demo"`` (dữ liệu giả) được dạng chuỗi ngắn. Máy phát hành
-    (``deploy/packs.py``) và VPS (``deploy/ops/deploy.py``) cùng chặn; ``env`` lạ bị từ chối; vắng ``env`` = production."""
-    repo = _pack_repo(tmp_path)
-    head = _git(repo, "rev-parse", "HEAD")
-    loose = {"name": "demo", "packs": {"demo_pack": "v1.0.0"}}                              # vắng env ⇒ production
-    for inst in (loose, {**loose, "env": "production"}):
-        with pytest.raises(SystemExit, match="chưa ghim commit"):
-            packs.declared(inst)
-        with pytest.raises(SystemExit, match="chưa ghim commit"):
-            packs.stage(inst, repo, tmp_path / "s0", "1.3.0")                                # chặn trước khi đóng gói
-    assert not (tmp_path / "s0").exists()
-    assert packs.declared({**loose, "env": "demo"}) == {"demo_pack": ("v1.0.0", "")}         # demo: dạng ngắn vẫn nhận
-    pinned = {**loose, "packs": {"demo_pack": {"version": "v1.0.0", "commit": head}}}
-    assert packs.declared(pinned) == {"demo_pack": ("v1.0.0", head)}                        # production + ghim: qua
-    assert packs.stage(pinned, repo, tmp_path / "s1", "1.3.0")["demo_pack"]["commit"] == head
-    assert packs.declared({"name": "demo"}) == {} and packs.declared({"name": "demo", "packs": {}}) == {}   # không gói ⇒ không cần ghim
-    with pytest.raises(SystemExit, match="chỉ nhận production, demo"):
-        packs.declared({**loose, "env": "staging"})
-    with pytest.raises(SystemExit, match="chỉ nhận production, demo"):
-        packs.declared({"name": "demo", "env": "Demo"})                                      # kể cả bản cài không gói: env phải đúng nghĩa
-    # VPS: cùng luật, không tin máy phát hành
-    work = _shipped(tmp_path / "v", ONE, ("trade_finance",))
-    with pytest.raises(ValueError, match="chưa ghim commit"):
-        ops.shipped_packs(work, {"name": "demo", "packs": {"trade_finance": "v1.0.0"}})
-    assert ops.shipped_packs(work, {"name": "lc", "env": "demo", "packs": {"trade_finance": "v1.0.0"}}) == ONE
-    assert ops.shipped_packs(work, {"name": "demo", "packs": {"trade_finance": {"version": "v1.0.0", "commit": "a" * 40}}}) == ONE
-
-
-def test_the_instance_loader_refuses_an_unknown_env(tmp_path: Path) -> None:
+def test_the_instance_loader_refuses_an_unknown_env_and_a_pack_list_that_is_not_names(tmp_path: Path) -> None:
     d = tmp_path / "instances"
     d.mkdir()
     inst = {**SAMPLE_INSTANCE, "name": "lc"}
@@ -256,23 +240,26 @@ def test_the_instance_loader_refuses_an_unknown_env(tmp_path: Path) -> None:
     (d / "lc.json").write_text(json.dumps({**inst, "env": "prod"}))
     with pytest.raises(ValueError, match="env"):
         ops.load_instance("lc", d)
+    for bad in ({"demo_pack": "v1.0.0"}, ["demo_pack", "demo_pack"], ["Demo"], "demo_pack"):
+        (d / "lc.json").write_text(json.dumps({**inst, "env": "demo", "packs": bad}))
+        with pytest.raises(ValueError, match="danh sách tên gói"):
+            ops.load_instance("lc", d)
 
 
-def test_the_real_instance_files_in_barista_ops_pin_every_pack_unless_demo() -> None:
-    """Các file bản cài thật (barista-ops cạnh repo lõi) qua được luật ghim — thiếu ghim ở bản cài thật thì phát hành dừng ở đây trước."""
+def test_the_real_installations_use_packs_of_the_real_release_set() -> None:
+    """File bản cài thật (barista-ops cạnh repo lõi) chỉ dùng gói có trong bộ phát hành thật — thiếu thì phát hành dừng, biết ngay ở đây."""
     ops_dir = packs.ops_dir()
     files = sorted((ops_dir / "instances").glob("*.json")) if (ops_dir / "instances").is_dir() else []
     if not files:
         pytest.skip("không có repo barista-ops cạnh repo lõi")
+    release = packs.release_set(ops_dir)
     for f in files:
-        inst = json.loads(f.read_text())
-        assert packs.declared(inst) is not None, f.name
-        ops.load_instance(inst["name"], f.parent)
+        packs.chosen(ops.load_instance(f.stem, f.parent), release)
 
 
 def test_a_missing_packs_repo_stops_an_install_that_needs_packs(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="không thấy repo gói"):
-        packs.stage({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, tmp_path / "barista-packs", tmp_path / "stage", "1.3.0")
+        packs.stage(LC, {"demo_pack": {"version": "v1.0.0", "commit": "a" * 40}}, tmp_path / "barista-packs", tmp_path / "stage", "1.3.0")
 
 
 def test_the_bundle_is_the_core_archive_plus_the_packs(tmp_path: Path) -> None:
@@ -287,10 +274,10 @@ def test_the_bundle_is_the_core_archive_plus_the_packs(tmp_path: Path) -> None:
                 t.addfile(info, io.BytesIO(data))
     make_core(b'__version__ = "2.0.0"\n')   # lõi của COMMIT phát hành (không phải thư mục làm việc) quyết requires-core
     with pytest.raises(SystemExit, match="cần lõi"):
-        packs.bundle({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, repo, core, tmp_path / "x.tar.gz")
+        packs.bundle(LC, _set(repo), repo, core, tmp_path / "x.tar.gz")
     make_core(b'__version__ = "1.3.0"\n')
     out = tmp_path / "release.tar.gz"
-    assert set(packs.bundle({"name": "lc", "env": "demo", "packs": {"demo_pack": "v1.0.0"}}, repo, core, out)) == {"demo_pack"}
+    assert set(packs.bundle(LC, _set(repo), repo, core, out)) == {"demo_pack"}
     with tarfile.open(out, "r:gz") as t:
         names = set(t.getnames())
     assert {"deploy/packs/README.md", "deploy/packs/manifest.json", "deploy/packs/demo_pack/pyproject.toml",
@@ -312,22 +299,19 @@ ONE = {"trade_finance": {"version": "v1.0.0", "commit": "a" * 40, "dist": "baris
 
 
 def test_the_vps_takes_only_the_packs_its_own_instance_file_lists(tmp_path: Path) -> None:
+    lc = {"name": "lc", "packs": ["trade_finance"]}
     work = _shipped(tmp_path, ONE, ("trade_finance",))
-    assert ops.shipped_packs(work, {"name": "lc", "env": "demo", "packs": {"trade_finance": "v1.0.0"}}) == ONE
+    assert ops.shipped_packs(work, lc) == ONE                                         # phiên bản nào là việc của bộ phát hành, máy này chỉ biết tên
     with pytest.raises(ValueError, match="khác cấu hình bản cài demo"):
-        ops.shipped_packs(work, {"name": "demo", "packs": {}})                       # bản cài không khai gói ⇒ mã kèm gói bị từ chối
-    with pytest.raises(ValueError, match="khác cấu hình"):
-        ops.shipped_packs(work, {"name": "lc", "env": "demo", "packs": {"trade_finance": "v1.0.1"}})
+        ops.shipped_packs(work, {"name": "demo", "packs": []})                       # bản cài không khai gói ⇒ mã kèm gói bị từ chối
     bare = _shipped(tmp_path / "b", None)
     assert ops.shipped_packs(bare, {"name": "demo"}) == {}
     with pytest.raises(ValueError, match="khác cấu hình bản cài lc"):
-        ops.shipped_packs(bare, {"name": "lc", "env": "demo", "packs": {"trade_finance": "v1.0.0"}})   # mã lõi trần (vd CI) cho bản cài cần gói
+        ops.shipped_packs(bare, lc)                                                   # mã lõi trần (vd CI) cho bản cài cần gói
     with pytest.raises(ValueError, match="không khớp manifest"):
-        ops.shipped_packs(_shipped(tmp_path / "c", ONE), {"name": "lc", "env": "demo", "packs": {"trade_finance": "v1.0.0"}})
-    pin = {"trade_finance": {"version": "v1.0.0", "commit": "a" * 40}}
-    assert ops.shipped_packs(work, {"name": "lc", "env": "demo", "packs": pin}) == ONE                        # ghim đúng commit của manifest
-    with pytest.raises(ValueError, match="commit đi kèm khác"):
-        ops.shipped_packs(work, {"name": "lc", "env": "demo", "packs": {"trade_finance": {"version": "v1.0.0", "commit": "b" * 40}}})
+        ops.shipped_packs(_shipped(tmp_path / "c", ONE), lc)
+    with pytest.raises(ValueError, match="không ghi commit"):
+        ops.shipped_packs(_shipped(tmp_path / "d", {"trade_finance": {"version": "v1.0.0"}}, ("trade_finance",)), lc)
 
 
 def test_the_api_image_tag_follows_the_pack_set_and_pruning_knows_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -377,7 +361,7 @@ def test_build_tags_the_api_image_with_the_pack_set(tmp_path: Path, monkeypatch:
             state[tag] = SHA
         return ""
     monkeypatch.setattr(ops, "command", docker)
-    inst = {**SAMPLE_INSTANCE, "root": str(tmp_path), "packs": {"trade_finance": {"version": "v1.0.0", "commit": "a" * 40}}}   # bản cài thật: ghim bắt buộc
+    inst = {**SAMPLE_INSTANCE, "root": str(tmp_path), "packs": ["trade_finance"]}
     _, images = ops.build(SHA, src, inst)
     assert images == {"api": f"barista-api:{ops.api_tag(SHA, ONE)}", "web": f"barista-web:{SHA}"}
     if on_vps:
@@ -386,7 +370,7 @@ def test_build_tags_the_api_image_with_the_pack_set(tmp_path: Path, monkeypatch:
         assert built == [images["api"]] and files == ["deploy/api-packs.Dockerfile"]   # chỉ lớp ghép gói; ảnh lõi + web kéo từ CI
         assert state.get(f"barista-api:{SHA}") == SHA and state.get(f"barista-web:{SHA}") == SHA
     with pytest.raises(ValueError, match="khác cấu hình"):
-        ops.build(SHA, src, {**inst, "packs": {}})
+        ops.build(SHA, src, {**inst, "packs": []})
 
 
 def test_the_catalog_lists_every_pack_of_the_repo_from_text_only_and_the_bundle_ships_it(tmp_path: Path) -> None:
@@ -421,12 +405,12 @@ def test_the_catalog_lists_every_pack_of_the_repo_from_text_only_and_the_bundle_
         info.size = len(data)
         t.addfile(info, io.BytesIO(data))
     out = tmp_path / "r.tar.gz"
-    assert packs.bundle({"name": "x", "env": "demo", "packs": {}}, repo, core, out) == {}   # bản cài KHÔNG gói nào vẫn mang danh mục
+    assert packs.bundle({"name": "x"}, {}, repo, core, out) == {}   # bản cài KHÔNG gói nào vẫn mang danh mục
     with tarfile.open(out, "r:gz") as t:
         shipped = json.loads(t.extractfile(packs.CATALOG).read())  # type: ignore[union-attr]
     assert {p["key"] for p in shipped["packs"]} == {"demo_pack", "other_pack"} and shipped["format"] == 1
     out2 = tmp_path / "r2.tar.gz"
-    packs.bundle({"name": "x", "env": "demo", "packs": {}}, tmp_path / "no-repo", core, out2)   # không có repo gói ⇒ không ghi danh mục
+    packs.bundle({"name": "x"}, {}, tmp_path / "no-repo", core, out2)   # không có repo gói ⇒ không ghi danh mục
     with tarfile.open(out2, "r:gz") as t:
         assert packs.CATALOG not in t.getnames()
 

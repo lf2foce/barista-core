@@ -59,7 +59,7 @@ Pack("meet", "Gọi video",
 """)
 
 m = Module("meet", "Gọi video", pack="meet", resources={"meet": "Cuộc gọi gắn vào đối tượng", "meet.settings": "Cấu hình gọi video của công ty"},
-           setup=("meet.settings",))
+           setup=("meet.settings",), ordinary=("meet",))
 
 
 # ── Nhà cung cấp: MỘT giao diện. Thêm nhà cung cấp = thêm một lớp vào PROVIDERS (tạo phòng bằng API, ghi tham dự thật — xem 0114 "Khi nào làm tiếp") ──

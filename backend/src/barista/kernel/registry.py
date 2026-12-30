@@ -219,6 +219,9 @@ class Op:
     # TIỀN THẬT CÓ TRẦN PHÍA NHÀ CUNG CẤP (ADR 0284 mục F, api 2.4): lệnh rủi ro tiền (``risk_of`` = "money") chỉ được GHẾ tự thực hiện khi lệnh / kết nối của nó
     # khai đã đặt giới hạn tương ứng tại nhà cung cấp (trần chi tài khoản quảng cáo, thẻ ảo có hạn mức…) — không khai ⇒ ghế gọi thành đề xuất. Cần ``spend=``.
     provider_capped: bool = False
+    # NÂNG CẤP (ADR 0304, api 2.47): phần mặc định gắn với lệnh này (dòng ghi bằng nó, luật duyệt đặt cho nó) chỉ thêm lựa chọn, không đổi cách công ty đang
+    # chạy ⇒ bản mới tự bổ sung cho công ty đang chạy. Không khai ⇒ quản trị công ty duyệt.
+    auto_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -783,6 +786,7 @@ MODES: dict[str, tuple[str, tuple[str, ...]]] = {}
 # Trần số BƯỚC (lần gọi công cụ) của MỘT lượt ở chế độ đó (``Module.mode(max_steps=)``); không khai ⇒ trần chung ``agent_max_tool_calls``
 MODE_STEPS: dict[str, int] = {}
 SETUP_RESOURCES: set[str] = set()
+ORDINARY_RESOURCES: set[str] = set()   # ``Module(ordinary=)`` — quyền mới trên đó do quản trị duyệt khi nâng cấp (ADR 0304)
 # "company" (ADR 0233 D): gói RIÊNG của một công ty — bảng / nghiệp vụ / màn chỉ công ty đó có. Không lên chợ gói, không nằm trong gói mặc định của bản
 # cài; chỉ công ty được nhà vận hành cấp quyền (``barista.entitle``) mới thấy và bật được. Chỉ THÊM (lệnh, màn, bên nghe, điểm cắm) — như mọi gói.
 PACK_KINDS = ("core", "capability", "industry", "company")
@@ -1102,6 +1106,10 @@ def validate() -> None:
             for name, op in OPS.items() if op.kind == "command" and MODULE_PACK.get(op.module) in fixed and risk_of(op) in ("money", "authority")]
     bad += [f"gói {MODULE_PACK[s.split('.')[0]]}: luôn bật nhưng sở hữu loại đối tượng {s} — RLS coi loại của gói không có dòng tenant_packs là tắt"
             for s in SUBJECTS if MODULE_PACK.get(s.split(".")[0]) in fixed]
+    bad += [f"tài nguyên {op.resource} khai thường nhưng có lệnh rủi ro {risk_of(op)} ({name}) — quyền mới trên đó là việc của chủ tài khoản (ADR 0304)"
+            for name, op in OPS.items() if op.kind == "command" and op.resource in ORDINARY_RESOURCES and risk_of(op) in ("money", "authority")]
+    bad += [f"tài nguyên {g.resource} khai thường nhưng là nhóm thông tin nhạy cảm của gói {pk} (ADR 0304)"
+            for pk, g in info_groups() if g.resource in ORDINARY_RESOURCES]
     if bad:
         raise RuntimeError("; ".join(bad))
 
@@ -1211,8 +1219,10 @@ def _input_model(fn: Callable[..., Any]) -> type[BaseModel]:
 
 class Module:
     def __init__(self, key: str, title: str, *, pack: str, resources: dict[str, str] | None = None,
-                 setup: tuple[str, ...] = ()) -> None:
-        """``setup``: tài nguyên CẤU HÌNH của module (lệnh ghi lên đó là công cụ "thiết lập" của trợ lý — ``tool_kind``). Khoá module / gói là chữ
+                 setup: tuple[str, ...] = (), ordinary: tuple[str, ...] = ()) -> None:
+        """``ordinary`` (ADR 0304, 2.47): tài nguyên THƯỜNG — bản mới thêm quyền trên đó thì quản trị công ty đang chạy duyệt được. Không khai ⇒ chủ tài
+        khoản quyết. Không khai cho tiền, phân quyền, dữ liệu cá nhân, gửi ra ngoài, số liệu cả công ty (``validate`` chặn phần máy nhận ra được).
+        ``setup``: tài nguyên CẤU HÌNH của module (lệnh ghi lên đó là công cụ "thiết lập" của trợ lý — ``tool_kind``). Khoá module / gói là chữ
         thường + gạch dưới (không dấu chấm: tên thao tác / bên nghe là ``<module>.<tên>``, hợp đồng ``callers=`` so theo khoá module)."""
         if not KEY.fullmatch(key) or not KEY.fullmatch(pack):
             raise ValueError(f"module {key!r} / gói {pack!r}: khoá phải dạng chữ thường_gạch_dưới (^[a-z][a-z0-9_]*$)")
@@ -1235,6 +1245,9 @@ class Module:
         if unknown := set(setup) - set(resources or {}):
             raise ValueError(f"module {key}: tài nguyên thiết lập {unknown} chưa khai")
         SETUP_RESOURCES.update(setup)
+        if unknown := set(ordinary) - set(resources or {}):
+            raise ValueError(f"module {key}: tài nguyên thường {unknown} chưa khai")
+        ORDINARY_RESOURCES.update(ordinary)
 
     def _register(self, kind: Kind, name: str, resource: str | None, action: str, title: str, description: str,
                   internal: bool, importable: bool, min_scope: str | None = None, agent: str = "allow",
@@ -1253,8 +1266,11 @@ class Module:
                   basis_required: str = "", subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "",
                   irreversible: bool = False, reversible: str = "", prepare_writes: bool = True,
                   upload: str = "", spend: str = "", outcome: bool = False,
-                  provider_capped: bool = False) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+                  provider_capped: bool = False,
+                  auto_default: bool = False) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
         full = f"{self.key}.{name}"
+        if auto_default and kind != "command":
+            raise ValueError(f"{full}: auto_default= chỉ cho lệnh (ADR 0304)")
         if (spend or outcome) and (kind != "command" or internal):
             raise ValueError(f"{full}: spend= / outcome= chỉ cho lệnh người gọi trực tiếp (ADR 0284)")
         if spend and outcome:
@@ -1333,7 +1349,7 @@ class Module:
                            description or (fn.__doc__ or "").strip(), internal, importable, min_scope, agent, shows, needs, category, public,
                            basis, callers, why, family, description, aside, sensitive, apps, prepare, promotable, target, undone_by, risk,
                            import_rows, pin, consistent, import_key, import_table, extra, info, auto, intent, basis_required,
-                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload, spend, outcome, provider_capped)
+                           subject, purpose, effect, irreversible, reversible, prepare_writes, upload, spend, outcome, provider_capped, auto_default)
             if sweep:
                 SWEEPS[full] = sweep
             return fn
@@ -1351,8 +1367,10 @@ class Module:
                 import_table: ImportTable | None = None, extra: str = "", auto: bool = False, intent: tuple[str, ...] = (), basis_required: str = "",
                 subject: tuple[str, str] | None = None, purpose: str = "", effect: str = "", irreversible: bool = False, reversible: str = "",
                 prepare_writes: bool = True, upload: str = "", background: str = "", always: str = "", spend: str = "", outcome: bool = False,
-                provider_capped: bool = False):
-        """``spend`` / ``outcome`` (ADR 0284, 2.4): ô đầu vào mang số tiền lệnh chi ra (ghế agent giữ chỗ ngân sách trước khi gửi) / lệnh chỉ ghi nhận kết quả của
+                provider_capped: bool = False, auto_default: bool = False):
+        """``auto_default`` (ADR 0304, 2.47): phần mặc định gắn với lệnh này (dòng ghi bằng nó, luật duyệt đặt cho nó) chỉ thêm lựa chọn, không đổi cách công ty
+        đang chạy ⇒ bản mới tự bổ sung. Không khai ⇒ quản trị công ty duyệt.
+        ``spend`` / ``outcome`` (ADR 0284, 2.4): ô đầu vào mang số tiền lệnh chi ra (ghế agent giữ chỗ ngân sách trước khi gửi) / lệnh chỉ ghi nhận kết quả của
         việc đã gửi (ghế đang dừng vẫn chạy được) / lệnh tiền thật đã có giới hạn phía nhà cung cấp (``provider_capped``) — xem ``Op``.
         ``background`` / ``always`` (ADR 0270 mục F, 1.88) — CHỈ cho vòng quét (``sweep=``): ``background="<module>.<tên>"`` = vòng quét thuộc việc nền đã khai
         bằng ``Module.background`` (công ty chưa bật ⇒ khung vòng quét bỏ qua công ty đó); ``always="<lý do>"`` = vòng quét chỉ giữ dữ liệu nhất quán / dọn dẹp,
@@ -1416,7 +1434,7 @@ class Module:
                               import_rows=import_rows, pin=pin, min_scope=min_scope, prepare=prepare, consistent=consistent, import_key=import_key, import_table=import_table, extra=extra,
                               auto=auto, intent=intent, basis_required=basis_required, subject=subject, purpose=purpose, effect=effect,
                               irreversible=irreversible, reversible=reversible, prepare_writes=prepare_writes, upload=upload, spend=spend,
-                              outcome=outcome, provider_capped=provider_capped)
+                              outcome=outcome, provider_capped=provider_capped, auto_default=auto_default)
 
     def seat(self, key: str, label: str, *, capabilities: tuple[str, ...], help: str = "") -> str:
         """Khai một MẪU GHẾ AGENT của module (ADR 0284 mục A, api 2.4): ``capabilities`` = lệnh / truy vấn (``<module>.<tên>``) ghế mẫu này mặc định được gọi —

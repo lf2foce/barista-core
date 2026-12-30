@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """GÓI NGOÀI LÕI CỦA MỘT BẢN PHÁT HÀNH (0155) — phần chạy trên MÁY PHÁT HÀNH (Mac, deploy/release.sh). Chỉ thư viện chuẩn (Python ≥ 3.11).
 
-Bản cài khai gói nó dùng trong file bản cài: ``"packs": {"<khoá gói>": "v<X.Y.Z>"}`` hoặc, ghim cả commit của tag,
-``{"<khoá gói>": {"version": "v<X.Y.Z>", "commit": "<sha 40 ký tự>"}}`` — GHIM commit BẮT BUỘC ở bản cài thật; chỉ bản cài khai ``"env": "demo"``
-(dữ liệu giả, không ai trả tiền) mới được để dạng chuỗi ngắn (``barista-ops/instances/<tên>.json`` — nguồn DUY NHẤT của
-file bản cài; lõi chia sẻ đối tác không mang file này; không khai ⇒ không gói nào). Mỗi gói là một thư mục ``<khoá>/`` của repo ``barista-packs`` (bản
-phân phối Python riêng: pyproject + package + migration + test), phiên bản = TAG ``<khoá>/v<X.Y.Z>`` (repo nhiều gói, mỗi gói đánh số riêng).
+MỘT BỘ PHÁT HÀNH cho mọi bản cài (ADR 0304): ``barista-ops/packs.json`` ghi phiên bản đã kiểm cùng lõi của từng gói,
+``{"<khoá gói>": {"version": "v<X.Y.Z>", "commit": "<sha 40 ký tự của tag>"}}``; file bản cài (``barista-ops/instances/<tên>.json``) chỉ liệt kê TÊN
+gói nó dùng: ``"packs": ["<khoá gói>", …]`` (không khai ⇒ không gói nào). Nâng một gói = sửa một dòng, mọi bản cài nhận ở lần cập nhật kế — không bản cài
+nào mắc lại ở gói cũ mà lõi mới không còn chạy được. Mỗi gói là một thư mục ``<khoá>/`` của repo ``barista-packs`` (bản phân phối Python riêng:
+pyproject + package + migration + test), phiên bản = TAG ``<khoá>/v<X.Y.Z>`` (repo nhiều gói, mỗi gói đánh số riêng).
 
 Gói của ĐỐI TÁC (ADR 0242 phần 3): mục thêm ``"repo": "<thư mục>"`` ⇒ gói đó lấy từ repo ``<thư mục>`` cạnh repo lõi (``BARISTA_PACK_REPOS_DIR`` nếu
-đặt) thay cho ``barista-packs`` — cùng bố cục, cùng mọi bước kiểm; LUÔN phải ghim commit (commit đã review), kể cả bản demo; không nhận URL (máy phát
-hành không tự tải mã).
+đặt) thay cho ``barista-packs`` — cùng bố cục, cùng mọi bước kiểm; commit ghim là commit đã review; không nhận URL (máy phát hành không tự tải mã).
 
 ``stage`` lấy đúng tag bằng ``git archive`` (chỉ file đã commit ở tag — sửa dở trong thư mục làm việc không lọt) vào ``deploy/packs/<khoá>/``
 của mã gửi lên, kèm ``deploy/packs/manifest.json`` (khoá ⇒ phiên bản, commit, tên bản phân phối). DỪNG khi: thiếu tag, tag trỏ commit khác commit
@@ -19,7 +18,7 @@ khác tag, gói không khai đúng điểm vào ``barista.packs``, ``[tool.baris
 đang phát hành. Máy chủ (deploy/ops/deploy.py) chỉ đối chiếu manifest với file bản cài CỦA NÓ rồi cài — không cần quyền đọc GitHub.
 
   python3 deploy/packs.py instance <tên>               # in đường dẫn file bản cài (barista-ops/instances)
-  python3 deploy/packs.py bundle <file bản cài> <lõi.tar> <ra.tar.gz>  # tar của `git archive <sha>` + gói ⇒ ĐÚNG tar.gz sẽ gửi; in khoá gói
+  python3 deploy/packs.py bundle <file bản cài> <lõi.tar> <ra.tar.gz>  # tar của `git archive <sha>` + gói ở bộ phát hành ⇒ ĐÚNG tar.gz sẽ gửi; in khoá gói
   python3 deploy/packs.py bundle <file bản cài> <lõi.tar> <ra.tar.gz> origin/main  # CHỈ KIỂM (scripts/premerge.sh --packs-main): gói ở ref, không ở tag
   python3 deploy/packs.py catalog                      # in danh mục gói (JSON) của MỌI gói trong repo gói — bundle ghi vào tar (xem dưới)
 
@@ -49,7 +48,7 @@ from pathlib import Path
 KEY_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
-ENVS = ("production", "demo")   # khoá "env" của file bản cài; vắng ⇒ production (nghiêm nhất). deploy/ops/deploy.py trên VPS đọc cùng hai giá trị.
+RELEASE_SET = "packs.json"   # trong barista-ops: bộ phát hành chung của mọi bản cài
 NAME_RE = re.compile(r"[a-z][a-z0-9]{0,15}\Z")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")   # tên THƯ MỤC repo gói của đối tác, nằm cạnh repo lõi (không phải URL — máy phát hành không tự tải mã)
 STAGED = Path("deploy") / "packs"   # trong mã gửi lên (khớp deploy/ops/deploy.py + deploy/api.Dockerfile)
@@ -140,59 +139,27 @@ def satisfies(version: str, spec: str) -> bool:
     return True
 
 
-def pinned(spec: object) -> tuple[str, str] | None:
-    """Một mục ``"packs"``: ``"v1.2.3"`` ⇒ (phiên bản, ""); ``{"version": "v1.2.3", "commit": "<sha>"}`` ⇒ (phiên bản, sha) — commit tuỳ chọn.
-    Thêm ``"repo": "<thư mục>"`` (``source_of``): gói lấy từ repo của đối tác thay cho repo gói chính thức. Sai dạng ⇒ None.
-    (deploy/ops/deploy.py trên VPS đọc ``version`` / ``commit`` của cùng hai dạng — giữ hai bản khớp nhau; khoá ``repo`` chỉ máy phát hành dùng.)"""
-    if isinstance(spec, str):
-        version, commit = spec, ""
-    elif isinstance(spec, dict) and set(spec) <= {"version", "commit", "repo"} and isinstance(spec.get("version"), str):
-        version, commit = spec["version"], spec.get("commit", "")
-        if "repo" in spec and not (isinstance(spec["repo"], str) and REPO_RE.fullmatch(spec["repo"])):
-            return None
-    else:
-        return None
-    if not isinstance(commit, str) or not VERSION_RE.fullmatch(version) or (commit and not COMMIT_RE.fullmatch(commit)):
-        return None
-    return version, commit
+def release_set(ops: Path) -> dict[str, dict[str, str]]:
+    """``<ops>/packs.json``: phiên bản + commit (và repo, với gói đối tác) của MỌI gói trong bộ phát hành. Commit luôn phải ghim: tag xoá / tạo lại
+    được, chỉ commit mới chốt được mã gói đi vào bản cài."""
+    f = ops / RELEASE_SET
+    if not f.is_file():
+        raise SystemExit(f"Không có bộ phát hành {f} — repo barista-ops cạnh repo lõi (hoặc BARISTA_OPS_DIR)")
+    raw = json.loads(f.read_text())
+    for key, spec in raw.items():
+        ok = (KEY_RE.fullmatch(key) and isinstance(spec, dict) and set(spec) <= {"version", "commit", "repo"} and all(isinstance(v, str) for v in spec.values())
+              and VERSION_RE.fullmatch(spec.get("version", "")) and COMMIT_RE.fullmatch(spec.get("commit", "")) and REPO_RE.fullmatch(spec.get("repo", "x")))
+        if not ok:
+            raise SystemExit(f"{f}: gói {key!r} = {spec!r} — cần khoá chữ thường, \"version\" dạng v1.2.3, \"commit\" đủ 40 ký tự hex; \"repo\" (gói đối tác) là tên thư mục")
+    return raw
 
 
-def source_of(spec: object) -> str:
-    """Tên repo gói của đối tác mà mục ``"packs"`` nêu (``"repo"``), "" = repo gói chính thức."""
-    return str(spec.get("repo") or "") if isinstance(spec, dict) else ""
-
-
-def env_of(instance: dict) -> str:
-    env = instance.get("env", "production")
-    if env not in ENVS:
-        raise SystemExit(f"instances/{instance.get('name')}.json: \"env\" = {env!r} — chỉ nhận {', '.join(ENVS)} (vắng = production)")
-    return env
-
-
-def declared(instance: dict) -> dict[str, tuple[str, str]]:
-    """``"packs"`` của file bản cài ⇒ {khoá: (phiên bản, commit ghim hoặc "")}. Bản cài KHÔNG phải ``"env": "demo"`` mà có gói không ghim commit ⇒ dừng
-    (tag xoá / tạo lại được — chỉ commit ghim mới chốt được mã gói đi vào bản cài thật)."""
-    packs = instance.get("packs", {})
-    if not isinstance(packs, dict):
-        raise SystemExit(f"instances/{instance.get('name')}.json: \"packs\" phải là {{\"<khoá gói>\": \"v<X.Y.Z>\" | {{\"version\", \"commit\"}}}}")
-    out: dict[str, tuple[str, str]] = {}
-    for key, spec in packs.items():
-        got = pinned(spec)
-        if not isinstance(key, str) or not KEY_RE.fullmatch(key) or got is None:
-            raise SystemExit(f"instances/{instance.get('name')}.json: gói {key!r} = {spec!r} — khoá chữ thường, phiên bản dạng v1.2.3, "
-                             "commit (nếu ghim) là sha đủ 40 ký tự hex")
-        out[key] = got
-    # gói từ repo của đối tác: LUÔN ghim commit, kể cả bản demo — commit ghim là commit đã được review (0242); tag của repo ngoài không phải thứ để tin
-    if outside := sorted(k for k, spec in packs.items() if source_of(spec) and not out[k][1]):
-        raise SystemExit(f"instances/{instance.get('name')}.json: gói {', '.join(outside)} lấy từ repo của đối tác (\"repo\") phải ghim commit đã review "
-                         "— {\"version\": \"v…\", \"commit\": \"<sha 40 ký tự>\", \"repo\": \"<thư mục>\"}")
-    if loose := sorted(k for k, (_, pin) in out.items() if not pin):
-        if env_of(instance) != "demo":
-            raise SystemExit(f"instances/{instance.get('name')}.json: gói {', '.join(loose)} chưa ghim commit — bản cài thật phải khai "
-                             "{\"version\": \"v…\", \"commit\": \"<sha 40 ký tự>\"} (git rev-parse <khoá>/v…^{commit}); chỉ \"env\": \"demo\" được bỏ qua")
-    else:
-        env_of(instance)
-    return dict(sorted(out.items()))
+def chosen(instance: dict, release: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """Gói bản cài dùng, ở phiên bản của bộ phát hành. Gói chưa có trong bộ ⇒ dừng."""
+    names = sorted(instance.get("packs") or [])
+    if missing := [k for k in names if k not in release]:
+        raise SystemExit(f"Bản cài {instance.get('name')} dùng gói {', '.join(missing)} chưa có trong bộ phát hành ({RELEASE_SET} của barista-ops) — tag bản gói, thêm vào bộ rồi phát hành")
+    return {k: release[k] for k in names}
 
 
 def _git(repo: Path, *args: str) -> bytes:
@@ -328,16 +295,16 @@ def catalog(repo: Path) -> dict:
     return {"format": 1, "packs": out}
 
 
-def stage(instance: dict, repo: Path, out: Path, core_api: str, ref: str = "") -> dict[str, dict[str, str]]:
-    """Đặt từng gói của bản cài ở đúng tag vào ``<out>/deploy/packs/<khoá>/`` + ``manifest.json``; trả manifest (không gói ⇒ {} và không ghi gì).
-    ``core_api``: ``barista.api.__version__`` của ĐÚNG commit lõi đang phát hành. ``ref`` (chỉ để KIỂM trước khi gộp — ``scripts/premerge.sh
-    --packs-main``, không bao giờ để phát hành): lấy mọi gói của bản cài ở một ref của repo gói (vd ``origin/main``) thay cho tag đã ghim — bắt gói
+def stage(instance: dict, release: dict[str, dict[str, str]], repo: Path, out: Path, core_api: str, ref: str = "") -> dict[str, dict[str, str]]:
+    """Đặt từng gói của bản cài, ở đúng tag của bộ phát hành, vào ``<out>/deploy/packs/<khoá>/`` + ``manifest.json``; trả manifest (không gói ⇒ {} và không
+    ghi gì). ``core_api``: ``barista.api.__version__`` của ĐÚNG commit lõi đang phát hành. ``ref`` (chỉ để KIỂM trước khi gộp — ``scripts/premerge.sh
+    --packs-main``, không bao giờ để phát hành): lấy mọi gói của bản cài ở một ref của repo gói (vd ``origin/main``) thay cho tag — bắt gói
     vỡ trước khi gói được tag; bỏ kiểm tag / ghim / ``published`` / version-khớp-tag, vẫn kiểm điểm vào, ``requires-core``, ``test-requires``."""
-    want = declared(instance)
+    want = chosen(instance, release)
     if not want:
         return {}
     official = repo
-    outside = {k: source_of(spec) for k, spec in (instance.get("packs") or {}).items() if source_of(spec)}
+    outside = {k: spec["repo"] for k, spec in want.items() if "repo" in spec}
     if set(want) - set(outside) and not (official / ".git").exists():
         raise SystemExit(f"Bản cài {instance.get('name')} cần gói {', '.join(sorted(set(want) - set(outside)))} nhưng không thấy repo gói ở {official} (BARISTA_PACKS_DIR)")
     for k, name in outside.items():
@@ -348,7 +315,8 @@ def stage(instance: dict, repo: Path, out: Path, core_api: str, ref: str = "") -
     target.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict[str, str]] = {}
     needs: dict[str, list[str]] = {}
-    for key, (version, pin) in want.items():
+    for key, spec in want.items():
+        version, pin = spec["version"], spec["commit"]
         repo = pack_repo(outside[key]) if key in outside else official   # mỗi gói một nguồn: repo gói chính thức hoặc repo của đối tác (0242 phần 3)
         tag = ref or f"{key}/{version}"
         try:
@@ -357,8 +325,8 @@ def stage(instance: dict, repo: Path, out: Path, core_api: str, ref: str = "") -
             if ref:
                 raise SystemExit(f"Repo gói {repo.name} không có ref {ref}") from None
             raise SystemExit(f"Gói {key}: repo {repo.name} không có tag {tag} — tag bản gói trước (git tag -a {tag}) rồi phát hành") from None
-        if not ref and pin and commit != pin:
-            raise SystemExit(f"Gói {key}: tag {tag} trỏ {commit[:12]} nhưng bản cài ghim {pin[:12]} — tag đã bị dời; kiểm repo gói, sửa tag hoặc ghim")
+        if not ref and commit != pin:
+            raise SystemExit(f"Gói {key}: tag {tag} trỏ {commit[:12]} nhưng bộ phát hành ghim {pin[:12]} — tag đã bị dời; kiểm repo gói, sửa tag hoặc ghim")
         if not ref:
             published(repo, key, tag)
         try:
@@ -376,17 +344,17 @@ def stage(instance: dict, repo: Path, out: Path, core_api: str, ref: str = "") -
         entry = project.get("entry-points", {}).get("barista.packs", {})
         if key not in entry:
             raise SystemExit(f"Gói {key}: pyproject không khai điểm vào barista.packs \"{key}\"")
-        spec = meta.get("tool", {}).get("barista", {}).get("requires-core", "")
+        needed = meta.get("tool", {}).get("barista", {}).get("requires-core", "")
         try:
-            ok = satisfies(core_api, spec)
+            ok = satisfies(core_api, needed)
         except ValueError as e:
-            raise SystemExit(f"Gói {key}: [tool.barista] requires-core {spec!r} — {e}") from None
+            raise SystemExit(f"Gói {key}: [tool.barista] requires-core {needed!r} — {e}") from None
         if not ok:
-            raise SystemExit(f"Gói {key} {version} cần lõi {spec}, lõi đang phát hành có barista.api {core_api} — sửa gói / chọn bản gói khác")
+            raise SystemExit(f"Gói {key} {version} cần lõi {needed}, lõi đang phát hành có barista.api {core_api} — sửa gói / chọn bản gói khác")
         manifest[key] = {"version": version, "commit": commit, "dist": str(project.get("name", "")), **({"repo": outside[key]} if key in outside else {})}
         needs[key] = [str(r) for r in meta.get("tool", {}).get("barista", {}).get("test-requires", [])]
     # [tool.barista] test-requires: bộ TEST của gói là kịch bản xuyên gói — cần các gói đó đã cài (không phải Pack(requires=…)). Phát hành test gói
-    # trên đúng bộ gói của bản cài ⇒ bản cài phải ghim cả chúng; thiếu thì dừng ở đây thay vì để test đỏ khó hiểu (0191).
+    # trên đúng bộ gói của bản cài ⇒ bản cài phải dùng cả chúng; thiếu thì dừng ở đây thay vì để test đỏ khó hiểu (0191).
     for key, others in needs.items():
         if lacking := sorted(set(others) - set(want)):
             raise SystemExit(f"Gói {key}: bộ test của gói cần gói {', '.join(lacking)} (test-requires) nhưng bản cài {instance.get('name')} không "
@@ -395,7 +363,7 @@ def stage(instance: dict, repo: Path, out: Path, core_api: str, ref: str = "") -
     return manifest
 
 
-def bundle(instance: dict, repo: Path, core_tar: Path, out: Path, ref: str = "") -> dict[str, dict[str, str]]:
+def bundle(instance: dict, release: dict[str, dict[str, str]], repo: Path, core_tar: Path, out: Path, ref: str = "") -> dict[str, dict[str, str]]:
     """Mã lõi (tar của ``git archive``) + gói của bản cài (``stage``, ``requires-core`` so với ``barista.api`` TRONG tar đó) ⇒ MỘT tar.gz — đúng
     thứ máy phát hành test và gửi lên VPS. Viết bằng ``tarfile`` (không qua tar của macOS: không kèm thuộc tính mở rộng / tệp ``._*``)."""
     with tarfile.open(core_tar) as src:
@@ -404,7 +372,7 @@ def bundle(instance: dict, repo: Path, core_tar: Path, out: Path, ref: str = "")
             raise SystemExit(f"Mã lõi thiếu {API}")
         core_api = api_version(member.read().decode())
     with tempfile.TemporaryDirectory() as d:
-        manifest = stage(instance, repo, Path(d), core_api, ref)
+        manifest = stage(instance, release, repo, Path(d), core_api, ref)
         listing = catalog(repo) if (repo / ".git").exists() else {"packs": []}
         with tarfile.open(out, "w:gz") as dst, tarfile.open(core_tar) as src:
             for m in src:
@@ -426,6 +394,6 @@ if __name__ == "__main__":
     elif len(args) == 1 and args[0] == "catalog":
         print(json.dumps(catalog(packs_dir()), ensure_ascii=False, indent=1, sort_keys=True))
     elif len(args) in (4, 5) and args[0] == "bundle":
-        print(" ".join(bundle(json.loads(Path(args[1]).read_text()), packs_dir(), Path(args[2]), Path(args[3]), *args[4:])))
+        print(" ".join(bundle(json.loads(Path(args[1]).read_text()), release_set(ops_dir()), packs_dir(), Path(args[2]), Path(args[3]), *args[4:])))
     else:
         raise SystemExit("Dùng: packs.py instance <tên> | packs.py catalog | packs.py bundle <file bản cài> <lõi.tar> <ra.tar.gz> [<ref repo gói>]")

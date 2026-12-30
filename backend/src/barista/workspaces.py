@@ -13,7 +13,6 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from barista.config import settings
 from barista.kernel import clock, company_settings, executor, needs, packs, rail, registry, screens, ui, vocab
 from barista.kernel.executor import can_run
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
@@ -22,7 +21,7 @@ from barista.kernel.preview import action_rule
 from barista.kernel.principal import Principal, system_principal
 from barista.kernel.screens import Action, Open, Screen, Workspace
 from barista.kernel.text import fold
-from barista.retired_screens import RETIRED
+from barista.retired_screens import off_menu
 
 A = Action
 
@@ -220,12 +219,12 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
     firsts, pins = role_home(p.role)
     mine = mine or Personal()
     spaces = []
+    retired = off_menu()
     account: list[dict[str, Any]] = []
     for w in sorted(workspaces(), key=lambda w: w.key not in firsts):  # phân hệ chính của vai lên đầu
         if p.packs is not None and w.pack and w.pack not in p.packs:
             continue   # gói của phân hệ chưa bật ở công ty này ⇒ không có phân hệ (màn góp từ gói nền không kéo nó lên menu)
         own = mine.screens.get(w.key, [])
-        retired = RETIRED if settings.retire_screens else frozenset()
         lead = [s for s in w.screens if own and s.full_frame]   # màn chính tự vẽ trọn khung (App của tôi) đứng trước các màn riêng nó liệt kê
         shown = [(s, x) for s in (*lead, *own, *(s for s in w.screens if s not in lead)) if s.in_menu and s.query not in retired and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
         screens_ = _tabbed(shown)

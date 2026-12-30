@@ -2,11 +2,13 @@
 """BẢN CÀI TỰ KÉO BẢN MỚI THEO KÊNH (ADR 0277) — lát 1: mô tả gói phát hành có ký + phần KIỂM của phía bản cài (`deploy.py pull --dry-run`).
 Chưa có gì tự chạy: lát này chỉ đọc, kiểm chữ ký, và nói sẽ làm gì. Chỉ dùng thư viện chuẩn + `ssh-keygen` (có sẵn trên macOS / Ubuntu).
 
-Kho gói (thư mục tại máy hoặc địa chỉ https), mỗi BỘ GÓI một thư mục con:
+Kho gói (thư mục tại máy hoặc địa chỉ https), mỗi BỘ GÓI (theo TÊN gói — bản cài chỉ khai tên, ADR 0304) một thư mục con:
 
     <kho>/<bộ gói>/<kênh>.json  (+ .sig)   con trỏ kênh: bản nào đang là "early" / "stable" của bộ gói này
-    <kho>/<bộ gói>/<sha>.json   (+ .sig)   mô tả một bản: commit lõi, gói, kiểu phát hành, mã băm ảnh api / web, mã băm tệp gói
-    <kho>/<bộ gói>/<sha>.tar.gz            đúng tar.gz mà release.sh gửi qua SSH (mã ở commit đó + deploy/packs/)
+    <kho>/<bộ gói>/<bản>.json   (+ .sig)   mô tả một bản: commit lõi, phiên bản từng gói, kiểu phát hành, mã băm ảnh api / web, mã băm tệp gói
+    <kho>/<bộ gói>/<bản>.tar.gz            đúng tar.gz mà release.sh gửi qua SSH (mã ở commit đó + deploy/packs/)
+
+MÃ BẢN = thẻ ảnh api: ``<commit lõi>`` hoặc ``<commit lõi>-p<12 hex>`` (dấu của phiên bản các gói) ⇒ nâng riêng một gói cũng là một bản mới.
 
 MỌI THỨ bản cài sẽ chạy đều nằm dưới chữ ký: con trỏ ký mã băm của mô tả; mô tả ký mã băm của tệp gói VÀ mã băm (digest) của hai ảnh ở kho ảnh —
 thẻ ảnh theo commit có thể bị trỏ lại, digest thì không. Con trỏ mang SỐ THỨ TỰ chỉ tăng (bản cài nhớ số lớn nhất đã thấy ⇒ không nhận lại con trỏ
@@ -33,8 +35,9 @@ SIGNER = "barista-release"          # tên trong allowed_signers
 CHANNELS = ("early", "stable")
 MODES = ("rolling", "maintenance")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
+RELEASE_RE = re.compile(r"[0-9a-f]{40}(-p[0-9a-f]{12})?\Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
-SET_RE = re.compile(r"(core|p[0-9a-f]{12})\Z")
+SET_RE = re.compile(r"(core|s[0-9a-f]{12})\Z")
 WINDOW_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)\Z")
 VN = timezone(timedelta(hours=7))   # khung giờ cập nhật tính theo giờ Việt Nam (không đổi giờ mùa)
 POINTER_DAYS = 30                   # hạn hiệu lực mặc định của con trỏ kênh
@@ -46,25 +49,31 @@ class Refused(Exception):
     """Không cập nhật — lý do nói cho người vận hành (chữ ký sai, lệch bộ gói, hết hạn…). Không phải lỗi chương trình."""
 
 
-# ── bộ gói ──
+# ── bộ gói + mã bản ──
 
-def pack_set(packs: dict) -> str:
-    """Dấu của một bộ gói ngoài lõi: ``core`` (không gói) hoặc ``p<12 hex>`` theo (khoá, phiên bản, commit) — CÙNG cách tính với thẻ ảnh api
-    (``deploy.py api_tag``): cùng dấu ⇒ cùng ảnh, cùng gói phát hành. ``packs``: {khoá: {"version", "commit"}}."""
-    if not packs:
-        return "core"
-    key = json.dumps({k: [v["version"], v["commit"]] for k, v in sorted(packs.items())}, sort_keys=True)
-    return "p" + hashlib.sha256(key.encode()).hexdigest()[:12]
+def _mark(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def instance_pack_set(instance: dict) -> str:
-    """Bộ gói của MỘT bản cài theo file bản cài. Gói chưa ghim commit (bản demo) ⇒ không tính được dấu ⇒ không tự cập nhật."""
-    packs = {}
-    for key, spec in (instance.get("packs") or {}).items():
-        if isinstance(spec, str) or not (spec or {}).get("commit"):
-            raise Refused(f"gói {key} của bản cài {instance['name']} chưa ghim commit — tự cập nhật chỉ cho bản cài ghim đủ (version + commit)")
-        packs[key] = {"version": spec["version"], "commit": spec["commit"]}
-    return pack_set(packs)
+def pack_set(names) -> str:
+    """Bộ gói ngoài lõi theo TÊN: ``core`` (không gói) hoặc ``s<12 hex>``. Các bản cài dùng cùng những gói đó đọc chung một kênh."""
+    return "s" + _mark(sorted(names)) if names else "core"
+
+
+def release_id(sha: str, packs: dict) -> str:
+    """Mã một bản: commit lõi + phiên bản từng gói — ĐÚNG thẻ ảnh api (``deploy.py api_tag``). ``packs``: {khoá: {"version", "commit"}}."""
+    return f"{sha}-p{_mark({k: [v['version'], v['commit']] for k, v in packs.items()})}" if packs else sha
+
+
+def running_release(current: dict | None) -> str | None:
+    """Mã bản đang chạy theo release.json (thẻ ảnh api lượt phát hành gần nhất ghi); None = chưa phát hành lần nào."""
+    return current["images"]["api"].rpartition(":")[2] if current else None
+
+
+def short(release: str | None) -> str:
+    """Mã bản cho người vận hành đọc: 8 ký tự commit lõi, kèm 4 ký tự dấu gói (``1a2b3c4d·p9f0e``)."""
+    core, _, packs = str(release).partition("-")
+    return core[:8] + (f"·{packs[:5]}" if packs else "")
 
 
 # ── ký / kiểm chữ ký ──
@@ -128,16 +137,17 @@ class Store:
 
 # ── mô tả một bản + con trỏ kênh (máy phát hành ghi, bản cài đọc) ──
 
-def manifest_of(*, sha: str, packs: dict, mode: str, images: dict[str, str], bundle: Path, notes: str = "", now: datetime | None = None) -> dict:
+def manifest_of(*, sha: str, version: str, packs: dict, mode: str, images: dict[str, str], bundle: Path, notes: str = "", now: datetime | None = None) -> dict:
     if not SHA_RE.fullmatch(sha) or mode not in MODES:
         raise ValueError("sha 40 ký tự hex và mode rolling | maintenance")
     for service in ("api", "web"):
         if not DIGEST_RE.fullmatch(images.get(service, "")):
             raise ValueError(f"thiếu mã băm ảnh {service} (sha256:…)")
-    return {"format": 1, "release": sha, "pack_set": pack_set(packs),
+    release = release_id(sha, packs)
+    return {"format": 1, "release": release, "core": sha, "version": version, "pack_set": pack_set(packs),
             "packs": {k: {"version": v["version"], "commit": v["commit"]} for k, v in sorted(packs.items())},
             "mode": mode, "images": {s: images[s] for s in ("api", "web")},
-            "bundle": {"name": f"{sha}.tar.gz", "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(), "bytes": bundle.stat().st_size},
+            "bundle": {"name": f"{release}.tar.gz", "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(), "bytes": bundle.stat().st_size},
             "published_at": (now or datetime.now(UTC)).isoformat(timespec="seconds"), "notes": notes}
 
 
@@ -148,8 +158,8 @@ def pointer_of(*, channel: str, manifest_bytes: bytes, manifest: dict, sequence:
     if channel not in CHANNELS:
         raise ValueError(f"kênh chỉ nhận {', '.join(CHANNELS)}")
     withdrawn = sorted(set(withdrawn or []))
-    if any(not SHA_RE.fullmatch(s) for s in withdrawn) or manifest["release"] in withdrawn:
-        raise ValueError("withdrawn: danh sách commit 40 ký tự, không gồm chính bản kênh đang trỏ")
+    if any(not RELEASE_RE.fullmatch(s) for s in withdrawn) or manifest["release"] in withdrawn:
+        raise ValueError("withdrawn: danh sách mã bản, không gồm chính bản kênh đang trỏ")
     issued = now or datetime.now(UTC)
     return {"format": 1, "channel": channel, "pack_set": manifest["pack_set"], "sequence": sequence, "withdrawn": withdrawn,
             "manifest": {"name": f"{manifest['release']}.json", "sha256": hashlib.sha256(manifest_bytes).hexdigest()},
@@ -197,8 +207,8 @@ def update_config(instance: dict) -> dict:
         raise ValueError(f"instances/{instance['name']}.json: update.when / update.maintenance chỉ nhận window, manual")
     if (cfg["when"] == "window" or cfg["maintenance"] == "window") and not WINDOW_RE.fullmatch(cfg["window"]):
         raise ValueError(f"instances/{instance['name']}.json: update.window dạng HH:MM-HH:MM (giờ Việt Nam)")
-    if cfg["hold"] is not None and not SHA_RE.fullmatch(str(cfg["hold"])):
-        raise ValueError(f"instances/{instance['name']}.json: update.hold là commit 40 ký tự hoặc null")
+    if cfg["hold"] is not None and not RELEASE_RE.fullmatch(str(cfg["hold"])):
+        raise ValueError(f"instances/{instance['name']}.json: update.hold là mã bản hoặc null")
     return cfg
 
 
@@ -235,7 +245,7 @@ def plan(instance: dict, store: Store, signers: Path, *, current: dict | None, s
     cfg = update_config(instance)
     if cfg["channel"] == "off":
         return {"action": "none", "why": "bản cài chưa bật tự cập nhật (file bản cài không có \"update\", hoặc channel = off)"}
-    wanted = instance_pack_set(instance)
+    wanted = pack_set(instance.get("packs") or [])
     base = f"{wanted}/{cfg['channel']}.json"
     pointer = _json(verified(store.get(base), store.get(base + ".sig"), signers, f"con trỏ kênh {cfg['channel']}"), "con trỏ kênh")
     if pointer.get("channel") != cfg["channel"] or pointer.get("pack_set") != wanted:
@@ -257,44 +267,44 @@ def plan(instance: dict, store: Store, signers: Path, *, current: dict | None, s
     if sequence == seen and (known := (state.get("pointer") or {}).get(cfg["channel"])) and known != pointer_hash:
         raise Refused(f"con trỏ kênh số {sequence} đã thấy với nội dung KHÁC — mỗi số thứ tự chỉ ứng với một con trỏ")
     withdrawn = pointer.get("withdrawn") or []
-    if not isinstance(withdrawn, list) or any(not SHA_RE.fullmatch(str(s)) for s in withdrawn):
+    if not isinstance(withdrawn, list) or any(not RELEASE_RE.fullmatch(str(s)) for s in withdrawn):
         raise Refused("con trỏ kênh: danh sách thu hồi sai định dạng")
-    if not re.fullmatch(r"[0-9a-f]{40}\.json", name):
+    if not RELEASE_RE.fullmatch(name.removesuffix(".json")) or not name.endswith(".json"):
         raise Refused("con trỏ kênh trỏ tới tên mô tả lạ")
-    raw = verified(store.get(f"{wanted}/{name}"), store.get(f"{wanted}/{name}.sig"), signers, f"mô tả bản {name[:8]}")
+    raw = verified(store.get(f"{wanted}/{name}"), store.get(f"{wanted}/{name}.sig"), signers, f"mô tả bản {short(name.removesuffix('.json'))}")
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Refused("mô tả bản không khớp mã băm ghi trong con trỏ kênh")
     manifest = _json(raw, "mô tả bản")
-    sha = str(manifest.get("release", ""))
+    sha, core, packs = str(manifest.get("release", "")), str(manifest.get("core", "")), manifest.get("packs") or {}
     images = manifest.get("images") or {}
     bundle = manifest.get("bundle") or {}
-    if (not SHA_RE.fullmatch(sha) or name != f"{sha}.json" or manifest.get("pack_set") != wanted or manifest.get("mode") not in MODES
-            or any(not DIGEST_RE.fullmatch(str(images.get(s, ""))) for s in ("api", "web"))
+    if (not SHA_RE.fullmatch(core) or sha != release_id(core, packs) or name != f"{sha}.json" or manifest.get("pack_set") != wanted
+            or pack_set(packs) != wanted or manifest.get("mode") not in MODES or any(not DIGEST_RE.fullmatch(str(images.get(s, ""))) for s in ("api", "web"))
             or not re.fullmatch(r"[0-9a-f]{64}", str(bundle.get("sha256", ""))) or bundle.get("name") != f"{sha}.tar.gz"):
         raise Refused("mô tả bản thiếu / sai trường (commit, bộ gói, kiểu, mã băm ảnh, mã băm gói)")
-    found = {"release": sha, "mode": manifest["mode"], "sequence": sequence, "pointer_sha256": pointer_hash, "images": images, "bundle": bundle,
+    found = {"release": sha, "core": core, "version": str(manifest.get("version", "")), "packs": {k: v["version"] for k, v in packs.items()}, "mode": manifest["mode"], "sequence": sequence, "pointer_sha256": pointer_hash, "images": images, "bundle": bundle,
              "notes": manifest.get("notes", ""), "published_at": manifest.get("published_at", "")}
-    running = (current or {}).get("sha")
+    running = running_release(current)
     if running == sha:
-        return {"action": "none", "why": f"đang chạy đúng bản của kênh {cfg['channel']} ({sha[:8]})", **found}
+        return {"action": "none", "why": f"đang chạy đúng bản của kênh {cfg['channel']} ({short(sha)})", **found}
     # KHÔNG TỰ HẠ PHIÊN BẢN: bản đang chạy bị thu hồi, hoặc kênh trỏ về một bản máy này đã từng chạy rồi rời đi ⇒ đứng yên, người vận hành xử lý
     if running in withdrawn:
         return {"action": "none", "attention": True, **found,
-                "why": f"bản đang chạy {str(running)[:8]} ĐÃ BỊ THU HỒI khỏi kênh {cfg['channel']} (kênh về {sha[:8]}) — KHÔNG tự hạ phiên bản; người vận hành xử lý"}
+                "why": f"bản đang chạy {short(running)} ĐÃ BỊ THU HỒI khỏi kênh {cfg['channel']} (kênh về {short(sha)}) — KHÔNG tự hạ phiên bản; người vận hành xử lý"}
     if sha in (state.get("history") or []):
         return {"action": "none", "attention": True, **found,
-                "why": f"kênh trỏ về {sha[:8]}, bản máy này đã chạy TRƯỚC bản hiện tại — KHÔNG tự hạ phiên bản; người vận hành xử lý"}
+                "why": f"kênh trỏ về {short(sha)}, bản máy này đã chạy TRƯỚC bản hiện tại — KHÔNG tự hạ phiên bản; người vận hành xử lý"}
     if cfg["hold"]:
-        return {"action": "none", "why": f"bản cài đang GIỮ ở {str(cfg['hold'])[:8]} (update.hold) — có bản {sha[:8]} nhưng không nhận", **found}
+        return {"action": "none", "why": f"bản cài đang GIỮ ở {short(cfg['hold'])} (update.hold) — có bản {short(sha)} nhưng không nhận", **found}
     if sha in (state.get("skipped") or []):
-        return {"action": "none", "why": f"bản {sha[:8]} đã từng quay lui trên bản cài này — bỏ qua cho tới khi kênh trỏ bản khác", **found}
+        return {"action": "none", "why": f"bản {short(sha)} đã từng quay lui trên bản cài này — bỏ qua cho tới khi kênh trỏ bản khác", **found}
     rule = cfg["maintenance"] if manifest["mode"] == "maintenance" else cfg["when"]
     if not allow_now and rule == "manual":
         what = "bản cần DỪNG DỊCH VỤ để chuyển đổi" if manifest["mode"] == "maintenance" else "bản mới"
-        return {"action": "wait", "why": f"có {what} {sha[:8]} — chờ người vận hành cho phép (cấu hình manual)", **found}
+        return {"action": "wait", "why": f"có {what} {short(sha)} — chờ người vận hành cho phép (cấu hình manual)", **found}
     if not allow_now and not in_window(cfg["window"], now):
-        return {"action": "wait", "why": f"có bản mới {sha[:8]} — chờ khung giờ {cfg['window']} (giờ Việt Nam)", **found}
-    return {"action": "update", "why": f"cập nhật {str(running)[:8] if running else 'bản đầu'} → {sha[:8]} ({manifest['mode']})", **found}
+        return {"action": "wait", "why": f"có bản mới {short(sha)} — chờ khung giờ {cfg['window']} (giờ Việt Nam)", **found}
+    return {"action": "update", "why": f"cập nhật {short(running) if running else 'bản đầu'} → {short(sha)} ({manifest['mode']})", **found}
 
 
 MAX_BUNDLE = 200 * 1024 * 1024   # cùng trần với mã nguồn nhận qua SSH
@@ -325,7 +335,7 @@ ATTEMPTS = 3   # số lượt thử một bản trước khi bỏ qua nó (lỗi
 
 def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = False, resume: bool = False, now: datetime | None = None) -> dict:
     """MỘT lượt tự cập nhật thật (ADR 0277 lát 2). Quyết định bằng ``plan``; chỉ khi ``update`` mới tải gói, kiểm mã băm, rồi gọi
-    ``ship(sha, tệp gói, kiểu, mã băm ảnh, bản đang chạy lúc quyết định)`` — chính đường phát hành sẵn có (migration, đổi ảnh, chờ khoẻ, quay lui).
+    ``ship(commit lõi, tệp gói, kiểu, mã băm ảnh, mã bản đang chạy lúc quyết định)`` — chính đường phát hành sẵn có (migration, đổi ảnh, chờ khoẻ, quay lui).
 
     Một lượt một lúc cho mỗi bản cài (``update.lock``; lượt thứ hai thôi ngay). ``ship`` PHẢI kiểm dưới khoá phát hành rằng bản đang chạy vẫn là bản lúc
     quyết định, khác thì ném ``Stale`` (một ``release.sh`` chen vào) — lượt này bỏ, không tính là hỏng.
@@ -357,7 +367,7 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
             raise
         if asked and "outcome" not in asked and result.get("release") != asked["release"]:
             # người bấm đã đồng ý với MỘT bản cụ thể; kênh đã sang bản khác ⇒ không cài thay, để họ xem bản mới rồi bấm lại
-            asked = {**asked, "outcome": f"kênh đã chuyển sang bản {str(result.get('release', ''))[:8]} sau lúc bấm — xem bản mới rồi bấm Cập nhật lần nữa"}
+            asked = {**asked, "outcome": f"kênh đã chuyển sang bản {short(result.get('release', ''))} sau lúc bấm — xem bản mới rồi bấm Cập nhật lần nữa"}
         write_status(root, cfg, result, asked, now)
         return result
 
@@ -370,7 +380,7 @@ EXCHANGE = "updates"
 
 
 def take_request(root: Path) -> dict | None:
-    """Đọc RỒI XOÁ ``updates/request.json``. Trả ``{"by", "tenant", "at", "release"}`` (chữ, đã cắt; ``release`` = mã bản người bấm đã xem, 40 ký tự)
+    """Đọc RỒI XOÁ ``updates/request.json``. Trả ``{"by", "tenant", "at", "release"}`` (chữ, đã cắt; ``release`` = mã bản người bấm đã xem)
     hoặc None. Tệp hỏng / lạ / thiếu mã bản ⇒ None (vẫn xoá)."""
     path = root / EXCHANGE / "request.json"
     try:
@@ -388,7 +398,7 @@ def take_request(root: Path) -> dict | None:
         data = None
     if not isinstance(data, dict):
         return None
-    if not SHA_RE.fullmatch(str(data.get("release", ""))):
+    if not RELEASE_RE.fullmatch(str(data.get("release", ""))):
         return None
     return {k: str(data.get(k, ""))[:200] for k in ("by", "tenant", "at", "release")}
 
@@ -399,14 +409,14 @@ def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: d
     folder.mkdir(mode=0o755, exist_ok=True)
     state = _state(root)
     current = root / "release.json"
-    running = json.loads(current.read_text()).get("sha") if current.is_file() else None
+    running = running_release(json.loads(current.read_text()) if current.is_file() else None)
     sha = result.get("release")
     blocked = bool(state.get("blocked"))
     # "bấm được": có bản khác bản đang chạy mà lượt này chưa cài, và bấm thì máy chủ SẼ thử (không bị giữ / bỏ qua / đứng yên / cần người xem)
     can = bool(sha and sha != running and not blocked and sha not in (state.get("skipped") or [])
                and (result["action"] == "wait" or (result.get("failed") and not result.get("done"))))
     status = {"v": 1, "checked_at": now.isoformat(timespec="seconds"), "channel": cfg["channel"], "button": cfg["button"], "running": running,
-              "available": ({"release": sha, "mode": result.get("mode"), "notes": str(result.get("notes", ""))[:2000],
+              "available": ({"release": sha, "version": result.get("version", ""), "packs": result.get("packs") or {}, "mode": result.get("mode"), "notes": str(result.get("notes", ""))[:2000],
                              "published_at": result.get("published_at", "")} if can else None),
               "attention": bool(result.get("attention")) or blocked,
               "message": (f"Yêu cầu của {asked['by']} không thực hiện: {asked['outcome']}" if asked and asked.get("outcome") else str(result.get("why", "")))[:500],
@@ -437,7 +447,7 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
         _save(root, state)
     if state.get("blocked"):
         return {"action": "none", "attention": True,
-                "why": f"ĐỨNG YÊN: lượt cập nhật cần dừng dịch vụ lên {state['blocked']['release'][:8]} đã hỏng giữa chừng ({state['blocked']['at']}). "
+                "why": f"ĐỨNG YÊN: lượt cập nhật cần dừng dịch vụ lên {short(state['blocked']['release'])} đã hỏng giữa chừng ({state['blocked']['at']}). "
                        "Kiểm dịch vụ + DB theo runbook phát hành, xong chạy lại với --resume"}
     current_file = root / "release.json"
     current = json.loads(current_file.read_text()) if current_file.is_file() else None
@@ -456,16 +466,15 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
             _save(root, state)
         return result
     sha, bundle = result["release"], result["bundle"]
-    pack = instance_pack_set(instance)
-    data = store.get(f"{pack}/{bundle['name']}", limit=MAX_BUNDLE)
+    data = store.get(f"{pack_set(instance.get('packs') or [])}/{bundle['name']}", limit=MAX_BUNDLE)
     if hashlib.sha256(data).hexdigest() != bundle["sha256"]:
         raise Refused("tệp gói tải về KHÔNG khớp mã băm đã ký — không cài")
-    before = (current or {}).get("sha")
+    before = running_release(current)
     with tempfile.TemporaryDirectory(prefix="pull-", dir=root) as tmp:
         path = Path(tmp) / bundle["name"]
         path.write_bytes(data)
         try:
-            ship(sha, path, result["mode"], result["images"], before)
+            ship(result["core"], path, result["mode"], result["images"], before)
         except Stale as e:
             _save(root, state)
             return {**result, "action": "none", "why": f"bỏ lượt này: {e} — lượt sau tính lại"}
@@ -476,12 +485,12 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
             state["last"] = {"at": now.isoformat(timespec="seconds"), "release": sha, "ok": False, "error": error[:500]}
             if result["mode"] == "maintenance":
                 state["blocked"] = {"release": sha, "at": now.isoformat(timespec="seconds"), "error": error[:500]}
-                why = f"cập nhật CẦN DỪNG DỊCH VỤ lên {sha[:8]} hỏng giữa chừng — dịch vụ có thể đang dừng. Mọi lượt sau đứng yên tới khi chạy --resume"
+                why = f"cập nhật CẦN DỪNG DỊCH VỤ lên {short(sha)} hỏng giữa chừng — dịch vụ có thể đang dừng. Mọi lượt sau đứng yên tới khi chạy --resume"
             elif tries[sha] >= ATTEMPTS:
                 state["skipped"] = sorted({*state.get("skipped", []), sha})
-                why = f"cập nhật lên {sha[:8]} hỏng {tries[sha]} lượt — đường phát hành đã trả về bản cũ; bản này bị bỏ qua"
+                why = f"cập nhật lên {short(sha)} hỏng {tries[sha]} lượt — đường phát hành đã trả về bản cũ; bản này bị bỏ qua"
             else:
-                why = f"cập nhật lên {sha[:8]} hỏng (lượt {tries[sha]}/{ATTEMPTS}) — đường phát hành đã trả về bản cũ; lượt sau thử lại"
+                why = f"cập nhật lên {short(sha)} hỏng (lượt {tries[sha]}/{ATTEMPTS}) — đường phát hành đã trả về bản cũ; lượt sau thử lại"
             _save(root, state)
             return {**result, "action": "none", "failed": True, "attention": True, "why": f"{why}. Lý do: {error}"[:500]}
     if before and before != sha:
@@ -490,7 +499,7 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     state.get("attempts", {}).pop(sha, None)
     state["last"] = {"at": now.isoformat(timespec="seconds"), "release": sha, "ok": True, "from": before}
     _save(root, state)
-    return {**result, "done": True, "why": f"ĐÃ cập nhật {str(before)[:8] if before else 'bản đầu'} → {sha[:8]} ({result['mode']})"}
+    return {**result, "done": True, "why": f"ĐÃ cập nhật {short(before) if before else 'bản đầu'} → {short(sha)} ({result['mode']})"}
 
 
 def describe(result: dict) -> str:
@@ -500,6 +509,8 @@ def describe(result: dict) -> str:
     lines = [f"{head}: {result['why']}"]
     if "release" in result:
         lines += [f"  bản của kênh : {result['release']} ({result['mode']}), con trỏ số {result['sequence']}, công bố {result['published_at']}",
+                  f"  phiên bản    : Barista {result['version']}",
+                  f"  gói          : {', '.join(f'{k} {v}' for k, v in sorted(result['packs'].items())) or 'không'}",
                   f"  ảnh api      : {result['images']['api']}", f"  ảnh web      : {result['images']['web']}",
                   f"  tệp gói      : {result['bundle']['name']} · {result['bundle'].get('bytes', '?')} byte · sha256 {result['bundle']['sha256'][:16]}…"]
         if result.get("notes"):

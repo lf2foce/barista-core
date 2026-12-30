@@ -96,8 +96,7 @@ def plan(new: set[str], enabled: set[str], roles_present: set[str]) -> list[Item
             continue
         rp, op = resource_pack(res), rl.get(role, ("", "base"))[1]
         if rp in enabled and (rp in new or op in new):
-            out.append(Item("grant", f"{role}|{res}", rp if rp in new else op,
-                            {"role": role, "resource": res, "scope": scope, "actions": actions.split()}))
+            out.append(Item("grant", f"{role}|{res}", rp, {"role": role, "resource": res, "scope": scope, "actions": actions.split()}))
     out += [Item("chain", key, p.key, {"label": label, "steps": list(steps)}) for p in fresh for key, label, steps in p.chains]
     out += [Item("rule", cmd, p.key, {"chain": chain}) for p in fresh for cmd, chain in p.approval_rules]
     # mẫu quy trình bám đối tượng của gói KHÁC (gói năng lực khai mẫu cho hồ sơ của gói ngành): cài khi cả hai gói đang bật, lúc bật gói nào sau
@@ -135,8 +134,8 @@ def plan(new: set[str], enabled: set[str], roles_present: set[str]) -> list[Item
 
 
 def widens_authority(resource: str, actions: list[str]) -> bool:
-    """Quyền này MỞ RỘNG thẩm quyền về tiền / quyền (0059, review 0151): có hành động ghi / quản lý / duyệt trên một tài nguyên mà ít nhất một lệnh của nó
-    rủi ro ``money`` / ``authority`` (0144). Công ty ĐANG CHẠY không được cài lặng lẽ quyền như vậy khi nâng cấp — chủ tài khoản cấp (admin.set_grant)."""
+    """Quyền này chạm TIỀN / PHÂN QUYỀN (0059, review 0151): có hành động ghi / quản lý / duyệt trên một tài nguyên mà ít nhất một lệnh của nó rủi ro
+    ``money`` / ``authority`` (0144)."""
     from barista.kernel.agent_policy import risk_of  # nội bộ lõi; nạp muộn tránh vòng import
 
     if not set(actions) & {"write", "manage", "approve"}:
@@ -144,15 +143,35 @@ def widens_authority(resource: str, actions: list[str]) -> bool:
     return any(op.kind == "command" and op.resource == resource and risk_of(op) in ("money", "authority") for op in registry.OPS.values())
 
 
-# ── Đối chiếu mặc định ↔ cấu hình đang có (kiểm trước / sau phát hành; Quản trị › Phần mặc định chưa cài) ──
-# Ba loại, KHÔNG lẫn nhau:
-#   ``missing`` — chưa từng cài (không có trong nhật ký ``core.pack_installs``) VÀ công ty chưa có ⇒ ``admin.install_defaults`` thêm được, an toàn.
-#   ``held``    — như missing nhưng là quyền MỞ RỘNG thẩm quyền tiền / quyền của gói ĐÃ cài từ trước ⇒ install_defaults cố ý KHÔNG cài lặng lẽ (0059);
-#                 chủ tài khoản cấp tay (Quản trị › Vai trò & quyền) hoặc nhà vận hành ``set-grant``.
+# ── Ai đồng ý cho một mục mặc định MỚI vào công ty đang chạy (ADR 0304) ──
+AUTO, ADMIN, OWNER = "auto", "admin", "owner"
+
+
+def tier(it: Item) -> str:
+    """``auto``: chỉ thêm lựa chọn, không đổi cách công ty đang chạy ⇒ bản mới tự bổ sung. ``admin``: đổi cách làm (vai, đội, luật duyệt, mẫu quy trình, kỹ
+    năng, quyền trên tài nguyên module khai THƯỜNG) ⇒ quản trị duyệt. ``owner``: mọi quyền còn lại — gồm quyền trên tài nguyên chưa ai khai mức."""
+    if it.kind == "grant":
+        return ADMIN if it.data["resource"] in registry.ORDINARY_RESOURCES else OWNER
+    if it.kind in ("chain", "vocab", "setting"):   # chuỗi chưa luật nào trỏ tới; nhãn; công tắc ghi đúng giá trị đang chạy khi chưa có dòng
+        return AUTO
+    op = registry.get(it.data["command"] if it.kind == "record" else it.key) if it.kind in ("record", "rule") else None
+    return AUTO if op is not None and op.auto_default else ADMIN
+
+
+def needs_role(it: Item) -> str:
+    """Vai mà mục này gắn vào ("" = không gắn vai) — vai chưa có thì mục phải chờ, không được ghi nhật ký là đã cài."""
+    if it.kind == "grant":
+        return str(it.data["role"])
+    return str(it.data["input"]["role"]) if it.kind == "record" and it.data["command"] in (ROLE_TIER, ROLE_TOOLS) else ""
+
+
+# ── Đối chiếu mặc định ↔ cấu hình đang có (sau phát hành; Quản trị › Phần mặc định chưa cài) ──
+#   ``auto`` / ``missing`` / ``held`` — chưa từng cài (không có trong nhật ký ``core.pack_installs``) VÀ công ty chưa có; ba tên = ba mức của ``tier``:
+#                 hệ thống tự bổ sung · chờ quản trị duyệt · chờ chủ tài khoản.
 #   ``changed`` — công ty KHÁC mặc định: đã gỡ sau khi cài, hẹp hơn (phạm vi / hành động), chuỗi / luật / cài đặt khác. Là quyết định của công ty ⇒ chỉ báo,
-#                 không đề xuất ghi đè, nút cài không đụng (install_defaults chỉ thêm phần thiếu).
+#                 không đề xuất ghi đè, không nút nào đụng.
 # Rộng hơn mặc định / trùng mặc định ⇒ không báo. Từ vựng: công ty đổi chữ là tuỳ biến bình thường ⇒ chỉ báo khi thiếu.
-IMPORTANT_KINDS = ("role", "grant", "chain", "rule")   # thiếu loại này ⇒ có việc không ai làm được / lệnh chạy thẳng không qua duyệt
+PENDING = {AUTO: "auto", ADMIN: "missing", OWNER: "held"}
 
 
 @dataclass(frozen=True)
@@ -160,20 +179,20 @@ class Gap:
     kind: str
     key: str
     pack: str
-    status: str   # missing | held | changed
+    status: str   # auto | missing | held | changed
     detail: str
     data: dict[str, Any]
 
     @property
-    def important(self) -> bool:
-        return self.status in ("missing", "held") and self.kind in IMPORTANT_KINDS
+    def waiting(self) -> bool:
+        """Có người phải quyết (quản trị hoặc chủ tài khoản)."""
+        return self.status in ("missing", "held")
 
 
 @dataclass
 class Current:
     """Ảnh chụp cấu hình công ty để đối chiếu (bên gọi đọc DB; hàm ``drift`` thuần)."""
     logged: set[tuple[str, str]]
-    known_packs: set[str]                              # gói đã có dòng nhật ký cài (nâng cấp ⇒ quyền mở rộng thẩm quyền bị giữ)
     roles: set[str]
     teams: set[str]
     grants: dict[tuple[str, str], tuple[str, set[str]]]   # (vai, tài nguyên) → (phạm vi, hành động)
@@ -197,52 +216,55 @@ def _narrower(have: tuple[str, set[str]], scope: str, actions: list[str]) -> str
     return "; ".join(why)
 
 
-def drift(items: list[Item], cur: Current, widens: Any = None) -> list[Gap]:
-    """Đối chiếu kế hoạch mặc định (``plan`` của mọi gói đang bật) với cấu hình đang có. ``widens(resource, actions)`` — mặc định ``widens_authority``."""
-    widens = widens or widens_authority
+def drift(items: list[Item], cur: Current) -> list[Gap]:
+    """Đối chiếu kế hoạch mặc định (``plan`` của mọi gói đang bật) với cấu hình đang có."""
     out: list[Gap] = []
+    gone = {i.key for i in items if i.kind == "role" and i.key not in cur.roles and ("role", i.key) in cur.logged}   # vai công ty đã gỡ
     for it in items:
         d, logged = it.data, (it.kind, it.key) in cur.logged
+        role = needs_role(it)
+        if role in gone:
+            continue   # công ty bỏ vai thì phần gắn với vai đó không còn gì để hỏi
 
         def gap(status: str, detail: str = "", _it: Item = it) -> None:
             out.append(Gap(_it.kind, _it.key, _it.pack, status, detail, _it.data))
 
+        def absent(removed: str = "", _it: Item = it, _logged: bool = logged, _role: str = role) -> None:
+            if not _logged:
+                gap(PENDING[tier(_it)], f"cần thêm vai {role_label(_role)} trước" if _role and _role not in cur.roles else "", _it)
+            elif removed:
+                gap("changed", removed, _it)
+
         if it.kind == "grant":
             have = cur.grants.get((d["role"], d["resource"]))
             if have is None:
-                if logged:
-                    gap("changed", "công ty đã gỡ quyền này")
-                elif it.pack in cur.known_packs and widens(d["resource"], d["actions"]):
-                    gap("held", "mở rộng thẩm quyền tiền / quyền — chủ tài khoản cấp")
-                else:
-                    gap("missing")
+                absent("công ty đã gỡ quyền này")
             elif why := _narrower(have, d["scope"], d["actions"]):
                 gap("changed", f"đang {have[0]}: {' '.join(sorted(have[1]))} — {why}")
         elif it.kind in ("role", "team"):
             if it.key not in (cur.roles if it.kind == "role" else cur.teams):
-                gap("changed", "công ty đã gỡ") if logged else gap("missing")
+                absent("công ty đã gỡ")
         elif it.kind == "chain":
             if it.key not in cur.chains:
-                gap("changed", "công ty đã gỡ chuỗi") if logged else gap("missing")
+                absent("công ty đã gỡ chuỗi")
             elif cur.chains[it.key] != d["steps"]:
                 gap("changed", "các bước khác mặc định")
         elif it.kind == "rule":
             if it.key not in cur.rules:
-                gap("changed", "công ty đã bỏ luật — lệnh chạy thẳng") if logged else gap("missing")
+                absent("công ty đã bỏ luật — lệnh chạy thẳng")
             elif cur.rules[it.key] != d["chain"]:
                 gap("changed", f"qua chuỗi {cur.rules[it.key]} (mặc định {d['chain']})")
         elif it.kind == "setting":
             if it.key not in cur.settings:
-                if not logged:
-                    gap("missing")
+                absent()
             elif cur.settings[it.key] != d["enabled"]:
                 gap("changed", f"đang {'bật' if cur.settings[it.key] else 'tắt'} (mặc định {'bật' if d['enabled'] else 'tắt'})")
         elif it.kind == "vocab":
-            if it.key not in cur.vocab and not logged:
-                gap("missing")
+            if it.key not in cur.vocab:
+                absent()
         elif it.kind == "flow":
-            if it.key not in cur.flows and not logged:
-                gap("missing")
-        elif not logged:   # dòng cấu hình qua lệnh của module (0153): không đọc được "đang có" ở đây ⇒ theo nhật ký cài
-            gap("missing")
+            if it.key not in cur.flows:
+                absent()
+        else:   # dòng cấu hình qua lệnh của module (0153): không đọc được "đang có" ở đây ⇒ theo nhật ký cài
+            absent()
     return out

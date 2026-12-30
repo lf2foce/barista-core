@@ -87,7 +87,8 @@ Pack(
 
 m = Module("schedule", "Lịch & nguồn lực", pack="schedule",
            resources={"schedule": "Lịch, người / phòng / thiết bị và giờ rảnh (xem bận / rảnh của mọi người)",
-                      "schedule.details": "Chi tiết lịch của người khác (tên việc, người tham dự, bên ngoài, ghi chú)"})
+                      "schedule.details": "Chi tiết lịch của người khác (tên việc, người tham dự, bên ngoài, ghi chú)"},
+           ordinary=("schedule",))
 m.consumes("plug")   # điểm cắm của chính module: schedule.markers (mốc hạn của module sở hữu), schedule.day_notes (chữ nhỏ dưới mỗi ngày, vd ngày âm)
 
 # NGHIỆP VỤ CÔNG TY CÓ DÙNG (api 1.63): đặt lịch theo NGƯỜI / PHÒNG / THIẾT BỊ (spa, phòng học, xưởng) chỉ có nghĩa khi công ty có nhiều nguồn lực để xếp.

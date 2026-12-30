@@ -73,7 +73,8 @@ Pack(
 m = Module("hr", "Hồ sơ làm việc", pack="hr", resources={"hr": "Hồ sơ làm việc (mã nhân viên, chức danh, đội, quản lý)",
                                                           "hr.terms": "Điều kiện trả theo hợp đồng (loại hợp đồng, lương đóng bảo hiểm, người phụ thuộc)",
                                                           "hr.credentials": "Chứng chỉ / giấy phép hành nghề của nhân sự (loại, hạn, trạng thái)",
-                                                          "hr.credential_private": "Số chứng chỉ và bản scan (dữ liệu cá nhân)"})
+                                                          "hr.credential_private": "Số chứng chỉ và bản scan (dữ liệu cá nhân)"},
+           ordinary=("hr.credentials",))
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
 CREDENTIAL_REMINDERS = m.background("credential_reminders", "Nhắc chứng chỉ sắp / đã hết hạn",
                                     help="Chứng chỉ hành nghề sắp hết hạn (theo số ngày báo trước của từng loại) hoặc đã hết hạn: người giữ chứng chỉ và "

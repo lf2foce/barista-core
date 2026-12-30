@@ -103,7 +103,8 @@ Pack("books", "Sổ sách & nghĩa vụ",
 """)
 
 m = Module("books", "Sổ sách & nghĩa vụ", pack="books", resources={"books": "Sổ sách — kỳ sổ sách, nghĩa vụ & hạn nộp",
-                                                                   "books.setup": "Sổ sách — thiết lập dịch vụ, danh mục nghĩa vụ"}, setup=('books.setup',))
+                                                                   "books.setup": "Sổ sách — thiết lập dịch vụ, danh mục nghĩa vụ"}, setup=('books.setup',),
+           ordinary=("books", "books.setup"))
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
 PERIODS = m.background("periods", "Mở kỳ sổ sách đến hạn và áp phiên bản quy định mới",
     help="Mỗi tháng kỳ sổ sách mới tự mở kèm nghĩa vụ và hạn nộp, người phụ trách được báo; bộ quy định có phiên bản mới thì danh mục nghĩa vụ đổi theo và báo người phụ trách / soát xét.")

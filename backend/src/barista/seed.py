@@ -26,7 +26,7 @@ import barista.modules  # noqa: F401
 from barista import presets
 from barista.config import settings
 from barista.db import db
-from barista.kernel import auth, events, executor, packs, principal
+from barista.kernel import auth, events, executor, packs, principal, registry
 from barista.kernel.clock import add_months, month_of, today
 from barista.kernel.migrate import migrate
 from barista.kernel.principal import Principal, system_principal
@@ -536,9 +536,9 @@ async def ensure_account_map(tid: UUID, rows: list[tuple[str, str, str]] | None 
 
 
 async def install_defaults_everywhere() -> int:
-    """Phần đầu của ``--upgrade``, chạy cho MỌI công ty trong DB (chạy lặp an toàn): mặc định mới của các gói đang bật qua admin.install_defaults
-    (chỉ thêm phần thiếu) — vd chuỗi + luật "đổi quyền qua chủ tài khoản", chủ tài khoản đầu tiên, vai nhập môn (0029). Không có bước này thì
-    bản phát hành mới chạy mà luật chưa có ⇒ quản trị vẫn tự đổi quyền được (runbook 11). Trả số công ty đã cài."""
+    """Phần đầu của ``--upgrade`` trên bản DEMO, chạy cho MỌI công ty trong DB (chạy lặp an toàn): mặc định mới của các gói đang bật qua
+    admin.install_defaults (chỉ thêm phần thiếu; công ty mẫu không có ai để chờ duyệt). Bản cài thật đi đường ADR 0304 (``defaults_report.fill``).
+    Trả số công ty đã cài."""
     rows = await _owner_rows("SELECT t.id, t.name, coalesce(array_agg(p.pack) FILTER (WHERE p.pack IS NOT NULL), '{}') AS packs"
                              " FROM core.tenants t LEFT JOIN core.tenant_packs p ON p.tenant_id = t.id GROUP BY t.id, t.name ORDER BY t.created_at", ())
     for r in rows:
@@ -643,8 +643,8 @@ async def upgrade_sample(tid: UUID) -> None:
         cur = have.get((role, res))
         if cur and cur != (scope, set(actions.split())):
             wider = rank[scope] > rank[cur[0]] or not set(actions.split()) <= cur[1]
-            if wider and presets.widens_authority(res, actions.split()):   # như install_defaults: KHÔNG lặng lẽ mở rộng thẩm quyền tiền / quyền
-                print(f"Quyền mặc định mới CHƯA áp (mở rộng thẩm quyền — chủ tài khoản cấp trong app): {role} · {res} → {scope} {actions}")
+            if wider and res not in registry.ORDINARY_RESOURCES:   # nới quyền ngoài tài nguyên thường là việc của chủ tài khoản (ADR 0304)
+                print(f"Quyền mặc định mới CHƯA áp (chủ tài khoản cấp trong app): {role} · {res} → {scope} {actions}")
                 continue
             await run(system, "admin.set_grant", role=role, resource=res, scope=scope, actions=actions.split())
             print(f"Quyền mặc định mới: {role} · {res} → {scope} {actions}")
@@ -889,11 +889,13 @@ async def main(reset: bool, profile: str, upgrade: bool = False, extra_packs: tu
                 if add and not real:
                     await add_company(profile, extra_packs)
                     return
+                if upgrade and real:   # như bước cuối của phát hành: chỉ phần vô hại, còn lại chờ người của công ty (ADR 0304)
+                    from barista import defaults_report
+
+                    print("\n".join([*await defaults_report.fill(), "OK: production — không đụng dữ liệu mẫu"]))
+                    return
                 if upgrade:
                     n = await install_defaults_everywhere()
-                    if real:
-                        print(f"OK: đã cài mặc định mới cho {n} công ty — production: không đụng dữ liệu mẫu")
-                        return
                     if n == 1:
                         await upgrade_demo(profile)
                     else:

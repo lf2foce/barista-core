@@ -47,7 +47,7 @@ class KindIn(Input):
     only_new: bool = field("Chỉ thêm khi chưa có", False, hidden=True, agent=False, help="Bộ mặc định của gói: công ty đã đặt thì giữ của công ty")
 
 
-@m.command("save_kind", resource="schedule", action="manage", title="Thêm / sửa loại lịch", agent="propose", category="setup")
+@m.command("save_kind", resource="schedule", action="manage", title="Thêm / sửa loại lịch", agent="propose", category="setup", auto_default=True)
 async def save_kind(ctx: Ctx, inp: KindIn) -> dict[str, Any]:
     """Loại lịch là danh mục của công ty (0158): gói góp bộ mặc định (họp, lịch của gói ngành…) qua đúng lệnh này lúc cài; quản trị đổi
     tên / tắt / thêm ở Lịch › Loại lịch."""

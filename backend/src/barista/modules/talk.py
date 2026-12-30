@@ -71,7 +71,7 @@ Pack("talk", "Trao đổi",
      kind="capability")
 
 m = Module("talk", "Trao đổi", pack="talk", resources={"talk": "Trao đổi trên hồ sơ / khách, phòng nhắn tin nhóm, tin riêng",
-                                                      "talk.audit": "Xem lại tin đã thu hồi"})
+                                                      "talk.audit": "Xem lại tin đã thu hồi"}, ordinary=("talk",))
 
 ROOM, DIRECT = "talk.room", "talk.direct"
 PAGE = 100            # số tin mỗi lần tải (mới nhất; "xem tin cũ hơn" tải tiếp)

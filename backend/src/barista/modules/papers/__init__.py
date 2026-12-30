@@ -49,7 +49,7 @@ log = logging.getLogger("barista.papers")
 OFFICE = "papers.office"   # tài nguyên THẨM QUYỀN của văn bản hành chính (ADR 0251) — chỉ cấp cho vai ban hành, luôn kèm ``manage``
 m = Module("papers", "Giấy tờ", pack="base", resources={"papers": "Giấy tờ & công văn", "papers.templates": "Mẫu văn bản (soạn thảo)",
                                                        OFFICE: "Văn bản hành chính — ban hành"},
-           setup=("papers.templates",))
+           setup=("papers.templates",), ordinary=("papers.templates",))
 
 LETTER = "letter"   # công văn — loại duy nhất của lõi; loại khác do gói khai khi soạn (save_draft)
 CONTRACT = "contract"   # khuôn của văn bản soạn từ mẫu (0118) — Quốc hiệu, tên văn bản, các mục, bảng, khung ký nhiều bên

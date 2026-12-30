@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # Phát hành bản demo từ Mac (thay GitHub Actions — tài khoản quá hạn mức, runbook 11). Quy trình:
-#   commit đã push → checkout RIÊNG đúng commit → cài đúng lockfile → test → gửi đúng mã lên VPS → dựng → migration → kiểm phần mặc định → đổi bản → kiểm → quay lui.
-# Kiểm phần mặc định (deploy.py, sau migration, CHỈ ĐỌC): in vai / quyền / chuỗi / luật duyệt của gói đang bật mà công ty chưa có — không cài gì;
-# file bản cài "defaults_check": "block" ⇒ thiếu thứ quan trọng thì dừng trước khi đổi bản (mặc định "warn": chỉ in). Runbook 11.
+#   commit đã push → checkout RIÊNG đúng commit → cài đúng lockfile → test → gửi đúng mã lên VPS → dựng → migration → đổi bản → kiểm (hỏng thì trả bản cũ) → bổ sung phần mặc định.
+# Bước cuối (deploy.py, bản mới đã khoẻ): tự bổ sung phần mặc định chỉ thêm lựa chọn; vai, quyền, luật duyệt mới chờ người của từng công ty (ADR 0304).
 # Test chạy trên bản `git archive` của commit, KHÔNG trên thư mục đang làm: file chưa được Git theo dõi hay sửa dở không làm test qua oan,
 # và sửa trong lúc test không lọt vào bản gửi. Chỉ đổi mẫu thư trên mốc đã kiểm đủ thì rolling kiểm riêng các luồng dùng mã email.
 #   INSTANCE=<tên> bash deploy/release.sh               # kiểm (~2 phút) + phát hành (~2–4 phút) — BẮT BUỘC nêu bản cài, không có mặc định
 #   CHECK_ONLY=1 INSTANCE=<tên> bash deploy/release.sh  # chỉ kiểm trên checkout riêng, KHÔNG gửi lên VPS
 # Mọi bản cài dùng chung ảnh của commit (+ bộ gói) — đã có thì không dựng lại. Ảnh lõi do GitHub Actions dựng (images.yml); VPS kéo + ghép gói.
-# File bản cài: ../barista-ops/instances/<tên>.json (hoặc BARISTA_OPS_DIR) — nguồn duy nhất, lõi không mang file bản cài. Gói ngoài lõi bản cài khai ("packs": {"<khoá>":
-# "v<X.Y.Z>"}) lấy đúng tag <khoá>/v<X.Y.Z> từ ../barista-packs (git archive — deploy/packs.py), kiểm requires-core, test CÙNG lõi, gửi kèm mã
-# lõi trong cùng một tar.gz (0155). Thiếu tag / không khớp lõi ⇒ dừng trước khi test.
+# File bản cài: ../barista-ops/instances/<tên>.json (hoặc BARISTA_OPS_DIR) — nguồn duy nhất, lõi không mang file bản cài. Bản cài khai TÊN gói ("packs": ["<khoá>", …]);
+# phiên bản + commit từng gói ở bộ phát hành chung ../barista-ops/packs.json (ADR 0304) ⇒ lấy đúng tag <khoá>/v<X.Y.Z> từ ../barista-packs (git archive —
+# deploy/packs.py), kiểm requires-core, test CÙNG lõi, gửi kèm mã lõi trong cùng một tar.gz (0155). Thiếu tag / không khớp lõi ⇒ dừng trước khi test.
 set -euo pipefail
 INSTANCE="${INSTANCE:-}"
 [ -n "$INSTANCE" ] || { echo "Thiếu bản cài. Dùng: INSTANCE=<tên> bash deploy/release.sh (tên = barista-ops/instances/<tên>.json; không có mặc định)" >&2; exit 2; }

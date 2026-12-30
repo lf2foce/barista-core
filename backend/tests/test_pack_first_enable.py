@@ -66,7 +66,7 @@ async def test_a_failed_enable_leaves_no_trace_in_the_pack_cache(monkeypatch: py
     tid, admin = await _bare()
     seen: list[frozenset[str]] = []
 
-    async def broken(ctx: Any, items: list[Any]) -> Any:
+    async def broken(ctx: Any, *_: Any) -> Any:
         seen.append(await packs.enabled(ctx.conn, tid))          # trong giao dịch: thấy gói vừa ghi
         async with db.app.connection() as other:
             seen.append(await packs.enabled(other, tid))         # kết nối khác, cùng tiến trình: chưa thấy

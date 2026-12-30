@@ -16,18 +16,16 @@ Một lần phát hành:
 1. Lấy barista-api:<thẻ> + barista-web:<sha> (đã có ⇒ dùng lại): kéo ảnh CI của commit (``_fetch``; ``BARISTA_BUILD_ON_VPS=1`` ⇒ dựng như
    cũ), nhãn revision phải khớp sha.
    GÓI NGOÀI LÕI (0155): mã nhận được có thể kèm ``deploy/packs/<khoá>/`` + ``manifest.json`` (máy phát hành lấy đúng tag từ barista-packs —
-   deploy/packs.py); bộ gói phải ĐÚNG ``"packs"`` của file bản cài trên máy này, không thì dừng. Có gói ⇒ ảnh api mang thẻ
+   deploy/packs.py); phải ĐÚNG các gói ``"packs"`` của file bản cài trên máy này, không thì dừng. Có gói ⇒ ảnh api mang thẻ
    ``<sha>-p<dấu bộ gói>`` (lớp mỏng api-packs.Dockerfile cài từng gói lên ảnh lõi); VPS vẫn không cần quyền đọc GitHub.
    Trước khi đụng DB, cũng từ ảnh mới: VIỆC CÒN CHỜ (``python -m barista.pending_work`` — chỉ đọc). Sự kiện chưa giao / phiếu chờ duyệt mà bản mới không
    chạy tiếp được, hoặc không đọc được trạng thái ⇒ DỪNG, bản đang chạy không bị đụng.
 2. Chạy `python -m barista.seed` từ ẢNH MỚI, một lần, ngoài Traefik (migration có advisory lock; DB trống thì nạp mẫu — bản cài
    ``"env": "production"`` KHÔNG nạp mẫu, chỉ migration: ``production``). Migration chỉ được
    THÊM — bản cũ vẫn chạy được trên schema mới trong lúc chuyển / khi quay lui. Migration lỗi ⇒ bản đang chạy không bị đụng.
-   Ngay sau đó, cũng từ ảnh mới: KIỂM PHẦN MẶC ĐỊNH (``python -m barista.defaults_report`` — chỉ đọc) in vai / quyền / chuỗi / luật duyệt của gói
-   đang bật mà công ty chưa có. Không cài gì. File bản cài ``"defaults_check": "block"`` ⇒ thiếu thứ quan trọng thì DỪNG (chỉ lượt rolling — bản cũ
-   chạy tiếp trên schema mới); vắng / ``"warn"`` ⇒ chỉ in cảnh báo.
 3. Lưu cấu hình Dokploy cũ, chọn ảnh mới cho cả hai dịch vụ, deploy stack (start-first, từng bản một).
 4. Chờ cả hai dịch vụ hội tụ về bản mới khoẻ, kiểm URL công khai báo đúng commit. Lỗi ⇒ trả cấu hình cũ, deploy lại, chờ khoẻ.
+5. Bản mới đã khoẻ: tự bổ sung phần mặc định chỉ thêm lựa chọn, báo người của từng công ty phần họ phải quyết (``fill_defaults``, ADR 0304).
 """
 
 from __future__ import annotations
@@ -53,8 +51,6 @@ TAG_RE = re.compile(r"[0-9a-f]{40}(-p[0-9a-f]{12})?\Z")   # thẻ ảnh: <sha>, 
 PACKS = Path("deploy") / "packs"   # trong mã nhận được: <khoá gói>/ (bản phân phối ở đúng tag) + manifest.json — deploy/packs.py ở máy phát hành đặt vào
 NAME_RE = re.compile(r"[a-z][a-z0-9]{0,15}\Z")
 SERVICES = ("api", "web")
-DEFAULTS_CHECK = ("warn", "block")   # khoá "defaults_check" của file bản cài; vắng ⇒ warn
-DEFAULTS_MISSING = 3                 # mã thoát của ``barista.defaults_report --strict`` khi thiếu vai / quyền / chuỗi / luật duyệt
 PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
 
@@ -70,7 +66,7 @@ def instances_dir() -> Path:
     return next((d for d in (HERE / "instances", *([Path(env) / "instances"] if env else []), *sibling) if d.is_dir()), HERE / "instances")
 
 
-ENVS = ("production", "demo")   # khoá "env" của file bản cài (deploy/packs.py ở máy phát hành đọc cùng hai giá trị); vắng ⇒ production (ghim gói)
+ENVS = ("production", "demo")   # khoá "env" của file bản cài; vắng ⇒ production
 
 # CHẾ ĐỘ PRODUCTION (ADR 0194, review F3): chỉ khi file bản cài khai RÕ ``"env": "production"`` — vắng ``env`` vẫn ra đúng mẫu như trước (đăng nhập
 # demo), chỉ phần ghim gói coi vắng là production. ``render`` ĐÈ các biến dưới lên mẫu (api_env không đè lại được); lõi (barista/production.py) và
@@ -100,14 +96,15 @@ def load_instance(name: str, directory: Path | None = None) -> dict:
             raise ValueError(f"instances/{name}.json: {key} có ký tự lạ")
     if inst.get("env", "production") not in ENVS:
         raise ValueError(f"instances/{name}.json: \"env\" chỉ nhận {', '.join(ENVS)} (vắng = production)")
+    packs = inst.get("packs", [])   # tên gói ngoài lõi; phiên bản theo bộ phát hành (barista-ops/packs.json, ADR 0304)
+    if not isinstance(packs, list) or len(set(map(str, packs))) != len(packs) or any(not re.fullmatch(r"[a-z][a-z0-9_]*", str(k)) for k in packs):
+        raise ValueError(f"instances/{name}.json: \"packs\" là danh sách tên gói, vd [\"commission\", \"compose\"]")
     for key in ("dokploy_project", "dokploy_project_description"):   # tuỳ chọn: project Dokploy dùng chung (bootstrap._environment)
         if key in inst and (not isinstance(inst[key], str) or not inst[key].strip() or "\n" in inst[key]):
             raise ValueError(f"instances/{name}.json: {key} phải là chuỗi một dòng, không trống")
     api_env = inst.get("api_env") or {}
     if clash := sorted(PROFILE_KEYS & set(api_env)):
         raise ValueError(f"instances/{name}.json: api_env không được đặt {', '.join(clash)} — chế độ đăng nhập do \"env\" quyết (ADR 0194)")
-    if inst.get("defaults_check", "warn") not in DEFAULTS_CHECK:
-        raise ValueError(f"instances/{name}.json: \"defaults_check\" chỉ nhận {', '.join(DEFAULTS_CHECK)} (vắng = warn)")
     if "gate" in inst and inst["gate"] is not False:
         raise ValueError(f"instances/{name}.json: \"gate\" chỉ nhận false (bỏ cổng mật khẩu) — vắng = có cổng")
     if "landing" in inst and inst["landing"] is not True:
@@ -185,24 +182,17 @@ def render(template: str, inst: dict, *, json_text: bool) -> str:
 
 
 def shipped_packs(work: Path, instance: dict) -> dict:
-    """Gói ngoài lõi đi kèm mã nhận được (``deploy/packs/manifest.json``) phải ĐÚNG bộ ``"packs"`` (khoá ⇒ phiên bản) của file bản cài TRÊN MÁY
-    NÀY — không khai ⇒ không gói. Lệch (thiếu gói, thừa gói, khác phiên bản, thư mục không khớp manifest) ⇒ dừng trước khi dựng: bản cài không
-    bao giờ chạy với bộ gói khác cấu hình của nó (vd mã gửi qua CI không kèm gói cho bản cài cần gói)."""
+    """Gói ngoài lõi đi kèm mã nhận được (``deploy/packs/manifest.json``: khoá ⇒ phiên bản + commit của bộ phát hành) phải ĐÚNG các gói ``"packs"`` của
+    file bản cài TRÊN MÁY NÀY — không khai ⇒ không gói. Thiếu gói, thừa gói, gói không ghi commit, thư mục không khớp manifest ⇒ dừng trước khi dựng
+    (vd mã gửi qua CI không kèm gói cho bản cài cần gói)."""
     f = work / PACKS / "manifest.json"
     manifest = json.loads(f.read_text()) if f.is_file() else {}
-    # mục "packs": "v1.2.3" hoặc {"version": "v1.2.3", "commit": "<sha>"} (commit ghim tuỳ chọn — khớp deploy/packs.py ở máy phát hành)
-    specs = {k: (v, "") if isinstance(v, str) else ((v or {}).get("version"), (v or {}).get("commit", "")) for k, v in (instance.get("packs") or {}).items()}
-    want = {k: version for k, (version, _) in specs.items()}
-    got = {k: (v or {}).get("version") for k, v in manifest.items()}
-    if got != want:
-        raise ValueError(f"Gói đi kèm {got or 'không có'} khác cấu hình bản cài {instance['name']} {want or 'không có'} — phát hành bằng "
+    want = sorted(instance.get("packs") or [])
+    if sorted(manifest) != want:
+        raise ValueError(f"Gói đi kèm {sorted(manifest) or 'không có'} khác cấu hình bản cài {instance['name']} {want or 'không có'} — phát hành bằng "
                          "deploy/release.sh từ máy có barista-ops + barista-packs (runbook 11)")
-    if (loose := sorted(k for k, (_, pin) in specs.items() if not pin)) and instance.get("env", "production") != "demo":
-        raise ValueError(f"Gói {', '.join(loose)}: bản cài {instance['name']} không phải \"env\": \"demo\" mà chưa ghim commit — bản cài thật phải ghim "
-                         "(barista-ops/instances/<tên>.json: {\"version\", \"commit\"})")
-    moved = sorted(k for k, (_, pin) in specs.items() if pin and (manifest[k] or {}).get("commit") != pin)
-    if moved:
-        raise ValueError(f"Gói {', '.join(moved)}: commit đi kèm khác commit bản cài {instance['name']} ghim — tag bị dời / gửi nhầm bản; không cài")
+    if loose := [k for k, v in manifest.items() if not SHA_RE.fullmatch(str(v.get("commit", "")))]:
+        raise ValueError(f"Gói {', '.join(loose)}: manifest không ghi commit — không cài")
     dirs = {p.name for p in (work / PACKS).iterdir() if p.is_dir()} if (work / PACKS).is_dir() else set()
     if dirs != set(manifest):
         raise ValueError(f"Thư mục gói {sorted(dirs)} không khớp manifest {sorted(manifest)}")
@@ -353,30 +343,20 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
                 "-v", f"{files}:{FILES_MOUNT}", "--entrypoint", "python", api_image, "-m", "barista.seed",
                 *([] if real else ["--profile", self.instance["seed_profile"]]))   # hồ sơ chỉ dùng khi DB trống (lần đầu); DB đã có dữ liệu thì seed bỏ qua
 
-    def defaults_check(self, api_image: str, *, can_block: bool) -> None:
-        """Sau migrate, từ ẢNH MỚI (mặc định của bản mới so với DB đích): in phần mặc định của gói đang bật mà công ty chưa có — CHỈ ĐỌC (truy vấn
-        ``admin.defaults_drift`` trong giao dịch read-only), không cài gì. ``"defaults_check": "block"`` + thiếu thứ quan trọng ⇒ dừng TRƯỚC khi đổi bản
-        (``can_block`` — lượt rolling; lượt maintenance đã dừng dịch vụ nên chỉ cảnh báo). Bước kiểm hỏng (ảnh cũ chưa có lệnh, DB chập chờn) ⇒ cảnh
-        báo, không chặn — kiểm là để biết, không phải điều kiện sống còn của phát hành."""
+    def fill_defaults(self, api_image: str) -> None:
+        """Bước CUỐI, khi bản mới đã khoẻ (ADR 0304): từ ảnh mới, tự bổ sung phần mặc định chỉ thêm lựa chọn cho từng công ty, báo quản trị / chủ tài khoản phần
+        phải quyết, in báo cáo. Hỏng ⇒ cảnh báo: bản mới đang chạy tốt, chạy lại tay được (runbook 11)."""
         try:
             r = subprocess.run(["docker", "run", "--rm", "--network", "dokploy-network", "--label", "traefik.enable=false",
                                 "--env-file", str(self.root / "runtime.env"), "--entrypoint", "python", api_image,
-                                "-m", "barista.defaults_report", "--strict"], capture_output=True, text=True, timeout=300)
+                                "-m", "barista.defaults_report", "--fill"], capture_output=True, text=True, timeout=600)
         except (OSError, subprocess.TimeoutExpired) as error:
-            print(f"⚠ Không kiểm được phần mặc định ({type(error).__name__}) — bỏ qua bước kiểm", flush=True)
+            print(f"⚠ Chưa bổ sung được phần mặc định của bản mới ({type(error).__name__}) — chạy lại theo runbook 11", flush=True)
             return
-        print("Kiểm phần mặc định của gói (chỉ đọc):", flush=True)
+        print("Phần mặc định của bản mới:", flush=True)
         print(r.stdout.rstrip() or "(không có báo cáo)", flush=True)
-        if r.returncode not in (0, DEFAULTS_MISSING):
-            print(f"⚠ Không kiểm được phần mặc định (mã {r.returncode}) — bỏ qua bước kiểm: {r.stderr.strip()[-400:]}", flush=True)
-            return
-        if r.returncode == DEFAULTS_MISSING:
-            if self.instance.get("defaults_check", "warn") == "block" and can_block:
-                raise RuntimeError("Thiếu vai / quyền / chuỗi / luật duyệt mặc định (báo cáo trên) và bản cài đặt \"defaults_check\": \"block\" — "
-                                   "DỪNG trước khi đổi bản (bản cũ vẫn chạy, migration đã chạy chỉ thêm). Quản trị công ty cài phần còn thiếu "
-                                   "(Quản trị › Phần mặc định chưa cài) rồi phát hành lại, hoặc đổi sang \"warn\".")
-            print("⚠ Thiếu phần mặc định quan trọng — phát hành TIẾP (\"defaults_check\": \"warn\"); báo quản trị công ty cài thêm (runbook 11).",
-                  flush=True)
+        if r.returncode:
+            print(f"⚠ Chưa bổ sung được phần mặc định của bản mới (mã {r.returncode}) — chạy lại theo runbook 11: {r.stderr.strip()[-400:]}", flush=True)
 
     def pending_check(self, api_image: str) -> None:
         """Trước migration, từ ẢNH MỚI: sự kiện chưa giao xong + phiếu chờ duyệt của MỌI công ty phải chạy tiếp được trên bản mới (``barista.pending_work`` —
@@ -451,7 +431,6 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             if rebuild:
                 self.rebuild_database()   # sau sao lưu, trước migration: DB trống ⇒ migration dựng từ bản gốc mới
             self.migrate(images["api"])
-            self.defaults_check(images["api"], can_block=False)
             self.apply(json.dumps(candidate), f"Maintenance deploy {sha[:12]}")
             self.wait(images)
             self.smoke(sha)
@@ -500,9 +479,9 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
                                        "images": images})
             self.prune(keep={sha, *(i.split(":")[-1] for i in (*images.values(), *old_images.values()))}, repos=repos_of(*images.values(), *old_images.values()))
             print(f"Khoẻ sau maintenance: {sha}", flush=True)
+            self.fill_defaults(images["api"])
             return
         self.migrate(images["api"])
-        self.defaults_check(images["api"], can_block=True)   # "block" + thiếu ⇒ dừng ở đây: chưa đổi bản, bản cũ chạy tiếp trên schema mới
         write_private(self.root / "rollback.json", {"composeFile": old_file, "images": old_images})
         try:
             self.apply(json.dumps(candidate), f"Deploy {sha[:12]}")
@@ -518,6 +497,7 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         write_private(state_file, {"sha": sha, "generation": generation, "at": datetime.now(UTC).isoformat(), "images": images})
         self.prune(keep={sha, *(i.split(":")[-1] for i in (*images.values(), *old_images.values()))}, repos=repos_of(*images.values(), *old_images.values()))
         print(f"Khoẻ: {sha}", flush=True)
+        self.fill_defaults(images["api"])
 
     def prune(self, keep: set[str], repos: set[str] = frozenset()) -> None:
         """Giữ ảnh bản đang chạy + bản trước (quay lui nhanh) của MỌI bản cài (ảnh dùng chung); xoá ảnh cũ hơn để không đầy đĩa. Chỉ xoá ảnh của
@@ -737,13 +717,13 @@ if __name__ == "__main__":
                 result = updates.plan(target, store, root / "ops" / "allowed_signers", current=read(root / "release.json"),
                                       state=read(root / "update-state.json"), allow_now="--now" in rest)
             else:
-                def ship(sha: str, bundle: Path, mode: str, digests: dict[str, str], before: str | None) -> None:
+                def ship(core: str, bundle: Path, mode: str, digests: dict[str, str], before: str | None) -> None:
                     def still() -> None:   # dưới khoá phát hành: một release.sh chen vào giữa lúc quyết định và lúc này ⇒ bỏ lượt
                         st = root / "release.json"
-                        running = json.loads(st.read_text()).get("sha") if st.is_file() else None
+                        running = updates.running_release(json.loads(st.read_text()) if st.is_file() else None)
                         if running != before:
                             raise updates.Stale(f"bản đang chạy đã đổi {str(before)[:8]} → {str(running)[:8]} trong lúc chờ khoá phát hành")
-                    _ship(sha, None, target, maintenance=mode == "maintenance", bundle=bundle, digests=digests, still=still)
+                    _ship(core, None, target, maintenance=mode == "maintenance", bundle=bundle, digests=digests, still=still)
                 result = updates.apply(target, store, root, ship, allow_now="--now" in rest, resume="--resume" in rest)
         except updates.Refused as e:
             raise SystemExit(f"TỪ CHỐI: {e}") from None

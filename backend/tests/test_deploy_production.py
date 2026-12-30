@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from barista import production, seed
+from barista import defaults_report, production, seed
 from barista.config import settings
 from barista.http_api import app, lifespan
 
@@ -210,7 +210,7 @@ class _FakeDb:
 
 
 async def test_seed_in_production_refuses_reset_and_never_seeds_samples(monkeypatch, capsys):
-    """Kể cả chạy tay ``python -m barista.seed`` trên bản cài production: không --reset, DB trống chỉ migration, --upgrade chỉ cài mặc định."""
+    """Kể cả chạy tay ``python -m barista.seed`` trên bản cài production: không --reset, DB trống chỉ migration, --upgrade chỉ bổ sung phần vô hại."""
     monkeypatch.setattr(settings, "env", "production")
     migrated: list[str] = []
 
@@ -221,14 +221,14 @@ async def test_seed_in_production_refuses_reset_and_never_seeds_samples(monkeypa
         raise AssertionError("production không được nạp mẫu")
 
     async def defaults():
-        return 1
+        return ["Công ty A: không có gì để bổ sung"]
 
     monkeypatch.setattr(seed, "migrate", fake_migrate)
     monkeypatch.setattr(seed, "reset_schemas", forbidden)
     monkeypatch.setattr(seed, "sample_company", forbidden)
     monkeypatch.setattr(seed, "upgrade_demo", forbidden)
     monkeypatch.setattr(seed, "pack_profile", lambda *_: pytest.fail("production không được chọn hồ sơ nạp mẫu"))
-    monkeypatch.setattr(seed, "install_defaults_everywhere", defaults)
+    monkeypatch.setattr(seed, "install_defaults_everywhere", forbidden)
     with pytest.raises(SystemExit, match="production"):
         await seed.main(True, "sample")
     assert migrated == []   # dừng trước khi chạm DB
@@ -236,6 +236,7 @@ async def test_seed_in_production_refuses_reset_and_never_seeds_samples(monkeypa
     await seed.main(False, "sample")
     assert len(migrated) == 1 and "KHÔNG nạp mẫu" in capsys.readouterr().out
     monkeypatch.setattr(seed, "db", _FakeDb(has_tenant=True))
+    monkeypatch.setattr(defaults_report, "fill", defaults)
     await seed.main(False, "sample", upgrade=True)
     assert "production" in capsys.readouterr().out
 

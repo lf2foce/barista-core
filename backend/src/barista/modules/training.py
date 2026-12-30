@@ -52,7 +52,8 @@ Pack("training", "Đào tạo nội bộ",
 """)
 
 m = Module("training", "Đào tạo", pack="training", resources={"training": "Đào tạo — học & làm bài (của mình / đội / cả công ty)",
-                                                              "training.manage": "Đào tạo — soạn khoá học, giao bài"}, setup=('training.manage',))
+                                                              "training.manage": "Đào tạo — soạn khoá học, giao bài"}, setup=('training.manage',),
+           ordinary=("training", "training.manage"))
 
 STATUS = {"assigned": "Chưa đạt", "passed": "Đã đạt", "failed": "Trượt — làm lại"}
 TONES = {"assigned": "orange", "passed": "green", "failed": "red"}

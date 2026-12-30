@@ -147,7 +147,7 @@ async def test_install_defaults_installs_only_what_was_picked(co: dict[str, Any]
     tid = co["tid"]
     skill = "core.install_skill:tim_vi_sao"
     grant = await owner_val("""SELECT key FROM core.pack_installs WHERE tenant_id = %s AND kind = 'grant' AND key LIKE 'staff|%%'
-                               ORDER BY key LIMIT 1""", (tid,))
+                               AND split_part(key, '|', 2) = ANY(%s) ORDER BY key LIMIT 1""", (tid, sorted(registry.ORDINARY_RESOURCES)))
     assert grant, "công ty mới đã có quyền mặc định của vai nhân viên"
     role, res = grant.split("|")
     scope_actions = await _grant(tid, role, res)
@@ -170,6 +170,11 @@ async def test_install_defaults_installs_only_what_was_picked(co: dict[str, Any]
     r = await _op(tid, "admin.operator_install_defaults", only=[grant])                   # khoá đúng như báo cáo in
     assert r.status == "ok" and r.output["installed"] == [f"grant {grant}"], r.output
     assert await _grant(tid, role, res) == scope_actions
+    # quyền mức chủ tài khoản (ADR 0304): nêu đích danh cũng không cấp ở cửa này — phải là ``set-grant``, ghi rõ vai / tài nguyên / phạm vi
+    await owner_val("DELETE FROM core.grants WHERE tenant_id = %s AND role = 'staff' AND resource = 'asks' RETURNING 1", (tid,))
+    await owner_val("DELETE FROM core.pack_installs WHERE tenant_id = %s AND key = 'staff|asks' RETURNING 1", (tid,))
+    r = await _op(tid, "admin.operator_install_defaults", only=["staff|asks"])
+    assert r.status == "ok" and not r.output["installed"] and r.output["held"] == ["staff → asks (read/write)"], r.output
     again = await _op(tid, "admin.operator_install_defaults", only=[grant])
     assert again.status == "ok" and not again.output["installed"] and again.output["not_missing"] == [f"grant {grant}"]
     bads: list[dict[str, Any]] = [{"only": ["khong|co"]}, {"kinds": ["khong_co"]}, {}]

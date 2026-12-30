@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from barista.db import Conn
 from barista.kernel import notify, teams
-from barista.kernel.errors import Invalid
+from barista.kernel.errors import Denied, Invalid
 from barista.kernel.principal import Principal
 
 SOLE_OWNER_NOTE = "Tự duyệt do chỉ có một chủ tài khoản"
@@ -106,6 +106,14 @@ async def sole_owner(conn: Conn, p: Principal, chain: str) -> bool:
         if approvers:
             return False
     return True
+
+
+async def require_rule(conn: Conn, command: str, doing: str) -> None:
+    """FAIL CLOSED (review 08/11): lệnh cấp quyền chỉ chạy khi công ty CÓ luật duyệt cho nó (executor đã bắt qua chủ tài khoản, hoặc ngoại lệ một chủ tài
+    khoản). Không có luật (chưa nâng cấp xong, hoặc ai đó đã bỏ) ⇒ từ chối, không chạy thẳng."""
+    cur = await conn.execute("SELECT 1 FROM core.approval_rules WHERE command = %s", (command,))
+    if await cur.fetchone() is None:
+        raise Denied(f"Công ty chưa có luật duyệt cho “{command}” — đặt lại luật “Thay đổi quyền truy cập” (chủ tài khoản duyệt) trước khi {doing}")
 
 
 async def tell_admins_self_approved(conn: Conn, p: Principal, what: str) -> None:

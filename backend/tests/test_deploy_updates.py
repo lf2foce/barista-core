@@ -27,9 +27,10 @@ def _load(name: str, path: str):
 
 updates = _load("barista_deploy_updates_t", "deploy/ops/updates.py")
 publish = _load("barista_deploy_publish_t", "deploy/publish.py")
-SHA, OLD = "a" * 40, "b" * 40
+CORE, OLD = "a" * 40, "b" * 40
 IMAGES = {"api": "sha256:" + "1" * 64, "web": "sha256:" + "2" * 64}
 PACKS = {"orderdesk": {"version": "v1.0.0", "commit": "c" * 40, "dist": "orderdesk"}}
+SHA = updates.release_id(CORE, PACKS)   # MÃ BẢN: commit lõi + phiên bản các gói
 NOW = datetime(2026, 12, 5, 3, 0, tzinfo=UTC)   # 10:00 giờ Việt Nam
 
 
@@ -44,7 +45,7 @@ def _key(tmp: Path, name: str = "key") -> tuple[Path, Path]:
 def _bundle(tmp: Path, packs: dict | None = None) -> Path:
     path = tmp / "release.tar.gz"
     with tarfile.open(path, "w:gz") as t:
-        for name, body in {"deploy/stack.json": b"{}", **({"deploy/packs/manifest.json": json.dumps(packs).encode()} if packs else {})}.items():
+        for name, body in {"deploy/stack.json": b"{}", "backend/src/barista/api/__init__.py": b'__version__ = "2.47.0"   # ...', **({"deploy/packs/manifest.json": json.dumps(packs).encode()} if packs else {})}.items():
             info = tarfile.TarInfo(name)
             info.size = len(body)
             t.addfile(info, io.BytesIO(body))
@@ -52,7 +53,7 @@ def _bundle(tmp: Path, packs: dict | None = None) -> Path:
 
 
 def _instance(packs: dict | None = None, **update) -> dict:
-    return {"name": "thu", "root": "/root/thu", **({"packs": {k: {"version": v["version"], "commit": v["commit"]} for k, v in packs.items()}} if packs else {}),
+    return {"name": "thu", "root": "/root/thu", "packs": sorted(packs or {}),
             **({"update": update} if update else {})}
 
 
@@ -60,12 +61,17 @@ def _instance(packs: dict | None = None, **update) -> dict:
 def repo(tmp_path: Path):
     key, signers = _key(tmp_path)
     out = tmp_path / "kho"
-    publish.publish(bundle=_bundle(tmp_path, PACKS), sha=SHA, mode="rolling", key=key, out=out, channel="early", images=IMAGES, sequence=10)
+    publish.publish(bundle=_bundle(tmp_path, PACKS), sha=CORE, mode="rolling", key=key, out=out, channel="early", images=IMAGES, sequence=10)
     return {"out": out, "key": key, "signers": signers, "set": updates.pack_set(PACKS), "tmp": tmp_path}
 
 
+def _running(release: str | None) -> dict | None:
+    """release.json như đường phát hành ghi: mã bản là thẻ ảnh api."""
+    return {"sha": release[:40], "generation": 3, "images": {"api": f"barista-api:{release}", "web": f"barista-web:{release[:40]}"}} if release else None
+
+
 def _plan(repo, instance, **kw):
-    return updates.plan(instance, updates.Store(str(repo["out"])), repo["signers"], current=kw.pop("current", {"sha": OLD}), now=kw.pop("now", NOW), **kw)
+    return updates.plan(instance, updates.Store(str(repo["out"])), repo["signers"], current=_running(kw.pop("current", OLD)), now=kw.pop("now", NOW), **kw)
 
 
 def test_off_by_default_reads_nothing(tmp_path: Path):
@@ -74,11 +80,21 @@ def test_off_by_default_reads_nothing(tmp_path: Path):
     assert r["action"] == "none" and "chưa bật" in r["why"]
 
 
-def test_pack_set_matches_image_tag():
-    """Dấu bộ gói = phần sau `-p` của thẻ ảnh api — cùng bộ gói ⇒ cùng ảnh, cùng gói phát hành."""
+def test_the_release_id_is_the_api_image_tag_and_the_channel_follows_pack_names():
     ops = _load("barista_deploy_ops_t", "deploy/ops/deploy.py")
-    assert ops.api_tag(SHA, PACKS) == f"{SHA}-{updates.pack_set(PACKS)}" and updates.pack_set({}) == "core"
-    assert updates.instance_pack_set(_instance(PACKS)) == updates.pack_set(PACKS)
+    newer = {"orderdesk": {"version": "v2.0.0", "commit": "d" * 40}}
+    assert ops.api_tag(CORE, PACKS) == SHA != updates.release_id(CORE, newer) and updates.release_id(CORE, {}) == CORE
+    assert updates.pack_set(PACKS) == updates.pack_set(newer) == updates.pack_set(["orderdesk"]) and updates.pack_set([]) == "core"
+    assert updates.running_release(_running(SHA)) == SHA and updates.running_release(None) is None
+
+
+def test_a_new_pack_version_alone_is_an_update(repo):
+    """ADR 0304: bản cài chỉ khai tên gói ⇒ nâng riêng một gói (lõi giữ nguyên commit) vẫn là bản mới của CÙNG kênh, không phải sửa file bản cài."""
+    newer = {"orderdesk": {"version": "v1.1.0", "commit": "d" * 40}}
+    publish.publish(bundle=_bundle(repo["tmp"], newer), sha=CORE, mode="rolling", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
+    r = _plan(repo, _instance(PACKS, channel="early"), current=SHA, allow_now=True)
+    assert r["action"] == "update" and r["core"] == CORE and r["packs"] == {"orderdesk": "v1.1.0"} and r["release"] == updates.release_id(CORE, newer)
+    assert "orderdesk v1.1.0" in updates.describe(r) and "Barista 2.47.0" in updates.describe(r)
 
 
 def test_manual_waits_then_updates_when_allowed(repo):
@@ -86,7 +102,7 @@ def test_manual_waits_then_updates_when_allowed(repo):
     r = _plan(repo, inst)
     assert r["action"] == "wait" and r["release"] == SHA and r["images"] == IMAGES
     assert _plan(repo, inst, allow_now=True)["action"] == "update"
-    assert _plan(repo, inst, current={"sha": SHA})["action"] == "none"
+    assert _plan(repo, inst, current=SHA)["action"] == "none"
 
 
 def test_window(repo):
@@ -97,7 +113,7 @@ def test_window(repo):
 
 
 def test_maintenance_release_needs_a_person_by_default(repo):
-    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=SHA, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=CORE, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
     inst = _instance(PACKS, channel="early", when="window", window="00:00-23:59")
     assert _plan(repo, inst)["action"] == "wait" and "DỪNG DỊCH VỤ" in _plan(repo, inst)["why"]
 
@@ -129,12 +145,9 @@ def test_resigned_manifest_must_still_match_pointer(repo):
         _plan(repo, _instance(PACKS, channel="early"))
 
 
-def test_other_pack_set_is_not_found(repo):
-    other = {"orderdesk": {"version": "v2.0.0", "commit": "d" * 40}}
+def test_an_installation_with_other_packs_reads_another_channel(repo):
     with pytest.raises(updates.Refused, match="kho gói không có"):
-        _plan(repo, _instance(other, channel="early"))
-    with pytest.raises(updates.Refused, match="chưa ghim commit"):
-        _plan(repo, {"name": "thu", "root": "/root/thu", "packs": {"orderdesk": "v1.0.0"}, "update": {"channel": "early"}})
+        _plan(repo, _instance({**PACKS, "extra": {}}, channel="early"))
 
 
 def test_stale_and_expired_pointer(repo):
@@ -147,16 +160,16 @@ def test_stale_and_expired_pointer(repo):
 
 def test_withdrawal_is_not_a_downgrade(repo):
     """Kênh phát hành B rồi THU HỒI về A: máy đã nhận B đứng yên chờ người (không tự hạ); máy chưa nhận B thì theo con trỏ như thường."""
-    folder, b = repo["out"] / repo["set"], "e" * 40
-    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel="early", images=IMAGES)
+    folder, b = repo["out"] / repo["set"], updates.release_id("e" * 40, PACKS)
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b[:40], mode="rolling", key=repo["key"], out=repo["out"], channel="early", images=IMAGES)
     publish.write_pointer(folder, "early", folder / f"{SHA}.json", repo["key"], withdraw=[b])
     inst = _instance(PACKS, channel="early")
-    took_b = _plan(repo, inst, current={"sha": b}, allow_now=True)
+    took_b = _plan(repo, inst, current=b, allow_now=True)
     assert took_b["action"] == "none" and took_b["attention"] and "THU HỒI" in took_b["why"] and "CẦN NGƯỜI XEM" in updates.describe(took_b)
-    assert _plan(repo, inst, current={"sha": SHA}, allow_now=True)["action"] == "none"          # máy còn ở A: đang đúng bản
-    assert _plan(repo, inst, current={"sha": OLD}, allow_now=True)["action"] == "update"       # máy ở bản cũ hơn: lên A, bỏ qua B
+    assert _plan(repo, inst, current=SHA, allow_now=True)["action"] == "none"          # máy còn ở A: đang đúng bản
+    assert _plan(repo, inst, current=OLD, allow_now=True)["action"] == "update"       # máy ở bản cũ hơn: lên A, bỏ qua B
     # kênh quên khai thu hồi vẫn không hạ được máy đã từng chạy A rồi lên bản khác
-    assert _plan(repo, inst, current={"sha": "f" * 40}, state={"history": [SHA]}, allow_now=True)["attention"]
+    assert _plan(repo, inst, current="f" * 40, state={"history": [SHA]}, allow_now=True)["attention"]
     # phát hành lại B (đã sửa) ⇒ B ra khỏi danh sách thu hồi
     publish.write_pointer(folder, "early", folder / f"{b}.json", repo["key"])
     assert json.loads((folder / "early.json").read_text())["withdrawn"] == []
@@ -168,8 +181,8 @@ def test_one_sequence_one_pointer(repo):
     first = _plan(repo, inst)
     seen = {"sequence": {"early": first["sequence"]}, "pointer": {"early": first["pointer_sha256"]}}
     assert _plan(repo, inst, state=seen)["action"] == "wait"                                    # đúng con trỏ đã thấy: nhận
-    b = "e" * 40
-    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
+    b = updates.release_id("e" * 40, PACKS)
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b[:40], mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
     forged = updates.pointer_of(channel="early", manifest_bytes=(folder / f"{b}.json").read_bytes(), manifest=json.loads((folder / f"{b}.json").read_text()),
                                 sequence=first["sequence"])
     (folder / "early.json").write_bytes(updates.dump(forged))
@@ -205,7 +218,7 @@ def _root(repo, running: str | None = OLD) -> Path:
     (root / "ops").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(repo["signers"], root / "ops" / "allowed_signers")
     if running:
-        (root / "release.json").write_text(json.dumps({"sha": running, "generation": 3}))
+        (root / "release.json").write_text(json.dumps(_running(running)))
     return root
 
 
@@ -215,14 +228,14 @@ def test_apply_ships_verified_bundle_and_records_state(repo):
     def ship(sha, bundle, mode, digests, before):
         calls.append((sha, bundle.read_bytes(), mode, digests))
         assert before == OLD
-        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))   # đường phát hành thật ghi tệp này khi xong
+        (root / "release.json").write_text(json.dumps(_running(SHA)))   # đường phát hành thật ghi tệp này khi xong
 
     inst = _instance(PACKS, channel="early")
     assert updates.apply(inst, updates.Store(str(repo["out"])), root, ship, now=NOW)["action"] == "wait" and calls == []   # manual: chưa được phép
     r = updates.apply(inst, updates.Store(str(repo["out"])), root, ship, allow_now=True, now=NOW)
     assert r["done"] and "XONG" in updates.describe(r)
     sha, body, mode, digests = calls[0]
-    assert (sha, mode, digests) == (SHA, "rolling", IMAGES)
+    assert (sha, mode, digests) == (CORE, "rolling", IMAGES)
     assert hashlib.sha256(body).hexdigest() == json.loads((repo["out"] / repo["set"] / f"{SHA}.json").read_text())["bundle"]["sha256"]
     state = json.loads((root / "update-state.json").read_text())
     assert state["history"] == [OLD] and state["last"]["ok"] and state["sequence"]["early"] == 10 and state["pointer"]["early"]
@@ -299,8 +312,8 @@ def test_apply_remembers_pointer_even_when_waiting(repo):
     """Lượt chỉ CHỜ vẫn ghi số thứ tự + mã băm con trỏ ⇒ lần sau con trỏ cũ hơn / con trỏ khác cùng số bị từ chối."""
     root, inst, store = _root(repo), _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
     assert updates.apply(inst, store, root, lambda *a: pytest.fail("không được chạy"), now=NOW)["action"] == "wait"
-    folder, b = repo["out"] / repo["set"], "e" * 40
-    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b, mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
+    folder, b = repo["out"] / repo["set"], updates.release_id("e" * 40, PACKS)
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=b[:40], mode="rolling", key=repo["key"], out=repo["out"], channel=None, images=IMAGES)
     forged = updates.pointer_of(channel="early", manifest_bytes=(folder / f"{b}.json").read_bytes(), manifest=json.loads((folder / f"{b}.json").read_text()), sequence=10)
     (folder / "early.json").write_bytes(updates.dump(forged))
     updates.sign(folder / "early.json", repo["key"])
@@ -329,14 +342,15 @@ def test_button_request_runs_now_and_is_consumed(repo):
 
     def ship(sha, bundle, mode, digests, before):
         calls.append(sha)
-        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))
+        (root / "release.json").write_text(json.dumps(_running(SHA)))
 
     inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
     assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                 # manual, chưa ai bấm
     st = json.loads((root / "updates" / "status.json").read_text())
     assert st["button"] and st["running"] == OLD and st["available"]["release"] == SHA and st["requested"] is None
+    assert st["available"]["version"] == "2.47.0" and st["available"]["packs"] == {"orderdesk": "v1.0.0"}
     flag = _ask(root)
-    assert updates.apply(inst, store, root, ship, now=NOW)["done"] and calls == [SHA] and not flag.exists()
+    assert updates.apply(inst, store, root, ship, now=NOW)["done"] and calls == [CORE] and not flag.exists()
     st = json.loads((root / "updates" / "status.json").read_text())
     assert st["running"] == SHA and st["available"] is None and st["requested"] == {"by": "Quản trị", "tenant": "Công ty Mẫu", "at": NOW.isoformat(), "release": SHA}
 
@@ -384,7 +398,7 @@ def test_request_installs_only_the_release_the_person_saw(repo):
     _ask(root, release="f" * 40)
     assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
     st = json.loads((root / "updates" / "status.json").read_text())
-    assert "không thực hiện" in st["message"] and SHA[:8] in st["message"] and st["available"]["release"] == SHA
+    assert "không thực hiện" in st["message"] and CORE[:8] in st["message"] and st["available"]["release"] == SHA
     _ask(root, at=NOW - timedelta(minutes=31))
     assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
     assert "quá hạn" in json.loads((root / "updates" / "status.json").read_text())["message"]
@@ -416,19 +430,18 @@ async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: 
 
     root, calls = _root(repo), []
     monkeypatch.setattr(settings, "updates_dir", str(root / "updates"))
-    monkeypatch.setattr(settings, "release", OLD[:8])
     inst, store = _instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"]))
 
     def ship(sha, bundle, mode, digests, before):
         calls.append(sha)
-        (root / "release.json").write_text(json.dumps({"sha": sha, "generation": 3}))
+        (root / "release.json").write_text(json.dumps(_running(SHA)))
 
     assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                    # lượt hẹn giờ 1: có bản mới, chưa ai cho phép
-    row = instance._instance_row()
+    row = instance._update()
     assert row["state"] == "available" and row["release"] == SHA and calls == []
     instance_update.request("Quản trị", "Công ty Mẫu", NOW, row["release"])                       # người bấm Cập nhật
-    assert instance._instance_row()["state"] == "requested"
+    assert instance._update()["state"] == "requested"
     assert updates.apply(inst, store, root, ship, now=NOW + timedelta(minutes=5))["done"]         # lượt hẹn giờ 2: nhận yêu cầu, cài
-    assert calls == [SHA] and not (root / "updates" / "request.json").exists()
-    row = instance._instance_row()
+    assert calls == [CORE] and not (root / "updates" / "request.json").exists()
+    row = instance._update()
     assert row["state"] == "current" and row["release"] == "" and "Yêu cầu" not in row["note"]

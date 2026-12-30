@@ -4,6 +4,8 @@ Chỉ bỏ khỏi menu — truy vấn, lệnh, dữ liệu và quyền giữ ngu
 Chỉ ghi màn của LÕI: lõi không nêu tên thao tác của gói ngành — màn của gói thì ẩn bằng công tắc / gói của công ty, hoặc gỡ ở chính gói.
 Bộ test tắt danh sách này (``BARISTA_RETIRE_SCREENS=0``) để vẫn kiểm khai báo của mọi màn."""
 
+from barista.config import settings
+
 RETIRED: frozenset[str] = frozenset({
     "acct.cost_objects",   # Cài đặt › Đối tượng tập hợp chi phí
     "acct.discrepancy_rules",   # Cài đặt › Luật phân công khoản lệch
@@ -51,10 +53,16 @@ RETIRED: frozenset[str] = frozenset({
     "work.outcomes",   # Việc & kế hoạch › Kết quả việc theo dõi
     # kỹ thuật / rỗng (rà 14/12): người dùng không đọc được hoặc chưa có gì để làm
     "admin.agent_groups",   # Cài đặt › Nhóm công cụ của trợ lý
-    "admin.instance_update",   # Cài đặt › Bản cài
     "core.connections",   # Kết nối & kỹ năng › Nguồn dữ liệu (toàn "Sắp có")
     "core.idempotency_retention",   # Cài đặt › Chống ghi trùng khi gửi lại
     "core.import_retention",   # Cài đặt › Giữ nội dung dòng nhập file
     "core.role_tools",   # Cài đặt › Công cụ trợ lý theo vai
     "flow.board",   # Việc & kế hoạch › Quy trình đang chạy (mọi cột trống)
 })
+
+
+def off_menu() -> frozenset[str]:
+    """Màn không lên menu ở bản cài này: danh sách trên, và "Bản cài" khi máy chủ không nối đường cập nhật (khách của cloud chung không tự cập nhật được gì — ADR 0304)."""
+    if not settings.retire_screens:
+        return frozenset()
+    return RETIRED if settings.updates_dir else RETIRED | {"admin.instance_update"}

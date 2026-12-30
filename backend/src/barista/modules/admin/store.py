@@ -229,7 +229,7 @@ async def pack_info(ctx: Ctx, inp: PackRef) -> dict[str, Any]:
     plan: list[presets.Item] = []
     for p in ([*extras, inp.pack] if inp.pack not in on else [inp.pack]):
         enabled_now.add(p)
-        items = await _plan(ctx, [p], enabled_now)
+        items = await _plan(ctx, {p}, enabled_now)
         # dòng cấu hình của nhà vận hành (hạng trợ lý AI — 0193) vẫn cài, nhưng không hiện cho khách
         per_pack[p] = [i for i in items if (i.kind, i.key) not in logged and (i.kind, i.key) not in seen
                        and not (i.kind == "record" and registry.operator_command(i.data.get("command", "")))]

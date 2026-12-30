@@ -3,17 +3,18 @@
 
     python3 deploy/publish.py --bundle <release.tar.gz> --sha <commit> --mode rolling --key <khoá riêng SSH> --out <thư mục kho> [--channel early]
 
-Ghi vào ``<out>/<bộ gói>/``: ``<sha>.tar.gz`` (chép), ``<sha>.json`` + chữ ký (mô tả: commit, gói, kiểu, MÃ BĂM hai ảnh ở kho ảnh, mã băm tệp gói),
+Ghi vào ``<out>/<bộ gói>/``: ``<bản>.tar.gz`` (chép), ``<bản>.json`` + chữ ký (mô tả: commit, gói, kiểu, MÃ BĂM hai ảnh ở kho ảnh, mã băm tệp gói),
 và — khi nêu ``--channel`` — con trỏ ``<kênh>.json`` + chữ ký. Không tải lên đâu cả: đưa thư mục ``<out>`` lên kho gói là bước riêng của người phát hành.
 Bộ gói đọc từ ``deploy/packs/manifest.json`` TRONG tar.gz (đúng thứ bản cài sẽ nhận). Khoá riêng không bao giờ nằm trong repo / CI công khai.
 
-Đưa một bản đã có lên kênh khác (vd ``stable`` sau thời gian theo dõi): ``--promote <sha> --pack-set <bộ gói> --channel stable`` — chỉ ghi + ký con trỏ."""
+Đưa một bản đã có lên kênh khác (vd ``stable`` sau thời gian theo dõi): ``--promote <mã bản> --pack-set <bộ gói> --channel stable`` — chỉ ghi + ký con trỏ."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 import tarfile
 import time
@@ -36,6 +37,16 @@ def packs_in(bundle: Path) -> dict:
         except KeyError:
             return {}
         return json.loads(member.read()) if member is not None else {}
+
+
+def core_version(bundle: Path) -> str:
+    """``barista.api.__version__`` của lõi trong tar.gz — số phiên bản người dùng đọc ở màn "Bản cài"."""
+    with tarfile.open(bundle, "r:gz") as t:
+        member = t.extractfile("backend/src/barista/api/__init__.py")
+        found = re.search(r'^__version__ = "([0-9.]+)"', member.read().decode(), re.M) if member else None
+    if found is None:
+        raise ValueError(f"{bundle.name}: không đọc được phiên bản lõi")
+    return found[1]
 
 
 def write_pointer(folder: Path, channel: str, manifest_file: Path, key: Path, sequence: int | None = None, withdraw: list[str] | None = None) -> Path:
@@ -61,11 +72,11 @@ def publish(*, bundle: Path, sha: str, mode: str, key: Path, out: Path, channel:
     packs = packs_in(bundle)
     if images is None:   # mã băm ảnh mà kho ảnh đang trả cho thẻ commit — ghi vào mô tả để bản cài kéo đúng ảnh này, không theo thẻ
         images = {s: updates.registry_digest(f"{IMAGE_OWNER}/barista-{s}", sha) for s in ("api", "web")}
-    manifest = updates.manifest_of(sha=sha, packs=packs, mode=mode, images=images, bundle=bundle, notes=notes)
+    manifest = updates.manifest_of(sha=sha, version=core_version(bundle), packs=packs, mode=mode, images=images, bundle=bundle, notes=notes)
     folder = out / manifest["pack_set"]
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(bundle, folder / f"{sha}.tar.gz")
-    target = folder / f"{sha}.json"
+    shutil.copyfile(bundle, folder / manifest["bundle"]["name"])
+    target = folder / f"{manifest['release']}.json"
     target.write_bytes(updates.dump(manifest))
     updates.sign(target, key)
     if channel:
@@ -82,14 +93,14 @@ if __name__ == "__main__":
     ap.add_argument("--sha", help="commit lõi 40 ký tự")
     ap.add_argument("--mode", choices=updates.MODES, default="rolling")
     ap.add_argument("--notes", default="")
-    ap.add_argument("--promote", metavar="SHA", help="chỉ đặt con trỏ kênh về một bản ĐÃ ký sẵn trong kho")
+    ap.add_argument("--promote", metavar="BẢN", help="chỉ đặt con trỏ kênh về một bản ĐÃ ký sẵn trong kho")
     ap.add_argument("--pack-set", help="bộ gói của bản --promote (tên thư mục trong kho)")
-    ap.add_argument("--withdraw", metavar="SHA", action="append", default=[],
+    ap.add_argument("--withdraw", metavar="BẢN", action="append", default=[],
                     help="THU HỒI một bản kênh từng trỏ tới (dùng với --promote <bản trước>): máy đang chạy bản này đứng yên chờ người, không tự hạ")
     a = ap.parse_args()
     if a.promote:
-        if not a.channel or not a.pack_set or not updates.SET_RE.fullmatch(a.pack_set) or not updates.SHA_RE.fullmatch(a.promote):
-            ap.error("--promote cần --channel và --pack-set <core | p…>, sha 40 ký tự")
+        if not a.channel or not a.pack_set or not updates.SET_RE.fullmatch(a.pack_set) or not updates.RELEASE_RE.fullmatch(a.promote):
+            ap.error("--promote cần --channel và --pack-set <core | s…>, mã bản <commit>[-p…]")
         made = a.out / a.pack_set / f"{a.promote}.json"
         if not made.is_file():
             ap.error(f"kho chưa có bản đã ký {made}")

@@ -30,7 +30,8 @@ class SaveLostReason(Input):
     only_new: bool = field("Chỉ thêm nếu chưa có", False, hidden=True)
 
 
-@m.command("save_lost_reason", resource="crm", action="manage", title="Thêm / sửa lý do mất khách", category="setup", importable=True, agent="propose")
+@m.command("save_lost_reason", resource="crm", action="manage", title="Thêm / sửa lý do mất khách", category="setup", importable=True, agent="propose",
+           auto_default=True)
 async def save_lost_reason(ctx: Ctx, inp: SaveLostReason) -> dict[str, Any]:
     """Danh mục lý do là cấu hình cả công ty (báo cáo "vì sao mất khách" dùng chung) ⇒ cần quyền quản lý Khách hàng phạm vi cả công ty — như chặng của lead."""
     if not ctx.p.has_scope("crm", "all"):

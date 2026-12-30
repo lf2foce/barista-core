@@ -15,7 +15,8 @@ from uuid import UUID
 from barista.api import Ctx, Module, name_key, today
 
 m = Module("flow", "Quy trình & việc", pack="base", resources={"flow": "Hồ sơ theo quy trình & việc", "flow.templates": "Mẫu quy trình",
-                                                                  "flow.automations": "Luật tự động"}, setup=('flow.templates',))
+                                                                  "flow.automations": "Luật tự động"}, setup=('flow.templates',),
+           ordinary=("flow.templates",))
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật từng việc ở Quản trị › Việc tự chạy
 REMINDERS = m.background("reminders", "Nhắc việc đến hạn, báo hồ sơ kẹt, đẩy việc nhờ chưa ai nhận",
                          help="Mỗi sáng mỗi người nhận một thông báo gộp việc tới hạn / quá hạn; hồ sơ kẹt chặng quá hạn thành việc cho đội được báo; việc nhờ "

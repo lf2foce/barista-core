@@ -28,6 +28,7 @@ from pathlib import Path
 from barista.kernel import registry, regulations
 
 GROUP = "barista.packs"
+CORE_DIST = "barista"   # bản phân phối của lõi (backend/pyproject.toml)
 TIERS = ("core", "capability", "industry", "company")   # gói riêng công ty nạp SAU gói chung nó dựa vào
 
 
@@ -101,6 +102,12 @@ def discover() -> list[Entry]:
             raise RuntimeError(f"gói {ep.name}: tầng {kind} lạ")
         found[ep.name] = Entry(ep.name, ep.module, dist, kind, requires)
     return list(found.values())
+
+
+def outside_versions() -> dict[str, str]:
+    """Phiên bản đang cài của từng gói NGOÀI lõi (gói trong lõi đi cùng phiên bản của lõi)."""
+    eps = sorted(importlib.metadata.entry_points(group=GROUP), key=lambda e: e.name)
+    return {ep.name: ep.dist.version for ep in eps if ep.dist and ep.dist.name != CORE_DIST}
 
 
 def order(entries: Iterable[Entry]) -> list[Entry]:

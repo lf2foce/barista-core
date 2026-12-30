@@ -298,7 +298,7 @@ def test_build_reuses_the_shared_image_of_this_commit_and_renders_the_stack(tmp_
         state[tag.split(":")[0]] = SHA
         return ""
     monkeypatch.setattr(ops, "command", docker)
-    inst = {**ops.load_instance("bank", FIXTURES), "root": str(tmp_path), "packs": {}}   # mã thử không kèm gói
+    inst = {**ops.load_instance("bank", FIXTURES), "root": str(tmp_path), "packs": []}   # mã thử không kèm gói
     text, images = ops.build(SHA, _archive(tmp_path), inst)
     stack = json.loads(text)
     assert images == {"api": f"barista-api:{SHA}", "web": f"barista-web:{SHA}"}   # bản cài không khai gói ⇒ thẻ ảnh như trước khi có gói
@@ -324,7 +324,7 @@ def test_build_pulls_the_ci_image_instead_of_building_on_the_vps(tmp_path, monke
     monkeypatch.setattr(ops, "command", docker)
     pulled: list[str] = []
     monkeypatch.setattr(ops.subprocess, "run", lambda args, **kw: pulled.append(args[-1]) or ops.subprocess.CompletedProcess(args, 0, "", ""))
-    inst = {**ops.load_instance("bank", FIXTURES), "root": str(tmp_path), "packs": {}}
+    inst = {**ops.load_instance("bank", FIXTURES), "root": str(tmp_path), "packs": []}
     _, images = ops.build(SHA, _archive(tmp_path), inst)
     assert images == {"api": f"barista-api:{SHA}", "web": f"barista-web:{SHA}"}
     assert pulled == [f"{ops.REGISTRY}/barista-api:{SHA}", f"{ops.REGISTRY}/barista-web:{SHA}"]
