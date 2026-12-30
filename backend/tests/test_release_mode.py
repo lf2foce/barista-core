@@ -31,6 +31,8 @@ class FakeDeployment(ops.Deployment):
 
     def pending_check(self, image):
         self.calls.append("pending")
+        if self.fail == "late" and "wait_stopped" in self.calls:
+            raise RuntimeError("phiếu đến muộn")
 
     def apply(self, stack, title):
         self.calls.append(("apply", json.loads(stack)))
@@ -111,8 +113,8 @@ def test_first_release_of_a_new_install_may_roll_through_maintenance_migrations(
 def test_maintenance_stops_old_workers_then_backs_up_then_migrates(tmp_path):
     d = FakeDeployment(tmp_path)
     d.release(SHA, 1, json.dumps(OLD), maintenance=True)
-    assert d.calls[:6] == ["plan", "pending", ("apply", {"services": {s: {"image": f"legacy-{s}:old", "deploy": {"replicas": 0}}
-                                                        for s in ("api", "web")}}), "wait_stopped", "backup", "migrate"]
+    assert d.calls[:7] == ["plan", "pending", ("apply", {"services": {s: {"image": f"legacy-{s}:old", "deploy": {"replicas": 0}}
+                                                        for s in ("api", "web")}}), "wait_stopped", "pending", "backup", "migrate"]
     assert json.loads((tmp_path / "release.json").read_text())["sha"] == SHA
     assert json.loads((tmp_path / "rollback.json").read_text())["restore_database_before_old_code"] is True
 
@@ -122,7 +124,7 @@ def test_rebuild_stops_backs_up_then_empties_the_database_before_migrating_and_n
     đọc sổ của DB dựng từ chuỗi cũ). Sao lưu hỏng ⇒ không xoá gì, bản cũ chạy lại. Lượt thường KHÔNG bao giờ xoá DB."""
     d = FakeDeployment(tmp_path)
     d.release(SHA, 1, json.dumps(OLD), rebuild=True)
-    assert "plan" not in d.calls
+    assert "plan" not in d.calls and "pending" not in d.calls
     order = [c for c in d.calls if isinstance(c, str)]
     assert order[:4] == ["wait_stopped", "backup", "rebuild", "migrate"]
     assert json.loads((tmp_path / "release.json").read_text())["mode"] == "rebuild"
@@ -151,9 +153,10 @@ def test_after_migration_failure_services_stay_stopped(tmp_path, failure):
     assert not (tmp_path / "release.json").exists()
 
 
-def test_backup_failure_restores_old_stack_without_migrating(tmp_path):
-    d = FakeDeployment(tmp_path, fail="backup")
-    with pytest.raises(RuntimeError, match="backup failed"):
+@pytest.mark.parametrize(("fail", "why"), [("backup", "backup failed"), ("late", "phiếu đến muộn")])
+def test_backup_failure_or_late_work_restores_the_old_stack_without_migrating(tmp_path, fail, why):
+    d = FakeDeployment(tmp_path, fail=fail)
+    with pytest.raises(RuntimeError, match=why):
         d.release(SHA, 1, json.dumps(OLD), maintenance=True)
     assert "migrate" not in d.calls
     assert [c[1] for c in d.calls if isinstance(c, tuple)][-1] == OLD

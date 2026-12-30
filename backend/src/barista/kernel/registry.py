@@ -2038,6 +2038,11 @@ def get(name: str) -> Op | None:
     return OPS.get(name)
 
 
+def subscriber(name: str) -> Subscriber | None:
+    """Bên nghe mang tên này, hoặc bên đã THAY nó (``replaces=``) — việc giao cũ còn ghi tên cũ."""
+    return SUBSCRIBERS.get(name) or SUBSCRIBERS.get(REPLACED.get(name, ""))
+
+
 def subscribers_for(event_type: str) -> list[Subscriber]:
     return [s for s in SUBSCRIBERS.values() if s.event_type == event_type or (s.event_type == ANY_TRIGGER and event_type in TRIGGERS)]
 

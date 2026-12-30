@@ -386,7 +386,7 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
                             "-m", "barista.pending_work"], capture_output=True, text=True, timeout=300)
         print(f"Kiểm việc còn chờ (chỉ đọc):\n{r.stdout.rstrip()}", flush=True)
         if r.returncode:
-            raise RuntimeError("Việc còn chờ chưa qua — DỪNG trước migration, bản đang chạy không bị đụng. Để bản đang chạy giao hết sự kiện / người duyệt "
+            raise RuntimeError("Việc còn chờ chưa qua — DỪNG trước migration, bản cũ chạy tiếp. Để bản cũ giao hết sự kiện / người duyệt "
                                f"quyết phiếu, rồi phát hành lại. {r.stderr.strip()[-400:]}")
 
     def migration_plan(self, api_image: str) -> dict:
@@ -437,10 +437,12 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             self.wait(old_images)
             raise
         try:
+            if not rebuild:
+                self.pending_check(images["api"])   # lần hai: việc đến giữa lần kiểm đầu và lúc bản cũ dừng hẳn; từ đây không còn ai ghi
             backup = self.backup_database(sha)
         except Exception:
             # Chưa chạy migration: an toàn bật lại bản cũ.
-            self.apply(old_file, "Backup lỗi: bật lại bản cũ")
+            self.apply(old_file, "Chưa chuyển được: bật lại bản cũ")
             self.wait(old_images)
             raise
         write_private(self.root / "rollback.json", {"composeFile": old_file, "images": old_images, "database_backup": str(backup),

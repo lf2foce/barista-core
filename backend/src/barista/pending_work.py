@@ -4,8 +4,8 @@ mất giữa hai bản.
 
   uv run python -m barista.pending_work     # in từng nhóm theo công ty; còn việc không hiểu ⇒ mã thoát 3
 
-Đọc THẲNG việc đang chờ bằng mã của bản này: thân sự kiện còn khớp hợp đồng, bên nghe còn đó, lệnh của phiếu còn đó và nhận được đầu vào đã lưu. Việc không
-liên quan tới phần đã đổi ⇒ qua. ``deploy/ops/deploy.py`` chạy lệnh này từ ẢNH MỚI, trước migration.
+Đọc THẲNG việc đang chờ bằng mã của bản này: bên nghe còn nghe đúng sự kiện đó, thân còn khớp hợp đồng, phiếu còn trỏ tới một lệnh nhận được đầu vào đã lưu. Việc không
+liên quan tới phần đã đổi ⇒ qua. ``deploy/ops/deploy.py`` chạy lệnh này từ ẢNH MỚI trước migration; lượt bảo trì chạy lại lần nữa khi bản cũ đã dừng hẳn.
 """
 
 import asyncio
@@ -25,8 +25,10 @@ EXIT_STUCK = 3
 
 
 def _event_problem(event_type: str, subscriber: str, payload: dict[str, object]) -> str:
-    if subscriber not in registry.SUBSCRIBERS and subscriber not in registry.REPLACED:
+    if (sub := registry.subscriber(subscriber)) is None:
         return f"không còn bên nghe {subscriber}"
+    if sub not in registry.subscribers_for(event_type):
+        return f"bên nghe {subscriber} không còn nghe sự kiện này"
     if (c := registry.CONTRACTS.get(event_type)) is None:
         return ""
     try:
@@ -37,7 +39,7 @@ def _event_problem(event_type: str, subscriber: str, payload: dict[str, object])
 
 
 def _approval_problem(command: str, payload: dict[str, object]) -> str:
-    if (op := registry.get(command)) is None:
+    if (op := registry.get(command)) is None or op.kind != "command":
         return "không còn lệnh này"
     try:
         op.input.model_validate_json(json.dumps(payload))

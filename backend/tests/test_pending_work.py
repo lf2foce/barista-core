@@ -28,8 +28,10 @@ async def _waiting(tenant: Any, payload: dict[str, Any], *, subscriber: str, sta
 
 async def test_only_work_the_new_version_cannot_run_is_reported(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
     admin = await who("admin")
-    listener = next(iter(registry.SUBSCRIBERS))
-    good = {k: v for k, v in {f: None for f in registry.CONTRACTS[EVENT].payload.model_fields}.items()}
+    listener = "commission.earn_on_reversal"
+    monkeypatch.setitem(registry.SUBSCRIBERS, listener, registry.Subscriber(listener, EVENT, lambda *_: None, module="commission"))   # type: ignore[arg-type]
+    deaf = next(s.name for s in registry.SUBSCRIBERS.values() if s.event_type not in (EVENT, registry.ANY_TRIGGER))
+    good: dict[str, Any] = {}
     sample = {"UUID": str(uuid4()), "int": 1000, "str": "x", "date": "2026-12-30", "bool": False}
     for name, f in registry.CONTRACTS[EVENT].payload.model_fields.items():
         kind = str(f.annotation).replace("<class '", "").replace("'>", "").replace("uuid.", "").replace("datetime.", "").split(" |")[0]
@@ -40,8 +42,9 @@ async def test_only_work_the_new_version_cannot_run_is_reported(who: Who, monkey
     assert await pending_work.collect() == before
     await _waiting(admin.tenant_id, {**good, "ten_cu": 1}, subscriber=listener, status="dead", error="hết lượt thử")
     await _waiting(admin.tenant_id, good, subscriber="mod.da_bo")
+    await _waiting(admin.tenant_id, good, subscriber=deaf)
     async with db.owner_tx() as c:
-        for command, inp in (("asks.lenh_da_bo", {}), ("asks.close_subject", {"subject_kind": "x", "subject_id": str(uuid4())}), ("asks.close_subject", {"ma_cu": 1})):
+        for command, inp in (("asks.lenh_da_bo", {}), ("asks.requests", {}), ("asks.close_subject", {"subject_kind": "x", "subject_id": str(uuid4())}), ("asks.close_subject", {"ma_cu": 1})):
             await c.execute("""INSERT INTO core.approvals (tenant_id, chain, command, input, run_as, summary, requested_by, steps)
                                VALUES (%s, 'thu', %s, %s, 'system', 'Thử', %s, '[]')""", (admin.tenant_id, command, json.dumps(inp), admin.user_id))
     found = {(what, why): n for (_, what, why), n in (await pending_work.collect()).items() if (_, what, why) not in before}
@@ -51,7 +54,8 @@ async def test_only_work_the_new_version_cannot_run_is_reported(who: Who, monkey
                         (admin.tenant_id,))
     version = registry.CONTRACTS[EVENT].version
     assert found == {(f"sự kiện {EVENT}", f"thân sự kiện khác hợp đồng v{version}: ten_cu"): 1, (f"sự kiện {EVENT}", "không còn bên nghe mod.da_bo"): 1,
-                     ("phiếu chờ duyệt asks.lenh_da_bo", "không còn lệnh này"): 1,
+                     (f"sự kiện {EVENT}", f"bên nghe {deaf} không còn nghe sự kiện này"): 1,
+                     ("phiếu chờ duyệt asks.lenh_da_bo", "không còn lệnh này"): 1, ("phiếu chờ duyệt asks.requests", "không còn lệnh này"): 1,
                      ("phiếu chờ duyệt asks.close_subject", "đầu vào của lệnh đã đổi: ma_cu, subject_id, subject_kind"): 1}
 
 

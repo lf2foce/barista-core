@@ -35,7 +35,7 @@ async def _deliver(tenant_id: UUID, delivery_id: int) -> bool:
                 return False   # công ty đóng băng sau lúc thuê: GIỮ CHỜ, không ghi gì (trả lượt thuê cũng là ghi) — hết hạn thuê thì câu thuê lô bỏ qua
             # khoá chia sẻ trạng thái gói: không tắt được gói giữa lúc phản ứng của nó đang chạy (sự kiện con phát ra cũng theo gói thật)
             on = await packs.lock_shared(conn, tenant_id)
-            sub = registry.SUBSCRIBERS.get(d["subscriber"]) or registry.SUBSCRIBERS.get(registry.REPLACED.get(d["subscriber"], ""))
+            sub = registry.subscriber(d["subscriber"])
             if sub is None:
                 await conn.execute("UPDATE core.deliveries SET status = 'dead', last_error = %s WHERE id = %s", (NO_SUBSCRIBER, delivery_id))
                 return False
