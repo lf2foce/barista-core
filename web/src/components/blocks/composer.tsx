@@ -249,7 +249,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
                              hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label="Trò chuyện với AI">
         <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
-          {home ? <span className="grid size-8 place-items-center rounded-[10px] bg-[#174f43] text-white"><BookOpenText size={18} /></span> : <Orb busy={!!live} size={34} />}
+          {home ? <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span> : <Orb busy={!!live} size={34} />}
           <div className="min-w-0 flex-1">
             <h1 className="t16 truncate">Ấn phẩm</h1>
             {!home && <p className="t12 flex items-center gap-1.5 text-muted-foreground">

@@ -121,7 +121,7 @@ export function ComposerPaper({
               {doc.formats.length > 0 && <Popover open={exportOpen} onOpenChange={setExportOpen}>
                 <PopoverTrigger disabled={locked || doc.stats.flagged > 0}
                   title={doc.stats.flagged ? "Sửa số liệu chưa khớp trước khi xuất" : "Xuất tệp"}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#174f43] px-2.5 text-xs font-medium text-white disabled:opacity-50">
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg pub-action px-2.5 text-xs font-medium text-white disabled:opacity-50">
                   <FileDown size={14}/> Xuất <ChevronDown size={13}/>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-48 gap-1 p-1.5">
@@ -691,7 +691,7 @@ function BlockRow({ b, color, busy, slideBreaks = false, onRevise, onEdit, onRem
       {editable && !mode && !busy && (
         <button type="button" aria-label="Sửa nội dung" title="Sửa nội dung"
           onClick={() => { setText(b.text); setMode("edit"); }}
-          className="absolute -top-2 right-0 z-10 rounded-md bg-[#174f43] p-1.5 text-white opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100">
+          className="absolute -top-2 right-0 z-10 rounded-md pub-action p-1.5 text-white opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100">
           <Pencil size={13}/>
         </button>
       )}
