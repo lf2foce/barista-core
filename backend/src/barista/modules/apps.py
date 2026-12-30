@@ -28,7 +28,6 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from barista.api import (
-    Action,
     Ask,
     Ctx,
     Denied,
@@ -37,7 +36,6 @@ from barista.api import (
     Module,
     NoInput,
     NotFound,
-    Open,
     Screen,
     Workspace,
     can_run,
@@ -1135,7 +1133,7 @@ async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
         raise Invalid("Cần tên app")
     _check_look(inp.icon, inp.tint)
     if await ctx.val("SELECT count(*) FROM apps.items WHERE owner_id = core.me() AND removed_at IS NULL") >= MAX_APPS:
-        raise Invalid(f"Mỗi người tối đa {MAX_APPS} app — xoá bớt app không dùng (App của tôi → Quản lý app)")
+        raise Invalid(f"Mỗi người tối đa {MAX_APPS} app — xoá bớt app không dùng ở App của tôi")
     trace = executor.current_trace() or ""
     if trace and await ctx.val("SELECT count(*) FROM apps.versions WHERE trace = %s AND version = 1", (trace,)) >= MAX_NEW_PER_TURN:
         raise Invalid(f"Một lượt chỉ tạo tối đa {MAX_NEW_PER_TURN} app — sửa app đã tạo thay vì tạo thêm")
@@ -1606,7 +1604,7 @@ class AppRef(Input):
 
 @m.command("delete",
            purpose="App không còn dùng — xoá khỏi danh sách của bạn.", irreversible=True, effect="Xoá app và cả lịch sử phiên bản, bỏ ghim; người đang dùng app sẽ mất app, không khôi phục được. Dữ liệu nguồn không đổi.",
-           resource=None, title="Xoá app", agent="deny")   # người bấm trên màn Quản lý app — trợ lý không xoá
+           resource=None, title="Xoá app", agent="deny")   # người bấm ở App của tôi — trợ lý không xoá
 async def delete(ctx: Ctx, inp: AppRef) -> dict[str, Any]:
     """Xoá hẳn một app của bạn (cả lịch sử phiên bản) và bỏ ghim. Dữ liệu nguồn không đổi gì."""
     r = await _load(ctx, inp.app_id)
@@ -1897,12 +1895,39 @@ async def list_apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         note="App chỉ của riêng bạn. Mỗi lần mở, app chạy lại từng nguồn bằng quyền của bạn lúc đó — không chép dữ liệu.")
 
 
+def _sketch(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Hình thu nhỏ của app: khối nào, rộng bao nhiêu trên trang đầu (không chạy nguồn, không số liệu) — đủ để nhận ra app nào là app nào."""
+    pages = spec.get("pages") or [{}]
+    return [{"kind": b.get("chart") or "bar" if b.get("kind") == "chart" else b.get("kind") or "table", "w": b.get("w") or 12} for b in (pages[0].get("blocks") or [])[:8]]
+
+
+@m.query("home", resource=None, title="App của tôi", agent="deny")
+async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Màn chính của App của tôi: ô mô tả app muốn tạo (kèm gợi ý hợp vai) và các app của người xem dạng thẻ. Khối ``prompt`` chỉ web vẽ; app khác bỏ qua và dùng
+    nút Tạo app của màn."""
+    pinned = {x["key"] for x in await ctx.call("core.pins") if x["workspace"] == WORKSPACE}
+    rows = await ctx.all("""SELECT id, title, icon, tint, spec, updated_at, published FROM apps.items WHERE owner_id = core.me() AND removed_at IS NULL
+                            ORDER BY updated_at DESC""")
+    tiles = []
+    for r in rows:
+        spec, key = r["spec"] or {}, _key(r["id"])
+        pages = spec.get("pages") or []
+        blocks = sum(len(p.get("blocks") or []) for p in pages)
+        on = key in pinned
+        tiles.append({"title": r["title"], "subtitle": f"{f'{len(pages)} trang, ' if len(pages) > 1 else ''}{blocks} phần" if blocks else "Chưa có nội dung",
+                      "module": WORKSPACE, "badge": "Đang chia" if r["published"] else "", "tone": "accent", "open": {"query": "apps.open", "input": {"app_id": str(r["id"])}, "title": r["title"]},
+                      "key": key, "app_id": str(r["id"]), "icon": r["icon"], "tint": r["tint"], "at": r["updated_at"], "pinned": on, "sketch": _sketch(spec),
+                      "actions": [ui.act("core.unpin" if on else "core.pin", "Bỏ ghim" if on else "Ghim", preset={"workspace": WORKSPACE, "key": key}),
+                                  *([] if r["published"] else [ui.act("apps.delete", "Xoá app", preset={"app_id": str(r["id"])}, style="destructive")])]})
+    ideas = (await ctx.call("apps.builder_ideas"))["ideas"] if ctx.p.ai else []
+    ask = {"type": "prompt", "mode": "builder", "title": "Bạn muốn tạo app gì?", "submit": "Tạo app", "ideas": [i["text"].split(" — ")[0] for i in ideas],
+           "placeholder": "Ví dụ: dashboard lead theo nguồn và theo tháng, lọc được theo người phụ trách",
+           "note": "App lấy số trực tiếp từ Barista theo đúng quyền của bạn và chỉ mình bạn thấy." if ctx.p.ai else "Công ty đang tắt trợ lý AI nên chưa tạo app mới được. App đã có vẫn mở bình thường.",
+           "off": not ctx.p.ai}
+    return ui.card("App của tôi", [ask, {**ui.b_tiles(tiles, "App của bạn"), "style": "apps"}])
+
+
 m.workspace(Workspace(WORKSPACE, "App của tôi", "square.grid.3x3", (
-    Screen("apps", "Quản lý app", "slider.horizontal.3", "apps.list",
-           ask=Ask("Tạo app", "", mode="builder"),
-           open=Open("apps.open", {"app_id": "id"}, "App"),
-           row_actions=(Action("core.pin", "Ghim lên sidebar", bind={"key": "key"}, preset={"workspace": WORKSPACE}, when={"pinned": ["no"]}),
-                        Action("core.unpin", "Bỏ ghim", bind={"key": "key"}, preset={"workspace": WORKSPACE}, when={"pinned": ["yes"]}),
-                        Action("apps.delete", bind={"app_id": "id"}, style="destructive"))),
+    Screen("apps", "Tất cả app", "square.grid.2x2", "apps.home", ask=Ask("Tạo app", "", mode="builder"), full_frame=True),
 ), order=95, phone=False))   # tạo / xem app trên iPhone ít dùng, màn nhỏ — để sau (anh chốt 05/11)
 m.personal_screens(WORKSPACE, "apps.screens")

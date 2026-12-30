@@ -1,4 +1,4 @@
-import type { Manifest, WorkspaceSpec } from "./types";
+import type { Manifest, ScreenSpec, WorkspaceSpec } from "./types";
 
 // Thanh bên trái theo vai (ADR 0255): "Theo vai" + "Đã ghim" + nút "Tất cả mục". Server quyết phân hệ nào ở nhóm nào (đã lọc quyền, không lặp); phần thuần ở đây
 // chỉ ráp manifest thành bố cục để vẽ — và giữ lời hứa "một mục hiện một lần" ngay cả khi manifest lệch (khoá lạ bị bỏ, khoá trùng chỉ giữ lần đầu).
@@ -35,6 +35,16 @@ export function railLayout(m: Manifest | null): RailLayout {
   if (role.length === 0) return { grouped: false, role: [], pinned: [], fixed, all: spaces.map((ws) => ({ ws, place: null, pinned: ws.pinned === true })) };
   const placeOf = (k: string): RailPlace => (role.some((w) => w.key === k) ? "role" : pinned.some((w) => w.key === k) ? "pinned" : null);
   return { grouped: true, role, pinned, fixed, all: spaces.map((ws) => ({ ws, place: placeOf(ws.key), pinned: ws.pinned === true })) };
+}
+
+/** Màn CHÍNH NGƯỜI NÀY đã ghim (app tự tạo, báo cáo hay xem…): mỗi màn một biểu tượng riêng trên thanh bên. Ghim mặc định theo vai (`mine` trống) không lên đây. */
+export function railScreens(m: Manifest | null): { ws: WorkspaceSpec; screen: ScreenSpec }[] {
+  return (m?.pins ?? []).flatMap((p) => {
+    if (!p.mine) return [];
+    const ws = m?.workspaces.find((w) => w.key === p.workspace);
+    const screen = ws?.screens.find((s) => s.key === p.key);
+    return ws && screen ? [{ ws, screen }] : [];
+  });
 }
 
 /** Khoá phân hệ theo thứ tự hiện trên thanh bên (phím tắt Alt+số): vẽ hết ⇒ mọi phân hệ; có nhóm ⇒ "Theo vai" rồi "Đã ghim" (phần còn lại không có phím tắt). */

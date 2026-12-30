@@ -419,7 +419,11 @@ export type StepItem = { label: string; state: string; at?: Json; note?: string;
 export type StageItem = { label: string; status: string; required: boolean; hidden: boolean; value?: string; note?: string };
 export type Stage = { key: string; name: string; owner: string; state: string; items: StageItem[] };
 /** `logo`: khoá logo thương hiệu (components/brand-logos.tsx) — có thì vẽ logo thay biểu tượng phân hệ. */
-export type Tile = { title: string; subtitle?: string; badge?: string; tone?: string; module?: string; logo?: string; open?: OpenRef };
+export type Tile = { title: string; subtitle?: string; badge?: string; tone?: string; module?: string; logo?: string; open?: OpenRef; /** thẻ app (`style: "apps"`) */ app?: AppTile };
+/** Một app của người xem trên màn App của tôi. `sketch`: khối của trang đầu (loại + bề rộng 12 cột) để vẽ hình thu nhỏ, không có số liệu. */
+export type AppTile = { key: string; id: string; icon: string; tint: string; at: string; pinned: boolean; sketch: { kind: string; w: number }[]; actions: ActionSpec[] };
+/** Ô mô tả mở một chế độ trò chuyện (vd trình tạo app) kèm gợi ý bấm được. */
+export type PromptData = { mode: string; title: string; placeholder: string; submit: string; note: string; ideas: string[]; off: boolean };
 /** `file` (0128, tab Tệp của trao đổi): tệp đính kèm của dòng — app tải / vẽ ảnh thu nhỏ qua đường tải tệp sẵn có. */
 export type ListItem = { title: string; subtitle?: string; tone?: string; badge?: string; open?: OpenRef; ask?: string; file?: TalkFile };
 export type BoardCard = { id: string; title: string; subtitle?: string; tone?: string; badge?: string; open?: OpenRef };
@@ -495,7 +499,8 @@ export type Block = (
   | ({ type: "brief" } & Brief)
   | { type: "callout"; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[] }
   | { type: "list"; title: string; items: ListItem[]; attach?: ListAttach }
-  | { type: "tiles"; title: string; items: Tile[]; style?: "rows" }
+  | { type: "tiles"; title: string; items: Tile[]; style?: "rows" | "apps" }
+  | ({ type: "prompt" } & PromptData)
   | { type: "text"; title: string; markdown: string }
   /** Ảnh trong thẻ (ui.b_image): `src` link ký ngắn hạn / đường /v1/…; trống ⇒ hiện `note` */
   | { type: "image"; src: string; caption: string; alt: string; note: string }

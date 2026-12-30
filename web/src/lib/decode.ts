@@ -13,6 +13,7 @@ import type {
   ComposerOverflowPage,
   ComposerTurn,
   ActionSpec,
+  AppTile,
   AskSpec,
   ProjectData,
   ProjectTask,
@@ -648,6 +649,14 @@ function decodeSpan(v: unknown): number | undefined {
   return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 12 ? v : undefined;
 }
 
+function decodeAppTile(o: Obj): AppTile {
+  return {
+    key: str(o.key), id: str(o.app_id), icon: str(o.icon, "square.grid.2x2"), tint: str(o.tint), at: str(o.at), pinned: o.pinned === true,
+    sketch: arr(o.sketch).map((x) => ({ kind: str(obj(x).kind, "table"), w: Math.min(12, Math.max(1, int(obj(x).w, 12))) })),
+    actions: arr(o.actions).map(decodeAction),
+  };
+}
+
 function decodeBlockBody(raw: unknown): Block {
   try {
     const o = obj(raw);
@@ -737,10 +746,14 @@ function decodeBlockBody(raw: unknown): Block {
           title: str(o.title),
           items: arr(o.items).map((i) => {
             const io = obj(i);
-            return { title: str(io.title), subtitle: optStr(io.subtitle), badge: optStr(io.badge), tone: optStr(io.tone), module: optStr(io.module), logo: optStr(io.logo), open: decodeOpen(io.open) };
+            return { title: str(io.title), subtitle: optStr(io.subtitle), badge: optStr(io.badge), tone: optStr(io.tone), module: optStr(io.module), logo: optStr(io.logo), open: decodeOpen(io.open),
+                     ...(o.style === "apps" && io.app_id ? { app: decodeAppTile(io) } : {}) };
           }),
-          ...(o.style === "rows" ? { style: "rows" as const } : {}),
+          ...(o.style === "rows" || o.style === "apps" ? { style: o.style } : {}),
         };
+      case "prompt":
+        return { type: "prompt", mode: str(o.mode), title: str(o.title), placeholder: str(o.placeholder), submit: str(o.submit, "Gửi"), note: str(o.note),
+                 ideas: arr(o.ideas).map((t) => str(t)).filter(Boolean), off: o.off === true };
       case "text":
         return { type: "text", title: str(o.title), markdown: str(o.markdown) };
       case "image": {

@@ -205,3 +205,19 @@ describe("khối word kèm mô tả màn Soạn thảo", () => {
     expect(decodeBlock({ type: "studio", ...studio }).type).toBe("studio");
   });
 });
+
+describe("màn App của tôi", () => {
+  it("ô mô tả + thẻ app: đọc đủ phần cần vẽ, bề rộng khối nằm trong 12 cột", () => {
+    const ask = decodeBlock({ type: "prompt", mode: "builder", title: "Bạn muốn tạo app gì?", submit: "Tạo app", ideas: ["Lead theo tháng", ""], off: false });
+    expect(ask).toMatchObject({ type: "prompt", ideas: ["Lead theo tháng"], off: false });
+    const b = decodeBlock({ type: "tiles", title: "App của bạn", style: "apps", items: [{ title: "Lead", key: "app-1", app_id: "1", pinned: true, sketch: [{ kind: "donut", w: 40 }, {}], actions: [{ command: "core.unpin", title: "Bỏ ghim" }] }] });
+    if (b.type !== "tiles") throw new Error("sai loại khối");
+    expect(b.style).toBe("apps");
+    expect(b.items[0].app).toMatchObject({ key: "app-1", id: "1", pinned: true, sketch: [{ kind: "donut", w: 12 }, { kind: "table", w: 12 }] });
+    expect(b.items[0].app?.actions[0].command).toBe("core.unpin");
+  });
+  it("thẻ thường không mang phần app", () => {
+    const b = decodeBlock({ type: "tiles", title: "", items: [{ title: "x", app_id: "1" }] });
+    expect(b.type === "tiles" && b.items[0].app).toBeUndefined();
+  });
+});

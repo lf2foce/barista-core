@@ -3,7 +3,10 @@ XEM; ghép từng khối, kiểm ngay; nguồn bị cắt không được đếm
 
 from typing import Any
 
+import pytest
+
 from barista import workspaces
+from barista.config import settings
 from barista.kernel import executor, ui
 from barista.modules.apps import BlockError, _aggregate_guard
 from tests.conftest import Who, ok, q
@@ -46,6 +49,26 @@ async def test_user_pins_come_first_and_only_for_that_person(who: Who) -> None:
     m2 = workspaces.manifest(sale2, "", mine=await workspaces.personal(sale2))
     assert {"workspace": ws, "key": key, "mine": True} not in m2["pins"]
     await ok(sale1, "core.unpin", workspace=ws, key=key)
+
+
+async def test_my_apps_opens_on_a_page_of_its_own_and_a_new_app_is_pinned(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
+    """App của tôi có trong menu thật (đã lọc màn tạm bỏ): màn chính đứng trước, ô mô tả + thẻ app của riêng người xem; app mới tự ghim."""
+    monkeypatch.setattr(settings, "retire_screens", True)
+    sale2 = await who("sale2")
+
+    async def menu() -> tuple[list[str], list[dict[str, Any]]]:
+        m = workspaces.manifest(sale2, "", mine=await workspaces.personal(sale2))
+        return [s["key"] for w in m["workspaces"] if w["key"] == "apps" for s in w["screens"]], m["pins"]
+
+    assert (await menu())[0] == ["apps"]
+    app = (await ok(sale2, "apps.create", title="App đầu"))["app_id"]
+    screens, pins = await menu()
+    assert screens == ["apps", f"app-{app}"] and {"workspace": "apps", "key": f"app-{app}", "mine": True} in pins
+    ask, tiles = (await q(sale2, "apps.home"))["blocks"]
+    assert ask["type"] == "prompt" and ask["ideas"] and not ask["off"]
+    assert [(t["title"], t["pinned"], [a["command"] for a in t["actions"]]) for t in tiles["items"]] == [("App đầu", True, ["core.unpin", "apps.delete"])]
+    assert (await q(await who("sale1"), "apps.home"))["blocks"][1]["items"] == []   # app của ai chỉ người đó thấy
+    await ok(sale2, "apps.delete", app_id=app)
 
 
 async def test_one_chat_turn_cannot_create_apps_in_bulk(who: Who) -> None:

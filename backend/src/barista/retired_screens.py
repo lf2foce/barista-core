@@ -19,7 +19,6 @@ RETIRED: frozenset[str] = frozenset({
     "admin.config",   # Vận hành › Cấu hình công ty
     "admin.config_bundles",   # Vận hành › Tệp cấu hình đã tải lên
     "admin.deliveries",   # Vận hành › Sự kiện lỗi
-    "apps.list",   # App của tôi › Quản lý app
     "asks.requests",   # Văn bản & tài liệu › Yêu cầu gửi bên ngoài
     "connect.apps",   # Cài đặt › Ứng dụng đã kết nối
     "connectors.list",   # Cài đặt › Kết nối hệ thống ngoài

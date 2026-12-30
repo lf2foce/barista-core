@@ -230,7 +230,7 @@ export function ScreenView({
   // tên làm tên thẻ bị bóp (rà giao diện 23/11/2026: Khoản phải thu, Tiền vào / ra theo tài khoản)
   // Màn CÓ nút lệnh ⇒ cũng xuống hàng riêng: lọc trái, lệnh phải, một hàng — lọc + lệnh + Excel chen hàng tên làm gãy dòng (rà 25/11/2026: Phí CĐT, Hàng ôm, Cá nhân & tổ chức)
   const inHead = !dash && !!tools && primary.length <= 1 && spec.actions.length === 0;
-  const showAsk = !!spec.ask && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
+  const showAsk = !!spec.ask && !(page?.kind === "card" && page.blocks.some((b) => b.type === "prompt")) && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
   const askNow = () => {
     if (spec.ask!.mode !== "builder") return desk.ask(spec.ask!.prompt);
     chat.openBuilder({ prompt: spec.ask!.prompt, appId: spec.ask!.app_id });

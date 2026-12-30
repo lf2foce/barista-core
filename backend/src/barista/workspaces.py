@@ -226,7 +226,8 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
             continue   # gói của phân hệ chưa bật ở công ty này ⇒ không có phân hệ (màn góp từ gói nền không kéo nó lên menu)
         own = mine.screens.get(w.key, [])
         retired = RETIRED if settings.retire_screens else frozenset()
-        shown = [(s, x) for s in (*own, *w.screens) if s.in_menu and s.query not in retired and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
+        lead = [s for s in w.screens if own and s.full_frame]   # màn chính tự vẽ trọn khung (App của tôi) đứng trước các màn riêng nó liệt kê
+        shown = [(s, x) for s in (*lead, *own, *(s for s in w.screens if s not in lead)) if s.in_menu and s.query not in retired and (x := _screen(p, s))]   # màn việc chỉ ở bàn việc (0094); màn riêng lên đầu
         screens_ = _tabbed(shown)
         if w.key == ACCOUNT:   # màn CÁ NHÂN (trí nhớ của trợ lý…): không lên menu phân hệ — app vẽ trong menu tài khoản
             account = screens_

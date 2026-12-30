@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { phoneWorkspace, railCurrent, railLayout, railWorkspaceKeys } from "../rail";
+import { phoneWorkspace, railCurrent, railLayout, railScreens, railWorkspaceKeys } from "../rail";
 import type { Manifest, WorkspaceSpec } from "../types";
 
 // Thanh bên trái theo vai (ADR 0255). Khoá phân hệ ở đây là khoá GIẢ — lõi và web không biết phân hệ nào của gói ngành nào.
@@ -95,5 +95,14 @@ describe("thanh dưới điện thoại: chỉ một phân hệ", () => {
     expect(phoneWorkspace(l, null)?.key).toBe("b");
     expect(phoneWorkspace(railLayout(manifest([ws("k", { fixed: true }), ...all])), null)?.key).toBe("a");
     expect(phoneWorkspace(railLayout(manifest([])), null)).toBeNull();
+  });
+});
+
+describe("màn tự ghim trên thanh bên", () => {
+  it("chỉ màn chính người xem ghim và còn thấy được, theo thứ tự đã ghim", () => {
+    const m = manifest([ws("a", { screens: [{ key: "s1" }, { key: "s2" }] as never })]);
+    m.pins = [{ workspace: "a", key: "s2", mine: true }, { workspace: "a", key: "s1" }, { workspace: "a", key: "mat", mine: true }];
+    expect(railScreens(m).map((x) => x.screen.key)).toEqual(["s2"]);
+    expect(railScreens(null)).toEqual([]);
   });
 });

@@ -38,6 +38,7 @@ import { shownKpis } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { applies, openInput } from "@/lib/form";
 import type { ActionSpec, Kpi, Question, Row, TablePage } from "@/lib/types";
+import { AppTiles, PromptBlock } from "@/components/blocks/app-home";
 import { EditFrame } from "./edit-block";
 import { DashHead, EditMenu } from "./dash-head";
 import { ResponsiveGrid } from "./responsive-grid";
@@ -378,8 +379,10 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
                 />
               </Section>
             );
+          case "prompt":
+            return <PromptBlock key={i} b={b} />;
           case "tiles":
-            return (
+            return b.style === "apps" ? <AppTiles key={i} title={b.title} items={b.items} onChanged={onChanged} /> : (
               <Section key={i} title={b.title}>
                 <TilesBlock items={b.items} rows={b.style === "rows"} onOpen={(q, input, title) => desk.openPage(q, input, title)} />
               </Section>

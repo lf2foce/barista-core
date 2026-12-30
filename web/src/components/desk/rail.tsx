@@ -4,7 +4,7 @@ import { Layers, LayoutGrid, ListChecks, LogOut, MessagesSquare, Moon, Pin, Sear
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { newKey } from "@/lib/idempotency";
-import { phoneWorkspace, railCurrent, railLayout, railWorkspaceKeys, type RailItem, type RailLayout } from "@/lib/rail";
+import { phoneWorkspace, railCurrent, railLayout, railScreens, railWorkspaceKeys, type RailItem, type RailLayout } from "@/lib/rail";
 import { badgeText, messagesBadge, railSections, sectionId, type Section } from "@/lib/talk";
 import { setTheme } from "@/lib/theme";
 import { menuScreens } from "@/lib/tabs";
@@ -17,7 +17,7 @@ import { Initials } from "@/components/primitives";
 import { SfIcon } from "@/components/icons";
 import { Orb } from "./column";
 import { useChat } from "./chat-context";
-import { useDesk } from "./desk-context";
+import { screenItemId, useDesk } from "./desk-context";
 import { useMenuPeek } from "./menu-peek";
 
 // Thanh bên trái kiểu Lark (Rail.swift): Tìm · Trợ lý · Việc (bàn việc, 0094) · Tin nhắn · phân hệ · người dùng ở đáy.
@@ -62,9 +62,18 @@ export function Rail() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // màn người này tự ghim (vd app vừa tạo) có biểu tượng riêng; đang mở nó thì chỉ nó sáng, không sáng cả phân hệ chứa nó
+  const mine = railScreens(desk.manifest);
+  const openPin = mine.find((p) => current === `ws:${p.ws.key}` && desk.activeId === screenItemId(p.screen)) ?? null;
+  const pinnedButtons = mine.map((p) => (
+    <RailButton key={`${p.ws.key}/${p.screen.key}`} title={p.screen.title} selected={openPin === p} help={p.screen.title} onHover={() => peek.enter(null)}
+                onClick={() => desk.select({ kind: "workspace", key: p.ws.key }, p.screen)}>
+      <SfIcon name={p.screen.icon} className="size-[18px]" filled={openPin === p} />
+    </RailButton>
+  ));
   const workspaceButton = (w: WorkspaceSpec, className?: string) => {
     const s: Section = { kind: "workspace", key: w.key };
-    const on = current === sectionId(s);
+    const on = current === sectionId(s) && !(openPin && !className);
     const k = keyOf(s);
     return (
       <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} hot={peek.key === w.key} className={className} help={menuScreens(w).length > 1 ? undefined : `${w.title}${k ? ` (${k})` : ""}`}
@@ -116,8 +125,8 @@ export function Rail() {
             <div role="group" aria-label="Theo vai" className="flex w-full flex-col items-center gap-1.5">{layout.role.map((w) => workspaceButton(w))}</div>
             {/* phân hệ cố định (``fixed`` — vd "Kết nối & kỹ năng"): mọi vai, nối liền sau phân hệ theo vai, cuộn cùng (anh Anh 25/11/2026) */}
             {layout.fixed.map((w) => workspaceButton(w))}
-            {layout.pinned.length ? <RailGroup label="Đã ghim">{layout.pinned.map((w) => workspaceButton(w))}</RailGroup> : null}
-            {here && !here.onRail ? (
+            {layout.pinned.length || mine.length ? <RailGroup label="Đã ghim">{layout.pinned.map((w) => workspaceButton(w))}{pinnedButtons}</RailGroup> : null}
+            {here && !here.onRail && !openPin ? (
               <div role="group" aria-label="Đang mở" className="flex w-full flex-col items-center gap-1.5">
                 <span className="my-0.5 h-px w-9 bg-foreground/10" aria-hidden />   {/* không chữ "Đang mở" — nút đang chọn tự nói (anh Anh 25/11/2026) */}
                 {workspaceButton(here.ws)}
@@ -128,6 +137,7 @@ export function Rail() {
           <>
             {layout.all.filter((i) => !i.ws.fixed).map((i) => workspaceButton(i.ws))}
             {layout.fixed.map((w) => workspaceButton(w))}
+            {mine.length ? <RailGroup label="Đã ghim">{pinnedButtons}</RailGroup> : null}
           </>
         )}
       </div>
