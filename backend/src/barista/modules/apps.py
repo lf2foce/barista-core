@@ -1927,6 +1927,11 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return ui.card("App của tôi", [ask, {**ui.b_tiles(tiles, "App của bạn"), "style": "apps"}])
 
 
+# Studio chỉ là một mục điều hướng. Từng gói sáng tạo góp màn riêng qua m.screens.
+# Manifest bỏ mục trống theo quyền người dùng, không đưa bản soạn vào apps.home.
+m.workspace(Workspace("studio", "Studio", "wand.and.stars", (), order=92, phone=False))
+
+
 m.workspace(Workspace(WORKSPACE, "App của tôi", "square.grid.3x3", (
     Screen("apps", "Tất cả app", "square.grid.2x2", "apps.home", ask=Ask("Tạo app", "", mode="builder"), full_frame=True),
 ), order=95, phone=False))   # tạo / xem app trên iPhone ít dùng, màn nhỏ — để sau (anh chốt 05/11)

@@ -77,7 +77,15 @@ export function Rail() {
     const k = keyOf(s);
     return (
       <RailButton key={w.key} title={w.fixed ? railTitle(w.title) : w.title} selected={on} hot={peek.key === w.key} className={className} help={menuScreens(w).length > 1 ? undefined : `${w.title}${k ? ` (${k})` : ""}`}
-                  onHover={(el) => peek.enter(w, el)} onKeyFocus={(el) => peek.openNow(w, el)} onClick={(touch, el) => { desk.select(s); if (touch) peek.openNow(w, el); }}>
+                  onHover={(el) => peek.enter(w, el)} onKeyFocus={(el) => peek.openNow(w, el)} onClick={(touch, el) => {
+                    // Quay lại từ iframe có thể không có pointerenter. Bấm lại mục đang mở để chọn màn khác.
+                    if (on && !desk.menuDocked && menuScreens(w).length > 1 && window.matchMedia("(min-width: 640px)").matches) {
+                      peek.openNow(w, el);
+                      return;
+                    }
+                    desk.select(s);
+                    if (touch) peek.openNow(w, el);
+                  }}>
         <SfIcon name={w.icon} className="size-[18px]" filled={on} />
       </RailButton>
     );

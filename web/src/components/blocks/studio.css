@@ -1,0 +1,212 @@
+.appstudio-home,.appstudio-shelf{container-type:inline-size;min-width:0}
+.appstudio-home{--green:#19614f;--fg:var(--foreground);--muted:var(--muted-foreground);color:var(--fg);font-size:14px;line-height:1.45;padding-bottom:28px;scroll-margin-top:18px}
+.appstudio-home button,.appstudio-home select{cursor:pointer}
+.appstudio-home button:disabled{cursor:default}
+.appstudio-home :is(button,input,select):focus-visible{outline:2px solid #468dba;outline-offset:3px}
+.appstudio-home svg{flex-shrink:0}
+.appstudio-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:21px;min-height:clamp(300px,27cqw,370px);padding:40px 20px 31px;border-radius:15px;background: #dbece6 url(/studio/valley.svg) center/100% 100% no-repeat;color:#143c33}
+.appstudio-hero h2{font-size:clamp(26px,3.1cqw,42px);font-weight:600;letter-spacing:-.052em;line-height:1.24;text-align:center}
+.appstudio-composer{background:#fff;width:min(700px,72%);padding:18px 18px 14px;border-radius:21px;box-shadow:0 0 0 1px #224b4012,0 8px 24px #132f2421,0 2px 4px #18372d0d;transition:box-shadow .2s}
+.appstudio-composer:focus-within{box-shadow:0 0 0 3px #23766048,0 10px 25px #162f2521}
+.appstudio-composer textarea{font-size:16px;line-height:1.55;resize:none;width:100%;color:#172d27;outline:0;min-height:60px;padding:0 3px;display:block;margin-bottom:9px}
+.appstudio-composer textarea::placeholder{color:#757e7b}
+.appstudio-row,.appstudio-modes,.appstudio-filters,.appstudio-segment,.appstudio-hint,.appstudio-more,.appstudio-back,.appstudio-save,.appstudio-wait,.appstudio-empty{display:flex;align-items:center}
+.appstudio-row{justify-content:space-between;gap:10px}
+.appstudio-modes{flex-wrap:wrap;gap:6px}
+.appstudio-modes button,.appstudio-filters>button,.appstudio-segment button,.appstudio-go,.appstudio-menu{display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.appstudio-modes button{border:1px solid #dfe4e2;background:white;border-radius:10px;height:35px;color:#40524e;font-size:13px;font-weight:500;gap:7px;padding:0 12px}
+.appstudio-modes button:hover{background:#f3f7f5}
+.appstudio-modes button[aria-pressed=true]{background:#e3f3e9;color:#185f49;border-color:#c2e4d1}
+.appstudio-go,.appstudio-save{background:var(--green);color:white}
+.appstudio-go{border-radius:50%;width:39px;height:39px}
+.appstudio-go:disabled{background:#d7e3de;color:#53776b}
+.appstudio-go:enabled:hover,.appstudio-save:enabled:hover{background:#114838}
+.appstudio-hint{font-size:12px;line-height:1.4;text-align:center;gap:6px;max-width:680px;color:white;text-shadow:0 1px 4px #112d21;margin-top:-4px;padding:5px 12px;border-radius:12px;background:#163f34b0}
+.appstudio-inner,.appstudio-analysis{width:min(1120px,94%);margin:30px auto 0}
+.appstudio-home h3,.appstudio-analysis h2{font-weight:600;letter-spacing:-.036em;font-size:21px;line-height:1.4}
+.appstudio-home h3 small{display:inline-block;font-size:13px;vertical-align:middle;padding:1px 7px;background:var(--surface2);border-radius:6px;color:var(--muted);margin-left:4px;font-weight:500}
+.appstudio-more,.appstudio-back{color:var(--muted);gap:6px;font-size:13px;padding:5px 0}
+.appstudio-more[aria-expanded=true] svg{transform:rotate(180deg)}
+.appstudio-more:hover,.appstudio-back:hover{color:var(--fg)}
+.appstudio-examples,.appstudio-grid{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px}
+.appstudio-examples button{display:flex;text-align:left;align-items:center;gap:15px;padding:9px 15px 9px 9px;border:1px solid var(--border);border-radius:16px;transition:background .15s,transform .15s}
+.appstudio-examples button:hover{background:var(--surface2);transform:translateY(-2px)}
+.appstudio-examples button>svg{color:var(--muted);margin-left:auto}
+.appstudio-mini{width:30%;max-width:106px;flex-shrink:0;overflow:hidden;border-radius:10px}
+.appstudio-mini svg{width:100%;display:block}
+.appstudio-meta{display:flex;flex-direction:column;gap:4px;min-width:0}
+.appstudio-meta strong{font-size:15px;font-weight:600;line-height:1.45;letter-spacing:-.02em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.appstudio-meta strong svg{display:inline;margin-right:6px;vertical-align:middle;transform:rotate(35deg)}
+.appstudio-meta small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.appstudio-shelf{margin-top:33px}
+.appstudio-shelf>.appstudio-row,.appstudio-analysis .appstudio-row{flex-wrap:wrap}
+.appstudio-filters{gap:9px}
+.appstudio-filters label{border:1px solid var(--border);border-radius:9px}
+.appstudio-filters label{display:flex;align-items:center;gap:8px;height:35px;padding:0 10px;color:var(--muted)}
+.appstudio-filters input{width:130px;min-width:0;font-size:13px;color:var(--fg)}
+.appstudio-filters input:focus-visible{outline:none}
+.appstudio-filters label:focus-within{border-color:#48978c}
+.appstudio-segment{background:var(--surface2);border-radius:9px;padding:3px;gap:2px}
+.appstudio-segment button,.appstudio-filters>button,.appstudio-menu{color:var(--muted);width:32px;height:29px;border-radius:7px}
+.appstudio-segment button[aria-pressed=true],.appstudio-filters>button[aria-pressed=true]{color:var(--fg);background:var(--surface);box-shadow:0 1px 4px #0d342619}
+.appstudio-filters>button{height:35px;width:35px;border:1px solid var(--border)}
+.appstudio-filters>button[aria-pressed=true]{background:#dcf3e6;color:var(--green)}
+.appstudio-segment button:hover,.appstudio-menu:hover,.appstudio-filters>button:hover{color:var(--fg);background:var(--surface2)}
+.appstudio-grid,.appstudio-list{list-style:none;padding:0;margin-top:15px}
+.appstudio-grid li,.appstudio-list li{position:relative;min-width:0}
+.appstudio-open{display:flex;text-align:left;width:100%;align-items:stretch;gap:12px;border-radius:15px;flex-direction:column}
+.appstudio-open .appstudio-meta{padding:0 36px 0 3px}
+.appstudio-menu{position:absolute;bottom:12px;right:0}
+.appstudio-list li{border-top:1px solid var(--border);padding:10px 0}
+.appstudio-list .appstudio-open{flex-direction:row;align-items:center}
+.appstudio-list .appstudio-menu{bottom:calc(50% - 15px)}
+.appstudio-cover{display:grid;justify-items:center;align-items:start;border-radius:14px;overflow:hidden;background:#d9ede9;height:clamp(120px,15cqw,170px);padding-top:7%;color:#226653}
+.appstudio-list .appstudio-cover{height:52px;width:85px;flex-shrink:0;border-radius:7px;padding-top:6px}
+.appstudio-layout{background:white;width:79%;padding:5%;border-radius:7px 7px 0 0;box-shadow:0 6px 26px #204e431c;transition:transform .25s}
+.appstudio-open:hover .appstudio-layout{transform:translateY(-4px)}
+.appstudio-layout{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px;padding:3%}
+.appstudio-layout span{display:flex;flex-direction:column;gap:4px;justify-content:center;border-radius:4px;background:#f3f8f8;padding:8%}
+.appstudio-layout i{background:#acd5cd;height:5px;width:70%;border-radius:2px}
+.appstudio-layout i:nth-of-type(2){background:#409b8e;width:40%}
+.appstudio-layout b{border:6px solid #6acaba;border-right-color:#f1bb6a;border-top-color:#328577;border-radius:50%;width:36px;height:36px;margin:auto}
+.appstudio-layout em{display:flex;gap:4%;align-items:end;height:38px}
+.appstudio-layout em i{background:#56b6ac}
+.appstudio-layout svg{height:36px;width:100%}
+.appstudio-empty,.appstudio-wait{gap:9px;justify-content:center;border:1px dashed var(--border);border-radius:14px;color:var(--muted);padding:32px 12px;margin-top:14px;font-size:14px}
+.appstudio-empty button,.appstudio-notice button{color:var(--primary)}
+.appstudio-analysis{display:flex;flex-direction:column;gap:18px;margin-top:3px}
+.appstudio-analysis h2{font-size:32px;letter-spacing:-.045em}
+.appstudio-save{border-radius:10px;padding:11px 16px;gap:0;font-size:14px;font-weight:500}
+.appstudio-save:disabled{opacity:.48}
+.appstudio-notice{padding:15px 0}
+@container(max-width:940px){
+  .appstudio-inner,.appstudio-analysis{width:98%}
+  .appstudio-examples,.appstudio-grid{gap:10px}
+  .appstudio-examples button{gap:9px;padding:7px}
+  .appstudio-examples button>svg{display:none}
+  .appstudio-hero{background-size:auto 100%}
+  .appstudio-composer{width:min(670px,88%)}
+}
+@container(max-width:720px){
+  .appstudio-hero{padding:32px 12px 23px;gap:18px;background-size:920px 100%;background-position:67% center}
+  .appstudio-hero h2{font-size:25px;max-width:88%}
+  .appstudio-composer{width:100%;padding:14px}
+  .appstudio-composer .appstudio-row{align-items:end}
+  .appstudio-modes button{font-size:12px;padding:0 8px;gap:5px}
+  .appstudio-hint{font-size:11px}
+  .appstudio-examples{grid-template-columns:1fr}
+  .appstudio-mini{width:72px}
+  .appstudio-meta strong{font-size:14px}
+  .appstudio-examples button{gap:14px;padding-right:14px}
+  .appstudio-examples button>svg{display:block}
+  .appstudio-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .appstudio-home h3{font-size:18px}
+  .appstudio-inner{margin-top:22px}
+}
+@container(max-width:520px){
+  .appstudio-grid{grid-template-columns:1fr}
+  .appstudio-filters{width:100%}
+  .appstudio-filters label{min-width:0;flex:1}
+  .appstudio-filters input{width:100%}
+  .appstudio-modes button{height:31px}
+  .appstudio-hero h2{max-width:88%;font-size:24px}
+  .appstudio-composer textarea{margin-bottom:12px}
+  .appstudio-go{height:33px;width:33px}
+  .appstudio-modes button svg{display:none}
+}
+.appstudio-composer textarea{field-sizing:content;max-height:160px}
+.appstudio-hero h2{text-wrap:balance}
+.appstudio-list .appstudio-layout i{height:2px}
+.appstudio-list .appstudio-layout span{min-width:0;overflow:hidden}
+@container(max-width:520px){
+  .appstudio-hero{background-position:85% center}
+  .appstudio-hero h2{font-size:22px;max-width:75%}
+  .appstudio-composer .appstudio-row{position:relative}
+  .appstudio-modes{gap:5px}
+  .appstudio-modes button{font-size:11px;padding:0 6px;height:34px}
+  .appstudio-composer{padding:11px}
+}
+
+/* App của tôi · workspace for one saved analysis */
+.appstudio-analysis{--mint:color-mix(in srgb,#46ac89 10%,var(--surface))}
+.appstudio-crumb,.appstudio-tune,.appstudio-fields,.appstudio-metric button,.appstudio-breakdown button{display:flex;gap:8px;align-items:center}
+.appstudio-crumb{font-size:13px;color:var(--muted);margin-bottom:-9px}
+.appstudio-save svg{margin-right:8px}
+.appstudio-save span{white-space:pre}
+.appstudio-fields{gap:0;border:1px solid var(--border);border-radius:15px;padding:11px 0;box-shadow:0 2px 5px #19312705}
+.appstudio-fields label{padding:0 17px;display:grid;grid-template-columns:17px minmax(0,1fr) 14px;grid-template-rows:18px 21px;gap:3px 9px;align-items:center;flex:1;min-width:0;color:var(--muted);position:relative;font-size:12px}
+.appstudio-fields label+label{border-left:1px solid var(--border)}
+.appstudio-fields label svg:first-child{color:color-mix(in srgb,#409479 77%,var(--fg));grid-row:1/3;align-self:start;margin-top:2px}
+.appstudio-fields label svg:last-of-type{grid-area:1/3/3/4}
+.appstudio-fields span,.appstudio-fields select,.appstudio-tune span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.appstudio-fields select{position:absolute;inset:0;min-width:0;width:100%;height:100%;padding:21px 34px 0 43px;appearance:none;background:none;border:0;color:var(--fg);font-size:14px;font-weight:550;outline:none!important}
+.appstudio-fields option,.appstudio-fields optgroup{color:var(--fg);background:var(--surface)}
+.appstudio-fields label:focus-within{outline:2px solid #468dba;outline-offset:1px;border-radius:5px}
+.appstudio-fields label:hover select,.appstudio-fields label[data-filter=true] select{color:color-mix(in srgb,#2b9569 75%,var(--fg))}
+.appstudio-tune{display:none}
+.appstudio-report{display:grid;grid-template-columns:minmax(0,0.95fr) minmax(0,2fr);gap:18px;align-items:start}
+.appstudio-report>*{min-width:0;border-radius:19px;overflow:hidden}
+.appstudio-metric{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;align-self:stretch;gap:10px;background:linear-gradient(138deg,#0c4037,#196450 75%);color:white;padding:25px 25px 113px;overflow-wrap:anywhere}
+.appstudio-metric:after{content:"";position:absolute;inset:auto 0 0;height:130px;background:url(/studio/dusk.svg) bottom center/100% 100% no-repeat;z-index:-1}
+.appstudio-metric>div{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;font-size:15px;color:#e2f4ec}
+.appstudio-metric small{font-weight:450;background:#ffffff17;font-size:12px;white-space:nowrap;padding:4px 10px;border-radius:30px}
+.appstudio-metric strong{font-size:clamp(32px,5.3cqw,64px);font-weight:550;letter-spacing:-.048em;line-height:1.15}
+.appstudio-metric p{font-size:15px;font-weight:400;text-wrap:pretty}
+.appstudio-metric button{border-radius:20px;padding:7px 12px;font-size:13px;margin-top:5px;background:#0e3f3575;border:1px solid #ffffff4d}
+.appstudio-metric button:hover{background:#ffffff25}
+.appstudio-figure,.appstudio-breakdown{border:1px solid var(--border);border-radius:18px;padding:20px 23px}
+.appstudio-figure{display:flex;flex-direction:column;align-self:stretch;gap:12px}
+.appstudio-figure figcaption,.appstudio-analysis .appstudio-breakdown h3{font-size:17px;letter-spacing:-.022em;font-weight:600}
+.appstudio-figure figcaption{flex:1 1 160px}
+.appstudio-figure button:disabled{opacity:.38}
+.appstudio-figure button[aria-pressed=true]{color:color-mix(in srgb,#219375 75%,var(--fg))}
+.appstudio-graph{min-height:238px;display:flex;flex:1;flex-direction:column;min-width:0;max-height:420px;overflow:auto;--chart-blue:#35977b}
+.appstudio-analysis .appstudio-wait{min-height:310px}
+.appstudio-breakdown{padding-bottom:15px}
+.appstudio-breakdown button{font-size:13px;font-weight:500;color:var(--muted);padding:4px 0}
+.appstudio-breakdown button:hover{color:var(--fg)}
+.appstudio-breakdown table{width:100%;font-size:14px;margin-top:13px;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+.appstudio-breakdown th{background:var(--surface2);color:var(--muted);text-align:left;font-size:13px;font-weight:500;padding:5px 14px}
+.appstudio-breakdown th:first-child{border-radius:9px 0 0 9px;width:39%}
+.appstudio-breakdown th:last-child{border-radius:0 9px 9px 0}
+.appstudio-breakdown th button{margin-left:auto;text-align:right}
+.appstudio-breakdown td{padding:11px 14px;overflow-wrap:anywhere}
+.appstudio-breakdown tr+tr{border-top:1px solid var(--border)}
+.appstudio-breakdown tbody tr:hover{background:var(--mint)}
+.appstudio-breakdown td>div{display:flex;align-items:center;justify-content:flex-end;gap:22px;text-align:right;font-weight:550}
+.appstudio-breakdown td span{margin-right:auto;flex:1;max-width:70%;height:7px;background:var(--surface2);border-radius:8px}
+.appstudio-breakdown td i{height:100%;display:block;background:#50ab8c;border-radius:8px}
+.appstudio-breakdown p,.appstudio-notes{font-size:12px;color:var(--muted);padding-top:12px}
+.appstudio-notes{padding:0;color:var(--warn)}
+@container(max-width:940px){
+  .appstudio-fields label{padding:0 10px;grid-template-columns:minmax(0,1fr) 14px;column-gap:4px}
+  .appstudio-fields label svg:first-child{display:none}
+  .appstudio-fields label svg:last-of-type{grid-column:2}
+  .appstudio-fields select{padding-inline:10px 27px}
+  .appstudio-report{grid-template-columns:minmax(0,1fr) minmax(0,1.75fr);gap:12px}
+  .appstudio-metric,.appstudio-figure,.appstudio-breakdown{padding:16px}
+  .appstudio-metric{padding-bottom:108px}
+}
+@container(max-width:720px){
+  .appstudio-analysis{gap:14px}
+  .appstudio-analysis h2{font-size:24px;flex:1}
+  .appstudio-save{padding:9px 12px}
+  .appstudio-save span{display:none}
+  .appstudio-tune{display:flex;border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-size:13px}
+  .appstudio-tune span{margin-right:auto}
+  .appstudio-tune[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+  .appstudio-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:13px}
+  .appstudio-fields label:nth-child(odd){border:0}
+  .appstudio-fields label:last-child:nth-child(odd){grid-column:1/-1}
+  .appstudio-fields[data-open=false]{display:none}
+  .appstudio-report{grid-template-columns:minmax(0,1fr)}
+  .appstudio-metric{padding:18px;gap:6px}
+  .appstudio-metric:after{height:82px;width:225px;left:auto;mask-image:linear-gradient(to right,transparent,#000 52%)}
+  .appstudio-metric p{max-width:75%}
+  .appstudio-metric strong{font-size:38px}
+  .appstudio-figure figcaption{font-size:15px}
+  .appstudio-graph{min-height:194px}
+  .appstudio-breakdown{padding:13px}
+  .appstudio-breakdown :is(th,td){padding:8px}
+  .appstudio-breakdown td>div{gap:8px}
+}

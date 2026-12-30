@@ -23,6 +23,8 @@ import { FrameHeadProvider, isCalendarPage, isSelfFramed, useBareFrame, useFrame
 import { selectClass } from "@/components/forms/form-body";
 import { Segmented } from "@/components/ui/segmented";
 import { DatePicker } from "@/components/forms/date-picker";
+import { reportLayout } from "@/lib/report-layout";
+import { DashboardLook } from "./dashboard-look";
 import { CardView } from "./card";
 import { DetailView } from "./detail";
 import { Empty } from "./page-content";
@@ -195,6 +197,9 @@ export function ScreenView({
   );
   // dashboard tự dựng: bộ lọc nằm cùng hàng tên (cột lọc riêng cho 1–4 ô bỏ trống cả chiều cao màn, đẩy số sang phải)
   const dash = page?.kind === "card" && !!page.dash;
+  const appDashboard = dash && spec.query === "apps.open";
+  const lookKey = appDashboard && desk.manifest && typeof filters.app_id === "string"
+    ? `barista-layout:${desk.manifest.tenant.id}:${desk.manifest.user.id}:${filters.app_id}` : null;
   const side = !dash && spec.query !== "apps.open" && !!spec.filters_side && spec.filters.some((f) => !f.group);
   const head = useFrameHead();
   const tools = head?.tools ?? null;
@@ -319,6 +324,11 @@ export function ScreenView({
     <button key="clear" type="button" onClick={() => setFilters(clearedFilters(spec, filters, page && "tabs" in page ? page.tabs?.param : undefined))}
             className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
   ) : null;
+  const card = page?.kind === "card" ? (
+    <CardView page={page} onChanged={changed} head={head} tabs={dash ? pageTabs : undefined}
+              controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}
+              onAskEdit={dash && showAsk && spec.ask?.app_id ? askNow : undefined} />
+  ) : null;
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {headTools}
@@ -342,11 +352,7 @@ export function ScreenView({
       {dash ? null : pageTabs}
       {cardExport && excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
       {cardExport && excelAt === "row" ? <div className="flex justify-end">{exportButton}</div> : null}
-      {page?.kind === "card" ? (
-        <CardView page={page} onChanged={changed} head={head} tabs={dash ? pageTabs : undefined}
-                  controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}
-                  onAskEdit={dash && showAsk && spec.ask?.app_id ? askNow : undefined} />
-      ) : null}
+      {appDashboard ? <DashboardLook suggested={reportLayout(page)?.kind} key={lookKey} storageKey={lookKey}>{card}</DashboardLook> : card}
       {table ? (
         <>
           {/* khối đầu bảng: "chọn mức" và CẢNH BÁO (kèm nút việc nên làm) — trước đây khối cảnh báo bị bỏ qua lặng lẽ nên nút trên đó không bao giờ hiện (rà UI 20/11) */}

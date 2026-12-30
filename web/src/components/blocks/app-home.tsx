@@ -1,64 +1,296 @@
 "use client";
 
-import { ArrowUp, Ellipsis, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
-import { SfIcon } from "@/components/icons";
-import { actionClass } from "@/components/primitives";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  ChevronDown,
+  ChartNoAxesCombined,
+  Ellipsis,
+  FileChartColumn,
+  LayoutDashboard,
+  LayoutGrid,
+  List,
+  LockKeyhole,
+  Pencil,
+  Pin,
+  PinOff,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useChat } from "@/components/desk/chat-context";
 import { useDesk } from "@/components/desk/desk-context";
+import { api } from "@/lib/api";
 import * as fmt from "@/lib/format";
-import type { AppTile, PromptData, Tile } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import type { AppTile, CardPage, PromptData, Tile } from "@/lib/types";
+import { StudioAnalysis } from "./studio-analysis";
+import { fold, startAnalysis, type Analysis, type Catalog } from "./studio-model";
+import { SampleCover, SavedCover } from "./studio-covers";
+import "./studio.css";
 
-/** Màn chính của App của tôi: nói muốn app gì ở ô lớn (hoặc bấm một gợi ý) ⇒ mở trình tạo app với đúng câu đó; dưới là các app đã có. */
-export function PromptBlock({ b }: { b: PromptData }) {
+type HomeProps = {
+  b: PromptData;
+  items: Tile[];
+  onChanged?: () => void;
+  renderPreview: (p: CardPage) => React.ReactNode;
+};
+
+export function AppHome({ b, items, onChanged, renderPreview }: HomeProps) {
   const chat = useChat();
-  const [text, setText] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [current, setCurrent] = useState("dashboard");
+  const [expanded, setExpanded] = useState(false);
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [analysis, setAnalysis] = useState<Analysis>();
   const box = useRef<HTMLTextAreaElement>(null);
-  const ready = !!text.trim() && !b.off && !chat.live;
-  const go = () => { if (ready) chat.openBuilder({ prompt: text.trim() }); };
+  const home = useRef<HTMLDivElement>(null);
+  const text = drafts[current] ?? "";
+  const ready = text.trim().length >= 2 && !b.off && !chat.live;
+  useEffect(() => {
+    let live = true;
+    api
+      .queryRaw<Catalog>("apps.catalog")
+      .then((data) => {
+        const datasets = data.datasets.filter((d) => Object.keys(d.dims).length && Object.keys(d.measures).length);
+        if (live) setCatalog({ ...data, datasets });
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  function submit() {
+    if (!ready) return;
+    const prompt = current === "report"
+      ? "Tạo báo cáo nội bộ theo yêu cầu dưới đây. Có bộ lọc thời gian, chỉ tiêu tổng hợp, so sánh theo kỳ và bảng chi tiết khi nguồn cho phép.\n" + text.trim()
+      : text.trim();
+    chat.openBuilder({ prompt });
+  }
+  function choose(key: string, sample?: string) {
+    setCurrent(key);
+    if (sample !== undefined) setDrafts((d) => ({ ...d, [key]: sample }));
+    box.current?.focus({ preventScroll: true });
+    home.current?.scrollIntoView({ block: "start" });
+  }
+  const sources = catalog?.datasets ?? [];
+  const source = sources.find((d) => d.dims.source && d.dims.source.values) ?? sources[0];
+  function inspect(ds: typeof source) {
+    setAnalysis(startAnalysis(ds));
+    home.current?.scrollIntoView({ block: "start" });
+  }
+  const kinds = [
+    { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
+    { key: "report", label: "Báo cáo", Icon: FileChartColumn },
+  ];
+  const dashboards = b.ideas.map((brief) => ({
+    type: "dashboard",
+    title: brief.split(":")[0],
+    label: kinds[0].label,
+    key: "dashboard",
+    brief,
+  }));
+  if (!dashboards.length)
+    dashboards.push({
+      type: "dashboard",
+      title: "Tổng quan hoạt động",
+      label: "Dashboard",
+      key: "dashboard",
+      brief: "Dựng dashboard tổng quan từ dữ liệu tôi được xem, có bộ lọc thời gian, chỉ số chính và xu hướng theo tháng.",
+    });
+  const studies = sources
+    .slice()
+    .sort((a, b) => Number(b === source) - Number(a === source))
+    .map((ds) => {
+      const choice = startAnalysis(ds);
+      return { type: "analysis", title: ds.title + " theo " + ds.dims[choice.by].label.toLocaleLowerCase("vi"), label: "Phân tích", ds };
+    });
+  const report = {
+    type: "report", key: "report", label: "Báo cáo",
+    title: source ? source.title + " theo kỳ" : "Tổng kết tháng",
+    brief: source ? "Tổng hợp " + source.title + " tháng này, so sánh với tháng trước và cho xem chi tiết."
+      : "Tổng kết hoạt động tháng này, so sánh theo tuần và liệt kê các mục cần xem lại.",
+  };
+  const examples = [dashboards[0], report, ...studies.slice(0, 1), ...dashboards.slice(1), ...studies.slice(1)]
+    .filter((e) => !b.off || e.type === "analysis");
   return (
-    <section className="mx-auto flex w-full max-w-[760px] flex-col gap-4 pt-6 pb-4 min-[980px]:pt-12" aria-label={b.title}>
-      <h2 className="t20 text-center">{b.title}</h2>
-      <div className={cn("flex flex-col gap-2 rounded-[18px] border border-border bg-surface p-3 focus-within:border-primary", b.off && "opacity-60")}>
-        <textarea ref={box} id="app-prompt" rows={3} value={text} disabled={b.off} maxLength={1500} aria-label={b.title} placeholder={b.placeholder}
-                  onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); go(); } }}
-                  className="t16 w-full resize-none bg-transparent px-1.5 pt-1 font-normal outline-none placeholder:text-muted-foreground" />
-        <div className="flex items-center justify-between gap-3">
-          <p className="t12 min-w-0 px-1.5 text-muted-foreground">{b.note}</p>
-          <button type="button" className={cn(actionClass("primary"), "shrink-0 rounded-full")} disabled={!ready} onClick={go}>
-            {b.submit}<ArrowUp className="size-4" aria-hidden />
-          </button>
-        </div>
-      </div>
-      {b.ideas.length && !b.off ? (
-        <ul className="flex flex-col" aria-label="Gợi ý">
-          {b.ideas.slice(0, 4).map((t) => (
-            <li key={t} className="border-b border-hairline last:border-0">
-              {/* điền vào ô để sửa thêm rồi mới tạo — không chạy ngay */}
-              <button type="button" onClick={() => { setText(t); box.current?.focus(); }}
-                      className="t14 flex w-full items-center gap-2.5 rounded-md px-2.5 py-2.5 text-left text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                <Plus className="size-4 shrink-0" aria-hidden /><span className="min-w-0">{t}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
+    <div ref={home} className="appstudio-home">
+      {analysis && catalog ? (
+        <StudioAnalysis
+          catalog={catalog}
+          initial={analysis}
+          back={() => setAnalysis(undefined)}
+          changed={onChanged}
+          render={renderPreview}
+        />
+      ) : (
+        <>
+          <section className="appstudio-hero" aria-label={b.title}>
+            <h2>Hôm nay bạn muốn tạo app gì?</h2>
+            <div className="appstudio-composer">
+              <textarea
+                id="app-prompt"
+                aria-label={b.title}
+                rows={2}
+                value={text}
+                disabled={b.off}
+                maxLength={1500}
+                placeholder={
+                  b.off ? b.note : current === "report" ? "Bạn cần báo cáo gì, cho kỳ nào? Ví dụ “So sánh doanh số hai quý gần nhất…”"
+                    : "Mô tả dashboard bạn muốn tạo, ví dụ “Theo dõi doanh số theo từng chi nhánh…”"
+                }
+                onChange={(e) => setDrafts({ ...drafts, [current]: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+              <div className="appstudio-row">
+                <div className="appstudio-modes">
+                  {kinds.map(({ key, label, Icon }) => {
+                    return (
+                      <button key={key} aria-pressed={current === key} disabled={b.off} onClick={() => choose(key)}>
+                        <Icon size={16} />
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {source && (
+                    <button title="Mở phân tích nhanh từ dữ liệu Barista" onClick={() => inspect(source)}>
+                      <ChartNoAxesCombined size={17} />
+                      Phân tích
+                    </button>
+                  )}
+                </div>
+                <button className="appstudio-go" onClick={submit} disabled={!ready} aria-label={b.submit} title={b.submit}>
+                  <ArrowUp size={21} />
+                </button>
+              </div>
+            </div>
+            <div className="appstudio-hint">
+              <LockKeyhole size={13} />
+              {b.off ? "Bạn vẫn mở được các app đã lưu." : "App nội bộ · Chỉ bạn thấy app mới. Dữ liệu theo quyền của bạn."}
+            </div>
+          </section>
+          <div className="appstudio-inner">
+            {failed && (
+              <p className="appstudio-notice">
+                Chưa tải được nguồn phân tích.{" "}
+                <button
+                  onClick={() => {
+                    setFailed(false);
+                    setAttempt((a) => a + 1);
+                  }}
+                >
+                  Thử lại
+                </button>
+              </p>
+            )}
+            {examples.length > 0 && (
+              <section className="appstudio-samples">
+                <div className="appstudio-row">
+                  <h3>Bắt đầu từ mẫu</h3>
+                  {examples.length > 3 && (
+                    <button className="appstudio-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                      {expanded ? "Thu gọn" : "Xem tất cả"}
+                      <ChevronDown size={16} />
+                    </button>
+                  )}
+                </div>
+                <div className="appstudio-examples">
+                  {(expanded ? examples : examples.slice(0, 3)).map((e, i) => (
+                    <button key={e.type + i} onClick={() => ("ds" in e ? inspect(e.ds) : choose(e.key, e.brief))}>
+                      <SampleCover type={e.type} index={i} />
+                      <span className="appstudio-meta">
+                        <strong>{e.title}</strong>
+                        <small>{e.label}</small>
+                      </span>
+                      <ArrowUpRight size={17} />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            <AppTiles title="App của tôi" items={items} onChanged={onChanged} />
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
-export function AppTiles({ title, items, onChanged }: { title: string; items: Tile[]; onChanged?: () => void }) {
-  const apps = items.flatMap((t) => (t.app ? [{ tile: t, app: t.app }] : []));
-  if (!apps.length) return null;
+type ShelfProps = { title: string; items: Tile[]; onChanged?: () => void };
+
+export function AppTiles({ title, items, onChanged }: ShelfProps) {
+  const [query, setQuery] = useState("");
+  const [pins, setPins] = useState(false);
+  const [list, setList] = useState(false);
+  const apps = items.flatMap((tile) => (tile.app ? [{ tile, app: tile.app }] : []));
+  const shown = apps.filter(
+    ({ tile, app }) =>
+      (!pins || app.pinned) && fold([tile.title, tile.subtitle, tile.badge, "Dashboard"].join(" ")).includes(fold(query)),
+  );
   return (
-    <section className="mx-auto flex w-full max-w-[760px] flex-col gap-3 pb-6">
-      <h3 className="t16">{title}</h3>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
-        {apps.map(({ tile, app }) => <AppCard key={app.key} tile={tile} app={app} onChanged={onChanged} />)}
-      </ul>
+    <section className="appstudio-shelf">
+      <div className="appstudio-row">
+        <h3>
+          {title} <small>{apps.length}</small>
+        </h3>
+        {apps.length > 0 && (
+          <div className="appstudio-filters">
+            <label>
+              <Search size={15} />
+              <input aria-label="Tìm app" placeholder="Tìm app" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && (
+                <button onClick={() => setQuery("")} aria-label="Xóa tìm kiếm">
+                  <X size={14} />
+                </button>
+              )}
+            </label>
+            <button aria-label="Chỉ hiện app đã ghim" title="Đã ghim" aria-pressed={pins} onClick={() => setPins(!pins)}>
+              <Pin size={16} />
+            </button>
+            <div className="appstudio-segment">
+              <button aria-pressed={!list} title="Dạng lưới" aria-label="Dạng lưới" onClick={() => setList(false)}>
+                <LayoutGrid size={16} />
+              </button>
+              <button aria-pressed={list} title="Dạng danh sách" aria-label="Dạng danh sách" onClick={() => setList(true)}>
+                <List size={17} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      {shown.length ? (
+        <ul className={list ? "appstudio-list" : "appstudio-grid"}>
+          {shown.map(({ tile, app }) => (
+            <AppCard key={app.key} app={app} tile={tile} onChanged={onChanged} />
+          ))}
+        </ul>
+      ) : (
+        <div className="appstudio-empty">
+          <Sparkles size={19} />
+          {apps.length ? "Không có app phù hợp." : "App bạn tạo sẽ xuất hiện ở đây."}
+          {!!apps.length && (
+            <button
+              onClick={() => {
+                setPins(false);
+                setQuery("");
+              }}
+            >
+              Bỏ lọc
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -72,56 +304,47 @@ function AppCard({ tile, app, onChanged }: { tile: Tile; app: AppTile; onChanged
     else if (tile.open) desk.openPage(tile.open.query, tile.open.input, tile.title);
   };
   return (
-    <li className="group relative flex min-w-0 flex-col gap-2.5">
-      <button type="button" onClick={open} aria-label={`Mở app ${tile.title}`}
-              className="absolute inset-0 z-0 rounded-[16px] outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-      <div className="pointer-events-none h-[132px] overflow-hidden rounded-[16px] bg-surface2 p-3.5 transition-colors group-hover:bg-primary/10"><Sketch blocks={app.sketch} icon={app.icon} /></div>
-      <div className="flex items-start gap-1.5 pl-1">
-        <div className="pointer-events-none min-w-0 flex-1">
-          <p className="t14m flex items-center gap-1.5"><span className="truncate">{tile.title}</span>{app.pinned ? <Pin className="size-3 shrink-0 text-muted-foreground" fill="currentColor" aria-label="Đã ghim" /> : null}</p>
-          <p className="t12 truncate text-muted-foreground">{[tile.badge, tile.subtitle, app.at ? `sửa ${fmt.date(app.at)}` : ""].filter(Boolean).join(" · ")}</p>
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger className="relative z-10 grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Thao tác với ${tile.title}`}>
-            <Ellipsis className="size-4" aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuGroup>
-              <DropdownMenuItem onClick={() => chat.openBuilder({ appId: app.id })}><Pencil className="size-4" aria-hidden />Sửa app</DropdownMenuItem>
-              {app.actions.map((a) => (
-                <DropdownMenuItem key={a.command} variant={a.style === "destructive" ? "destructive" : "default"}
-                                  onClick={() => desk.openForm(a, { onDone: () => { onChanged?.(); void desk.reloadManifest(); } })}>
-                  {a.style === "destructive" ? <Trash2 className="size-4" aria-hidden /> : app.pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{a.title}</DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+    <li>
+      <button onClick={open} className="appstudio-open" aria-label={`Mở app ${tile.title}`}>
+        <SavedCover app={app} />
+        <span className="appstudio-meta">
+          <strong>
+            {app.pinned && <Pin size={13} fill="currentColor" aria-label="Đã ghim" />}
+            {tile.title}
+          </strong>
+          <small>{[tile.badge || "Dashboard", tile.subtitle, app.at && fmt.date(app.at)].filter(Boolean).join(" · ")}</small>
+        </span>
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger className="appstudio-menu" aria-label={`Thao tác với ${tile.title}`}>
+          <Ellipsis size={18} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => chat.openBuilder({ appId: app.id })}>
+              <Pencil size={16} />
+              Sửa app
+            </DropdownMenuItem>
+            {app.actions.map((a) => (
+              <DropdownMenuItem
+                key={a.command}
+                variant={a.style === "destructive" ? "destructive" : "default"}
+                onClick={() =>
+                  desk.openForm(a, {
+                    onDone: () => {
+                      onChanged?.();
+                      void desk.reloadManifest();
+                    },
+                  })
+                }
+              >
+                {a.style === "destructive" ? <Trash2 size={16} /> : app.pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                {a.title}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </li>
   );
-}
-
-/** Hình thu nhỏ vẽ theo bố cục thật của trang đầu (loại khối + bề rộng), không có số liệu. App chưa có khối ⇒ biểu tượng của app. */
-function Sketch({ blocks, icon }: { blocks: AppTile["sketch"]; icon: string }) {
-  if (!blocks.length) return <div className="grid h-full place-items-center text-muted-foreground"><SfIcon name={icon} className="size-8" /></div>;
-  return (
-    <div className="grid grid-cols-12 gap-1.5" aria-hidden>
-      {blocks.map((b, i) => (
-        <div key={i} className="min-w-0 rounded-[6px] bg-surface p-1.5" style={{ gridColumn: `span ${b.w} / span ${b.w}` }}><Piece kind={b.kind} /></div>
-      ))}
-    </div>
-  );
-}
-
-const BARS = [45, 70, 55, 90, 65, 80, 50, 75];
-function Piece({ kind }: { kind: string }) {
-  if (kind === "kpi" || kind === "source_kpis")
-    return <div className="flex flex-col gap-1"><span className="h-1 w-1/2 rounded-full bg-foreground/15" /><span className="h-2 w-3/4 rounded-full bg-primary/60" /></div>;
-  if (kind === "table")
-    return <div className="flex flex-col gap-1.5">{[90, 75, 85, 60].map((w) => <span key={w} className="h-1 rounded-full bg-foreground/15" style={{ width: `${w}%` }} />)}</div>;
-  if (kind === "pie" || kind === "donut")
-    return <div className="grid h-12 place-items-center"><span className="size-10 rounded-full border-[7px] border-primary/25 border-t-primary/70 border-r-primary/70" /></div>;
-  if (kind === "line" || kind === "area")
-    return <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-12 w-full text-primary"><path d="M0 32 L18 24 L36 28 L56 12 L76 18 L100 5" fill="none" stroke="currentColor" strokeOpacity={0.7} strokeWidth={2} vectorEffect="non-scaling-stroke" /></svg>;
-  return <div className="flex h-12 items-end gap-1">{BARS.map((h, i) => <span key={i} className="min-w-0 flex-1 rounded-t-[2px] bg-primary/45" style={{ height: `${h}%` }} />)}</div>;
 }

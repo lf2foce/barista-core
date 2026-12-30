@@ -1,0 +1,67 @@
+.labeled-plot {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 194px;
+  overflow-x: auto;
+}
+.plot-bars {
+  display: flex;
+  flex: 1;
+  position: relative;
+  min-width: min-content;
+  gap: 7px;
+  padding-top: 27px;
+  margin-bottom: 39px;
+  border-bottom: 1px solid var(--border);
+}
+.plot-bars::before {
+  content: "";
+  position: absolute;
+  inset: 27px 0 0;
+  background: repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px 25%);
+  mask-image: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 8px);
+}
+.plot-bar {
+  flex: 1;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  position: relative;
+  min-width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+.plot-bar > span:first-child {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: min(60%, 68px);
+  border-radius: 9px 9px 0 0;
+  background: linear-gradient(var(--bar-light,#71c5a8), var(--bar-pale,#b0e3cb));
+}
+.plot-bar > span[data-strong=true] {background: linear-gradient(var(--bar-deep,#12644e),var(--bar-mid,#369e7b))}
+.plot-bar b {position:absolute;bottom:calc(100% + 4px);font-size:13px;font-weight:600;white-space:nowrap}
+.plot-bar > span:last-child {position:absolute;top:calc(100% + 9px);width:100%;text-align:center;font-size:12px;color:var(--muted-foreground);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button.plot-bar {cursor:pointer;outline-offset:-2px}
+button.plot-bar:hover > span:first-child {filter:saturate(1.5) brightness(.9)}
+button.plot-bar[aria-pressed=true] > span:last-child {font-weight:650;color:var(--foreground)}
+.plot-values {flex:1; max-height:320px; overflow:auto; font-size:13px; font-variant-numeric:tabular-nums}
+.plot-values table {width:100%; text-align:right}
+.plot-values th, .plot-values td {padding:8px; border-bottom:1px solid var(--border); white-space:nowrap}
+.plot-values thead {background:var(--surface);position:sticky;top:0}
+.plot-values th {font-weight:500}
+.plot-values th:first-child {text-align:left}
+.plot-values tr[data-picked=true] {background:var(--look-tint)}
+.plot-values button, .plot-tools button {color:var(--look-ink);cursor:pointer}
+.plot-values button:hover, .plot-tools button:hover {text-decoration:underline}
+.plot-tools {margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.plot-tools button {display:flex;align-items:center;gap:6px;font-size:12px;font-weight:550;padding:5px 9px;border-radius:7px;background:var(--look-tint);overflow-wrap:anywhere}
+.plot-tools button:last-child {margin-left:auto}
+@container (max-width: 480px) {
+  .plot-bars {gap:4px;margin-bottom:45px}
+  .plot-bar {min-width:50px}
+  .plot-bar b {font-size:11px}
+  .plot-bar > span:last-child {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:11px;overflow-wrap:anywhere}
+  .plot-bar > span:first-child {border-radius:6px 6px 0 0}
+}

@@ -9,6 +9,8 @@ import { chartBodyHeight, hasChartData, type ChartData } from "@/lib/chart";
 import { cn } from "@/lib/utils";
 import { ClampNote } from "@/components/clamp-note";
 import { ChartBody } from "./lazy";
+import { ExplorerPlot, LabeledPlot } from "./chart-plot";
+import { useDashboardLook } from "../pages/dashboard-look";
 
 // Khung thẻ biểu đồ: vẽ ngay (tiêu đề, ghi chú, nguồn). Phần vẽ Recharts nặng ở chart-body.tsx, tải theo nhu cầu (lazy.tsx) — giữ sẵn chỗ
 // bằng chiều cao của biểu đồ để thẻ không nhảy khi vẽ xong.
@@ -33,8 +35,9 @@ export function ChartGrid({ blocks, onChanged }: { blocks: (ChartData & { edit?:
 }
 
 export function ChartCard({ block }: { block: ChartData & { source?: BlockSource; why?: string; edit?: ActionSpec } }) {
+  const look = useDashboardLook();
   return (
-    <figure className="group/why flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
+    <figure className="report-chart group/why flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4" aria-label={block.title || "Biểu đồ"}>
       {block.title || block.why ? (
         <div className="flex min-w-0 items-start gap-2">
           {block.title ? <figcaption className="t14m min-w-0 flex-1">{block.title}</figcaption> : <span className="flex-1" />}
@@ -43,7 +46,8 @@ export function ChartCard({ block }: { block: ChartData & { source?: BlockSource
       ) : null}
       {hasChartData(block) ? (
         <div className="flex min-w-0 flex-1 flex-col" style={{ minHeight: chartBodyHeight(block) }}>
-          <ChartBody block={block} />
+          {look === "explore" ? <ExplorerPlot chart={block} /> :
+            look === "brief" ? <LabeledPlot chart={block} /> : <ChartBody block={block} />}
         </div>
       ) : (
         <p className="t12 flex min-h-[88px] flex-1 items-center justify-center gap-1.5 text-muted-foreground">

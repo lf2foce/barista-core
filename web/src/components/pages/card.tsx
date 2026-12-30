@@ -38,8 +38,11 @@ import { shownKpis } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { applies, openInput } from "@/lib/form";
 import type { ActionSpec, Kpi, Question, Row, TablePage } from "@/lib/types";
-import { AppTiles, PromptBlock } from "@/components/blocks/app-home";
+import { AppHome, AppTiles } from "@/components/blocks/app-home";
 import { EditFrame } from "./edit-block";
+import { reportLayout } from "@/lib/report-layout";
+import { ReportCanvas } from "./report-canvas";
+import { useDashboardLook } from "./dashboard-look";
 import { DashHead, EditMenu } from "./dash-head";
 import { ResponsiveGrid } from "./responsive-grid";
 import { ClampNote } from "@/components/clamp-note";
@@ -179,6 +182,8 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   const chat = useChat();
   const tools = head?.tools ?? null;
   const dash = !!page.dash;
+  const look = useDashboardLook();
+  const plan = look ? reportLayout(page) : undefined;
   // bộ lọc đứng ngay đầu dashboard ⇒ không đọc lại chúng thành câu phụ đề
   useFrameSub(tools ? head : null, dash && controls ? (page.dash?.note ?? null) : page.subtitle);
 
@@ -226,6 +231,12 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
       />
     );
   }
+  const prompt = page.blocks.find(b => b.type === "prompt");
+  if (prompt && page.blocks.every(b => b.type === "prompt" || (b.type === "tiles" && b.style === "apps"))) {
+    const shelf = page.blocks.find(b => b.type === "tiles");
+    return <AppHome b={prompt} items={shelf?.items ?? []} onChanged={onChanged}
+                    renderPreview={answer => <CardView page={answer} />} />;
+  }
   // Lịch (0240): khối tự vẽ thanh điều hướng + lưới giờ — chiếm trọn thẻ
   const calendar = page.blocks.find((b) => b.type === "calendar");
   if (calendar?.type === "calendar") return <CalendarBlock block={calendar} onChanged={onChanged} />;
@@ -268,7 +279,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   const top = dash ? (
     <>
       {tools && editMenu ? createPortal(editMenu, tools) : null}
-      <DashHead page={page} title={!tools} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
+      <DashHead page={page} summary={!plan} title={!tools} controls={controls} buttons={<>{pageButtons}{tools ? null : editMenu}{removeButtons}</>} tabs={tabs} />
     </>
   ) : (
     <>
@@ -297,15 +308,19 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   );
   const content = (
     <SourcesGathered value={dash}>
-    <div className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
+    <div data-report={dash ? look : undefined} className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
       {top}
-      {segments(page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
+      {plan ? (
+        <ReportCanvas page={page} plan={plan} onChanged={onChanged} render={(b) =>
+          <EditFrame edit={b.edit} onChanged={onChanged}>{b.type === "chart" ? <ChartCard block={b} /> : blockView(0, { ...b, edit: undefined })}</EditFrame>
+        } />
+      ) : segments(page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
         if (solo) return <EditFrame key={i} edit={solo.edit} onChanged={onChanged}><ChartCard block={solo} /></EditFrame>;
         if (row) {
           // hàng chỉ gồm ô số ⇒ xếp bằng flex-wrap (mỗi ô ≥ 170px): hẹp thì xuống hàng, KHÔNG cắt số / nhãn; hàng có biểu đồ ⇒ lưới 12 cột
           if (row.every((c) => c.block.type === "kpis")) {
             return (
-              <div key={i} className={cn("flex flex-wrap gap-3 [&>*]:flex-1", dash ? "[&>*]:min-w-[136px]" : "[&>*]:min-w-[170px]")}>
+              <div key={i} data-metrics={i === 0 ? "lead" : "row"} className={cn("flex flex-wrap gap-3 [&>*]:flex-1", dash ? "[&>*]:min-w-[136px]" : "[&>*]:min-w-[170px]")}>
                 {row.map(({ index, block: cell }) => <div key={index} className="flex flex-col [&>*]:flex-1">{blockView(index, cell)}</div>)}
               </div>
             );
@@ -327,7 +342,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
       {dash ? (
         <footer className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <SourcesLine blocks={page.blocks} />
-          {page.open.map((o, i) => (
+          {plan?.kind !== "work" && page.open.map((o, i) => (
             <button key={i} type="button" className="t12m rounded text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => desk.openPage(o.query, o.input, o.title)}>
               {o.title ?? o.query}
             </button>
@@ -380,7 +395,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </Section>
             );
           case "prompt":
-            return <PromptBlock key={i} b={b} />;
+            return <AppHome key={i} b={b} items={[]} onChanged={onChanged} renderPreview={answer => <CardView page={answer} />} />;
           case "tiles":
             return b.style === "apps" ? <AppTiles key={i} title={b.title} items={b.items} onChanged={onChanged} /> : (
               <Section key={i} title={b.title}>
@@ -437,7 +452,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
             }
             if (dash) {   // cùng khung với biểu đồ ⇒ cả trang một nhịp
               return (
-                <section key={i} className="flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4">
+                <section key={i} className="report-detail flex min-w-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-4">
                   {b.page.title ? <h3 className="t14m">{b.page.title}</h3> : null}
                   <TableBlock page={b.page} onChanged={onChanged} bare />
                   <SourceLine source={b.source} />
