@@ -131,10 +131,9 @@ async def ran(pairs: Iterable[tuple[UUID, str]]) -> None:
 
 
 def held_subscribers() -> tuple[list[str], list[str]]:
-    """Hai mảng song song (tên bên nghe, việc nền của nó) cho MỌI bên nghe thuộc một việc nền — kể cả tên cũ đã đổi (``registry.REPLACED``: việc giao dưới tên
-    cũ do bên nghe mới xử lý). Tham số của ``HELD_DELIVERIES_SQL``."""
+    """Hai mảng song song (tên bên nghe, việc nền của nó) cho MỌI bên nghe thuộc một việc nền. Tham số của
+    ``HELD_DELIVERIES_SQL``."""
     pairs = {name: sub.background for name, sub in registry.SUBSCRIBERS.items() if sub.background}
-    pairs |= {old: pairs[new] for old, new in registry.REPLACED.items() if new in pairs and old not in registry.SUBSCRIBERS}
     names = sorted(pairs)
     return names, [pairs[n] for n in names]
 

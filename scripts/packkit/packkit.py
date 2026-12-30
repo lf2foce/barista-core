@@ -184,25 +184,6 @@ def permission_check(pack: Path, pkg: str, meta: dict, r: Report) -> None:
     r.ok(f"quyền khai: {shown}; họ thao tác hệ thống (m.consumes): {', '.join(families) or 'không'}")
 
 
-def deprecated_names(src: Path, surface: dict) -> list[str]:
-    """Tên của ``barista.api`` gói đang dùng mà lõi đã đánh dấu sắp bỏ (``api_surface.json`` → ``deprecated``) — kèm thứ thay và ngày sớm nhất bị bỏ."""
-    gone = surface.get("deprecated", {})
-    out: list[str] = []
-    for f in sorted(src.rglob("*.py")):
-        try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            names = [a.name for a in node.names] if isinstance(node, ast.ImportFrom) and node.module == "barista.api" else []
-            names += [node.attr] if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "api" else []
-            for n in names:
-                if n in gone:
-                    d = gone[n]
-                    out.append(f"{f.name}:{getattr(node, 'lineno', 0)}: barista.api.{n} sắp bỏ (từ {d['since']}) — dùng {d['use']}; bỏ sớm nhất {d['remove_after']}, ở bản {d['remove_in']}")
-    return out
-
-
 # ───────────────────────────────────────────────────────────── new
 
 def _core_keys() -> set[str]:
@@ -419,7 +400,6 @@ def _copy_pack(src: Path, dest: Path, worktree: bool, r: Report) -> None:
 
 def _pyright_config(pack: Path, core_be: Path) -> None:
     """``pyrightconfig.json`` trong BẢN CHÉP (đè ``[tool.pyright]``): giữ cấu hình của gói, chỉ trỏ lại đường tới ``backend/`` của lõi sạch."""
-    import json
 
     meta = tomllib.loads((pack / "pyproject.toml").read_text(encoding="utf-8"))
     cfg = dict(meta.get("tool", {}).get("pyright", {}))
@@ -468,9 +448,6 @@ def check(pack: Path, core_ref: str, worktree: bool, extra: list[Path], keep: bo
         info = static_check(mine, api, r)
         if info is None:
             return _summary(r, "?")
-        surface = json.loads((core_be / "tests/api_surface.json").read_text(encoding="utf-8"))
-        for w in deprecated_names(mine / "src" / info["pkg"], surface):
-            r.warn(w)
 
         step("2. Môi trường lõi + cài gói + nạp")
         code, out = run(["uv", "sync", "--frozen", "-q"], cwd=core_be, env=env)

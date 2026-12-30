@@ -75,7 +75,7 @@ Lệnh không sửa gì ở máy bạn: nó dựng lõi sạch (`git archive`) t
 
 | Bước | Kiểm |
 |---|---|
-| 1. Đọc tĩnh | `pyproject.toml`: tên `barista-pack-*`, version `X.Y.Z`, đúng MỘT điểm vào `barista.packs`, `requires-core` chứa `barista.api` của lõi, có `-p tests.conftest`; quyền khai khớp quyền mã dùng, mã chạy chỉ dùng thư viện cho phép (mục dưới); tên `barista.api` sắp bỏ (chú ý); `Pack("<khoá>", tên, mô tả, kind=…)` viết bằng chuỗi chữ; migration nằm trong `migrations/<khoá>/` và dòng đầu là `-- module: …`; có `tests/test_*.py` |
+| 1. Đọc tĩnh | `pyproject.toml`: tên `barista-pack-*`, version `X.Y.Z`, đúng MỘT điểm vào `barista.packs`, `requires-core` chứa `barista.api` của lõi, có `-p tests.conftest`; quyền khai khớp quyền mã dùng, mã chạy chỉ dùng thư viện cho phép (mục dưới); `Pack("<khoá>", tên, mô tả, kind=…)` viết bằng chuỗi chữ; migration nằm trong `migrations/<khoá>/` và dòng đầu là `-- module: …`; có `tests/test_*.py` |
 | 2. Nạp | cài gói vào môi trường lõi sạch, nạp bằng loader của lõi, import mọi module con. Tên ngoài `barista.api`, hay `Pack` / `Module` khai sai, đều lỗi ở bước này |
 | 3. Gói | ruff, pyright, pytest của gói |
 | 4. Luật của lõi | các test cấu trúc của lõi (`backend/tests/pack_guards.txt`) chạy lại với gói đã cài: không SQL sang schema khác, gọi gói khác đúng cách, múi giờ, mã người, hợp đồng quyền hệ thống, chỉ import bề mặt công bố |
@@ -112,8 +112,8 @@ permissions = ["network"]   # [] nếu không cần quyền nào
 ## Lõi đổi `barista.api` thế nào
 
 - Chỉ thêm ⇒ tăng số giữa (`2.0` → `2.1`). Gói khai `requires-core = ">=2.0,<3"` chạy tiếp trên mọi bản `2.x` sau.
-- Bỏ hay đổi tên một thứ: đánh dấu trước ở `backend/tests/api_surface.json` → `deprecated` (dùng gì thay, ngày sớm nhất bị bỏ). Tên vẫn chạy ít nhất
-  **90 ngày** và chỉ bị bỏ ở **bản lớn kế tiếp** (`2.0.0`). `pack.sh check` báo chú ý khi gói còn dùng tên đã đánh dấu, kèm thứ thay.
+- Bỏ hay đổi tên một thứ (giai đoạn chưa mở chợ gói, từ 30/12/2026): lõi bỏ thẳng, không giữ bản cũ song song. Trước khi bỏ, bên lõi tìm chỗ dùng ở mọi gói, kể cả gói
+  đối tác, báo cho đối tác kèm cách thay. Ghi chú từng phiên bản nằm ở `backend/src/barista/api/__init__.py`. `pack.sh check` với bản lõi mới báo lỗi ngay ở chỗ gói dùng thứ đã bỏ.
 
 ## 5. Gửi lên bản cài
 

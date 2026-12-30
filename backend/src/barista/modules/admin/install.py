@@ -127,7 +127,6 @@ async def _blockers(ctx: Ctx, pack: str) -> list[str]:
     out: list[str] = []
     # lõi: phản ứng của gói với sự kiện ĐÃ xảy ra mà chưa chạy (vd lập hoá đơn phí sau khi ký) — tắt lúc này là mất nghiệp vụ
     mine = [name for name, sub in registry.SUBSCRIBERS.items() if sub.pack == pack or pack in sub.needs]
-    mine += [old for old, new in registry.REPLACED.items() if new in mine]  # lượt cũ còn chờ cũng thuộc gói xử lý mới
     # "dead" (hết lượt thử) = CHƯA xử lý, không phải xong ⇒ cũng chặn; chỉ hết chặn khi chạy lại thành công hoặc quản trị bỏ qua có lý do
     if mine and (r := await ctx.one(f"""SELECT count(*) AS n, count(*) FILTER (WHERE d.status = 'dead' OR d.attempts > 0) AS failing,
                                                count(*) FILTER (WHERE d.status = 'pending' AND {background.HELD_DELIVERIES_SQL}) AS held

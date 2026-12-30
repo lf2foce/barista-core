@@ -25,7 +25,7 @@ EXIT_STUCK = 3
 
 
 def _event_problem(event_type: str, subscriber: str, payload: dict[str, object]) -> str:
-    if (sub := registry.subscriber(subscriber)) is None:
+    if (sub := registry.SUBSCRIBERS.get(subscriber)) is None:
         return f"không còn bên nghe {subscriber}"
     if sub not in registry.subscribers_for(event_type):
         return f"bên nghe {subscriber} không còn nghe sự kiện này"

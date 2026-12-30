@@ -1,5 +1,5 @@
 {
- "version": "2.45.0",
+ "version": "2.46.0",
  "names": [
   "Action",
   "Ask",
@@ -399,7 +399,6 @@
    "subscribe"
   ]
  },
- "deprecated": {},
  "calls": {
   "Action": "command, title=, bind=, prefill=, preset=, when=, style=, slot=",
   "Ask": "title, prompt=, mode=, app_id=",
@@ -482,7 +481,7 @@
   "Module.inbound": "self, op, *, verify=",
   "Module.metric": "self, name, label, unit, *, resource",
   "Module.mode": "self, key, rules, *, also=, max_steps=",
-  "Module.on": "self, event_type, *, needs=, replaces=, background=, version=, reads=",
+  "Module.on": "self, event_type, *, needs=, background=, version=, reads=",
   "Module.on_trigger": "self, *, background=",
   "Module.pack_blockers": "self",
   "Module.personal_screens": "self, into, query",

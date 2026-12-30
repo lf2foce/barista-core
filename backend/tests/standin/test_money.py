@@ -145,23 +145,6 @@ async def test_payments_handled_in_reverse_order_reach_the_wallet_exactly_once(w
     await _money_ok()
 
 
-async def test_renamed_listener_delivery_retries_without_double_earning(who: Who) -> None:
-    """``Module.on(replaces=)``: lượt còn mang TÊN CŨ của bên nghe chạy bằng bên nghe mới (không thành "không còn bên nghe"); chạy lại sau khi đã về ví
-    không cộng tiền lần hai."""
-    o = await helpers.signed(who)
-    await ok(await who("ketoan"), "acct.record_payment", code=o["inv"], amount_vnd=o["fee"], bank_ref=f"RN-{o['code']}")
-    await events.drain()
-    assert await _earned(o) == o["bonus"]
-    delivery = await owner_val("""UPDATE core.deliveries d SET subscriber = 'orderdesk.wake_on_fee', status = 'pending', next_at = now()
-                                  FROM core.events e WHERE e.id = d.event_id AND d.subscriber = 'orderdesk.earn_on_fee'
-                                  AND e.payload->>'code' = %s RETURNING d.id""", (o["inv"],))
-    assert delivery is not None
-    await events.drain()
-    assert await owner_val("SELECT status FROM core.deliveries WHERE id = %s", (delivery,)) == "done"
-    assert await _earned(o) == o["bonus"] == await _expense(o)
-    await _money_ok()
-
-
 async def test_failed_subscriber_is_retried_not_lost_and_others_still_run(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
     """Một bên nghe lỗi (dữ liệu chưa đủ) ⇒ lượt của NÓ thử lại + hiện ở Quản trị › Sự kiện lỗi; bên nghe khác của cùng sự kiện vẫn chạy (độc lập);
     hết lỗi ⇒ lượt thử lại làm nốt, không mất phản ứng."""

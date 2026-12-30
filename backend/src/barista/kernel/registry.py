@@ -265,9 +265,6 @@ class Subscriber:
 OPS: dict[str, Op] = {}
 # Danh sách chọn (truy vấn) ⇒ lệnh tạo thêm một mục của nó — ô chọn rỗng hiện nút "Tạo mới" (Module.query(creates=…))
 CREATES: dict[str, str] = {}
-# Bên nghe đổi tên / chuyển module (``Module.on(..., replaces=)``): tên cũ ⇒ bên nghe mới. Việc đã giao cho tên cũ (sự kiện phát lúc bản cũ còn
-# chạy trong lúc đổi bản, hoặc đang chờ thử lại) chạy bằng bên nghe mới — không thành "không còn bên nghe" mà mất phản ứng.
-REPLACED: dict[str, str] = {}
 # HỌ thao tác do sổ đăng ký tạo (đối tượng, bộ kiểm, chỉ số, loại việc, điều kiện chặn tắt gói) ⇒ module nào được gọi BẰNG QUYỀN HỆ THỐNG. Module
 # TIÊU THỤ tự khai (``Module.consumes``) — lõi không nhắc tên module (0069); executor so module đang chạy với tập này (0083 / 0084).
 # Các họ ``OPEN_FAMILIES`` do thao tác lõi tự khai (``family=`` ở decorator, KÈM ``callers=`` cho module lõi đã biết): dịch vụ lõi mở cho gói ngoài
@@ -1995,15 +1992,15 @@ class Module:
         NGƯỜI XEM — góp vào phân hệ ``into``. Lỗi / không quyền ⇒ không góp gì (menu không vỡ)."""
         scr.PERSONAL.append(scr.PersonalSource(into, query))
 
-    def on(self, event_type: str, *, needs: tuple[str, ...] = (), replaces: tuple[str, ...] = (), background: str = "",
+    def on(self, event_type: str, *, needs: tuple[str, ...] = (), background: str = "",
            version: int = 0, reads: tuple[str, ...] = (),
            ) -> Callable[[Callable[..., Awaitable[None]]], Callable[..., Awaitable[None]]]:
         """``version`` + ``reads`` (ADR 0282, 2.2): sự kiện có HỢP ĐỒNG (``Module.event``) ⇒ bên nghe ghim phiên bản hợp đồng nó hiểu và kê ĐÚNG các trường
         thân nó đọc (kể cả qua hàm phụ cùng file). Lúc nạp: trường ngoài hợp đồng / phiên bản khác ⇒ dừng; ``tests/test_event_contracts.py`` so ``reads`` với mã.
         ``background`` (ADR 0270 mục F): bên nghe thuộc VIỆC NỀN ``<module>.<tên>`` đã khai (``Module.background``) — công ty chưa bật việc đó ⇒ không nhận
         việc (sự kiện vẫn ghi). Chỉ cho phản ứng TỰ CHẠY (chạy luật tự động, gửi ra ngoài); phản ứng giữ dữ liệu nhất quán giữa module KHÔNG khai (luôn chạy).
-        ``needs``: gói cần thêm để bên nghe chạy (tắt ⇒ sự kiện vẫn ghi, bên này không phản ứng). ``replaces``: tên bên nghe CŨ (cùng sự
-        kiện, cùng payload) mà bên này thay — việc còn giao cho tên cũ chạy bằng bên này (đổi bản không mất phản ứng)."""
+        ``needs``: gói cần thêm để bên nghe chạy (tắt ⇒ sự kiện vẫn ghi, bên này không phản ứng). ĐỔI TÊN bên nghe khi còn việc
+        chờ dưới tên cũ ⇒ lượt phát hành dừng (``barista.pending_work``): để bản đang chạy giao hết rồi mới đổi."""
         def deco(fn: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
             name = f"{self.key}.{fn.__name__}"
             if name in SUBSCRIBERS:
@@ -2018,10 +2015,6 @@ class Module:
                 raise ValueError(f"bên nghe {name}: reads= là bộ tên trường không trùng")
             SUBSCRIBERS[name] = Subscriber(name, event_type, fn, needs, background, module=self.key, pack=MODULE_PACK[self.key],
                                            version=version, reads=tuple(reads))
-            for old in replaces:
-                if old in REPLACED or old in SUBSCRIBERS:
-                    raise ValueError(f"bên nghe {old} đã có / đã được thay")
-                REPLACED[old] = name
             return fn
 
         return deco
@@ -2036,11 +2029,6 @@ NAME = re.compile(r"[a-z_][a-z0-9_]*")     # phần tên của thao tác / bên 
 
 def get(name: str) -> Op | None:
     return OPS.get(name)
-
-
-def subscriber(name: str) -> Subscriber | None:
-    """Bên nghe mang tên này, hoặc bên đã THAY nó (``replaces=``) — việc giao cũ còn ghi tên cũ."""
-    return SUBSCRIBERS.get(name) or SUBSCRIBERS.get(REPLACED.get(name, ""))
 
 
 def subscribers_for(event_type: str) -> list[Subscriber]:
