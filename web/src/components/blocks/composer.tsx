@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUp, ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, LockKeyhole, MessageSquarePlus,
+  ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, LockKeyhole, MessageSquarePlus,
   RotateCcw, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { api, composeStream, type ComposeTurnBody } from "@/lib/api";
@@ -20,7 +20,7 @@ import { DictateMic } from "@/components/desk/dictate-mic";
 import { SendStopButton } from "@/components/desk/send-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { PublicationHome, PublicationWelcome } from "./publication-home";
+import { PublicationHome } from "./publication-home";
 import { ComposerPaper } from "./composer-paper";
 import { ShareDialog } from "./share-dialog";
 
@@ -250,8 +250,8 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     <div ref={row} className={cn("pub-studio @container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
          style={{ "--draft": `${100 - pct}%` } as React.CSSProperties}>
       <section id={`${tabsId}-panel-chat`} role={hasDraft ? "tabpanel" : undefined}
-               className={cn("pub-chat flex min-h-0 min-w-0 flex-1 flex-col bg-background", home && "pub-hello", panes && "@3xl:flex-none @3xl:basis-(--draft)",
-                             hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label="Trò chuyện với AI">
+               className={cn("pub-chat flex min-h-0 min-w-0 flex-1 flex-col bg-background", panes && "@3xl:flex-none @3xl:basis-(--draft)",
+                             hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label={home ? "Tạo ấn phẩm" : "Trò chuyện với AI"}>
         <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
           <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span>
@@ -957,8 +957,9 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
     setKind(k.key);
     setDraft((d) => !d.trim() || kinds.some((other) => other.example === d) ? k.example : d);
     ta.current?.focus({ preventScroll: true });
-    ta.current?.closest(".pub-box")?.scrollIntoView({ block: "nearest" });
+    ta.current?.closest(".pub-start")?.scrollTo({ top: 0 });
   };
+  const createLabel = fromRecord ? "Dựng bản" : "Soạn với AI";
   const composer = (
     <div className="pub-compose">
       {hasDraft && !running && !draft && !target && <div className="pub-prompts">
@@ -973,20 +974,24 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
         {field}
         <div className="pub-tools">
           {controls}
-          <div className="pub-submit">
+          {home ? <>
             {mic}
-            {home ? <button type="button" className="pub-create" aria-label={fromRecord ? "Dựng bản" : "Soạn với AI"} title="Gửi (Enter)" onClick={submit} disabled={!has || recipe.busy}>
-              <ArrowUp size={19} strokeWidth={2.3}/>
-            </button> : <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />}
-          </div>
+            <button type="button" className="pub-create" aria-label={createLabel} title="Gửi (Enter)" onClick={submit} disabled={!has || recipe.busy}>
+              <span>{createLabel}</span><ArrowUpRight size={17}/>
+            </button>
+          </> : <div className="pub-submit">
+            {mic}
+            <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />
+          </div>}
         </div>
       </div>
       <small>{home ? <><LockKeyhole size={12}/>Chỉ bạn thấy bản nháp đến khi chia sẻ</> : "Enter để gửi · Shift + Enter để xuống dòng"}</small>
     </div>
   );
   if (!home) return composer;
-  return <>
-    <PublicationWelcome doc={doc} onOpen={onOpenHistory}>{composer}</PublicationWelcome>
-    <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} />
-  </>;
+  return (
+    <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} onOpen={onOpenHistory}>
+      {composer}
+    </PublicationHome>
+  );
 }

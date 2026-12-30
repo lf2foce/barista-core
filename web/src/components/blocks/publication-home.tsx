@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Check, ChevronRight, Layers } from "lucide-react";
+import { ArrowRight, Check, ArrowUpRight } from "lucide-react";
 import { datetime } from "@/lib/format";
 import type { ComposerData, ComposerKind } from "@/lib/types";
 import "./publication.css";
@@ -15,9 +15,9 @@ const prints = [
   <div className="print-city" key="city"><small>01 &nbsp; / &nbsp; TỔNG QUAN</small><strong>Nhịp sống<br/>đô thị</strong><span>URBAN VIEW &nbsp; ↗</span></div>,
 ];
 
-export function PublicationHome({ doc, selected, choose }: {
+export function PublicationHome({ doc, selected, choose, onOpen, children }: {
   doc: ComposerData; selected: string;
-  choose: (k: ComposerKind) => void;
+  choose: (k: ComposerKind) => void; onOpen: (id: string) => void; children: React.ReactNode;
 }) {
   const kinds = doc.kinds.filter(k => k.example);
   return (
@@ -30,11 +30,25 @@ export function PublicationHome({ doc, selected, choose }: {
             <div className="pub-sheet pub-book"><span>N° 01 &nbsp; / &nbsp; ARCHITECTURE</span><b>Forma</b><small>KIẾN TRÚC<br/>ĐƯƠNG ĐẠI</small></div>
           </div>
           <div className="pub-intro">
-            <span><Layers size={15}/> STUDIO &nbsp; / &nbsp; ẤN PHẨM</span>
-            <h2>Từ ý tưởng<br/>đến <em>trang in.</em></h2>
+            <h2>Bạn muốn <em>soạn gì?</em></h2>
+            {children}
           </div>
         </div>
         <div className="pub-content">
+          {doc.history.length > 0 && <section>
+            <h3>Tiếp tục soạn</h3>
+            <div className="pub-recents">
+              {doc.history.slice(0, 3).map(h => (
+                <button key={h.id} type="button" onClick={() => onOpen(h.id)} title={`${h.title} · ${datetime(h.at)}`}>
+                  <div className="pub-mini" aria-hidden="true" data-tone={h.id.charCodeAt(0) % 4}>
+                    <strong>{h.title}</strong>
+                  </div>
+                  <span><b>{h.title}</b><small>{h.kind_label} · {datetime(h.at).split(" ")[0]}</small></span>
+                  <ArrowUpRight size={15}/>
+                </button>
+              ))}
+            </div>
+          </section>}
           {kinds.length > 0 && <section>
             <div className="pub-line"><h3>Bắt đầu từ gợi ý</h3><span>Chọn để sửa lời mô tả</span></div>
             <div className="pub-grid">{kinds.map((k,i) =>
@@ -49,41 +63,6 @@ export function PublicationHome({ doc, selected, choose }: {
           <p className="pub-foot">Hình bìa minh hoạ. {doc.note}</p>
         </div>
       </main>
-    </div>
-  );
-}
-
-export function PublicationWelcome({ doc, onOpen, children }: {
-  doc: ComposerData; onOpen: (id: string) => void; children: React.ReactNode;
-}) {
-  return (
-    <div className="pub-welcome">
-      <div className="pub-greet">
-        <svg viewBox="0 0 94 56" width="82" height="49" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 46C30 25 36 37 17 46S20 38 34 41Q41 44 49 40" />
-          <path fill="#d6e6ff" d="M48 40l6-15 10 9z" />
-          <path fill="currentColor" d="M54 25 74 5q5-5 10 0t0 10L64 34z" />
-          <path stroke="white" d="m71 10 8 8M60 25l10-10" />
-          <path fill="currentColor" stroke="none" d="m48 41 2-8 5 5-7 3Z" />
-          <path d="M38 6q0 10 9 10-9 0-9 10 0-10-9-10 9 0 9-10Z" />
-          <path d="M23 21v6m-3-3h6m55 5v8m-4-4h8" stroke="#83aaff" />
-        </svg>
-        <h2>Bạn muốn <em>soạn gì?</em></h2>
-        <p>Viết vài dòng hoặc chọn tài liệu có sẵn.</p>
-      </div>
-      {children}
-      {doc.history.length > 0 && <div className="pub-recents">
-        <h3>Tiếp tục soạn</h3>
-        {doc.history.slice(0, 3).map(h => (
-          <button key={h.id} type="button" onClick={() => onOpen(h.id)} title={h.title}>
-            <div className="pub-mini" aria-hidden="true" data-tone={h.id.charCodeAt(0) % 4}>
-              <strong>{h.title}</strong>
-            </div>
-            <span><b>{h.title}</b><small>{h.kind_label} · {datetime(h.at)}</small></span>
-            <ChevronRight size={15}/>
-          </button>
-        ))}
-      </div>}
     </div>
   );
 }
