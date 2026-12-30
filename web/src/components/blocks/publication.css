@@ -27,12 +27,18 @@
 .pub-box:focus-within {border-color:#92b4f5;box-shadow:0 0 0 3px #477ff511}
 .pub-box textarea {font:inherit;font-size:14px;resize:none;width:100%;background:none;outline:none;line-height:1.55;min-height:65px;max-height:160px;padding:2px 5px;color:inherit}
 .pub-box textarea::placeholder {color:color-mix(in srgb,var(--foreground) 64%,var(--surface))}
-.pub-tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.pub-tools {container:pub-input / inline-size;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .pub-tools>div:not(.pub-submit) {display:contents}
 .pub-tools button {max-width:100%}
 .pub-tools button:not(.pub-create,.bg-primary) {color:var(--foreground);background:var(--surface);border-color:var(--pub-line);border-radius:9px;height:33px;font-size:12px}
 .pub-tools button:not(.pub-create,.bg-primary):hover {background:var(--pub-tint)}
 .pub-tools button span {min-width:0}
+@container pub-input (max-width:340px){
+  .pub-tools button[aria-haspopup] {padding-inline:6px;gap:3px}
+}
+@container pub-input (max-width:310px){
+  .pub-tools button[aria-haspopup] svg:first-child {display:none}
+}
 .pub-tools .pub-create {display:flex;align-items:center;justify-content:center;gap:9px;padding:0 16px;min-height:38px;margin-left:auto;border-radius:10px;font-weight:550;font-size:13px}
 .pub-art {position:absolute;right:0;width:41%;top:50%;transform:translateY(-45%);aspect-ratio:1.42;container-type:inline-size;z-index:-1;pointer-events:none}
 .pub-sheet {position:absolute;aspect-ratio:.72;width:43%;box-shadow:inset 2px 0 1px #ffffff88,inset 6px 0 6px #0002,0 1px #dad5c7,0 3px #f9faf6,0 4px #ccc7bd,0 6px #fcfbf7,0 7px #cac4b9,0 13px 16px #50350d38,0 30px 46px #50350d3d;padding:4.5%;overflow:hidden}
@@ -52,10 +58,8 @@
 .pub-content h3 {font-size:clamp(19px,1.63cqw,24px);font-weight:600;letter-spacing:-.045em}
 .pub-line span,.pub-foot {color:var(--muted-foreground);font-size:12px}
 .pub-foot {margin-top:30px}
-.pub-grid,.pub-recents {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 20px;margin-top:16px}
+.pub-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 20px;margin-top:16px}
 .pub-recents button,.pub-meta {display:flex;gap:12px;text-align:left;align-items:center}
-.pub-recents button {padding:14px;border:1px solid var(--hairline);border-radius:12px}
-.pub-recents button:hover {background:var(--pub-tint)}
 .pub-meta {padding:12px 2px 0}
 .pub-meta span,.pub-recents span {min-width:0;flex:1}
 .pub-meta b,.pub-recents b {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:580;font-size:15px;letter-spacing:-.02em}
@@ -114,8 +118,8 @@
 /* Two work surfaces, one conversation. */
 .pub-chat {min-width:0}
 .pub-chat>header {min-height:56px;border-bottom:1px solid var(--hairline)}
-.pub-hello {display:grid;grid-template-columns:minmax(335px,33%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
-.pub-start {grid-column:2;grid-row:1/4;background:var(--canvas);border-left:1px solid var(--hairline)}
+.pub-hello {display:grid;grid-template-columns:minmax(335px,33%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.pub-start {grid-column:2;grid-row:1/3;background:var(--canvas);border-left:1px solid var(--hairline)}
 .pub-wrap {padding:clamp(18px,4.6cqw,56px);max-width:1180px}
 .pub-intro {width:62%;padding:5.5% 0 5.5% 6%}
 .pub-intro>span {display:flex;gap:8px;align-items:center;color:#2957c3;letter-spacing:.14em;font:600 11px/1.5 var(--font-sans),sans-serif}
@@ -125,19 +129,37 @@
 .pub-content section {margin-top:32px}
 .pub-grid {gap:24px 18px}
 .pub-meta b {font-size:14px}
-.pub-welcome {min-height:0;overflow:auto;grid-column:1;grid-row:2;padding:clamp(20px,2.2cqw,40px)}
-.pub-greet {padding:clamp(20px,6vh,80px) 0}
+.pub-welcome {min-height:0;overflow:auto;grid-column:1;grid-row:2;padding:clamp(24px,6vh,76px) clamp(18px,1.9cqw,38px) 24px}
 .pub-greet svg,.pub-result svg {color:var(--pub-blue)}
-.pub-greet h2 {font-size:clamp(26px,2.25cqw,38px);line-height:1.17;letter-spacing:-.055em;font-weight:600;margin:15px 0}
-.pub-greet p {font-size:15px;line-height:1.62;color:var(--muted-foreground)}
-.pub-recents {display:flex;flex-direction:column;gap:5px;margin:0}
-.pub-recents h3 {font-size:13px;font-weight:590;margin-bottom:8px}
-.pub-recents button {padding:10px;border:0;margin-inline:-10px}
-.pub-recents button>svg:first-child {color:var(--pub-blue);background:var(--pub-tint);padding:9px;width:38px;height:42px;border-radius:10px;flex:none}
-.pub-recents button>svg:last-child {color:var(--muted-foreground)}
-.pub-recents b {font-size:14px}
-.pub-compose {min-width:0;width:100%;max-width:740px;margin:0 auto;padding:10px 18px 15px;grid-row:3;grid-column:1}
-.pub-compose>small {display:block;text-align:center;margin-top:12px;color:var(--muted-foreground);font-size:11px}
+.pub-greet h2 {font-size:clamp(26px,2.4cqw,36px);line-height:1.2;letter-spacing:-.05em;font-weight:600;margin:16px 0 9px}
+.pub-greet em {color:var(--pub-blue);font:italic 1.13em/1 Georgia,serif}
+.pub-greet p {font-size:14px;line-height:1.5;color:var(--muted-foreground);text-wrap:pretty}
+.pub-compose {min-width:0;width:100%;max-width:740px;margin:0 auto;padding:10px 18px 15px}
+.pub-compose>small {display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;color:var(--muted-foreground);font-size:11px}
+.pub-welcome .pub-compose {padding:22px 0 0}
+.pub-welcome .pub-box:not(:focus-within) {box-shadow:0 4px 16px #38538809}
+.pub-welcome textarea {min-height:clamp(82px,12vh,140px);font-size:15px}
+@media(max-height:800px){
+  .pub-welcome {padding-block:24px 12px}
+  .pub-greet svg {height:36px;width:auto}
+  .pub-welcome .pub-recents {margin-top:28px}
+  .pub-welcome .pub-recents button {padding-block:7px}
+}
+.pub-recents {margin-top:clamp(32px,6vh,72px)}
+.pub-recents h3 {display:flex;gap:14px;align-items:center;font-size:15px;font-weight:590;letter-spacing:-.02em;margin-bottom:12px}
+.pub-recents h3::after {content:"";height:1px;flex:1;background:var(--hairline)}
+.pub-recents button {width:calc(100% + 20px);padding:10px;margin-inline:-10px;border-radius:12px}
+.pub-recents button:hover {background:var(--pub-tint)}
+.pub-recents button>svg {color:var(--muted-foreground);flex:none}
+.pub-recents b {font-size:14px;font-weight:550}
+.pub-recents small {font-size:12px;letter-spacing:0}
+.pub-mini {position:relative;isolation:isolate;overflow:hidden;flex:none;width:40px;height:50px;border-radius:3px 6px 6px 3px;padding:6px 5px;background:#d6e6fa;color:#24395f;box-shadow:inset 2px 0 #0001,0 2px 4px #23293614}
+.pub-mini[data-tone="1"] {background:#f7e5ce;color:#843b20}
+.pub-mini[data-tone="2"] {background:#d2eae5;color:#12463f}
+.pub-mini[data-tone="3"] {background:#e1ddfb;color:#392e73}
+.pub-mini strong {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font:600 6px/1.06 Georgia,serif}
+.pub-mini::before,.pub-mini::after {content:"";position:absolute;background:currentColor;bottom:-16px;left:-8px;width:50px;height:34px;transform:rotate(25deg);border-radius:50%;opacity:.4}
+.pub-mini::after {left:8px;bottom:-13px;transform:rotate(-34deg);opacity:.85}
 .pub-submit {display:flex;align-items:center;gap:4px;margin-left:auto}
 .pub-tools .pub-submit .pub-create,.pub-tools .pub-submit button[aria-label="Gửi (Enter)"],.pub-tools .pub-submit button[aria-label="Dừng"] {border-radius:50%;width:36px;height:36px;min-height:36px;padding:0;display:grid;place-items:center}
 .pub-tools .pub-submit button:not(.pub-create):disabled {background:var(--pub-line);color:#7488a5}
@@ -169,13 +191,15 @@
 }
 @container(max-width:47.99rem){
   .pub-hello{display:flex;flex-direction:column}
-  .pub-welcome{display:none}
+  .pub-welcome{display:contents}
+  .pub-greet,.pub-recents{display:none}
+  .pub-welcome .pub-compose{order:1}
   .pub-start{border:0}
   .pub-hero{border-radius:14px}
   .pub-intro>span{font-size:9px;letter-spacing:.08em}
   .pub-intro h2{font-size:7cqw;margin-top:10px}
   .pub-art{width:45%}
-  .pub-compose{padding:8px 10px 12px}
+  .pub-chat .pub-compose{padding:8px 10px 12px}
   .pub-compose small{display:none}
   .pub-box textarea{font-size:16px;min-height:48px}
   .pub-box{padding:10px;gap:6px}

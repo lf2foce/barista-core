@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUp, ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, MessageSquarePlus,
+  ArrowUp, ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, LockKeyhole, MessageSquarePlus,
   RotateCcw, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { api, composeStream, type ComposeTurnBody } from "@/lib/api";
@@ -20,7 +20,7 @@ import { DictateMic } from "@/components/desk/dictate-mic";
 import { SendStopButton } from "@/components/desk/send-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { PublicationHome } from "./publication-home";
+import { PublicationHome, PublicationWelcome } from "./publication-home";
 import { ComposerPaper } from "./composer-paper";
 import { ShareDialog } from "./share-dialog";
 
@@ -826,14 +826,14 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
     const el = ta.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (el.scrollHeight > el.clientHeight) el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
 
   const fresh = !doc.session_id && !running;
   const fromRecord = fresh && recipe.ready;
   const has = draft.trim().length > 0 || fromRecord;
   // chưa chọn ⇒ máy chủ nhận loại từ lời mô tả (thiếu `kind` ở luồng soạn) — nói rõ trên ô chọn thay vì hiện một loại mà có thể không phải
-  const kindLabel = kindLocked ? kinds.find((k) => k.key === kind)?.label ?? kind : "Tự nhận loại";
+  const kindLabel = kindLocked ? kinds.find((k) => k.key === kind)?.label ?? kind : "Tự động";
   const submit = () => {
     if (!has || running || recipe.busy) return;
     if (fromRecord) void recipe.build(draft);
@@ -844,9 +844,9 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
   const controls = fresh ? (
     <div className="flex flex-wrap items-center gap-1.5 px-1">
       <Popover open={kindOpen} onOpenChange={setKindOpen}>
-        <PopoverTrigger className="t12m inline-flex h-7 items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+        <PopoverTrigger title="Chọn loại ấn phẩm" className="t12m inline-flex h-7 items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
           <FileText className="size-3.5 text-primary" aria-hidden />
-          {kindLabel}
+          <span className="truncate">{kindLabel}</span>
           <ChevronDown className="size-3 text-muted-foreground" aria-hidden />
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 gap-1 p-1.5">
@@ -957,24 +957,9 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
     setKind(k.key);
     setDraft((d) => !d.trim() || kinds.some((other) => other.example === d) ? k.example : d);
     ta.current?.focus({ preventScroll: true });
+    ta.current?.closest(".pub-box")?.scrollIntoView({ block: "nearest" });
   };
-  return <>
-    {home && <div className="pub-welcome">
-      <div className="pub-greet">
-        <Sparkles size={26} strokeWidth={1.7} />
-        <h2>Hôm nay bạn muốn<br/>soạn gì?</h2>
-        <p>Gửi mình vài ý chính hoặc chọn tài liệu từ Kho công ty. Mình sẽ viết bản đầu để bạn chỉnh trực tiếp.</p>
-      </div>
-      {doc.history.length > 0 && <div className="pub-recents">
-        <h3>Tiếp tục soạn</h3>
-        {doc.history.slice(0,3).map(h =>
-          <button key={h.id} type="button" onClick={() => onOpenHistory(h.id)}>
-            <FileText size={18}/><span><b>{h.title}</b><small>{h.kind_label} · {datetime(h.at).slice(0,16)}</small></span>
-            <ArrowUpRight size={15} />
-          </button>)}
-      </div>}
-    </div>}
-    {home && <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} />}
+  const composer = (
     <div className="pub-compose">
       {hasDraft && !running && !draft && !target && <div className="pub-prompts">
         {["Viết ngắn hơn", "Đổi tiêu đề", "Thêm lời mời liên hệ"].map(t =>
@@ -996,7 +981,12 @@ function ChatInput({ target, unselect, home, onOpenHistory, doc, hasDraft, kinds
           </div>
         </div>
       </div>
-      <small>{home ? "Bản nháp riêng tư cho đến khi bạn chia sẻ" : "Enter để gửi · Shift + Enter để xuống dòng"}</small>
+      <small>{home ? <><LockKeyhole size={12}/>Chỉ bạn thấy bản nháp đến khi chia sẻ</> : "Enter để gửi · Shift + Enter để xuống dòng"}</small>
     </div>
+  );
+  if (!home) return composer;
+  return <>
+    <PublicationWelcome doc={doc} onOpen={onOpenHistory}>{composer}</PublicationWelcome>
+    <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} />
   </>;
 }
