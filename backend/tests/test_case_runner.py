@@ -10,10 +10,11 @@ from uuid import UUID
 from pydantic_ai import ToolCallPart
 
 from barista.agent import morning
-from barista.kernel import executor
+from barista.kernel import business_calendar, executor
 from barista.kernel.clock import today
 from barista.kernel.executor import core_ctx
 from barista.modules import work
+from barista.modules.flow.tasks import DEFAULT_CALENDAR
 from tests.conftest import Who, ok, owner_val, q
 from tests.test_assistant import Scripted
 
@@ -121,7 +122,7 @@ async def test_assistant_proposals_from_the_item_land_in_the_owners_proposals_an
     task_id = await owner_val("SELECT id FROM flow.tasks WHERE case_id = %s AND origin = 'stage'", (cid,))
     await owner_val("UPDATE flow.cases SET stage_since = now() - interval '10 days' WHERE id = %s RETURNING 1", (cid,))
     await owner_val("DELETE FROM core.proposals WHERE user_id = %s RETURNING 1", (truonga.user_id,))
-    new_due = (today() + timedelta(days=2)).isoformat()
+    new_due = business_calendar.next_workday(DEFAULT_CALENDAR, today() + timedelta(days=2)).day.isoformat()   # hạn rơi ngày nghỉ thì lệnh tự lùi, vd 01/01
     model = Scripted([
         [ToolCallPart("flow__case", {"case_id": str(cid)})],
         [ToolCallPart("flow__adjust_task", {"task_id": str(task_id), "due_on": new_due, "note": "dời hạn vì chờ danh sách"})],
