@@ -156,6 +156,9 @@ def _surface() -> dict[str, Any]:
     subs = {n: sorted(getattr(api, n).__all__) for n in api.__all__ if getattr(getattr(api, n), "__name__", "").startswith("barista.api.")}
     calls = [_calls(n, getattr(api, n)) for n in api.__all__ if n not in subs]
     calls += [_calls(f"{sub}.{n}", getattr(getattr(api, sub), n)) for sub, names in subs.items() for n in names]
+    # module lõi công bố nguyên khối (``ui``) không có ``__all__``: mọi tên công khai CHÍNH nó định nghĩa
+    whole = [(n, getattr(api, n)) for n in api.__all__ if n not in subs and inspect.ismodule(getattr(api, n))]
+    calls += [_calls(f"{n}.{k}", v) for n, mod in whole for k, v in vars(mod).items() if not k.startswith("_") and getattr(v, "__module__", "") == mod.__name__]
     return {"version": api.__version__, "names": sorted(api.__all__), "modules": subs, "calls": dict(sorted((k, v) for c in calls for k, v in c.items()))}
 
 
