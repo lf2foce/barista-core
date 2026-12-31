@@ -24,7 +24,7 @@ mọi định nghĩa dưới đây dựng trên đúng bốn trạng thái có s
 from datetime import date, timedelta
 from typing import Any, LiteralString
 
-from barista.api import Ctx, Dim, Input, Measure, Ratio, Screen, add_months, dong, field, today, ui
+from barista.api import Ctx, Dim, Measure, NoInput, Ratio, Screen, add_months, dong, today, ui
 from barista.modules.acct import G_IN, m
 from barista.modules.acct import dossier_logic as L
 from barista.modules.acct.common import LINE_LEFT
@@ -81,20 +81,27 @@ PERIOD_SQL: LiteralString = """
            percentile_cont(0.5) WITHIN GROUP (ORDER BY t.days) FILTER (WHERE t.resolved AND t.closed_on >= %(a)s AND t.closed_on < %(b)s) AS median_days
     FROM (""" + BASE + """) t"""
 
-OPEN_SQL: LiteralString = """
-    SELECT count(*) AS n, coalesce(sum(t.amount_vnd), 0)::bigint AS amount_vnd, count(*) FILTER (WHERE t.due_on < core.today()) AS late
-    FROM (""" + BASE + """) t WHERE t.status = 'open'"""
+# Tiền về đã nằm trên sao kê quá ngần này ngày mà chưa ghi vào công nợ — chưa chắc đã thành hồ sơ khoản lệch (vòng quét chỉ dựng hồ sơ cho dòng khớp
+# được một phần / sai mẫu), nên màn KHÔNG được báo xanh chỉ vì "không còn hồ sơ mở" (rà 23/11/2026: ô xanh trong khi còn dòng chưa khớp từ 01/11).
+STALE_DAYS = 3
+STALE_SQL: LiteralString = f"""SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 0)::bigint AS amount_vnd, min(received_on) AS since
+                               FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND received_on <= %s"""
 
-TOP_SQL: LiteralString = """
-    SELECT t.code, t.amount_vnd, t.pattern, t.assignee, t.due_on, t.payer FROM (""" + BASE + """) t
-    WHERE t.status = 'open' ORDER BY t.amount_vnd DESC, t.due_on, t.code LIMIT %s"""
+# KHOẢN ĐANG TREO: hồ sơ khoản lệch còn mở + tiền về quá ``STALE_DAYS`` ngày chưa ghi mà chưa có hồ sơ. Mỗi dòng sao kê đúng MỘT lần; tiền = phần CHƯA ghi.
+HANGING_SQL: LiteralString = f"""
+    SELECT d.code, (d.facts->'line'->>'left_vnd')::bigint AS left_vnd, d.pattern, coalesce(u.name, u.email, '') AS assignee, d.due_on,
+           d.facts->'line'->>'payer' AS payer, l.received_on
+    FROM acct.discrepancy_dossiers d JOIN acct.bank_lines l ON l.id = d.line_id LEFT JOIN core.users u ON u.id = d.owner_id WHERE d.status = 'open'
+    UNION ALL
+    SELECT NULL, {LINE_LEFT}, '', '', NULL, payer, received_on FROM acct.bank_lines
+    WHERE direction = 'in' AND status = 'open' AND received_on <= %s
+      AND NOT EXISTS (SELECT 1 FROM acct.discrepancy_dossiers d WHERE d.line_id = bank_lines.id AND d.status = 'open')
+    ORDER BY left_vnd DESC, received_on"""
 
-TOP_OPEN = 5
+SHOWN = 10
 
 
 def _days(v: Any) -> str:
-    if v is None:
-        return "—"
     f = float(v)
     return f"{f:.0f} ngày" if f == int(f) else f"{f:.1f} ngày".replace(".", ",")
 
@@ -103,66 +110,49 @@ async def _period(ctx: Ctx, a: date, b: date) -> dict[str, Any]:
     return await ctx.one(PERIOD_SQL, {"a": a, "b": b}) or {}
 
 
-def _kpis(p: dict[str, Any], when: str) -> list[dict[str, Any]]:
-    return [ui.kpi(f"Tiền lệch phát hiện {when}", p.get("caught_vnd", 0), "money", hint=f"{p.get('opened', 0)} hồ sơ mở"),
-            ui.kpi(f"Đã xử lý xong {when}", p.get("resolved_vnd", 0), "money", tone="green" if p.get("resolved") else None,
-                   hint=f"{p.get('resolved', 0)} hồ sơ" + (f" · xoá phần thiếu {dong(p['written_off_vnd'])}" if p.get("written_off_vnd") else "")),
-            ui.kpi(f"Trung vị ngày xử lý {when}", _days(p.get("median_days")), "text",
-                   hint="ngày đóng − ngày mở hồ sơ" if p.get("median_days") is not None else "chưa có hồ sơ xử lý xong")]
+def _done(p: dict[str, Any], when: str) -> dict[str, Any]:
+    """Một kỳ thành một dòng đọc được: bắt được bao nhiêu, xong bao nhiêu, thường mất mấy ngày."""
+    if not p.get("opened") and not p.get("resolved"):
+        return {"title": f"{when}: không có khoản lệch nào"}
+    return {"title": f"{when}: " + (f"xử lý xong {dong(p['resolved_vnd'])} ({p['resolved']} khoản)" if p["resolved"] else "chưa xử lý xong khoản nào"),
+            "subtitle": " · ".join(x for x in (f"phát hiện {dong(p['caught_vnd'])} ({p['opened']} khoản)",
+                                               f"thường mất {_days(p['median_days'])}" if p.get("median_days") is not None else "",
+                                               f"bỏ qua phần thiếu {dong(p['written_off_vnd'])}" if p.get("written_off_vnd") else "") if x)}
 
 
-class AssuranceIn(Input):
-    top: int = field("Số hồ sơ đang mở lớn nhất", TOP_OPEN, ge=1, le=20)
-
-
-# Tiền về đã nằm trên sao kê quá ngần này ngày mà chưa ghi vào công nợ — chưa chắc đã thành hồ sơ khoản lệch (vòng quét chỉ dựng hồ sơ cho dòng khớp
-# được một phần / sai mẫu), nên màn KHÔNG được báo xanh chỉ vì "không còn hồ sơ mở" (rà 23/11/2026: ô xanh trong khi còn dòng chưa khớp từ 01/11).
-STALE_DAYS = 3
-STALE_SQL: LiteralString = f"""SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 0)::bigint AS amount_vnd, min(received_on) AS since
-                               FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND received_on <= %s"""
+def _hanging(r: dict[str, Any], t: date) -> dict[str, Any]:
+    waited = f"về {r['received_on']:%d/%m}, treo {(t - r['received_on']).days} ngày"
+    late = bool(r["due_on"] and r["due_on"] < t)
+    why = [L.PATTERNS.get(r["pattern"]) or r["pattern"], r["assignee"] or "chưa giao ai"] if r["code"] else ["Chưa ghi vào khoản phải thu nào"]
+    return {"title": f"{(r['payer'] or '').strip() or 'Chưa rõ bên chuyển'} — {dong(r['left_vnd'])}", "subtitle": " · ".join([*why, waited]),
+            **({"badge": f"Quá hạn {(t - r['due_on']).days} ngày"} if late else {}), "tone": "bad" if late else "warn",
+            "open": {"query": "acct.dossier", "input": {"code": r["code"]}} if r["code"] else {"query": "acct.reconcile", "input": {}}}
 
 
 @m.query("assurance", resource="acct", title="Tiền chưa khớp", min_scope="all")
-async def assurance(ctx: Ctx, inp: AssuranceIn) -> dict[str, Any]:
-    """Hồ sơ khoản lệch đã bắt được bao nhiêu tiền, xử lý xong bao nhiêu, trung vị bao nhiêu ngày — tháng này và 3 tháng trước; hồ sơ đang mở lớn nhất.
-    Số do code tính trên toàn bộ hồ sơ của công ty (định nghĩa ở đầu ``acct/assurance.py``); trợ lý chỉ nói lại thẻ."""
+async def assurance(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Khoản tiền về nào còn treo (hồ sơ khoản lệch đang mở + tiền chưa ghi quá 3 ngày), khoản lớn đứng đầu; dưới gập: đã xử lý được bao nhiêu tháng này và
+    3 tháng trước. Số do code tính trên toàn công ty (định nghĩa ở đầu ``acct/assurance.py``); trợ lý chỉ nói lại thẻ."""
     t = today()
     m0 = t.replace(day=1)
-    now, before = await _period(ctx, m0, add_months(m0, 1)), await _period(ctx, add_months(m0, -3), m0)
-    op = await ctx.one(OPEN_SQL) or {"n": 0, "amount_vnd": 0, "late": 0}
-    stale = await ctx.one(STALE_SQL, (t - timedelta(days=STALE_DAYS),)) or {"n": 0, "amount_vnd": 0, "since": None}
-    clear = not op["n"] and not stale["n"]
-    top = await ctx.all(TOP_SQL, (inp.top,))
     m3 = add_months(m0, -3)
-    blocks: list[dict[str, Any]] = [
-        ui.b_kpis(_kpis(now, "tháng này")),
-        ui.b_kpis(_kpis(before, f"T{m3.month}–T{add_months(m0, -1).month}")),
-        ui.b_kpis([ui.kpi("Còn mở", op["amount_vnd"], "money", tone="orange" if op["n"] else ("green" if clear else None), hint=f"{op['n']} hồ sơ"),
-                   ui.kpi("Quá hạn xử lý", op["late"], tone="red" if op["late"] else None),
-                   ui.kpi(f"Tiền về chưa ghi quá {STALE_DAYS} ngày", stale["amount_vnd"], "money", tone="red" if stale["n"] else None,
-                          hint=f"{stale['n']} dòng sao kê" + (f" · từ {stale['since']:%d/%m/%Y}" if stale["since"] else ""))]),
-    ]
-    if stale["n"]:
-        blocks.append(ui.b_callout("bad", f"{stale['n']} dòng tiền về chưa ghi vào công nợ, lâu nhất từ {stale['since']:%d/%m/%Y}",
-                                   "Tiền đã vào tài khoản nhưng chưa khớp khoản phải thu nào — chưa phải hồ sơ khoản lệch nên chưa tính ở trên. "
-                                   "Mở Đối soát sao kê để ghi."))
-    if top:
-        blocks.append(ui.b_list([{
-            "title": f"{(r['payer'] or '').strip() or 'Chưa rõ bên chuyển'} — {dong(r['amount_vnd'])}",
-            "subtitle": " · ".join([r["code"], L.PATTERNS.get(r["pattern"]) or r["pattern"], f"phụ trách: {r['assignee'] or 'chưa giao'}",
-                                    f"hạn {r['due_on']:%d/%m/%Y}" + (f" (quá {(t - r['due_on']).days} ngày)" if r["due_on"] < t else "")]),
-            "tone": "bad" if r["due_on"] < t else "warn", "open": {"query": "acct.dossier", "input": {"code": r["code"]}}} for r in top],
-            "Hồ sơ đang mở lớn nhất"))
-    elif clear:
-        blocks.append(ui.b_callout("ok", "Không còn hồ sơ khoản lệch nào đang mở, không còn tiền về chưa ghi"))
-    blocks.append(ui.b_callout("muted", "Cách tính", "Tiền lệch phát hiện = số tiền của giao dịch ngân hàng có hồ sơ, theo ngày mở hồ sơ. Đã xử lý xong = dòng tiền "
-                               "đã ghi hết vào công nợ và khoản nhắm tới hết nợ, theo ngày đóng (gồm hồ sơ có xoá phần thiếu qua duyệt — phần xoá là tiền chấp nhận "
-                               "không thu). Hồ sơ đóng vì không phải khoản lệch không tính là đã xử lý."))
-    return ui.card("Tiền chưa khớp", blocks, subtitle=f"Hồ sơ khoản lệch · tháng {t.month}/{t.year} và 3 tháng trước · số tính từ hồ sơ, không ước đoán", icon="lock.shield",
-                   open=[*([{"title": "Đối soát sao kê", "query": "acct.reconcile", "input": {}}] if stale["n"] else []),
-                         {"title": "Khoản lệch cần xử lý", "query": "acct.dossiers", "input": {}},
-                         {"title": "Tổng hợp theo chiều / tháng", "query": "acct.ds_dossiers", "input": {"by": ["opened_month"], "measures": ["caught_vnd", "resolved_vnd"]}}],
-                   ask={"title": "Hỏi trợ lý về khoản lệch", "prompt": "Về số tiền hồ sơ khoản lệch đã phát hiện và xử lý: "})
+    rows = await ctx.all(HANGING_SQL, (t - timedelta(days=STALE_DAYS),))
+    late = sum(1 for r in rows if r["due_on"] and r["due_on"] < t)
+    blocks: list[dict[str, Any]] = []
+    if rows:
+        oldest = max((t - r["received_on"]).days for r in rows)
+        blocks.append(ui.b_kpis([ui.kpi("Đang treo", sum(r["left_vnd"] for r in rows), "money", tone="orange", hint=f"{len(rows)} khoản"),
+                                 *([ui.kpi("Quá hạn xử lý", f"{late} khoản", "text", tone="red")] if late else []),
+                                 ui.kpi("Treo lâu nhất", f"{oldest} ngày", "text")]))
+        blocks.append(ui.b_list([_hanging(r, t) for r in rows[:SHOWN]], "Cần xử lý" + (f" · {SHOWN} khoản lớn nhất" if len(rows) > SHOWN else "")))
+    else:
+        blocks.append(ui.b_callout("ok", "Không còn khoản nào treo", "Tiền về đều đã ghi vào đúng khoản phải thu."))
+    months = {"by": ["opened_month"], "measures": ["caught_vnd", "resolved_vnd"]}
+    blocks.append(ui.b_list([_done(await _period(ctx, m0, add_months(m0, 1)), "Tháng này"),
+                             _done(await _period(ctx, m3, m0), f"Tháng {m3.month} đến {add_months(m0, -1).month}"),
+                             {"title": "Từng tháng", "open": {"query": "acct.ds_dossiers", "input": months}},
+                             {"title": "Mọi khoản lệch, kể cả đã đóng", "open": {"query": "acct.dossiers", "input": {}}}], "Đã xử lý", folded=True))
+    return ui.card("Tiền chưa khớp", blocks, icon="lock.shield")
 
 
 m.screens("transactions", (

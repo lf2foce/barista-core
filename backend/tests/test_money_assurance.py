@@ -8,6 +8,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 
+from barista.api import dong
 from barista.db import db
 from barista.kernel import executor
 from barista.kernel.clock import add_months, today
@@ -83,14 +84,13 @@ async def test_money_caught_resolved_written_off_and_days_from_real_dossiers(who
     src = await q(owner, "acct.ds_dossiers", measures=["opened"], by=["source"], date="opened_on", **period)
     assert {r["source"]: r["opened"] for r in src["rows"]} == {"testpay": 2, "": 2}
 
-    # màn Tiền chưa khớp: tháng cách đây hai tháng nằm trong "3 tháng trước" ⇒ trung vị (2, 6) = 4 ngày; hồ sơ mở lớn nhất đứng đầu
+    # màn Tiền chưa khớp: khoản đang treo lớn nhất đứng đầu; tháng cách đây hai tháng nằm trong dòng "3 tháng trước" ⇒ trung vị (2, 6) = 4 ngày
     card = await q(owner, "acct.assurance")
-    before = {k["label"].split(" T")[0]: k for k in card["blocks"][1]["items"]}
-    assert before["Tiền lệch phát hiện"]["value"] == caught and before["Đã xử lý xong"]["value"] == fa["fee"] + fb["fee"] - 20_000
-    assert "xoá phần thiếu 20.000 đ" in before["Đã xử lý xong"]["hint"]
-    assert before["Trung vị ngày xử lý"]["value"] == "4 ngày"
-    top = next(b for b in card["blocks"] if b["type"] == "list")
-    assert top["items"][0]["open"] == {"query": "acct.dossier", "input": {"code": code_d}} and "987.654.321 đ" in top["items"][0]["title"]
+    hanging, done = [b for b in card["blocks"] if b["type"] == "list"]
+    assert hanging["items"][0]["open"] == {"query": "acct.dossier", "input": {"code": code_d}} and "987.654.321 đ" in hanging["items"][0]["title"]
+    before = done["items"][1]
+    assert done["folded"] and dong(fa["fee"] + fb["fee"] - 20_000) in before["title"]
+    assert before["subtitle"] == f"phát hiện {dong(caught)} (4 khoản) · thường mất 4 ngày · bỏ qua phần thiếu 20.000 đ"
 
     # người phạm vi hẹp: không mở được màn toàn công ty; tập dữ liệu chỉ ra số hồ sơ giao cho MÌNH (RLS), ghi rõ phạm vi
     sale = await who("sale1")
@@ -120,17 +120,22 @@ async def test_dataset_is_declared_for_the_dashboard_builder_and_assistant(who: 
 
 
 async def test_unrecorded_money_on_the_bank_statement_is_never_reported_as_all_clear(who: Who) -> None:
-    """Rà 23/11/2026: màn báo xanh "Không còn hồ sơ khoản lệch" trong khi còn dòng sao kê chưa khớp từ đầu tháng (dòng chưa thành hồ sơ). Nay dòng tiền về
-    nằm quá STALE_DAYS ngày chưa ghi ⇒ ô đỏ + lời báo, và không còn câu "đã sạch"."""
+    """Rà 23/11/2026: màn báo xanh trong khi còn dòng sao kê chưa khớp từ đầu tháng (dòng chưa thành hồ sơ). Dòng tiền về nằm quá STALE_DAYS ngày chưa ghi là
+    khoản đang treo; thành hồ sơ rồi thì vẫn đúng MỘT dòng, không cộng hai lần."""
     from barista.modules.acct.assurance import STALE_DAYS
     ketoan, giamdoc = await who("ketoan"), await who("giamdoc")
-    await ok(ketoan, "acct.add_statement_line", received_on=(today() - timedelta(days=STALE_DAYS + 2)).isoformat(), amount_vnd=7_000_000,
-             memo=f"KHONG RO NOI DUNG {uuid.uuid4().hex[:6]}")
-    page = (await executor.query(giamdoc, "acct.assurance", {})).output
-    tiles = [k for b in page["blocks"] if b["type"] == "kpis" for k in b["items"]]
-    stale = next(k for k in tiles if k["label"].startswith("Tiền về chưa ghi"))
-    assert stale["value"] >= 7_000_000 and stale["tone"] == "red"
-    titles = [b.get("title", "") for b in page["blocks"] if b["type"] == "callout"]
-    assert any("chưa ghi vào công nợ" in t for t in titles)
-    assert not any(t.startswith("Không còn hồ sơ khoản lệch") for t in titles)
-    assert next(k for k in tiles if k["label"] == "Còn mở")["tone"] != "green"
+    payer, amount = f"Nguoi Treo {uuid.uuid4().hex[:6]}", 8_123_456_789
+    line = await _line(who, amount, "KHONG RO NOI DUNG", payer, STALE_DAYS + 2)
+
+    async def mine() -> tuple[int, list[dict[str, Any]]]:
+        page = (await executor.query(giamdoc, "acct.assurance", {})).output
+        assert not any(b["type"] == "callout" and b["tone"] == "ok" for b in page["blocks"])
+        total = next(k for b in page["blocks"] if b["type"] == "kpis" for k in b["items"] if k["label"] == "Đang treo")["value"]
+        return total, [i for b in page["blocks"] if b["type"] == "list" for i in b["items"] if payer in i["title"]]
+
+    total, items = await mine()
+    assert total >= amount and [i["open"]["query"] for i in items] == ["acct.reconcile"] and f"treo {STALE_DAYS + 2} ngày" in items[0]["subtitle"]
+    await ok(ketoan, "acct.build_dossier", line_id=line)
+    again, items = await mine()
+    assert again == total and [i["open"]["query"] for i in items] == ["acct.dossier"]
+    await ok(ketoan, "acct.dismiss_dossier", code=items[0]["open"]["input"]["code"], reason="Dọn dữ liệu test")
