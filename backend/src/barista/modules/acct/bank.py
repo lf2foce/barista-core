@@ -405,6 +405,7 @@ class OutFilter(Input):
     date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
     state: str = field("Tình trạng", "unmatched", options={"unmatched": "Chưa có lệnh chi", "": "Tất cả", "matched": "Khớp lệnh chi",
                                                           "ignored": "Đã bỏ qua"})
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 OUT_STATE = {"matched": "Khớp lệnh chi", "unmatched": "Chưa có lệnh chi", "ignored": "Bỏ qua"}
@@ -418,8 +419,11 @@ async def out_lines(ctx: Ctx, inp: OutFilter) -> dict[str, Any]:
     since, until = inp.date_from or t - timedelta(days=60), inp.date_to or t
     lines, payouts, pairs = await _out_state(ctx, since, until)
     by_id = {p["id"]: p for p in payouts}
+    eid = await entities.scope(ctx, inp.entity_code)
     rows = []
     for ln in lines:
+        if eid is not None and ln["entity_id"] != eid:
+            continue
         p = by_id.get(pairs.get(ln["id"]))
         state = "ignored" if ln["status"] == "ignored" else "matched" if p else "unmatched"
         if inp.state and state != inp.state:
@@ -552,6 +556,7 @@ class Range(Input):
     date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng")
     date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
     bank_account: str = field("Tài khoản", "", options_query="acct.bank_account_options")
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 @m.query("cash_moves", resource="acct", title="Tiền vào / ra theo tài khoản", min_scope="all")
@@ -563,8 +568,9 @@ async def cash_moves(ctx: Ctx, inp: Range) -> dict[str, Any]:
     if since > until:
         raise Invalid("Ngày bắt đầu sau ngày kết thúc")
     acc = await bank_account(ctx, inp.bank_account) if inp.bank_account.strip() else None
-    where = "" if acc is None else " AND bank_account_id = %(a)s"
-    prm = {"s": since, "u": until, "a": acc["id"] if acc else None}
+    eid = await entities.scope(ctx, inp.entity_code)
+    where = ("" if acc is None else " AND bank_account_id = %(a)s") + ("" if eid is None else " AND entity_id = %(e)s")
+    prm = {"s": since, "u": until, "a": acc["id"] if acc else None, "e": eid}
     ins = await ctx.all("SELECT bank_account_id AS acc, count(*) AS n, coalesce(sum(amount_vnd), 0)::bigint AS v,"
                         f" coalesce(sum({LINE_LEFT}) FILTER (WHERE status = 'open'), 0)::bigint AS open"
                         " FROM acct.bank_lines WHERE direction = 'in' AND status <> 'ignored' AND received_on BETWEEN %(s)s AND %(u)s" + where
@@ -582,7 +588,7 @@ async def cash_moves(ctx: Ctx, inp: Range) -> dict[str, Any]:
         x = row(r["acc"])
         x["in_vnd"], x["in_n"], x["open_in"] = int(r["v"]), int(r["n"]), int(r["open"])
     for ln in lines:
-        if acc is not None and ln["bank_account_id"] != acc["id"]:
+        if (acc is not None and ln["bank_account_id"] != acc["id"]) or (eid is not None and ln["entity_id"] != eid):
             continue
         x = row(ln["bank_account_id"])
         x["out_vnd"] += ln["amount_vnd"]

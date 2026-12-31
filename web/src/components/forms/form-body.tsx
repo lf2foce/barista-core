@@ -17,6 +17,8 @@ import { startsCall, undoOf } from "@/lib/call-hub";
 import { actionClass, ErrorLine, Spinner } from "@/components/primitives";
 import { cn } from "@/lib/utils";
 import { useDesk } from "@/components/desk/desk-context";
+import { entityScopeOf } from "@/components/desk/entity-scope";
+import { fallsToDefault, withEntity } from "@/lib/entity-scope";
 import { Combobox } from "./combobox";
 import { DatePicker } from "./date-picker";
 import { MonthPicker } from "./month-picker";
@@ -79,6 +81,8 @@ export function FormBody({
    * `done` ⇒ xong với `message`; không ⇒ form giữ, hiện lỗi, khoá chống lặp mới (sửa rồi bấm lại = yêu cầu mới). */
   submitter?: (input: Input, key: string) => Promise<{ done: boolean; message: string; status: string }>;
 }) {
+  const manifest = useDesk().manifest;
+  const who = manifest ? `${manifest.tenant.id}:${manifest.user.id}` : "";
   const [spec, setSpec] = useState<FormSpec | null>(null);
   const [values, setValues] = useState<Input>({});
   const [dyn, setDyn] = useState<Record<string, Option[]>>({});
@@ -144,11 +148,13 @@ export function FormBody({
     loaded.current = true;
     (async () => {
       try {
-        const s: FormSpec = prefetched
+        const asked: FormSpec = prefetched
           ? { command: action.command, title: action.title, description: "", importable: false, fields: prefetched }
           : await api.form(action.command);
+        const at = who && asked.fields.some(fallsToDefault) ? await entityScopeOf(who) : { scope: "", many: false };
+        const { spec: s, values: entity } = withEntity(asked, at.scope, at.many);
         // `values` của nút: ô server điền sẵn mà người vẫn sửa được (vd tiêu đề việc lấy từ tin nhắn)
-        const filled = { ...prefillInput(action, row), ...(action.values ?? {}) };
+        const filled = { ...entity, ...prefillInput(action, row), ...(action.values ?? {}) };
         const vals = initialValues(s.fields, initial, filled);
         setValues(vals);
         setSpec(s);

@@ -94,6 +94,8 @@ def _screen(p: Principal, s: Screen) -> dict[str, Any] | None:
         return None
     if s.feature and not company_settings.on(p.settings, s.feature):   # công ty tắt nghiệp vụ này (1.63) ⇒ không vai nào có màn
         return None
+    if s.multi_entity and not p.multi_entity:
+        return None
     if s.needs_plug and not any((x := registry.get(n)) is not None and (p.packs is None or packs.missing(p.packs, x) is None)
                                 for n in registry.PLUGS.get(s.needs_plug, ())):
         return None   # màn cần một gói ĐANG BẬT cắm vào điểm này (1.81) — vd Soạn thảo cần trình soạn văn bản mới

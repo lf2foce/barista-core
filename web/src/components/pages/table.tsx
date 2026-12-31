@@ -73,11 +73,12 @@ export function KpiRow({ kpis: all, inset = false, dash = false, onChanged }: { 
     );
   return (
     // thu gọn: MỘT hàng ô đều nhau, một hai số thì ô không kéo dài hết màn; mở đủ: lưới. Nút mở là ô cuối của hàng.
-    <div className={cn("grid w-full min-w-0 grid-cols-3 gap-2 self-stretch", kpis.length <= 2 && !folds && "grid-cols-2", open ? "sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]" : "sm:flex sm:[&>*]:max-w-[240px] sm:[&>*]:flex-1")}>
+    <div style={{ "--kpi": folds ? `repeat(${Math.min(lead.length, 3)},minmax(0,1fr)) 28px` : `repeat(${Math.min(lead.length, 3)},minmax(0,1fr))` } as React.CSSProperties}
+         className={cn("grid w-full min-w-0 gap-2 self-stretch", open ? "grid-cols-2" : lead.length <= 3 ? "grid-cols-(--kpi)" : "grid-cols-2", open ? "sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]" : "sm:flex sm:[&>*]:max-w-[240px] sm:[&>*]:flex-1")}>
       {(open ? kpis : lead).map(one)}
       {folds ? (
         <button type="button" aria-expanded={open} aria-label={open ? "Thu gọn các con số" : "Xem đủ các con số và cách tính"} title={open ? "Thu gọn" : "Xem đủ các con số và cách tính"} onClick={() => setOpen(!open)}
-                className={cn("t12m flex min-h-10 items-center justify-center gap-0.5 rounded-[var(--panel-r)] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", !open && "sm:max-w-14!")}>
+                className={cn("t12m flex min-h-10 items-center justify-center gap-0.5 rounded-[var(--panel-r)] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", open ? "max-sm:col-span-2" : "sm:max-w-14!")}>
           {open ? "Thu gọn" : lead.length < kpis.length ? `+${kpis.length - lead.length}` : null}
           <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
         </button>

@@ -17,7 +17,9 @@ type Apply = (next: Record<string, Json | undefined>) => void;
  * Nút "Bộ lọc" kiểu iOS (anh Anh chốt 31/12/2026): mở ra là thấy hết lựa chọn, bày phẳng thành nút; chạm nút nào nút đó sáng và màn lọc ngay, không
  * có bước "Áp dụng". Máy tính: khung thả xuống; điện thoại: tấm trượt từ dưới lên. Ô không bày phẳng được (ngày, số, dự án, nhân viên) do `render` vẽ.
  */
-export function FilterPanel({ fields, values, options, open, onOpenChange, onApply, render }: {
+/** `compact`: đứng cạnh ô tìm trên điện thoại ⇒ chỉ biểu tượng và số điều kiện đang bật. */
+export function FilterPanel({ fields, values, options, open, onOpenChange, onApply, render, compact = false }: {
+  compact?: boolean;
   fields: FieldSpec[];
   values: Input;
   options: Record<string, Option[]>;
@@ -61,8 +63,8 @@ export function FilterPanel({ fields, values, options, open, onOpenChange, onApp
   );
   const trigger = (
     <>
-      <ListFilter className="size-3.5" aria-hidden />
-      Bộ lọc
+      <ListFilter className={compact ? "size-4" : "size-3.5"} aria-hidden />
+      {compact ? null : "Bộ lọc"}
       {count ? <span className="t12m tnum grid min-w-5 place-items-center rounded-full bg-primary px-1.5 text-primary-foreground">{count}</span> : null}
     </>
   );
@@ -70,7 +72,7 @@ export function FilterPanel({ fields, values, options, open, onOpenChange, onApp
   if (phone) {
     return (
       <>
-        <button type="button" className={cn(actionClass("default"), count && "border-primary/50")} onClick={() => onOpenChange(true)} aria-label={label} aria-haspopup="dialog">{trigger}</button>
+        <button type="button" className={cn(actionClass("default"), compact && "h-9 min-w-9 shrink-0 px-2", count && "border-primary/50")} onClick={() => onOpenChange(true)} aria-label={label} aria-haspopup="dialog">{trigger}</button>
         <Dialog open={open} onOpenChange={onOpenChange}>
           {/* tấm trượt từ dưới lên: rộng hết màn, bo hai góc trên, cao tối đa 85% — ngón cái với tới "Xong" */}
           <DialogContent showCloseButton={false}

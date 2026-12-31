@@ -528,7 +528,10 @@ async def _record(ctx: Ctx, inp: RecordExpense, transferred_from: UUID | None) -
                                             team_id, cost_object, memo) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             [(bid, x["no"], x["category"], x["account"], x["amount"], x["bps"], x["vat"], x["input"], x["expense"], x["offering"], x["team_id"],
               x["cost_object"], x["memo"]) for x in lines])
-    return {"bill_id": bid, "journal_id": jid, "payable_id": payable_id, "total_vnd": total, "vat_vnd": vat_total, "input_vnd": sum(x["input"] for x in lines),
+    own = (await ctx.call_system("parties.names", party_ids=[party["id"]])).get(str(party["id"]), {}).get("own") if party else ""
+    inside = {"warning": f"{who} là công ty của mình (pháp nhân {own}), không phải nhà cung cấp bên ngoài. Nếu đây là tiền giữa các công ty của mình "
+                         "thì huỷ phiếu này rồi ghi ở Công nợ nội bộ, để số gộp không bị tính hai lần."} if own else {}
+    return {**inside, "bill_id": bid, "journal_id": jid, "payable_id": payable_id, "total_vnd": total, "vat_vnd": vat_total, "input_vnd": sum(x["input"] for x in lines),
             "vat_treatment": treatment, "vat_note": note, "created": True, "subject": {"label": label, "open": None},
             "summary": f"Chi phí {dong(total)}: {label}" + (" — ghi nợ bên bán, chi ở Phải trả & ứng" if payable_id else "")
             + (f" · {note}" if note else "")}

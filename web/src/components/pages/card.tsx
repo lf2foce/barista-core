@@ -16,6 +16,7 @@ import { newKey } from "@/lib/idempotency";
 import type { BoardCard, BoardColumn, BoardMove, CardPage } from "@/lib/types";
 import { actionClass, Spinner } from "@/components/primitives";
 import { Markdown } from "@/components/markdown";
+import { factsOf } from "@/lib/facts";
 import { Board } from "@/components/blocks/board";
 import { TimelineBlock } from "@/components/blocks/timeline";
 import { PickerBlock } from "@/components/blocks/picker";
@@ -96,6 +97,20 @@ function ChoicesBlock({ block, onSend }: { block: { questions: Question[]; submi
         {!ready && !sent ? <span className="t12 text-muted-foreground">Chọn mỗi câu ít nhất một ý</span> : null}
       </div>
     </div>
+  );
+}
+
+/** Mục gồm toàn dòng "nhãn: giá trị" ⇒ hai cột nhãn · giá trị, không vẽ thành gạch đầu dòng. */
+function Facts({ rows }: { rows: [string, string][] }) {
+  return (
+    <dl className="grid grid-cols-[minmax(96px,max-content)_minmax(0,1fr)] gap-x-6 border-t border-hairline">
+      {rows.map(([label, value], i) => (
+        <div key={i} className="col-span-2 grid grid-cols-subgrid border-b border-hairline py-2 last:border-0">
+          <dt className="t14 text-muted-foreground">{label}</dt>
+          <dd className="t14 tnum select-text break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -403,9 +418,12 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               </Section>
             );
           case "text":
-            return <Section key={i} title={b.title}><Markdown text={b.markdown} /></Section>;
+            {
+            const facts = factsOf(b.markdown);
+            return <Section key={i} title={b.title} folded={b.folded}>{facts ? <Facts rows={facts} /> : <Markdown text={b.markdown} />}</Section>;
+          }
           case "image":
-            return <ImageBlock key={i} src={b.src} caption={b.caption} alt={b.alt} note={b.note} />;
+            return <ImageBlock key={i} src={b.src} caption={b.caption} alt={b.alt} note={b.note} cover={b.cover} />;
           case "frame":
             return (
               <div key={i} className="flex items-center justify-between rounded-[var(--panel-r)] border border-panel-line bg-panel px-3 py-2">

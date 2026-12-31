@@ -15,6 +15,7 @@ from barista.api import (
     NoInput,
     NotFound,
     dong,
+    entities,
     field,
     today,
     ui,
@@ -73,14 +74,20 @@ async def confirm_payout(ctx: Ctx, inp: ConfirmPayout) -> dict[str, Any]:
     return {"payout_id": p["id"], "status": "transferred", **await bank_note(ctx, p["entity_id"], account)}
 
 
+class PayoutsIn(Input):
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
+
+
 @m.query("payouts", resource="acct", title="Lệnh chi", min_scope="all")
-async def payouts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def payouts(ctx: Ctx, inp: PayoutsIn) -> dict[str, Any]:
     """Xuất Excel bảng này = file chuyển khoản lô (số tài khoản lấy từ hồ sơ nhân sự — bước sau)."""
     rows = await ctx.all(
         """SELECT p.id, coalesce(u.name,p.recipient_name) AS person, u.phone, p.label, p.amount_vnd, p.status, p.created_at, p.bank_ref, p.transferred_on, p.status_note,
                   coalesce((SELECT s.status FROM acct.transfer_slips s WHERE s.payout_id = p.id AND s.status IN ('matched', 'confirmed')
                             ORDER BY (s.status = 'matched') DESC LIMIT 1), '') AS slip
-           FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id WHERE p.kind = 'payout' ORDER BY p.status, p.created_at DESC LIMIT 2000""")
+           FROM acct.payouts p LEFT JOIN core.users u ON u.id = p.user_id
+           WHERE p.kind = 'payout' AND (%(e)s::uuid IS NULL OR p.entity_id = %(e)s) ORDER BY p.status, p.created_at DESC LIMIT 2000""",
+        {"e": await entities.scope(ctx, inp.entity_code)})
     pending = [r for r in rows if r["status"] == "pending_transfer"]
     return ui.table(rows, [
         ui.col("person", "Người nhận"), ui.col("label", "Chi cho"), ui.col("amount_vnd", "Số tiền", "money"),

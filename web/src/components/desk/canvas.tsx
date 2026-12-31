@@ -24,6 +24,7 @@ import { useChat } from "./chat-context";
 import { ProposalRow, ResolveActions } from "./chat-cards";
 import { BriefView, SettledLine } from "./brief";
 import { FullFrameProvider } from "./full-frame";
+import { EntityPick, useEntityBar } from "./entity-scope";
 import { FrameHeadProvider, FrameShellProvider, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
 import { TableNote } from "@/components/clamp-note";
@@ -114,6 +115,7 @@ function CanvasHeader() {
   const chat = useChat();
   const solo = useSolo();
   const menu = useMenuScreens();
+  const entityBar = useEntityBar();
   const inbox = chat.builder ? null : desk.manifest?.inbox;
   const inWorkspace = desk.section.kind === "workspace";
   // phân hệ một màn: khi đang mở thêm thẻ (vd một dự án) thì hàng thẻ là đường quay lại màn — tên phân hệ chỉ hiện lúc chưa có thẻ nào
@@ -140,14 +142,15 @@ function CanvasHeader() {
       {showMenu ? (
         <ScreenMenu title={menu.title} screens={menu.screens} pins={pins}
                     trigger={<>
-                      <span className={cn("shrink-0", nowTitle && "max-[979px]:font-normal max-[979px]:text-muted-foreground")}>{menu.title}</span>
-                      {nowTitle ? <><ChevronRight className="size-4 shrink-0 text-muted-foreground min-[980px]:hidden" aria-hidden /><span className="min-w-0 truncate min-[980px]:hidden">{nowTitle}</span></> : null}
+                      <span className={cn("shrink-0", nowTitle && "max-[979px]:font-normal max-[979px]:text-muted-foreground max-sm:hidden")}>{menu.title}</span>
+                      {nowTitle ? <><ChevronRight className="size-4 shrink-0 text-muted-foreground max-sm:hidden min-[980px]:hidden" aria-hidden /><span className="min-w-0 truncate min-[980px]:hidden">{nowTitle}</span></> : null}
                       <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     </>}
                     className={cn("t16 -ml-2 inline-flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 hover:bg-foreground/5 data-popup-open:bg-foreground/5 min-[980px]:shrink-0", !desk.menuAway && "min-[980px]:hidden")} label={`${menu.title} — chọn màn`} />
       ) : null}
       {tabs ? <OpenTabs pins={pins} className={cn(showMenu && "max-[979px]:hidden")} /> : <span className="flex-1" />}
       {tabs && showMenu ? <span className="flex-1 min-[980px]:hidden" /> : null}
+      {entityBar && !chat.builder ? <EntityPick /> : null}
       {inbox && desk.inboxCount > 0 ? (
         <button type="button" onClick={() => desk.openScreen(inbox)} className="t14m inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-ok px-3 text-white outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <SfIcon name="checkmark.seal.fill" className="size-3.5" />
@@ -280,7 +283,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   const actions = (
     <>
       {inCanvasView && !back ? (
-        <button type="button" onClick={desk.toggleCanvasMax} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={desk.canvasMax ? "Thu nhỏ" : "Phóng to"} aria-pressed={desk.canvasMax} title={desk.canvasMax ? "Thu nhỏ (Esc)" : "Phóng to — thẻ chiếm trọn màn hình"}>
+        <button type="button" onClick={desk.toggleCanvasMax} className="grid size-7 max-sm:hidden place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={desk.canvasMax ? "Thu nhỏ" : "Phóng to"} aria-pressed={desk.canvasMax} title={desk.canvasMax ? "Thu nhỏ (Esc)" : "Phóng to — thẻ chiếm trọn màn hình"}>
           {desk.canvasMax ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </button>
       ) : null}
@@ -301,6 +304,8 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   // Thẻ đủ rộng (đo theo THẺ, không theo cửa sổ): công cụ nằm cùng hàng tên, bên phải; hẹp: xuống một hàng riêng ngay dưới tên.
   const [tools, setTools] = useState<HTMLElement | null>(null);
   const [ownSub, setOwnSub] = useState<string | null>(null);
+  // điện thoại: tên màn đã ở hàng trên cùng ⇒ đầu thẻ chỉ còn phụ đề và nút, không nhắc lại tên
+  const named = inCanvasView && !desk.canvasMax && item.kind === "screen";
   const head = useMemo(() => (bare ? null : { tools, setSub: setOwnSub }), [bare, tools]);
   // cùng một cây (section › [đầu] › nội dung) ở cả hai kiểu ⇒ đổi kiểu không dựng lại nội dung (không tải lại màn)
   return (
@@ -310,9 +315,9 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
         {bare ? null : (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto]">
             <div className="flex min-w-0 items-center gap-2.5">
-            <IconTile icon={st.icon} tint={st.tint} />
+            <span className={cn("contents", named && "max-sm:hidden")}><IconTile icon={st.icon} tint={st.tint} /></span>
             <div className="min-w-0 flex-1">
-              <h3 className="t16 truncate">{st.title}</h3>
+              <h3 className={cn("t16 truncate", named && "max-sm:sr-only")}>{st.title}</h3>
               {(ownSub ?? sub) !== st.title ? <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p> : null}
             </div>
             </div>

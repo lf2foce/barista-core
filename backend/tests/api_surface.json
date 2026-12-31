@@ -1,5 +1,5 @@
 {
- "version": "2.50.0",
+ "version": "2.51.0",
  "names": [
   "Action",
   "Ask",
@@ -212,7 +212,8 @@
    "default",
    "many",
    "names",
-   "resolve"
+   "resolve",
+   "scope"
   ],
   "extra_fields": [
    "search_cols",
@@ -519,7 +520,7 @@
   "Prep.query": "self, name, /, **inp",
   "Prep.run": "self, name, /, *, key=, **inp",
   "Prep.seats": "self",
-  "Principal": "tenant_id, user_id, email=, name=, role=, role_label=, grants=, home_team=, member_teams=, managed_teams=, system=, approved_by=, approved_scope=, via=, link_target=, link_ref=, ai=, ai_block=, ai_tier=, ai_model=, ai_voice=, ai_fallback=, settings=, packs=, app_id=, shadow=, fields=, vocab=, seat_id=",
+  "Principal": "tenant_id, user_id, email=, name=, role=, role_label=, grants=, home_team=, member_teams=, managed_teams=, system=, approved_by=, approved_scope=, via=, link_target=, link_ref=, ai=, ai_block=, ai_tier=, ai_model=, ai_voice=, ai_fallback=, settings=, packs=, multi_entity=, app_id=, shadow=, fields=, vocab=, seat_id=",
   "Principal.as_agent": "self",
   "Principal.can": "self, resource, action",
   "Principal.has_scope": "self, resource, minimum",
@@ -529,7 +530,7 @@
   "Ratio": "label, num, den, fmt=, needs=",
   "Ratio.of": "self, num, den",
   "Role": "label, grants=, home=, picker=, account_owner=, entry=, suggest=, showcase=, ai_tier=, tools=",
-  "Screen": "key, title, icon, query, group=, actions=, row_actions=, open=, min_scope=, max_scope=, needs_action=, tint=, desk=, input=, fields=, ask=, pinnable=, badge=, needs_plug=, full_frame=, filters_side=, row_click=, aliases=, replaces=, needs=, feature=, about=, tab_of=, tab=",
+  "Screen": "key, title, icon, query, group=, actions=, row_actions=, open=, min_scope=, max_scope=, needs_action=, tint=, desk=, input=, fields=, ask=, pinnable=, badge=, needs_plug=, full_frame=, filters_side=, row_click=, aliases=, replaces=, needs=, feature=, multi_entity=, about=, tab_of=, tab=",
   "SearchIn": "*, q",
   "SearchTerms": "q",
   "SearchTerms.match": "self, *cols, tel=",
@@ -641,6 +642,7 @@
   "entities.many": "ctx",
   "entities.names": "ctx",
   "entities.resolve": "ctx, code",
+  "entities.scope": "ctx, code",
   "extra_fields.search_cols": "fields, subject, column",
   "extra_fields.shown": "fields, subject, values",
   "field": "label, default=, *, kind=, options=, options_query=, options_with=, options_args=, help=, example=, hidden=, ge=, gt=, le=, max_length=, audit=, secret=, aliases=, agent=, group=, placeholder=, primary=",
@@ -780,7 +782,7 @@
   "ui.b_chart": "kind, labels, series, *, title=, unit=, note=, unit_right=, pick=, needs=",
   "ui.b_finding": "tone, title, text, evidence, *, badge=, facts=, actions=, needs=",
   "ui.b_frame": "app, *, title=, height=, start=, needs=",
-  "ui.b_image": "src, *, caption=, alt=, note=, needs=",
+  "ui.b_image": "src, *, caption=, alt=, note=, cover=, needs=",
   "ui.b_kpis": "items, *, needs=",
   "ui.b_later": "query, input=, *, title=, needs=",
   "ui.b_list": "items, title=, *, folded=, needs=",
@@ -789,7 +791,7 @@
   "ui.b_stages": "stages, title=, *, needs=",
   "ui.b_steps": "steps, title=, *, needs=",
   "ui.b_table": "page, *, needs=",
-  "ui.b_text": "markdown, title=, *, needs=",
+  "ui.b_text": "markdown, title=, *, folded=, needs=",
   "ui.b_tiles": "items, title=, *, style=, needs=",
   "ui.b_timeline": "groups, *, today, start, end, title=, milestones=, off=, note=, needs=",
   "ui.board_view": "by, title, subtitle=, move=",

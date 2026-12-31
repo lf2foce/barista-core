@@ -409,6 +409,8 @@ export type DetailPage = {
   external: { title: string; url: string } | null;
   /** 0102: có ⇒ vẽ trình xem bản gốc; `textRole: "extracted"` ⇒ các mục là chữ bóc / OCR (tab phụ), mặc định mở bản gốc. */
   original: DetailOriginal | null;
+  /** Ảnh xem ngay trong khung tệp. Khoá riêng vì app Mac / iPhone mở mọi `original` bằng trình xem PDF. */
+  preview: DetailOriginal | null;
   textRole: string | null;
   /** 0251: có ⇒ vẽ tờ giấy làm góc nhìn mặc định (cạnh "Bản in"). */
   sheet: Sheet | null;
@@ -505,9 +507,9 @@ export type Block = (
   | { type: "list"; title: string; items: ListItem[]; folded?: boolean; attach?: ListAttach }
   | { type: "tiles"; title: string; items: Tile[]; style?: TileStyle | "apps" }
   | ({ type: "prompt" } & PromptData)
-  | { type: "text"; title: string; markdown: string }
+  | { type: "text"; title: string; markdown: string; folded?: boolean }
   /** Ảnh trong thẻ (ui.b_image): `src` link ký ngắn hạn / đường /v1/…; trống ⇒ hiện `note` */
-  | { type: "image"; src: string; caption: string; alt: string; note: string }
+  | { type: "image"; src: string; caption: string; alt: string; note: string; cover?: boolean }
   /** Khung giao diện riêng có hộp cát của gói (ADR 0283 — ui.b_frame): iframe sandbox khác nguồn + cầu postMessage */
   | { type: "frame"; app: string; module: string; src: string; title: string; height: number; uses?: string[]; visits?: string[]; start?: Record<string, unknown> }
   /** Chia hai cột (ui.b_split): mỗi cột là danh sách khối; `ratio` "a:b"; màn hẹp ⇒ xếp dọc */

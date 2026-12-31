@@ -126,6 +126,16 @@ async def test_only_the_person_who_attached_or_the_owner_removes(who: Who) -> No
     assert [a["command"] for a in (await q(truonga, "core.file_card", record_file_id=rid))["actions"]] == ["core.remove_file"]
 
 
+async def test_an_image_has_its_own_key_and_never_goes_to_the_pdf_viewer(who: Who) -> None:
+    sale1 = await who("sale1")
+    subj = await _lead(sale1)
+    pdf, img = await _attached(sale1, subj), await _attached(sale1, subj, PNG, name="mat-bang.png")
+    page = await q(sale1, "core.file_card", record_file_id=pdf)
+    assert page["original"]["kind"] == "pdf" and "preview" not in page
+    page = await q(sale1, "core.file_card", record_file_id=img)      # app Mac / iPhone mở mọi ``original`` bằng PDFKit
+    assert "original" not in page and page["preview"]["path"] == f"/v1/record_files/{img}"
+
+
 async def test_a_talk_file_kept_on_the_record_is_the_same_file_not_a_copy(who: Who) -> None:
     sale1, truonga = await who("sale1"), await who("truonga")
     subj = await _lead(sale1)

@@ -219,7 +219,7 @@ class DraftRun(Input):
     pay_date: Day = field("Ngày chi", example="05/11/2026", help="Thuế khấu trừ theo ngày chi")
     kind: Literal["regular", "shadow"] = field("Loại kỳ", "regular", options={"regular": RUN_KIND["regular"], "shadow": RUN_KIND["shadow"]},
                                                help="Chạy bóng: tính cả quy tắc chưa xác minh để kế toán so với công cụ cũ — không chốt, không chi")
-    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", help="Trống = pháp nhân mặc định")
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Pháp nhân mặc định")
 
 
 @m.command("draft_run", resource="pay", title="Soạn kỳ lương", agent="propose", risk="low")

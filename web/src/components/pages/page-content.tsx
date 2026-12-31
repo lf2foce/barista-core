@@ -1,5 +1,6 @@
 "use client";
 
+import type { FrameHead } from "@/components/desk/frame-context";
 import { Inbox } from "lucide-react";
 import type { Page } from "@/lib/types";
 import { LoadError, Spinner } from "@/components/primitives";
@@ -18,6 +19,7 @@ export function PageContent({
   onRetry,
   onMore,
   onClose,
+  head,
 }: {
   page: Page | null;
   error?: string | null;
@@ -28,13 +30,15 @@ export function PageContent({
   embedded?: boolean;
   onChanged?: () => void;
   onClose?: () => void;
+  /** Hàng đầu của hộp thoại bọc ngoài: phụ đề và nút của thẻ lên đó. */
+  head?: FrameHead | null;
 }) {
   return (
     <div className="flex flex-col gap-3">
       {error ? <LoadError message={error} at={errorAt} busy={loading} compact={!!page} onRetry={onRetry} /> : null}
       {!page && loading ? <div className="grid place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onClose={onClose} onChanged={onChanged} /> : null}
-      {page?.kind === "card" ? <CardView page={page} onClose={onClose} onChanged={onChanged} /> : null}
+      {page?.kind === "card" ? <CardView page={page} head={head} onClose={onClose} onChanged={onChanged} /> : null}
       {page?.kind === "table" ? (
         <>
           <KpiRow kpis={page.kpis} inset />

@@ -11,7 +11,6 @@ RETIRED: frozenset[str] = frozenset({
     "acct.discrepancy_rules",   # Cài đặt › Luật phân công khoản lệch
     "acct.dossiers",   # Giao dịch › Khoản lệch
     "acct.expenses",   # Giao dịch › Phiếu chi phí
-    "acct.intercompany",   # Giao dịch › Công nợ nội bộ
     "acct.line_answers",   # Giao dịch › Câu hỏi dòng sao kê
     "acct.out_lines",   # Giao dịch › Tiền ra theo sao kê
     "acct.remittances",   # Giao dịch › Chi trả thu hộ

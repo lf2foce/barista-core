@@ -62,6 +62,7 @@ def line_left(line: Mapping[str, Any]) -> int:
     return int(line["amount_vnd"]) + int(line["deducted_vnd"]) - int(line["allocated_vnd"])
 
 
+OWN = "Công ty của mình"   # nhãn của bên là một PHÁP NHÂN của chính công ty (``parties.names`` trả mã pháp nhân ở ``own``)
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # không 0/O, 1/I — khách đọc / gõ lại không nhầm
 
 

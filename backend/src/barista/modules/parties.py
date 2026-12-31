@@ -87,6 +87,31 @@ ACTIVE: LiteralString = (
 )
 
 
+OWN = "Công ty của mình"
+
+
+async def own_companies(ctx: Ctx, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Hồ sơ nào chính là một PHÁP NHÂN của công ty (0099), không phải đối tác: mã hồ sơ → mã pháp nhân. Nhận bằng mã số thuế; hồ sơ hoặc pháp nhân chưa
+    ghi mã thì bằng tên pháp lý chuẩn hoá. Hai mã số thuế khác nhau thì tên giống cũng là hai công ty. Tính lúc xem, không lưu: khai thêm pháp nhân hay
+    ghi thêm mã số thuế là nhận ra ngay."""
+    orgs = [r for r in rows if r["kind"] == "organization"]
+    ents = await ctx.all("SELECT code, name, tax_code FROM core.legal_entities WHERE active ORDER BY is_default DESC, code") if orgs else []
+    if not ents:
+        return {}
+    taxes: dict[str, set[str]] = {}
+    for i in await ctx.all("SELECT party_id, value FROM parties.identifiers WHERE kind = 'tax_code' AND party_id = ANY(%s)", ([r["id"] for r in orgs],)):
+        taxes.setdefault(str(i["party_id"]), set()).add("".join(i["value"].split()))
+    out: dict[str, str] = {}
+    for r in orgs:
+        have, key = taxes.get(str(r["id"]), set()), name_key(r["display_name"])
+        for e in ents:
+            tax = "".join(e["tax_code"].split())
+            if tax in have if tax and have else key == name_key(e["name"]):
+                out[str(r["id"])] = e["code"]
+                break
+    return out
+
+
 class CreateParty(Input):
     display_name: str = field("Tên", max_length=200, example="Công ty TNHH Giới thiệu Mẫu")
     kind: Literal["person", "organization"] = field("Loại", "person", options=PARTY_KIND)
@@ -320,12 +345,13 @@ class PartyIds(Input):
     callers=("acct", "hr", "pay"), family="identity",
     why="Màn Phải trả & ứng và Cảnh báo chi (kế toán cả công ty), Hồ sơ làm việc (người có quyền hr cả công ty), kỳ lương / sổ công / mức trả (người có quyền "
     "pay), gói khai consumes(\"identity\") hiện người trên dòng của nó mà người xem đã thấy qua RLS (vd người đứng doanh số ngoài công ty — 0151) cần tên thay vì "
-    "mã, và biết party có tồn tại trong công ty: theo đúng các party_id bên gọi đang xử lý, chỉ trả tên + loại."
+    "mã, và biết party có tồn tại trong công ty: theo đúng các party_id bên gọi đang xử lý, chỉ trả tên + loại + mã pháp nhân khi bên đó là công ty của mình."
     " [id: module gọi tự có — party_ids là các dòng module gọi đang hiện (khoản phải trả, hồ sơ làm việc); id do người dùng gõ phải đi call_as (hr._seen, schedule._resource_fields, meet.invite)]",
 )
 async def names(ctx: Ctx, inp: PartyIds) -> dict[str, dict[str, str]]:
     rows = await ctx.all("SELECT id,display_name,kind FROM parties.parties WHERE id=ANY(%s)", (inp.party_ids,))
-    return {str(r["id"]): {"name": r["display_name"], "kind": r["kind"]} for r in rows}
+    own = await own_companies(ctx, rows)
+    return {str(r["id"]): {"name": r["display_name"], "kind": r["kind"], "own": own.get(str(r["id"]), "")} for r in rows}
 
 
 @m.query(
@@ -395,14 +421,16 @@ async def list_parties(ctx: Ctx, inp: PartyFilter) -> dict[str, Any]:
         "SELECT 1 FROM parties.identifiers i WHERE i.party_id = p.id AND i.value ILIKE '%%' || %(q)s || '%%'))))"
         " ORDER BY " + t.rank("p.display_name") + ", p.display_name LIMIT 500", {**t.params, "q": t.q, "all": everyone}
     )
+    own = await own_companies(ctx, rows)
     for r in rows:
         r["state"] = "active" if r["active"] else "inactive"
         r["login"] = "Có" if r["has_login"] else ""
+        r["type"] = "own" if str(r["id"]) in own else r["kind"]
     return ui.table(
         rows,
         [
             ui.col("display_name", "Tên", width=280),
-            ui.col("kind", "Loại", "badge", labels=PARTY_KIND),
+            ui.col("type", "Loại", "badge", labels={**PARTY_KIND, "own": OWN}, tones={"own": "blue"}),
             ui.col("login", "Đăng nhập"),
             ui.col("state", "Trạng thái", "badge", labels={"active": "Đang dùng", "inactive": "Ngừng dùng"}, tones={"active": "green", "inactive": "gray"}),
         ],
@@ -435,7 +463,8 @@ async def search_parties(ctx: Ctx, inp: SearchIn) -> list[dict[str, Any]]:
 @m.query("options", resource="parties", title="Chọn cá nhân / tổ chức", creates="parties.create")
 async def options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     rows = await ctx.all("SELECT p.id,p.kind,p.display_name FROM parties.parties p WHERE p.listed AND " + ACTIVE + " ORDER BY p.display_name LIMIT 1000")
-    return [{"value": str(r["id"]), "label": f"{r['display_name']} ({PARTY_KIND[r['kind']].lower()})"} for r in rows]
+    own = await own_companies(ctx, rows)
+    return [{"value": str(r["id"]), "label": f"{r['display_name']} ({(OWN if str(r['id']) in own else PARTY_KIND[r['kind']]).lower()})"} for r in rows]
 
 
 # ── Định danh người (0111): nhiều kênh liên hệ, quan hệ, sự đồng ý, gộp bằng con trỏ ──
@@ -1730,7 +1759,8 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     if can_run(ctx.p, "parties.save_bank_account"):
         actions.append(ui.act("parties.save_bank_account", "Ghi tài khoản nhận tiền", {"party_id": str(root), **(bank or {})}))
     actions += [ui.act("parties.unmerge", f"Tách {x['display_name']}", {"party_id": str(x["id"])}, "destructive") for x in merged]
-    return ui.card(p["display_name"], blocks, subtitle=PARTY_KIND[p["kind"]], icon="person.crop.circle", actions=actions)
+    own = (await own_companies(ctx, [p])).get(str(root))
+    return ui.card(p["display_name"], blocks, subtitle=f"{OWN} · pháp nhân {own}" if own else PARTY_KIND[p["kind"]], icon="person.crop.circle", actions=actions)
 
 
 # Tài chính bắt buộc danh mục (0105) nên màn nằm trong menu Giao dịch; công ty không dùng Tài chính thì chưa cần danh mục này.

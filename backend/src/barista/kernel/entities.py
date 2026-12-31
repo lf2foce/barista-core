@@ -25,6 +25,11 @@ async def resolve(ctx: Ctx, code: str | None) -> UUID:
     return eid
 
 
+async def scope(ctx: Ctx, code: str | None) -> UUID | None:
+    """Pháp nhân đang LỌC XEM: trống ⇒ None = gộp mọi pháp nhân (khác ``resolve``: trống khi GHI = mặc định)."""
+    return await resolve(ctx, code) if (code or "").strip() else None
+
+
 async def names(ctx: Ctx) -> dict[str, dict[str, Any]]:
     """id → {code, name} — để hiện trên bảng / chứng từ."""
     return {str(r["id"]): r for r in await ctx.all("SELECT id, code, name FROM core.legal_entities ORDER BY is_default DESC, code")}

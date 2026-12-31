@@ -50,6 +50,7 @@ class Principal:
     ai_fallback: bool = False  # công ty cho phép nhà cung cấp AI THỨ HAI (cài đặt ``core.ai_allow_fallback_vendor``, mặc định tắt) — llm.model_for chỉ nối chuỗi dự phòng khi bật
     settings: Mapping[str, bool] | None = None  # cài đặt công ty ĐÃ CÓ DÒNG (0128): khoá → bật / tắt; None / thiếu khoá ⇒ mặc định khai trong code (``company_settings.on``)
     packs: frozenset[str] | None = None  # gói nghiệp vụ công ty đang bật (0045); None = chưa nạp (executor tự tra)
+    multi_entity: bool = False  # công ty có từ hai PHÁP NHÂN đang dùng (0099) — màn chỉ có nghĩa khi đó khai ``Screen.multi_entity``
     app_id: UUID | None = None  # app từ xa (via="app", 0140): app nào đang gọi — mã ngoài / chống lặp gắn theo app
     shadow: bool = False  # app đang CHỈ GHI NHẬN (0207 — người vận hành bật): lệnh của app chạy như nạp lịch sử (không báo, không tính hạn, không webhook)
     fields: Mapping[str, tuple[Any, ...]] | None = None  # trường tuỳ biến công ty đang dùng (0060): đối tượng → định nghĩa (kernel/extra_fields.FieldDef); None = không có

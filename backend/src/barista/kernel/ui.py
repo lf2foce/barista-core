@@ -6,7 +6,7 @@ Bảng::
 Chi tiết::
     {"kind": "detail", "title", "subtitle", "sections": [{title, fields: [{label, value, format}] | text}],
      "links"?: [{title, path, filename}], "actions"?: [hành động], "style"?: "document",
-     "ask"?: {title, prompt}, "original"?: {title, path, filename, page, kind: "pdf"}, "text_role"?: "extracted"}
+     "ask"?: {title, prompt}, "original"?: {title, path, filename, page, kind: "pdf"}, "preview"?: {title, path, filename, kind: "image"}, "text_role"?: "extracted"}
 ``original`` (0102): BẢN GỐC để XEM trước tiên (trình xem PDF nhúng; file Word / Excel đã đổi sang PDF ở máy chủ) — đường ``path`` lỗi
 ⇒ app cho tải file như ``links``. ``text_role="extracted"``: các mục là CHỮ BÓC / OCR từ bản gốc — app để ở tab phụ ("Văn bản trích"), không
 thay bản gốc. Mục có ``table`` {columns, rows, total?}: vẽ BẢNG thật (không ghép chữ có dấu |).
@@ -443,10 +443,11 @@ def b_picker(title: str, items: list[dict[str, Any]], *, current: str, custom: s
     return gated({"type": "picker", "title": title, "items": items, "current": current, "custom": custom, "note": note, "pending": pending}, needs)
 
 
-def b_image(src: str, *, caption: str = "", alt: str = "", note: str = "", needs: Needs = None) -> dict[str, Any]:
+def b_image(src: str, *, caption: str = "", alt: str = "", note: str = "", cover: bool = False, needs: Needs = None) -> dict[str, Any]:
     """ẢNH trong thẻ (api 1.73): ``src`` = link ký ngắn hạn của ``files.signed_url(inline=True)`` (ảnh / PDF) hoặc đường /v1/… của core; bấm ⇒ xem to. ``note`` hiện thay
-    ảnh khi chưa có ("Chưa có ảnh phiếu"). Mảnh ghép nền — ghép với ``b_split`` để bố cục "nguồn bên trái, dòng đọc bên phải"; app chưa biết khối ⇒ bỏ qua."""
-    return gated({"type": "image", "src": src, "caption": caption, "alt": alt or caption, "note": note}, needs)
+    ảnh khi chưa có ("Chưa có ảnh phiếu"). Mảnh ghép nền — ghép với ``b_split`` để bố cục "nguồn bên trái, dòng đọc bên phải"; app chưa biết khối ⇒ bỏ qua.
+    ``cover``: ảnh giới thiệu, cao vừa phải và cắt cho đầy khung (chứng từ thì để trống để hiện trọn ảnh)."""
+    return gated({"type": "image", "src": src, "caption": caption, "alt": alt or caption, "note": note, **({"cover": True} if cover else {})}, needs)
 
 
 def _frame_may(app: str) -> dict[str, list[str]]:
@@ -498,8 +499,9 @@ def b_tiles(items: list[dict[str, Any]], title: str = "", *, style: str = "", ne
     return gated({"type": "tiles", "title": title, "items": items, **({"style": style} if style else {})}, needs)
 
 
-def b_text(markdown: str, title: str = "", *, needs: Needs = None) -> dict[str, Any]:
-    return gated({"type": "text", "title": title, "markdown": markdown}, needs)
+def b_text(markdown: str, title: str = "", *, folded: bool = False, needs: Needs = None) -> dict[str, Any]:
+    """``folded``: chỉ hiện tên mục, bấm mới mở (như ``b_list``). Mục gồm toàn dòng ``- **Nhãn:** giá trị`` ⇒ web vẽ hai cột nhãn · giá trị."""
+    return gated({"type": "text", "title": title, "markdown": markdown, **({"folded": True} if folded else {})}, needs)
 
 
 CHART_KINDS = ("bar", "hbar", "line", "area", "donut", "funnel", "combo", "scatter", "treemap")

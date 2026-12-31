@@ -174,6 +174,9 @@ describe("xem bản gốc + bảng thật (0102)", () => {
     const q = decodePage({ kind: "detail", title: "T", sections: [], original: { title: "x" } });
     if (q.kind !== "detail") return;
     expect(q.original).toBeNull();                                                 // thiếu path ⇒ không có bản gốc
+    const anh = decodePage({ kind: "detail", title: "T", sections: [], preview: { title: "Xem", path: "/v1/record_files/x", filename: "a.png", kind: "image" } });
+    if (anh.kind !== "detail") return;
+    expect([anh.original, anh.preview?.path]).toEqual([null, "/v1/record_files/x"]);
     expect(q.textRole).toBeNull();
   });
 });

@@ -11,7 +11,6 @@ from barista.api import (
     Ctx,
     Input,
     Invalid,
-    NoInput,
     NotFound,
     dong,
     entities,
@@ -299,7 +298,7 @@ def match_lines(lines: list[dict[str, Any]], receivables: list[dict[str, Any]], 
     return [firm.get(str(r["id"])) or rest[str(r["id"])] for r in first]
 
 
-async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None, *, hints: bool = True) -> list[dict[str, Any]]:
+async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None, *, hints: bool = True, entity: UUID | None = None) -> list[dict[str, Any]]:
     # dòng đã ghi một phần (tiền thừa sau lần phân bổ trước) chỉ khớp tiếp phần CHƯA phân bổ
     # ``reversed_from``: khoản mà tiền của dòng từng bị ĐẢO KHỎI (phiếu thu của dòng → dòng đảo) — khớp lại đúng khoản đó không bao giờ là khớp chắc (``_back``)
     lines = await ctx.all(f"""SELECT id, received_on, {LINE_LEFT} AS amount_vnd, amount_vnd AS line_total, allocated_vnd, memo, payer,
@@ -307,7 +306,8 @@ async def _matched(ctx: Ctx, line_ids: list[UUID] | None = None, *, hints: bool 
                                     ARRAY(SELECT p.receivable_id FROM acct.corrections x JOIN acct.payments p ON p.id = x.payment_id
                                           WHERE x.kind = 'payment_reversal' AND p.line_id = acct.bank_lines.id) AS reversed_from
                              FROM acct.bank_lines
-                             WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s)) ORDER BY received_on, id""", (line_ids, line_ids))
+                             WHERE direction = 'in' AND status = 'open' AND (%s::uuid[] IS NULL OR id = ANY(%s))
+                               AND (%s::uuid IS NULL OR entity_id = %s) ORDER BY received_on, id""", (line_ids, line_ids, entity, entity))
     if not lines:
         return []
     receivables = await ctx.all("""SELECT r.id, r.code, r.source, r.party, r.amount_vnd, r.paid_vnd, r.due_on, r.status, r.match_hints, r.match_keys, r.entity_id,
@@ -356,6 +356,7 @@ _MATCH_ORDER = {"full": 0, "short": 1, "over": 2, "suggested": 3, "amount_only":
 class ReconcileIn(Input):
     desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
     view: str = field("Xem", "", options=RECONCILE_VIEW)
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 @m.query("reconcile", resource="acct", title="Đối soát sao kê", min_scope="all")
@@ -363,7 +364,7 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
     """Dòng sao kê chưa đối soát, mỗi dòng code đã khớp với khoản phải thu nào (theo mã trong nội dung chuyển khoản + số tiền): khớp đủ / trả thiếu /
     trả thừa / chỉ khớp theo số tiền / chưa khớp, kèm gợi ý nguyên nhân chênh. Ghi hàng loạt = acct.apply_statement (chỉ dòng khớp đủ);
     từng dòng = acct.apply_line."""
-    rows = await _matched(ctx, hints=not inp.desk_only)
+    rows = await _matched(ctx, hints=not inp.desk_only, entity=await entities.scope(ctx, inp.entity_code))
     for r in rows:
         # MỘT dòng một trạng thái trên mọi màn (rà 23/11/2026): dòng đã ghi vào sổ (tiền về chưa phân bổ — ``accepted_at``) mà chưa khớp khoản nào không
         # phải "chưa ghi" — nó ĐÃ ở sổ cái, chỉ chờ phân bổ vào khoản; màn "Tiền về chưa phân bổ" nói đúng điều này.
@@ -396,7 +397,8 @@ async def reconcile(ctx: Ctx, inp: ReconcileIn) -> dict[str, Any]:
         # "Ghi các dòng khớp đủ" chỉ có khi CHẠY ĐƯỢC (trước là nút cố định trên thanh công cụ, bấm mới báo "không có dòng nào") — khối đầu bảng mang nút
         header=[ui.b_callout("ok", f"{len(full)} dòng khớp đủ — {dong(full_vnd)}",
                              "Kiểm tra các khoản đã khớp trước khi ghi phiếu thu cho cả nhóm. Các dòng chỉ khớp theo số hoá đơn cần xác nhận riêng.",
-                             actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ", style="primary")])] if full and inp.view in ("", "full") else None,
+                             actions=[ui.act("acct.apply_statement", f"Ghi {len(full)} dòng khớp đủ",
+                                             {"entity_code": inp.entity_code.strip()} if inp.entity_code.strip() else None, style="primary")])] if full and inp.view in ("", "full") else None,
         kpis=[ui.kpi("Khớp đủ", len(full), tone="green" if full else None, hint=dong(full_vnd) if full else ""),
               ui.kpi("Lệch số tiền", sum(1 for r in kpi_rows if r["match"] in ("short", "over")), tone="orange"),
               ui.kpi("Cần người xem", sum(1 for r in kpi_rows if r["state"] in ("suggested", "amount_only", "unmatched", "settled")), tone="red",
@@ -483,13 +485,17 @@ def sure(r: dict[str, Any]) -> bool:
     return r.get("match") == "full" and r.get("match_method") in ("code", "unique", "hint") and not r.get("tentative") and not r.get("reversed")
 
 
+class ApplyStatement(Input):
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", hidden=True, help="Trống = mọi pháp nhân")
+
+
 @m.command("apply_statement",
            purpose="Dòng tiền ngân hàng khớp đủ với khoản phải thu — ghi phiếu thu hàng loạt để công nợ khớp tiền về.", irreversible=True, effect="Ghi phiếu thu vào sổ cái cho mọi dòng khớp đủ; muốn sửa phải đảo từng phiếu thu.",
            resource="acct", title="Ghi phiếu thu các dòng khớp đủ")
-async def apply_statement(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def apply_statement(ctx: Ctx, inp: ApplyStatement) -> dict[str, Any]:
     """Ghi hàng loạt CHỈ các dòng khớp ĐỦ theo mã (khớp lại lúc bấm — không tin danh sách cũ). Mỗi dòng phân bổ vào khoản của nó ⇒ gói nguồn
     phản ứng (ghi nhận của gói, việc theo dõi tự đóng, hồ sơ chuyển chặng). Dòng lệch / chưa khớp để lại cho người xem từng dòng."""
-    done = [await _apply(ctx, r) for r in await _matched(ctx) if sure(r)]
+    done = [await _apply(ctx, r) for r in await _matched(ctx, entity=await entities.scope(ctx, inp.entity_code)) if sure(r)]
     if not done:
         raise Invalid("Không có dòng nào khớp đủ để ghi")
     total = sum(d["amount_vnd"] for d in done)

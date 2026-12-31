@@ -548,6 +548,7 @@ function decodeDetail(raw: unknown): DetailPage {
     ask: decodeAsk(ask),
     external: decodeExternal(o.external),
     original: decodeOriginal(o.original),
+    preview: decodeOriginal(o.preview),
     textRole: typeof o.text_role === "string" ? o.text_role : null,
     sheet: decodeSheet(o.sheet),
   };
@@ -761,12 +762,12 @@ function decodeBlockBody(raw: unknown): Block {
         return { type: "prompt", mode: str(o.mode), title: str(o.title), placeholder: str(o.placeholder), submit: str(o.submit, "Gửi"), note: str(o.note),
                  ideas: arr(o.ideas).map((t) => str(t)).filter(Boolean), off: o.off === true };
       case "text":
-        return { type: "text", title: str(o.title), markdown: str(o.markdown) };
+        return { type: "text", title: str(o.title), markdown: str(o.markdown), ...(o.folded === true ? { folded: true } : {}) };
       case "image": {
         // ảnh (ui.b_image): link ký của kho tệp (http/https) hoặc đường /v1/… của core; khác ⇒ coi như chưa có ảnh (hiện `note`), không vẽ link lạ
         const src = str(o.src);
         const safe = /^https?:\/\/[^\s"'<>]+$/.test(src) ? src : corePath(src) ?? "";
-        return { type: "image", src: safe, caption: str(o.caption), alt: str(o.alt), note: str(o.note) };
+        return { type: "image", src: safe, caption: str(o.caption), alt: str(o.alt), note: str(o.note), ...(o.cover === true ? { cover: true } : {}) };
       }
       case "frame": {
         // khung giao diện riêng của gói (ADR 0283): chỉ chấp nhận đường nội bộ /v1/app-frames/<module>/<key>

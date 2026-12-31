@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Pill, ErrorLine } from "@/components/primitives";
@@ -14,6 +14,8 @@ import { menuChanged, resultView } from "@/lib/form";
 import { cn } from "@/lib/utils";
 import type { ImportReport } from "@/lib/types";
 import { cardId, useDesk, type FormRequest, type ImportRequest, type PageRequest } from "@/components/desk/desk-context";
+import type { FrameHead } from "@/components/desk/frame-context";
+import { FileDialog } from "./file-dialog";
 import { FormBody } from "./form-body";
 import { ImportWizard } from "@/components/blocks/lazy";
 
@@ -103,19 +105,27 @@ function PageDialog({ req }: { req: PageRequest }) {
   });
   useReloadAfterChild(reload, req.id);
   const guard = useOpenGuard(() => closePage(req.id));
+  // một hàng đầu: tên, phụ đề, nút của thẻ; phần còn lại là nội dung
+  const [tools, setTools] = useState<HTMLElement | null>(null);
+  const [sub, setSub] = useState<string | null>(null);
+  const head = useMemo<FrameHead>(() => ({ tools, setSub }), [tools]);
   const app = page?.kind === "card" && page.blocks[0]?.type === "tiles" && page.blocks[0].style === "hero";   // trang của một ứng dụng tự mang tên cạnh icon
   if (card) return null;
+  if (page?.kind === "detail" && page.style === "file") return <FileDialog page={page} guard={guard} onChanged={reload} />;
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="flex max-h-[90vh] min-h-[50vh] flex-col sm:max-w-3xl" showCloseButton
         onMouseDownCapture={guard.onMouseDownCapture}>
-        <DialogHeader>
-          <DialogTitle className={cn("t20 pr-8", app && "sr-only")}>{page?.title || req.title || "Chi tiết"}</DialogTitle>
-          <DialogDescription className="sr-only">Chi tiết đọc đúng quyền của bạn</DialogDescription>
+        <DialogHeader className="flex-row flex-wrap items-start gap-x-3 gap-y-2 pr-9">
+          <div className={cn("min-w-0 flex-1 basis-32", app && "sr-only")}>
+            <DialogTitle className="t20">{page?.title || req.title || "Chi tiết"}</DialogTitle>
+            <DialogDescription className={cn("t14 mt-0.5", !sub && "sr-only")}>{sub ?? "Chi tiết đọc đúng quyền của bạn"}</DialogDescription>
+          </div>
+          <div ref={setTools} className="flex flex-wrap items-center gap-2 empty:hidden" />
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {page?.kind === "table" && !error ? <TableTools page={page} query={req.query} input={req.input} onChanged={reload} /> : null}
-          <PageContent page={page} onMore={more} error={error} errorAt={errorAt} loading={loading} embedded onChanged={reload} onRetry={reload} onClose={() => closePage(req.id)} />
+          <PageContent page={page} onMore={more} error={error} errorAt={errorAt} loading={loading} embedded head={head} onChanged={reload} onRetry={reload} onClose={() => closePage(req.id)} />
         </div>
       </DialogContent>
     </Dialog>

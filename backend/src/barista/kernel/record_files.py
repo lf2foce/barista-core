@@ -231,10 +231,13 @@ async def file_card(ctx: Ctx, inp: RecordFileRef) -> dict[str, Any]:
         ui.field(label, subj["title"]), ui.field("Loại tệp", r["label"] or "chưa đặt"), ui.field("Định dạng", files.kind_label(r["content_type"])),
         ui.field("Cỡ", files.size_text(r["size_bytes"])), ui.field("Người gắn", r["who"] or "Người đã rời công ty"),
         ui.field("Gắn lúc", _when(r["added_at"])), ui.field("Nguồn", "Lấy từ trao đổi / chỗ khác, không chép" if r["via"] == "reference" else "Tải lên"),
-    ])], subtitle=f"Tệp của {label.lower()}")
+    ])], subtitle=" · ".join(x for x in (r["label"], files.kind_label(r["content_type"]), files.size_text(r["size_bytes"]), subj["title"]) if x))
+    page["style"] = "file"   # app vẽ khung xem tệp: một hàng đầu, còn lại là tệp
     path = f"{PATH}/{r['id']}"
     if r["content_type"] == "application/pdf":
         page["original"] = {"title": "Xem", "path": path, "filename": r["filename"], "page": None, "kind": "pdf"}
+    elif r["content_type"] in SHOWN_IMAGES:   # khoá riêng: app Mac / iPhone mở mọi ``original`` bằng trình xem PDF
+        page["preview"] = {"title": "Xem", "path": path, "filename": r["filename"], "kind": "image"}
     page["links"] = [{"title": "Tải về", "path": path, "filename": r["filename"]}]
     page["actions"] = [ui.act("core.remove_file", "Gỡ khỏi hồ sơ", {"record_file_id": str(r["id"])}, "destructive")] if _may_remove(ctx, r, subj) else []
     return page

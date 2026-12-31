@@ -563,6 +563,7 @@ class InvoiceFilter(Input):
     desk_only: bool = field("Chỉ đếm việc", False, hidden=True)
     state: str = field("Trạng thái", "", options={"": "Tất cả", **STATE})
     q: str = field("Tìm", "", max_length=80, help="Ký hiệu / số hoá đơn, mã khoản, bên mua")
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 @m.query("invoices", resource="acct", title="Hoá đơn đã xuất", min_scope="all")
@@ -571,6 +572,8 @@ async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
         missing_count = await ctx.val("""SELECT count(*) FROM acct.invoices
                                    WHERE kind <> 'adjustment' AND cancelled_on IS NULL AND coalesce(number, '') = ''""")
         return {"missing": int(missing_count)}
+    entity = await entities.scope(ctx, inp.entity_code)
+    same = {k: v for k, v in (("q", inp.q.strip()), ("entity_code", inp.entity_code)) if v}
     rows = await ctx.all(
         """SELECT count(*) FILTER (WHERE st.state = 'missing') OVER () AS missing_count,
                   count(*) FILTER (WHERE st.state IN ('active', 'missing')) OVER () AS live_count,
@@ -589,10 +592,10 @@ async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
                   -- tìm theo mã khoản chọn HOÁ ĐƠN, không lọc dòng: hoá đơn gom nhiều khoản vẫn hiện đủ các dòng và tổng của cả hoá đơn
                   OR EXISTS (SELECT 1 FROM acct.invoice_lines fl JOIN acct.receivables fr ON fr.id = fl.receivable_id
                              WHERE fl.invoice_id = i.id AND fr.code ILIKE '%%' || %(q)s || '%%'))
-             AND (%(state)s = '' OR st.state = %(state)s)
+             AND (%(state)s = '' OR st.state = %(state)s) AND (%(entity)s::uuid IS NULL OR i.entity_id = %(entity)s)
            GROUP BY i.id, st.state, u.name, e.code, a.symbol, a.number
            ORDER BY st.state = 'missing' DESC, i.issued_on DESC, i.created_at DESC, i.id LIMIT %(limit)s""",
-        {"q": inp.q.strip(), "state": inp.state, "limit": _INVOICE_LIMIT, "invoice_id": inp.invoice_id})
+        {"q": inp.q.strip(), "state": inp.state, "limit": _INVOICE_LIMIT, "invoice_id": inp.invoice_id, "entity": entity})
     # Số tổng tính theo bộ lọc, trước giới hạn hiển thị. Mỗi hoá đơn có thể có nhiều dòng.
     live_count = missing_count = live_tax = 0
     for r in rows:
@@ -609,12 +612,12 @@ async def invoices(ctx: Ctx, inp: InvoiceFilter) -> dict[str, Any]:
         ui.col("codes", "Khoản phải thu", width=220),          # một hoá đơn gom được hàng chục khoản ⇒ để sau các cột tiền, không đẩy chúng khỏi màn
         ui.col("basis", "Nguồn số thuế", "badge", labels=BASIS, tones={"number": "gray", "document": "blue", "rules": "teal"}),
         ui.col("adjusts", "Điều chỉnh cho"), ui.col("issued_by", "Người ghi"), ui.col("cancelled_on", "Ngày huỷ", "date"),
-        ui.col("cancel_reason", "Lý do huỷ / điều chỉnh", width=220), *([ui.col("entity", "Pháp nhân")] if many else []),
+        ui.col("cancel_reason", "Lý do huỷ / điều chỉnh", width=220), *([ui.col("entity", "Pháp nhân")] if many and not entity else []),
     ], title="Hoá đơn đã xuất", limit=_INVOICE_LIMIT, kpis=[
         ui.kpi("Hoá đơn còn hiệu lực", live_count),
         ui.kpi("Thuế GTGT trên hoá đơn còn hiệu lực", live_tax, "money"),
         *([ui.kpi("Thiếu số", missing_count, tone="red", hint="Chọn hoá đơn để bổ sung số theo bản gốc.",
-                  drill=ui.drill("acct.invoices", {"state": "missing", **({"q": inp.q.strip()} if inp.q.strip() else {})}))] if missing_count else []),
+                  drill=ui.drill("acct.invoices", {"state": "missing", **same}))] if missing_count else []),
     ], empty="Chưa ghi hoá đơn nào — ghi hoá đơn từ Khoản phải thu (chọn một hay nhiều khoản cùng bên mua)",
         note=("Công ty BẬT thuế GTGT đầu ra: mỗi hoá đơn ghi sổ thuế (số thuế theo hoá đơn khi bạn điền, không thì tính theo loại thuế). " if on else
               "Công ty CHƯA bật thuế GTGT đầu ra: hoá đơn chỉ ghi số để đối soát. ")

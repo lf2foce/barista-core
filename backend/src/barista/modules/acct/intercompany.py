@@ -374,7 +374,7 @@ async def subject_intercompany_pair(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]
 
 
 m.screens("transactions", (
-    Screen("intercompany", "Công nợ nội bộ", "arrow.left.arrow.right.circle", "acct.intercompany", min_scope="all", group=G_OUT, tab_of="payables", tab="Công nợ nội bộ",
+    Screen("intercompany", "Công nợ nội bộ", "arrow.left.arrow.right.circle", "acct.intercompany", min_scope="all", group=G_OUT, tab_of="payables", tab="Công nợ nội bộ", multi_entity=True,
            about="Công nợ giữa các pháp nhân của công ty: mỗi khoản hai chân ở hai sổ, cùng mã cặp — hai sổ phải khớp; cặp chưa khớp đứng đầu.",
            actions=(A("acct.intercompany_record", "Ghi công nợ nội bộ", style="primary"),),
            row_actions=(A("acct.intercompany_reverse", "Đảo cặp", bind={"pair_key": "pair_key"}, when={"reversible": ["yes"]}, style="destructive"),)),

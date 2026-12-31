@@ -13,8 +13,10 @@ export const INLINE_MAX = 2;
 
 export const isSearch = (f: FieldSpec) => f.kind === "text" && (f.key === "q" || f.label.startsWith("Tìm"));
 
-export function splitFilters(fields: FieldSpec[]): { inline: FieldSpec[]; more: FieldSpec[] } {
-  const out = fields.filter((f) => !isSearch(f)).length > INLINE_MAX ? isSearch : (f: FieldSpec) => !f.group;
+/** `phone`: màn hẹp chỉ đủ một hàng ⇒ có ô tìm thì mọi điều kiện khác vào nút "Bộ lọc"; không có ô tìm thì một điều kiện đứng ngoài. */
+export function splitFilters(fields: FieldSpec[], phone = false): { inline: FieldSpec[]; more: FieldSpec[] } {
+  const max = !phone ? INLINE_MAX : fields.some(isSearch) ? 0 : 1;
+  const out = fields.filter((f) => !isSearch(f)).length > max ? isSearch : (f: FieldSpec) => !f.group;
   return { inline: fields.filter(out), more: fields.filter((f) => !out(f)) };
 }
 

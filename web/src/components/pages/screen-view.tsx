@@ -1,18 +1,21 @@
 "use client";
 
-import { ChevronDown, FileSpreadsheet, FileUp, Pencil, Search, Sparkles } from "lucide-react";
+import { Check, ChevronDown, FileSpreadsheet, FileUp, MoreHorizontal, Pencil, Search, Sparkles } from "lucide-react";
 import { KbIntakeDialog } from "@/components/blocks/lazy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
 import { applies, openInput, opens, rowClick, tapsOnlyAction } from "@/lib/form";
 import { ScreenFiltersContext } from "./filter-context";
+import { entityFilter, entityNames, fallsToDefault } from "@/lib/entity-scope";
+import { EntityPick, useEntityBar, useEntityScope, useScoped } from "@/components/desk/entity-scope";
 import { text, number, titleTail, toNumber } from "@/lib/format";
 import type { BoardCard, BoardViewSpec, FieldSpec, Input, Option, Page, ScreenSpec } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { actionClass, LoadError, Spinner } from "@/components/primitives";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useMedia } from "@/hooks/use-media";
 import { usePage } from "@/hooks/use-page";
 import { Callout } from "@/components/blocks/misc";
 import { useDesk } from "@/components/desk/desk-context";
@@ -60,15 +63,22 @@ export function ScreenView({
   const chat = useChat();
   // bộ lọc đã áp (gọi truy vấn) và bộ lọc đang gõ (ô chữ chỉ áp khi Enter / rời ô)
   // lựa chọn lọc người này dùng lần trước (rà vai 18/11/2026) — chỉ khi mở màn từ menu: mở từ chat / ô số mang đầu vào riêng thì không nhớ, không ghi
-  const own = spec.filters.filter((fs) => !(fs.key in (spec.input ?? {})));
+  // PHÁP NHÂN: màn mở từ menu dùng chung một lựa chọn (nút ở đầu màn); mở từ chat / ô số mang sẵn điều kiện thì vẫn là ô lọc thường
+  const entity = useEntityScope();
+  const entityBar = useEntityBar();
+  const entityOf = entityFilter(spec.filters);
+  const shared = entityOf && !initialPage && !(entityOf.key in (spec.input ?? {})) && !(entityOf.key in initialFilters) ? entityOf : null;
+  const own = spec.filters.filter((fs) => fs !== shared && !(fs.key in (spec.input ?? {})));
   const memoKey =
     desk.manifest && !initialPage && !Object.keys(initialFilters).length ? filterKey(desk.manifest.tenant.id, desk.manifest.user.id, spec.query, spec.input?.app_id) : null;
-  const [filters, setFilters] = useState<Input>(() => {
+  const [chosen, setFilters] = useState<Input>(() => {
     const f: Input = { ...(spec.input ?? {}) }; // đầu vào cố định của màn (0098); thẻ mở từ chat mang đầu vào riêng ⇒ ghi đè
     for (const [k, v] of Object.entries(initialFilters)) if (v !== null) f[k] = v;
     for (const fs of spec.filters) if (f[fs.key] === undefined && fs.default !== undefined && fs.default !== null && !initialPage) f[fs.key] = fs.default;
     return memoKey ? { ...f, ...recall(memoKey, own) } : f;
   });
+  const sharedKey = shared && entity.scope ? shared.key : "";
+  const filters = useScoped(chosen, sharedKey, entity.scope);
   useEffect(() => {
     if (memoKey) remember(memoKey, own, filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ghi khi bộ lọc đổi; danh sách ô lọc theo cùng màn
@@ -202,11 +212,12 @@ export function ScreenView({
   // phụ đề: phần riêng của tiêu đề server (kỳ / phạm vi). Câu "màn này để làm gì" (`about`) nằm ở Từ điển màn hình và lúc màn trống, không đứng dưới mọi tên màn
   useFrameSub(tools ? head : null, table ? titleTail(table.title, spec.title) : null);
   const renderFilter = (f: FieldSpec) => (
-    <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} />
+    <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} fill={phone && isSearch(f)} />
   );
   // BỘ LỌC: một cách bày cho mọi màn (lib/filter-layout.ts)
-  const shownFilters = spec.filters.filter((f) => f.key !== table?.tabs?.param);   // đã là tab thì không lặp ô lọc
-  const split = splitFilters(shownFilters);
+  const shownFilters = spec.filters.filter((f) => f !== shared && f.key !== table?.tabs?.param);   // đã là tab thì không lặp ô lọc
+  const phone = useMedia("(max-width: 639px)");
+  const split = splitFilters(shownFilters, phone);
   const applyMany = (next: Record<string, Input[string] | undefined>) =>
     setFilters((cur) => {
       const out = { ...cur };
@@ -217,7 +228,7 @@ export function ScreenView({
       return out;
     });
   const panel = split.more.length ? (
-    <FilterPanel key="filters" fields={split.more} values={filters} options={options} open={panelOpen} onOpenChange={setPanelOpen} onApply={applyMany}
+    <FilterPanel key="filters" fields={split.more} values={filters} options={options} open={panelOpen} onOpenChange={setPanelOpen} onApply={applyMany} compact={phone && split.inline.some(isSearch)}
                  render={(f) => <Filter f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} bare />} />
   ) : null;
 
@@ -229,6 +240,23 @@ export function ScreenView({
   // chỉ MỘT ô lọc chính (vd Kỳ) mới lên hàng tên thẻ; từ hai ô trở lên thì xuống hàng riêng dưới tên — trước đây tới ba ô + hai nút cùng chen hàng
   // tên làm tên thẻ bị bóp (rà giao diện 23/11/2026: Khoản phải thu, Tiền vào / ra theo tài khoản)
   // Màn CÓ nút lệnh ⇒ cũng xuống hàng riêng: lọc trái, lệnh phải, một hàng — lọc + lệnh + Excel chen hàng tên làm gãy dòng (rà 25/11/2026: Phí CĐT, Hàng ôm, Cá nhân & tổ chức)
+  // phân hệ có màn lọc theo pháp nhân: đang xem một pháp nhân mà màn này chưa tách được thì phải nói, không để số gộp trông như số của pháp nhân đó
+  const money = (x: { format: string }) => x.format === "money";
+  const summed = dash || (page?.kind === "card" && page.blocks.some((b) => b.type === "kpis" && b.items.some(money)))
+    || (!!table && (table.kpis.some(money) || (table.columns.some(money) && !table.columns.some((c) => c.label.startsWith("Pháp nhân")))));
+  const sibling = summed && !entityOf && !!entity.scope && !!desk.manifest?.workspaces.some((w) => w.screens.some((s) => s.key === spec.key && s.query === spec.query) && w.screens.some((s) => entityFilter(s.filters)));
+  // nút ở hàng trên cùng của phân hệ; hàng đó đang ẩn (thẻ phóng to, màn trọn khung) hoặc màn mở ngoài phân hệ ⇒ màn tự mang nút
+  const pickHere = shared && entity.many && (!entityBar || full || desk.canvasMax);
+  // màn chỉ xem được từng pháp nhân mà đang chọn "Tất cả" ⇒ nói rõ đang là số của ai
+  const main = entity.entities.find((e) => e.main);
+  const byDefault = shared && main && entity.many && !entity.scope && fallsToDefault(shared) ? entityNames(main).title : undefined;
+  const entityNote = sibling ? "Gộp mọi pháp nhân" : byDefault ? `Đang xem ${byDefault}` : "";
+  const entityEl = pickHere || entityNote ? (
+    <span key="entity" className="flex items-center gap-2">
+      {entityNote ? <span className="t12 text-muted-foreground">{entityNote}</span> : null}
+      {pickHere ? <EntityPick /> : null}
+    </span>
+  ) : null;
   const inHead = !dash && !!tools && primary.length <= 1 && !panel && spec.actions.length === 0;
   const showAsk = !!spec.ask && !(page?.kind === "card" && page.blocks.some((b) => b.type === "prompt")) && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
   const askNow = () => {
@@ -284,7 +312,9 @@ export function ScreenView({
   // bảng TRỐNG mà nút chính đã nằm giữa màn (ô trống) ⇒ không lặp lại trên hàng lệnh (rà 25/11/2026: Hàng ôm hiện cùng một nút hai lần)
   const emptyActs = table && table.rows.length === 0 ? (table.empty_actions?.length ? table.empty_actions : spec.actions.filter((a) => a.style === "primary").slice(0, 2)) : [];
   const upActs = spec.actions.filter((a) => !emptyActs.some((e) => e.command === a.command && e.title === a.title));
-  const actionEls = upActs.map(actionEl);
+  // điện thoại: nút chính đứng ngoài, nút phụ chỉ mở form thì vào "…" cùng góc nhìn và Xuất Excel
+  const tucks = (a: (typeof spec.actions)[number]) => phone && !inHead && a.style !== "primary" && !a.upload && a.command !== "kb.add_document" && !table?.unavailable?.[a.command];
+  const actionEls = upActs.filter((a) => !tucks(a)).map(actionEl);
   // Xuất Excel chỉ khi bảng CÓ dòng: bảng rỗng không có gì để xuất (rà UI 20/11: 20/46 màn rỗng vẫn hiện nút)
   // Thẻ khai `export` (vd bộ báo cáo tài chính): một tệp, mỗi bảng một trang tính
   const cardExport = page?.kind === "card" && !!page.export;
@@ -295,14 +325,14 @@ export function ScreenView({
       Xuất Excel
     </button>
   ) : null;
-  const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
+  const headTools = tools ? createPortal(<>{entityEl}{inHead ? primary.map((f) => renderFilter(f)) : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
   // phân hệ một màn mà màn là danh sách / bảng ⇒ nội dung đứng thẳng trên nền, mặt trắng duy nhất là chính bảng; không có ô lọc thì nút của màn lên đầu ngăn
   const open = full && !flush && !selfFramed && (!page || page.kind === "table");
   const actsUp = open && primary.length === 0 && !panel;
-  const bar = !dash && !inHead && !flush && !selfFramed && !actsUp && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
+  const bar = !dash && !inHead && !flush && !selfFramed && !actsUp && (primary.length > 0 || !!panel || (!tools && !!entityEl) || (!tools && showAsk) || spec.actions.length > 0);
   // góc nhìn của CÙNG các dòng; chỉ một góc thì không có gì để chọn
   const alt = [...(table?.views?.board ? [{ key: "board", title: "Kanban" }] : []), ...(table?.views?.calendar ? [{ key: "calendar", title: "Lịch" }] : []),
                ...(table?.views?.timeline ? [{ key: "timeline", title: "Dòng thời gian" }] : [])];
@@ -310,12 +340,31 @@ export function ScreenView({
   const excelAt: "row" | "head" | "bar" | "up" = actsUp ? "up" : (!table && !cardExport) || (alt.length > 0 && !bar) ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   const views = alt.length ? [{ key: "table", title: table?.views?.rows ? "Danh sách" : "Bảng" }, ...alt] : [];
   const viewPick = views.length ? <Segmented label="Góc nhìn" size={open ? "md" : "sm"} value={mode} onChange={setMode} items={views} /> : null;
+  const tucked = bar && phone ? upActs.filter(tucks) : [];
+  const extras = bar && phone && (tucked.length || excelAt === "bar" && (exportButton || (!open && views.length))) ? (
+    <DropdownMenu key="more">
+      <DropdownMenuTrigger className={cn(actionClass("default"), "h-9 w-9 shrink-0 px-0")} aria-label="Thêm" title="Thêm"><MoreHorizontal className="size-4" aria-hidden /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        {!open ? views.map((v) => (
+          <DropdownMenuItem key={v.key} className="t14 min-h-10 justify-between" onClick={() => setMode(v.key)}>Xem dạng {v.title.toLowerCase()}{mode === v.key ? <Check className="size-4 text-primary" aria-label="đang chọn" /> : null}</DropdownMenuItem>
+        )) : null}
+        {!open && views.length && (exportButton || tucked.length) ? <DropdownMenuSeparator /> : null}
+        {tucked.map((a) => (
+          <Fragment key={a.command + a.title}>
+            <DropdownMenuItem className="t14 min-h-10" onClick={() => desk.openForm(a, { onDone: changed })}>{a.title}</DropdownMenuItem>
+            {a.importable ? <DropdownMenuItem className="t14 min-h-10" onClick={() => desk.openImport(a, changed)}>{a.title} từ Excel…</DropdownMenuItem> : null}
+          </Fragment>
+        ))}
+        {exportButton ? <DropdownMenuItem className="t14 min-h-10" onClick={() => void exportXlsx()}>Xuất Excel</DropdownMenuItem> : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null;
   const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
     // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
     <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
                onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: k })); }} />
   ) : null;
-  const clear = spec.filters.some((f) => (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
+  const clear = spec.filters.some((f) => f !== shared && (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
     <button key="clear" type="button" onClick={() => setFilters(clearedFilters(spec, filters, page && "tabs" in page ? page.tabs?.param : undefined))}
             className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
   ) : null;
@@ -327,14 +376,18 @@ export function ScreenView({
                    onChange={(k) => { const t = tabs.find((x) => x.spec.key === k); if (t) desk.switchScreen(spec, t.spec); }} />
       ) : null}
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
-        {inHead ? null : primary.map((f) => renderFilter(f))}
-        {flush ? null : panel}
+        {tools || flush || actsUp ? null : entityEl}
+        <div className={cn("contents", phone && primary.some(isSearch) && "flex w-full items-center gap-2")}>
+          {inHead ? null : primary.map((f) => renderFilter(f))}
+          {flush ? null : panel}
+          {extras}
+        </div>
         {bar ? chips : null}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
           {tools || flush || actsUp ? null : askEl}
           {inHead || flush || actsUp ? null : actionEls}
-          {excelAt === "bar" && !open ? viewPick : null}
-          {excelAt === "bar" ? exportButton : null}
+          {excelAt === "bar" && !open && !phone ? viewPick : null}
+          {excelAt === "bar" && !phone ? exportButton : null}
         </div>
       </div>
       {bar ? null : chips}
@@ -429,11 +482,11 @@ export function ScreenView({
   // đầu thẻ chỉ một màn nhận (màn này) ⇒ cây con (thẻ lồng, chi tiết…) thấy null
   const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{content}</ScreenFiltersContext.Provider></FrameHeadProvider>;
   // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI / khung app riêng) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
-  return full && !selfFramed ? <SoloScreenFrame flush={flush} center={open ? viewPick : null} tools={flush ? <>{panel}{askEl}{actionEls}</> : actsUp ? <>{excelAt === "up" ? exportButton : null}{askEl}{[...upActs].sort((a, b) => Number(a.style === "primary") - Number(b.style === "primary")).map(actionEl)}</> : null}>{framed}</SoloScreenFrame> : framed;
+  return full && !selfFramed ? <SoloScreenFrame flush={flush} center={open ? viewPick : null} tools={flush ? <>{entityEl}{panel}{askEl}{actionEls}</> : actsUp ? <>{entityEl}{excelAt === "up" ? exportButton : null}{askEl}{[...upActs].sort((a, b) => Number(a.style === "primary") - Number(b.style === "primary")).map(actionEl)}</> : null}>{framed}</SoloScreenFrame> : framed;
 }
 
 /** Ô nhập của một điều kiện. `bare`: chỉ ô (trong bảng Bộ lọc, nhãn đã đứng bên trái); còn lại nhãn nằm TRONG ô ("Trạng thái  Chưa thu"). */
-function Filter({ f, value, options, onApply, bare = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; bare?: boolean }) {
+function Filter({ f, value, options, onApply, bare = false, fill = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; bare?: boolean; /** ô tìm trên điện thoại: giãn hết hàng */ fill?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = useMemo(() => {
     if (draft !== null) return draft;
@@ -447,7 +500,7 @@ function Filter({ f, value, options, onApply, bare = false }: { f: FieldSpec; va
   const search = !bare && isSearch(f);
   const wrap = (input: React.ReactNode) =>
     bare ? input : (
-      <label htmlFor={id} className="t12 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-input bg-field pl-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
+      <label htmlFor={id} className={cn("t12 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-input bg-field pl-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40", fill && "h-9 flex-1")}>
         {search ? <Search className="size-3.5 shrink-0" aria-hidden /> : <span className="shrink-0 whitespace-nowrap">{f.label}</span>}
         {input}
       </label>

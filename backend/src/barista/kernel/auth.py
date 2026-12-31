@@ -29,7 +29,8 @@ TIER_SQL = """SELECT t.key, t.label, t.model, t.choices, t.person_monthly_tokens
 
 async def load(conn: Conn, tenant_id: UUID, *, email: str | None = None, user_id: UUID | None = None) -> Principal | None:
     cur = await conn.execute(
-        """SELECT u.id, u.email, u.name, m.role, r.label AS role_label, t.timezone
+        """SELECT u.id, u.email, u.name, m.role, r.label AS role_label, t.timezone,
+                  (SELECT count(*) > 1 FROM core.legal_entities e WHERE e.tenant_id = t.id AND e.active) AS multi_entity
            FROM core.memberships m
            JOIN core.tenants t ON t.id = m.tenant_id
            JOIN core.users u ON u.id = m.user_id
@@ -66,7 +67,7 @@ async def load(conn: Conn, tenant_id: UUID, *, email: str | None = None, user_id
                      ai_block=block or (person_block(tier["used"], tier["cap"]) if tier else ""),
                      ai_tier=tier["key"] if tier else "", ai_model=effective_model(tier), ai_voice=bool(tier and tier["voice"]),
                      ai_fallback=settings.get(company_settings.AI_FALLBACK_VENDOR, False),   # chưa có dòng ⇒ tắt (mặc định khai ở core_ops)
-                     settings=settings,
+                     settings=settings, multi_entity=u["multi_entity"],
                      packs=await packs.enabled(conn, tenant_id), vocab=await vocab.terms(conn, tenant_id),
                      fields=await extra_fields.load(conn, tenant_id)))
 

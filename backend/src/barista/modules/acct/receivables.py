@@ -36,7 +36,7 @@ from barista.api import (
 )
 from barista.kernel import ledger
 from barista.modules.acct import m
-from barista.modules.acct.common import CODE_ALPHABET, debtor, locked_message, locked_task
+from barista.modules.acct.common import CODE_ALPHABET, OWN, debtor, locked_message, locked_task
 
 log = logging.getLogger("barista.acct")
 
@@ -378,6 +378,7 @@ class ARFilter(Input):
     status: str = field("Trạng thái", "open", options={"open": "Chưa thu xong", "late": "Quá hạn", "": "Tất cả", **AR_STATUS})
     q: str = field("Tìm", "", max_length=80, example="HSR",
                    help="Lọc theo chữ trong mã khoản, nội dung, tên bên trả hoặc mã chứng từ gốc (ví dụ mã giao dịch / mã dự án trong mã đó)")
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 @m.query("receivables", resource="acct", title="Khoản phải thu")
@@ -385,17 +386,21 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
     """Khoản phải thu chung của mọi gói ngành (tiền nhà, cọc…) — kèm MÃ THANH TOÁN khách ghi vào nội dung chuyển khoản. Người phạm vi hẹp thấy
     khoản mình phụ trách. Cột "bản chất" cho biết tiền này là doanh thu, thu hộ phải trả lại, hay tiền cọc. Ô "Tìm" khớp như ⌘K (từng từ, có dấu hay không)."""
     find = SearchTerms(inp.q)
+    eid = await entities.scope(ctx, inp.entity_code)
     rows = await ctx.all(
         """SELECT r.id, r.code, r.label, r.party, r.nature, r.amount_vnd, r.paid_vnd, r.amount_vnd - r.paid_vnd AS remaining_vnd, r.due_on,
-                  r.status, r.payee_name, e.code AS entity, coalesce(array_to_string(bills.numbers, ', '), '') AS invoice_no, r.category, r.credited_vnd,
+                  r.status, r.payee_name, r.party_id, e.code AS entity, coalesce(array_to_string(bills.numbers, ', '), '') AS invoice_no, r.category, r.credited_vnd,
                   (r.status IN ('open', 'partial') AND r.due_on < core.today()) AS overdue, core.today() - r.due_on AS late_days
            FROM acct.receivables r JOIN core.legal_entities e ON e.id = r.entity_id
            """ + SEARCH_INVOICES + """
            WHERE (%(s)s = '' OR (%(s)s IN ('open', 'late') AND r.status IN ('open', 'partial')) OR r.status = %(s)s)
              AND (%(s)s <> 'late' OR r.due_on < core.today())
+             AND (%(e)s::uuid IS NULL OR r.entity_id = %(e)s)
              AND (%(q)s = '' OR """ + find.match(*AR_FIND) + """)
-           ORDER BY r.due_on, r.code LIMIT 2000""", {**find.params, "s": inp.status, "q": find.q})
-    many = await entities.many(ctx)
+           ORDER BY r.due_on, r.code LIMIT 2000""", {**find.params, "s": inp.status, "q": find.q, "e": eid})
+    many = eid is None and await entities.many(ctx)
+    # ô số mở đúng các dòng tạo nên nó ⇒ mang theo điều kiện đang lọc
+    same = {k: v for k, v in (("q", inp.q.strip()), ("entity_code", inp.entity_code.strip())) if v}
     from barista.api import company_settings
     from barista.modules.acct.vat import VAT_ON
     vat_on = await company_settings.enabled(ctx.conn, ctx.p.tenant_id, VAT_ON)
@@ -403,15 +408,19 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
         """SELECT l.receivable_id FROM acct.invoice_lines l JOIN acct.invoices i ON i.id = l.invoice_id
            WHERE i.taxed AND i.kind = 'invoice' AND i.cancelled_on IS NULL AND l.receivable_id = ANY(%s)""",
         ([r["id"] for r in rows],))} if vat_on and rows else set()
+    names = await ctx.call_system("parties.names", party_ids=list({str(r["party_id"]) for r in rows if r["party_id"]})) if rows else {}
     for r in rows:
+        r["own"] = OWN if names.get(str(r.pop("party_id")), {}).get("own") else ""   # bên trả là một pháp nhân của chính công ty, không phải khách
         r["late"] = f"Quá hạn {r['late_days']} ngày" if r.pop("overdue") else ""
         # 0165 / 0286: chỉ THÊM trường — cột "Hoá đơn GTGT" khi công ty bật thuế: khoản đã có hoá đơn ghi thuế còn hiệu lực hay chưa
         r["vat"] = "" if not vat_on or r["status"] == "void" else "issued" if r["id"] in invoiced else "ready"
     open_rows = [r for r in rows if r["status"] in ("open", "partial")]
     late = [r for r in open_rows if r["late"]]
+    inside = sum(r["remaining_vnd"] for r in open_rows if r["own"])
     return ui.table(rows, [
         ui.col("late", "", "badge", tones={r["late"]: "red" for r in late}), ui.col("code", "Mã thanh toán"), ui.col("label", "Nội dung", width=240),
-        ui.col("party", "Bên trả"), ui.col("nature", "Bản chất", "badge", labels=NATURE, tones=NATURE_TONES),
+        ui.col("party", "Bên trả"), *([ui.col("own", "", "badge", tones={OWN: "blue"})] if any(r["own"] for r in rows) else []),
+        ui.col("nature", "Bản chất", "badge", labels=NATURE, tones=NATURE_TONES),
         ui.col("remaining_vnd", "Còn lại", "money"), ui.col("amount_vnd", "Phải thu", "money"), ui.col("paid_vnd", "Đã thu", "money"),
         ui.col("due_on", "Hạn", "date"), ui.col("status", "Trạng thái", "badge", labels=AR_STATUS, tones=AR_TONES),
         ui.col("invoice_no", "Số hoá đơn"), ui.col("category", "Mục khoản thu"), ui.col("credited_vnd", "Đã giảm (giấy báo có)", "money"),
@@ -419,12 +428,13 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
         *([ui.col("vat", "Hoá đơn GTGT", "badge", labels={"ready": "Chưa ghi", "issued": "Đã ghi"}, tones={"ready": "orange", "issued": "green"})] if vat_on else []),
     ], title="Khoản phải thu", limit=2000, kpis=[
         ui.kpi("Còn phải thu", sum(r["remaining_vnd"] for r in open_rows), "money", hint="Mọi khoản phải thu (mọi nguồn, mọi bản chất), trừ khoản đã huỷ",
-               drill=ui.drill("acct.receivables", {"status": "open", **({"q": inp.q.strip()} if inp.q.strip() else {})}, sum="remaining_vnd")),
+               drill=ui.drill("acct.receivables", {"status": "open", **same}, sum="remaining_vnd")),
         ui.kpi("Quá hạn", sum(r["remaining_vnd"] for r in late), "money", tone="red" if late else None,
-               drill=ui.drill("acct.receivables", {"status": "late", **({"q": inp.q.strip()} if inp.q.strip() else {})}, sum="remaining_vnd"),
+               drill=ui.drill("acct.receivables", {"status": "late", **same}, sum="remaining_vnd"),
                hint=f"{len(late)} khoản" if late else ""),
         ui.kpi("Trong đó thu hộ", sum(r["remaining_vnd"] for r in open_rows if r["nature"] == "pass_through"), "money",
                hint="Thu về là nợ phải trả người nhận, không phải doanh thu"),
+        *([ui.kpi("Trong đó nội bộ", inside, "money", hint="Phải thu của một công ty của mình, không phải khách bên ngoài")] if inside else []),
     ], empty="Chưa có khoản phải thu — khoản được lập tự động khi ký hợp đồng / lập đợt thu, hoặc ghi tay",
         note="Khách ghi MÃ THANH TOÁN vào nội dung chuyển khoản ⇒ đối soát sao kê tự khớp.",
         # chỉ XEM: trạng thái đổi theo phiếu thu (tiền), không kéo thẻ được

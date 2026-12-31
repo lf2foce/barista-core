@@ -29,7 +29,7 @@ from barista.api import (
 )
 from barista.kernel import ledger, registry
 from barista.modules.acct import m
-from barista.modules.acct.common import LINE_LEFT, line_left
+from barista.modules.acct.common import LINE_LEFT, OWN, line_left
 
 
 def _source(ctx: Ctx, source: str) -> None:
@@ -1092,22 +1092,24 @@ async def payable_view(ctx: Ctx, inp: PayableView) -> dict[str, Any]:
 class PayablesIn(Input):
     state: str = field("Tình trạng", "", options={"": "Tất cả (còn mở lên trước)", "open": "Còn mở", "done": "Đã xong"})
     q: str = field("Tìm", "", max_length=80, help="Tên người nhận hoặc nội dung khoản phải trả")
+    entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 
 
 @m.query("payables", resource="acct", min_scope="all", title="Khoản phải trả & ứng")
 async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
-    balances = await _balances(ctx, "TRUE")
+    eid = await entities.scope(ctx, inp.entity_code)
+    balances = [r for r in await _balances(ctx, "TRUE") if eid is None or r["entity_id"] == eid]
     # còn mở lên trước, rồi mới nhất — 500 dòng đầu là việc còn phải làm, không lẫn nghĩa vụ đã chi xong (rà vai kế toán 18/11/2026)
     balances.sort(key=lambda r: r["created_at"], reverse=True)
     balances.sort(key=lambda r: r["left_vnd"] == 0)
     pick = [r for r in balances if not inp.state or (r["left_vnd"] != 0) == (inp.state == "open")]
+    names = await ctx.call_system("parties.names", party_ids=list({str(r["party_id"]) for r in balances})) if balances else {}
     if inp.q.strip():
-        allnames = await ctx.call_system("parties.names", party_ids=list({str(r["party_id"]) for r in pick})) if pick else {}
         needle = inp.q.strip().lower()
-        pick = [r for r in pick if needle in f"{allnames.get(str(r['party_id']), {}).get('name', '')} {r['label']}".lower()]
+        pick = [r for r in pick if needle in f"{names.get(str(r['party_id']), {}).get('name', '')} {r['label']}".lower()]
     rows = pick[:500]
-    ids = list({str(r["party_id"]) for r in rows})
-    names = await ctx.call_system("parties.names", party_ids=ids) if ids else {}
+    # nợ một PHÁP NHÂN của chính công ty (ghi nhầm qua danh bạ đối tác) không phải nợ người ngoài — đếm riêng để số gộp không bị hiểu sai
+    inside = sum(int(r["left_vnd"]) for r in balances if r["kind"] == "payable" and r["left_vnd"] > 0 and names.get(str(r["party_id"]), {}).get("own"))
     ents = await entities.names(ctx)
     # cảnh báo của gói nguồn ngay trên dòng (cùng nguồn với màn Cảnh báo chi): kế toán thấy "chưa nên chi" TRƯỚC khi bấm Đề nghị chi (rà 23/11/2026)
     from barista.modules.acct.bank import source_flags
@@ -1116,7 +1118,8 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
         {
             **{k: r[k] for k in ("id", "party_id", "entity_id", "label", "kind", "amount_vnd", "tax_vnd", "invoice_vnd", "left_vnd", "created_at")},
             "party_name": names.get(str(r["party_id"]), {}).get("name", ""),
-            "entity_name": ents.get(str(r["entity_id"]), {}).get("name", ""),
+            "own": OWN if names.get(str(r["party_id"]), {}).get("own") else "",
+            "entity_name": ents.get(str(r["entity_id"]), {}).get("code", ""),
             "open": "yes" if r["left_vnd"] > 0 else "no",
             "warning": "Chưa nên chi: " + "; ".join(f) if (f := flags.get(str(r["id"]), {}).get("flags")) else "",
         }
@@ -1125,12 +1128,13 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
     total = _totals(balances)
     hidden = await ctx.call_system("acct.confidential_open")
     seen = sum(int(r["left_vnd"]) for r in balances if r["kind"] == "payable" and r["confidential"] and r["left_vnd"] > 0)
-    rest = max(0, hidden["owed"] - seen)
+    rest = max(0, hidden["owed"] - seen) if eid is None else 0   # tổng phần mật chỉ có cho cả công ty, không chia theo pháp nhân
     return ui.table(
         out,
         [
             ui.col("party_name", "Người nhận"),
-            ui.col("entity_name", "Pháp nhân"),
+            *([ui.col("own", "", "badge", tones={OWN: "blue"})] if any(r["own"] for r in out) else []),
+            *([ui.col("entity_name", "Pháp nhân")] if eid is None else []),
             ui.col("label", "Khoản phải trả", width=240),
             ui.col("warning", "Cảnh báo", width=260),
             ui.col("kind", "Loại", "badge", labels=PAYABLE_KIND, tones={"payable": "blue", "advance": "orange", "recovery": "red"}),
@@ -1144,6 +1148,7 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
         limit=500,
         kpis=[
             ui.kpi("Còn phải trả", total["owed"], "money", hint="Mọi khoản phải trả: hoa hồng (gồm phần ở Ví hoa hồng) + bên bán / nhà cung cấp"),
+            *([ui.kpi("Trong đó nội bộ", inside, "money", hint="Nợ một công ty của mình, không phải nợ người ngoài")] if inside else []),
             ui.kpi("Đang ứng", total["advanced"], "money", tone="orange" if total["advanced"] else None),
             ui.kpi("Phải thu hồi", total["recovery"], "money", tone="red" if total["recovery"] else None,
                    hint="Đã chi nhiều hơn quyền hưởng (giao dịch huỷ / điều chỉnh)" if total["recovery"] else ""),
