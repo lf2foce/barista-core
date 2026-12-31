@@ -161,7 +161,7 @@ async def test_the_store_lists_the_pack_under_industry_and_previews_what_turning
     groups = {b["title"]: {i["title"]: i for i in b["items"]} for b in store["blocks"] if b["type"] == "tiles"}
     title = registry.pack_title(pack.PACK)
     assert title in groups["Nghiệp vụ theo ngành"] and title not in groups["Năng lực dùng chung — ngành nào cũng dùng"]
-    assert "Tài chính" in groups["Năng lực dùng chung — ngành nào cũng dùng"]
+    assert "Giao dịch" in groups["Năng lực dùng chung — ngành nào cũng dùng"]
     info = await q(admin, "admin.pack_info", pack=pack.PACK)
     lists = {b["title"]: b["items"] for b in info["blocks"] if b["type"] == "list"}
 

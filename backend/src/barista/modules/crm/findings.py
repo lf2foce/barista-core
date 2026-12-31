@@ -25,7 +25,7 @@ class RowsIn(WindowIn):
 
 
 @m.query("lead_span", resource="crm", title="Lead vào hệ thống từ ngày nào", internal=True, agent="deny", callers=("findings", "mkt"),
-         why="Báo cáo chạy song song (findings, min_scope all) và phần phát hiện của marketing: lead đầu tiên vào hệ thống từ ngày nào, bao nhiêu lead quảng cáo trong kỳ "
+         why="Báo cáo phát hiện (findings, min_scope all) và phần phát hiện của marketing: lead đầu tiên vào hệ thống từ ngày nào, bao nhiêu lead quảng cáo trong kỳ "
              "và bao nhiêu trong đó gắn được chiến dịch — để cắt kỳ so chi phí cho khớp độ phủ dữ liệu. Trả CHỈ SỐ ĐẾM {first_on, total, ads, ads_attributed}.")
 async def lead_span(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     r = await ctx.one(
@@ -80,8 +80,8 @@ async def _duplicates(ctx: Ctx, inp: WindowIn) -> list[dict[str, Any]]:
             ORDER BY extra DESC, c.name""", {"f": inp.date_from, "t": inp.date_to, "d": DUP_DAYS})
 
 
-@m.query("findings_report", resource="crm", title="Phát hiện của khách / lead (Báo cáo chạy song song)", internal=True, agent="deny", callers=("findings",),
-         why="findings._collect (Báo cáo chạy song song — findings.overview, min_scope all): các phát hiện về lead chưa có người nhận, khách trùng, tốc độ gọi, chuyển đổi cho "
+@m.query("findings_report", resource="crm", title="Phát hiện của khách / lead (Báo cáo phát hiện)", internal=True, agent="deny", callers=("findings",),
+         why="findings._collect (Báo cáo phát hiện — findings.overview, min_scope all): các phát hiện về lead chưa có người nhận, khách trùng, tốc độ gọi, chuyển đổi cho "
              "một kỳ, cả công ty. Trả {findings, context, notes} — số đếm + công thức; không tên khách, không SĐT.")
 async def findings_report(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     """Chỉ đọc. Số tiền quy từ chi phí / lead của chiến dịch (nếu có gói marketing và dữ liệu chi phí đáng tin) — không thì chỉ có số đếm."""

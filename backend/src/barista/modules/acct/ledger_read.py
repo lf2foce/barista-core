@@ -60,7 +60,7 @@ def _mapped(code: str, mapping: list[dict[str, Any]]) -> str:
 
 
 def mapping_digest(mapping: list[dict[str, Any]]) -> str:
-    """Hàm thuần: dấu của bảng Ánh xạ tài khoản (tiền tố ⇒ số hiệu), không phụ thuộc thứ tự dòng; nhãn không tính (không đổi số hiệu)."""
+    """Hàm thuần: dấu của bảng Khớp số hiệu tài khoản (tiền tố ⇒ số hiệu), không phụ thuộc thứ tự dòng; nhãn không tính (không đổi số hiệu)."""
     body = "\n".join(sorted(f"{r['ledger_prefix']}={r['misa_account']}" for r in mapping))
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
@@ -84,7 +84,7 @@ async def _snapshot(ctx: Ctx, mapping: list[dict[str, Any]], eid: Any, read: Any
     parts = [str(v) for v in snap.values()]
     snap["token"] = ".".join(parts)
     if seen and seen[:len(parts)] != parts:
-        raise Conflict("Sổ cái, chi tiết của bút toán hoặc bảng Ánh xạ tài khoản đã đổi kể từ lần đọc đầu của báo cáo này — đọc lại từ đầu (không ghép hai trạng thái)")
+        raise Conflict("Sổ cái, chi tiết của bút toán hoặc bảng Khớp số hiệu tài khoản đã đổi kể từ lần đọc đầu của báo cáo này — đọc lại từ đầu (không ghép hai trạng thái)")
     return got, snap
 
 

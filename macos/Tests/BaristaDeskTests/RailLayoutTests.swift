@@ -5,7 +5,7 @@ import Testing
 /// Thanh bên theo vai (ADR 0255) — cùng luật với `web/src/lib/rail.ts` (test ở `web/src/lib/__tests__/rail.test.ts`).
 struct RailLayoutTests {
     private func manifest(rail: String?, pinned: [String] = [], phoneOff: [String] = []) throws -> Manifest {
-        let spaces = ["sales", "accounting", "kpi", "schedule", "hr"].map { k in
+        let spaces = ["sales", "transactions", "kpi", "schedule", "hr"].map { k in
             #"{"key":"\#(k)","title":"\#(k)","icon":"folder","screens":[]"#
                 + (pinned.contains(k) ? #","pinned":true"# : "") + (phoneOff.contains(k) ? #","phone":false"# : "") + "}"
         }
@@ -17,7 +17,7 @@ struct RailLayoutTests {
     @Test func noRailDrawsEveryWorkspaceUngrouped() throws {
         let l = RailLayout(try manifest(rail: nil))
         #expect(!l.grouped)
-        #expect(l.onRail.map(\.key) == ["sales", "accounting", "kpi", "schedule", "hr"])
+        #expect(l.onRail.map(\.key) == ["sales", "transactions", "kpi", "schedule", "hr"])
         #expect(l.current("hr") == nil)
     }
 

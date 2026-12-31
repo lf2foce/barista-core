@@ -1098,7 +1098,7 @@ async def creatives(ctx: Ctx, inp: CreativesIn) -> dict[str, Any]:
 
 
 @m.query("cashflow_lines", resource="mkt", title="Dòng tiền dự phóng của marketing", internal=True, agent="deny", callers=("acct",),
-         why="acct.cashflow (báo cáo dòng tiền dự phóng, min_scope all — người xem có quyền Kế toán cả công ty): dòng thu / chi dự phóng của gói theo tháng. Trả {lines: [{key, label, kind, by_month}], kpis} — số tổng, không từng giao dịch.")
+         why="acct.cashflow (báo cáo dòng tiền dự phóng, min_scope all — người xem có quyền xem tiền cả công ty): dòng thu / chi dự phóng của gói theo tháng. Trả {lines: [{key, label, kind, by_month}], kpis} — số tổng, không từng giao dịch.")
 async def cashflow_lines(ctx: Ctx, inp: BudgetInput) -> dict[str, Any]:
     """Cho dự phóng dòng tiền của Tài chính: ngân sách quảng cáo còn lại của chiến dịch đang chạy, chia theo tháng."""
     return {"lines": [{"key": "out_marketing", "label": "Chi quảng cáo", "kind": "out", "by_month": await budget_plan(ctx, inp)}]}
@@ -1243,7 +1243,7 @@ async def cost_share_statement(ctx: Ctx, inp: StatementIn) -> dict[str, Any]:
         ui.col("scope_spend", "Chi phí của phạm vi", "money"), ui.col("owed", "Bên góp chịu", "money"),
     ], title=f"Bảng kê đồng chi trả {d_from:%d/%m} – {d_to:%d/%m/%Y}", empty="Kỳ này không có thoả thuận đồng chi trả nào",
        kpis=[ui.kpi("Bên góp chịu (tổng)", total_owed, "money"), ui.kpi("Số bên góp", len(owed))],
-       note="Chi phí thật × phần góp, theo ngày hiệu lực của từng thoả thuận. Chưa ghi sổ: khoản phải thu / trừ hoa hồng làm ở Tài chính.")
+       note="Chi phí thật × phần góp, theo ngày hiệu lực của từng thoả thuận. Chưa ghi sổ: khoản phải thu / trừ hoa hồng do kế toán làm.")
 
 
 # ── Sức khoẻ dữ liệu (module health gom) ──

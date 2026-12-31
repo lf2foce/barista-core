@@ -83,7 +83,7 @@ async def test_money_caught_resolved_written_off_and_days_from_real_dossiers(who
     src = await q(owner, "acct.ds_dossiers", measures=["opened"], by=["source"], date="opened_on", **period)
     assert {r["source"]: r["opened"] for r in src["rows"]} == {"testpay": 2, "": 2}
 
-    # màn Bảo đảm tiền: tháng cách đây hai tháng nằm trong "3 tháng trước" ⇒ trung vị (2, 6) = 4 ngày; hồ sơ mở lớn nhất đứng đầu
+    # màn Tiền chưa khớp: tháng cách đây hai tháng nằm trong "3 tháng trước" ⇒ trung vị (2, 6) = 4 ngày; hồ sơ mở lớn nhất đứng đầu
     card = await q(owner, "acct.assurance")
     before = {k["label"].split(" T")[0]: k for k in card["blocks"][1]["items"]}
     assert before["Tiền lệch phát hiện"]["value"] == caught and before["Đã xử lý xong"]["value"] == fa["fee"] + fb["fee"] - 20_000

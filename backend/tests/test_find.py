@@ -46,12 +46,12 @@ async def test_find_reaches_documents_plans_and_tasks_and_follows_shelf_rights(w
 
 async def test_tables_declare_other_views_of_the_same_rows(who: Who) -> None:
     """Bảng ↔ Kanban ↔ Lịch (0087) ↔ Dòng thời gian (0222): server khai góc nhìn trên CÙNG các dòng; kéo thẻ chỉ ở bảng có lệnh (khách → crm.set_stage), cột cần hỏi thêm
-    (Mất ⇒ lý do) mở form; bảng tiền chỉ xem."""
+    (Mất ⇒ lý do) mở form; màn không có luồng việc để kéo (phải thu) thì không có Kanban."""
     leads = await q(await who("truonga"), "crm.leads")
     board = leads["views"]["board"]
     assert board["by"] == "pipeline" and board["move"]["command"] == "crm.set_stage" and "lost" in board["move"]["form_columns"]   # 0153: cột = chặng của công ty
     assert leads["views"]["calendar"]["date"] == "next_follow_up"
-    assert "move" not in (await q(await who("ketoan"), "acct.receivables"))["views"]["board"]
+    assert set((await q(await who("ketoan"), "acct.receivables"))["views"]) == {"calendar"}   # 31/12: không kéo được thì không có Kanban
     plans = await q(await who("giamdoc"), "flow.plans")
     assert set(plans["views"]) == {"rows", "timeline"}   # 0297: dự án xem theo danh sách và dòng thời gian, không Kanban
 

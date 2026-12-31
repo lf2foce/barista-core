@@ -51,7 +51,7 @@ ledger.declare({OUTPUT: ("Thuế GTGT đầu ra phải nộp", "liability")})
 
 VAT_ON = m.setting(
     "vat_enabled", "Tính thuế GTGT đầu ra khi ghi hoá đơn", default=False,
-    help="Bật: kế toán ghi hoá đơn GTGT đã xuất cho khoản phải thu (Kế toán › Hoá đơn GTGT) — code tách thuế theo loại thuế của công ty và bộ quy định vn-vat "
+    help="Bật: kế toán ghi hoá đơn GTGT đã xuất cho khoản phải thu (Giao dịch › Hoá đơn) — code tách thuế theo loại thuế của công ty và bộ quy định vn-vat "
          "theo ngày lập, ghi sổ thuế GTGT đầu ra, có tổng hợp theo kỳ cho tờ khai 01/GTGT. Cần khai Loại thuế GTGT trước; quy tắc thuế chưa được kế toán "
          "xác minh thì chỉ xem trước được. Bật cũng là công ty khai thuế theo phương pháp khấu trừ: phiếu chi phí có hoá đơn mua vào ghi thuế GTGT đầu vào "
          "khi quy tắc khấu trừ đã xác minh (ADR 0170). Tắt: như trước — chỉ ghi số hoá đơn, không tính thuế; thuế trên phiếu chi phí nằm trong chi phí (ADR 0165).")
@@ -227,7 +227,7 @@ async def _category(ctx: Ctx, code: str, r: dict[str, Any]) -> dict[str, Any]:
     if code.strip():
         got = await ctx.one("SELECT * FROM acct.tax_categories WHERE code = %s AND active", (code.strip().lower(),))
         if got is None:
-            raise Invalid(f"Không có loại thuế đang dùng mã “{code.strip()}” (Cài đặt › Kế toán › Loại thuế GTGT)")
+            raise Invalid(f"Không có loại thuế đang dùng mã “{code.strip()}” (Cài đặt › Giao dịch › Loại thuế GTGT)")
         return got
     keys = [k for k in (r.get("revenue_account") or "", r["source"]) if k]
     rows = await ctx.all("SELECT * FROM acct.tax_categories WHERE active AND applies_to && %s::text[] ORDER BY code", (keys,))

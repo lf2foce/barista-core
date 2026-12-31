@@ -258,7 +258,7 @@ def _check(conv: Converter, actors: Mapping[str, str]) -> None:
         if e.update and e.adjust is not None:
             raise ValueError(f"thực thể {e.name}: khai update HOẶC adjust — một đường cho thay đổi của nguồn")
         if e.version and not VERSION.fullmatch(e.version):
-            raise ValueError(f"thực thể {e.name}: phiên bản ánh xạ {e.version!r} không hợp lệ")
+            raise ValueError(f"thực thể {e.name}: phiên bản bảng chuyển đổi {e.version!r} không hợp lệ")
         if sum((bool(e.id_key), e.target is not None, e.keyless)) != 1:
             raise ValueError(f"thực thể {e.name}: khai ĐÚNG MỘT cách lấy mã đích — id_key (khoá trong đầu ra lệnh tạo), target= (hàm), hoặc keyless=True "
                              "(lệnh chỉ ghi nhận, không có mã đích)")
@@ -454,7 +454,7 @@ def _key(source: str, entity: str, source_id: str, step: str) -> str:
 
 
 def _mapped[T](fn: Callable[..., T], *args: Any) -> T:
-    """Gọi một hàm ánh xạ của bộ chuyển: ``Problem`` ⇒ ngoại lệ của dòng; lỗi khác của hàm trên MỘT bản ghi ⇒ ngoại lệ của dòng đó, không dừng cả lượt;
+    """Gọi một hàm bảng chuyển đổi của bộ chuyển: ``Problem`` ⇒ ngoại lệ của dòng; lỗi khác của hàm trên MỘT bản ghi ⇒ ngoại lệ của dòng đó, không dừng cả lượt;
     ``ConverterError`` (bộ chuyển khai sai) đi tiếp ⇒ dừng lượt."""
     try:
         return fn(*args)
@@ -463,7 +463,7 @@ def _mapped[T](fn: Callable[..., T], *args: Any) -> T:
     except ConverterError:
         raise
     except Exception as x:
-        raise _Stop("bad_source", f"ánh xạ lỗi: {type(x).__name__}: {x}") from x
+        raise _Stop("bad_source", f"bảng chuyển đổi lỗi: {type(x).__name__}: {x}") from x
 
 
 def _target(e: Entity, cmd: str, output: Any, inp: dict[str, Any], ids: Ids) -> UUID | None:
@@ -523,7 +523,7 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
             assert st is not None
             raise _Stop("needs_approval", f"phiếu {w.approval_id} đang chờ duyệt" + (f" (bước “{st['step']}”)" if st.get("step") else "")
                         + (f" — {st['why']}" if st.get("why") else "")
-                        + (" — nguồn / ánh xạ đã đổi từ lúc gửi: từ chối phiếu cũ để lượt sau gửi phiếu mới" if w.fingerprint != fp else ""))
+                        + (" — nguồn / bảng chuyển đổi đã đổi từ lúc gửi: từ chối phiếu cũ để lượt sau gửi phiếu mới" if w.fingerprint != fp else ""))
         if status == "executed":   # phiếu đã duyệt, lệnh đã chạy ⇒ GHI NHẬN (với dấu của lần gửi)
             assert st is not None
             landed: Loaded = (old[0] if old is not None else _target(e, str(st.get("command") or e.create), st.get("result"), st.get("input") or base, ids),
@@ -540,14 +540,14 @@ async def _record(run: _Run, e: Entity, p: Principal, ids: Ids, reader: Reader, 
             # người duyệt nói KHÔNG, hoặc duyệt xong lệnh từ chối mà lượt này không có người duyệt ⇒ không tự gửi phiếu mới mỗi lượt
             assert st is not None
             raise _Stop("rejected", f"phiếu {w.approval_id} " + ("bị từ chối" if status == "rejected" else f"đã duyệt nhưng lệnh không chạy được: {st.get('error') or ''}")
-                        + " — sửa nguồn / ánh xạ (hoặc đổi mapping_version) để gửi lại")
+                        + " — sửa nguồn / bảng chuyển đổi (hoặc đổi mapping_version) để gửi lại")
         else:   # hết căn cứ / không còn phiếu / lệnh lỗi sau duyệt (lượt có người duyệt) / nguồn đã đổi sau phiếu hỏng ⇒ gửi lại bằng khoá của lần gửi mới
             attempt = w.attempt + 1
     if old is not None and e.adjust is not None:
         await _adjust(run, e, p, sid, old, base, fp, have)
         return
     if old is not None and not e.update:
-        raise _Stop("changed_after_load", "nguồn / ánh xạ đổi sau lần nạp trước; thực thể không khai lệnh cập nhật — sửa tay hoặc khai update / adjust")
+        raise _Stop("changed_after_load", "nguồn / bảng chuyển đổi đổi sau lần nạp trước; thực thể không khai lệnh cập nhật — sửa tay hoặc khai update / adjust")
     if old is None:
         cmd, inp, version, step = e.create, base, 0, "new"
     else:
@@ -649,7 +649,7 @@ async def _adjust(run: _Run, e: Entity, p: Principal, sid: str, old: Loaded, new
     nhớ ``new`` làm căn cứ lần sau."""
     assert e.adjust is not None
     if old[3] is None:
-        raise _Stop("changed_after_load", "nguồn / ánh xạ đổi nhưng sổ mã gốc chưa nhớ đầu vào lần nạp trước — chạy một lượt với đúng bản kéo + ánh xạ đã "
+        raise _Stop("changed_after_load", "nguồn / bảng chuyển đổi đổi nhưng sổ mã gốc chưa nhớ đầu vào lần nạp trước — chạy một lượt với đúng bản kéo + bảng chuyển đổi đã "
                                           "nạp (sổ tự nhớ khi dấu khớp) rồi mới nạp bù")
     version = old[2] + 1
     await _steps(run, e, p, sid, _mapped(e.adjust, new, old[3], old[0]), f"v{version}:{fp[:20]}", old, have)

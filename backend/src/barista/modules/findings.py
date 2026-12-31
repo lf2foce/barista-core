@@ -21,14 +21,14 @@ from barista.api.brochure import recipe as bro_recipe
 
 log = logging.getLogger("barista.findings")
 
-Pack("findings", "Báo cáo chạy song song",
+Pack("findings", "Barista phát hiện được gì",
      "Chạy Barista song song với hệ thống đang dùng và xem ngay nó bắt được gì: chi phí không ra kết quả, việc chưa ai nhận, dữ liệu "
      "trùng. Mỗi phát hiện có mức ảnh hưởng, cách tính và dòng dữ liệu gốc, xuất thành tờ gửi ban lãnh đạo",
      tagline="Hệ thống bắt được gì khi chạy song song",
      kind="capability",
      grants=(("admin", "findings", "all", "read"), ("director", "findings", "all", "read")),
      tools={"director": ("findings.overview",)})
-m = Module("findings", "Báo cáo chạy song song", pack="findings", resources={"findings": "Báo cáo chạy song song (số cả công ty)"})
+m = Module("findings", "Barista phát hiện được gì", pack="findings", resources={"findings": "Báo cáo phát hiện (số cả công ty)"})
 
 BRIEF_KIND = "parallel_report"
 PERIODS = {"since_start": "Từ khi bắt đầu chạy song song", "last_7": "7 ngày qua", "last_30": "30 ngày qua", "this_month": "Tháng này", "last_month": "Tháng trước"}
@@ -179,10 +179,10 @@ async def _overview(ctx: Ctx, f: date, t: date) -> dict[str, Any]:
         "Báo cáo chỉ đọc dữ liệu: không giao việc, không gửi thông báo cho ai.")], "Ghi chú về số liệu", folded=True))
     actions = [ui.act("compose.brochure", "Xuất cho hội đồng quản trị", {"kind": BRIEF_KIND, "subject": f"{f.isoformat()}..{t.isoformat()}"})] \
         if _can(ctx, "compose.brochure") else []
-    return ui.card("Báo cáo chạy song song", blocks, subtitle=f"{f:%d/%m/%Y} – {t:%d/%m/%Y}", icon="arrow.triangle.branch", actions=actions)
+    return ui.card("Barista phát hiện được gì", blocks, subtitle=f"{f:%d/%m/%Y} – {t:%d/%m/%Y}", icon="arrow.triangle.branch", actions=actions)
 
 
-@m.query("overview", resource="findings", title="Báo cáo chạy song song", min_scope="all")
+@m.query("overview", resource="findings", title="Barista phát hiện được gì", min_scope="all")
 async def overview(ctx: Ctx, inp: PeriodIn) -> dict[str, Any]:
     """Hệ thống Barista bắt được gì trong lúc chạy song song với hệ đang dùng — do các module khai (chi phí không ra kết quả, việc chưa có người nhận, dữ liệu trùng, phân chia lệch…), kèm tác
     động ước tính, công thức, độ tin cậy, dòng gốc; mục chưa đo được nói rõ vì sao. Số cả công ty; chỉ đọc."""
@@ -222,8 +222,8 @@ async def digest(ctx: Ctx, inp: DigestIn) -> dict[str, Any]:
             "date_from": f, "date_to": t}
 
 
-m.workspace(Workspace("parallel", "Chạy song song", "arrow.triangle.branch", (
-    Screen("overview", "Báo cáo chạy song song", "chart.bar.doc.horizontal", "findings.overview", tint="orange", min_scope="all",
+m.workspace(Workspace("parallel", "Phát hiện", "arrow.triangle.branch", (
+    Screen("overview", "Barista phát hiện được gì", "chart.bar.doc.horizontal", "findings.overview", tint="orange", min_scope="all",
            about="Barista bắt được gì trong lúc chạy cùng hệ thống cũ: tiền quảng cáo không ra khách, việc chưa ai nhận, dữ liệu trùng, chia lệch."),), order=26))
 
 
@@ -293,7 +293,7 @@ async def item_text(ctx: Ctx, inp: ItemIn) -> dict[str, Any]:
     return ui.detail("", secs)
 
 
-@m.query("cover_figures", resource="findings", title="Số nền của báo cáo chạy song song", min_scope="all")
+@m.query("cover_figures", resource="findings", title="Số nền của báo cáo phát hiện", min_scope="all")
 async def cover_figures(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     r = await collect(ctx, inp.date_from, inp.date_to)
     got = [x for x in r["findings"] if x.measurable]
@@ -313,7 +313,7 @@ async def unmeasured(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
                     note="Chưa đo được khác với bằng 0: hệ thống chưa có dữ liệu để kiểm.")
 
 
-@m.query("guide", resource="findings", title="Cách đọc báo cáo chạy song song", min_scope="all")
+@m.query("guide", resource="findings", title="Cách đọc báo cáo phát hiện", min_scope="all")
 async def guide(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     return ui.detail("", [ui.section("", text=(
         "Trong giai đoạn chạy song song, hệ thống mới nhận dữ liệu thật của công ty nhưng chưa giao việc cho ai và chưa gửi thông báo nào; hệ đang dùng vẫn là nơi làm việc hằng ngày. "
@@ -331,11 +331,11 @@ class BrochureAsk(Input):
     lead_id: UUID | None = field("Khách", None, hidden=True)
 
 
-@m.plug("compose.brochure", "Báo cáo chạy song song cho hội đồng quản trị", resource="findings")
+@m.plug("compose.brochure", "Báo cáo phát hiện cho hội đồng quản trị", resource="findings")
 async def plug_brochure(ctx: Ctx, inp: BrochureAsk) -> dict[str, Any] | None:
     """Loại tờ ``parallel_report``: bìa + số nền + từng phát hiện đo được (điều bắt được, cách tính, số, dòng gốc đầu) + bảng mục chưa đo được. Chạy bằng quyền người soạn."""
     if inp.op == "kinds":
-        return {"kinds": [bro_kind(BRIEF_KIND, "Báo cáo chạy song song (cho hội đồng quản trị)", "Hệ thống bắt được gì từ dữ liệu thật của công ty, kèm tác động, công thức và mục chưa đo được")]}
+        return {"kinds": [bro_kind(BRIEF_KIND, "Báo cáo phát hiện (cho hội đồng quản trị)", "Hệ thống bắt được gì từ dữ liệu thật của công ty, kèm tác động, công thức và mục chưa đo được")]}
     if inp.kind != BRIEF_KIND:
         return None
     sub = inp.subject.strip()
@@ -343,7 +343,7 @@ async def plug_brochure(ctx: Ctx, inp: BrochureAsk) -> dict[str, Any] | None:
         a, b = (sub.split("..", 1) if ".." in sub else ("", ""))
         f, t = await resolve(ctx, "since_start", date.fromisoformat(a) if a else None, date.fromisoformat(b) if b else None)
     except ValueError:
-        raise Invalid("Kỳ báo cáo dạng 2026-11-12..2026-11-15 (hoặc mở từ màn Báo cáo chạy song song)") from None
+        raise Invalid("Kỳ báo cáo dạng 2026-11-12..2026-11-15 (hoặc mở từ màn Barista phát hiện được gì)") from None
     win = {"date_from": f.isoformat(), "date_to": t.isoformat()}
     r = await collect(ctx, f, t)
     blocks: list[dict[str, Any]] = [bro_paragraph("Kết quả giai đoạn vận hành song song hai hệ thống, tính từ dữ liệu thật của công ty", slot="cover"),
@@ -357,4 +357,4 @@ async def plug_brochure(ctx: Ctx, inp: BrochureAsk) -> dict[str, Any] | None:
             blocks += [bro_heading(x.title, level=2), bro_data("findings.item_text", "", call), bro_data("findings.item", "", call, required=False)]
     if any(not x.measurable for x in r["findings"]):
         blocks += [bro_heading("Những mục chưa đo được", level=1), bro_data("findings.unmeasured", "", win)]
-    return {"recipe": bro_recipe("Báo cáo chạy song song", blocks, brief="Báo cáo chạy song song cho hội đồng quản trị, dựng từ dữ liệu của công ty")}
+    return {"recipe": bro_recipe("Barista phát hiện được gì", blocks, brief="Báo cáo phát hiện cho hội đồng quản trị, dựng từ dữ liệu của công ty")}

@@ -160,7 +160,7 @@ async def test_exceptions_alone_block_go_live_until_signed_with_a_reason_and_eve
     final = await ob.load(tid, conv, by_email=f"admin@{domain}", kind="final", scope="full")
     assert final.exceptions == 1
     blockers = await _blockers(gd)
-    assert any("ngoại lệ chưa ký" in b for b in blockers), blockers
+    assert any("dòng cần xem lại chưa ký" in b for b in blockers), blockers
     r = await executor.run(admin, "onboard.sign", {"run_id": str(final.run_id), "note": "  "})
     assert r.status == "invalid"
     run = str(final.run_id)

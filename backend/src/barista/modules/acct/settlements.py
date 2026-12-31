@@ -34,8 +34,8 @@ from barista.modules.acct.common import LINE_LEFT, line_left
 
 def _source(ctx: Ctx, source: str) -> None:
     if not re.fullmatch(r"[a-z_]+\.[a-z_]+", source):
-        raise Invalid("Nguồn nghĩa vụ không hợp lệ")
-    ctx.owned_by(source.split(".")[0], "Nghĩa vụ")
+        raise Invalid("Nguồn khoản phải trả không hợp lệ")
+    ctx.owned_by(source.split(".")[0], "Khoản phải trả")
 
 
 WITHHELD = "tax:withheld"   # tài khoản khấu trừ của Tài chính (khai ở ``acct/__init__``) — khấu trừ duy nhất gói tiêu thụ họ được ghi
@@ -66,7 +66,7 @@ def _payload(inp: Input) -> dict[str, Any]:
 
 
 def _liability_of(row: dict[str, Any]) -> str:
-    """Tài khoản nợ phải trả của một nghĩa vụ / lệnh chi: tài khoản GỘP nguồn đã nêu lúc ghi (vd lương — không mở tài khoản sổ cái theo tên người,
+    """Tài khoản nợ phải trả của một khoản phải trả / lệnh chi: tài khoản GỘP nguồn đã nêu lúc ghi (vd lương — không mở tài khoản sổ cái theo tên người,
     0150 §8), không thì ``payable:<người>`` như trước."""
     return str(row.get("liability_account") or f"payable:{row['party_id']}")
 
@@ -114,7 +114,7 @@ async def _advance_left(ctx: Ctx, pid: UUID) -> int:
 
 async def _offset(ctx: Ctx, payable: dict[str, Any], party: dict[str, Any], *, sources: tuple[str, ...] = (), exact: int = 0,
                   on: date | None = None, recovery_refs: tuple[str, ...] = ()) -> None:
-    """Cấn tiền ứng vào nghĩa vụ vừa ghi. Mặc định (đường cũ): chỉ ứng CÙNG nguồn với nghĩa vụ + neo ví đầu kỳ, khi payload cho phép. ``sources``
+    """Cấn tiền ứng vào khoản phải trả vừa ghi. Mặc định (đường cũ): chỉ ứng CÙNG nguồn với khoản phải trả + neo ví đầu kỳ, khi payload cho phép. ``sources``
     (0150): bên gọi nêu đúng các nguồn ứng được cấn và số ``exact`` đã tính trên phiếu — cấn đúng số đó hoặc từ chối (số ứng đã đổi ⇒ tính lại)."""
     if not sources and not payable["allow_offset"]:
         return
@@ -208,13 +208,13 @@ class Recognize(Input):
 @m.command(
     "recognize_payable",
     resource="acct",
-    title="Ghi nhận nghĩa vụ",
+    title="Ghi nhận khoản phải trả",
     internal=True,
     agent="deny",
     callers=("pay",), family="settlement",
-    why="Nguồn chốt quyền hưởng / phiếu lương và policy trước gọi; chỉ ghi nghĩa vụ nguồn thuộc caller, party/entity hợp lệ, profile expense và tài "
+    why="Nguồn chốt quyền hưởng / phiếu lương và policy trước gọi; chỉ ghi khoản phải trả nguồn thuộc caller, party/entity hợp lệ, profile expense và tài "
     "khoản khấu trừ đã khai; ngày hạch toán không sau hôm nay, kỳ khoá thì sổ cái từ chối; cấn ứng chỉ nguồn bên gọi nêu và đúng số đã tính; "
-    "sổ và nghĩa vụ cùng transaction; trả payable_id/journal_id, không dữ liệu bên khác. Gói khai consumes(\"settlement\") (0186 — vd quyền hưởng "
+    "sổ và khoản phải trả cùng transaction; trả payable_id/journal_id, không dữ liệu bên khác. Gói khai consumes(\"settlement\") (0186 — vd quyền hưởng "
     "của người hưởng đã mở theo tiền thu được) chỉ dùng dạng CƠ BẢN: một dòng chi phí, tài khoản nợ payable:<người>, khấu trừ chỉ vào tax:withheld, "
     "cấn ứng chỉ tiền ứng CÙNG nguồn (allow_offset) — tài khoản nợ gộp, nhiều dòng chi phí, cấn ứng nguồn khác, đánh dấu mật chỉ cho module có tên "
     "trong callers= (Denied). Ngày đến hạn chi (due_on, 0211) mọi bên gọi nêu được — chỉ để Dòng tiền dự phóng xếp tháng, không đổi số."
@@ -226,10 +226,10 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     if _via_family(ctx, "acct.recognize_payable") and (
             inp.expenses or inp.liability_account or inp.confidential or inp.allow_offset_from or inp.offset_vnd
             or any(d.account != WITHHELD for d in inp.deductions)):
-        raise Denied("Nghĩa vụ của gói tiêu thụ họ settlement chỉ ở dạng cơ bản: một dòng chi phí, khấu trừ vào tax:withheld, cấn ứng cùng nguồn (0186)")
+        raise Denied("Khoản phải trả của gói tiêu thụ họ settlement chỉ ở dạng cơ bản: một dòng chi phí, khấu trừ vào tax:withheld, cấn ứng cùng nguồn (0186)")
     _own_account(ctx, "acct.recognize_payable", inp.expense_account)
     if inp.amount_vnd <= 0 or not 0 <= inp.tax_vnd <= inp.amount_vnd or not inp.basis or not inp.label.strip():
-        raise Invalid("Cần số tiền/căn cứ nghĩa vụ hợp lệ")
+        raise Invalid("Cần số tiền/căn cứ khoản phải trả hợp lệ")
     if inp.tax_vnd and not inp.tax_basis:
         raise Invalid("Thuế cần bộ quy định và căn cứ đã xác minh")
     if ledger.ACCOUNTS.get(inp.expense_account, ("", ""))[1] != "expense":
@@ -237,15 +237,15 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     expenses = [(e.account, e.amount_vnd) for e in inp.expenses] or [(inp.expense_account, inp.amount_vnd)]
     if inp.expenses and (sum(a for _, a in expenses) != inp.amount_vnd or expenses[0][0] != inp.expense_account
                          or any(ledger.ACCOUNTS.get(c, ("", ""))[1] != "expense" or not a for c, a in expenses)):
-        raise Invalid("Dòng chi phí phải là profile chi phí đã khai, khác 0, cộng đúng số nghĩa vụ")
+        raise Invalid("Dòng chi phí phải là profile chi phí đã khai, khác 0, cộng đúng số khoản phải trả")
     if inp.deductions and (inp.tax_vnd or any(d.amount_vnd <= 0 or not d.basis.strip() or ledger.ACCOUNTS.get(d.account, ("", ""))[1] != "liability"
                                               for d in inp.deductions)):
         raise Invalid("Khấu trừ cần tài khoản phải nộp đã khai, số dương và căn cứ (không kèm tax_vnd)")
     withheld = inp.tax_vnd + sum(d.amount_vnd for d in inp.deductions)
     if withheld > inp.amount_vnd:
-        raise Invalid("Khấu trừ vượt số nghĩa vụ")
+        raise Invalid("Khấu trừ vượt số khoản phải trả")
     if inp.recovery_refs and (not inp.allow_offset or inp.allow_offset_from or inp.liability_account):
-        raise Invalid("Chỉ cấn khoản thu hồi trên nghĩa vụ cho phép cấn cùng nguồn")
+        raise Invalid("Chỉ cấn khoản thu hồi trên khoản phải trả cho phép cấn cùng nguồn")
     if (inp.offset_vnd != 0) != bool(inp.allow_offset_from) or inp.offset_vnd < 0 or inp.offset_vnd > inp.amount_vnd - withheld \
             or any(not re.fullmatch(r"[a-z_]+", s) for s in inp.allow_offset_from):
         raise Invalid("Cấn ứng cần nguồn ứng và số cấn trong phần còn phải trả")
@@ -265,7 +265,7 @@ async def recognize_payable(ctx: Ctx, inp: Recognize) -> dict[str, Any]:
     )
     if old:
         if not old["same"]:
-            raise Conflict("IDEMPOTENCY_CONFLICT: căn cứ nghĩa vụ đã đổi")
+            raise Conflict("IDEMPOTENCY_CONFLICT: căn cứ khoản phải trả đã đổi")
         return {"payable_id": old["id"], "journal_id": old["journal_id"]}
     code = inp.liability_account or (await _accounts(ctx, party))[0]
     pid = await ctx.val(
@@ -340,7 +340,7 @@ def _on(on: date | None) -> date:
     family="settlement",
     why="Gói khai consumes(\"settlement\"): nguồn thấy quyền hưởng giảm xuống dưới số đã chi NGOÀI hệ thống (lịch sử hệ cũ — bằng chứng, không phải bút "
     "toán) nên phần chi dư thành khoản "
-    "đòi lại: chỉ nghĩa vụ nguồn thuộc caller, party hợp lệ, profile chi phí đã khai; Nợ phải thu hồi / Có chi phí cùng giao dịch, chống lặp theo "
+    "đòi lại: chỉ khoản phải trả nguồn thuộc caller, party hợp lệ, profile chi phí đã khai; Nợ phải thu hồi / Có chi phí cùng giao dịch, chống lặp theo "
     "source_ref; không chạm ngân hàng; trả payable_id/journal_id. Thu hồi tiền thật vẫn qua acct.recover_payment (người, có duyệt)."
     " [id: module gọi tự có — party_id lấy từ dòng quyền hưởng của gói nguồn (đã chốt bằng quyền người đặt / người nhập)]",
 )
@@ -403,8 +403,8 @@ class ReleaseClaim(Input):
     " [id: module gọi tự có — party_id lấy từ dòng quyền hưởng của gói nguồn]",
 )
 async def release_recovery(ctx: Ctx, inp: ReleaseClaim) -> dict[str, Any]:
-    """Quyền hưởng tăng lại (vd phiếu thu đảo nhầm rồi thu đúng) trong khi khoản thu hồi chưa thu: bớt khoản thu hồi thay vì lập nghĩa vụ mới trả người đó —
-    MỘT vị thế ròng, không trả hai lần. Phần đã thu về không bớt (người đó đã hoàn tiền ⇒ phần tăng thành nghĩa vụ như thường)."""
+    """Quyền hưởng tăng lại (vd phiếu thu đảo nhầm rồi thu đúng) trong khi khoản thu hồi chưa thu: bớt khoản thu hồi thay vì lập khoản phải trả mới trả người đó —
+    MỘT vị thế ròng, không trả hai lần. Phần đã thu về không bớt (người đó đã hoàn tiền ⇒ phần tăng thành khoản phải trả như thường)."""
     _source(ctx, inp.source)
     if inp.max_vnd <= 0 or not inp.action_key or not inp.reason.strip() or not inp.ref_prefix:
         raise Invalid("Cần số dương, khoá và lý do")
@@ -471,7 +471,7 @@ class Prepare(Input):
     agent="deny",
     family="settlement",
     why="Gói khai consumes(\"settlement\"): nguồn đã duyệt request/căn cứ/hạn mức; kiểm approved_by (phiếu do NGƯỜI KHÁC duyệt — không có thì Denied), "
-    "ownership (chỉ nghĩa vụ / tiền ứng nguồn thuộc caller + mốc ví đầu kỳ acct.opening), party/entity, reserve nghĩa vụ hoặc exposure ứng "
+    "ownership (chỉ khoản phải trả / tiền ứng nguồn thuộc caller + mốc ví đầu kỳ acct.opening), party/entity, reserve khoản phải trả hoặc exposure ứng "
     "dưới khoá, ghi clearing và payout nguyên tử; trả payout_id/status/amount, không chuyển ngân hàng (lệnh chờ kế toán chuyển khoản)."
     " [id: module gọi tự có — party_id lấy từ phiếu ứng / rút đã duyệt và bộ phân bổ của gói nguồn (lệnh đặt người hưởng của gói đã kiểm party bằng quyền người đặt)]",
 )
@@ -538,12 +538,12 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
         )
         if inp.payable_amounts:   # đúng từng số đã duyệt, dưới khoá các nghĩa vụ — số dư đổi trong lúc chờ ⇒ không lập, không chia lại
             if {str(p["id"]) for p in obligations} != set(inp.payable_amounts) or sum(inp.payable_amounts.values()) != inp.amount_vnd:
-                raise Invalid("Nghĩa vụ của đề nghị không còn khớp (sai pháp nhân / người nhận) — lập lại đề nghị chi")
+                raise Invalid("Khoản phải trả của đề nghị không còn khớp (sai pháp nhân / người nhận) — lập lại đề nghị chi")
             for p in obligations:
                 want = inp.payable_amounts[str(p["id"])]
                 balance = await _left(ctx, p["id"])
                 if want <= 0 or want > balance or (want != balance and str(p["id"]) not in inp.limit_versions):
-                    raise Invalid("Số còn phải trả của một nghĩa vụ đã đổi từ lúc xin duyệt — lập lại đề nghị chi")
+                    raise Invalid("Số còn lại của một khoản phải trả đã đổi từ lúc xin duyệt — lập lại đề nghị chi")
                 allocations.append((p["id"], want))
             left = 0
         for p in obligations if not inp.payable_amounts else ():
@@ -552,7 +552,7 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
                 allocations.append((p["id"], amount))
                 left -= amount
         if left:
-            raise Invalid("Nghĩa vụ còn được chi không đủ hoặc sai pháp nhân")
+            raise Invalid("Khoản phải trả còn được chi không đủ hoặc sai pháp nhân")
         # MỘT CỬA (review 10/11): mọi lần lập chi nghĩa vụ — đề nghị chi đơn / lô sau duyệt, rút ví — kiểm BẤT BIẾN "không chi vượt quyền đã mở" của gói nguồn
         # ngay đây, dưới khoá bên nhận, không phụ thuộc đường gọi hay cài đặt công ty
         from barista.modules.acct.bank import refuse_blocked
@@ -569,7 +569,7 @@ async def prepare_payout(ctx: Ctx, inp: Prepare) -> dict[str, Any]:
         used = [p for p in obligations if p["id"] in {a for a, _ in allocations}]
         accts, marks = {_liability_of(p) for p in used}, {p["confidential"] for p in used}
         if len(accts) != 1 or len(marks) != 1:
-            raise Invalid("Một lệnh chi không gộp nghĩa vụ khác tài khoản nợ / khác mức mật")
+            raise Invalid("Một lệnh chi không gộp khoản phải trả khác tài khoản nợ / khác mức mật")
         liability, confidential = accts.pop(), marks.pop()
         if liability == f"payable:{party['id']}":
             await _accounts(ctx, party)   # như trước: tài khoản của người nhận có sẵn
@@ -656,7 +656,7 @@ async def _release_payout(ctx: Ctx, p: dict[str, Any], reason: str) -> None:
         )
         return
     if not allocations:   # không thể có trên DB dựng mới: prepare_payout luôn ghi phân bổ cùng giao dịch (ADR 0269)
-        raise Invalid("Lệnh chi không có phân bổ nghĩa vụ: cần xử lý bằng chứng từ đầu kỳ")
+        raise Invalid("Lệnh chi không có phân bổ khoản phải trả: cần xử lý bằng chứng từ đầu kỳ")
     await ledger.post(
         ctx,
         key=f"acct.cancel:{p['id']}",
@@ -690,8 +690,8 @@ class VoidCheck(Input):
     payable_ids: list[UUID]
 
 
-@m.command("defer_complex_void", resource="acct", title="Tra soát trước khi hủy nghĩa vụ", internal=True, agent="deny",
-           family="settlement", why="Nguồn hủy cả hồ sơ. Kiểm tra toàn bộ nghĩa vụ của chính nguồn trước khi đảo. "
+@m.command("defer_complex_void", resource="acct", title="Tra soát trước khi hủy khoản phải trả", internal=True, agent="deny",
+           family="settlement", why="Nguồn hủy cả hồ sơ. Kiểm tra toàn bộ khoản phải trả của chính nguồn trước khi đảo. "
            "Có thuế, hóa đơn hoặc lệnh chưa rõ thì đưa lệnh chờ liên quan sang tra soát, không tự điều chỉnh sổ.")
 async def defer_complex_void(ctx: Ctx, inp: VoidCheck) -> list[str]:
     _source(ctx, inp.source)
@@ -701,7 +701,7 @@ async def defer_complex_void(ctx: Ctx, inp: VoidCheck) -> list[str]:
     rows = await ctx.all("""SELECT id,party_id,entity_id FROM acct.payables
                             WHERE source=%s AND kind='payable' AND id=ANY(%s) ORDER BY party_id,entity_id,id""", (inp.source, ids))
     if len(rows) != len(ids):
-        raise Invalid("Không xác minh được đủ nghĩa vụ của nguồn hủy")
+        raise Invalid("Không xác minh được đủ khoản phải trả của nguồn hủy")
     for party, entity in dict.fromkeys((r["party_id"], r["entity_id"]) for r in rows):
         await _lock(ctx, party, entity)
     flags = await ctx.one("""SELECT bool_or(p.tax_vnd>0) AS withholding,
@@ -736,11 +736,11 @@ class VoidSource(Input):
 @m.command(
     "void_payables",
     resource="acct",
-    title="Điều chỉnh huỷ nghĩa vụ nguồn",
+    title="Điều chỉnh huỷ khoản phải trả nguồn",
     internal=True,
     agent="deny",
     family="settlement",
-    why="Gói khai consumes(\"settlement\"): nguồn đã xác nhận huỷ/giảm quyền theo workflow; chỉ nghĩa vụ nguồn caller/refs được nêu. Huỷ pending payout hoặc dừng "
+    why="Gói khai consumes(\"settlement\"): nguồn đã xác nhận huỷ/giảm quyền theo workflow; chỉ khoản phải trả nguồn caller/refs được nêu. Huỷ pending payout hoặc dừng "
     "nếu ngân hàng chưa rõ; đảo phần chưa chi, lập khoản thu hồi phần đã chi; không tăng tiền ngân hàng; trả tổng điều chỉnh.",
 )
 async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
@@ -773,9 +773,9 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
         ):
             continue
         if await ctx.val("SELECT 1 FROM acct.bills WHERE payable_id=%s AND cancelled_on IS NULL", (p["id"],)):
-            raise Invalid("Khoản đã gắn hoá đơn. Cần kế toán xử lý hoá đơn trước khi giảm nghĩa vụ.")
+            raise Invalid("Khoản đã gắn hoá đơn. Cần kế toán xử lý hoá đơn trước khi giảm khoản phải trả.")
         if p["tax_vnd"] or p["liability_account"] or await ctx.val("SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (p["id"],)):
-            raise Invalid("Nghĩa vụ có thuế / nhiều dòng chi phí cần phương án điều chỉnh riêng được kế toán xác nhận")
+            raise Invalid("Khoản phải trả có thuế / nhiều dòng chi phí cần phương án điều chỉnh riêng được kế toán xác nhận")
         prior = int(
             await ctx.val("SELECT coalesce(sum(amount_vnd),0) FROM acct.payable_adjustments WHERE payable_id=%s", (p["id"],))
         )
@@ -849,7 +849,7 @@ async def void_payables(ctx: Ctx, inp: VoidSource) -> dict[str, Any]:
             )
         total += amount
     if inp.reduce_vnd is not None and total != inp.reduce_vnd:
-        raise Invalid("Không đủ nghĩa vụ có căn cứ để điều chỉnh")
+        raise Invalid("Không đủ khoản phải trả có căn cứ để điều chỉnh")
     return {"adjusted_vnd": total}
 
 
@@ -861,11 +861,11 @@ class Position(Input):
 @m.query(
     "position",
     resource="acct",
-    title="Vị thế nghĩa vụ nguồn",
+    title="Tình trạng khoản phải trả nguồn",
     internal=True,
     family="settlement",
     why="Gói khai consumes(\"settlement\") hỏi ví của CHÍNH người gọi (bên gọi truyền user_id của principal, không id người khác — số dư người khác chỉ qua "
-    "owner_positions khi có sổ cái all); chỉ tổng nghĩa vụ/ứng/thu hồi (kèm phải trả theo pháp nhân) của source caller và anchor ví đầu kỳ; không nguồn khác, ngân hàng/PII."
+    "owner_positions khi có sổ cái all); chỉ tổng khoản phải trả/ứng/thu hồi (kèm phải trả theo pháp nhân) của source caller và anchor ví đầu kỳ; không nguồn khác, ngân hàng/PII."
     " [id: chính người gọi — user_id là người đang xem ví của mình; số dư người khác chỉ qua owner_positions khi có sổ cái all, không qua thao tác này]",
 )
 async def position(ctx: Ctx, inp: Position) -> dict[str, Any]:
@@ -891,7 +891,7 @@ def _totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 @m.query(
     "owner_positions",
     resource="acct",
-    title="Vị thế nghĩa vụ theo người có đăng nhập",
+    title="Tình trạng khoản phải trả theo người có đăng nhập",
     internal=True,
     agent="deny",
     family="settlement",
@@ -930,7 +930,7 @@ async def party_open_vnd(ctx: Ctx, inp: Position) -> dict[str, int]:
 @m.query(
     "my_settlements",
     resource=None,
-    title="Nghĩa vụ của tôi",
+    title="Khoản phải trả của tôi",
     internal=True,
     family="settlement",
     agent="deny",
@@ -1068,7 +1068,7 @@ class PayableView(Input):
 
 @m.query("payable_view", resource="acct", title="Chi tiết khoản phải trả", min_scope="all")
 async def payable_view(ctx: Ctx, inp: PayableView) -> dict[str, Any]:
-    """Một nghĩa vụ từ Tìm nhanh hoặc Cảnh báo chi. Không đưa tổng của công ty vào chi tiết."""
+    """Một khoản phải trả từ Tìm nhanh hoặc Cảnh báo chi. Không đưa tổng của công ty vào chi tiết."""
     from barista.modules.acct.bank import source_flags
 
     rows = await _balances(ctx, "p.id = %s AND p.kind = 'payable'", (inp.payable_id,))
@@ -1091,7 +1091,7 @@ async def payable_view(ctx: Ctx, inp: PayableView) -> dict[str, Any]:
 
 class PayablesIn(Input):
     state: str = field("Tình trạng", "", options={"": "Tất cả (còn mở lên trước)", "open": "Còn mở", "done": "Đã xong"})
-    q: str = field("Tìm", "", max_length=80, help="Tên người nhận hoặc nội dung nghĩa vụ")
+    q: str = field("Tìm", "", max_length=80, help="Tên người nhận hoặc nội dung khoản phải trả")
 
 
 @m.query("payables", resource="acct", min_scope="all", title="Khoản phải trả & ứng")
@@ -1131,7 +1131,7 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
         [
             ui.col("party_name", "Người nhận"),
             ui.col("entity_name", "Pháp nhân"),
-            ui.col("label", "Nghĩa vụ", width=240),
+            ui.col("label", "Khoản phải trả", width=240),
             ui.col("warning", "Cảnh báo", width=260),
             ui.col("kind", "Loại", "badge", labels=PAYABLE_KIND, tones={"payable": "blue", "advance": "orange", "recovery": "red"}),
             ui.col("amount_vnd", "Số tiền", "money"),
@@ -1143,7 +1143,7 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
         title="Khoản phải trả & ứng",
         limit=500,
         kpis=[
-            ui.kpi("Còn phải trả", total["owed"], "money", hint="Mọi nghĩa vụ: hoa hồng (gồm phần ở Ví hoa hồng) + bên bán / nhà cung cấp"),
+            ui.kpi("Còn phải trả", total["owed"], "money", hint="Mọi khoản phải trả: hoa hồng (gồm phần ở Ví hoa hồng) + bên bán / nhà cung cấp"),
             ui.kpi("Đang ứng", total["advanced"], "money", tone="orange" if total["advanced"] else None),
             ui.kpi("Phải thu hồi", total["recovery"], "money", tone="red" if total["recovery"] else None,
                    hint="Đã chi nhiều hơn quyền hưởng (giao dịch huỷ / điều chỉnh)" if total["recovery"] else ""),
@@ -1152,8 +1152,8 @@ async def payables(ctx: Ctx, inp: PayablesIn) -> dict[str, Any]:
     )
 
 
-@m.query("confidential_open", resource="acct", title="Tổng nghĩa vụ mật còn phải trả", internal=True, agent="deny", callers=("acct",),
-         why="Màn Khoản phải trả & ứng và Dòng tiền dự phóng (min_scope all) của người đọc kế toán: số tổng còn phải trả của mọi nghĩa vụ đánh "
+@m.query("confidential_open", resource="acct", title="Tổng khoản phải trả mật còn lại", internal=True, agent="deny", callers=("acct",),
+         why="Màn Khoản phải trả & ứng và Dòng tiền dự phóng (min_scope all) của người đọc kế toán: số tổng còn phải trả của mọi khoản phải trả đánh "
              "dấu mật (để số trên màn khớp sổ cái, dòng tiền không thiếu khoản chi người xem không được thấy chi tiết) — tổng chung + tổng theo NGÀY "
              "ĐẾN HẠN + tổng lệnh chi mật đã lập đang chờ chuyển khoản (0211); không người, không dòng, không nguồn.")
 async def confidential_open(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
@@ -1169,8 +1169,8 @@ async def confidential_open(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 # Human accounting workflow: external parties use the same approval/settlement path.
 class RequestPayment(Input):
-    payable_id: UUID = field("Nghĩa vụ", hidden=True)
-    amount_vnd: Money = field("Số tiền chi", gt=0, example="10tr", help="Không vượt phần còn lại của nghĩa vụ")
+    payable_id: UUID = field("Khoản phải trả", hidden=True)
+    amount_vnd: Money = field("Số tiền chi", gt=0, example="10tr", help="Không vượt phần còn lại của khoản phải trả")
     recipient_instruction: str = field(
         "Tài khoản nhận", "", kind="textarea", max_length=300, example="0101000300 — Ngân hàng mẫu — NGUYEN VAN A",
         help="Để trống = tài khoản nhận tiền đã ghi ở hồ sơ người nhận; chụp lại trên lệnh chi"
@@ -1188,14 +1188,14 @@ async def _instruction(ctx: Ctx, party_id: UUID, typed: str) -> str:
 
 
 @m.command("request_payment",
-           purpose="Nghĩa vụ phải trả đến hạn — gửi phiếu duyệt chi để kế toán chuyển tiền cho bên nhận.", reversible="Từ chối phiếu duyệt trước khi duyệt; đã duyệt thì huỷ lệnh chi chưa chuyển",
-           resource="acct", title="Đề nghị chi nghĩa vụ", agent="propose")
+           purpose="Khoản phải trả đến hạn — gửi phiếu duyệt chi để kế toán chuyển tiền cho bên nhận.", reversible="Từ chối phiếu duyệt trước khi duyệt; đã duyệt thì huỷ lệnh chi chưa chuyển",
+           resource="acct", title="Đề nghị chi khoản phải trả", agent="propose")
 async def request_payment(ctx: Ctx, inp: RequestPayment) -> dict[str, Any]:
     if not ctx.p.has_scope("acct", "all") or ctx.p.user_id is None:
-        raise Denied("Cần quyền kế toán cả công ty")
+        raise Denied("Cần quyền Giao dịch cả công ty")
     p = await ctx.one("SELECT * FROM acct.payables WHERE id=%s AND kind='payable'", (inp.payable_id,))
     if not p:
-        raise NotFound("Không thấy nghĩa vụ")
+        raise NotFound("Không thấy khoản phải trả")
     if inp.amount_vnd <= 0 or inp.amount_vnd > await _left(ctx, p["id"]) or not inp.reason.strip():
         raise Invalid("Cần số tiền trong hạn mức và lý do")
     if not (instruction := await _instruction(ctx, p["party_id"], inp.recipient_instruction)):
@@ -1237,7 +1237,7 @@ class PaymentRequestRef(Input):
     request_id: UUID
 
 
-@m.command("execute_payment", resource="acct", title="Lập chi nghĩa vụ sau duyệt", internal=True, agent="deny")
+@m.command("execute_payment", resource="acct", title="Lập chi khoản phải trả sau duyệt", internal=True, agent="deny")
 async def execute_payment(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, Any]:
     row = await ctx.one("SELECT * FROM acct.payment_requests WHERE id=%s FOR UPDATE", (inp.request_id,))
     if not row:
@@ -1251,13 +1251,13 @@ async def execute_payment(ctx: Ctx, inp: PaymentRequestRef) -> dict[str, Any]:
     return result
 
 
-@m.command("reject_payment", resource="acct", title="Từ chối chi nghĩa vụ", internal=True, agent="deny")
+@m.command("reject_payment", resource="acct", title="Từ chối chi khoản phải trả", internal=True, agent="deny")
 async def reject_payment(ctx: Ctx, inp: PaymentRequestRef) -> None:
     await ctx.exec("UPDATE acct.payment_requests SET status='rejected' WHERE id=%s AND status='requested'", (inp.request_id,))
 
 
 class PaymentBatch(Input):
-    payable_ids: list[UUID] = field("Nghĩa vụ", hidden=True)
+    payable_ids: list[UUID] = field("Khoản phải trả", hidden=True)
     recipient_instruction: str = field(
         "Tài khoản nhận", "", kind="textarea", max_length=300, example="Theo bảng kê tài khoản của kỳ lương 10/2026, đã kiểm",
         help="Để trống = mỗi lệnh chi chụp tài khoản nhận tiền đã ghi ở hồ sơ từng người nhận"
@@ -1270,7 +1270,7 @@ PREVIEW_ROWS = 40   # người nhận tối đa liệt kê trên thẻ phiếu; 
 
 async def _batch_preview(ctx: Ctx, batch: list[dict[str, Any]], total: int, reason: str, warn: list[str]) -> dict[str, Any]:
     """Thẻ phiếu của một lô chi (ADR 0289): MỖI NGƯỜI NHẬN một dòng — tổng, số khoản, số lệnh chi khi người đó nhận từ nhiều pháp nhân (mỗi pháp nhân một
-    lệnh) — và MỌI cảnh báo. Tiêu đề nói số người và số lệnh chi, không nói "nghĩa vụ" (chữ kế toán, người duyệt không dùng)."""
+    lệnh) — và MỌI cảnh báo. Tiêu đề nói số người và số lệnh chi, không nói "khoản phải trả" (chữ kế toán, người duyệt không dùng)."""
     people: dict[str, dict[str, Any]] = {}
     for b in batch:
         x = people.setdefault(b["party_id"], {"amount": 0, "items": 0, "entities": set()})
@@ -1297,19 +1297,19 @@ async def _batch_preview(ctx: Ctx, batch: list[dict[str, Any]], total: int, reas
     return {"title": head, "changes": rows, "reason": reason, "warnings": warn}
 
 
-@m.command("request_payment_batch", resource="acct", title="Đề nghị chi một lô nghĩa vụ", agent="deny", risk="money")
+@m.command("request_payment_batch", resource="acct", title="Đề nghị chi nhiều khoản phải trả một lần", agent="deny", risk="money")
 async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
-    """MỘT phiếu duyệt cho cả lô (0150 §7), MỘT lệnh chi cho mỗi người nhận (gộp các nghĩa vụ chung người nhận / pháp nhân / nguồn / tài khoản nợ / mức
-    mật), qua chuỗi chi nghĩa vụ đang có. Số chi = phần còn lại của từng
-    nghĩa vụ lúc xin; lúc duyệt mà phần đó đã đổi ⇒ lô không lập chi (báo lỗi trên phiếu)."""
+    """MỘT phiếu duyệt cho cả lô (0150 §7), MỘT lệnh chi cho mỗi người nhận (gộp các khoản phải trả chung người nhận / pháp nhân / nguồn / tài khoản nợ / mức
+    mật), qua chuỗi chi khoản phải trả đang có. Số chi = phần còn lại của từng
+    khoản phải trả lúc xin; lúc duyệt mà phần đó đã đổi ⇒ lô không lập chi (báo lỗi trên phiếu)."""
     if not ctx.p.has_scope("acct", "all") or ctx.p.user_id is None:
-        raise Denied("Cần quyền kế toán cả công ty")
+        raise Denied("Cần quyền Giao dịch cả công ty")
     ids = list(dict.fromkeys(inp.payable_ids))
     if not ids or not inp.reason.strip():
-        raise Invalid("Cần nghĩa vụ và lý do")
+        raise Invalid("Cần khoản phải trả và lý do")
     rows = {r["id"]: r for r in await _balances(ctx, "p.id=ANY(%s) AND p.kind='payable'", (ids,))}
     if missing := [str(i) for i in ids if i not in rows or rows[i]["left_vnd"] <= 0]:
-        raise Invalid(f"{len(missing)} nghĩa vụ không còn gì để chi hoặc không thấy")
+        raise Invalid(f"{len(missing)} khoản phải trả không còn gì để chi hoặc không thấy")
     from barista.modules.acct.bank import flags_for_request
     limits: dict[str, Any] = {}
     warn = await flags_for_request(ctx, ids, limits=limits)
@@ -1344,7 +1344,7 @@ async def request_payment_batch(ctx: Ctx, inp: PaymentBatch) -> dict[str, Any]:
     total = sum(b["amount_vnd"] for b in batch)
     marks = {rows[i]["confidential"] for i in ids}
     if len(marks) != 1:
-        raise Invalid("Một lô không gộp nghĩa vụ khác mức mật")
+        raise Invalid("Một lô không gộp khoản phải trả khác mức mật")
     data: dict[str, Any] = {"batch": batch, "label": inp.reason}
     rid = await ctx.val("INSERT INTO acct.payment_requests(requested_by,payload,confidential) VALUES(core.me(),%s,%s) RETURNING id",
                         (Jsonb(data), marks.pop()))
@@ -1382,9 +1382,9 @@ class PayableIds(Input):
 
 
 @m.query(
-    "payable_states", resource="acct", title="Tình trạng chi của nghĩa vụ", internal=True, agent="deny", callers=("pay",), family="settlement",
+    "payable_states", resource="acct", title="Tình trạng chi của khoản phải trả", internal=True, agent="deny", callers=("pay",), family="settlement",
     why="pay.run hiện 'đã chi chưa' của phiếu đã chốt; gói khai consumes(\"settlement\") (bộ kiểm 'đã chi đủ' của hồ sơ, cảnh báo chi vượt quyền đã mở — "
-        "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các nghĩa vụ nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
+        "0151; bảng kê chi nói dòng nào thiếu tài khoản nhận trước khi xin — 0289): chỉ các khoản phải trả nguồn đã ghi (payable_id lưu trên phiếu / quyết định "
         "mở), chỉ của nguồn caller; trả còn phải chi / đề nghị chờ duyệt nếu hỏi / đang chờ chuyển / đã chuyển / khấu trừ đã ghi / đã cấn ứng / bên nhận chưa có tài khoản nhận (có-không) — không bên nhận, không số "
         "tài khoản ngân hàng.",
 )
@@ -1395,7 +1395,7 @@ async def payable_states(ctx: Ctx, inp: PayableIds) -> dict[str, dict[str, Any]]
                   coalesce((SELECT sum(o.amount_vnd) FROM acct.advance_offsets o WHERE o.payable_id=p.id),0)::bigint AS offset_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status='transferred'),0)::bigint AS paid_vnd,
                   coalesce(sum(a.amount_vnd) FILTER (WHERE x.status IN ('pending_transfer','unknown')),0)::bigint AS pending_vnd,
-                  -- 0156: nghĩa vụ có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
+                  -- 0156: khoản phải trả có khấu trừ / nhiều dòng chi phí / tài khoản nợ gộp: điều chỉnh giảm cần phương án riêng (void_payables từ chối)
                   (p.tax_vnd > 0 OR p.liability_account <> ''
                    OR EXISTS (SELECT 1 FROM acct.payable_lines l WHERE l.payable_id = p.id))::int AS complex
            FROM acct.payables p LEFT JOIN acct.payout_allocations a ON a.payable_id=p.id LEFT JOIN acct.payouts x ON x.id=a.payout_id
@@ -1586,11 +1586,11 @@ async def _unsettled(ctx: Ctx, owner: str | None = None) -> int:
 @m.query(
     "source_settlement_blockers",
     resource="acct",
-    title="Nghĩa vụ nguồn chưa xong",
+    title="Khoản phải trả nguồn chưa xong",
     internal=True,
     agent="deny",
     family="settlement",
-    why="Gói khai consumes(\"settlement\") cần chặn tắt gói: đếm nghĩa vụ/ứng/thu hồi của caller và anchor ví cũ, gồm bên không login; không trả PII/số tiền.",
+    why="Gói khai consumes(\"settlement\") cần chặn tắt gói: đếm khoản phải trả/ứng/thu hồi của caller và anchor ví cũ, gồm bên không login; không trả PII/số tiền.",
 )
 async def source_settlement_blockers(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     pending = int(await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind='payout' AND split_part(source,'.',1)=%s AND status IN ('pending_transfer','unknown')",(ctx.caller,)) or 0)

@@ -669,7 +669,7 @@ async def _own_row(ctx: Ctx, file_id: UUID) -> dict[str, Any]:
     if f is None:
         raise NotFound("Không thấy tệp")
     if not held:
-        raise Denied(f"Tệp thuộc phân hệ khác — chỉ lấy được qua quyền lấy tệp (module {_mod(ctx) or '(không rõ)'})")
+        raise Denied(f"Tệp thuộc ứng dụng khác — chỉ lấy được qua quyền lấy tệp (module {_mod(ctx) or '(không rõ)'})")
     if not await _visible(ctx, file_id):
         raise Denied("Không xem được mục chứa tệp này")
     return f
@@ -779,7 +779,7 @@ async def grant(ctx: Ctx, file_id: UUID, to_module: str, *, granted_to: UUID | N
     chỗ dùng của mình (kernel kiểm lại như ``open``). Module đích dùng bằng ``adopt`` (cùng tệp, thêm chỗ dùng) hoặc ``copy`` (bản độc lập). Dùng ngay trong
     cùng giao dịch; hạn chỉ là dự phòng."""
     if not re.fullmatch(r"[a-z_]+", to_module):
-        raise Invalid("Phân hệ đích không hợp lệ")
+        raise Invalid("Ứng dụng đích không hợp lệ")
     if (await _own_row(ctx, file_id))["staged_until"] is not None:
         raise Invalid("Không thể chia sẻ một phần của tệp đang tải")
     return await ctx.val("""INSERT INTO core.file_copy_grants (file_id, to_module, granted_to, created_by, expires_at)
@@ -794,7 +794,7 @@ async def _take(ctx: Ctx, file_id: UUID, grant_id: UUID, *, by_reference: bool) 
                               AND used_at IS NULL AND expires_at > now()
                             RETURNING id""", (by_reference, grant_id, file_id, _mod(ctx), ctx.p.user_id))
     if used is None:
-        raise Denied("Không có quyền lấy tệp này (quyền sai, đã dùng, hết hạn, hoặc cấp cho phân hệ / người khác)")
+        raise Denied("Không có quyền lấy tệp này (quyền sai, đã dùng, hết hạn, hoặc cấp cho ứng dụng / người khác)")
 
 
 async def adopt(ctx: Ctx, file_id: UUID, grant_id: UUID) -> Stored:

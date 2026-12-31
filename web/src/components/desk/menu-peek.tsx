@@ -140,7 +140,7 @@ function FloatMenu({ wsKey, onPick }: { wsKey: string; onPick: () => void }) {
     onPick();
   };
   return (
-    <nav aria-label={`Màn ${w?.title ?? "phân hệ"}`} className="flex min-h-0 flex-col">
+    <nav aria-label={`Màn ${w?.title ?? "ứng dụng"}`} className="flex min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {groups.map((g) => (
           <section key={g || "_"} aria-label={g || w?.title}>

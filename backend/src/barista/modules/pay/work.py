@@ -67,7 +67,7 @@ async def record(ctx: Ctx, inp: RecordWork, *, by: UUID | None = None, approved_
     party = inp.party_id or (await ctx.call_system("parties.ensure_member", user_id=inp.user_id))["party_id"]
     who = await ctx.call_system("parties.resolve_for_payment", party_id=party)
     if who["kind"] != "person":
-        raise Invalid("Sổ công chỉ cho cá nhân — tổ chức nhận tiền đi thẳng Tài chính")
+        raise Invalid("Sổ công chỉ cho cá nhân — tổ chức nhận tiền thì lập khoản phải trả")
     entity = inp.entity_id or await entities.default(ctx)
     if not await ctx.val("SELECT id FROM core.legal_entities WHERE id=%s AND active", (entity,)):
         raise NotFound("Không thấy pháp nhân")

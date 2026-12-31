@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 from barista.api import Action as A
 from barista.api import Conflict, Ctx, Day, Input, Invalid, Money, NotFound, Open, Screen, SubjectRef, entities, field, today, ui
 from barista.kernel import ledger
-from barista.modules.acct import G_BOOK, m
+from barista.modules.acct import ACCOUNTING, m
 from barista.modules.acct.common import _misa_account, debtor, locked_message, own_code, own_number
 
 SOURCE, REVERSAL = "acct.voucher", "acct.voucher_reversal"   # SOURCE cũng là loại hồ sơ của phiếu
@@ -245,9 +245,9 @@ async def vouchers(ctx: Ctx, inp: VoucherFilter) -> dict[str, Any]:
     ], title="Phiếu kế toán", empty="Chưa có phiếu kế toán nào. Ghi từng phiếu, hoặc nhập cả sổ Nhật ký chung từ Excel.")
 
 
-m.screens("accounting", (
-    Screen("vouchers", "Phiếu kế toán", "square.and.pencil", "acct.vouchers", min_scope="all", group=G_BOOK, tab_of="balances", tab="Phiếu kế toán",
+m.screens(ACCOUNTING, (
+    Screen("vouchers", "Phiếu kế toán", "square.and.pencil", "acct.vouchers", min_scope="all", tab_of="balances", tab="Phiếu kế toán",
            about="Bút toán kế toán tự ghi: khấu hao, phân bổ, vay, vốn góp, tài sản. Nhập được cả sổ Nhật ký chung từ Excel.",
            actions=(A("acct.post_voucher", "Ghi phiếu", style="primary"),), open=Open("acct.entry", {"journal_id": "id"}, "Bút toán"), row_click="open",
            row_actions=(A("acct.reverse_voucher", "Đảo phiếu", bind={"journal_id": "id"}, when={"state": ["posted"]}, style="destructive"),)),
-), rank=41)
+), rank=15)

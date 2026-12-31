@@ -132,8 +132,8 @@ async def _spread(ctx: Ctx, inp: WindowIn) -> list[dict[str, Any]]:
     return sorted(({"id": u, "name": names.get(u, ""), "n": got.get(u, 0)} for u in capable | set(got)), key=lambda r: (-r["n"], r["name"]))
 
 
-@m.query("findings_report", resource="leadflow", title="Phát hiện của chia lead (Báo cáo chạy song song)", internal=True, agent="deny", callers=("findings",),
-         why="findings._collect (Báo cáo chạy song song — findings.overview, min_scope all): vì sao lead nằm hàng chờ + luật chia hiện tại sẽ giao được bao nhiêu (chỉ đọc), "
+@m.query("findings_report", resource="leadflow", title="Phát hiện của chia lead (Báo cáo phát hiện)", internal=True, agent="deny", callers=("findings",),
+         why="findings._collect (Báo cáo phát hiện — findings.overview, min_scope all): vì sao lead nằm hàng chờ + luật chia hiện tại sẽ giao được bao nhiêu (chỉ đọc), "
              "độ công bằng khi chia (kể cả theo phần đồng chi trả), cho một kỳ, cả công ty. Trả {findings, context, notes} — số đếm + công thức; không tên khách, không SĐT.")
 async def findings_report(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     out: list[dict[str, Any]] = []

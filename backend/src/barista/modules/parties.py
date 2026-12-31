@@ -231,7 +231,7 @@ async def _ensure_org(ctx: Ctx, inp: SupplierIn, source: str) -> dict[str, Any]:
     internal=True,
     agent="deny",
     callers=("acct",),
-    why="acct.record_expense (kế toán đã qua quyền Kế toán cả công ty) ghi bên bán của phiếu chi phí / hoá đơn mua vào theo TÊN và MÃ SỐ THUẾ người "
+    why="acct.record_expense (kế toán đã qua quyền xem tiền cả công ty) ghi bên bán của phiếu chi phí / hoá đơn mua vào theo TÊN và MÃ SỐ THUẾ người "
     "nhập ghi trên dòng (không phải mã người). Khớp mã số thuế (định danh tax_code) ⇒ bên đó; không thì TỔ CHỨC đang dùng DUY NHẤT có cùng tên chuẩn hoá "
     "và không mang mã số thuế khác (cá nhân không khớp theo tên — dễ trùng người khác); nhiều bên cùng tên ⇒ từ chối; không thấy ⇒ tạo bên mới hiện "
     "trong danh mục chọn, kèm mã số thuế nếu có. Trả CHỈ "
@@ -249,7 +249,7 @@ async def ensure_supplier(ctx: Ctx, inp: SupplierIn) -> dict[str, Any]:
     agent="deny",
     callers=("acct",), family="identity",
     why="Gói khai consumes(\"identity\") ghi BÊN ĐỐI TÁC của đối tượng nó theo tên + mã số thuế (vd thoả thuận nhận hàng với đối tác — 0182, người có quyền ghi thoả thuận); "
-    "acct.issue_receivable / add_opening_line (người nhập đã qua quyền Kế toán hoặc gói nguồn) ghi BÊN NỢ của khoản phải thu theo mã người; nơi chỉ có "
+    "acct.issue_receivable / add_opening_line (người nhập đã qua quyền xem tiền hoặc gói nguồn) ghi BÊN NỢ của khoản phải thu theo mã người; nơi chỉ có "
     "TÊN (file nhập, gói ngoài lõi, số dư đầu kỳ, chạy bù khoản cũ — 0177) thì acct hỏi qua đây cùng quy tắc khớp với ensure_supplier: mã số thuế ⇒ bên đó; "
     "không thì TỔ CHỨC đang dùng DUY NHẤT có cùng tên chuẩn hoá và không mang mã số thuế khác (cá nhân không khớp theo tên); nhiều bên cùng tên ⇒ từ chối; "
     "không thấy ⇒ tạo bên mới. Trả CHỈ {party_id, name, created} — không liên hệ, không bên khác.",
@@ -1485,7 +1485,7 @@ async def _bank_account(ctx: Ctx, ids: list[UUID]) -> dict[str, Any] | None:
 
 
 @m.query("payout_account", resource="parties", title="Tài khoản nhận tiền của bên nhận", internal=True, agent="deny", callers=("acct",),
-         why="acct.request_payment / request_payment_batch (kế toán đã qua quyền Kế toán cả công ty) để trống ô “Tài khoản nhận” ⇒ chụp tài khoản đã ghi ở hồ sơ "
+         why="acct.request_payment / request_payment_batch (kế toán đã qua quyền xem tiền cả công ty) để trống ô “Tài khoản nhận” ⇒ chụp tài khoản đã ghi ở hồ sơ "
              "bên nhận lên đề nghị chi (rồi lên lệnh chi) — kế toán không gõ lại số tài khoản trên từng lần chi. Trả CHỈ {bank, account_no, holder} của tài khoản "
              "hiện hành, hoặc None — không giấy tờ, không liên hệ, không người khác."
              " [id: module gọi tự có — party_id của nghĩa vụ phải trả acct đã đọc bằng quyền kế toán]")
@@ -1733,9 +1733,9 @@ async def person(ctx: Ctx, inp: ClusterIn) -> dict[str, Any]:
     return ui.card(p["display_name"], blocks, subtitle=PARTY_KIND[p["kind"]], icon="person.crop.circle", actions=actions)
 
 
-# Tài chính bắt buộc danh mục (0105) nên màn nằm trong menu Kế toán; công ty không dùng Tài chính thì chưa cần danh mục này.
+# Tài chính bắt buộc danh mục (0105) nên màn nằm trong menu Giao dịch; công ty không dùng Tài chính thì chưa cần danh mục này.
 m.screens(
-    "accounting",
+    "transactions",
     (
         Screen(
             "parties",
@@ -1744,7 +1744,7 @@ m.screens(
             "parties.list",
             tint="blue",
             min_scope="all",
-            group="Danh bạ",   # danh mục đối tượng của menu Kế toán (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
+            group="Danh bạ",   # danh mục đối tượng của menu Giao dịch (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
             tab="Danh bạ",
             actions=(A("parties.create", style="primary"),),
             row_actions=(A("parties.update", "Sửa", bind={"party_id": "id"}, prefill={"display_name": "display_name", "active": "active", "listed": "listed"}),),
@@ -1757,7 +1757,7 @@ m.screens(
             "parties.merge_candidates",
             tint="orange",
             min_scope="all",
-            group="Danh bạ",   # danh mục đối tượng của menu Kế toán (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
+            group="Danh bạ",   # danh mục đối tượng của menu Giao dịch (rà vai kế toán 18/11/2026); cấu hình thật ở Cài đặt — không đặt tên nhóm "Thiết lập"
             tab_of="parties", tab="Nghi trùng",
             row_actions=(A("parties.merge", "Gộp", bind={"party_id": "party_id", "into_party_id": "other_party_id"}, style="primary"),
                          A("parties.dismiss_candidate", "Không trùng", bind={"candidate_id": "id"})),

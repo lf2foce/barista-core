@@ -155,7 +155,7 @@ async def test_snapshot_refuses_to_mix_two_ledger_states_or_two_mappings(co: dic
     fresh = (await _sys(tid, "acct.ledger_lines", since=a, until=b))["snapshot"]
     assert fresh["journals"] == snap["journals"] + 1 and fresh["mapping"] == snap["mapping"]
     await ok(kt, "acct.set_account_map", ledger_prefix="income:thu_khac_thu_snapshot", misa_account="711", label="Thu nhập khác")   # ánh xạ đổi
-    with pytest.raises(Conflict, match="Ánh xạ"):
+    with pytest.raises(Conflict, match="Khớp số hiệu"):
         await _sys(tid, "acct.ledger_lines", since=a, until=b, snapshot=fresh["token"])
     now = (await _sys(tid, "acct.ledger_lines", since=a, until=b))["snapshot"]
     assert now["journals"] == fresh["journals"] and now["mapping"] != fresh["mapping"]

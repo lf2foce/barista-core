@@ -170,7 +170,7 @@ async def test_one_net_bank_line_settles_many_receivables_with_deductions(co: di
 
 async def test_money_in_waiting_to_be_recorded_is_one_number_on_figures_and_detail_after_deduction_and_partial_reversal(co: dict[str, Any]) -> None:
     """Rà Codex 29/11/2026 (F6): thực nhận 90, bên trả khấu trừ 10, đối soát gộp 100, đảo phiếu thu một phần 5 ⇒ "tiền đã về chờ ghi" = +5 ở MỌI nơi (ô số màn
-    điều hành, Bảo đảm tiền, Đối soát sao kê, Tiền về chưa phân bổ, báo cáo ngày) — một định nghĩa ``acct.common.LINE_LEFT`` / ``line_left``, có tính khấu
+    điều hành, Tiền chưa khớp, Đối soát sao kê, Tiền về chưa phân bổ, báo cáo ngày) — một định nghĩa ``acct.common.LINE_LEFT`` / ``line_left``, có tính khấu
     trừ; trước đây ô số tính ``amount − allocated`` = −5. Sổ cái: chỉ bút toán của nghiệp vụ, đọc số không ghi gì."""
     tid, ketoan, sysp = co["tid"], co["ketoan"], system_principal(co["tid"])
     week = {"since": (today() - timedelta(days=30)).isoformat(), "until": (today() + timedelta(days=1)).isoformat(), "source_prefix": ""}
@@ -180,7 +180,7 @@ async def test_money_in_waiting_to_be_recorded_is_one_number_on_figures_and_deta
         assert r.status == "ok", r.error
         return r.output["unrecorded_vnd"]
 
-    async def stale() -> int:   # đúng câu SQL của màn Bảo đảm tiền, bằng quyền kế toán (RLS của công ty này)
+    async def stale() -> int:   # đúng câu SQL của màn Tiền chưa khớp, bằng quyền kế toán (RLS của công ty này)
         async with db.tenant_tx(ketoan) as conn:
             cur = await conn.execute(assurance.STALE_SQL, (today() - timedelta(days=3),))
             return int((await cur.fetchone() or {"amount_vnd": 0})["amount_vnd"])
@@ -216,7 +216,7 @@ async def test_money_in_waiting_to_be_recorded_is_one_number_on_figures_and_deta
     assert after_detail["reconcile"][bank] == 5 and after_detail["unapplied"][bank] == 5          # dòng chi tiết: cùng con số
     assert after == after_detail["reconcile_total"]                           # ô số = tổng dòng chi tiết (sau kịch bản)
     assert after_detail["unapplied_kpi"] - before_detail["unapplied_kpi"] == 5
-    assert await stale() - before_stale == 5                                  # Bảo đảm tiền (dòng nằm trên sao kê quá 3 ngày): cùng định nghĩa
+    assert await stale() - before_stale == 5                                  # Tiền chưa khớp (dòng nằm trên sao kê quá 3 ngày): cùng định nghĩa
     row = await owner_val("SELECT to_jsonb(l) FROM acct.bank_lines l WHERE tenant_id = %s AND bank_ref = %s", (tid, bank))
     assert common.line_left(row) == 5
     # sổ cái: đảo 5 đưa đúng 5 về "tiền về chưa phân bổ", phí khấu trừ giữ nguyên; đọc các màn không ghi bút toán nào; sổ vẫn cân, tổng lưu sẵn không lệch

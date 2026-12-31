@@ -35,7 +35,7 @@ _locked_told: dict[tuple[str, str], date] = {}   # (công ty, việc) → ngày 
 
 
 async def locked_task(ctx: Ctx, title: str, notes: str, *, key: str) -> None:
-    """Việc cho kế toán (người có quyền ghi Kế toán cả công ty — theo ma trận quyền) khi việc chạy nền không ghi được sổ vì kỳ đã khoá."""
+    """Việc cho kế toán (người có quyền ghi Giao dịch cả công ty — theo ma trận quyền) khi việc chạy nền không ghi được sổ vì kỳ đã khoá."""
     mark = (str(ctx.p.tenant_id), key)
     if _locked_told.get(mark) == today():
         return

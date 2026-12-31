@@ -45,7 +45,7 @@ async def _window(ctx: Ctx, inp: WindowIn) -> tuple[date, date, dict[str, Any], 
 
 
 @m.query("campaign_cpl", resource="mkt", title="Chi phí và lead theo chiến dịch (cho khách / lead)", internal=True, agent="deny", callers=("crm",),
-         why="crm.findings_report (Báo cáo chạy song song, min_scope all): quy lead chưa có người nhận / lead trùng ra tiền bằng chi phí trung bình mỗi lead của CHIẾN DỊCH. "
+         why="crm.findings_report (Báo cáo phát hiện, min_scope all): quy lead chưa có người nhận / lead trùng ra tiền bằng chi phí trung bình mỗi lead của CHIẾN DỊCH. "
              "Trả CHỈ SỐ GỘP {campaign_id: {spend, leads}} cho chiến dịch có lead trong kỳ; None khi kỳ chưa đáng tin (mốc dữ liệu công ty khai) — không tên, không SĐT.")
 async def campaign_cpl(ctx: Ctx, inp: WindowIn) -> dict[str, dict[str, int]] | None:
     f, t, span, _ = await _window(ctx, inp)
@@ -59,7 +59,7 @@ async def campaign_cpl(ctx: Ctx, inp: WindowIn) -> dict[str, dict[str, int]] | N
 
 
 @m.query("cost_share_terms", resource="mkt", title="Phần góp đồng chi trả theo kế hoạch (cho chia lead)", internal=True, agent="deny", callers=("leadflow",),
-         why="leadflow.findings_report (Báo cáo chạy song song, min_scope all): so lead mỗi bên nhận với phần chi phí quảng cáo bên đó góp. Trả CHỈ danh sách "
+         why="leadflow.findings_report (Báo cáo phát hiện, min_scope all): so lead mỗi bên nhận với phần chi phí quảng cáo bên đó góp. Trả CHỈ danh sách "
              "[{plan_code, team_id, user_id, name, share_bps}] của thoả thuận có hiệu lực trong kỳ — mã đội / người là mã nội bộ đã có trong công ty, không SĐT, không tiền.")
 async def cost_share_terms(ctx: Ctx, inp: WindowIn) -> list[dict[str, Any]]:
     return await ctx.all(
@@ -95,8 +95,8 @@ def _outliers(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float |
     return ok, overall
 
 
-@m.query("findings_report", resource="mkt", title="Phát hiện của marketing (Báo cáo chạy song song)", internal=True, agent="deny", callers=("findings",),
-         why="findings._collect (Báo cáo chạy song song — findings.overview, min_scope all): tiền quảng cáo không ra lead, chi phí / lead bất thường, xu hướng chi cho một kỳ, cả công ty. "
+@m.query("findings_report", resource="mkt", title="Phát hiện của marketing (Báo cáo phát hiện)", internal=True, agent="deny", callers=("findings",),
+         why="findings._collect (Báo cáo phát hiện — findings.overview, min_scope all): tiền quảng cáo không ra lead, chi phí / lead bất thường, xu hướng chi cho một kỳ, cả công ty. "
              "Trả {findings, context, notes} — số gộp + công thức; không tên khách, không SĐT.")
 async def findings_report(ctx: Ctx, inp: WindowIn) -> dict[str, Any]:
     f, t, span, notes = await _window(ctx, inp)

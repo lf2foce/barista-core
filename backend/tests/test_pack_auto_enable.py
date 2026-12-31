@@ -38,7 +38,7 @@ async def test_enabling_a_pack_pulls_its_requirements_in_dependency_order_with_e
     out = await ok(admin, "admin.set_pack", pack="pay", enabled=True)                       # pay cần directory, finance, hr (finance và hr cần directory)
     assert out["also_enabled"] == ["directory", "finance", "hr"], out
     assert out["menu"] is True                                                               # app tải lại thanh bên ngay — phân hệ của gói hiện luôn
-    assert "bật kèm: Danh mục cá nhân & tổ chức, Tài chính" in out["summary"] or "bật kèm:" in out["summary"]
+    assert "bật kèm: Danh mục cá nhân & tổ chức, Giao dịch" in out["summary"] or "bật kèm:" in out["summary"]
     assert await _rows(tid) == {"directory", "finance", "hr", "pay"}
     # mặc định của TỪNG gói đã cài: chuỗi duyệt chi của Tài chính, quyền danh mục, vai của Lương
     assert await owner_val("SELECT count(*) FROM core.approval_chains WHERE tenant_id = %s AND key = 'settlement_payment'", (tid,)) == 1
@@ -57,11 +57,11 @@ async def test_the_whole_enable_is_refused_when_a_required_pack_is_not_entitled_
         await owner_val("INSERT INTO core.tenant_entitlements (tenant_id, pack, granted_by) VALUES (%s, 'pay', 'nhà cung cấp') RETURNING 1", (tid,))
         store = await q(admin, "admin.pack_store")
         cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-        assert cards["Tính lương"]["badge"].startswith("Cần ") and "Tài chính" in cards["Tính lương"]["badge"], cards["Tính lương"]
+        assert cards["Tính lương"]["badge"].startswith("Cần ") and "Giao dịch" in cards["Tính lương"]["badge"], cards["Tính lương"]
         info = await q(admin, "admin.pack_info", pack="pay")
         assert not any(a["command"] == "admin.set_pack" for a in info["actions"])           # không có nút Bật khi thiếu quyền gói kèm
         r = await executor.run(admin, "admin.set_pack", {"pack": "pay", "enabled": True})
-        assert r.status == "invalid" and "cần bật kèm" in r.error and "Tài chính" in r.error and "Chưa bật gói nào" in r.error, r.error
+        assert r.status == "invalid" and "cần bật kèm" in r.error and "Giao dịch" in r.error and "Chưa bật gói nào" in r.error, r.error
         assert await _rows(tid) == set()                                                    # không gói nào được bật, kể cả gói được phép
         assert await owner_val("SELECT count(*) FROM core.pack_installs WHERE tenant_id = %s AND pack IN ('pay', 'finance', 'directory', 'hr')", (tid,)) == 0
         for pk in ("directory", "finance", "hr"):                                                 # nhà cung cấp mở đủ gói kèm ⇒ bật được
@@ -76,14 +76,14 @@ async def test_the_store_says_available_and_the_preview_says_what_will_be_enable
     tid, admin = await _bare()
     store = await q(admin, "admin.pack_store")
     cards = {i["title"]: i for b in store["blocks"] if b["type"] == "tiles" for i in b["items"]}
-    assert cards["Tính lương"]["badge"] == "Có sẵn" and cards["Tài chính"]["badge"] == "Có sẵn"   # chưa bật ≠ "Cần …"
+    assert cards["Tính lương"]["badge"] == "Có sẵn" and cards["Giao dịch"]["badge"] == "Có sẵn"   # chưa bật ≠ "Cần …"
     info = await q(admin, "admin.pack_info", pack="pay")
     facts = {t["subtitle"]: t["title"] for t in info["blocks"][1]["items"]}
-    assert "Tài chính" in facts["Sẽ bật kèm"]
+    assert "Giao dịch" in facts["Sẽ bật kèm"]
     titles = [b["title"] for b in info["blocks"] if b["type"] == "list"]
-    assert any(t.startswith("Bật kèm “Tài chính” sẽ thêm") for t in titles), titles
+    assert any(t.startswith("Bật kèm “Giao dịch” sẽ thêm") for t in titles), titles
     assert any(a["command"] == "admin.set_pack" and a["preset"] == {"pack": "pay", "enabled": True} for a in info["actions"])
-    finance_items = next(b["items"] for b in info["blocks"] if b["type"] == "list" and b["title"].startswith("Bật kèm “Tài chính”"))
+    finance_items = next(b["items"] for b in info["blocks"] if b["type"] == "list" and b["title"].startswith("Bật kèm “Giao dịch”"))
     assert any(i["badge"] == "Chuỗi duyệt" for i in finance_items)
     assert await _rows(tid) == set()                                                        # xem trước không đổi gì
 

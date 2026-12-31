@@ -3,18 +3,19 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-18 gói · 32 module · 1369 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
+19 gói · 33 module · 1373 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
 | Gói | Tên | Loại | Bắt buộc | Module |
 |---|---|---|---|---|
+| `accounting` | Kế toán | năng lực | `finance` | `accounting` |
 | `base` | Nền | lõi | — | `admin`, `apps`, `asks`, `connect`, `connectors`, `core`, `flow`, `health`, `kb`, `memory`, `onboard`, `outbound`, `papers`, `work` |
-| `books` | Sổ sách & nghĩa vụ | năng lực | — | `books` |
+| `books` | Sổ sách & tờ khai | năng lực | — | `books` |
 | `crm` | Khách hàng | năng lực | `directory`, `schedule` | `crm`, `leadflow` |
 | `directory` | Cá nhân & tổ chức | năng lực | — | `parties` |
-| `finance` | Tài chính | năng lực | `directory` | `acct` |
-| `findings` | Báo cáo chạy song song | năng lực | — | `findings` |
+| `finance` | Giao dịch | năng lực | `directory` | `acct` |
+| `findings` | Barista phát hiện được gì | năng lực | — | `findings` |
 | `hr` | Hồ sơ làm việc | năng lực | `directory` | `hr` |
 | `kpi` | KPI & xếp hạng | năng lực | — | `kpi` |
 | `marketing` | Marketing | năng lực | `crm` | `mkt` |
@@ -32,16 +33,17 @@
 
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
-| `acct` | Kế toán | `finance` | `acct` | `modules/acct/` (30 file) | 89 | 121 | 76 |
+| `accounting` | Kế toán | `accounting` | — | `modules/accounting.py` | 0 | 0 | 0 |
+| `acct` | Giao dịch | `finance` | `acct` | `modules/acct/` (32 file) | 91 | 123 | 76 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 52 | 70 | 21 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 21 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
-| `books` | Sổ sách & nghĩa vụ | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
+| `books` | Sổ sách & tờ khai | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
 | `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/folders.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 74 | 98 | 20 |
 | `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
-| `findings` | Báo cáo chạy song song | `findings` | — | `modules/findings.py` | 0 | 9 | 2 |
+| `findings` | Barista phát hiện được gì | `findings` | — | `modules/findings.py` | 0 | 9 | 2 |
 | `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 58 | 39 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
@@ -67,9 +69,13 @@
 
 ## Từng module
 
-### `acct` — Kế toán
+### `accounting` — Kế toán
 
-- **Mã:** `acct/__init__.py`, `acct/asklinks.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/entries.py`, `acct/expenses.py`, `acct/find.py`, `acct/goods.py`, `acct/integrity.py`, `acct/intercompany.py`, `acct/invoices.py`, `acct/ledger_detail.py`, `acct/ledger_read.py`, `acct/pairs.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/slips.py`, `acct/vat.py`, `acct/vietqr.py`, `acct/vouchers.py`
+- **Tài nguyên quyền:** —
+
+### `acct` — Giao dịch
+
+- **Mã:** `acct/__init__.py`, `acct/asklinks.py`, `acct/assurance.py`, `acct/bank.py`, `acct/cash_in.py`, `acct/common.py`, `acct/corrections.py`, `acct/dossier.py`, `acct/dossier_logic.py`, `acct/entries.py`, `acct/expenses.py`, `acct/find.py`, `acct/goods.py`, `acct/integrity.py`, `acct/intercompany.py`, `acct/invoices.py`, `acct/ledger_detail.py`, `acct/ledger_read.py`, `acct/old_books.py`, `acct/pairs.py`, `acct/payouts.py`, `acct/periods.py`, `acct/placements.py`, `acct/readiness.py`, `acct/receivables.py`, `acct/reconcile.py`, `acct/reports.py`, `acct/settlements.py`, `acct/slips.py`, `acct/vat.py`, `acct/vietqr.py`, `acct/vouchers.py`
 - **Tài nguyên quyền:** `acct`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):
   - `acct.advances_left` ← `pay`
@@ -176,7 +182,7 @@
 - **Sự kiện phát:** `asks.item_answered`
 - **Vòng quét:** `asks.remind`
 
-### `books` — Sổ sách & nghĩa vụ
+### `books` — Sổ sách & tờ khai
 
 - **Tài nguyên quyền:** `books`, `books.setup`
 - **Sự kiện phát:** `subject.changed`, `subject.created`
@@ -275,7 +281,7 @@
 - **Đối tượng:** `crm.lead`
 - **Vòng quét:** `crm.remind_appointments`
 
-### `findings` — Báo cáo chạy song song
+### `findings` — Barista phát hiện được gì
 
 - **Tài nguyên quyền:** `findings`
 - **Hợp đồng quyền hệ thống** (thao tác ← module được gọi):

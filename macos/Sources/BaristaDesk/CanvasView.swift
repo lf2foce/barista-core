@@ -340,7 +340,7 @@ private struct CanvasHeader: View {
             .menuIndicator(.hidden)
             .buttonStyle(ToolChipStyle())
             .fixedSize()
-            .help("Mọi màn theo phân hệ — đúng quyền của bạn")
+            .help("Mọi màn theo ứng dụng — đúng quyền của bạn")
             #endif
         }
         .fixedSize()
@@ -365,7 +365,7 @@ private struct CanvasHeader: View {
                         screenButtons(i.ws.menu)
                         Divider()
                         Button { Task { await desk.togglePin(i) } } label: {
-                            Label(i.pinned ? "Bỏ ghim phân hệ" : "Ghim lên đầu menu", systemImage: i.pinned ? "pin.slash" : "pin")
+                            Label(i.pinned ? "Bỏ ghim ứng dụng" : "Ghim lên đầu menu", systemImage: i.pinned ? "pin.slash" : "pin")
                         }
                     } label: {
                         Label(i.ws.title, systemImage: i.pinned ? "pin.fill" : SymbolMap.name(i.ws.icon))

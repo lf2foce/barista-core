@@ -76,16 +76,16 @@ CREDIT = "INPUT_CREDIT"
 
 class SetCostObject(Input):
     code: str = field("Mã", "", example="CT-01", max_length=40, aliases=("Mã đối tượng", "Mã công trình"), group="Thêm chi tiết",
-                      placeholder="Máy đặt từ tên", help="Chữ in hoa / số / . _ -. Để trống khi thêm mới; sửa đối tượng có sẵn thì mã đã điền sẵn")
+                      placeholder="Máy đặt từ tên", help="Chữ in hoa / số / . _ -. Để trống khi thêm mới; sửa công trình / hợp đồng có sẵn thì mã đã điền sẵn")
     label: str = field("Tên", example="Công trình mẫu số 1", max_length=200, aliases=("Tên đối tượng", "Tên công trình"))
     kind: str = field("Nhóm", "", max_length=60, example="Công trình", help="Nhãn nhóm công ty tự đặt (công trình, hợp đồng…) — chỉ để lọc")
     active: bool = field("Đang dùng", True, group="Thêm chi tiết")
 
 
-@m.command("set_cost_object", resource="acct", action="manage", title="Thêm / sửa đối tượng tập hợp chi phí", importable=True, category="setup",
+@m.command("set_cost_object", resource="acct", action="manage", title="Thêm / sửa công trình / hợp đồng theo dõi chi phí", importable=True, category="setup",
            agent="propose")
 async def set_cost_object(ctx: Ctx, inp: SetCostObject) -> dict[str, Any]:
-    """Danh mục đối tượng tập hợp chi phí của CÔNG TY (công trình, hợp đồng, vụ việc…). Phiếu chi phí chỉ nhận mã đang dùng trong danh mục này."""
+    """Danh mục công trình / hợp đồng theo dõi chi phí của CÔNG TY (công trình, hợp đồng, vụ việc…). Phiếu chi phí chỉ nhận mã đang dùng trong danh mục này."""
     import re
 
     code = inp.code.strip().upper()
@@ -94,22 +94,22 @@ async def set_cost_object(ctx: Ctx, inp: SetCostObject) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9_.-]{0,39}", code):
         raise Invalid("Mã: chữ in hoa không dấu, số, . _ - (vd CT-01)")
     if not inp.label.strip():
-        raise Invalid("Cần tên đối tượng")
+        raise Invalid("Cần tên công trình / hợp đồng")
     await ctx.exec("""INSERT INTO acct.cost_objects (code, label, kind, active, updated_by) VALUES (%s, %s, %s, %s, core.me())
                       ON CONFLICT (tenant_id, code) DO UPDATE SET label = EXCLUDED.label, kind = EXCLUDED.kind, active = EXCLUDED.active,
                         updated_by = core.me(), updated_at = now()""", (code, inp.label.strip(), inp.kind.strip(), inp.active))
-    return {"code": code, "summary": f"Đối tượng chi phí {code}: {inp.label.strip()}"}
+    return {"code": code, "summary": f"Công trình / hợp đồng {code}: {inp.label.strip()}"}
 
 
-@m.query("cost_objects", resource="acct", title="Đối tượng tập hợp chi phí", min_scope="all")
+@m.query("cost_objects", resource="acct", title="Công trình / hợp đồng theo dõi chi phí", min_scope="all")
 async def cost_objects(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all("SELECT code AS id, code, label, kind, CASE WHEN active THEN 'on' ELSE 'off' END AS state FROM acct.cost_objects ORDER BY active DESC, code")
     return ui.table(rows, [ui.col("code", "Mã"), ui.col("label", "Tên", width=260), ui.col("kind", "Nhóm"),
                            ui.col("state", "", "badge", labels={"on": "Đang dùng", "off": "Ngừng"}, tones={"off": "gray"})],
-                    title="Đối tượng tập hợp chi phí", empty="Chưa có đối tượng nào — thêm (hoặc nhập Excel) công trình / hợp đồng cần theo dõi chi phí")
+                    title="Công trình / hợp đồng theo dõi chi phí", empty="Chưa có công trình / hợp đồng nào — thêm (hoặc nhập Excel) công trình / hợp đồng cần theo dõi chi phí")
 
 
-@m.query("cost_object_options", resource="acct", title="Đối tượng tập hợp chi phí đang dùng")
+@m.query("cost_object_options", resource="acct", title="Công trình / hợp đồng theo dõi chi phí đang dùng")
 async def cost_object_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options(await ctx.all("SELECT code AS value, code || ' — ' || label AS label FROM acct.cost_objects WHERE active ORDER BY code"))
 
@@ -160,7 +160,7 @@ class ExpenseLine(Input):
     vat_vnd: Money | None = field("Tiền thuế GTGT", None, help="Như trên hoá đơn bên bán; trống = tách theo thuế suất")
     offering_code: str = field("[[offering]]", "", options_query="acct.offering_options", max_length=60)
     team_code: str = field("Bộ phận", "", options_query="admin.team_options", max_length=30)
-    cost_object: str = field("Đối tượng chi phí", "", options_query="acct.cost_object_options", max_length=40)
+    cost_object: str = field("Công trình / hợp đồng", "", options_query="acct.cost_object_options", max_length=40, aliases=("Đối tượng chi phí",))
     memo: str = field("Diễn giải dòng", "", max_length=300)
 
 
@@ -171,7 +171,7 @@ class ExpenseShare(Input):
     share_pct: float = field("Tỷ lệ (%)", gt=0, le=100, example=60, help="Tối đa hai chữ số sau dấu phẩy")
     offering_code: str = field("[[offering]]", "", options_query="acct.offering_options", max_length=60)
     team_code: str = field("Bộ phận", "", options_query="admin.team_options", max_length=30)
-    cost_object: str = field("Đối tượng chi phí", "", options_query="acct.cost_object_options", max_length=40)
+    cost_object: str = field("Công trình / hợp đồng", "", options_query="acct.cost_object_options", max_length=40, aliases=("Đối tượng chi phí",))
 
 
 def _apportion(amount: int, weights: list[int]) -> list[int]:
@@ -209,14 +209,14 @@ class RecordExpense(Input):
     bill_on: Day | None = field("Ngày chứng từ", None, example="05/11/2026", aliases=("Ngày", "Ngày chi", "Ngày hạch toán", "Ngày hoá đơn"),
                                 placeholder="Hôm nay", help="Là ngày hạch toán")
     category: str = field("Khoản mục chi phí", "", options_query="acct.expense_category_options", example="marketing",
-                          aliases=("Khoản mục", "Mục chi phí", "Loại chi phí", "Khoản mục chi"), help="Mã hoặc tên mục khoản chi (Kế toán › Danh mục)")
+                          aliases=("Khoản mục", "Mục chi phí", "Loại chi phí", "Khoản mục chi"), help="Mã hoặc tên mục khoản chi (Cài đặt › Giao dịch › Danh mục)")
     amount_vnd: Money | None = field("Số tiền (gồm thuế)", None, example="11.000.000", aliases=("Số tiền", "Thành tiền", "Số tiền chi", "Tổng tiền"))
     vat_rate: Literal["", "0", "5", "8", "10"] = field("Thuế suất GTGT", "", options=VAT_RATE, aliases=("Thuế suất", "% VAT"), group="Thuế & chứng từ")
     vat_vnd: Money | None = field("Tiền thuế GTGT", None, aliases=("Tiền thuế", "Thuế GTGT", "VAT"), help="Như trên hoá đơn bên bán; trống = tách theo thuế suất", group="Thuế & chứng từ")
     offering_code: str = field("[[offering]]", "", options_query="acct.offering_options", max_length=60, aliases=("Dự án", "Mã dự án"), group="Phân bổ chi phí")
     team_code: str = field("Bộ phận", "", options_query="admin.team_options", max_length=30, aliases=("Phòng ban", "Đội", "Mã bộ phận"), group="Phân bổ chi phí")
-    cost_object: str = field("Đối tượng chi phí", "", options_query="acct.cost_object_options", max_length=40,
-                             aliases=("Đối tượng tập hợp chi phí", "Công trình", "Mã công trình", "Mã đối tượng"), group="Phân bổ chi phí")
+    cost_object: str = field("Công trình / hợp đồng", "", options_query="acct.cost_object_options", max_length=40,
+                             aliases=("Đối tượng chi phí", "Đối tượng tập hợp chi phí", "Công trình", "Mã công trình", "Mã đối tượng"), group="Phân bổ chi phí")
     supplier: str = field("Bên bán", "", options_query="parties.options", max_length=200, aliases=("Nhà cung cấp", "Người bán", "Đơn vị bán"),
                           help="Chọn trong danh mục hoặc ghi tên — chưa có thì tạo; ghi nợ nhà cung cấp thì bắt buộc")
     supplier_kind: Literal["organization", "person"] = field("Bên bán là", "organization", options={"organization": "Tổ chức", "person": "Cá nhân"}, group="Thuế & chứng từ")
@@ -246,7 +246,7 @@ async def _offering(ctx: Ctx, code: str) -> str:
     if hits := await ctx.plugs("acct.cost_offering", system=True, code=code.strip()):
         return str(hits[0]["code"])
     if not await ctx.plugged("acct.cost_offering"):
-        raise Invalid("Công ty chưa bật gói nào khai [[offering]] — để trống ô [[offering]] hoặc dùng Đối tượng chi phí")
+        raise Invalid("Công ty chưa bật gói nào khai [[offering]] — để trống ô [[offering]] hoặc dùng Công trình / hợp đồng")
     raise Invalid(f"Không có [[offering]] mã “{code.strip()}”")
 
 
@@ -264,7 +264,7 @@ async def _cost_object(ctx: Ctx, code: str) -> str:
         return ""
     c = await ctx.one("SELECT code, active FROM acct.cost_objects WHERE code = upper(%s)", (code.strip(),))
     if c is None or not c["active"]:
-        raise Invalid(f"Không có đối tượng chi phí đang dùng mã “{code.strip()}” (Cài đặt › Kế toán › Đối tượng tập hợp chi phí)")
+        raise Invalid(f"Không có công trình / hợp đồng đang dùng mã “{code.strip()}” (Cài đặt › Giao dịch › Công trình / hợp đồng theo dõi chi phí)")
     return str(c["code"])
 
 
@@ -300,10 +300,10 @@ class InvoiceMatch(Input):
     doc_no: str = Field(min_length=1, max_length=80)
 
 
-@m.query("match_payable_invoice", resource="acct", title="Đối chiếu hoá đơn với nghĩa vụ của gói nguồn",
+@m.query("match_payable_invoice", resource="acct", title="Đối chiếu hoá đơn với khoản phải trả của gói nguồn",
          internal=True, family="settlement", agent="deny",
-         why="Gói nguồn đã kiểm quyền kế toán toàn công ty. Chỉ trả nghĩa vụ đơn của chính nguồn trùng hai mã số thuế và tiền gốc. "
-             "Không trả hồ sơ bên bán, số dư hay nghĩa vụ của nguồn khác.")
+         why="Gói nguồn đã kiểm quyền kế toán toàn công ty. Chỉ trả khoản phải trả đơn của chính nguồn trùng hai mã số thuế và tiền gốc. "
+             "Không trả hồ sơ bên bán, số dư hay khoản phải trả của nguồn khác.")
 async def match_payable_invoice(ctx: Ctx, inp: InvoiceMatch) -> dict[str, Any] | None:
     if not ctx.caller:
         return None
@@ -358,9 +358,9 @@ async def _guard_doc(ctx: Ctx, entity: UUID, party: UUID, doc: str, *, attaching
 
 @m.command("attach_payable_invoice", resource="acct", title="Gắn hoá đơn vào khoản phải trả", internal=True, agent="deny",
            family="settlement", risk="money",
-           why="Gói nguồn gắn hoá đơn của tổ chức vào đúng nghĩa vụ còn nguyên do chính gói ghi. Kế toán toàn công ty kiểm số, ngày, "
+           why="Gói nguồn gắn hoá đơn của tổ chức vào đúng khoản phải trả còn nguyên do chính gói ghi. Kế toán toàn công ty kiểm số, ngày, "
                "tổng và thuế suất. Sổ chỉ tăng phần thuế. Không nhận tài khoản, bên bán hay pháp nhân từ người gọi. "
-               "[id: module gọi tự có — payable_id từ quyết định mở nghĩa vụ của gói nguồn]")
+               "[id: module gọi tự có — payable_id từ quyết định mở khoản phải trả của gói nguồn]")
 async def attach_payable_invoice(ctx: Ctx, inp: PayableInvoice) -> dict[str, Any]:
     """Hoá đơn một thuế suất cho một khoản chưa chi. Phiếu lưu cả căn cứ, bút toán chỉ ghi phần tăng thêm."""
     _need_books(ctx)
@@ -369,7 +369,7 @@ async def attach_payable_invoice(ctx: Ctx, inp: PayableInvoice) -> dict[str, Any
         raise NotFound("Không thấy khoản phải trả của nguồn này")
     if p["owner_id"] or p["tax_vnd"] or p["liability_account"] or p["confidential"] or await ctx.val(
             "SELECT 1 FROM acct.payable_lines WHERE payable_id=%s LIMIT 1", (p["id"],)):
-        raise Invalid("Chỉ gắn hoá đơn cho nghĩa vụ đơn, không khấu trừ")
+        raise Invalid("Chỉ gắn hoá đơn cho khoản phải trả đơn, không khấu trừ")
     party = await ctx.call_system("parties.resolve_for_payment", party_id=p["party_id"])
     if party["kind"] != "organization" or not party["active"]:
         raise Invalid("Bên bán phải là tổ chức đang hoạt động")
@@ -614,7 +614,7 @@ async def transfer_expense_entity(ctx: Ctx, inp: TransferExpense) -> dict[str, A
     if b is None:
         raise NotFound("Không thấy phiếu chi phí")
     if b["payable_id"] and await ctx.val("SELECT 1 FROM acct.payables WHERE id=%s AND source <> 'acct.bill'", (b["payable_id"],)):
-        raise Invalid("Hoá đơn gắn với nghĩa vụ gốc. Huỷ hoá đơn và xử lý ở giao dịch gốc trước khi chuyển pháp nhân.")
+        raise Invalid("Hoá đơn gắn với khoản phải trả gốc. Huỷ hoá đơn và xử lý ở giao dịch gốc trước khi chuyển pháp nhân.")
     if done := await ctx.one("SELECT id FROM acct.bills WHERE transferred_from_id = %s AND cancelled_on IS NULL", (b["id"],)):
         return {"bill_id": done["id"], "from_bill_id": b["id"], "created": False, "summary": "Phiếu đã chuyển pháp nhân trước đó"}
     if b["cancelled_on"] is not None:
@@ -694,7 +694,7 @@ async def expenses(ctx: Ctx, inp: ExpenseFilter) -> dict[str, Any]:
         ui.col("categories", "Khoản mục"), ui.col("total_vnd", "Số tiền", "money"), ui.col("vat_vnd", "Thuế GTGT", "money"),
         ui.col("vat_treatment", "Thuế", "badge", labels=VAT_TREATMENT, tones={"input": "green", "in_cost": "orange"}),
         ui.col("mode", "Thanh toán", "badge", labels=MODE, tones={"payable": "blue"}), ui.col("owed_vnd", "Còn phải trả", "money"),
-        ui.col("doc_no", "Số chứng từ"), ui.col("ref", "Mã dòng"), ui.col("dims", "[[offering]] / đối tượng"),
+        ui.col("doc_no", "Số chứng từ"), ui.col("ref", "Mã dòng"), ui.col("dims", "[[offering]] / công trình / hợp đồng"),
         ui.col("state", "Trạng thái", "badge", labels=STATE, tones={"cancelled": "gray"}), ui.col("vat_note", "Ghi chú thuế", width=240),
         ui.col("cancel_reason", "Lý do huỷ", width=200), *([ui.col("entity", "Pháp nhân")] if many else []),
     ], title=f"Phiếu chi phí {a:%d/%m} – {b:%d/%m/%Y}", limit=2000, kpis=[
@@ -716,7 +716,7 @@ m.dataset(
     dims={"category": Dim("Khoản mục", "t.category", labels_query="acct.expense_category_options"), "account": Dim("Tài khoản chi phí", "t.account"),
           "month": Dim("Tháng", "to_char(t.bill_on, 'YYYY-MM')", month=True), "supplier": Dim("Bên bán", "t.supplier"),
           "entity": Dim("Pháp nhân", "t.entity"), "team": Dim("Bộ phận", "t.team"), "offering": Dim("[[offering]]", "t.offering_code"),
-          "cost_object": Dim("Đối tượng chi phí", "t.cost_object"), "mode": Dim("Thanh toán", "t.mode", labels=MODE)},
+          "cost_object": Dim("Công trình / hợp đồng", "t.cost_object"), "mode": Dim("Thanh toán", "t.mode", labels=MODE)},
     measures={"expense": Measure("Chi phí (không gồm thuế được khấu trừ)", "sum(t.expense_vnd)", "money"),
               "amount": Measure("Số tiền gồm thuế", "sum(t.amount_vnd)", "money"), "vat_input": Measure("Thuế đầu vào được khấu trừ", "sum(t.input_vnd)", "money"),
               "vat": Measure("Thuế GTGT trên chứng từ", "sum(t.vat_vnd)", "money"), "count": Measure("Số dòng", "count(*)")},
@@ -819,7 +819,8 @@ async def pnl(ctx: Ctx, inp: PnlIn) -> dict[str, Any]:
     return ui.table(rows, [
         ui.col("label", "Chỉ tiêu", width=260), ui.col("kind", "", "badge", labels={"revenue": "Doanh thu", "expense": "Chi phí", "sum": "Tổng"},
                                                       tones={"revenue": "green", "expense": "orange", "sum": "blue"}),
-        *[ui.col(f"m{mth.replace('-', '_')}", f"{mth[5:]}/{mth[:4]}", "money") for mth in months], ui.col("total", "Cả kỳ", "money"),
+        *[ui.col(f"m{mth.replace('-', '_')}", f"{mth[5:]}/{mth[:4]}", "money") for mth in months],
+        {**ui.col("total", "Cả kỳ", "money"), "main": True},   # con số người xem tìm trước: số to trên điện thoại, luôn thấy khi bảng nhiều tháng
     ], title=f"Kết quả kinh doanh {date.fromisoformat(d['from']):%d/%m/%Y} – {date.fromisoformat(d['to']):%d/%m/%Y}" + (f" · {d['entity']}" if d["entity"] else ""),
         kpis=[ui.kpi("Doanh thu", d["revenue"]["total"], "money"), ui.kpi("Chi phí", d["expenses"]["total"], "money"),
               ui.kpi("Lãi (lỗ) sau vận hành", profit, "money", tone="green" if profit >= 0 else "red")],
@@ -838,8 +839,8 @@ class LedgerTotalsIn(Input):
 
 
 def attribute(totals: list[dict[str, Any]], parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Hàm thuần: phát sinh sổ cái (pháp nhân, tháng, tài khoản — số theo bản chất) + phần GẮN đối tượng chi phí của các bút toán phiếu chi phí ⇒ dòng
-    (pháp nhân, tháng, tài khoản, đối tượng). Phần không gắn = tổng sổ cái − phần đã gắn (đối tượng ``""``) ⇒ cộng mọi đối tượng của một (pháp nhân,
+    """Hàm thuần: phát sinh sổ cái (pháp nhân, tháng, tài khoản — số theo bản chất) + phần GẮN công trình / hợp đồng của các bút toán phiếu chi phí ⇒ dòng
+    (pháp nhân, tháng, tài khoản, công trình / hợp đồng). Phần không gắn = tổng sổ cái − phần đã gắn (công trình / hợp đồng ``""``) ⇒ cộng mọi công trình / hợp đồng của một (pháp nhân,
     tháng, tài khoản) LUÔN bằng sổ cái. Phần gắn của tài khoản không có trong ``totals`` (lọc loại) bị bỏ."""
     out: dict[tuple[str, str, str, str], int] = defaultdict(int)
     kind: dict[str, str] = {}
@@ -856,13 +857,13 @@ def attribute(totals: list[dict[str, Any]], parts: list[dict[str, Any]]) -> list
             for (e, mth, a, c), v in sorted(out.items()) if v or not c]
 
 
-@m.query("ledger_month_totals", resource="ledger", title="Phát sinh sổ cái theo tháng, tài khoản, đối tượng chi phí", internal=True, agent="deny",
+@m.query("ledger_month_totals", resource="ledger", title="Phát sinh sổ cái theo tháng, tài khoản, công trình / hợp đồng", internal=True, agent="deny",
          family="company_figures",
          why="Trang so sánh với sổ cái của gói khai consumes(\"company_figures\") (vd ngân sách so với thực tế — 0219; thao tác gọi khai min_scope=\"all\" "
              "— người xem có quyền cả công ty trên màn đó; bên gọi kiểm, acct không kiểm lại) đọc phát sinh CHỈ từ sổ cái: tài khoản doanh thu / chi phí, "
-             "tháng của NGÀY HẠCH TOÁN, theo pháp nhân — cùng định nghĩa với Kết quả kinh doanh (pnl_data). Sổ cái không có cột đối tượng chi phí: phần "
+             "tháng của NGÀY HẠCH TOÁN, theo pháp nhân — cùng định nghĩa với Kết quả kinh doanh (pnl_data). Sổ cái không có cột công trình / hợp đồng: phần "
              "chi phí của bút toán phiếu chi phí được chia theo dòng phiếu (đúng số đã ghi sổ, cùng ngày, cùng pháp nhân; huỷ ⇒ trừ ở tháng huỷ); phần còn "
-             "lại là đối tượng trống — cộng mọi đối tượng = sổ cái. "
+             "lại là công trình / hợp đồng trống — cộng mọi công trình / hợp đồng = sổ cái. "
              "Chỉ SỐ GỘP: {basis, from, to, entity, rows: [{entity, month, account, kind, cost_object, amount_vnd}], accounts: {mã: {name, kind}}, "
              "entities: {mã: tên}, cost_objects: {mã: tên}} — không bút toán, không chứng từ, không bên bán.")
 async def ledger_month_totals(ctx: Ctx, inp: LedgerTotalsIn) -> dict[str, Any]:
@@ -917,7 +918,7 @@ async def pnl_account(ctx: Ctx, inp: PnlAccountIn) -> dict[str, Any]:
             return {"account": code, "name": ledger.ACCOUNTS[code][0], "kind": ledger.ACCOUNTS[code][1]}
         own = await ctx.one("SELECT account, label, direction FROM acct.categories WHERE account = %s ORDER BY active DESC, code LIMIT 1", (code,))
         if own is None:
-            raise NotFound(f"Tài khoản {v} chưa khai và chưa có mục khoản thu / chi nào trỏ tới (Kế toán › Danh mục khoản thu / chi)")
+            raise NotFound(f"Tài khoản {v} chưa khai và chưa có mục khoản thu / chi nào trỏ tới (Cài đặt › Giao dịch › Danh mục khoản thu / chi)")
         return {"account": code, "name": own["label"], "kind": "revenue" if own["direction"] == "in" else "expense"}
     for direction in ("out", "in"):
         try:
@@ -926,36 +927,36 @@ async def pnl_account(ctx: Ctx, inp: PnlAccountIn) -> dict[str, Any]:
             continue
         return {"account": c["account"], "name": ledger.ACCOUNTS.get(c["account"], (c["label"], ""))[0] or c["label"],
                 "kind": "revenue" if direction == "in" else "expense"}
-    raise NotFound(f"“{v}” không phải mục khoản thu / chi hay tài khoản doanh thu / chi phí của công ty (Kế toán › Danh mục khoản thu / chi)")
+    raise NotFound(f"“{v}” không phải mục khoản thu / chi hay tài khoản doanh thu / chi phí của công ty (Cài đặt › Giao dịch › Danh mục khoản thu / chi)")
 
 
 class CostObjectIn(Input):
     code: str
 
 
-@m.query("cost_object", resource=None, title="Một đối tượng tập hợp chi phí", internal=True, agent="deny", family="ledger_ref",
-         why="Lệnh nhập của gói khai consumes(\"ledger_ref\") (vd dòng ngân sách theo đối tượng chi phí — 0219) kiểm mã người nhập ghi có trong danh mục "
-             "đối tượng tập hợp chi phí của công ty. Trả {code, label, kind, active} — chỉ danh mục.")
+@m.query("cost_object", resource=None, title="Một công trình / hợp đồng theo dõi chi phí", internal=True, agent="deny", family="ledger_ref",
+         why="Lệnh nhập của gói khai consumes(\"ledger_ref\") (vd dòng ngân sách theo công trình / hợp đồng — 0219) kiểm mã người nhập ghi có trong danh mục "
+             "công trình / hợp đồng theo dõi chi phí của công ty. Trả {code, label, kind, active} — chỉ danh mục.")
 async def cost_object(ctx: Ctx, inp: CostObjectIn) -> dict[str, Any]:
     c = await ctx.one("SELECT code, label, kind, active FROM acct.cost_objects WHERE code = upper(%s)", (inp.code.strip(),))
     if c is None:
-        raise NotFound(f"Không có đối tượng chi phí {inp.code} — thêm ở Cài đặt › Kế toán › Đối tượng tập hợp chi phí")
+        raise NotFound(f"Không có công trình / hợp đồng {inp.code} — thêm ở Cài đặt › Giao dịch › Công trình / hợp đồng theo dõi chi phí")
     return dict(c)
 
 
 # ── Màn (0069) ──
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("expenses", "Phiếu chi phí", "cart", "acct.expenses", tint="orange", min_scope="all", group=G_OUT,
            actions=(A("acct.record_expense", "Ghi phiếu chi phí", style="primary"),),
            row_actions=(A("acct.cancel_expense", "Huỷ phiếu", bind={"bill_id": "id"}, when={"state": ["active"]}, style="destructive"),),
            about="Phiếu chi phí của công ty: mua gì, bao nhiêu, đã trả chưa."),
 ), rank=25)
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("pnl", "Kết quả kinh doanh", "chart.bar.doc.horizontal", "acct.pnl", tint="green", min_scope="all", group=G_REPORT,
            about="Doanh thu trừ chi phí theo từng tháng, lấy từ sổ kế toán."),
 ), rank=70)
 m.screens("settings", (
-    Screen("cost_objects", "Đối tượng tập hợp chi phí", "folder", "acct.cost_objects", min_scope="all", group=G_SETUP, feature=USE_COST_OBJECTS, pinnable=False,
+    Screen("cost_objects", "Công trình / hợp đồng theo dõi chi phí", "folder", "acct.cost_objects", min_scope="all", group=G_SETUP, feature=USE_COST_OBJECTS, pinnable=False,
            actions=(A("acct.set_cost_object", style="primary"),),
            about="Chi phí gom theo gì, ví dụ dự án hoặc chi nhánh."),
 ), rank=90)

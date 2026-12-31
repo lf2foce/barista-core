@@ -123,7 +123,7 @@ async def role_hints(ctx: Ctx, inp: HintsIn) -> dict[str, Any]:
                         "custom": h.origin == "custom", "changed": h.key in by})
     return ui.table(out, [ui.col("role_label", "Vai", width=150),
                           ui.col("text", "Câu gợi ý", width=380),
-                          ui.col("kind", "Loại", "badge", labels={"suggest": "Câu quen", "showcase": "Nối nhiều phân hệ"}),
+                          ui.col("kind", "Loại", "badge", labels={"suggest": "Câu quen", "showcase": "Nối nhiều ứng dụng"}),
                           ui.col("origin", "Nguồn", "badge", labels=ORIGIN, tones={"pack": "gray", "edited": "blue", "custom": "green", "off": "orange"}),
                           ui.col("default_text", "Chữ gốc của gói", width=300)],
                     title="Câu gợi ý trợ lý theo vai", limit=2000,

@@ -153,9 +153,9 @@ async def test_reads_are_counted_per_query_so_unused_screens_show_up_and_desk_ca
     assert await owner_val("SELECT count(*) FROM core.usage_reads WHERE tenant_id = %s AND query = 'acct.payables'", (tid,)) == 0
     page = await q(admin, "core.screen_usage")
     by = {r["id"]: r for r in page["rows"]}
-    assert by["accounting/receivables"]["reads"] == 2 and by["accounting/receivables"]["users"] == 1 and by["accounting/receivables"]["state"] == "used"
-    assert by["accounting/payables"]["reads"] == 0 and by["accounting/payables"]["state"] == "unused"
-    assert by["accounting/receivables"]["about"]                                                        # từ điển: mỗi màn nói mình để làm gì
+    assert by["transactions/receivables"]["reads"] == 2 and by["transactions/receivables"]["users"] == 1 and by["transactions/receivables"]["state"] == "used"
+    assert by["transactions/payables"]["reads"] == 0 and by["transactions/payables"]["state"] == "unused"
+    assert by["transactions/receivables"]["about"]                                                        # từ điển: mỗi màn nói mình để làm gì
     said = [r["about"] for r in page["rows"]]
     assert all(said) and len(set(said)) == len(said)                                                    # không màn nào thiếu câu, không hai màn chung một câu
     unused = await q(admin, "core.screen_usage", show="unused")

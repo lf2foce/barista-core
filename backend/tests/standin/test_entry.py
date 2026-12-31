@@ -24,12 +24,12 @@ async def test_manifest_is_filtered_by_role(who: Who) -> None:
     assert spaces["sale1"]["sales"] == ["leads", "orders"]                                # màn của gói góp vào phân hệ Kinh doanh
     assert set(spaces["mkt"]) == {"marketing", "docs", "work", "project", "apps", "schedule", "plugins", "settings"}   # không quyền với tài nguyên của gói ⇒ không có màn của gói; Lịch của mình (0240)
     assert spaces["mkt"]["settings"] == ["ad_policy"]   # chính sách quảng cáo là thiết lập ⇒ Cài đặt › Marketing (rà màn 06/12/2026)
-    assert "accounting" in spaces["ketoan"] and spaces["ketoan"]["sales"] == ["orders"]   # kế toán đọc đơn cả công ty, không đọc khách
+    assert "transactions" in spaces["ketoan"] and spaces["ketoan"]["sales"] == ["orders"]   # kế toán đọc đơn cả công ty, không đọc khách
     assert spaces["ketoan"].get("admin") == ["hr_staff", "hr_org"]                        # không thấy màn hệ thống
     # cấu hình người & quyền ở phân hệ Cài đặt (gom một chỗ); Vận hành giữ màn làm việc của quản trị
     assert {"users", "permissions", "chains"} <= set(spaces["admin"]["settings"]) and "leads_entry" in spaces["admin"]["admin"]
     assert "orders" in spaces["admin"]["sales"]
-    assert "accounting" in spaces["giamdoc"] and "users" not in spaces["giamdoc"].get("settings", [])
+    assert "transactions" in spaces["giamdoc"] and "users" not in spaces["giamdoc"].get("settings", [])
     # nút trên màn theo QUYỀN LỆNH: người ghi được thấy Mở / Ký / Huỷ, người chỉ đọc thấy màn + mở hồ sơ, không nút nào
     for local in ("sale1", "admin"):
         assert [a["command"] for a in orders[local]["actions"]] == ["orderdesk.create"], local

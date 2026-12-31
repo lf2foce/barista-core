@@ -48,7 +48,7 @@ Nạp lại cùng lệnh `--reset` (xoá sạch DB đó). Hạt giống ngẫu n
   nên có đợt đã quá hạn. Tổng 49 khoản (cả 28 gói) = 327 triệu phải thu, đã thu 157,14 triệu. Tiền về là **21 dòng sao kê** của
   tài khoản `NH-ST` (đối soát theo mã gói trong nội dung): 19 dòng ghi phiếu thu, 1 gói trả thiếu một phần (đợt đầu 60%, kế toán có việc chênh lệch), 1 dòng
   tiền về không rõ nội dung (3.333.000 đ) nằm ở Đối soát sao kê. ~10 gói đã trả đủ, 11 đợt quá hạn ⇒ 11 việc "Khách trả tiền" cho người bán. Màn **Còn nợ**
-  (Đào tạo): `gv1` / `ql1` thấy phần của mình / cơ sở mình, `ketoan` thấy cả công ty (kèm Kế toán › Khoản phải thu, Đối soát sao kê, Số dư sổ cái:
+  (Đào tạo): `gv1` / `ql1` thấy phần của mình / cơ sở mình, `ketoan` thấy cả công ty (kèm Giao dịch › Khoản phải thu, Đối soát sao kê, Số dư sổ cái:
   `deferred:…`), giáo viên không có màn. Giả định kế toán: xem ADR 0147 (bổ sung 11/11).
 - **Câu chuyện cài sẵn:**
   - Người học ĐÃ HẾT buổi nhưng vẫn học: lớp `TA1` mỗi cơ sở + `2-TD` có một người, buổi cuối được xác nhận cùng lớp và gắn cờ "đã học chưa trừ";

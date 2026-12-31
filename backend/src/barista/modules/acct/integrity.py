@@ -81,7 +81,7 @@ async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
     if n := await ctx.val("SELECT count(*) FROM acct.payouts WHERE kind = 'payout' AND status IN ('pending_transfer','unknown')"):
         out.append(f"{n} lệnh chi chưa hoàn tất / đang tra soát")
     if n := await _unsettled(ctx):
-        out.append(f"{n} nghĩa vụ / khoản ứng / thu hồi chưa tất toán")
+        out.append(f"{n} khoản phải trả / khoản ứng / thu hồi chưa tất toán")
     r = await ctx.one(f"SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 0) AS v FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     if r and r["n"]:
         out.append(f"{r['n']} dòng tiền về chưa đối soát / chưa phân bổ hết ({dong(int(r['v']))})")

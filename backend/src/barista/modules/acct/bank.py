@@ -520,7 +520,7 @@ async def cash_brief(ctx: Ctx, inp: DayIn) -> dict[str, Any]:
                hint=f"{len(left)} dòng" if left else ""),
         ui.kpi("Luỹ kế tháng", month, "money"), ui.kpi("Tiền ra (sao kê)", out, "money")])]
     if not lines:
-        blocks.append(ui.b_callout("muted", f"Chưa có tiền về ngày {d:%d/%m/%Y}", "Theo sao kê đã nạp — nạp sao kê mới ở Kế toán › Đối soát sao kê."))
+        blocks.append(ui.b_callout("muted", f"Chưa có tiền về ngày {d:%d/%m/%Y}", "Theo sao kê đã nạp — nạp sao kê mới ở Giao dịch › Đối soát sao kê."))
     if len(by_acc) > 1 or (by_acc and "Chưa gắn tài khoản" not in by_acc):
         blocks.append(ui.b_list([{"title": k, "badge": dong(v), "tone": "accent"} for k, v in sorted(by_acc.items(), key=lambda x: -x[1])],
                                 "Theo tài khoản"))
@@ -613,7 +613,7 @@ _digest_sent: dict[str, date] = {}   # công ty → ngày đã gửi (mỗi ti�
 @m.command("cash_digest", resource=None, title="Bản tin tiền về hôm qua", internal=True, agent="deny",
            background="acct.digests", sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on = core.today_of(tenant_id) - 1 AND status <> 'ignored'")
 async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Vòng quét: một thông báo / người / ngày cho thành viên đọc được Kế toán phạm vi cả công ty (ma trận quyền — không viết cứng vai): tiền về hôm
+    """Vòng quét: một thông báo / người / ngày cho thành viên đọc được Giao dịch phạm vi cả công ty (ma trận quyền — không viết cứng vai): tiền về hôm
     qua bao nhiêu, bao nhiêu chưa khớp. Bấm ⇒ thẻ "Tiền về" của hôm qua. Tin đẩy không mang số tiền (đi qua máy chủ ngoài)."""
     t = today()
     key = str(ctx.p.tenant_id)
@@ -636,7 +636,7 @@ async def cash_digest(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 # ── Báo trước tháng dự phóng âm tiền (0211 lát 2) ──
 
 LOW_ALERT = m.setting("cash_low_alert", "Báo trước tháng dự phóng âm tiền", default=True,
-                      help="Bật: mỗi sáng kiểm Dòng tiền dự phóng 4 tháng; có tháng cuối kỳ âm tiền ⇒ báo người xem Kế toán cả công ty (cùng một tháng "
+                      help="Bật: mỗi sáng kiểm Dòng tiền dự phóng 4 tháng; có tháng cuối kỳ âm tiền ⇒ báo người xem Giao dịch cả công ty (cùng một tháng "
                            "âm: tối đa một lần mỗi tuần). Chỉ khi công ty có nạp sao kê gần đây — không thì số tiền hiện có chưa đối chiếu ngân hàng.")
 _low_checked: dict[str, date] = {}   # công ty → ngày đã kiểm (mỗi tiến trình); khoá thông báo theo tuần là hàng rào chống lặp thật
 
@@ -644,8 +644,8 @@ _low_checked: dict[str, date] = {}   # công ty → ngày đã kiểm (mỗi ti�
 @m.command("cash_low_alert", resource=None, title="Báo trước tháng dự phóng âm tiền", internal=True, agent="deny",
            background="acct.digests", sweep="SELECT DISTINCT tenant_id FROM acct.bank_lines WHERE direction = 'in' AND received_on >= core.today_of(tenant_id) - 60")
 async def cash_low_alert(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Vòng quét buổi sáng: chạy đúng truy vấn ``acct.cashflow`` (quyền hệ thống, số gộp — nghĩa vụ mật chỉ là tổng) và đọc trường ``alert`` (tháng
-    đầu tiên âm tiền — code tính, không model). Có ⇒ một thông báo cho mỗi người đọc được Kế toán phạm vi cả công ty (ma trận quyền, không viết cứng
+    """Vòng quét buổi sáng: chạy đúng truy vấn ``acct.cashflow`` (quyền hệ thống, số gộp — khoản phải trả mật chỉ là tổng) và đọc trường ``alert`` (tháng
+    đầu tiên âm tiền — code tính, không model). Có ⇒ một thông báo cho mỗi người đọc được Giao dịch phạm vi cả công ty (ma trận quyền, không viết cứng
     vai); khoá theo (tháng âm, tuần) ⇒ cùng tháng âm không nhắc mỗi ngày. Tin đẩy không mang số tiền (đi qua máy chủ ngoài). Bấm ⇒ thẻ Dòng tiền."""
     from barista.modules.acct.reports import CashflowInput, cashflow
 
@@ -672,7 +672,7 @@ async def cash_low_alert(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 # điểm cắm "acct.payout_flags": gói nguồn nhận {payable_ids} (nghĩa vụ CỦA NÓ), trả [{payable_id, ref, flags: [chữ]}] — quyền người xem
 HOLD = m.setting("hold_flagged_payments", "Chặn đề nghị chi khi gói nguồn cảnh báo", default=False,
-                 help="Bật: đề nghị chi nghĩa vụ đang bị cảnh báo (vd giao dịch chưa được xác nhận) bị từ chối tới khi hết cảnh báo. Tắt: vẫn xin "
+                 help="Bật: đề nghị chi khoản phải trả đang bị cảnh báo (vd giao dịch chưa được xác nhận) bị từ chối tới khi hết cảnh báo. Tắt: vẫn xin "
                       "được, phiếu duyệt ghi rõ cảnh báo để người duyệt thấy.")
 
 
@@ -687,7 +687,7 @@ async def source_flags(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str,
             got = out.setdefault(str(r["payable_id"]), {"ref": r.get("ref", ""), "flags": [], "blocks": []})
             if "payment_limit" in r:
                 if "payment_limit" in got:
-                    raise Invalid("Có nhiều hạn mức cho cùng một nghĩa vụ")
+                    raise Invalid("Có nhiều hạn mức cho cùng một khoản phải trả")
                 got["payment_limit"] = r["payment_limit"]
             if r.get("source_view"):
                 got["source_view"] = r["source_view"]
@@ -699,7 +699,7 @@ async def source_flags(ctx: Ctx, payable_ids: list[UUID]) -> dict[str, dict[str,
 
 
 async def _count_flagged(ctx: Ctx, payable_ids: list[UUID]) -> int:
-    """Việc chỉ đếm nghĩa vụ khác nhau. Gói cũ vẫn trả đủ cờ. Mọi cửa chi luôn gọi source_flags."""
+    """Việc chỉ đếm khoản phải trả khác nhau. Gói cũ vẫn trả đủ cờ. Mọi cửa chi luôn gọi source_flags."""
     if not payable_ids:
         return 0
     ids = [str(pid) for pid in payable_ids]
@@ -748,7 +748,7 @@ class PayoutChecksInput(Input):
 
 @m.query("payout_checks", resource="acct", title="Cảnh báo chi", min_scope="all")
 async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
-    """Chặn chi sai trước khi tiền đi: (1) nghĩa vụ / lệnh chi mà gói nguồn cảnh báo (vd giao dịch chưa xác nhận, đã huỷ, chi vượt quyền đã mở);
+    """Chặn chi sai trước khi tiền đi: (1) khoản phải trả / lệnh chi mà gói nguồn cảnh báo (vd giao dịch chưa xác nhận, đã huỷ, chi vượt quyền đã mở);
     (2) tiền ra trên sao kê mà không có lệnh chi nào (chi ngoài hệ thống); (3) lệnh chi đã chuyển mà sao kê đã nạp tới ngày đó vẫn không thấy;
     (4) lệnh chi chờ chuyển quá lâu / đang tra soát. Mỗi dòng mở đúng chỗ xử lý."""
     t = today()
@@ -780,7 +780,7 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
         groups.setdefault(alert.get("group_key") or "other", []).append(key)
     links: list[dict[str, Any]] = []
     reason = inp.reason
-    title_src = "Nghĩa vụ chưa nên chi"
+    title_src = "Khoản phải trả chưa nên chi"
     visible = list(flagged)
     current = pages = 1
     if reason or len(flagged) > CHECK_PAGE_SIZE:
@@ -822,14 +822,14 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
                     "tone": "warn", "badge": "Lệnh chi treo", "open": {"query": "acct.payouts", "input": {}}} for p in stale]
     n = len(flagged) + len(no_order) + len(unseen_items) + len(stale_items)
     blocks: list[dict[str, Any]] = [ui.b_kpis([
-        ui.kpi("Nghĩa vụ bị cảnh báo", len(flagged), tone="red" if flagged else "green"),
+        ui.kpi("Khoản phải trả bị cảnh báo", len(flagged), tone="red" if flagged else "green"),
         ui.kpi("Chi ngoài hệ thống", len(no_order), tone="red" if no_order else None, hint=dong(sum(x["amount_vnd"] for x in no_order)) if no_order else ""),
         ui.kpi("Lệnh chi chưa thấy trên sao kê", len(unseen_items), tone="orange" if unseen_items else None),
         ui.kpi("Lệnh chi treo", len(stale_items), tone="orange" if stale_items else None)])]
     if not n:
-        blocks.append(ui.b_callout("ok", "Chưa thấy khoản chi nào đáng ngờ", "Theo nghĩa vụ đang có và sao kê đã nạp."))
+        blocks.append(ui.b_callout("ok", "Chưa thấy khoản chi nào đáng ngờ", "Theo khoản phải trả đang có và sao kê đã nạp."))
     if links and not reason:
-        blocks.append(ui.b_list(links, "Nghĩa vụ theo lý do chính · chọn nhóm để xem"))
+        blocks.append(ui.b_list(links, "Khoản phải trả theo lý do chính · chọn nhóm để xem"))
     if reason and not visible:
         blocks.append(ui.b_callout("ok", "Nhóm này không còn khoản nào", "Quay lại để xem danh sách hiện tại."))
     if src_items:
@@ -844,7 +844,7 @@ async def payout_checks(ctx: Ctx, inp: PayoutChecksInput) -> dict[str, Any]:
         if items:
             blocks.append(ui.b_list(items, title))
     in_order = {str(x) for x in ordered}
-    page = ui.card("Cảnh báo chi", blocks, subtitle="Trước khi chi và sau khi chi — số từ nghĩa vụ, lệnh chi và sao kê đã nạp", icon="exclamationmark.shield",
+    page = ui.card("Cảnh báo chi", blocks, subtitle="Trước khi chi và sau khi chi — số từ khoản phải trả, lệnh chi và sao kê đã nạp", icon="exclamationmark.shield",
                    ask={"title": "Hỏi trợ lý về cảnh báo chi", "prompt": "Trong các cảnh báo chi, khoản nào cần xử lý trước? "})
     page["alerts"] = sum(k in in_order for k in flagged) + len(no_order) + len(unseen)   # cùng số với bàn việc
     return page
@@ -859,15 +859,15 @@ class PayoutRef(Input):
     payout_id: UUID
 
 
-@m.query("payout_payables", resource="acct", title="Nghĩa vụ của một lệnh chi", internal=True, agent="deny", family="settlement",
-         why="Gói khai consumes(\"settlement\") nghe acct.payout_transferred (không người bấm) để tính lại hồ sơ có nghĩa vụ vừa chi: lệnh chi của đúng nguồn bên gọi. "
-             "Trả CHỈ [{payable_id, source_ref}] của nghĩa vụ nguồn bên gọi — không bên nhận, không tài khoản, không số tiền.")
+@m.query("payout_payables", resource="acct", title="Khoản phải trả của một lệnh chi", internal=True, agent="deny", family="settlement",
+         why="Gói khai consumes(\"settlement\") nghe acct.payout_transferred (không người bấm) để tính lại hồ sơ có khoản phải trả vừa chi: lệnh chi của đúng nguồn bên gọi. "
+             "Trả CHỈ [{payable_id, source_ref}] của khoản phải trả nguồn bên gọi — không bên nhận, không tài khoản, không số tiền.")
 async def payout_payables(ctx: Ctx, inp: PayoutRef) -> list[dict[str, Any]]:
     return await ctx.all("""SELECT p.id AS payable_id, p.source_ref FROM acct.payout_allocations a JOIN acct.payables p ON p.id = a.payable_id
                             WHERE a.payout_id = %s AND split_part(p.source, '.', 1) = %s""", (inp.payout_id, ctx.caller or ctx.module))
 
 
-m.screens("accounting", (
+m.screens("transactions", (
     # rà màn 06/12/2026: bốn màn cùng đọc sao kê (acct.bank_lines) thành MỘT mục "Sao kê" có tab — mỗi tab vẫn là màn riêng (truy vấn, nút như cũ)
     Screen("cash_brief", "Tiền về hôm nay", "banknote.fill", "acct.cash_brief", tint="green", group=G_IN,
            desk=Desk("watch", say=_say_cash, menu=True, rank=30), tab_of="cash_moves", tab="Tiền về hôm nay",
@@ -875,7 +875,7 @@ m.screens("accounting", (
     Screen("cash_moves", "Sao kê", "arrow.left.arrow.right.circle", "acct.cash_moves", tint="teal", group=G_IN, tab="Theo tài khoản",
            about="Tiền vào, tiền ra từng tài khoản ngân hàng trong kỳ và phần chưa đối soát."),
 ), rank=12)
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("payout_checks", "Cảnh báo chi", "exclamationmark.shield", "acct.payout_checks", tint="red", group=G_OUT,
            desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, slow=True, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
            tab_of="payouts", tab="Cảnh báo chi",

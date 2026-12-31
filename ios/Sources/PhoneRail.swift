@@ -194,7 +194,7 @@ struct PhoneModuleColumn: View {
                 Spacer(minLength: 4)
                 if let item = desk.rail.all.first(where: { $0.ws.key == ws.key }) {
                     HeaderPill {
-                        HeaderIcon(symbol: item.pinned ? "pin.slash" : "pin", help: item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ") {
+                        HeaderIcon(symbol: item.pinned ? "pin.slash" : "pin", help: item.pinned ? "Bỏ ghim ứng dụng" : "Ghim ứng dụng") {
                             Task { await desk.togglePin(item) }
                         }
                     }
@@ -363,14 +363,14 @@ struct RailAllModules: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Tất cả phân hệ").font(.t16).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+            Text("Tất cả ứng dụng").font(.t16).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
             if desk.rail.all.count > 8 {
                 TextField("Lọc theo tên", text: $q).textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.bottom, 6)
             }
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(items) { i in row(i) }
-                    if items.isEmpty { Text("Không có phân hệ nào khớp").font(.t14).foregroundStyle(.secondary).padding(16) }
+                    if items.isEmpty { Text("Không có ứng dụng nào khớp").font(.t14).foregroundStyle(.secondary).padding(16) }
                 }
                 .padding(.horizontal, 6).padding(.bottom, 8)
             }

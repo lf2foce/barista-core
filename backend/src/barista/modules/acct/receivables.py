@@ -428,7 +428,7 @@ async def receivables(ctx: Ctx, inp: ARFilter) -> dict[str, Any]:
     ], empty="Chưa có khoản phải thu — khoản được lập tự động khi ký hợp đồng / lập đợt thu, hoặc ghi tay",
         note="Khách ghi MÃ THANH TOÁN vào nội dung chuyển khoản ⇒ đối soát sao kê tự khớp.",
         # chỉ XEM: trạng thái đổi theo phiếu thu (tiền), không kéo thẻ được
-        views=ui.views(board=ui.board_view("status", "label", "party"), calendar=ui.calendar_view("due_on", "label", "party")))
+        views=ui.views(calendar=ui.calendar_view("due_on", "label", "party")))
 
 
 # trường ô "Tìm" của Khoản phải thu và nguồn ⌘K cùng khớp (một chỗ khai)
@@ -603,7 +603,7 @@ class ForSource(Input):
              "Còn nợ của một gói bán trả nhiều đợt (0147 lát A): tiền tố <mã gói>#NN của các gói người xem THẤY qua RLS của gói nguồn (của mình / cơ sở mình / cả "
              "công ty) — số tiền, hạn, đã thu của đúng các đợt đó, không bên khác; thẻ đối tượng và báo cáo min_scope=\"all\" của gói nguồn — 0164: cùng cách, "
              "chỉ mã người xem thấy qua RLS của gói khi công ty bật công tắc; trước khi huỷ gói bán: đợt đã thu của gói sắp huỷ. Gói nguồn cũng "
-             "hỏi MỌI khoản phí của nguồn mình trong công ty (tham chiếu \"\") — màn / ô chọn khoản phí (quyền Kế toán), đối chiếu phí (chỉ kiểm acct read), bộ "
+             "hỏi MỌI khoản phí của nguồn mình trong công ty (tham chiếu \"\") — màn / ô chọn khoản phí (quyền Giao dịch), đối chiếu phí (chỉ kiểm acct read), bộ "
              "kiểm hồ sơ, sức khoẻ, dòng tiền, chặn tắt gói. Trả từng khoản: id, code, source, source_ref, label, party_id (bên nợ đã ghi — lập lại khoản của chính nguồn đó thì truyền lại mã này, không dò theo tên), party, nature, số tiền "
              "(amount / fee / paid), issued_on, due_on, status, created_at, last_paid_at, invoice_no / invoice_on (các số hoá đơn còn hiệu lực, cách nhau dấu phẩy / ngày lập sớm nhất — đọc từ dòng hoá đơn, 0286), category (mục khoản thu — api 1.54), "
              "vat_vnd (thuế GTGT trên hoá đơn đã ghi thuế còn hiệu lực, sau điều chỉnh) và paid_net_vnd (phần đã thu chưa gồm thuế, chia theo tỉ lệ — gói tính "
@@ -725,7 +725,7 @@ async def wake_on_payment(ctx: Ctx, event: Event) -> None:
 @m.on("acct.receivable_overdue")
 async def open_collection(ctx: Ctx, event: Event) -> None:
     """Khoản phải thu quá hạn (vòng quét của Tài chính) ⇒ việc "khách trả tiền" cho trợ lý người phụ trách khoản đó; không có người phụ
-    trách ⇒ người có quyền ghi Kế toán cả công ty (theo ma trận quyền, không viết cứng vai)."""
+    trách ⇒ người có quyền ghi Giao dịch cả công ty (theo ma trận quyền, không viết cứng vai)."""
     p = event.payload
     owner = p.get("owner_id")
     if owner is None:

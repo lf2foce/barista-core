@@ -154,7 +154,7 @@ async def test_home_follows_role(who: Who) -> None:
         acc = (await c.get("/v1/manifest", headers=_h(await who("ketoan")))).json()
         gd = (await c.get("/v1/manifest", headers=_h(await who("giamdoc")))).json()
         sale = (await c.get("/v1/manifest", headers=_h(await who("sale1")))).json()
-    assert acc["workspaces"][0]["key"] == "accounting"
+    assert acc["workspaces"][0]["key"] == "transactions"
     assert [p["key"] for p in acc["pins"]][:3] == ["receivables", "cashflow", "reconcile"]  # việc trợ lý cần mình xem: ở bàn việc (0094)
     # màn ghim của vai có mặt; không so vị trí đầu — test khác ghim app tự ghép cho sale1 trong cùng công ty (tuỳ thứ tự file trong tiến trình)
     assert sale["workspaces"][0]["key"] == "sales" and "leads" in [p["key"] for p in sale["pins"]]

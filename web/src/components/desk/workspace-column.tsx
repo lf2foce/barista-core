@@ -15,7 +15,7 @@ export function WorkspaceColumn({ wsKey }: { wsKey: string }) {
   const groups = [...new Set(screens.map((s) => s.group))];
   const pinned = new Set(desk.quickScreens.map((s) => screenItemId(s)));
   return (
-    <nav aria-label={`Màn ${w?.title ?? "phân hệ"}`} className="flex h-full min-h-0 flex-col bg-surface">
+    <nav aria-label={`Màn ${w?.title ?? "ứng dụng"}`} className="flex h-full min-h-0 flex-col bg-surface">
       <ColumnHeader title={w?.title ?? ""}>
         <button type="button" onClick={desk.toggleMenuDock} className={cn(headerBtn, "border-transparent bg-transparent text-muted-foreground max-[979px]:hidden")} aria-label="Thu danh sách lại" title="Thu danh sách lại, rê chuột mới hiện">
           <PanelIcon className="size-5" />

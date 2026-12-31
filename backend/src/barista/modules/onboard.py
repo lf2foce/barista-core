@@ -73,7 +73,7 @@ CORE_STEPS: tuple[OnboardStep, ...] = (
     OnboardStep("go_no_go", 6, "Họp go / no-go: quyết định chuyển, người quyết", evidence="Biên bản go / no-go"),
     OnboardStep("automations_on", 7, "Chốt danh sách việc tự chạy cần bật và bật từng việc (Quản trị › Việc tự chạy), bật các luật tự động đang chạy thử (Quy trình › Luật tự động), "
                 "chạy thử một luật thật — sau ngày chuyển", required=False),
-    OnboardStep("hypercare", 7, "Trực sau chuyển 2–4 tuần: nhật ký sự cố, mức dùng màn (Báo cáo chạy song song, Sức khoẻ dữ liệu)", required=False,
+    OnboardStep("hypercare", 7, "Trực sau chuyển 2–4 tuần: nhật ký sự cố, mức dùng màn (Barista phát hiện được gì, Sức khoẻ dữ liệu)", required=False,
                 evidence="Nhật ký sự cố"),
 )
 AUTO = {"base.mock_runs"}
@@ -111,7 +111,7 @@ class OpenRun(ReviewPolicy):
     scope: Literal["full", "partial", "supplement"] = field("Phạm vi", options=SCOPES)
     required_metrics: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,79}$")]] = field("Chỉ số bắt buộc", [], max_length=100)
     source_cut_at: AwareDatetime | None = field("Mốc dữ liệu nguồn", None)
-    mapping_version: str = field("Phiên bản ánh xạ", "", max_length=80)
+    mapping_version: str = field("Phiên bản bảng chuyển đổi", "", max_length=80)
     by_user: UUID = field("Người chạy", hidden=True)
 
 
@@ -252,10 +252,10 @@ class AddExceptions(Input):
     rows: list[ExceptionRow] = field("Dòng", [])
 
 
-@m.command("add_exceptions", resource="onboard", action="manage", title="Ghi ngoại lệ của lượt chuyển", internal=True, agent="deny")
+@m.command("add_exceptions", resource="onboard", action="manage", title="Ghi dòng cần xem lại của lượt chuyển", internal=True, agent="deny")
 async def add_exceptions(ctx: Ctx, inp: AddExceptions) -> dict[str, Any]:
     if not await ctx.val("SELECT 1 FROM onboard.runs WHERE id=%s AND status='running' FOR UPDATE", (inp.run_id,)):
-        raise Conflict("Chỉ thêm ngoại lệ khi đang chạy")
+        raise Conflict("Chỉ thêm dòng cần xem lại khi đang chạy")
     for r in inp.rows:
         await ctx.exec("INSERT INTO onboard.exceptions (run_id, entity, source_id, reason, detail, amount_vnd, source_hash) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                        (inp.run_id, r.entity, r.source_id[:200], r.reason, r.detail[:2000], r.amount_vnd, r.source_hash))
@@ -369,7 +369,7 @@ def _clean(r: dict[str, Any]) -> bool:
 
 
 def _passed(r: dict[str, Any]) -> bool:
-    """Lượt ĐẠT: chạy xong, và không còn chỉ số lệch / dòng ngoại lệ — hoặc đã có người ký chấp nhận (kèm lý do)."""
+    """Lượt ĐẠT: chạy xong, và không còn chỉ số lệch / dòng cần xem lại — hoặc đã có người ký chấp nhận (kèm lý do)."""
     return r["status"] == "done" and (_clean(r) or r["signed_at"] is not None)
 
 
@@ -387,7 +387,7 @@ def _proves(r: dict[str, Any]) -> str:
 
 @m.query("runs", resource="onboard", title="Lượt chuyển dữ liệu", min_scope="all")
 async def runs(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Mọi lượt chuyển dữ liệu từ hệ cũ: thử / cuối, số tạo / cập nhật / bỏ qua / ngoại lệ, chỉ số lệch, ai ký."""
+    """Mọi lượt chuyển dữ liệu từ hệ cũ: thử / cuối, số tạo / cập nhật / bỏ qua / dòng cần xem lại, chỉ số lệch, ai ký."""
     rows = await ctx.all(RUN_ROWS + " ORDER BY r.started_at DESC LIMIT 200")
     out = []
     for r in rows:
@@ -401,13 +401,13 @@ async def runs(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                           ui.col("scope", "Phạm vi", "badge", labels=SCOPES, tones={"full": "blue", "partial": "gray", "supplement": "gray"}),
                           ui.col("status", "Trạng thái", "badge", labels=RUN_STATUS, tones={"running": "orange", "done": "green", "failed": "red"}),
                           ui.col("created", "Tạo", "number"), ui.col("updated", "Cập nhật", "number"), ui.col("skipped", "Giữ nguyên", "number"),
-                          ui.col("exceptions", "Ngoại lệ", "number"), ui.col("mismatches", "Chỉ số lệch", "number"),
+                          ui.col("exceptions", "Dòng cần xem lại", "number"), ui.col("mismatches", "Chỉ số lệch", "number"),
                           ui.col("signed", "Ký đối chiếu", "badge", labels={"signed": "Đã ký", "none": "Không lệch", "waiting": "Chờ ký"},
                                  tones={"signed": "green", "none": "gray", "waiting": "orange"}),
                           ui.col("by_name", "Người chạy")],
                     title="Lượt chuyển dữ liệu", limit=200,
                     empty="Chưa có lượt chuyển nào — bộ chuyển chạy bằng mã trong tiến trình (runbook 23), không chạy từ màn này",
-                    note="Chạy lại cùng nguồn không tạo trùng: bản ghi đã nạp có dấu vân tay giữ nguyên thì bỏ qua; nguồn đổi thì cập nhật hoặc thành ngoại lệ.")
+                    note="Chạy lại cùng nguồn không tạo trùng: bản ghi đã nạp có dấu vân tay giữ nguyên thì bỏ qua; nguồn đổi thì cập nhật hoặc thành dòng cần xem lại.")
 
 
 class RunIn(Input):
@@ -416,7 +416,7 @@ class RunIn(Input):
 
 @m.query("run", resource="onboard", title="Biên bản đối chiếu một lượt chuyển", min_scope="all")
 async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
-    """Một lượt chuyển: số tạo / cập nhật / giữ nguyên / ngoại lệ, từng chỉ số đối chiếu (nguồn ↔ Barista, theo tháng nếu khai, ngưỡng), ngoại lệ theo lý
+    """Một lượt chuyển: số tạo / cập nhật / giữ nguyên / dòng cần xem lại, từng chỉ số đối chiếu (nguồn ↔ Barista, theo tháng nếu khai, ngưỡng), dòng cần xem lại theo lý
     do, ai ký."""
     r = await ctx.one(RUN_ROWS + " WHERE r.id = %s", (inp.run_id,))
     if r is None:
@@ -427,7 +427,7 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
     reasons = await ctx.all("SELECT reason, count(*) AS n FROM onboard.exceptions WHERE run_id = %s GROUP BY reason ORDER BY n DESC", (inp.run_id,))
     blocks: list[dict[str, Any]] = [ui.b_kpis([
         ui.kpi("Tạo mới", c.get("created", 0)), ui.kpi("Cập nhật", c.get("updated", 0)), ui.kpi("Giữ nguyên", c.get("skipped", 0)),
-        ui.kpi("Ngoại lệ", r["exceptions"], tone="orange" if r["exceptions"] else "green"),
+        ui.kpi("Dòng cần xem lại", r["exceptions"], tone="orange" if r["exceptions"] else "green"),
         ui.kpi("Chỉ số lệch", r["mismatches"], tone="red" if r["mismatches"] else "green")])]
     if r["status"] == "failed":
         blocks.append(ui.b_callout("warn", "Lượt chuyển lỗi giữa chừng", r["error"] or "Không rõ lỗi",
@@ -438,9 +438,9 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
                                    + (f", {r['approved_name']} duyệt" if r["approved_name"] else "")))
     elif r["status"] == "done" and r["exceptions"] > r["reviewed"]:
         blocks.append(ui.b_callout("warn", f"Còn {r['exceptions'] - r['reviewed']} dòng chưa xác nhận",
-                                   "Mở sổ ngoại lệ để xử lý. Xem từng nguyên nhân và kiểm danh sách trước khi xác nhận."))
+                                   "Mở sổ dòng cần xem lại để xử lý. Xem từng nguyên nhân và kiểm danh sách trước khi xác nhận."))
     elif r["status"] == "done" and not _clean(r):
-        blocks.append(ui.b_callout("warn", "Còn chỉ số lệch / dòng ngoại lệ chưa ký",
+        blocks.append(ui.b_callout("warn", "Còn chỉ số lệch / dòng cần xem lại chưa ký",
                                    "Sửa ở nguồn rồi chạy lại hoặc trình biên bản kèm căn cứ cho người duyệt."))
     if r["status"] == "done" and (why := _proves(r)):
         blocks.append(ui.b_callout("info", "Lượt này không tính vào điều kiện chuyển", f"Lý do: {why}.",
@@ -459,19 +459,19 @@ async def run(ctx: Ctx, inp: RunIn) -> dict[str, Any]:
     per = _per_entity(c)
     if per:
         blocks.append(ui.b_table(ui.table(per, [ui.col("entity", "Thực thể"), ui.col("created", "Tạo", "number"), ui.col("updated", "Cập nhật", "number"),
-                                                ui.col("skipped", "Giữ nguyên", "number"), ui.col("exceptions", "Ngoại lệ", "number"),
+                                                ui.col("skipped", "Giữ nguyên", "number"), ui.col("exceptions", "Dòng cần xem lại", "number"),
                                                 ui.col("seconds", "Giây", "number")], title="Theo thực thể (chậm nhất trước)", row_key="entity")))
     if reasons:
         blocks.append(ui.b_list([{"title": REASONS.get(x["reason"], x["reason"]), "subtitle": f"{x['n']} dòng", "tone": "orange",
                                   "open": {"query": "onboard.exceptions", "input": {"run_id": str(inp.run_id), "reason": x["reason"]}}} for x in reasons],
-                                "Ngoại lệ theo lý do"))
+                                "Dòng cần xem lại theo lý do"))
     actions = [ui.act("onboard.sign", "Ký biên bản đối chiếu", {"run_id": str(inp.run_id)}, "primary")] \
         if r["status"] == "done" and r["signed_at"] is None and r["reviewed"] == r["exceptions"] and ctx.p.can("onboard", "manage") else []
     return ui.card(f"{KINDS[r['kind']]} · {SCOPES[r['scope']].lower()} · {r['source']}", blocks, icon="arrow.left.arrow.right",
                    subtitle=f"Chạy lúc {r['started_at'].astimezone(zone()):%H:%M %d/%m/%Y} bởi {r['by_name'] or '—'}"
-                            + (f" · ánh xạ {r['mapping_version']}" if r["mapping_version"] else "")
+                            + (f" · bảng chuyển đổi {r['mapping_version']}" if r["mapping_version"] else "")
                             + (f" · dữ liệu nguồn tới {r['source_cut_at'].astimezone(zone()):%H:%M %d/%m/%Y}" if r["source_cut_at"] else ""),
-                   actions=actions, open=[{"title": "Xem các dòng ngoại lệ", "query": "onboard.exceptions", "input": {"run_id": str(inp.run_id)}}])
+                   actions=actions, open=[{"title": "Xem các dòng cần xem lại", "query": "onboard.exceptions", "input": {"run_id": str(inp.run_id)}}])
 
 
 def _per_entity(counts: dict[str, Any]) -> list[dict[str, Any]]:
@@ -535,7 +535,7 @@ class ReviewIn(RunIn):
 
 
 @m.command("review_exception", subject=("onboard.run", "run_id"), resource="onboard", action="manage", min_scope="all",
-           title="Xử lý ngoại lệ", agent="deny", irreversible=True,
+           title="Xử lý dòng cần xem lại", agent="deny", irreversible=True,
            effect="Xác nhận được ghi vào biên bản và không thể gỡ. Không thay đổi dữ liệu nguồn hay cho phép chi.")
 async def review_exception(ctx: Ctx, inp: ReviewIn) -> dict[str, Any]:
     """Xác nhận theo số dòng đã kiểm hoặc nhóm cùng nguyên nhân. Chỉ người phụ trách xác nhận."""
@@ -591,9 +591,9 @@ class ExceptionsIn(RunIn):
     impact: str = field("Ảnh hưởng", "", options={"": "Mọi việc", **IMPACT})
 
 
-@m.query("exceptions", resource="onboard", title="Ngoại lệ của một lượt chuyển", min_scope="all")
+@m.query("exceptions", resource="onboard", title="Dòng cần xem lại của một lượt chuyển", min_scope="all")
 async def exceptions(ctx: Ctx, inp: ExceptionsIn) -> dict[str, Any]:
-    """Sổ ngoại lệ theo tác động, nguyên nhân, trạng thái và người phụ trách. Số tiền lấy từ dòng nguồn nếu có."""
+    """Sổ dòng cần xem lại theo tác động, nguyên nhân, trạng thái và người phụ trách. Số tiền lấy từ dòng nguồn nếu có."""
     pg = ui.paging() or ui.Paging(0, EXCEPTION_PAGE)
     where = (" WHERE e.run_id=%s AND (%s='' OR e.reason=%s) AND (%s='' OR e.entity=%s)"
              " AND (%s='' OR coalesce(v.status,'open')=%s) AND (%s='' OR " + ACTION + "=%s) AND (%s='' OR " + CAUSE + "=%s)")
@@ -634,7 +634,7 @@ async def exceptions(ctx: Ctx, inp: ExceptionsIn) -> dict[str, Any]:
                                        ". Xác nhận không gỡ giữ chi. Tải Excel để xem đủ các dòng.", actions=buttons))
         else:
             if buttons:
-                header.append(ui.b_callout("info", "Xử lý ngoại lệ", "Chọn nguyên nhân để xem danh sách. Xác nhận không gỡ giữ chi.", actions=buttons))
+                header.append(ui.b_callout("info", "Xử lý dòng cần xem lại", "Chọn nguyên nhân để xem danh sách. Xác nhận không gỡ giữ chi.", actions=buttons))
             if inp.entity and inp.reason:
                 items = [{"title": _caption(g), "subtitle": _totals(g),
                           "open": {"query": "onboard.exceptions", "input": {**scope, "cause": g["cause"]}}} for g in selected]
@@ -659,7 +659,7 @@ async def exceptions(ctx: Ctx, inp: ExceptionsIn) -> dict[str, Any]:
                           ui.col("reason", "Lý do", "badge", labels=REASONS), ui.col("detail", "Chi tiết", width=420),
                           ui.col("status", "Xử lý", "badge", labels=STATUS), ui.col("handler", "Phụ trách"), ui.col("note", "Căn cứ"),
                           ui.col("origin", "Nguồn xác nhận"), ui.col("reviewer", "Người xử lý"), ui.col("reviewed_at", "Thời điểm", "datetime")],
-                   title="Ngoại lệ", empty="Không có ngoại lệ nào khớp bộ lọc", header=header,
+                   title="Dòng cần xem lại", empty="Không có dòng cần xem lại nào khớp bộ lọc", header=header,
                    kpis=[ui.kpi("Dòng khớp bộ lọc", total), ui.kpi("Cả lượt", sum(g["n"] for g in groups)),
                          ui.kpi("Chưa xác nhận cả lượt", sum(g["waiting"] for g in groups))],
                    note=f"Đang hiện dòng {pg.offset + 1}–{pg.offset + len(rows)} của {total}" if rows and total > len(rows) else "", paged_total=total)
@@ -672,16 +672,16 @@ async def exceptions(ctx: Ctx, inp: ExceptionsIn) -> dict[str, Any]:
 class SignIn(Input):
     run_id: UUID = field("Lượt chuyển", hidden=True)
     note: str = field("Lý do chấp nhận", "", max_length=1000,
-                      help="Bắt buộc khi còn chỉ số lệch hoặc dòng ngoại lệ — vd chấp nhận lệch tháng 3 do hệ cũ ghi trùng phiếu thu")
+                      help="Bắt buộc khi còn chỉ số lệch hoặc dòng cần xem lại — vd chấp nhận lệch tháng 3 do hệ cũ ghi trùng phiếu thu")
 
 
 async def _sign_gate(ctx: Ctx, inp: SignIn) -> str:
     """Kiểm TRƯỚC khi gửi phiếu duyệt (người duyệt không nhận phiếu ký thiếu lý do) và lại ngay trước khi ghi."""
     r = await _sign_state(ctx, inp.run_id, require_review=True)
     if (r["mismatches"] or r["exceptions"]) and not inp.note.strip():
-        raise Invalid(f"Còn {r['mismatches']} chỉ số lệch và {r['exceptions']} dòng ngoại lệ — ghi lý do chấp nhận")
-    return f"Ký biên bản đối chiếu ({r['mismatches']} chỉ số lệch, {r['exceptions']} dòng ngoại lệ được chấp nhận)" \
-        if r["mismatches"] or r["exceptions"] else "Ký biên bản đối chiếu (mọi chỉ số khớp, không ngoại lệ)"
+        raise Invalid(f"Còn {r['mismatches']} chỉ số lệch và {r['exceptions']} dòng cần xem lại — ghi lý do chấp nhận")
+    return f"Ký biên bản đối chiếu ({r['mismatches']} chỉ số lệch, {r['exceptions']} dòng cần xem lại được chấp nhận)" \
+        if r["mismatches"] or r["exceptions"] else "Ký biên bản đối chiếu (mọi chỉ số khớp, không dòng cần xem lại)"
 
 
 async def _sign_state(ctx: Ctx, run_id: UUID, *, require_review: bool = False) -> dict[str, Any]:
@@ -697,7 +697,7 @@ async def _sign_state(ctx: Ctx, run_id: UUID, *, require_review: bool = False) -
     if require_review and r["exceptions"]:
         checked = await ctx.val("SELECT count(*) FROM onboard.exception_reviews WHERE run_id=%s AND status='accepted'", (run_id,))
         if checked != r["exceptions"]:
-            raise Invalid(f"Còn {r['exceptions'] - checked} dòng ngoại lệ chưa xác nhận. Mở sổ ngoại lệ để xử lý trước khi ký.")
+            raise Invalid(f"Còn {r['exceptions'] - checked} dòng cần xem lại chưa xác nhận. Mở sổ dòng cần xem lại để xử lý trước khi ký.")
     return r
 
 
@@ -708,11 +708,11 @@ async def sign(ctx: Ctx, inp: SignIn) -> dict[str, Any]:
     """Ký một lượt đã chạy xong (kể cả còn chỉ số lệch — người ký chấp nhận chúng). Qua chuỗi duyệt ``onboard_signoff`` của công ty; người duyệt ghi tên."""
     r = await _sign_state(ctx, inp.run_id, require_review=True)
     if (r["mismatches"] or r["exceptions"]) and not inp.note.strip():
-        raise Invalid(f"Còn {r['mismatches']} chỉ số lệch và {r['exceptions']} dòng ngoại lệ — ghi lý do chấp nhận")
+        raise Invalid(f"Còn {r['mismatches']} chỉ số lệch và {r['exceptions']} dòng cần xem lại — ghi lý do chấp nhận")
     await ctx.exec("INSERT INTO onboard.signoffs (run_id, signed_by, approved_by, note, mismatches, exceptions) VALUES (%s, %s, %s, %s, %s, %s)",
                    (inp.run_id, ctx.p.user_id, list(ctx.p.approved_by), inp.note.strip(), r["mismatches"], r["exceptions"]))
-    return {"run_id": inp.run_id, "summary": f"Đã ký biên bản đối chiếu (chấp nhận {r['mismatches']} chỉ số lệch, {r['exceptions']} dòng ngoại lệ)"
-            if r["mismatches"] or r["exceptions"] else "Đã ký biên bản đối chiếu (mọi chỉ số khớp, không ngoại lệ)"}
+    return {"run_id": inp.run_id, "summary": f"Đã ký biên bản đối chiếu (chấp nhận {r['mismatches']} chỉ số lệch, {r['exceptions']} dòng cần xem lại)"
+            if r["mismatches"] or r["exceptions"] else "Đã ký biên bản đối chiếu (mọi chỉ số khớp, không dòng cần xem lại)"}
 
 
 # ── Danh sách việc ──
@@ -803,7 +803,7 @@ async def blockers(ctx: Ctx) -> list[str]:
         elif why := await _after_final(ctx, final, mine[:mine.index(final)]):
             out.append(f"Nguồn {src}: {why} — chạy lại lượt cuối toàn bộ, đối chiếu rồi ký")
         elif not _clean(final) and final["signed_at"] is None:
-            out.append(f"Nguồn {src}: lượt chuyển cuối còn {final['mismatches']} chỉ số lệch, {final['exceptions']} dòng ngoại lệ chưa ký")
+            out.append(f"Nguồn {src}: lượt chuyển cuối còn {final['mismatches']} chỉ số lệch, {final['exceptions']} dòng cần xem lại chưa ký")
     return out
 
 
@@ -1158,7 +1158,7 @@ m.screens("admin", (
                                                                                                                  "auto": [False]}),
                         A("onboard.mark_step", "Mở lại", bind={"key": "id"}, preset={"status": "todo"}, when={"status": ["done", "skipped"], "auto": [False]}))),
     Screen("onboard_runs", "Lượt chuyển dữ liệu", "arrow.left.arrow.right", "onboard.runs", group="Đưa vào dùng", tint="indigo", min_scope="all",
-           pinnable=False, about="Mỗi lần nạp dữ liệu từ hệ cũ: số tạo / cập nhật / ngoại lệ, đối chiếu với hệ cũ, ai ký",
+           pinnable=False, about="Mỗi lần nạp dữ liệu từ hệ cũ: số tạo / cập nhật / dòng cần xem lại, đối chiếu với hệ cũ, ai ký",
            open=Open("onboard.run", {"run_id": "id"}, "Biên bản đối chiếu"), row_click="open",
            row_actions=(A("onboard.sign", "Ký đối chiếu", bind={"run_id": "id"}, when={"can_sign": ["yes"]}, style="primary"),)),
     Screen("onboard_addresses", "Địa chỉ chuyển vào", "mappin.circle", "onboard.addresses", group="Đưa vào dùng", tint="blue", min_scope="all",

@@ -22,11 +22,11 @@ def _keys(m: dict[str, Any]) -> list[str]:
 
 async def test_pack_declaration_becomes_the_role_defaults_and_unknown_keys_are_dropped(who: Who) -> None:
     giamdoc, sale = await _menu(await who("giamdoc")), await _menu(await who("sale1"))
-    assert giamdoc["rail"] == {"role": ["accounting", "sales"], "pinned": []}   # "ghost_ws" không phải phân hệ nào ⇒ bỏ lặng lẽ
+    assert giamdoc["rail"] == {"role": ["transactions", "sales"], "pinned": []}   # "ghost_ws" không phải phân hệ nào ⇒ bỏ lặng lẽ
     assert sale["rail"] == {"role": ["sales", "kpi"], "pinned": []}
     # thanh bên chỉ là CÁCH SẮP: danh sách phân hệ người này được dùng không đổi, các phân hệ còn lại vẫn mở được (qua "Tất cả mục")
-    assert {"accounting", "sales"} < set(_keys(giamdoc)) and len(_keys(giamdoc)) > 2
-    assert "accounting" not in _keys(sale)
+    assert {"transactions", "sales"} < set(_keys(giamdoc)) and len(_keys(giamdoc)) > 2
+    assert "transactions" not in _keys(sale)
 
 
 async def test_role_without_a_declaration_keeps_the_full_menu(who: Who) -> None:
@@ -36,7 +36,7 @@ async def test_role_without_a_declaration_keeps_the_full_menu(who: Who) -> None:
 
 async def test_defaults_that_are_all_invisible_keep_the_full_menu(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:
     """Mặc định chỉ trỏ phân hệ người đó không thấy (gói tắt / không quyền) ⇒ không có nhóm — thanh bên không bao giờ trống."""
-    monkeypatch.setitem(registry.PACKS[pack.PACK].rail, "sale", ("accounting", "ghost_ws"))
+    monkeypatch.setitem(registry.PACKS[pack.PACK].rail, "sale", ("transactions", "ghost_ws"))
     assert "rail" not in await _menu(await who("sale1"))
 
 
@@ -60,11 +60,11 @@ async def test_pinning_a_workspace_shows_it_once_and_losing_it_hides_it(who: Who
         assert (await _menu(sale))["rail"]["role"] == ["sales", "kpi"]
 
         # ghim phân hệ người này KHÔNG được dùng (hoặc chưa được dùng nữa) ⇒ ghi nhận nhưng không hiện — giấu menu không thay quyền
-        await ok(sale, "core.pin", workspace="accounting")
+        await ok(sale, "core.pin", workspace="transactions")
         m = await _menu(sale)
-        assert "accounting" not in _keys(m) and m["rail"]["pinned"] == [extra]
+        assert "transactions" not in _keys(m) and m["rail"]["pinned"] == [extra]
     finally:
-        for w in (extra, "sales", "accounting"):
+        for w in (extra, "sales", "transactions"):
             await ok(sale, "core.unpin", workspace=w)
     assert (await _menu(sale))["rail"]["pinned"] == []
 
@@ -136,9 +136,9 @@ async def test_company_rail_is_validated_and_only_admins_change_it(who: Who) -> 
 async def test_a_role_that_lost_every_default_falls_back_to_the_full_menu(who: Who) -> None:
     """Công ty đặt phân hệ mà vai không còn quyền dùng ⇒ lọc hết ⇒ không để thanh bên trống, vẽ hết (quyền vẫn do executor / RLS)."""
     admin, sale = await who("admin"), await who("sale1")
-    await ok(admin, "core.set_role_rail", role="sale", workspaces=["accounting"])   # sale không có phân hệ Kế toán
+    await ok(admin, "core.set_role_rail", role="sale", workspaces=["transactions"])   # sale không có phân hệ Giao dịch
     try:
         m = await _menu(sale)
-        assert "rail" not in m and "accounting" not in _keys(m)
+        assert "rail" not in m and "transactions" not in _keys(m)
     finally:
         await ok(admin, "core.clear_role_rail", role="sale")

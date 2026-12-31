@@ -866,7 +866,7 @@ async def mode_instructions(p: Principal, mode: str) -> str:
 
 
 async def instructions(p: Principal) -> str:
-    """Lời dặn hệ thống = phần CỐ ĐỊNH của công ty (giống hệt nhau cho mọi người, mọi giờ): vai trò trợ lý, phân hệ, luật chung + luật của gói đang bật,
+    """Lời dặn hệ thống = phần CỐ ĐỊNH của công ty (giống hệt nhau cho mọi người, mọi giờ): vai trò trợ lý, ứng dụng, luật chung + luật của gói đang bật,
     danh mục ngắn gói khai, từ vựng công ty. KHÔNG có gì của riêng người hỏi hay thời điểm — những thứ đó ở ``turn_facts`` (đầu tin nhắn của lượt). Nhà
     cung cấp model đọc bộ đệm theo PHẦN ĐẦU giống hệt nhau (lời dặn → công cụ → lịch sử) ⇒ người khác cùng vai / giờ khác dùng lại được cả lời dặn lẫn
     bộ công cụ của vai (đo: ADR 0218 §Bộ đệm dùng chung; ``tests/test_prompt_prefix.py`` giữ bất biến này)."""
@@ -897,7 +897,7 @@ async def instructions(p: Principal) -> str:
     words = [f"- Công ty gọi {t.meaning} là “{vocab.label(k, p.vocab)}” — dùng đúng chữ này khi nói với người dùng"
              for k, t in vocab.TERMS.items() if (p.vocab or {}).get(k) and vocab.label(k, p.vocab) != vocab.label(k)]
     extra = [*context, *words]
-    return vocab.resolve(f"Bạn là trợ lý vận hành của {company}{about}. Phân hệ công ty đang dùng: {using or 'chỉ phần nền'}. "
+    return vocab.resolve(f"Bạn là trợ lý vận hành của {company}{about}. Ứng dụng công ty đang dùng: {using or 'chỉ phần nền'}. "
                          f"Bạn chỉ có các công cụ người hỏi được dùng; quyền của bạn không hơn họ.\n{rules}"
                          + ("\nNgữ cảnh công ty:\n" + "\n".join(extra) if extra else ""), p.vocab)
 

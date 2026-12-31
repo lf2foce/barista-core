@@ -398,7 +398,7 @@ struct PhoneWorkspaceTab: View {
                 PhoneTabHeader(title: ws.title, subtitle: "\(ws.screens.count) màn", hasActions: item != nil) {
                     if let item {
                         Button { Task { await desk.togglePin(item) } } label: { PhoneHeaderGlyph(symbol: item.pinned ? "pin.slash" : "pin") }
-                            .buttonStyle(.plain).accessibilityLabel(item.pinned ? "Bỏ ghim phân hệ" : "Ghim phân hệ")
+                            .buttonStyle(.plain).accessibilityLabel(item.pinned ? "Bỏ ghim ứng dụng" : "Ghim ứng dụng")
                     }
                 }
                 List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
@@ -461,7 +461,7 @@ struct PhoneAllItems: View {
         NavigationStack {
             VStack(spacing: 0) {
             if tabHeader {
-                PhoneTabHeader(title: "Tất cả", subtitle: "Mọi phân hệ bạn được xem", hasActions: false) { EmptyView() }
+                PhoneTabHeader(title: "Tất cả", subtitle: "Mọi ứng dụng bạn được xem", hasActions: false) { EmptyView() }
             }
             List {
                     // rà 25/11: "Tất cả" chỉ còn MỘT danh sách — Tin nhắn + mọi phân hệ (gấp / mở xem màn, ghim / bỏ ghim). Màn theo vai đã ở

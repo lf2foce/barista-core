@@ -174,7 +174,9 @@ def test_pack_grants_only_open_the_packs_own_resources() -> None:
 # nêu cột loại của ĐÚNG bảng đó (qua bí danh nếu có); câu cố ý đọc cả hai loại / tra theo khoá chính ghi vào danh sách cho phép, mỗi dòng một lý do.
 KIND_COLUMNS = {"acct.bank_lines": "direction", "acct.payouts": "kind"}
 # {"<file>|<hàm>|<bảng>": lý do}
-ANY_KIND_READS: dict[str, str] = {}
+ANY_KIND_READS: dict[str, str] = {
+    "modules/acct/readiness.py|_checks|acct.bank_lines": "ngày sao kê mới nhất của tài khoản — tiền vào hay tiền ra đều cho biết sao kê đã nạp tới đâu",
+}
 ANY_KIND_READS |= declared("any_kind_reads")
 _SQL_KEYWORDS = {"where", "on", "join", "left", "right", "inner", "cross", "group", "order", "limit", "set", "for", "using", "union", "returning", "as"}
 

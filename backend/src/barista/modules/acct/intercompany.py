@@ -35,7 +35,7 @@ from barista.api import (
     ui,
 )
 from barista.kernel import ledger
-from barista.modules.acct import G_BOOK, m, pairs
+from barista.modules.acct import G_OUT, m, pairs
 from barista.modules.acct.cash_in import _accept
 from barista.modules.acct.common import line_left
 from barista.modules.acct.corrections import _need_approval, _need_books, category_of
@@ -373,8 +373,8 @@ async def subject_intercompany_pair(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]
             "state": "done" if gone else "active", "open": {"query": "acct.intercompany_pair_view", "input": {"pair_id": str(p["id"])}}}
 
 
-m.screens("accounting", (
-    Screen("intercompany", "Công nợ nội bộ", "arrow.left.arrow.right.circle", "acct.intercompany", min_scope="all", group=G_BOOK, tab_of="balances", tab="Công nợ nội bộ",
+m.screens("transactions", (
+    Screen("intercompany", "Công nợ nội bộ", "arrow.left.arrow.right.circle", "acct.intercompany", min_scope="all", group=G_OUT, tab_of="payables", tab="Công nợ nội bộ",
            about="Công nợ giữa các pháp nhân của công ty: mỗi khoản hai chân ở hai sổ, cùng mã cặp — hai sổ phải khớp; cặp chưa khớp đứng đầu.",
            actions=(A("acct.intercompany_record", "Ghi công nợ nội bộ", style="primary"),),
            row_actions=(A("acct.intercompany_reverse", "Đảo cặp", bind={"pair_key": "pair_key"}, when={"reversible": ["yes"]}, style="destructive"),)),

@@ -445,7 +445,7 @@ def _check_bridge_op(p: principal.Principal, module: str, name: str, kind: str) 
     """Khung gọi được thao tác của chính module, thêm những thao tác lõi mà module đã khai ở ``app_ui(uses=…)`` (chỉ tên trong ``registry.FRAME_OPS``)."""
     pack = registry.MODULE_PACK.get(module)
     if pack is None or (p.packs is not None and pack not in p.packs):
-        raise HTTPException(403, f"Gói của phân hệ {module} chưa bật cho công ty này")
+        raise HTTPException(403, f"Gói của ứng dụng {module} chưa bật cho công ty này")
     op = registry.get(name)
     if op is None or op.internal or op.kind != kind:
         raise HTTPException(404, f"Không có thao tác {name}")

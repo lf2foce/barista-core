@@ -261,7 +261,7 @@ class DropIn(Input):
 
 
 @m.command("import_drop", resource=None, title="Thả tệp", agent="deny", upload=imports.DROP_KINDS, shows=("core.import_batch", "run_id"), category="core",
-           purpose="Đưa tệp (Excel, PDF có chữ, Word) vào một LÔ: máy đọc, chạy thử từng dòng, xếp ngoại lệ lên trước để người có quyền duyệt một lần.",
+           purpose="Đưa tệp (Excel, PDF có chữ, Word) vào một LÔ: máy đọc, chạy thử từng dòng, xếp dòng cần xem lại lên trước để người có quyền duyệt một lần.",
            reversible="Thả tệp chưa ghi gì — lô chỉ ghi khi người có quyền bấm “Ghi các dòng chắc”; bỏ lô ở thẻ lô")
 async def import_drop(ctx: Ctx, inp: DropIn) -> dict[str, Any]:
     """Ai cũng thả được (quyền của LỆNH ĐÍCH quyết ai xem / ghi). Tệp vào sổ tệp trước; cùng tệp thả lại khi lô còn sống ⇒ trỏ về lô cũ, không chạy thử / ghi lần hai."""
@@ -293,7 +293,7 @@ async def import_drop(ctx: Ctx, inp: DropIn) -> dict[str, Any]:
         return {"run_id": run_id, "again": False, "summary": f"Đã nhận {inp.filename} — đã chuyển cho {await _holders(ctx, op)} xử lý"}
     run = await _run_row(ctx, run_id)
     c = await stage(ctx, run, op, data)
-    return {"run_id": run_id, "again": False, "rows": c.get("total", 0), "summary": f"Đã đọc {c.get('total', 0)} dòng từ {inp.filename} — mở lô để xem ngoại lệ rồi ghi"}
+    return {"run_id": run_id, "again": False, "rows": c.get("total", 0), "summary": f"Đã đọc {c.get('total', 0)} dòng từ {inp.filename} — mở lô để xem các dòng cần xem lại rồi ghi"}
 
 
 class RunRef(Input):
@@ -321,7 +321,7 @@ async def import_check(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
 
 @m.command("import_commit", resource=None, subject=(BATCH, "run_id"), title="Ghi các dòng chắc", agent="deny", category="core", irreversible=True,
            effect="Ghi mọi dòng chắc của lô bằng đúng lệnh nghiệp vụ (vd nạp dòng sao kê + phiếu thu); muốn sửa phải làm lệnh đảo của nghiệp vụ đó.",
-           purpose="Ghi cả lô một lần sau khi đã xem ngoại lệ — dòng lệch / thiếu / không chắc / lỗi để lại xử lý từng dòng.")
+           purpose="Ghi cả lô một lần sau khi đã xem các dòng cần xem lại — dòng lệch / thiếu / không chắc / lỗi để lại xử lý từng dòng.")
 async def import_commit(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
     """C2: mỗi dòng chắc chạy lại ĐÚNG lệnh bằng quyền người bấm sau khi so căn cứ lúc chạy thử với hiện tại; lệnh tự kiểm kỳ khoá / luật duyệt / khoá nghiệp vụ.
     Trạng thái dòng ghi CÙNG giao dịch ⇒ bấm lại chỉ ghi dòng chưa ghi."""
@@ -329,7 +329,7 @@ async def import_commit(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
     rows = await ctx.all("""SELECT * FROM core.import_run_rows WHERE run_id = %s AND status NOT IN ('ok', 'pending_approval', 'skipped', 'proposed')
                             AND verdict IN ('create', 'update') ORDER BY line FOR UPDATE""", (run["id"],))
     if not rows:
-        raise Invalid("Không có dòng chắc nào để ghi — xử lý ngoại lệ trước")
+        raise Invalid("Không có dòng chắc nào để ghi — xử lý dòng cần xem lại trước")
     cctx = executor.core_ctx(ctx.conn, ctx.p, module=op.module)
     written, failed, dup = 0, 0, 0
     for r in rows:
@@ -445,7 +445,7 @@ class RowDecide(RowRef):
 
 
 @m.command("import_row_decide", resource=None, subject=(BATCH, "run_id"), title="Quyết định một dòng", agent="deny", category="core", reversible="Chạy thử lại lô / sửa lại dòng",
-           purpose="Ngoại lệ xử lý bằng lựa chọn có sẵn: chấp nhận phần lệch, xác nhận ô không chắc đúng với tệp, hoặc bỏ dòng.")
+           purpose="Dòng cần xem lại xử lý bằng lựa chọn có sẵn: chấp nhận phần lệch, xác nhận ô không chắc đúng với tệp, hoặc bỏ dòng.")
 async def import_row_decide(ctx: Ctx, inp: RowDecide) -> dict[str, Any]:
     run, op, row = await _writable_row(ctx, inp.run_id, inp.line)
     if inp.choice == "skip":
@@ -725,9 +725,9 @@ async def import_batches(ctx: Ctx, inp: BatchesIn) -> dict[str, Any]:
         cols.append(ui.col("note", "Tình trạng", width=260))
     else:
         cols += [ui.col("total", "Dòng", "number"), ui.col("ok", "Đã ghi", "number"), ui.col("sure", "Chắc, chờ ghi", "number"),
-                 ui.col("open_exceptions", "Ngoại lệ còn mở", "number"), ui.col("decided", "Người ghi")]
+                 ui.col("open_exceptions", "Dòng cần xem lại còn mở", "number"), ui.col("decided", "Người ghi")]
     return ui.table(rows, cols, title="Các lô đã thả", limit=200,
-                    empty=f"Chưa thả tệp nào — bấm “Thả tệp”: Excel, PDF có chữ hoặc Word. Máy đọc, chạy thử từng dòng, ngoại lệ lên trước; {op.title.lower()} ghi khi bạn bấm.")
+                    empty=f"Chưa thả tệp nào — bấm “Thả tệp”: Excel, PDF có chữ hoặc Word. Máy đọc, chạy thử từng dòng, dòng cần xem lại lên trước; {op.title.lower()} ghi khi bạn bấm.")
 
 
 async def _all_batches(ctx: Ctx) -> dict[str, Any]:
@@ -747,7 +747,7 @@ async def _all_batches(ctx: Ctx) -> dict[str, Any]:
             out.append({**r, "kind": op.title, "total": None, "ok": None, "open_exceptions": None})
     cols = [ui.col("state", "Lô", "badge", labels=STATE, tones=STATE_TONE), ui.col("kind", "Loại", width=180), ui.col("file_name", "Tệp", width=240),
             ui.col("started_at", "Thả lúc", "datetime"), ui.col("who", "Người thả"), ui.col("total", "Dòng", "number"), ui.col("ok", "Đã ghi", "number"),
-            ui.col("open_exceptions", "Ngoại lệ còn mở", "number")]
+            ui.col("open_exceptions", "Dòng cần xem lại còn mở", "number")]
     return ui.table(out[:200], cols, title="Các lô đã thả", limit=200, empty="Chưa thả tệp nào.")
 
 
@@ -793,7 +793,7 @@ def _place_text(p: dict[str, Any] | None) -> str:
 
 @m.query("import_batch", resource=None, title="Lô", agent="deny")
 async def import_batch(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
-    """THẺ ĐỐI SOÁT CHUNG: tóm tắt bằng số, NGOẠI LỆ trước (lệch / thiếu thông tin / không chắc / lỗi — mỗi dòng mở được chỗ trên tệp), dòng chắc sau; nút "Ghi các
+    """THẺ ĐỐI SOÁT CHUNG: tóm tắt bằng số, Dòng cần xem lại trước (lệch / thiếu thông tin / không chắc / lỗi — mỗi dòng mở được chỗ trên tệp), dòng chắc sau; nút "Ghi các
     dòng chắc" cả lô. Người không có quyền lệnh đích chỉ thấy lô đã chuyển cho ai."""
     run = await _run_row(ctx, inp.run_id)
     op = _target(run["command"])
@@ -828,11 +828,11 @@ async def import_batch(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
             actions.append(ui.act("core.import_discard", "Bỏ lô", {"run_id": str(run["id"])}, "destructive"))
     answered = sum(1 for r in exc if (r["ask"] or {}).get("answer") is not None)
     text = ("Dòng chắc ghi một lần bằng đúng lệnh nghiệp vụ; lúc ghi máy so lại căn cứ từng dòng — đổi thì không ghi." if sure else
-            f"Còn {len(exc)} ngoại lệ — xử lý từng dòng bên dưới (chọn / sửa, hỏi người biết, chấp nhận, bỏ dòng)." if exc else
+            f"Còn {len(exc)} dòng cần xem lại — xử lý từng dòng bên dưới (chọn / sửa, hỏi người biết, chấp nhận, bỏ dòng)." if exc else
             "Lô đã xong." if done else "Không có dòng nào để ghi.") + (f" {answered} dòng đã có người trả lời — bấm Chạy thử lại để đưa vào lô." if answered else "")
     blocks: list[dict[str, Any]] = [
         ui.b_kpis([ui.kpi("Dòng", len(rows)), ui.kpi("Chắc, chờ ghi", len(sure), tone="green" if sure else None),
-                   ui.kpi("Ngoại lệ", len(exc), tone="orange" if exc else None,
+                   ui.kpi("Dòng cần xem lại", len(exc), tone="orange" if exc else None,
                           hint=", ".join(f"{n} {VERDICT[v].lower()}" for v, n in by_v.items() if n)),
                    ui.kpi("Đã ghi", len(done), tone="blue" if done else None), ui.kpi("Trùng / bỏ qua", len(dup))]),
         ui.b_callout("warn" if exc else "ok", head, text, actions=actions),
@@ -850,7 +850,7 @@ async def import_batch(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
             ui.col("why", "Máy thấy · nguồn · câu hỏi", width=300), ui.col("place", "Chỗ trên tệp"), ui.col("status", "Ghi", "badge", labels=ROW_STATUS)]
     rid = {"run_id": "run_id", "line": "line"}
     exc_page = ui.table([row_of(r) for r in sorted(exc, key=lambda r: (EXCEPTIONS.index(r["verdict"]), r["line"]))], cols,
-                        title="Ngoại lệ — cần người xem", empty="Không có ngoại lệ")
+                        title="Dòng cần xem lại", empty="Không có dòng cần xem lại")
     exc_page["row_actions"] = [
         {**ui.act("core.import_row_fix", "Chọn / sửa"), "bind": rid, "prefill": {"cell": "ask_field"}},
         {**ui.act("core.import_row_ask", "Hỏi người biết"), "bind": rid, "prefill": {"to": "ask_to"}, "when": {"verdict": ["missing"]}},

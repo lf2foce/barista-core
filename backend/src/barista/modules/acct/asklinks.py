@@ -114,7 +114,7 @@ async def ask_about_lines(ctx: Ctx, inp: AskLines) -> dict[str, Any]:
     """Một bộ câu hỏi + một link một lần. Kế toán không gõ câu hỏi: mỗi dòng thành một thẻ (chọn một + ảnh), mã của dòng nằm ở ``ref`` để câu trả lời về
     đúng dòng."""
     if not ctx.p.has_scope("acct", "all") or ctx.p.user_id is None:
-        raise Denied("Cần quyền kế toán cả công ty")
+        raise Denied("Cần quyền Giao dịch cả công ty")
     try:
         picked: list[UUID] = [UUID(x) for x in inp.line_ids] + ([inp.line_id] if inp.line_id else [])
         want = list(dict.fromkeys(picked))
@@ -372,7 +372,7 @@ def _attn(o: Any) -> Line | None:
     return None
 
 
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("line_answers", "Câu hỏi dòng sao kê", "questionmark.bubble", "acct.line_answers", min_scope="all", tab_of="cash_moves", tab="Đã hỏi",
            about="Dòng sao kê chưa rõ đã gửi link hỏi người biết chuyện: họ chọn loại khoản và gửi ảnh; bạn nhận rồi mới ghi phiếu.",
            desk=Desk("do", say=_attn, menu=True, rank=120, doers_only=True),

@@ -189,7 +189,7 @@ function AllItems({ layout }: { layout: RailLayout }) {
     <>
       <span className="my-0.5 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger className={RAIL_BUTTON} title="Mọi phân hệ bạn được dùng — ghim cái hay dùng lên thanh bên" aria-label="Tất cả mục">
+        <PopoverTrigger className={RAIL_BUTTON} title="Mọi ứng dụng bạn được dùng — ghim cái hay dùng lên thanh bên" aria-label="Tất cả mục">
           <RailFace title="Tất cả mục" selected={open}>
             <Ellipsis className="size-[18px]" />
           </RailFace>

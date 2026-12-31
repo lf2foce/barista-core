@@ -131,7 +131,7 @@ async def settings_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     return ui.detail("Thông tin công ty trên giấy tờ", [
         ui.section("Pháp nhân mặc định — sửa ở Quản trị › Pháp nhân", [
             ui.field("Tên công ty", s["company_name"] or "(chưa nhập)"), ui.field("Địa chỉ", s["address"]), ui.field("Mã số thuế", s["tax_code"])]),
-        ui.section("Tài khoản nhận tiền — khai ở Tài chính › Tài khoản ngân hàng (đánh dấu “In trên giấy tờ”)", [ui.field("Tài khoản nhận tiền", bank)]),
+        ui.section("Tài khoản nhận tiền — khai ở Cài đặt › Tài khoản ngân hàng (đánh dấu “In trên giấy tờ”)", [ui.field("Tài khoản nhận tiền", bank)]),
         ui.section("In trên mọi giấy tờ", [
             ui.field("Viết tắt (số ký hiệu)", s["short_name"]), ui.field("Điện thoại", s["phone"]), ui.field("Địa danh", s["city"]),
             ui.field("Người ký", f"{s['signer_title']} {s['signer_name']}")]),

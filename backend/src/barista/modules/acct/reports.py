@@ -125,7 +125,7 @@ async def _projection(ctx: Ctx, n_months: int) -> dict[str, Any]:
     # chiếu ngân hàng (thường 0) ⇒ mọi khoản chi đều thành "âm tiền" giả, báo sẽ thành tiếng ồn
     tracked = bool(await ctx.val("SELECT EXISTS (SELECT 1 FROM acct.bank_lines WHERE direction = 'in' AND received_on >= %s)", (t - timedelta(days=TRACKED_DAYS),)))
     neg = next((r for r in rows if r["closing"] < 0), None) if tracked else None
-    note = " ".join(["Dự phóng từ dữ liệu đang có: khoản phải thu theo hạn, nghĩa vụ phải trả theo ngày đến hạn, lệnh chi chờ chuyển và các khoản "
+    note = " ".join(["Dự phóng từ dữ liệu đang có: khoản phải thu theo hạn, khoản phải trả theo ngày đến hạn, lệnh chi chờ chuyển và các khoản "
                      "dự kiến của nghiệp vụ khác (vd hoa hồng chờ tiền phí về).", *notes, "Chưa gồm khoản chi chưa có trong hệ thống (thuê văn phòng, thuế doanh nghiệp…).",
                      *([] if tracked else [f"Chưa nạp sao kê trong {TRACKED_DAYS} ngày qua — tiền hiện có chưa đối chiếu ngân hàng, không báo âm tiền."])])
     # chưa khai tài khoản ngân hàng nào ⇒ "tiền hiện có" chỉ là thu trừ chi ĐÃ GHI, không phải tiền trong ngân hàng: công ty mới nạp lịch sử tiền vào mà
@@ -143,17 +143,17 @@ async def cashflow_projection(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
     """SỐ TÓM TẮT cho màn tổng hợp (bảng điều hành của gói): số dư cuối từng tháng dự phóng {rows: [{month, closing}], note, grounded: đã khai tài khoản
     ngân hàng — chưa khai thì số dư không phải tiền thật, đừng vẽ} — cùng phép tính với màn
     Dòng tiền dự phóng, không dựng bảng. Gọi bằng QUYỀN NGƯỜI XEM (``ctx.call_as_optional(…, ctx.p)``): người không xem được Tài chính cả công ty ⇒
-    None; nghĩa vụ mật vẫn vào số dưới dạng tổng như trên màn."""
+    None; khoản phải trả mật vẫn vào số dưới dạng tổng như trên màn."""
     p = await _projection(ctx, inp.months)
     return {"rows": [{"month": r["month"], "closing": r["closing"]} for r in p["rows"]], "note": p["note"], "grounded": p["grounded"]}
 
 
 @m.query("cashflow", resource="acct", title="Dòng tiền dự phóng", min_scope="all")
 async def cashflow(ctx: Ctx, inp: CashflowInput) -> dict[str, Any]:
-    """Theo tháng: thu = khoản phải thu chưa thu theo hạn (quá hạn dồn tháng này); chi = lệnh chi / chi trả chờ chuyển (tháng này) + nghĩa vụ phải
+    """Theo tháng: thu = khoản phải thu chưa thu theo hạn (quá hạn dồn tháng này); chi = lệnh chi / chi trả chờ chuyển (tháng này) + khoản phải trả phải
     trả còn lại theo NGÀY ĐẾN HẠN nguồn nêu (0211 — trống / quá hạn dồn tháng này) + tiền THU HỘ phải trả lại (đang giữ: tháng này; sẽ thu: tháng
     thu) + các dòng DỰ PHÓNG gói khai (``<module>.cashflow_lines``: khoản chi gói biết trước — ngân sách quảng cáo, quỹ lương kỳ chưa chốt…; gói tắt
-    ⇒ không có dòng). Nghĩa vụ MẬT người xem không thấy chi tiết (vd lương) vẫn vào số chi dưới dạng tổng theo tháng (``acct.confidential_open``) —
+    ⇒ không có dòng). Khoản phải trả MẬT người xem không thấy chi tiết (vd lương) vẫn vào số chi dưới dạng tổng theo tháng (``acct.confidential_open``) —
     dòng tiền không thiếu khoản chi chỉ vì quyền xem. Tiền cọc đang giữ không tính chi (hoàn khi hết hợp đồng) — chỉ ghi chú."""
     p = await _projection(ctx, inp.months)
     rows, extra, opening, low, neg = p["rows"], p["extra"], p["opening"], p["low"], p["neg"]
@@ -225,7 +225,7 @@ class Period(Input):
 @m.query("misa_export", resource="acct", title="Xuất bút toán MISA", min_scope="all")
 async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
     """Mỗi cặp Nợ / Có một dòng — đúng dạng màn "Nhập khẩu chứng từ nghiệp vụ khác" của MISA (cột cần khớp mẫu
-    công ty đang dùng; ánh xạ tài khoản sửa ở bảng Ánh xạ tài khoản)."""
+    công ty đang dùng; khớp số hiệu tài khoản sửa ở bảng Khớp số hiệu tài khoản)."""
     from barista.modules.acct.vat import working_month  # nạp muộn: vat nạp sau gói acct
 
     t = today()
@@ -270,14 +270,14 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
     unmapped = sum(1 for r in rows if "????" in (r["debit"], r["credit"]))
     return ui.table(rows, [
         ui.col("day", "Ngày hạch toán", "date"), ui.col("voucher", "Số chứng từ"), ui.col("memo", "Diễn giải", width=280),
-        ui.col("debit", "TK Nợ", labels={"????": "Chưa ánh xạ"}), ui.col("credit", "TK Có", labels={"????": "Chưa ánh xạ"}),
+        ui.col("debit", "TK Nợ", labels={"????": "Chưa có số hiệu"}), ui.col("credit", "TK Có", labels={"????": "Chưa có số hiệu"}),
         ui.col("amount_vnd", "Số tiền", "money"),
         ui.col("object", "Đối tượng"), ui.col("ref", "Tham chiếu"), *([ui.col("entity", "Pháp nhân")] if eid is None and len(ents) > 1 else []),
     ], title=f"Bút toán {d_from:%d/%m/%Y} – {d_to:%d/%m/%Y}" + (f" · {inp.entity_code.strip().upper()}" if eid else ""), kpis=[
-        ui.kpi("Số dòng", len(rows)), ui.kpi("Tài khoản chưa ánh xạ", unmapped, tone="red" if unmapped else "green"),
+        ui.kpi("Số dòng", len(rows)), ui.kpi("Tài khoản chưa có số hiệu", unmapped, tone="red" if unmapped else "green"),
         ui.kpi("Sổ khoá tới", lock, "date", tone="green" if lock is not None and lock >= d_to else "orange",
                hint="kỳ này đã khoá" if lock is not None and lock >= d_to else "kỳ này chưa khoá — số còn đổi được"),
-    ], note="Kiểm tra tài khoản chưa ánh xạ ở Cài đặt › Kế toán › Ánh xạ tài khoản trước khi xuất Excel. Nên khóa kỳ trước khi "
+    ], note="Kiểm tra tài khoản chưa có số hiệu ở Cài đặt › Giao dịch › Khớp số hiệu tài khoản trước khi xuất Excel. Nên khóa kỳ trước khi "
             "nhập để số đã nộp không đổi.")
 
 
@@ -286,13 +286,13 @@ GROUP_NAMES = {"cash": "tiền", "equity": "vốn chủ sở hữu", "expense": 
                "revenue": "doanh thu", "tax": "thuế", "unapplied": "tiền về chưa phân bổ", "advance": "tạm ứng", "recovery": "phải thu hồi", "wallet": "ví"}
 
 
-@m.query("account_map", resource="acct", title="Ánh xạ tài khoản", min_scope="all")
+@m.query("account_map", resource="acct", title="Khớp số hiệu tài khoản", min_scope="all")
 async def account_map(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     names = {o["value"]: o["label"] for o in await ledger_account_options(ctx, NoInput())}   # tên người đọc — mã chỉ là giá trị
     rows = [{**r, "name": names.get(r["ledger_prefix"]) or f"Cả nhóm {GROUP_NAMES.get(r['ledger_prefix'], r['ledger_prefix'])}"}
             for r in await ctx.all("SELECT ledger_prefix AS id, ledger_prefix, misa_account, label FROM acct.account_map ORDER BY ledger_prefix")]
     return ui.table(rows, [ui.col("name", "Tài khoản trong Barista"), ui.col("misa_account", "Số hiệu kế toán"),
-                           ui.col("label", "Ghi chú", width=300)], title="Ánh xạ tài khoản",
+                           ui.col("label", "Ghi chú", width=300)], title="Khớp số hiệu tài khoản",
                     note="Mỗi tài khoản trong Barista ứng với một số hiệu kế toán, dùng chung cho sổ sách, báo cáo và tệp xuất sang MISA. Một tiền tố (vd “wallet”) áp cho mọi tài khoản con cùng tiền tố. Giá trị mặc định là GIẢ ĐỊNH — kế toán xác nhận theo hệ thống "
                          "tài khoản đang dùng.")
 
@@ -316,7 +316,7 @@ async def ledger_account_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]
     return [{"value": c, "label": f"{n} ({c})" if n in dup else n} for c, n in sorted(names.items(), key=lambda kv: (kv[1], kv[0]))]
 
 
-@m.command("set_account_map", resource="acct", action="manage", title="Đặt ánh xạ tài khoản", importable=True)
+@m.command("set_account_map", resource="acct", action="manage", title="Đặt số hiệu tài khoản", importable=True)
 async def set_account_map(ctx: Ctx, inp: SetMap) -> dict[str, Any]:
     await ctx.exec(
         """INSERT INTO acct.account_map (ledger_prefix, misa_account, label) VALUES (%s, %s, %s)

@@ -248,7 +248,14 @@ def detect_header(grid: list[list[Any]], known: set[str] | None = None) -> Heade
             score -= 3
         if best is None or score > best[0] + 0.5:   # hoà ⇒ dòng đứng trước
             best = (score, i)
-    return None if best is None else header_at(grid, best[1])
+    if best is None:
+        return None
+    h = best[1]
+    if h > 0:   # trúng tầng "Nợ / Có" ⇒ tiêu đề thật là dòng trên
+        above = [cell_text(v) for v in grid[h - 1]] + [""] * max(0, len(grid[h]) - len(grid[h - 1]))
+        if _repeated_sub(above, grid[h]):
+            h -= 1
+    return header_at(grid, h)
 
 
 def header_at(grid: list[list[Any]], h: int) -> Header:
@@ -265,7 +272,26 @@ def header_at(grid: list[list[Any]], h: int) -> Header:
             if j < len(prev) and not blank(prev[j]):
                 cur = cell_text(prev[j])
             groups[j] = cur if (names[j] and cur != names[j]) else ""
+    sub = _repeated_sub(names, grid[h + 1] if h + 1 < len(grid) else [])
+    if sub:
+        cur = ""
+        for j in range(width):
+            cur = names[j] or cur
+            if j in sub:
+                names[j], groups[j] = sub[j], cur
+        return Header(h, names, groups, h + 2)
     return Header(h, names, groups, h + 1)
+
+
+def _repeated_sub(names: list[str], below: list[Any]) -> dict[int, str]:
+    """Tầng tiêu đề THỨ HAI nằm dưới, nhãn lặp lại theo nhóm (bảng cân đối tài khoản: "Số dư cuối kỳ" trên hai cột "Nợ" / "Có") ⇒ {cột: nhãn}; không phải ⇒ {}.
+    Bó hẹp để không nuốt dòng dữ liệu đầu: toàn chữ, có nhãn lặp (hoặc đúng một cặp "Nợ" / "Có"), chỉ nằm dưới ô nhóm (ô có tên mà bên phải trống) và các ô trống đó, cột có tên riêng thì để trống."""
+    got = {j: cell_text(v) for j, v in enumerate(below[:len(names)]) if not blank(v)}
+    words = {v.strip().lower() for v in got.values()}
+    if not all(_is_texty(below[j]) for j in got) or not (words == {"nợ", "có"} or (len(got) >= 4 and len(words) < len(got))):
+        return {}
+    under = {j for j, n in enumerate(names) if (j and not n) or (n and j + 1 < len(names) and not names[j + 1])}
+    return got if set(got) <= under and any(n and j not in got for j, n in enumerate(names)) else {}
 
 
 @dataclass
@@ -348,7 +374,7 @@ def profile_columns(header: Header, rows: DataRows) -> list[Column]:
                     counts[k] = counts.get(k, 0) + 1
             c.frac = {k: n / len(c.values) for k, n in counts.items()}
             c.distinct = len({name_key(cell_text(v)) for v in vals})
-        if name_key(name) in {name_key(h) for h in IGNORE_HEADERS}:
+        if name_key(name) in {name_key(h) for h in IGNORE_HEADERS} and name.strip().lower() != "nợ":   # "Nợ" bỏ dấu thành "No" — cột tiền, không phải số thứ tự
             c.ignore = "số thứ tự"
         elif not name and _sequential(vals):
             c.ignore = "số thứ tự"

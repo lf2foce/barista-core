@@ -492,10 +492,10 @@ class PayableIds(Input):
     payable_ids: list[UUID]
 
 
-@m.query("payout_trail", resource="acct", title="Lệnh chi và chứng từ của nghĩa vụ", internal=True, agent="deny", family="settlement",
-         why="Gói khai consumes(\"settlement\") dựng khối “đã chi cho ai, kèm chứng từ nào” trên hồ sơ nguồn của mình (vd hồ sơ giao dịch): chỉ các nghĩa vụ "
-             "nguồn đã ghi (payable_id lưu trên quyết định mở của gói), chỉ của nguồn caller. Trả từng lệnh chi chưa huỷ chạm các nghĩa vụ đó: {payable_id, "
-             "payout_id, amount_vnd (phần phân bổ cho nghĩa vụ), status, transferred_on, bank_ref, slip ('' | matched | confirmed)} — không bên nhận, không "
+@m.query("payout_trail", resource="acct", title="Lệnh chi và chứng từ của khoản phải trả", internal=True, agent="deny", family="settlement",
+         why="Gói khai consumes(\"settlement\") dựng khối “đã chi cho ai, kèm chứng từ nào” trên hồ sơ nguồn của mình (vd hồ sơ giao dịch): chỉ các khoản phải trả "
+             "nguồn đã ghi (payable_id lưu trên quyết định mở của gói), chỉ của nguồn caller. Trả từng lệnh chi chưa huỷ chạm các khoản phải trả đó: {payable_id, "
+             "payout_id, amount_vnd (phần phân bổ cho khoản phải trả), status, transferred_on, bank_ref, slip ('' | matched | confirmed)} — không bên nhận, không "
              "tài khoản ngân hàng, không chữ trên chứng từ.")
 async def payout_trail(ctx: Ctx, inp: PayableIds) -> list[dict[str, Any]]:
     return await ctx.all(

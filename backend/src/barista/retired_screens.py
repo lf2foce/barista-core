@@ -9,13 +9,13 @@ from barista.config import settings
 RETIRED: frozenset[str] = frozenset({
     "acct.cost_objects",   # Cài đặt › Đối tượng tập hợp chi phí
     "acct.discrepancy_rules",   # Cài đặt › Luật phân công khoản lệch
-    "acct.dossiers",   # Kế toán › Khoản lệch
-    "acct.expenses",   # Kế toán › Phiếu chi phí
-    "acct.intercompany",   # Kế toán › Công nợ nội bộ
-    "acct.line_answers",   # Kế toán › Câu hỏi dòng sao kê
-    "acct.out_lines",   # Kế toán › Tiền ra theo sao kê
-    "acct.remittances",   # Kế toán › Chi trả thu hộ
-    "acct.slips",   # Kế toán › Uỷ nhiệm chi đã tải
+    "acct.dossiers",   # Giao dịch › Khoản lệch
+    "acct.expenses",   # Giao dịch › Phiếu chi phí
+    "acct.intercompany",   # Giao dịch › Công nợ nội bộ
+    "acct.line_answers",   # Giao dịch › Câu hỏi dòng sao kê
+    "acct.out_lines",   # Giao dịch › Tiền ra theo sao kê
+    "acct.remittances",   # Giao dịch › Chi trả thu hộ
+    "acct.slips",   # Giao dịch › Uỷ nhiệm chi đã tải
     "acct.tax_category_list",   # Cài đặt › Loại thuế GTGT
     "admin.agent_actions",   # Vận hành › Hành động của trợ lý
     "admin.config",   # Vận hành › Cấu hình công ty
@@ -46,7 +46,7 @@ RETIRED: frozenset[str] = frozenset({
     "outbound.messages",   # Việc & kế hoạch › Hộp thư đi
     "papers.list",   # Văn bản & tài liệu › Giấy tờ & công văn
     "papers.settings_view",   # Cài đặt › Thông tin công ty trên giấy tờ
-    "parties.merge_candidates",   # Kế toán › Người nghi trùng
+    "parties.merge_candidates",   # Giao dịch › Người nghi trùng
     "schedule.find_time",   # Lịch làm việc › Tìm giờ cho nhiều người
     "schedule.kinds",   # Cài đặt › Loại lịch
     "schedule.resources",   # Cài đặt › Người & phòng

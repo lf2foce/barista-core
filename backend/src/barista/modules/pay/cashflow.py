@@ -56,7 +56,7 @@ WHERE r.kind = 'regular' AND (r.status <> 'locked' OR r.pay_date >= %s OR r.id I
 
 
 @m.query("cashflow_lines", resource="pay", title="Dòng tiền dự phóng của lương", internal=True, agent="deny", callers=("acct",),
-         why="acct.cashflow (Dòng tiền dự phóng, min_scope all — người xem có quyền Kế toán cả công ty): quỹ lương THỰC NHẬN của kỳ chưa chốt (ước) và "
+         why="acct.cashflow (Dòng tiền dự phóng, min_scope all — người xem có quyền xem tiền cả công ty): quỹ lương THỰC NHẬN của kỳ chưa chốt (ước) và "
              "bảo hiểm / thuế TNCN / công đoàn trên phiếu (giữ lại + doanh nghiệp đóng) theo tháng — SỐ TỔNG cả công ty, không người, không phiếu, "
              "không kỳ. Kỳ đã chốt: thực nhận đã là nghĩa vụ ở Tài chính, không trả lại ở đây.")
 async def cashflow_lines(ctx: Ctx, inp: Months) -> dict[str, Any]:

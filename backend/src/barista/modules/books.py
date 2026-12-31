@@ -57,11 +57,11 @@ BOOKS_FLOW = """# Thu chứng từ | Kế toán phụ trách | tối đa 10 ngà
 # Soát xét | Kế toán soát xét | tối đa 4 ngày
 - Đã soát xét số liệu kỳ + tờ khai dự thảo [xác nhận: reviewer]
 # Nộp & bàn giao | Kế toán phụ trách
-- Nghĩa vụ của kỳ đã nộp / đã xử lý = books.filings_done
+- Mục phải nộp của kỳ đã nộp / đã xử lý = books.filings_done
 - Đã gửi khách báo cáo kỳ [xác nhận: bookkeeper, reviewer]"""
 
 # Gói 'books' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
-Pack("books", "Sổ sách & nghĩa vụ",
+Pack("books", "Sổ sách & tờ khai",
      "Sổ sách mỗi tháng tự mở theo từng chặng: thu chứng từ, hạch toán, soát xét, nộp. Nhìn là biết còn thiếu gì, hạn nào sắp tới và đã "
      "nộp theo căn cứ nào. Phần mềm kế toán đang dùng vẫn giữ sổ",
      roles={
@@ -88,7 +88,7 @@ Pack("books", "Sổ sách & nghĩa vụ",
      tagline="Kỳ sổ sách, hạn nộp và căn cứ đã nộp",
      kind="capability",
      rules="""- SỔ SÁCH: kỳ nào còn thiếu gì / tiến độ ⇒ books__periods (chặng, "Còn thiếu", hạn gần nhất); chi tiết các mục của một kỳ ⇒ flow__case
-  (subject_kind="books.period", subject_id = id kỳ). Nghĩa vụ & hạn ⇒ books__filings.
+  (subject_kind="books.period", subject_id = id kỳ). Mục phải nộp & hạn ⇒ books__filings.
 - "Hạn này theo luật nào", ngưỡng / mức theo luật (vd chứng từ không dùng tiền mặt), luật mới áp từ khi nào ⇒ books__regulation: nêu PHIÊN BẢN
   (ngày hiệu lực) + câu căn cứ đúng như trên thẻ; bộ đang "Giả định" thì nói rõ chưa người có chuyên môn xác nhận. Không có trên thẻ ⇒ nói không
   có trong bộ quy định, KHÔNG tự trích luật từ trí nhớ.
@@ -101,15 +101,15 @@ Pack("books", "Sổ sách & nghĩa vụ",
   "Mục" ở đây là mục của YÊU CẦU gửi khách — KHÔNG mở hồ sơ kỳ / mẫu quy trình (flow__*), không xem lại kỳ / thông báo; xác nhận mục của hồ
   sơ kỳ là việc riêng, chỉ làm khi người dùng nói rõ. Câu khách trả lời là GIẢI TRÌNH, chưa phải kết luận hạch toán; nói rõ đã đối
   chiếu gì, mục nào chưa đủ thì nói thiếu gì.
-- Nghĩa vụ đã nộp ⇒ chỉ đề xuất books__mark_filing khi người dùng đưa số biên nhận / mã giao dịch; không bịa căn cứ.
+- Mục phải nộp đã nộp ⇒ chỉ đề xuất books__mark_filing khi người dùng đưa số biên nhận / mã giao dịch; không bịa căn cứ.
 """)
 
-m = Module("books", "Sổ sách & nghĩa vụ", pack="books", resources={"books": "Sổ sách — kỳ sổ sách, nghĩa vụ & hạn nộp",
-                                                                   "books.setup": "Sổ sách — thiết lập dịch vụ, danh mục nghĩa vụ"}, setup=('books.setup',),
+m = Module("books", "Sổ sách & tờ khai", pack="books", resources={"books": "Sổ sách — kỳ sổ sách, tờ khai & khoản phải nộp",
+                                                                   "books.setup": "Sổ sách — thiết lập dịch vụ, danh mục phải nộp"}, setup=('books.setup',),
            ordinary=("books", "books.setup"))
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật ở Quản trị › Việc tự chạy
 PERIODS = m.background("periods", "Mở kỳ sổ sách đến hạn và áp phiên bản quy định mới",
-    help="Mỗi tháng kỳ sổ sách mới tự mở kèm nghĩa vụ và hạn nộp, người phụ trách được báo; bộ quy định có phiên bản mới thì danh mục nghĩa vụ đổi theo và báo người phụ trách / soát xét.")
+    help="Mỗi tháng kỳ sổ sách mới tự mở kèm mục phải nộp và hạn nộp, người phụ trách được báo; bộ quy định có phiên bản mới thì danh mục phải nộp đổi theo và báo người phụ trách / soát xét.")
 
 PERIOD = "books.period"
 CADENCE = {"monthly": "Tháng", "quarterly": "Quý", "yearly": "Năm"}
@@ -128,18 +128,18 @@ regulations.declare("vn-tax", optional=("non_cash_min_vnd", "quarterly_vat_reven
 
 
 def reg_options() -> dict[str, str]:
-    """Chỉ bộ quy định có nghĩa vụ định kỳ — bộ chỉ mang tham số cho gói khác (bảo vệ dữ liệu cá nhân, 0112) không phải lựa chọn của sổ sách."""
+    """Chỉ bộ quy định có mục phải nộp định kỳ — bộ chỉ mang tham số cho gói khác (bảo vệ dữ liệu cá nhân, 0112) không phải lựa chọn của sổ sách."""
     return {**{k: vs[-1].title for k, vs in regulations.packs().items() if vs[-1].obligations}, "": "Không theo bộ quy định — kế toán tự khai"}
 
 
 def due_on(period_month: date, due_months: int, due_day: int) -> date:
-    """Hạn = ngày ``due_day`` (kẹp theo độ dài tháng) của tháng thứ ``due_months`` sau tháng ``period_month`` (tháng cuối kỳ nghĩa vụ), chưa dời
+    """Hạn = ngày ``due_day`` (kẹp theo độ dài tháng) của tháng thứ ``due_months`` sau tháng ``period_month`` (tháng cuối kỳ mục phải nộp), chưa dời
     ngày nghỉ — hạn thật tính qua ``regulations.due_date`` với phiên bản quy định của kỳ."""
     return regulations.due_date(None, period_month, due_months, due_day)
 
 
 def applies(cadence: str, period_month: date) -> bool:
-    """Nghĩa vụ có kỳ kết thúc ở tháng này không (quý: tháng 3/6/9/12; năm: tháng 12)."""
+    """Mục phải nộp có kỳ kết thúc ở tháng này không (quý: tháng 3/6/9/12; năm: tháng 12)."""
     return cadence == "monthly" or (cadence == "quarterly" and period_month.month % 3 == 0) or (cadence == "yearly" and period_month.month == 12)
 
 
@@ -171,7 +171,7 @@ class Configure(Input):
     end_period: Day | None = field("Kỳ cuối (ngừng dịch vụ)", None, help="Trống = đang làm; kỳ sau tháng này không mở nữa")
     entity_kind: Literal["company", "household"] = field("Loại", "company", options=ENTITY_KIND)
     reg_pack: str | None = field("Bộ quy định", None, options=reg_options(),
-                                 help="Nghĩa vụ + hạn theo luật lấy từ bộ quy định có phiên bản (đổi luật ⇒ tự theo từ ngày hiệu lực). Trống = giữ như cũ")
+                                 help="Mục phải nộp + hạn theo luật lấy từ bộ quy định có phiên bản (đổi luật ⇒ tự theo từ ngày hiệu lực). Trống = giữ như cũ")
 
 
 @m.command("configure", resource="books.setup", action="write", title="Thiết lập dịch vụ sổ sách", agent="deny")
@@ -209,9 +209,9 @@ async def _version(ctx: Ctx, on: date) -> tuple[dict[str, Any] | None, regulatio
 
 
 async def _sync_rules(ctx: Ctx, on: date) -> int:
-    """Đưa nghĩa vụ THEO LUẬT về đúng phiên bản quy định có hiệu lực ngày ``on`` + hồ sơ khách: thêm / sửa nghĩa vụ áp dụng, ngừng nghĩa vụ không
-    còn áp dụng. Không đụng nghĩa vụ kế toán tự khai (kể cả trùng mã). Bỏ bộ quy định ⇒ nghĩa vụ cũ thành tự khai (kế toán giữ, sửa được).
-    Trả số nghĩa vụ vừa thêm."""
+    """Đưa mục phải nộp theo luật về đúng phiên bản quy định có hiệu lực ngày ``on`` + hồ sơ khách: thêm / sửa mục phải nộp áp dụng, ngừng mục phải nộp không
+    còn áp dụng. Không đụng mục phải nộp kế toán tự khai (kể cả trùng mã). Bỏ bộ quy định ⇒ mục phải nộp cũ thành tự khai (kế toán giữ, sửa được).
+    Trả số mục phải nộp vừa thêm."""
     setup, v = await _version(ctx, on)
     if setup is None:
         return 0
@@ -238,20 +238,20 @@ async def _sync_rules(ctx: Ctx, on: date) -> int:
 
 class ObligationIn(Input):
     code: str = field("Mã", max_length=30, example="GTGT")
-    label: str = field("Tên nghĩa vụ", max_length=120, example="Tờ khai thuế GTGT")
+    label: str = field("Tên mục phải nộp", max_length=120, example="Tờ khai thuế GTGT")
     cadence: Literal["monthly", "quarterly", "yearly"] = field("Kỳ", "quarterly", options=CADENCE)
     due_months: int = field("Hạn sau kỳ (tháng)", 1, ge=0, le=12, help="Số tháng sau tháng cuối kỳ (0 = trong chính tháng đó)")
     due_day: int = field("Ngày hạn", 31, ge=1, le=31, help="31 = ngày cuối tháng")
     holiday_rule: Literal["keep", "next_workday"] = field("Hạn rơi vào ngày nghỉ", "keep", options=regulations.HOLIDAY_RULES,
-                                                          help="Theo đúng văn bản / thoả thuận của nghĩa vụ này — không phải hạn nào cũng tự dời")
+                                                          help="Theo đúng văn bản / thoả thuận của mục phải nộp này — không phải hạn nào cũng tự dời")
     holiday_calendar: str = field("Lịch ngày nghỉ", "vn-public", options={c: c for c in business_calendar.calendars()},
                                   help="Chỉ dùng khi dời sang ngày làm việc kế tiếp")
     active: bool = field("Đang áp dụng", True)
 
 
-@m.command("upsert_obligation", resource="books.setup", action="write", title="Thêm / sửa nghĩa vụ")
+@m.command("upsert_obligation", resource="books.setup", action="write", title="Thêm / sửa mục phải nộp")
 async def upsert_obligation(ctx: Ctx, inp: ObligationIn) -> dict[str, Any]:
-    """Áp cho các kỳ MỞ SAU khi sửa — kỳ đã mở giữ hạn đã tính (sửa từng nghĩa vụ của kỳ nếu cần). Nghĩa vụ THEO LUẬT không sửa ở đây."""
+    """Áp cho các kỳ MỞ SAU khi sửa — kỳ đã mở giữ hạn đã tính (sửa từng mục phải nộp của kỳ nếu cần). Mục phải nộp theo luật không sửa ở đây."""
     code = inp.code.strip().upper().replace(" ", "-")
     if await ctx.val("SELECT 1 FROM books.obligations WHERE code = %s AND source = 'rule'", (code,)):
         raise Invalid(f"“{code}” theo bộ quy định — khai dữ kiện ở Cài đặt › Sổ sách › Bộ quy định (vd kỳ khai tháng / quý) hoặc chọn \"kế toán tự khai\" "
@@ -277,7 +277,7 @@ class SyncRules(Input):
 @m.command("sync_rules", resource="books", title="Áp phiên bản quy định mới", internal=True,
            background="books.periods", sweep="SELECT tenant_id FROM books.setup WHERE reg_pack <> '' AND (rules_synced_on IS NULL OR rules_synced_on < core.today_of(tenant_id))")
 async def sync_rules(ctx: Ctx, inp: SyncRules) -> dict[str, int]:
-    """Phiên bản quy định mới có hiệu lực GIỮA hai kỳ ⇒ danh mục nghĩa vụ đổi ngay (không đợi mở kỳ sau) + báo người phụ trách / soát xét. Kỳ đang
+    """Phiên bản quy định mới có hiệu lực GIỮA hai kỳ ⇒ danh mục phải nộp đổi ngay (không đợi mở kỳ sau) + báo người phụ trách / soát xét. Kỳ đang
     mở GIỮ hạn đã tính — luật mới áp cho kỳ kết thúc từ ngày hiệu lực (0067). Mỗi công ty mỗi ngày một lần (``rules_synced_on``)."""
     on = inp.as_of or today()
     setup = await ctx.one("SELECT * FROM books.setup FOR UPDATE")
@@ -356,7 +356,7 @@ async def open_due(ctx: Ctx, inp: OpenDue) -> dict[str, Any]:
         admins = [r["user_id"] for r in await ctx.all("SELECT user_id FROM core.memberships WHERE role = 'admin' AND active")]
         await ctx.notify([owner, reviewer, *admins], kind="books", key=f"no_rules:{no_rules[0]:%Y-%m}",
                          title=f"Kỳ {', '.join(f'{x:%m/%Y}' for x in no_rules)} chưa có dữ liệu quy định",
-                         body="Trước phiên bản đầu tiên của bộ quy định — nghĩa vụ theo luật KHÔNG tự sinh cho các kỳ này; kế toán thêm tay ở từng kỳ",
+                         body="Trước phiên bản đầu tiên của bộ quy định — mục phải nộp theo luật KHÔNG tự sinh cho các kỳ này; kế toán thêm tay ở từng kỳ",
                          open={"query": "books.regulation", "input": {}})
     if opened and owner is None:
         admins = [r["user_id"] for r in await ctx.all("SELECT user_id FROM core.memberships WHERE role = 'admin' AND active")]
@@ -371,33 +371,33 @@ async def open_due(ctx: Ctx, inp: OpenDue) -> dict[str, Any]:
 
 class AddFiling(Input):
     period_id: UUID = field("Kỳ sổ sách", hidden=True)
-    obligation_code: str = field("Nghĩa vụ", options_query="books.obligation_options")
-    due_on: Day = field("Hạn của nghĩa vụ này", help="Nhập đúng hạn đã đối chiếu; không tự dời ngày nghỉ / sửa các kỳ khác")
+    obligation_code: str = field("Mục phải nộp", options_query="books.obligation_options")
+    due_on: Day = field("Hạn của mục phải nộp này", help="Nhập đúng hạn đã đối chiếu; không tự dời ngày nghỉ / sửa các kỳ khác")
     evidence: str = field("Căn cứ bổ sung", max_length=500)
 
 
-@m.query("obligation_options", resource="books", title="Nghĩa vụ có thể bổ sung")
+@m.query("obligation_options", resource="books", title="Mục phải nộp có thể bổ sung")
 async def obligation_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return [{"value": r["code"], "label": f"{r['code']} · {r['label']}"} for r in
             await ctx.all("SELECT code, label FROM books.obligations ORDER BY code")]
 
 
-@m.command("add_filing", resource="books.setup", title="Bổ sung nghĩa vụ vào kỳ", category="daily", agent="propose",
+@m.command("add_filing", resource="books.setup", title="Bổ sung mục phải nộp vào kỳ", category="daily", agent="propose",
            shows=("books.filing", "filing_id"))
 async def add_filing(ctx: Ctx, inp: AddFiling) -> dict[str, Any]:
-    """Bổ sung một nghĩa vụ trong danh mục vào một kỳ ĐANG MỞ (kể cả nghĩa vụ hiện ngừng áp dụng). Không đổi mẫu / kỳ khác, căn cứ bắt buộc."""
+    """Bổ sung một mục phải nộp trong danh mục vào một kỳ ĐANG MỞ (kể cả mục phải nộp hiện ngừng áp dụng). Không đổi mẫu / kỳ khác, căn cứ bắt buộc."""
     period = await ctx.one("SELECT * FROM books.periods WHERE id = %s FOR UPDATE", (inp.period_id,))
     if period is None:
         raise NotFound("Không thấy kỳ sổ sách (hoặc bạn không có quyền xem)")
     if period["status"] != "open":
-        raise Invalid("Không bổ sung nghĩa vụ vào kỳ đã huỷ")
+        raise Invalid("Không bổ sung mục phải nộp vào kỳ đã huỷ")
     if not inp.evidence.strip():
-        raise Invalid("Cần căn cứ bổ sung nghĩa vụ")
+        raise Invalid("Cần căn cứ bổ sung mục phải nộp")
     obligation = await ctx.one("SELECT * FROM books.obligations WHERE code = %s", (inp.obligation_code.strip().upper(),))
     if obligation is None:
-        raise NotFound("Nghĩa vụ chưa có trong danh mục — thêm ở Danh mục nghĩa vụ trước")
+        raise NotFound("Mục phải nộp chưa có trong danh mục — thêm ở Danh mục phải nộp trước")
     if await ctx.val("SELECT 1 FROM books.filings WHERE period_id = %s AND obligation_id = %s", (inp.period_id, obligation["id"])):
-        raise Conflict("Kỳ này đã có nghĩa vụ đó — mở nghĩa vụ hiện có để xử lý")
+        raise Conflict("Kỳ này đã có mục phải nộp đó — mở mục phải nộp hiện có để xử lý")
     fid = await ctx.val("""INSERT INTO books.filings (period_id, obligation_id, label, due_on, basis) VALUES (%s, %s, %s, %s, %s) RETURNING id""",
                         (inp.period_id, obligation["id"], filing_label(obligation["label"], obligation["cadence"], period["period_start"]),
                          inp.due_on, inp.evidence.strip()))
@@ -408,26 +408,26 @@ async def add_filing(ctx: Ctx, inp: AddFiling) -> dict[str, Any]:
 
 
 class RescheduleFiling(Input):
-    filing_id: UUID = field("Nghĩa vụ", hidden=True)
+    filing_id: UUID = field("Mục phải nộp", hidden=True)
     expected_due_on: Day = field("Hạn đang đối chiếu", hidden=True)
     due_on: Day = field("Hạn mới")
-    evidence: str = field("Căn cứ điều chỉnh", max_length=500, help="Số văn bản / nội dung xác nhận; không thay đổi nghĩa vụ của kỳ khác")
+    evidence: str = field("Căn cứ điều chỉnh", max_length=500, help="Số văn bản / nội dung xác nhận; không thay đổi mục phải nộp của kỳ khác")
 
 
-@m.command("reschedule_filing", resource="books.setup", title="Điều chỉnh hạn nghĩa vụ", category="daily", agent="propose",
+@m.command("reschedule_filing", resource="books.setup", title="Điều chỉnh hạn mục phải nộp", category="daily", agent="propose",
            shows=("books.filing", "filing_id"))
 async def reschedule_filing(ctx: Ctx, inp: RescheduleFiling) -> dict[str, Any]:
-    """Đổi hạn một nghĩa vụ chưa xử lý, giữ hạn gốc + lịch sử. Kiểm hạn người dùng đã xem để không ghi đè thay đổi của người khác."""
+    """Đổi hạn một mục phải nộp chưa xử lý, giữ hạn gốc + lịch sử. Kiểm hạn người dùng đã xem để không ghi đè thay đổi của người khác."""
     f = await ctx.one("""SELECT f.*, p.status AS period_status FROM books.filings f JOIN books.periods p ON p.id = f.period_id
                          WHERE f.id = %s FOR UPDATE OF f, p""", (inp.filing_id,))
     if f is None:
-        raise NotFound("Không thấy nghĩa vụ (hoặc bạn không có quyền xem)")
+        raise NotFound("Không thấy mục phải nộp (hoặc bạn không có quyền xem)")
     if f["period_status"] != "open" or f["status"] != "pending":
-        raise Invalid("Chỉ điều chỉnh hạn của nghĩa vụ chưa xử lý trong kỳ đang mở")
+        raise Invalid("Chỉ điều chỉnh hạn của mục phải nộp chưa xử lý trong kỳ đang mở")
     if not inp.evidence.strip():
         raise Invalid("Cần căn cứ điều chỉnh hạn")
     if f["due_on"] != inp.expected_due_on:
-        raise Conflict("Hạn đã được người khác điều chỉnh — mở lại nghĩa vụ để đối chiếu")
+        raise Conflict("Hạn đã được người khác điều chỉnh — mở lại mục phải nộp để đối chiếu")
     if f["due_on"] == inp.due_on:
         raise Invalid("Hạn mới trùng hạn hiện tại")
     await ctx.exec("""INSERT INTO books.filing_events (filing_id, status, note, by_user, kind, old_due_on, new_due_on)
@@ -438,25 +438,25 @@ async def reschedule_filing(ctx: Ctx, inp: RescheduleFiling) -> dict[str, Any]:
     return {"filing_id": f["id"], "summary": f"{f['label']}: hạn {f['due_on']:%d/%m/%Y} → {inp.due_on:%d/%m/%Y}"}
 
 class MarkFiling(Input):
-    filing_id: UUID = field("Nghĩa vụ", hidden=True)
+    filing_id: UUID = field("Mục phải nộp", hidden=True)
     status: Literal["filed", "not_required", "pending"] = field("Tình trạng", "filed", options=FILING_STATUS)
     evidence: str = field("Căn cứ / lý do", "", max_length=500, example="Mã giao dịch nộp tờ khai 11020260100123",
                           help="Bắt buộc: số biên nhận / mã giao dịch khi đã nộp; lý do khi không phát sinh hoặc mở lại")
     document_id: UUID | None = field("Tài liệu", None, hidden=True)
 
 
-@m.command("mark_filing", resource="books", title="Cập nhật nghĩa vụ")
+@m.command("mark_filing", resource="books", title="Cập nhật mục phải nộp")
 async def mark_filing(ctx: Ctx, inp: MarkFiling) -> dict[str, Any]:
     f = await ctx.one("SELECT f.*, p.status AS period_status FROM books.filings f JOIN books.periods p ON p.id = f.period_id WHERE f.id = %s FOR UPDATE OF f",
                       (inp.filing_id,))
     if f is None:
-        raise NotFound("Không thấy nghĩa vụ (hoặc bạn không có quyền xem kỳ này)")
+        raise NotFound("Không thấy mục phải nộp (hoặc bạn không có quyền xem kỳ này)")
     if f["period_status"] != "open":
         raise Invalid("Kỳ đã huỷ")
     if not inp.evidence.strip():
         raise Invalid("Cần căn cứ: số biên nhận / mã giao dịch khi đã nộp, lý do khi không phát sinh hoặc mở lại")
     if inp.status == f["status"]:
-        raise Invalid(f"Nghĩa vụ đang ở trạng thái “{FILING_STATUS[inp.status]}” rồi")
+        raise Invalid(f"Mục phải nộp đang ở trạng thái “{FILING_STATUS[inp.status]}” rồi")
     done = inp.status != "pending"
     # nhật ký CHỈ THÊM (151): mở lại không xoá dấu vết — tranh chấp với khách (nộp trễ, ai chịu phạt) dựa vào đây
     await ctx.exec("INSERT INTO books.filing_events (filing_id, status, note, document_id, by_user) VALUES (%s, %s, %s, %s, %s)",
@@ -502,24 +502,25 @@ async def _period_rows(ctx: Ctx, status: str = "open", limit: int = 24) -> list[
 
 @m.query("periods", resource="books", title="Kỳ sổ sách")
 async def periods(ctx: Ctx, inp: PeriodFilter) -> dict[str, Any]:
-    """Kỳ đang mở: đang ở chặng nào, ai giữ, còn thiếu gì, nghĩa vụ chưa nộp + hạn gần nhất. Bấm một kỳ ⇒ hồ sơ theo chặng."""
+    """Kỳ đang mở: đang ở chặng nào, ai giữ, còn thiếu gì, mục phải nộp chưa nộp + hạn gần nhất. Bấm một kỳ ⇒ hồ sơ theo chặng."""
     rows = await _period_rows(ctx, inp.status, 120)
     flags = {"Quá hạn": "red", "Chưa có người phụ trách": "red", "Sắp đến hạn": "orange"}
     return ui.table(rows, [
         ui.col("flag", "", "badge", tones=flags), ui.col("label", "Kỳ"), ui.col("stage", "Đang ở chặng"), ui.col("owner", "Phụ trách"),
-        ui.col("reviewer", "Soát xét"), ui.col("pending", "Nghĩa vụ chưa nộp", "number"), ui.col("next_due", "Hạn gần nhất", "date"),
+        ui.col("reviewer", "Soát xét"), ui.col("pending", "Mục phải nộp chưa nộp", "number"), ui.col("next_due", "Hạn gần nhất", "date"),
         ui.col("missing", "Còn thiếu", width=320),
     ], kpis=[ui.kpi("Kỳ đang mở", sum(r["status"] == "open" for r in rows)),
              ui.kpi("Quá hạn", sum(bool(r["overdue"]) for r in rows), tone="red" if any(r["overdue"] for r in rows) else None),
              ui.kpi("Chưa có người phụ trách", sum(r["flag"] == "Chưa có người phụ trách" for r in rows))],
-        empty="Chưa có kỳ nào — kiểm Thiết lập dịch vụ (kỳ bắt đầu) rồi chờ vòng quét mở kỳ", limit=120)
+        empty="Chưa có kỳ nào. Đặt tháng bắt đầu ở Thiết lập dịch vụ, các kỳ sẽ tự mở trong ít phút.", limit=120,
+        empty_actions=[ui.act("books.configure", "Thiết lập dịch vụ", style="primary")] if ctx.p.can("books.setup", "write") else [])
 
 
 class FilingFilter(Input):
     status: Literal["", "pending", "filed", "not_required"] = field("Tình trạng", "pending", options={"": "Tất cả", **FILING_STATUS})
 
 
-@m.query("filings", resource="books", title="Nghĩa vụ & hạn nộp")
+@m.query("filings", resource="books", title="Tờ khai & khoản phải nộp")
 async def filings(ctx: Ctx, inp: FilingFilter) -> dict[str, Any]:
     rows = await ctx.all(
         """SELECT f.id, f.label, f.due_on, f.original_due_on, f.calendar_warning, f.status, f.evidence, f.done_at,
@@ -532,30 +533,30 @@ async def filings(ctx: Ctx, inp: FilingFilter) -> dict[str, Any]:
     # cột cảnh báo lịch chỉ hiện khi CÓ dòng cần đối chiếu — lịch đã xác nhận thì không chiếm chỗ bảng
     warn = [ui.col("calendar_warning", "Lịch cần đối chiếu", width=260)] if any(r["calendar_warning"] for r in rows) else []
     return ui.table(rows, [
-        ui.col("flag", "", "badge", tones={"Quá hạn": "red", "Sắp đến hạn": "orange"}), ui.col("label", "Nghĩa vụ"), ui.col("period", "Kỳ sổ sách"),
+        ui.col("flag", "", "badge", tones={"Quá hạn": "red", "Sắp đến hạn": "orange"}), ui.col("label", "Mục phải nộp"), ui.col("period", "Kỳ sổ sách"),
         ui.col("due_on", "Hạn", "date"), ui.col("status", "Tình trạng", "badge", labels=FILING_STATUS, tones=FILING_TONES), *warn,
         ui.col("evidence", "Căn cứ", width=260), ui.col("done_by", "Người cập nhật"), ui.col("changes", "Lần cập nhật", "number"),
     ], kpis=[ui.kpi("Chưa nộp", sum(r["status"] == "pending" for r in rows)), ui.kpi("Quá hạn", sum(r["flag"] == "Quá hạn" for r in rows))],
-        empty="Không có nghĩa vụ nào ở tình trạng này", limit=500)
+        empty="Không có mục phải nộp nào ở tình trạng này", limit=500)
 
 
 class FilingRef(Input):
-    filing_id: UUID = field("Nghĩa vụ", hidden=True)
+    filing_id: UUID = field("Mục phải nộp", hidden=True)
 
 
-@m.query("filing", resource="books", title="Lịch sử nghĩa vụ")
+@m.query("filing", resource="books", title="Lịch sử mục phải nộp")
 async def filing(ctx: Ctx, inp: FilingRef) -> dict[str, Any]:
-    """Một nghĩa vụ + MỌI lần cập nhật (ai, lúc nào, căn cứ / lý do) — kể cả các lần mở lại."""
+    """Một mục phải nộp + MỌI lần cập nhật (ai, lúc nào, căn cứ / lý do) — kể cả các lần mở lại."""
     f = await ctx.one("""SELECT f.*, p.status AS period_status, to_char(p.period_start, 'MM/YYYY') AS period FROM books.filings f JOIN books.periods p ON p.id = f.period_id
                          WHERE f.id = %s""", (inp.filing_id,))
     if f is None:
-        raise NotFound("Không thấy nghĩa vụ (hoặc bạn không có quyền xem kỳ này)")
+        raise NotFound("Không thấy mục phải nộp (hoặc bạn không có quyền xem kỳ này)")
     log = await ctx.all("""SELECT e.status, e.kind, e.old_due_on, e.new_due_on, e.note, e.at, u.name FROM books.filing_events e LEFT JOIN core.users u ON u.id = e.by_user
                            WHERE e.filing_id = %s ORDER BY e.at DESC, e.id DESC""", (f["id"],))
     def event_title(e: dict[str, Any]) -> str:
         if e["kind"] == "rescheduled":
             return f"Đổi hạn {e['old_due_on']:%d/%m/%Y} → {e['new_due_on']:%d/%m/%Y} — {e['note']}"
-        return f"{'Bổ sung nghĩa vụ' if e['kind'] == 'added' else FILING_STATUS[e['status']]} — {e['note']}"
+        return f"{'Bổ sung mục phải nộp' if e['kind'] == 'added' else FILING_STATUS[e['status']]} — {e['note']}"
     items = [{"title": event_title(e), "subtitle": f"{e['name'] or 'Hệ thống'} · {e['at'].astimezone(zone()):%d/%m/%Y %H:%M}",
               "tone": FILING_TONES[e["status"]]} for e in log]
     return ui.card(f["label"], [
@@ -564,7 +565,7 @@ async def filing(ctx: Ctx, inp: FilingRef) -> dict[str, Any]:
         ui.b_text(f"{f['rule_ref'] or 'Bổ sung theo căn cứ / danh mục tự khai'}\n\n{f['basis']}\n\nLịch: {f['calendar_ref'] or 'Hạn nhập trực tiếp hoặc dữ liệu trước 0068'}", "Nguồn tính hạn"),
         *([ui.b_callout("warn", "Lịch cần đối chiếu", f["calendar_warning"])] if f["calendar_warning"] else []),
         ui.b_list(items, "Lịch sử (chỉ thêm, không sửa / xoá)") if items else ui.b_callout("muted", "Chưa cập nhật lần nào"),
-    ], subtitle="Nghĩa vụ của kỳ sổ sách", icon="checklist",
+    ], subtitle="Mục phải nộp của kỳ sổ sách", icon="checklist",
         actions=[ui.act("books.reschedule_filing", "Điều chỉnh hạn", {"filing_id": str(f["id"]), "expected_due_on": f["due_on"].isoformat(),
                                                                     "due_on": f["due_on"].isoformat()})]
         if f["period_status"] == "open" and f["status"] == "pending" else [])
@@ -575,7 +576,7 @@ def _rule_text(due_months: int, due_day: int) -> str:
     return f"Ngày {day} trong tháng cuối kỳ" if due_months == 0 else f"Ngày {day}, {due_months} tháng sau kỳ"
 
 
-@m.query("obligations", resource="books", title="Danh mục nghĩa vụ")
+@m.query("obligations", resource="books", title="Danh mục phải nộp")
 async def obligations(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     rows = await ctx.all("SELECT id, code, label, cadence, due_months, due_day, active, source, basis, rule_version, holiday_rule, holiday_calendar"
                          " FROM books.obligations ORDER BY active DESC, source DESC, code")
@@ -585,17 +586,17 @@ async def obligations(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         r["state"] = "on" if r["active"] else "off"
     setup, v = await _version(ctx, today())
     kind = setup["entity_kind"] if setup else "company"
-    note = ("Hộ / cá nhân kinh doanh: bộ quy định chưa có nghĩa vụ cho loại này (quy định đang đổi — sàn TMĐT khấu trừ nộp thay từ 07/2025, bỏ thuế "
-            "khoán 2026). Kế toán thêm nghĩa vụ thật ở nút Thêm. " if kind == "household" else "")
-    law = (f"Nghĩa vụ theo luật: {v.title}, phiên bản hiệu lực từ {v.effective_from:%d/%m/%Y} ({regulations.STATUS[v.status].lower()}) — đổi dữ kiện "
-           "ở Cài đặt › Sổ sách › Bộ quy định. " if v else "Không theo bộ quy định — mọi nghĩa vụ do kế toán tự khai. ")
+    note = ("Hộ / cá nhân kinh doanh: bộ quy định chưa có mục phải nộp cho loại này (quy định đang đổi — sàn TMĐT khấu trừ nộp thay từ 07/2025, bỏ thuế "
+            "khoán 2026). Kế toán thêm mục phải nộp thật ở nút Thêm. " if kind == "household" else "")
+    law = (f"Mục phải nộp theo luật: {v.title}, phiên bản hiệu lực từ {v.effective_from:%d/%m/%Y} ({regulations.STATUS[v.status].lower()}) — đổi dữ kiện "
+           "ở Cài đặt › Sổ sách › Bộ quy định. " if v else "Không theo bộ quy định — mọi mục phải nộp do kế toán tự khai. ")
     return ui.table(rows, [
-        ui.col("code", "Mã"), ui.col("label", "Nghĩa vụ"), ui.col("cadence", "Kỳ", labels=CADENCE), ui.col("rule", "Hạn"),
+        ui.col("code", "Mã"), ui.col("label", "Mục phải nộp"), ui.col("cadence", "Kỳ", labels=CADENCE), ui.col("rule", "Hạn"),
         ui.col("holiday", "Gặp ngày nghỉ", width=220),
         ui.col("source", "Nguồn", "badge", labels=SOURCE, tones={"rule": "blue", "manual": "gray"}), ui.col("basis", "Căn cứ", width=320),
         ui.col("state", "", "badge", labels={"on": "Đang áp dụng", "off": "Ngừng"}, tones={"on": "green", "off": "gray"}),
-    ], note=note + law + "Sửa chỉ áp cho kỳ mở sau. Gặp ngày nghỉ: theo chính sách khai trên từng nghĩa vụ (luật điền sẵn, tự khai thì chọn).",
-        empty="Chưa có nghĩa vụ nào")
+    ], note=note + law + "Sửa chỉ áp cho kỳ mở sau. Gặp ngày nghỉ: theo chính sách khai trên từng mục phải nộp (luật điền sẵn, tự khai thì chọn).",
+        empty="Chưa có mục phải nộp nào")
 
 
 def _num(v: Any) -> str:
@@ -604,7 +605,7 @@ def _num(v: Any) -> str:
 
 @m.query("regulation", resource="books", title="Bộ quy định đang áp dụng")
 async def regulation(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Luật / nghị định công ty này đang theo: phiên bản hiệu lực hôm nay (giả định hay đã xác nhận), dữ kiện khách đã khai, nghĩa vụ + căn cứ
+    """Luật / nghị định công ty này đang theo: phiên bản hiệu lực hôm nay (giả định hay đã xác nhận), dữ kiện khách đã khai, mục phải nộp + căn cứ
     điều khoản, tham số (ngưỡng tiền mặt…), phiên bản sắp hiệu lực. Trả lời câu hỏi "hạn này theo luật nào" — trích ``basis``, không tự suy."""
     setup, v = await _version(ctx, today())
     if setup is None or v is None:
@@ -624,8 +625,8 @@ async def regulation(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     blocks += [
         ui.b_list([{"title": f"{d['label']}: {d['options'][facts[k]]}", "subtitle": d["basis"]} for k, d in v.profile.items()], "Dữ kiện của khách"),
         ui.b_list([{"title": f"{r.label} — {CADENCE[r.cadence].lower()}, {_rule_text(r.months, r.day).lower()}", "subtitle": r.basis} for r in rules]
-                  or [{"title": "Không có nghĩa vụ nào theo bộ quy định cho hồ sơ này", "subtitle": "Kế toán tự khai ở Danh mục nghĩa vụ"}],
-                  "Nghĩa vụ theo luật"),
+                  or [{"title": "Không có mục phải nộp nào theo bộ quy định cho hồ sơ này", "subtitle": "Kế toán tự khai ở Danh mục phải nộp"}],
+                  "Mục phải nộp theo luật"),
         ui.b_list([{"title": f"{p['label']}: {_num(p['value'])}", "subtitle": p["basis"]} for p in v.params.values()], "Tham số"),
         ui.b_callout("muted", "Hạn rơi vào ngày nghỉ", v.calendar_basis or "Không dời"),
     ]
@@ -645,12 +646,12 @@ class CompareVersions(Input):
 
 
 CHANGE = {"added": "Thêm", "removed": "Bỏ", "changed": "Đổi"}
-KIND = {"param": "Tham số", "obligation": "Nghĩa vụ", "profile": "Dữ kiện hồ sơ", "calendar": "Ngày nghỉ"}
+KIND = {"param": "Tham số", "obligation": "Mục phải nộp", "profile": "Dữ kiện hồ sơ", "calendar": "Ngày nghỉ"}
 
 
 @m.query("compare_versions", resource="books", title="So sánh hai phiên bản quy định")
 async def compare_versions(ctx: Ctx, inp: CompareVersions) -> dict[str, Any]:
-    """Khác biệt giữa hai phiên bản của một bộ quy định — tham số, nghĩa vụ, dữ kiện hồ sơ, lịch: thêm / bỏ / đổi, giá trị cũ → mới, căn cứ, đổi trạng
+    """Khác biệt giữa hai phiên bản của một bộ quy định — tham số, mục phải nộp, dữ kiện hồ sơ, lịch: thêm / bỏ / đổi, giá trị cũ → mới, căn cứ, đổi trạng
     thái xác minh. Chỉ đọc (0154). Soát trước khi phát hành: cho kế toán thấy ĐÚNG phần văn bản mới đổi, không phải đọc lại cả file."""
     setup = await ctx.one("SELECT reg_pack FROM books.setup")
     pack = inp.pack or (setup["reg_pack"] if setup else "")
@@ -693,7 +694,7 @@ class SetProfile(Input):
 
 @m.command("set_profile", resource="books.setup", action="write", title="Khai dữ kiện cho bộ quy định")
 async def set_profile(ctx: Ctx, inp: SetProfile) -> dict[str, Any]:
-    """Khách khai GTGT theo tháng, không còn lao động… ⇒ nghĩa vụ theo luật đổi theo, áp cho kỳ MỞ SAU (kỳ đã mở giữ hạn đã tính)."""
+    """Khách khai GTGT theo tháng, không còn lao động… ⇒ mục phải nộp theo luật đổi theo, áp cho kỳ MỞ SAU (kỳ đã mở giữ hạn đã tính)."""
     key, _, value = inp.fact.partition("=")
     _, v = await _version(ctx, today())
     if v is None:
@@ -727,7 +728,7 @@ async def setup_view(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 @m.query("summary", resource="books", title="Tóm tắt sổ sách (cho màn nhiều khách)")
 async def summary(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Một dòng / công ty cho màn tiến độ của công ty dịch vụ (``kernel/portfolio``), chạy bằng quyền người xem tại công ty này. Tính trên TOÀN BỘ kỳ
-    đang mở còn việc (nghĩa vụ chưa nộp hoặc hồ sơ chưa xong) — không cắt theo số kỳ hiển thị; kỳ cần chú ý = hạn chưa nộp gần nhất. HỢP ĐỒNG ra
+    đang mở còn việc (mục phải nộp chưa nộp hoặc hồ sơ chưa xong) — không cắt theo số kỳ hiển thị; kỳ cần chú ý = hạn chưa nộp gần nhất. HỢP ĐỒNG ra
     (qua JSON): ngày là chuỗi ``YYYY-MM-DD`` hoặc null."""
     rows = await ctx.all(
         """SELECT p.id, p.period_start, p.owner_id, u.name AS owner,
@@ -798,13 +799,13 @@ async def subject_period(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
             "state": "cancelled" if p["status"] == "cancelled" else "active", "open": {"query": "books.filings", "input": {}}}
 
 
-@m.checker("filings_done", "Nghĩa vụ của kỳ đã nộp / đã xử lý", PERIOD)
+@m.checker("filings_done", "Mục phải nộp của kỳ đã nộp / đã xử lý", PERIOD)
 async def filings_done(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
     rows = await ctx.all("SELECT status, done_at FROM books.filings WHERE period_id = %s", (inp.subject_id,))
     left = sum(r["status"] == "pending" for r in rows)
     if left:
-        return {"status": "missing", "value": f"Còn {left}/{len(rows)} nghĩa vụ chưa nộp"}
-    return {"status": "verified", "value": f"{len(rows)} nghĩa vụ" if rows else "Kỳ này không có nghĩa vụ đến hạn",
+        return {"status": "missing", "value": f"Còn {left}/{len(rows)} mục phải nộp chưa nộp"}
+    return {"status": "verified", "value": f"{len(rows)} mục phải nộp" if rows else "Kỳ này không có mục phải nộp đến hạn",
             "at": max((r["done_at"] for r in rows), default=None)}
 
 
@@ -812,30 +813,30 @@ async def filings_done(ctx: Ctx, inp: CheckIn) -> dict[str, Any]:
 async def pack_blockers(ctx: Ctx, inp: NoInput) -> list[str]:
     n = await ctx.val("""SELECT count(*) FROM books.filings f JOIN books.periods p ON p.id = f.period_id
                          WHERE p.status = 'open' AND f.status = 'pending'""")
-    return [f"{n} nghĩa vụ chưa nộp ở các kỳ đang mở — xử lý / huỷ kỳ trước"] if n else []
+    return [f"{n} mục phải nộp chưa nộp ở các kỳ đang mở — xử lý / huỷ kỳ trước"] if n else []
 
 
 # ---- Câu tín hiệu của bàn việc (0094): khai trên màn (desk=Desk(..., say=...)); agent/desk.py chạy bằng quyền người xem
 
 def _attn_filings(o: Any) -> Line | None:
-    return (line("bad", f"{flagged(o, 'Quá hạn')} nghĩa vụ thuế đã quá hạn", "Nộp rồi ghi căn cứ, hoặc điều chỉnh hạn có căn cứ", "Nghĩa vụ thuế nào đang quá hạn?") if flagged(o, "Quá hạn") else None)
+    return (line("bad", f"{flagged(o, 'Quá hạn')} tờ khai, khoản thuế đã quá hạn", "Nộp rồi ghi căn cứ, hoặc điều chỉnh hạn có căn cứ", "Tờ khai, khoản thuế nào đang quá hạn?") if flagged(o, "Quá hạn") else None)
 
 
 def _attn_filings_2(o: Any) -> Line | None:
-    return (line("warn", f"{flagged(o, 'Sắp đến hạn')} nghĩa vụ thuế sắp đến hạn", "Trong 5 ngày tới — chuẩn bị hồ sơ") if flagged(o, "Sắp đến hạn") else None)
+    return (line("warn", f"{flagged(o, 'Sắp đến hạn')} tờ khai, khoản thuế sắp đến hạn", "Trong 5 ngày tới — chuẩn bị hồ sơ") if flagged(o, "Sắp đến hạn") else None)
 
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("books", "Sổ sách", "book.closed.fill", (
     Screen("periods", "Kỳ sổ sách", "calendar.circle.fill", "books.periods", tint="blue",
            row_actions=(A("books.create_request", "Gửi yêu cầu cho khách", bind={"period_id": "id"}, when={"status": ["open"]}, style="primary"),
-                        A("books.add_filing", "Bổ sung nghĩa vụ", bind={"period_id": "id"}, when={"status": ["open"]})),
+                        A("books.add_filing", "Bổ sung mục phải nộp", bind={"period_id": "id"}, when={"status": ["open"]})),
            open=Open("flow.case", {"subject_kind": "subject_kind", "subject_id": "id"}, "Hồ sơ kỳ"),
            about="Công việc làm sổ từng tháng: đang tới bước nào, ai giữ, còn thiếu giấy tờ gì."),
     Screen("client_requests", "Yêu cầu gửi khách", "paperplane.fill", "asks.requests", tint="teal", actions=(A("books.create_request", style="primary"),),
            open=Open("asks.request", {"once_link": "id"}, "Yêu cầu gửi khách"),
            about="Giấy tờ đang xin khách gửi, ai đã gửi, ai chưa."),
-    Screen("filings", "Nghĩa vụ & hạn nộp", "checklist.checked", "books.filings", tint="orange",
+    Screen("filings", "Tờ khai & khoản phải nộp", "checklist.checked", "books.filings", tint="orange",
            desk=Desk("do", say=lambda o: [_attn_filings(o), _attn_filings_2(o)], menu=True, rank=160),
            row_actions=(A("books.mark_filing", "Đã nộp", bind={"filing_id": "id"}, when={"status": ["pending"]}, style="primary"),
                         A("books.mark_filing", "Không phát sinh", bind={"filing_id": "id"}, preset={"status": "not_required"}, when={"status": ["pending"]}),
@@ -843,12 +844,12 @@ m.workspace(Workspace("books", "Sổ sách", "book.closed.fill", (
                           when={"status": ["filed", "not_required"]}),
                         A("books.reschedule_filing", "Điều chỉnh hạn", bind={"filing_id": "id", "expected_due_on": "due_on"},
                           prefill={"due_on": "due_on"}, when={"status": ["pending"]})),
-           open=Open("books.filing", {"filing_id": "id"}, "Lịch sử nghĩa vụ"),
+           open=Open("books.filing", {"filing_id": "id"}, "Lịch sử mục phải nộp"),
            about="Các tờ khai, báo cáo phải nộp và hạn nộp gần nhất."),
 ), order=60))
 # Cấu hình của Sổ sách (danh mục nghĩa vụ, bộ quy định, thiết lập dịch vụ) nằm ở Cài đặt › Sổ sách như mọi màn thiết lập khác
 m.screens("settings", (
-    Screen("obligations", "Danh mục nghĩa vụ", "list.bullet.rectangle", "books.obligations", group="Sổ sách", pinnable=False,
+    Screen("obligations", "Danh mục phải nộp", "list.bullet.rectangle", "books.obligations", group="Sổ sách", pinnable=False,
            actions=(A("books.upsert_obligation", style="primary"),),
            row_actions=(A("books.upsert_obligation", "Sửa", prefill={"code": "code", "label": "label", "cadence": "cadence", "due_months": "due_months",
                                                                     "due_day": "due_day", "active": "active",

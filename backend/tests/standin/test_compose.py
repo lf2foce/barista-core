@@ -284,7 +284,7 @@ async def test_issued_file_is_readable_only_through_the_paper(who: Who) -> None:
     await issued(admin, str(pid))
     fid = await owner_val("SELECT file_id FROM papers.files WHERE document_id = %s", (pid,))
     async with db.tenant_tx(admin, rollback=True) as conn:
-        with pytest.raises(Exception, match="phân hệ khác"):
+        with pytest.raises(Exception, match="ứng dụng khác"):
             await files.read(core_ctx(conn, admin, module="kb"), fid)
 
 

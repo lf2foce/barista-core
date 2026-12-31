@@ -470,14 +470,14 @@ function Filter({ f, value, options, onApply, bare = false }: { f: FieldSpec; va
   if (options) {
     return wrap(
       <select id={id} aria-label={f.label} className={cn(selectClass, "t12m h-8 text-foreground", inner, "w-auto max-w-[220px]")} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
-        {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
+        {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">{f.placeholder || "Tất cả"}</option> : null}
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>,
     );
   }
   if (f.kind === "date") {
     // ngày: ô chọn ngày dùng chung (lịch thả xuống); giá trị gửi lên là ISO yyyy-mm-dd (lõi nhận)
-    return wrap(<DatePicker id={id} size="sm" value={text(value)} placeholder={bare ? "Chọn ngày" : "Tất cả"} onChange={(v) => onApply(v)} className={bare ? "w-44" : cn(inner, "min-w-24 pr-2")} />);
+    return wrap(<DatePicker id={id} size="sm" value={text(value)} placeholder={f.placeholder || (bare ? "Chọn ngày" : "Tất cả")} onChange={(v) => onApply(v)} className={bare ? "w-44" : cn(inner, "min-w-24 pr-2")} />);
   }
   const commit = () => {
     if (draft === null) return;

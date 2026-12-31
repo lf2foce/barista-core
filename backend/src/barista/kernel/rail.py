@@ -22,7 +22,7 @@ RESOURCE = "core.admin"   # như từ vựng công ty: quản trị / công ngh�
 
 
 def pack_default(role: str, on: Collection[str] | None = None) -> tuple[str, ...]:
-    """Phân hệ mặc định của vai do các gói khai (gói của vai và gói khác góp — như ``Pack.pins``), theo thứ tự nạp gói, bỏ trùng. ``on`` = gói công ty ĐANG BẬT
+    """Ứng dụng mặc định của vai do các gói khai (gói của vai và gói khác góp — như ``Pack.pins``), theo thứ tự nạp gói, bỏ trùng. ``on`` = gói công ty ĐANG BẬT
     (``Principal.packs``): gói tắt không góp gì — khai của một gói ngành không đổi thanh bên của công ty không dùng ngành đó. None = mọi gói đã nạp."""
     out: list[str] = []
     for p in registry.PACKS.values():
@@ -32,8 +32,8 @@ def pack_default(role: str, on: Collection[str] | None = None) -> tuple[str, ...
 
 
 def build(role_keys: Iterable[str], pinned_keys: Iterable[str], visible: Sequence[str]) -> dict[str, list[str]] | None:
-    """Hai nhóm của thanh bên cho MỘT người, từ khoá phân hệ họ THẤY (``visible``, đã lọc quyền + gói bật):
-    ``role`` = mặc định của vai (theo thứ tự khai, tối đa ``RAIL_MAX``), ``pinned`` = phân hệ họ ghim mà chưa nằm ở ``role`` (một mục một lần).
+    """Hai nhóm của thanh bên cho MỘT người, từ khoá ứng dụng họ THẤY (``visible``, đã lọc quyền + gói bật):
+    ``role`` = mặc định của vai (theo thứ tự khai, tối đa ``RAIL_MAX``), ``pinned`` = ứng dụng họ ghim mà chưa nằm ở ``role`` (một mục một lần).
     Không có mặc định nào người đó thấy được ⇒ None (thanh bên như trước — vẽ hết). Khoá lạ / không thấy bị bỏ qua, không báo lỗi."""
     seen = set(visible)
     role = [k for k in dict.fromkeys(role_keys) if k in seen][:registry.RAIL_MAX]
@@ -43,7 +43,7 @@ def build(role_keys: Iterable[str], pinned_keys: Iterable[str], visible: Sequenc
 
 
 def _known(ctx: Ctx) -> dict[str, str]:
-    """Phân hệ công ty này có thể đặt lên thanh bên: khoá → tên (gói của phân hệ đang bật; không có phân hệ cá nhân)."""
+    """Ứng dụng công ty này có thể đặt lên thanh bên: khoá → tên (gói của ứng dụng đang bật; không có ứng dụng cá nhân)."""
     from barista import workspaces  # phân hệ giả ``account`` (màn cá nhân) không bao giờ lên thanh bên
 
     return {w.key: w.title for w in screens.assemble()
@@ -51,28 +51,28 @@ def _known(ctx: Ctx) -> dict[str, str]:
 
 
 class SetRoleRail(RoleKey):
-    workspaces: list[str] = field("Phân hệ hiện sẵn trên thanh bên", options_query="core.workspace_options",
-                                  help=f"Tối đa {registry.RAIL_MAX}, xếp theo thứ tự menu. Người giữ vai chỉ thấy phân hệ họ có quyền; ai cũng ghim thêm được")
+    workspaces: list[str] = field("Ứng dụng hiện sẵn trên thanh bên", options_query="core.workspace_options",
+                                  help=f"Tối đa {registry.RAIL_MAX}, xếp theo thứ tự menu. Người giữ vai chỉ thấy ứng dụng họ có quyền; ai cũng ghim thêm được")
 
 
-@m.command("set_role_rail", resource=RESOURCE, title="Đặt phân hệ hiện sẵn trên thanh bên của vai", agent="deny", category="setup", risk="low")
+@m.command("set_role_rail", resource=RESOURCE, title="Đặt ứng dụng hiện sẵn trên thanh bên của vai", agent="deny", category="setup", risk="low")
 async def set_role_rail(ctx: Ctx, inp: SetRoleRail) -> dict[str, Any]:
-    """Thay TOÀN BỘ danh sách phân hệ mặc định của một vai (thay cho khai báo của gói; gói nâng cấp không ghi đè). Không cấp quyền — chỉ là cái hiện sẵn:
-    người giữ vai không có quyền một phân hệ thì không bao giờ thấy nó ở đây. Có hiệu lực ở lần tải menu sau của họ."""
+    """Thay TOÀN BỘ danh sách ứng dụng mặc định của một vai (thay cho khai báo của gói; gói nâng cấp không ghi đè). Không cấp quyền — chỉ là cái hiện sẵn:
+    người giữ vai không có quyền một ứng dụng thì không bao giờ thấy nó ở đây. Có hiệu lực ở lần tải menu sau của họ."""
     role = await require_role(ctx, inp.role)
     keys = list(dict.fromkeys(k.strip() for k in inp.workspaces if k.strip()))
     known = _known(ctx)
     if bad := [k for k in keys if k not in known]:
-        raise Invalid(f"Không có phân hệ: {', '.join(bad)}")
+        raise Invalid(f"Không có ứng dụng: {', '.join(bad)}")
     if not 1 <= len(keys) <= registry.RAIL_MAX:
-        raise Invalid(f"Chọn từ 1 đến {registry.RAIL_MAX} phân hệ (muốn theo mặc định của gói thì bấm “Về mặc định của gói”)")
+        raise Invalid(f"Chọn từ 1 đến {registry.RAIL_MAX} ứng dụng (muốn theo mặc định của gói thì bấm “Về mặc định của gói”)")
     await ctx.exec("UPDATE core.roles SET rail = %s WHERE key = %s", (keys, role))
     return {"role": role, "workspaces": keys, "summary": f"Vai {role}: thanh bên hiện sẵn {', '.join(known[k] for k in keys)}"}
 
 
 @m.command("clear_role_rail", resource=RESOURCE, title="Đưa thanh bên của vai về mặc định của gói", agent="deny", category="setup", risk="low")
 async def clear_role_rail(ctx: Ctx, inp: RoleKey) -> dict[str, Any]:
-    """Xoá phần công ty đã đặt ⇒ vai theo khai báo của gói (không khai ⇒ thanh bên vẽ hết phân hệ như trước)."""
+    """Xoá phần công ty đã đặt ⇒ vai theo khai báo của gói (không khai ⇒ thanh bên vẽ hết ứng dụng như trước)."""
     role = await require_role(ctx, inp.role)
     n = await ctx.exec("UPDATE core.roles SET rail = NULL WHERE key = %s AND rail IS NOT NULL", (role,))
     return {"role": role, "summary": f"Vai {role}: thanh bên theo mặc định của gói" if n else f"Vai {role} vốn đang theo mặc định của gói"}
@@ -88,7 +88,7 @@ async def config_role_rail(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
 m.config("role_rail", "Thanh bên theo vai", read="core.config_role_rail", write="core.set_role_rail", order=14, match=("role",))
 
 
-@m.query("workspace_options", resource=RESOURCE, title="Phân hệ có thể đặt lên thanh bên")
+@m.query("workspace_options", resource=RESOURCE, title="Ứng dụng có thể đặt lên thanh bên")
 async def workspace_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
     return ui.options([{"value": k, "label": t} for k, t in _known(ctx).items()])
 
@@ -114,11 +114,11 @@ async def role_rail(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         mine, base = r["workspaces"], pack_default(r["key"], ctx.p.packs)
         shown = list(mine) if mine is not None else list(base)
         rows.append({"id": r["key"], "role": r["key"], "label": r["label"], "state": "set" if mine is not None else "pack" if base else "all",
-                     "shown": names(shown) or "Hiện hết phân hệ", "base": names(base), "workspaces_in": [k for k in shown if k in known]})
+                     "shown": names(shown) or "Hiện hết ứng dụng", "base": names(base), "workspaces_in": [k for k in shown if k in known]})
     return ui.table(rows, [ui.col("label", "Vai", width=160),
                            ui.col("state", "Thanh bên", "badge", labels={"set": "Công ty đã đổi", "pack": "Theo gói", "all": "Chưa khai — hiện hết"},
                                   tones={"set": "green", "pack": "gray", "all": "gray"}),
                            ui.col("shown", "Hiện sẵn", width=320), ui.col("base", "Mặc định của gói", width=260)],
                     title="Thanh bên theo vai", limit=500,
-                    note="Phân hệ hiện sẵn ở thanh bên trái của người giữ vai; phần còn lại nằm ở “Tất cả mục”, ai cũng ghim thêm được. Chỉ là cái hiện sẵn, không cấp quyền: "
-                         "người không có quyền một phân hệ thì không thấy nó ở đâu cả. Gói nâng cấp không ghi đè chỗ đã đổi.")
+                    note="Ứng dụng hiện sẵn ở thanh bên trái của người giữ vai; phần còn lại nằm ở “Tất cả mục”, ai cũng ghim thêm được. Chỉ là cái hiện sẵn, không cấp quyền: "
+                         "người không có quyền một ứng dụng thì không thấy nó ở đâu cả. Gói nâng cấp không ghi đè chỗ đã đổi.")

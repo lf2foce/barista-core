@@ -635,7 +635,7 @@ async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     for k, b in sorted(jobs.items(), key=lambda kv: (registry.pack_title(registry.MODULE_PACK.get(kv[1].module, "base")), kv[1].label)):
         r = have.get(k)
         on = bool(r and r["enabled"])
-        rows.append({"id": k, "label": b.label, "help": b.help or "Vòng quét định kỳ của phân hệ này (module chưa mô tả thêm).",
+        rows.append({"id": k, "label": b.label, "help": b.help or "Việc ứng dụng này tự làm định kỳ (chưa có mô tả).",
                      "pack": registry.pack_title(registry.MODULE_PACK.get(b.module, "base")), "module": registry.MODULES.get(b.module, b.module),
                      "state": "on" if on else "off", "enabled": on,
                      "held": held.get(k, 0), "waiting": f"{held[k]} việc đang giữ chờ" if held.get(k) else "",
@@ -643,13 +643,13 @@ async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                      "last_run": _when(r["last_run_at"]) if r and r["last_run_at"] else "Chưa chạy"})
     return ui.table(rows, [ui.col("label", "Việc tự chạy", width=320),
                            ui.col("state", "Đang", "badge", labels={"on": "Bật", "off": "Tắt"}, tones={"on": "green", "off": "gray"}),
-                           ui.col("help", "Khi bật", width=420), ui.col("module", "Phân hệ"), ui.col("pack", "Gói"),
+                           ui.col("help", "Khi bật", width=420), ui.col("module", "Ứng dụng"), ui.col("pack", "Gói"),
                            ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("waiting", "Đang giữ chờ", width=170),
                            ui.col("changed", "Đổi lần cuối", width=220)],
                     title="Việc tự chạy",
                     note="Bật hoặc tắt phải qua chủ tài khoản duyệt. Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế; việc đã xếp hàng mà chưa chạy được GIỮ CHỜ (không chạy, "
                          "không gửi ra ngoài, không mất) và chạy tiếp khi bật lại. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
-                         "hết hạn, kiểm sổ tiền, đồng bộ giữa các phân hệ) luôn chạy và không có ở đây.")
+                         "hết hạn, kiểm sổ tiền, đồng bộ giữa các ứng dụng) luôn chạy và không có ở đây.")
 
 
 @m.query("background_options", resource="core.admin", title="Việc tự chạy có thể bật / tắt")

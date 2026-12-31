@@ -71,7 +71,7 @@ async def category_of(ctx: Ctx, value: str, direction: str) -> dict[str, Any]:
     got = next((c for k, c in cats.items() if key in (name_key(k), name_key(c["label"]))), None)
     if got is None:
         raise Invalid(f"{DIRECTION[direction]} “{value}” chưa có trong danh mục — chọn: {', '.join(c['label'] for c in cats.values())} "
-                      "(Kế toán › Danh mục khoản thu / chi)")
+                      "(Cài đặt › Giao dịch › Danh mục khoản thu / chi)")
     return got
 
 
@@ -166,14 +166,14 @@ async def category(ctx: Ctx, inp: CategoryIn) -> dict[str, Any]:
 
 def _need_books(ctx: Ctx) -> None:
     if not ctx.p.has_scope("acct", "all"):
-        raise Denied("Cần quyền Kế toán cả công ty")
+        raise Denied("Cần quyền Giao dịch cả công ty")
 
 
 def _need_approval(ctx: Ctx) -> None:
     """ĐÓNG KHI THIẾU LUẬT (0156, review): lệnh sửa tiền chỉ chạy SAU phiếu do người khác duyệt. Có luật duyệt ⇒ executor đã biến lần gọi thành phiếu, tới
     được đây chỉ khi đã duyệt; tới được đây mà chưa có người duyệt ⇒ công ty chưa có luật (chưa cài mặc định / luật bị xoá) ⇒ từ chối, không chạy thẳng."""
     if not ctx.p.approved_by:
-        raise Invalid("Chưa có luật duyệt cho lệnh này — cài mặc định của gói Tài chính hoặc tạo luật duyệt cho chuỗi receivable_correction "
+        raise Invalid("Chưa có luật duyệt cho lệnh này — cài mặc định của gói Giao dịch hoặc tạo luật duyệt cho chuỗi receivable_correction "
                       "(Quản trị › Luật duyệt), rồi gửi lại")
 
 

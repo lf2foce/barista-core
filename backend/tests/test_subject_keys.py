@@ -34,8 +34,9 @@ loader.load()
 #  của công ty, không tác động hồ sơ nào; dấu vết nằm ở ``core.setting_history``, ``core.ai_skills`` và phiếu duyệt.)
 # (core 46 = 41 + ba lệnh thư mục nhóm, đổi trạng thái và khôi phục phiên bản của m.document theo ADR 0299.)
 # (admin 38 = 37 + ``admin.grant_held_defaults`` của ADR 0304 — chủ tài khoản duyệt các quyền bản mới cần: cấu hình công ty, dấu vết ở phiếu duyệt.)
+# (acct 45 = 43 + ``load_old_balances`` / ``drop_old_balances`` 31/12 — bảng cân đối của phần mềm cũ để so trước ngày chạy thật: theo pháp nhân + ngày, không gắn hồ sơ.)
 WITHOUT_SUBJECT = {
-    "acct": 43, "admin": 38, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 46, "crm": 3, "flow": 4, "hr": 12, "kb": 10,
+    "acct": 45, "admin": 38, "apps": 10, "asks": 6, "books": 7, "connect": 5, "connectors": 7, "core": 46, "crm": 3, "flow": 4, "hr": 12, "kb": 10,
     "kpi": 4, "leadflow": 11, "meet": 15, "memory": 3, "mgmt": 2, "mkt": 13, "onboard": 3, "outbound": 5, "papers": 7, "parties": 3, "pay": 10,
     "schedule": 20, "talk": 13, "timekeeping": 16, "training": 8, "work": 3,
 }

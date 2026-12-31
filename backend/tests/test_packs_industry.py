@@ -42,7 +42,7 @@ async def test_base_only_company_gets_no_industry_menu_prompt_or_tools(base_only
     admin = await seed.who(tid, "admin", domain)
     spaces = {w["key"] for w in manifest(admin, "x")["workspaces"]}
     screens = {s["query"].split(".")[0] for w in manifest(admin, "x")["workspaces"] for s in w["screens"]}
-    assert not spaces & {"sales", "accounting", "marketing"} and not screens & INDUSTRY_MODULES
+    assert not spaces & {"sales", "transactions", "accounting", "marketing"} and not screens & INDUSTRY_MODULES
     tools = {op.name.split(".")[0] for op, _ in await chat.catalog(admin)}
     assert not tools & (INDUSTRY_MODULES | {"acct", "commission"})
     # việc theo dõi là bộ máy NỀN (0076): có, nhưng không loại việc ngành nào (thu phí CĐT, khách đóng tiền, khách trả tiền) giao được
@@ -50,7 +50,7 @@ async def test_base_only_company_gets_no_industry_menu_prompt_or_tools(base_only
     text = await chat.instructions(admin)
     for word in ("bất động sản", "crm__", "acct__", "ĐỐI SOÁT", "căn"):
         assert word not in text, word
-    assert "Phân hệ công ty đang dùng: chỉ phần nền" in text
+    assert "Ứng dụng công ty đang dùng: chỉ phần nền" in text
     for s in chat.showcase(admin, limit=10) + chat.suggestions(admin, limit=10):
         assert "căn" not in s and "CĐT" not in s, s
 

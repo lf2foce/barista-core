@@ -168,7 +168,7 @@ ACCOUNT_MAP = [
     ("expense:marketing", "641", "Chi phí bán hàng — marketing"), ("expense:other", "811", "Chi phí khác"),
     # 0170: phiếu chi phí — tiền mặt, thuế GTGT đầu vào, tài khoản chi phí riêng công ty khai (expense:<mã>) chưa ánh xạ riêng ⇒ chi phí quản lý; 0165: đầu ra
     ("cash:on_hand", "1111", "Tiền mặt VND"), ("tax:vat_input", "1331", "Thuế GTGT được khấu trừ của hàng hoá, dịch vụ"),
-    ("tax:vat_output", "33311", "Thuế GTGT đầu ra phải nộp"), ("expense", "642", "Chi phí quản lý doanh nghiệp — mặc định cho khoản chi chưa ánh xạ riêng"),
+    ("tax:vat_output", "33311", "Thuế GTGT đầu ra phải nộp"), ("expense", "642", "Chi phí quản lý doanh nghiệp — mặc định cho khoản chi chưa có số hiệu riêng"),
 ]
 # Tài khoản ngân hàng mẫu (0151) — ngân hàng, số tài khoản, TÊN CỘT đều GIẢ: hai kiểu file hay gặp (hai cột ghi có / ghi nợ; một cột số tiền có dấu,
 # tiêu đề tiếng Anh). Mẫu cột thật của từng ngân hàng khách dùng là việc cấu hình khi có file sao kê thật.
@@ -179,7 +179,7 @@ BANK_ACCOUNTS = [
     {"code": "NHB-MN", "label": "Ngân hàng Mẫu B — pháp nhân MN", "bank": "Ngân hàng Mẫu B", "account_no": "0202000456", "entity_code": "MN",
      "col_date": "Booking Date", "col_signed": "Amount", "col_memo": "Description", "col_ref": "Reference", "col_party": "Counterparty"},
 ]
-ALL_PACKS = ("crm", "kpi", "finance", "marketing", "talk", "training", "hr", "project")   # công ty mẫu trong TEST: đủ gói của lõi
+ALL_PACKS = ("crm", "kpi", "finance", "accounting", "marketing", "talk", "training", "hr", "project")   # công ty mẫu trong TEST: đủ gói của lõi
 #                                                                     (+ gói đã cài có phần mẫu — ``samples()``, ``sample_packs()``)
 # Công ty mẫu mặc định (``--profile sample``): gói của lõi; gói đã cài tự khai mình thuộc hồ sơ nào (``PROFILES`` của phần mẫu — ``profile_packs``),
 # gói khác công ty bật thêm ở Gói & ứng dụng nếu bản cài cung cấp
@@ -524,7 +524,7 @@ async def seed_plan(tid: UUID) -> None:
 
 
 async def ensure_account_map(tid: UUID, rows: list[tuple[str, str, str]] | None = None) -> list[str]:
-    """Thêm ánh xạ MISA mẫu còn thiếu (``rows`` — mặc định bảng của lõi; gói ngành đưa bảng tài khoản của nó), KHÔNG đè tiền tố kế toán đã có (kể cả
+    """Thêm khớp số hiệu MISA mẫu còn thiếu (``rows`` — mặc định bảng của lõi; gói ngành đưa bảng tài khoản của nó), KHÔNG đè tiền tố kế toán đã có (kể cả
     đã sửa) — chạy lại an toàn trên bản cài đang chạy. Trả các tiền tố vừa thêm."""
     have = {r["ledger_prefix"] for r in await _owner_rows("SELECT ledger_prefix FROM acct.account_map WHERE tenant_id = %s", (tid,))}
     added = []
@@ -619,7 +619,7 @@ async def upgrade_demo(profile: str = "sample") -> None:
 async def upgrade_sample(tid: UUID) -> None:
     """Phần CÔNG TY MẪU của ``--upgrade``: tên công ty theo BARISTA_DEMO_COMPANY, mặc định mới của các gói đang bật (vai / đội / quyền — qua
     admin.install_defaults; quyền mặc định ĐỔI phạm vi thì đặt lại bằng admin.set_grant, vì install chỉ thêm), người mẫu còn thiếu
-    (admin.invite_user), chức danh, ánh xạ MISA, kế hoạch + chỉ tiêu mẫu, rồi bước cuối của phần mẫu các gói đang bật (``finish`` — vd câu chuyện của
+    (admin.invite_user), chức danh, khớp số hiệu MISA, kế hoạch + chỉ tiêu mẫu, rồi bước cuối của phần mẫu các gói đang bật (``finish`` — vd câu chuyện của
     ngành). Chỉ cho bản cài demo — công ty thật đổi quyền trong app. Công ty không có người nào của công ty mẫu ⇒ dừng (bản cài của hồ sơ khác)."""
     members = {r["email"] for r in await _owner_rows("""SELECT u.email FROM core.memberships mb JOIN core.users u ON u.id = mb.user_id
                                                        WHERE mb.tenant_id = %s""", (tid,))}
@@ -655,7 +655,7 @@ async def upgrade_sample(tid: UUID) -> None:
     if "hr" in on and (n := await seed_titles(tid, await who(tid, "admin"), since=today().isoformat())):
         print(f"Chức danh mẫu: {n} người")
     if added := await ensure_account_map(tid):
-        print(f"Ánh xạ MISA mẫu còn thiếu: {', '.join(added)}")
+        print(f"Khớp số hiệu MISA mẫu còn thiếu: {', '.join(added)}")
     await seed_plan(tid)
     await seed_kpi(tid)
     await sample_finish(tid)   # bước cuối của phần mẫu các gói đang bật (chạy lại: gói tự bỏ qua phần đã có)

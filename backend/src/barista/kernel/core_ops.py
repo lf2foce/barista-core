@@ -124,7 +124,7 @@ Pack("base", "Nền",
      teams=(("QT", "Quản trị hệ thống", "admin"), ("HCNS", "Hành chính – Nhân sự", "department")),
      # 0239 phần 3: sổ cái là thông tin nhạy cảm — chỉ có nghĩa "cả công ty" (chưa định nghĩa "sổ cái của mình")
      info_groups=(InfoGroup("ledger", "Sổ cái (số dư, công nợ, ví)", "ledger",
-                            "Màn Sổ cái / Số dư sổ cái và số đọc thẳng từ sổ cái; màn kế toán khác theo quyền Kế toán", scopes=("all",)),),
+                            "Màn Sổ kế toán và số đọc thẳng từ sổ cái; màn tiền khác theo quyền xem tiền", scopes=("all",)),),
      questions=(
          Question("grant:tech:core.admin", "Công ty có người giữ hệ thống (Công nghệ) tách khỏi giám đốc / quản trị không?",
                   (("yes", "Có — vai Công nghệ: người dùng, đội, quyền, nhật ký, kết nối; không thấy khách, tiền, lương"),
@@ -828,8 +828,8 @@ async def register_device(ctx: Ctx, inp: DeviceIn) -> dict[str, Any]:
 # (thanh bên trái — ADR 0255): vẫn chỉ là địa chỉ, người ghim rồi mất quyền phân hệ ⇒ ghim tự ẩn ──
 
 class PinIn(Input):
-    workspace: str = field("Phân hệ", max_length=40, hidden=True)   # app điền từ màn đang xem — không ai gõ khoá màn
-    key: str = field("Màn", "", max_length=80, hidden=True, help="Trống = ghim cả phân hệ lên thanh bên")
+    workspace: str = field("Ứng dụng", max_length=40, hidden=True)   # app điền từ màn đang xem — không ai gõ khoá màn
+    key: str = field("Màn", "", max_length=80, hidden=True, help="Trống = ghim cả ứng dụng lên thanh bên")
 
 
 def _pin_ref(inp: PinIn) -> tuple[str, str]:
@@ -840,11 +840,11 @@ def _pin_ref(inp: PinIn) -> tuple[str, str]:
 
 @m.command("pin", resource=None, title="Ghim lên sidebar", agent="allow", risk="low")   # 0144: của riêng người dùng, không phải quyền
 async def pin(ctx: Ctx, inp: PinIn) -> dict[str, Any]:
-    """Ghim một màn (của phân hệ, hoặc app tự ghép) lên đầu sidebar của CHÍNH người dùng — chỉ người đó thấy; khoá màn trống ⇒ ghim cả phân hệ lên thanh
+    """Ghim một màn (của ứng dụng, hoặc app tự ghép) lên đầu sidebar của CHÍNH người dùng — chỉ người đó thấy; khoá màn trống ⇒ ghim cả ứng dụng lên thanh
     bên trái. Ghim rồi ⇒ giữ nguyên."""
     ws, key = _pin_ref(inp)
     if not key and ws not in {w.key for w in screens.assemble()}:
-        raise NotFound(f"Không có phân hệ {ws}")
+        raise NotFound(f"Không có ứng dụng {ws}")
     await ctx.exec("""INSERT INTO core.user_pins (workspace, key, position)
                       VALUES (%s, %s, (SELECT coalesce(max(position), 0) + 1 FROM core.user_pins)) ON CONFLICT DO NOTHING""", (ws, key))
     return {"pinned": True, "summary": "Đã ghim lên sidebar"}
@@ -852,7 +852,7 @@ async def pin(ctx: Ctx, inp: PinIn) -> dict[str, Any]:
 
 @m.command("unpin", resource=None, title="Bỏ ghim", agent="allow", risk="low")
 async def unpin(ctx: Ctx, inp: PinIn) -> dict[str, Any]:
-    """Bỏ một màn (hoặc cả phân hệ, khoá trống) khỏi phần ghim của chính người dùng (màn / phân hệ mặc định theo vai vẫn hiện). Ghim còn lưu KHOÁ CŨ của màn
+    """Bỏ một màn (hoặc cả ứng dụng, khoá trống) khỏi phần ghim của chính người dùng (màn / ứng dụng mặc định theo vai vẫn hiện). Ghim còn lưu KHOÁ CŨ của màn
     đã gộp vào màn này (``Screen.aliases``, 1.59 — màn gộp từ nhiều màn) bỏ cùng lúc — người bấm bỏ ghim trên màn họ đang thấy."""
     ws, key = _pin_ref(inp)
     matches = [(w.key, sc) for w in screens.assemble() for sc in w.screens if sc.key == key]
@@ -961,7 +961,7 @@ async def ai_usage(ctx: Ctx, inp: UsageIn) -> dict[str, Any]:
         return ui.card("Lượt dùng trợ lý AI", blocks, subtitle=USAGE_PERIODS[inp.period], icon="gauge.with.dots.needle.bottom.50percent")
     blocks += [
         ui.b_chart("bar", [label(k) for k, _ in top], [ui.line("Lượt", [v for _, v in top], "blue")],
-                   title="Lượt theo loại việc", note="Loại việc = phân hệ của công cụ trợ lý dùng nhiều nhất trong lượt."),
+                   title="Lượt theo loại việc", note="Loại việc = ứng dụng của công cụ trợ lý dùng nhiều nhất trong lượt."),
         ui.b_chart("hbar", [r["name"] for r in people], [ui.line("Lượt", [int(r["runs"]) for r in people], "purple")], title="Lượt theo người"),
         ui.b_chart("bar", [f"{r['d']:%d/%m}" for r in days], [ui.line("Lượt", [int(r["runs"]) for r in days], "blue")], title="Lượt theo ngày"),
         ui.b_table(ui.table(

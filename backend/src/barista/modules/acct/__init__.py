@@ -18,8 +18,8 @@ from barista.api import Desk, EventPayload, Hints, Line, Module, OnboardStep, Op
 from barista.kernel import ledger
 
 # Gói 'finance' tự khai (0069) — kernel không biết tên gói; vai / đội / mẫu mặc định xem presets, màn & "cần chú ý" khai ngay dưới.
-Pack("finance", "Tài chính",
-     "Tiền vào, tiền ra và số dư ở một chỗ: nạp sao kê, đối soát tiền về, theo dõi công nợ và dòng tiền, xuất sang MISA",
+Pack("finance", "Giao dịch",   # tên gói = tên ứng dụng người dùng thấy (31/12/2026; trước là "Tài chính")
+     "Tiền vào, tiền ra của từng giao dịch ở một chỗ: nạp sao kê, đối soát tiền về, phải thu, lệnh chi, dòng tiền, khoá kỳ rồi xuất sang MISA",
      roles={
          "accountant": Role("Kế toán", ai_tier="manager",
                             tools=("acct.receivables", "acct.receivable_detail", "acct.cashflow", "acct.reconcile", "acct.unapplied", "acct.cash_brief",
@@ -28,7 +28,7 @@ Pack("finance", "Tài chính",
                                    "acct.misa_export", "acct.vat_summary", "acct.pnl", "acct.balances", "acct.expenses", "acct.apply_statement",
                                    "acct.apply_line", "acct.record_payment", "acct.confirm_payout", "flow.tasks",
                                    "acct.dossiers", "acct.dossier", "acct.line_answers"),   # 0218; 0223 hồ sơ khoản lệch; 0281 câu trả lời về dòng sao kê
-                            home=("accounting", ("receivables", "cashflow", "reconcile", "cash_brief", "payout_checks", "flow_board", "payouts")),
+                            home=("transactions", ("receivables", "cashflow", "reconcile", "cash_brief", "payout_checks", "flow_board", "payouts")),
                             picker=("Chức năng", "Khoản phải thu, tiền về & đối soát, lệnh chi, dòng tiền, xuất MISA.", "Dòng tiền 4 tháng tới có tháng nào âm không?"),
                             grants=(("ledger", "all", "read write"), ("acct", "all", "read write manage"),
                                     ("kb.common", "all", "read write"),
@@ -44,12 +44,15 @@ Pack("finance", "Tài chính",
      },
      hints={"director": Hints(suggest=(("acct.cashflow", "Dòng tiền 4 tháng tới có tháng nào âm không?"),))},
      tools={"director": ("acct.cashflow", "acct.receivables", "acct.pnl")},   # 0218
+     # xuất thử là việc của NGƯỜI (máy không biết phần mềm kia có nhận không) ⇒ một dòng trong danh sách đưa vào dùng, có bằng chứng
      # việc ngày chuyển của gói (ADR 0263): đầu kỳ cần tổng kiểm của sổ cũ + người ký — không tự chạy được ở ngày chuyển (khoá kỳ thì tự chạy: m.cutover)
-     onboard_steps=(OnboardStep("opening_balances", 6, "Ghi số dư đầu kỳ tại ngày cắt (Kế toán › Số dư đầu kỳ) khớp tổng kiểm của sổ cũ",
-                                role="accountant", evidence="Mã lô đầu kỳ đã ghi sổ"),),
+     onboard_steps=(OnboardStep("opening_balances", 6, "Ghi số dư đầu kỳ tại ngày cắt (Giao dịch › Khoá kỳ › Số dư đầu kỳ) khớp tổng kiểm của sổ cũ",
+                                role="accountant", evidence="Mã lô đầu kỳ đã ghi sổ"),
+                    OnboardStep("trial_export", 6, "Xuất thử MISA một tháng (Giao dịch › Khoá kỳ › Xuất MISA), kế toán nhập vào phần mềm đang dùng không lỗi",
+                                role="accountant", evidence="Tháng đã xuất thử, tên người nhập"),),
      grants=(("director", "acct", "all", "read"),),   # việc theo dõi ("work") là năng lực nền — quyền của quản trị / giám đốc khai ở gói nền
      teams=(("KT", "Kế toán", "accounting"),),
-     chains=(("settlement_payment", "Chi nghĩa vụ", ({"kind": "role", "role": "director"},)),
+     chains=(("settlement_payment", "Chi khoản phải trả", ({"kind": "role", "role": "director"},)),
              ("remittance", "Chi trả tiền thu hộ / hoàn cọc", ({"kind": "role", "role": "director"},)),
              ("period_reopen", "Mở lại kỳ kế toán đã khoá", ({"kind": "role", "role": "director"},)),
              ("period_lock_override", "Khoá kỳ khi sổ còn lỗi", ({"kind": "role", "role": "director"},)),   # 0295: gói lập sổ báo lỗi mà vẫn khoá
@@ -67,7 +70,7 @@ Pack("finance", "Tài chính",
                      ("acct.write_off_dossier", "receivable_correction"),
                      # ADR 0192: ghi / đảo cặp công nợ giữa hai pháp nhân là tiền ghi tay vào hai sổ — cùng chuỗi, người duyệt khác người xin
                      ("acct.intercompany_record", "receivable_correction"), ("acct.intercompany_reverse", "receivable_correction")),
-     tagline="Sổ cái, sao kê, đối soát và dòng tiền",
+     tagline="Phải thu, đối soát, lệnh chi, xuất MISA",
      kind="capability", requires=("directory",),
      rules="""- ĐỐI SOÁT TIỀN VỀ: ảnh / PDF SAO KÊ TÀI KHOẢN CỦA CÔNG TY ⇒ ĐỀ XUẤT acct__add_statement_line cho TỪNG dòng tiền VÀO (người xác nhận; source="image"; ngày, số tiền,
   nội dung chuyển khoản, bên chuyển, mã giao dịch chép đúng như ảnh — ô không đọc rõ để trống, KHÔNG đoán), rồi acct__reconcile để code khớp
@@ -78,25 +81,26 @@ Pack("finance", "Tài chính",
   KHÔNG phải doanh thu của công ty — nói doanh thu thì chỉ tính phần phí. Khách hỏi chuyển khoản ⇒ nhắc ghi MÃ THANH TOÁN (TT…) của khoản đó.
 """)
 
-# Nhóm màn trên menu Kế toán (Screen.group) — theo nhịp việc kế toán; gói góp màn dùng đúng các chữ này để màn của gói vào cùng nhóm
+# Nhóm màn trên menu Giao dịch (Screen.group) — theo nhịp việc kế toán; gói góp màn dùng đúng các chữ này để màn của gói vào cùng nhóm
 G_IN, G_AR, G_OUT = "Tiền về & đối soát", "Phải thu", "Chi & phải trả"
-G_BOOK, G_REPORT = "Sổ sách & thuế", "Báo cáo & kiểm soát"
-G_SETUP = "Kế toán"   # nhóm của các màn THIẾT LẬP kế toán trong phân hệ Cài đặt (khai một lần, ít khi mở) — không nằm ở menu làm việc
+G_BOOK, G_REPORT = "Hoá đơn & khoá kỳ", "Báo cáo & kiểm soát"
+ACCOUNTING = "accounting"   # ứng dụng Kế toán (gói bật thêm, ``modules/accounting.py``) — màn chỉ công ty LÀM SỔ trên Barista mới cần
+G_SETUP = "Giao dịch"   # nhóm của các màn THIẾT LẬP của Giao dịch trong phân hệ Cài đặt (khai một lần, ít khi mở) — không nằm ở menu làm việc
 
-m = Module("acct", "Kế toán", pack="finance", resources={"acct": "Kế toán (khoản phải thu, tiền về, chi, dòng tiền)"})
+m = Module("acct", "Giao dịch", pack="finance", resources={"acct": "Giao dịch (khoản phải thu, tiền về, chi, dòng tiền)"})
 # VIỆC TỰ CHẠY của module (ADR 0270 mục F) — mặc định TẮT ở mọi công ty, quản trị bật từng việc ở Quản trị › Việc tự chạy
 COLLECTIONS = m.background("collections", "Theo dõi khoản phải thu quá hạn và khoản tiền về còn lệch",
                            help="Khoản phải thu quá hạn chưa thu đủ tự mở việc nhắc thu cho trợ lý của người phụ trách; dòng tiền về để mở quá lâu tự "
                                 "thành hồ sơ khoản lệch kèm việc theo dõi, đủ điều kiện thì tự đóng.")
 DIGESTS = m.background("digests", "Bản tin tiền về hôm qua và báo trước tháng âm tiền",
-                       help="Mỗi sáng người đọc được Kế toán cả công ty nhận một thông báo tiền về hôm qua (bao nhiêu chưa khớp); dự phóng dòng tiền có "
+                       help="Mỗi sáng người đọc được Giao dịch cả công ty nhận một thông báo tiền về hôm qua (bao nhiêu chưa khớp); dự phóng dòng tiền có "
                             "tháng âm thì nhận báo trước (một lần mỗi tuần cho mỗi tháng âm).")
 # NGHIỆP VỤ CÔNG TY CÓ DÙNG (api 1.63, ``Screen(feature=)``): công ty không làm việc này thì tắt ⇒ màn không lên menu của vai nào. Mặc định BẬT.
 USE_REMITTANCES = m.setting("use_remittances", "Công ty có thu hộ rồi chi trả lại", default=True,
-                            help="Bật: Kế toán có màn Chi trả thu hộ (tiền thu hộ bên khác, chờ chuyển trả). Tắt: ẩn với mọi vai (dữ liệu đã có giữ nguyên, "
+                            help="Bật: Giao dịch có màn Chi trả thu hộ (tiền thu hộ bên khác, chờ chuyển trả). Tắt: ẩn với mọi vai (dữ liệu đã có giữ nguyên, "
                                  "bật lại là thấy).")
 USE_COST_OBJECTS = m.setting("use_cost_objects", "Công ty tập hợp chi phí theo công trình / hợp đồng", default=True,
-                             help="Bật: Kế toán có màn Đối tượng tập hợp chi phí (gom chi phí theo từng công trình, hợp đồng, đơn hàng). Tắt: ẩn với mọi "
+                             help="Bật: Giao dịch có màn Công trình / hợp đồng theo dõi chi phí (gom chi phí theo từng công trình, hợp đồng, đơn hàng). Tắt: ẩn với mọi "
                                   "vai (dữ liệu đã có giữ nguyên, bật lại là thấy).")
 m.consumes("plug")   # cảnh báo chi (acct.payout_flags) hỏi gói nguồn bằng quyền hệ thống — không trống vì người xin thiếu quyền đọc nguồn
 # Tài khoản của Tài chính dùng chung (mọi ngành). Gói ngành khai tài khoản riêng của mình (vd phải thu CĐT / doanh thu phí môi giới — gói Môi
@@ -190,7 +194,7 @@ def _say_missing(o: dict[str, int]) -> Line | None:
 STATEMENT = "acct.add_statement_line"   # lệnh nhận dòng của tệp sao kê thả vào lô (ADR 0285)
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
-m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
+m.workspace(Workspace("transactions", "Giao dịch", "banknote.fill", (
     Screen("reconcile", "Đối soát sao kê", "arrow.left.arrow.right.square.fill", "acct.reconcile", tint="purple", min_scope="all", group=G_IN,
            desk=Desk("do", say=_say_reconcile, input={"desk_only": True}, menu=True, doers_only=True, rank=31, slow=True),
            about="Ghép từng khoản tiền về trong sao kê ngân hàng với khoản phải thu: dòng khớp đủ ghi một lần, dòng lệch có gợi ý để bạn quyết.",
@@ -209,12 +213,12 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
                         A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.reverse_receipt", "Đảo phiếu thu", bind={"code": "code"}, when={"status": ["partial", "paid"]}),
                         A("acct.record_invoice", "Ghi hoá đơn", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),   # 0286
-                        A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]})),   # 0281
+                        A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]})),
            about="Mọi khoản người khác đang nợ công ty: ai nợ, bao nhiêu, hạn ngày nào."),   # 0281
-), order=70, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh
-# Menu Kế toán theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
+), order=15, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh
+# Menu Giao dịch theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
 # Thứ tự nhóm trên menu = thứ tự màn ĐẦU TIÊN của nhóm (app vẽ theo thứ tự xuất hiện) ⇒ màn thiết lập / báo cáo khai ở hạng cao (90 / 70).
-m.screens("accounting", (
+m.screens("transactions", (
     # ADR 0285 lát 1: lô sao kê đã thả — bấm một lô = THẺ ĐỐI SOÁT CHUNG của lõi (ngoại lệ trước, "Ghi các dòng chắc"); không màn riêng cho sao kê
     Screen("statement_batches", "Lô sao kê", "tray.full", "core.import_batches", tint="purple", group=G_IN, tab_of="reconcile", tab="Lô sao kê",
            input={"command": STATEMENT}, needs="acct:all",   # truy vấn lô là của lõi (mọi thành viên) — màn này là việc của người xem tiền cả công ty
@@ -246,19 +250,21 @@ m.screens("accounting", (
                           style="primary"),),
            about="Tiền thu hộ phải trả lại cho bên khác."),
 ), rank=20)
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("cashflow", "Dòng tiền dự phóng", "chart.line.uptrend.xyaxis.circle.fill", "acct.cashflow", tint="green", group=G_REPORT,
            desk=Desk("decide", say=_say_cashflow, menu=True, rank=35),
            about="Đoán vài tháng tới còn bao nhiêu tiền, từ các khoản sắp thu và sắp trả đã có trong hệ thống."),
 ), rank=70)
-m.screens("accounting", (
-    Screen("balances", "Số dư sổ cái", "books.vertical", "acct.balances", group=G_BOOK, tab="Số dư",
+m.screens(ACCOUNTING, (
+    Screen("balances", "Sổ kế toán", "books.vertical", "acct.balances", tab="Số dư hiện tại",
            about="Số dư từng tài khoản kế toán. Dùng khi đối chiếu sổ hoặc khoá kỳ."),
+), rank=10)
+m.screens("transactions", (
     Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK, tab_of="periods", tab="Xuất MISA",
            about="Xuất bút toán ra tệp Excel để nhập vào MISA. Chỉ cần khi công ty dùng MISA song song."),
 ), rank=40)
 m.screens("settings", (
-    Screen("account_map", "Ánh xạ tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP, pinnable=False,
+    Screen("account_map", "Khớp số hiệu tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP, pinnable=False,
            actions=(A("acct.set_account_map", style="primary"),),
            about="Mỗi loại tiền trong hệ thống ứng với số hiệu tài khoản kế toán nào. Khai một lần rồi ít đụng."),
     Screen("categories", "Danh mục khoản thu / chi", "list.bullet.indent", "acct.category_list", group=G_SETUP, pinnable=False,
@@ -269,18 +275,19 @@ m.screens("settings", (
            about="Các mức thuế GTGT công ty dùng khi xuất hoá đơn."),
 ), rank=90)
 # 0286: hoá đơn đã xuất — MỘT nguồn cho mọi công ty (chưa bật thuế: chỉ có số để đối soát; bật acct.vat_enabled: ghi sổ thuế đầu ra — 0165)
-m.screens("accounting", (
-    Screen("invoices", "Hoá đơn", "doc.text", "acct.invoices", min_scope="all", pinnable=False, group=G_BOOK, tab="Hoá đơn",
+m.screens("transactions", (
+    Screen("invoices", "Hoá đơn", "doc.text", "acct.invoices", min_scope="all", pinnable=False, group=G_BOOK,
            desk=Desk("do", say=_say_missing, input={"desk_only": True}, menu=True, doers_only=True, rank=34),
            actions=(A("acct.record_invoice", "Ghi hoá đơn", style="primary"),),
            row_actions=(A("acct.set_invoice_number", "Điền / sửa số", bind={"invoice": "id"}, when={"state": ["missing"]}, style="primary"),
                         A("acct.adjust_invoice", "Điều chỉnh giảm", bind={"invoice": "id"}, when={"state": ["active"], "taxed": [True]}),
                         A("acct.cancel_invoice", "Huỷ hoá đơn", bind={"invoice": "id"}, when={"state": ["active", "missing"]}, style="destructive")),
            about="Hoá đơn đã xuất và số thuế ghi theo hoá đơn. Bản hoá đơn thật vẫn nằm ở phần mềm hoá đơn điện tử."),
-    Screen("vat_summary", "Tổng hợp thuế GTGT", "percent", "acct.vat_summary", min_scope="all", pinnable=False, group=G_BOOK,
-           tab_of="invoices", tab="Tổng hợp thuế",
-           about="Thuế GTGT đầu ra của một kỳ, dùng khi lập tờ khai 01/GTGT."),
 ), rank=45)
+m.screens(ACCOUNTING, (
+    Screen("vat_summary", "Thuế GTGT", "percent", "acct.vat_summary", min_scope="all", pinnable=False,
+           about="Thuế GTGT đầu ra của một kỳ, dùng khi lập tờ khai 01/GTGT."),
+), rank=30)
 
 
 
@@ -298,8 +305,10 @@ from barista.modules.acct import (  # noqa: E402, F401 — registers bank accoun
     invoices,
     ledger_detail,
     ledger_read,
+    old_books,
     periods,
     placements,
+    readiness,
     settlements,
     vat,
     vouchers,

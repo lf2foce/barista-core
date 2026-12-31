@@ -478,7 +478,7 @@ async def run(ctx: Ctx, inp: RunRef) -> dict[str, Any]:
                              ui.kpi("Khấu trừ", sum(s["deductions_vnd"] for s in ok), "money"),
                              ui.kpi("Thực nhận", sum(s["net_vnd"] for s in ok), "money", tone="green"),
                              ui.kpi("Doanh nghiệp đóng", sum(int((s["figures"] or {}).get("employer_vnd") or 0) for s in ok), "money",
-                                    hint="Bảo hiểm + kinh phí công đoàn — chưa ghi sổ (cần lệnh của Tài chính)")]))
+                                    hint="Bảo hiểm + kinh phí công đoàn — chưa ghi sổ")]))
     page = ui.table(slips, [ui.col("name", "Người"), ui.col("gross_vnd", "Thu nhập", "money"), ui.col("deductions_vnd", "Khấu trừ", "money"),
                             ui.col("net_vnd", "Thực nhận", "money"),
                             ui.col("state", "Phiếu", "badge", labels={"ok": "Tính được", "held": "Đang dừng", "shadow": "Chạy bóng"},

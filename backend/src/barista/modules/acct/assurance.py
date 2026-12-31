@@ -4,7 +4,7 @@ Chỉ ĐỌC ``acct.discrepancy_dossiers`` (cùng schema; RLS như mọi truy v�
 mọi định nghĩa dưới đây dựng trên đúng bốn trạng thái có sẵn ``open | resolved | written_off | dismissed`` và hai mốc ``created_at`` / ``closed_at``
 (CHECK của bảng: ``status = 'open'`` ⇔ ``closed_at IS NULL``).
 
-ĐỊNH NGHĨA (một nguồn cho tập dữ liệu ``acct.ds_dossiers`` lẫn màn "Bảo đảm tiền" — cùng ``BASE``):
+ĐỊNH NGHĨA (một nguồn cho tập dữ liệu ``acct.ds_dossiers`` lẫn màn "Tiền chưa khớp" — cùng ``BASE``):
 
 * **Tiền lệch phát hiện** ("caught") = số tiền của GIAO DỊCH NGÂN HÀNG (dòng sao kê) mà hệ thống đã mở hồ sơ vì không khớp công nợ — ``facts.line.amount_vnd``.
   Số tiền của dòng sao kê không đổi sau khi nạp; hồ sơ chụp nó lúc dựng ⇒ đọc từ hồ sơ (không JOIN ``acct.bank_lines``, bảng đó chỉ người phạm vi cả
@@ -25,7 +25,7 @@ from datetime import date, timedelta
 from typing import Any, LiteralString
 
 from barista.api import Ctx, Dim, Input, Measure, Ratio, Screen, add_months, dong, field, today, ui
-from barista.modules.acct import G_REPORT, m
+from barista.modules.acct import G_IN, m
 from barista.modules.acct import dossier_logic as L
 from barista.modules.acct.common import LINE_LEFT
 from barista.modules.acct.dossier import STATUS
@@ -46,7 +46,7 @@ BASE: LiteralString = """
 m.dataset(
     "dossiers", "Hồ sơ khoản lệch", resource="acct",
     description=("Hồ sơ khoản lệch: tiền giao dịch có hồ sơ, đã xử lý (ghi hết vào công nợ), còn mở, ngày xử lý. Tháng mở = phát hiện; tháng "
-                 "đóng = đã xử lý. Định nghĩa: màn Bảo đảm tiền."),
+                 "đóng = đã xử lý. Định nghĩa: màn Tiền chưa khớp."),
     base=BASE,
     dims={"opened_month": Dim("Tháng mở", "to_char(t.opened_on, 'YYYY-MM')", month=True),
           "closed_month": Dim("Tháng đóng", "coalesce(to_char(t.closed_on, 'YYYY-MM'), '')", month=True),
@@ -70,7 +70,7 @@ m.dataset(
 )
 
 
-# ── Màn "Bảo đảm tiền" ──
+# ── Màn "Tiền chưa khớp" ──
 
 PERIOD_SQL: LiteralString = """
     SELECT count(*) FILTER (WHERE t.opened_on >= %(a)s AND t.opened_on < %(b)s) AS opened,
@@ -122,7 +122,7 @@ STALE_SQL: LiteralString = f"""SELECT count(*) AS n, coalesce(sum({LINE_LEFT}), 
                                FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND received_on <= %s"""
 
 
-@m.query("assurance", resource="acct", title="Bảo đảm tiền", min_scope="all")
+@m.query("assurance", resource="acct", title="Tiền chưa khớp", min_scope="all")
 async def assurance(ctx: Ctx, inp: AssuranceIn) -> dict[str, Any]:
     """Hồ sơ khoản lệch đã bắt được bao nhiêu tiền, xử lý xong bao nhiêu, trung vị bao nhiêu ngày — tháng này và 3 tháng trước; hồ sơ đang mở lớn nhất.
     Số do code tính trên toàn bộ hồ sơ của công ty (định nghĩa ở đầu ``acct/assurance.py``); trợ lý chỉ nói lại thẻ."""
@@ -158,15 +158,15 @@ async def assurance(ctx: Ctx, inp: AssuranceIn) -> dict[str, Any]:
     blocks.append(ui.b_callout("muted", "Cách tính", "Tiền lệch phát hiện = số tiền của giao dịch ngân hàng có hồ sơ, theo ngày mở hồ sơ. Đã xử lý xong = dòng tiền "
                                "đã ghi hết vào công nợ và khoản nhắm tới hết nợ, theo ngày đóng (gồm hồ sơ có xoá phần thiếu qua duyệt — phần xoá là tiền chấp nhận "
                                "không thu). Hồ sơ đóng vì không phải khoản lệch không tính là đã xử lý."))
-    return ui.card("Bảo đảm tiền", blocks, subtitle=f"Hồ sơ khoản lệch · tháng {t.month}/{t.year} và 3 tháng trước · số tính từ hồ sơ, không ước đoán", icon="lock.shield",
+    return ui.card("Tiền chưa khớp", blocks, subtitle=f"Hồ sơ khoản lệch · tháng {t.month}/{t.year} và 3 tháng trước · số tính từ hồ sơ, không ước đoán", icon="lock.shield",
                    open=[*([{"title": "Đối soát sao kê", "query": "acct.reconcile", "input": {}}] if stale["n"] else []),
                          {"title": "Khoản lệch cần xử lý", "query": "acct.dossiers", "input": {}},
                          {"title": "Tổng hợp theo chiều / tháng", "query": "acct.ds_dossiers", "input": {"by": ["opened_month"], "measures": ["caught_vnd", "resolved_vnd"]}}],
                    ask={"title": "Hỏi trợ lý về khoản lệch", "prompt": "Về số tiền hồ sơ khoản lệch đã phát hiện và xử lý: "})
 
 
-m.screens("accounting", (
-    Screen("money_assurance", "Bảo đảm tiền", "lock.shield", "acct.assurance", tint="indigo", min_scope="all", group=G_REPORT,
-           tab_of="balances", tab="Bảo đảm tiền",
+m.screens("transactions", (
+    Screen("money_assurance", "Tiền chưa khớp", "lock.shield", "acct.assurance", tint="indigo", min_scope="all", group=G_IN,
+           tab_of="reconcile", tab="Tiền chưa khớp",
            about="Tiền đã về ngân hàng nhưng chưa khớp sổ: lệch bao nhiêu, xử lý xong bao nhiêu, còn treo khoản nào."),
 ), rank=70)

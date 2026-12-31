@@ -617,7 +617,7 @@ def _ai_state(state: str, **extra: Any) -> dict[str, Any]:
 
 
 async def analyze(p: Principal, command: str, sheets: list[im.Sheet], *, sheet: str | None = None, file_name: str = "") -> Result:
-    """Bước 1 của nhập tự khớp: đọc MỌI trang tính, tìm dòng tiêu đề, đoán ánh xạ cột → trường. Chưa chạy gì, chưa ghi gì."""
+    """Bước 1 của nhập tự khớp: đọc MỌI trang tính, tìm dòng tiêu đề, đoán cách khớp cột → trường. Chưa chạy gì, chưa ghi gì."""
     op, err = _import_op(p, command)
     if err is not None or op is None:
         return err or Result("not_found", error=command)
@@ -826,6 +826,8 @@ def _show(f: im.Field | None, v: Any) -> str:
         return ", ".join(_show(f, x) for x in v)
     if f is not None and f.options is not None and isinstance(v, str):
         return f.options.label_of(v)
+    if f is not None and f.kind == "money" and isinstance(v, int):
+        return f"{v:,}".replace(",", ".")
     if f is not None and f.kind == "date":
         try:
             d = date.fromisoformat(v[:10]) if isinstance(v, str) else v.date() if isinstance(v, datetime) else v
@@ -873,10 +875,13 @@ def _head_rows(rows: list[tuple[int, dict[str, Any]]], results: list[dict[str, A
     for r in results:
         by_line.setdefault(r["line"], r)
     head: list[dict[str, Any]] = []
-    for ln, vals in sorted(rows, key=lambda t: t[0])[:SHOW_ROWS]:
+    first = sorted(rows, key=lambda t: t[0])[:SHOW_ROWS]
+    keys = [k for k in fmap if any(k in vals for _, vals in first)]   # mọi dòng cùng bộ cột — dòng có ô trống không xô giá trị sang cột bên
+    keys += [k for k in dict.fromkeys(k for _, vals in first for k in vals) if k not in fmap]
+    for ln, vals in first:
         res = by_line.get(ln, {"action": "create", "status": "ok"})
         head.append({"line": ln, "action": res["action"], "status": res["status"], "error": res.get("error"),
-                     "values": [{"label": labels.get(k, k), "text": _show(fmap.get(k), v)} for k, v in vals.items()]})
+                     "values": [{"label": labels.get(k, k), "text": _show(fmap.get(k), vals[k]) if vals.get(k) is not None else ""} for k in keys]})
     return head
 
 
@@ -997,9 +1002,9 @@ async def run_plan(p: Principal, command: str, sheets: list[im.Sheet], plan: dic
     try:
         mapping = {k: int(v) for k, v in (plan.get("mapping") or {}).items() if k in fmap and v is not None}
     except (ValueError, TypeError):
-        return Result("invalid", error="Ánh xạ cột không hợp lệ")
+        return Result("invalid", error="Cách khớp cột không hợp lệ")
     if any(j < 0 or j >= width for j in mapping.values()) or len(set(mapping.values())) != len(mapping):
-        return Result("invalid", error="Ánh xạ cột không hợp lệ (cột không có thật hoặc một cột khớp hai trường)")
+        return Result("invalid", error="Cách khớp cột không hợp lệ (cột không có thật hoặc một cột khớp hai trường)")
     skip_lines = {int(x) for x in plan.get("skip_lines") or [] if str(x).isdigit()}
     raw: list[dict[str, Any]] = []
     skipped = list(drows.skipped)

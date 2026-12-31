@@ -428,7 +428,7 @@ async def _run_source(ctx: Ctx, name: str, inp: dict[str, Any], cache: dict[str,
     if isinstance(out, BlockError):
         raise out
     if out is None:
-        raise BlockError("bạn không có quyền xem nguồn này (hoặc phân hệ đang tắt)")
+        raise BlockError("bạn không có quyền xem nguồn này (hoặc ứng dụng đang tắt)")
     if not isinstance(out, dict) or out.get("kind") not in ("table", "card"):
         raise BlockError("nguồn không trả bảng hay thẻ")
     return out
@@ -1702,7 +1702,7 @@ m.mode("builder", BUILDER_RULES, also=("apps.list", "mgmt.publish"), max_steps=5
 
 @m.query("sources", resource=None, title="Màn / danh sách làm nguồn cho app", category="builder")
 async def sources(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
-    """Các màn danh sách bạn mở được (truy vấn + tên + phân hệ) — nguồn cho khối bảng / nút của app; xem cột bằng apps__inspect. Số tổng hợp và
+    """Các màn danh sách bạn mở được (truy vấn + tên + ứng dụng) — nguồn cho khối bảng / nút của app; xem cột bằng apps__inspect. Số tổng hợp và
     biểu đồ: dùng apps__datasets."""
     out, seen = [], set()
     for w in assemble():

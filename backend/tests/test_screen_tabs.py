@@ -26,7 +26,7 @@ def test_a_tab_cannot_point_at_itself_or_be_a_desk_only_screen() -> None:
 
 async def test_the_menu_shows_one_entry_per_group_and_every_tab_stays_reachable(who: Who) -> None:
     kt = await who("ketoan")
-    acct = _ws(manifest(kt, "x"), "accounting")
+    acct = _ws(manifest(kt, "x"), "transactions")
     by_key = {s["key"]: s for s in acct["screens"]}
     # Sao kê: màn gốc + ba tab; mỗi tab vẫn là màn với truy vấn và nút của nó
     assert [t["key"] for t in by_key["cash_moves"]["tab_group"]] == ["cash_moves", "cash_brief", "unapplied", "out_lines", "line_answers"]
@@ -44,6 +44,6 @@ async def test_a_tab_whose_parent_the_viewer_cannot_open_stands_on_its_own(who: 
     kt = await who("ketoan")
     real = workspaces._screen
     monkeypatch.setattr(workspaces, "_screen", lambda p, s: None if s.key == "cash_moves" else real(p, s))
-    by_key = {s["key"]: s for s in _ws(manifest(kt, "x"), "accounting")["screens"]}
+    by_key = {s["key"]: s for s in _ws(manifest(kt, "x"), "transactions")["screens"]}
     assert "cash_moves" not in by_key
     assert "tab_of" not in by_key["out_lines"] and "tab_group" not in by_key["out_lines"]   # lên menu như màn thường

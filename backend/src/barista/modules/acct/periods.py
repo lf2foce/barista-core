@@ -439,7 +439,7 @@ async def _match(ctx: Ctx, code: str, rows: list[dict[str, Any]], eid: UUID, cut
         for r in cash:
             r["bank_account_id"] = r["bank_account_id"] or await bank_for(ctx, eid)
             if r["bank_account_id"] is None:
-                raise Invalid("Chốt tiền gửi phải theo từng tài khoản ngân hàng — khai tài khoản ở Kế toán › Tài khoản ngân hàng, rồi mỗi tài khoản một dòng")
+                raise Invalid("Chốt tiền gửi phải theo từng tài khoản ngân hàng — khai tài khoản ở Cài đặt › Giao dịch › Tài khoản ngân hàng, rồi mỗi tài khoản một dòng")
             if (bank := known.get(r["bank_account_id"])) is None:
                 raise Invalid(f"Tài khoản ngân hàng của dòng “{r['label']}” thuộc pháp nhân khác")
             r["before_vnd"] = parts.pop(bank["code"], 0)
@@ -706,8 +706,8 @@ async def opening_batches(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         empty="Chưa có lô đầu kỳ — nhập dòng (Excel) rồi “Ghi số dư đầu kỳ”")
 
 
-m.screens("accounting", (
-    Screen("periods", "Kỳ kế toán", "lock.fill", "acct.periods", min_scope="all", group=G_BOOK, tab="Khoá kỳ", desk=Desk("do", say=_say, menu=True, rank=60, doers_only=True),
+m.screens("transactions", (
+    Screen("periods", "Khoá kỳ", "lock.fill", "acct.periods", min_scope="all", group=G_BOOK, tab="Khoá kỳ", desk=Desk("do", say=_say, menu=True, rank=60, doers_only=True),
            actions=(A("acct.lock_period", "Khoá kỳ", style="primary"), A("acct.reopen_period", "Xin mở lại kỳ")),
            row_actions=(A("acct.lock_period", "Khoá kỳ", bind={"entity_code": "entity_code"}, style="primary"),
                         A("acct.reopen_period", "Xin mở lại", bind={"entity_code": "entity_code"})),

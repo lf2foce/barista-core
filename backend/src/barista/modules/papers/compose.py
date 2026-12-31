@@ -936,7 +936,7 @@ def _label(subj: Subject, ks: list[str]) -> str:
     return ", ".join(subj.fields[k].label if k in subj.fields else k for k in ks)
 
 
-COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ (tài khoản nhận tiền: Tài chính › Tài khoản ngân hàng)"
+COMPANY_FIX = "Quản trị khai một lần ở Quản trị › Pháp nhân / Thông tin công ty trên giấy tờ (tài khoản nhận tiền: Cài đặt › Tài khoản ngân hàng)"
 
 
 async def ready(ctx: Ctx, d: dict[str, Any]) -> Live:

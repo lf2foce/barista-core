@@ -95,7 +95,7 @@ async def _active(ctx: Ctx, user_id: UUID | None) -> bool:
 
 
 async def _owner_for(ctx: Ctx, rules: list[dict[str, Any]], entity: Any, targets: list[dict[str, Any]]) -> tuple[UUID | None, str]:
-    """Người phụ trách: luật công ty (pháp nhân × nguồn khoản) → người phụ trách khoản phải thu → người có quyền ghi Kế toán cả công ty."""
+    """Người phụ trách: luật công ty (pháp nhân × nguồn khoản) → người phụ trách khoản phải thu → người có quyền ghi Giao dịch cả công ty."""
     for t in targets:
         if (o := _rule_owner(rules, entity, t.get("source") or "")) and await _active(ctx, o):
             return o, "luật phân công của công ty"
@@ -607,7 +607,7 @@ def _fmt(v: Any) -> str:
     return str(v)
 
 
-m.screens("accounting", (
+m.screens("transactions", (
     Screen("discrepancies", "Khoản lệch", "exclamationmark.triangle", "acct.dossiers", tint="red", min_scope="all", group=G_IN, tab_of="reconcile", tab="Khoản lệch",
            desk=Desk("decide", say=_say_dossiers, menu=True, rank=25), open=Open("acct.dossier", {"code": "code"}, "Hồ sơ khoản lệch"), row_click="open",
            row_actions=(A("acct.refresh_dossier", "Làm mới", bind={"code": "code"}, when={"state": ["open"]}),

@@ -5,7 +5,7 @@ dòng (``row_click``: bấm MỘT lần mở chi tiết / nút mặc định —
 Người không có quyền chạy truy vấn của màn ⇒ không thấy màn; không có quyền chạy lệnh ⇒ không thấy nút.
 File này không biết module / gói nào: phân hệ, màn, màn chính theo vai đều đọc từ registry.
 ``min_scope="all"``: màn cấp công ty (kế toán xem hoa hồng mọi sale) — sale có quyền xem hoa hồng CỦA MÌNH không thấy màn
-này ở phân hệ Kế toán. ``needs_action``: màn nhập liệu — chỉ hiện khi người đó chạy được ít nhất một lệnh nhập.
+này ở phân hệ Giao dịch. ``needs_action``: màn nhập liệu — chỉ hiện khi người đó chạy được ít nhất một lệnh nhập.
 """
 
 from collections.abc import Iterable
