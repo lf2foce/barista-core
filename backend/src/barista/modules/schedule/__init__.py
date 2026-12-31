@@ -1461,7 +1461,7 @@ m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
     # MỘT cách tạo lịch (rà UI 21/11): nút "Thêm lịch" của khối lịch (ô nổi → "Thêm chi tiết…" mở form đầy đủ) + ô gõ câu máy điền hộ — bỏ nút "Đặt lịch chi tiết" trùng việc
     # TRỌN KHUNG (rà UI 22/11): vào "Lịch làm việc" là ra lịch luôn như Trợ lý — không cột danh sách màn; các màn khác ở menu tên màn đầu khung
     Screen("schedule_week", "Lịch", "calendar", "schedule.calendar", tint="orange", full_frame=True,
-           about="Lịch họp, lịch hẹn khách và lịch bận của mọi người. Dùng để đặt lịch và tìm giờ trống."),
+           about="Lịch họp, lịch hẹn và lịch bận của mọi người. Dùng để đặt lịch và tìm giờ trống."),
     Screen("schedule_time", "Tìm giờ cho nhiều người", "clock.badge.checkmark", "schedule.find_time", tint="green", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.create"),),
            row_actions=(A("schedule.create", "Đặt giờ này", prefill={"day": "day", "start": "start", "end": "end", "attendee_emails": "attendee_emails",
@@ -1485,7 +1485,7 @@ m.screens("settings", (
     Screen("schedule_kinds", "Loại lịch", "tag", "schedule.kinds", tint="blue", group="Lịch làm việc", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.save_kind", style="primary"),),
            row_actions=(A("schedule.save_kind", "Sửa", prefill={"key": "key", "label": "label", "active": "active", "sort": "sort", "tone": "tone"}),),
-           about="Các loại lịch, ví dụ hẹn khách, họp, tập huấn."),
+           about="Các loại lịch, ví dụ họp, tập huấn, gặp đối tác."),
 ), rank=45)
 
 
