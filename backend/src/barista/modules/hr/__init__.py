@@ -761,10 +761,11 @@ m.screens(
             actions=(A("hr.set_employment", style="primary"), A("hr.set_assignment")),
             row_actions=(A("hr.end_employment", "Ghi ngày nghỉ", bind={"employment_id": "id"}, when={"open": ["yes"]}),),
             row_click="open", open=Open("hr.history", {"party_id": "party_id"}, "Lịch sử"),
-        ),
+               about="Hồ sơ làm việc của từng người: chức danh, ngày vào, đội."),
         Screen("hr_org", "Cơ cấu đội theo ngày", "point.3.connected.trianglepath.dotted", "hr.org", group="Nhân sự", min_scope="all",
                actions=(A("admin.set_team_lead", style="primary"), A("hr.place")),
-               row_actions=(A("admin.set_team_lead", "Ghi trưởng đội", bind={"team_code": "code", "email": "suggest_email"}, when={"vacant": ["yes"]}),)),
+               row_actions=(A("admin.set_team_lead", "Ghi trưởng đội", bind={"team_code": "code", "email": "suggest_email"}, when={"vacant": ["yes"]}),),
+               about="Sơ đồ đội và trưởng đội tại một ngày trong quá khứ. Dùng khi tính hoa hồng theo cấp."),
     ),
     rank=25,
 )

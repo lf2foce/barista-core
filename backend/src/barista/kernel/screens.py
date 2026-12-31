@@ -123,7 +123,7 @@ class Screen:
     # Quản trị › Cài đặt công ty thay cho thu hồi quyền từng vai. Tắt ⇒ ẩn MÀN và người / trợ lý không chạy được thao tác chỉ thuộc màn đó (``feature_ops``, ``executor.feature_off``).
     feature: str = ""
     # MÀN TỰ NÓI MÌNH ĐỂ LÀM GÌ (cơ chế lõi G1, rà 23/11/2026): MỘT câu "để làm gì / dùng khi nào", viết cho người dùng nghiệp vụ, không thuật ngữ kỹ thuật.
-    # Web hiện dưới tên màn; cũng là câu của màn trống khi truy vấn không tự nói gì hơn. Chỉ THÊM trường vào manifest — app cũ bỏ qua.
+    # Hiện ở Từ điển màn hình (``core.screen_usage``); cũng là câu của màn trống khi truy vấn không tự nói gì hơn. Chỉ THÊM trường vào manifest — app cũ bỏ qua.
     about: str = ""
     # GỘP MÀN THÀNH TAB (rà màn 06/12/2026): màn này là MỘT TAB của màn ``tab_of`` (khoá màn cùng phân hệ) — menu chỉ hiện màn gốc, mở màn gốc hay màn con
     # đều có thanh tab của cả nhóm; mỗi tab vẫn là màn riêng (truy vấn, nút, mở chi tiết, quyền như cũ) nên không mất chức năng nào. ``tab``: nhãn ngắn trên

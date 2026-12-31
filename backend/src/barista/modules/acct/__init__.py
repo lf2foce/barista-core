@@ -209,7 +209,8 @@ m.workspace(Workspace("accounting", "Kế toán", "banknote.fill", (
                         A("acct.debit_receivable", "Tăng phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
                         A("acct.reverse_receipt", "Đảo phiếu thu", bind={"code": "code"}, when={"status": ["partial", "paid"]}),
                         A("acct.record_invoice", "Ghi hoá đơn", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),   # 0286
-                        A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]}))),   # 0281
+                        A("acct.share_pay_link", "Gửi link thu", bind={"code": "code"}, when={"status": ["open", "partial"]})),   # 0281
+           about="Mọi khoản người khác đang nợ công ty: ai nợ, bao nhiêu, hạn ngày nào."),   # 0281
 ), order=70, page=True))   # kế toán cần nhìn hết bảng ⇒ màn trọn ngăn, không khung tra nhanh
 # Menu Kế toán theo nhịp việc (rà vai kế toán 18/11/2026): tiền về & đối soát → phải thu → chi & phải trả → sổ sách & thuế → báo cáo → thiết lập.
 # Thứ tự nhóm trên menu = thứ tự màn ĐẦU TIÊN của nhóm (app vẽ theo thứ tự xuất hiện) ⇒ màn thiết lập / báo cáo khai ở hạng cao (90 / 70).
@@ -221,16 +222,19 @@ m.screens("accounting", (
            actions=(A("core.import_drop", "Thả sao kê", preset={"command": STATEMENT}, style="primary"),),
            open=Open("core.import_batch", {"run_id": "id"}, "Lô sao kê"), row_click="open"),
     Screen("unapplied", "Tiền về chưa phân bổ", "tray.and.arrow.down", "acct.unapplied", tint="orange", min_scope="all", group=G_IN,
-           tab_of="cash_moves", tab="Chưa phân bổ"),
+           tab_of="cash_moves", tab="Chưa phân bổ",
+           about="Tiền đã vào sổ nhưng chưa biết trả cho khoản nào."),
     Screen("payables", "Phải trả & ứng", "banknote", "acct.payables", tint="orange", min_scope="all", group=G_OUT,
            row_actions=(A("acct.request_payment", "Đề nghị chi", bind={"payable_id": "id"}, when={"kind": ["payable"], "open": ["yes"]}, style="primary"),
                         A("acct.recover_payment", "Ghi nhận hoàn tiền", bind={"payable_id": "id"}, when={"kind": ["advance", "recovery"], "open": ["yes"]}),
                         # tài khoản nhận tiền ghi MỘT lần ở người nhận; đề nghị chi để trống "Tài khoản nhận" thì chụp tài khoản này (ADR 0280)
-                        A("parties.save_bank_account", "Ghi tài khoản nhận", bind={"party_id": "party_id"}, when={"kind": ["payable"]}))),
+                        A("parties.save_bank_account", "Ghi tài khoản nhận", bind={"party_id": "party_id"}, when={"kind": ["payable"]})),
+           about="Các khoản công ty phải trả và tiền đã ứng cho từng người, từng bên."),
     Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT, tab="Lệnh chi",
            # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; bấm MỘT dòng = trang lệnh chi: chứng từ + nút "Đã chuyển khoản" điền sẵn, tra soát /
            # huỷ cũng ở đó (ADR 0280; rà UI 07/12 — không còn hàng bốn nút "Dòng đang chọn" trên danh sách)
-           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"), row_click="open"),
+           actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"), row_click="open",
+           about="Các lệnh chuyển tiền: đang soạn, chờ duyệt, đã chuyển."),
     Screen("transfer_slips", "Uỷ nhiệm chi đã tải", "doc.text.viewfinder", "acct.slips", tint="orange", min_scope="all", group=G_OUT,
            tab_of="payouts", tab="Uỷ nhiệm chi",
            about="Thả ảnh / PDF uỷ nhiệm chi: máy đọc số tiền, mã giao dịch và ghép với lệnh chi đang chờ; bạn liếc ảnh rồi xác nhận đã chuyển.",
@@ -239,23 +243,30 @@ m.screens("accounting", (
            tab_of="payouts", tab="Chi trả thu hộ",
            open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"),
            row_actions=(A("acct.confirm_remittance", "Đã chuyển khoản", bind={"remittance_id": "id"}, when={"status": ["pending_transfer"]},
-                          style="primary"),)),
+                          style="primary"),),
+           about="Tiền thu hộ phải trả lại cho bên khác."),
 ), rank=20)
 m.screens("accounting", (
     Screen("cashflow", "Dòng tiền dự phóng", "chart.line.uptrend.xyaxis.circle.fill", "acct.cashflow", tint="green", group=G_REPORT,
-           desk=Desk("decide", say=_say_cashflow, menu=True, rank=35)),
+           desk=Desk("decide", say=_say_cashflow, menu=True, rank=35),
+           about="Đoán vài tháng tới còn bao nhiêu tiền, từ các khoản sắp thu và sắp trả đã có trong hệ thống."),
 ), rank=70)
 m.screens("accounting", (
-    Screen("balances", "Số dư sổ cái", "books.vertical", "acct.balances", group=G_BOOK, tab="Số dư"),
-    Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK, tab_of="periods", tab="Xuất MISA"),
+    Screen("balances", "Số dư sổ cái", "books.vertical", "acct.balances", group=G_BOOK, tab="Số dư",
+           about="Số dư từng tài khoản kế toán. Dùng khi đối chiếu sổ hoặc khoá kỳ."),
+    Screen("misa", "Xuất MISA", "square.and.arrow.up", "acct.misa_export", group=G_BOOK, tab_of="periods", tab="Xuất MISA",
+           about="Xuất bút toán ra tệp Excel để nhập vào MISA. Chỉ cần khi công ty dùng MISA song song."),
 ), rank=40)
 m.screens("settings", (
     Screen("account_map", "Ánh xạ tài khoản", "arrow.left.arrow.right", "acct.account_map", group=G_SETUP, pinnable=False,
-           actions=(A("acct.set_account_map", style="primary"),)),
+           actions=(A("acct.set_account_map", style="primary"),),
+           about="Mỗi loại tiền trong hệ thống ứng với số hiệu tài khoản kế toán nào. Khai một lần rồi ít đụng."),
     Screen("categories", "Danh mục khoản thu / chi", "list.bullet.indent", "acct.category_list", group=G_SETUP, pinnable=False,
-           actions=(A("acct.set_category", style="primary"),)),
+           actions=(A("acct.set_category", style="primary"),),
+           about="Các mục thu, chi dùng khi ghi tiền và làm báo cáo."),
     Screen("tax_categories", "Loại thuế GTGT", "tag", "acct.tax_category_list", min_scope="all", pinnable=False, group=G_SETUP,
-           actions=(A("acct.set_tax_category", style="primary"),)),
+           actions=(A("acct.set_tax_category", style="primary"),),
+           about="Các mức thuế GTGT công ty dùng khi xuất hoá đơn."),
 ), rank=90)
 # 0286: hoá đơn đã xuất — MỘT nguồn cho mọi công ty (chưa bật thuế: chỉ có số để đối soát; bật acct.vat_enabled: ghi sổ thuế đầu ra — 0165)
 m.screens("accounting", (
@@ -264,9 +275,11 @@ m.screens("accounting", (
            actions=(A("acct.record_invoice", "Ghi hoá đơn", style="primary"),),
            row_actions=(A("acct.set_invoice_number", "Điền / sửa số", bind={"invoice": "id"}, when={"state": ["missing"]}, style="primary"),
                         A("acct.adjust_invoice", "Điều chỉnh giảm", bind={"invoice": "id"}, when={"state": ["active"], "taxed": [True]}),
-                        A("acct.cancel_invoice", "Huỷ hoá đơn", bind={"invoice": "id"}, when={"state": ["active", "missing"]}, style="destructive"))),
+                        A("acct.cancel_invoice", "Huỷ hoá đơn", bind={"invoice": "id"}, when={"state": ["active", "missing"]}, style="destructive")),
+           about="Hoá đơn đã xuất và số thuế ghi theo hoá đơn. Bản hoá đơn thật vẫn nằm ở phần mềm hoá đơn điện tử."),
     Screen("vat_summary", "Tổng hợp thuế GTGT", "percent", "acct.vat_summary", min_scope="all", pinnable=False, group=G_BOOK,
-           tab_of="invoices", tab="Tổng hợp thuế"),
+           tab_of="invoices", tab="Tổng hợp thuế",
+           about="Thuế GTGT đầu ra của một kỳ, dùng khi lập tờ khai 01/GTGT."),
 ), rank=45)
 
 

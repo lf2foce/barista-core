@@ -1300,22 +1300,29 @@ USE_COST_SHARE = m.setting("use_cost_share", "Chi phí quảng cáo chia cho nhi
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("marketing", "Marketing", "megaphone.fill", (
     # rà màn 06/12/2026: 11 màn thành 4 mục có tab (hiệu quả · quảng cáo · tối ưu · đồng chi trả); chính sách quảng cáo sang Cài đặt
-    Screen("overview", "Hiệu quả quảng cáo", "chart.line.uptrend.xyaxis.circle.fill", "mkt.overview", tint="pink", tab="Hiệu quả"),
-    Screen("creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", tint="pink", feature=USE_ADS, tab_of="ads", tab="Mẫu ra khách"),
+    Screen("overview", "Hiệu quả quảng cáo", "chart.line.uptrend.xyaxis.circle.fill", "mkt.overview", tint="pink", tab="Hiệu quả",
+           about="Quảng cáo tốn bao nhiêu, ra bao nhiêu lead, mỗi lead giá bao nhiêu, so với kỳ trước."),
+    Screen("creatives", "Mẫu quảng cáo ra khách", "sparkles", "mkt.creatives", tint="pink", feature=USE_ADS, tab_of="ads", tab="Mẫu ra khách",
+           about="Mẫu quảng cáo nào ra khách thật, chi phí mỗi khách là bao nhiêu."),
     Screen("campaigns", "Chiến dịch", "megaphone.fill", "mkt.campaigns", tint="pink", tab_of="overview", tab="Chiến dịch",
-           actions=(A("mkt.upsert_campaign", style="primary"), A("mkt.record_spend"))),
+           actions=(A("mkt.upsert_campaign", style="primary"), A("mkt.record_spend")),
+           about="Từng chiến dịch quảng cáo: đã chi, số lead, chất lượng lead. Dùng để quyết định chạy tiếp hay dừng."),
     Screen("campaign_plans", "Gắn kế hoạch cho chiến dịch", "tag.fill", "mkt.campaign_plans", tint="pink", feature=USE_COST_SHARE, tab_of="overview", tab="Gắn kế hoạch",
            about="Chiến dịch chưa thuộc kế hoạch nào nhưng tên có mã kế hoạch ở đầu. Chọn một dòng rồi bấm “Gắn cả nhóm”.",
            needs_action=True, pinnable=False, actions=(A("mkt.tag_plan", "Gắn cho chiến dịch chọn tay"),),
            row_actions=(A("mkt.tag_plan", "Gắn cả nhóm", prefill={"plan_code": "plan"}, preset={"campaign_codes": []}, style="primary"),)),
     Screen("spend", "Chi phí theo ngày", "banknote.fill", "mkt.spend", tint="orange", actions=(A("mkt.record_spend", style="primary"),),
-           tab_of="overview", tab="Chi phí theo ngày"),
+           tab_of="overview", tab="Chi phí theo ngày",
+           about="Tiền quảng cáo đã chi từng ngày của từng chiến dịch. Nơi nhập hoặc đối chiếu chi phí."),
     Screen("ads", "Quảng cáo", "photo.on.rectangle", "mkt.ads", tint="pink", actions=(A("mkt.upsert_ad"), A("mkt.record_ad_day")), feature=USE_ADS,
-           tab="Quảng cáo"),
+           tab="Quảng cáo",
+           about="Từng mẫu quảng cáo và số liệu nền tảng báo về. Dùng để so mẫu nào hiệu quả."),
     Screen("cost_shares", "Đồng chi trả", "person.2.fill", "mkt.cost_shares", tint="orange", actions=(A("mkt.set_cost_share", style="primary"),), feature=USE_COST_SHARE,
-           tab="Thoả thuận"),
+           tab="Thoả thuận",
+           about="Thoả thuận chia tiền quảng cáo giữa các đội hoặc với đối tác."),
     Screen("cost_share_statement", "Bảng kê đồng chi trả", "doc.text.fill", "mkt.cost_share_statement", tint="orange", feature=USE_COST_SHARE,
-           tab_of="cost_shares", tab="Bảng kê"),
+           tab_of="cost_shares", tab="Bảng kê",
+           about="Mỗi bên phải góp bao nhiêu tiền quảng cáo trong kỳ."),
 ), order=20))
 
 

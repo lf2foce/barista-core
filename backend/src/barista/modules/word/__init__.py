@@ -1063,5 +1063,6 @@ def _studio_spec() -> dict[str, Any]:
 # "Văn bản & tài liệu" (khoá "docs"), ngay sau giấy tờ, trước kho tài liệu.
 # 23/12/2026: MỘT màn thay hai ("Sửa file Word" + "File Word đã mở" cùng là danh sách văn bản của tôi). Soạn mới ở màn "Soạn thảo".
 m.screens("docs", (
-    Screen("word_docs", "Văn bản Word", "doc.richtext", "word.home", tint="indigo", aliases=("word_list",)),
+    Screen("word_docs", "Văn bản Word", "doc.richtext", "word.home", tint="indigo", aliases=("word_list",),
+           about="Các tệp Word: tải lên, mở ra sửa, tìm lại."),
 ), rank=2)   # sau Kho tài liệu (0) và Giấy tờ (1) — thứ tự 23/11

@@ -713,7 +713,8 @@ DISCARD_ROW = tuple(A("papers.void", f["discard"], bind={"paper_id": "id"}, when
                     for k, f in FAMILIES.items())
 m.screens("docs", (
     # agent + văn bản: tự vẽ trọn khung; chỉ khi có gói cắm trình soạn văn bản mới (vd Văn bản Word) — không thì ẩn, phân hệ mở như thường
-    Screen("authoring", "Soạn thảo", "square.and.pencil", "papers.studio", full_frame=True, needs_plug="papers.studio_doc"),
+    Screen("authoring", "Soạn thảo", "square.and.pencil", "papers.studio", full_frame=True, needs_plug="papers.studio_doc",
+           about="Bắt đầu một văn bản mới từ mẫu của công ty."),
 ), rank=-3)
 # THỨ TỰ phân hệ (anh Anh 23/11, thay 0231): Soạn thảo (khi có trình soạn) → Kho tài liệu (màn chủ phân hệ, rank 0 — không có gói soạn thảo thì phân hệ là
 # "tải tài liệu lên rồi đọc", màn đầu là kho) → Giấy tờ & công văn → Văn bản Word
@@ -724,15 +725,18 @@ m.screens("docs", (
            # lối chính: trợ lý soạn (lệnh agent="allow", người cấp số); form gõ tay còn đó nhưng là lối phụ
            actions=(A("papers.draft_letter", "Tự soạn"),),
            ask=Ask("Nhờ trợ lý soạn công văn", "Soạn giúp công văn gửi … về việc … (dựa trên tài liệu trong Kho tài liệu nếu có): "),
-           row_actions=ISSUE_ROW + DISCARD_ROW, row_click="open", open=Open("papers.view", {"paper_id": "id"}, "Xem giấy tờ")),
+           row_actions=ISSUE_ROW + DISCARD_ROW, row_click="open", open=Open("papers.view", {"paper_id": "id"}, "Xem giấy tờ"),
+           about="Công văn, quyết định, hợp đồng: số hiệu, ngày, tình trạng ký."),
 ), rank=1)
 m.screens("work", (
     Screen("papers_pending", "Giấy chờ ban hành / phát hành", "checkmark.seal", "papers.pending", desk=Desk("decide", say=_attn_pending, rank=120),
-           row_actions=ISSUE_ROW, row_click="open", open=Open("papers.view", {"paper_id": "id"}, "Xem giấy")),
+           row_actions=ISSUE_ROW, row_click="open", open=Open("papers.view", {"paper_id": "id"}, "Xem giấy"),
+           about="Giấy tờ đã soạn xong, chờ bạn ban hành."),
 ), rank=55)
 m.screens("settings", (
     Screen("paper_settings", "Thông tin công ty trên giấy tờ", "building.columns", "papers.settings_view", group="Hồ sơ công ty", pinnable=False,
-           needs_action=True, actions=(A("papers.set_settings", style="primary"),)),
+           needs_action=True, actions=(A("papers.set_settings", style="primary"),),
+           about="Tên, địa chỉ, người ký in trên giấy tờ công ty."),
 ), rank=10)
 
 

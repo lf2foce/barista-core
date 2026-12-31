@@ -1928,6 +1928,7 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 m.workspace(Workspace(WORKSPACE, "App của tôi", "square.grid.3x3", (
-    Screen("apps", "Tất cả app", "square.grid.2x2", "apps.home", ask=Ask("Tạo app", "", mode="builder"), full_frame=True),
+    Screen("apps", "Tất cả app", "square.grid.2x2", "apps.home", ask=Ask("Tạo app", "", mode="builder"), full_frame=True,
+           about="Các màn bạn tự tạo cho riêng mình bằng cách nói với trợ lý."),
 ), order=95, phone=False))   # tạo / xem app trên iPhone ít dùng, màn nhỏ — để sau (anh chốt 05/11)
 m.personal_screens(WORKSPACE, "apps.screens")

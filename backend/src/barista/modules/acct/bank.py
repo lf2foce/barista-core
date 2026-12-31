@@ -870,16 +870,20 @@ async def payout_payables(ctx: Ctx, inp: PayoutRef) -> list[dict[str, Any]]:
 m.screens("accounting", (
     # rà màn 06/12/2026: bốn màn cùng đọc sao kê (acct.bank_lines) thành MỘT mục "Sao kê" có tab — mỗi tab vẫn là màn riêng (truy vấn, nút như cũ)
     Screen("cash_brief", "Tiền về hôm nay", "banknote.fill", "acct.cash_brief", tint="green", group=G_IN,
-           desk=Desk("watch", say=_say_cash, menu=True, rank=30), tab_of="cash_moves", tab="Tiền về hôm nay"),
-    Screen("cash_moves", "Sao kê", "arrow.left.arrow.right.circle", "acct.cash_moves", tint="teal", group=G_IN, tab="Theo tài khoản"),
+           desk=Desk("watch", say=_say_cash, menu=True, rank=30), tab_of="cash_moves", tab="Tiền về hôm nay",
+           about="Tiền vào tài khoản trong một ngày: từ ai, đã khớp khoản nào, dòng nào chưa rõ."),
+    Screen("cash_moves", "Sao kê", "arrow.left.arrow.right.circle", "acct.cash_moves", tint="teal", group=G_IN, tab="Theo tài khoản",
+           about="Tiền vào, tiền ra từng tài khoản ngân hàng trong kỳ và phần chưa đối soát."),
 ), rank=12)
 m.screens("accounting", (
     Screen("payout_checks", "Cảnh báo chi", "exclamationmark.shield", "acct.payout_checks", tint="red", group=G_OUT,
            desk=Desk("decide", say=_say_checks, input={"desk_only": True}, menu=True, rank=40, slow=True, doers_only=True),   # việc của kế toán; giám đốc xem ở "Đang theo dõi"
-           tab_of="payouts", tab="Cảnh báo chi"),
+           tab_of="payouts", tab="Cảnh báo chi",
+           about="Các khoản chi có dấu hiệu sai, xem trước khi tiền đi."),
     Screen("out_lines", "Tiền ra theo sao kê", "arrow.up.forward.square", "acct.out_lines", group=G_OUT, tab_of="cash_moves", tab="Tiền ra",
            row_actions=(A("acct.record_own_transfer", "Chuyển sang tài khoản khác của công ty", bind={"out_line_id": "id"}, when={"state": ["unmatched"]}),
-                        A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]}))),
+                        A("acct.ignore_out_line", "Bỏ qua (có lý do)", bind={"line_id": "id"}, when={"state": ["unmatched"]})),
+           about="Tiền đã ra khỏi ngân hàng và có lệnh chi đi kèm hay không."),
 ), rank=21)
 m.screens("settings", (
     Screen("bank_accounts", "Tài khoản ngân hàng", "building.columns", "acct.bank_accounts", group=G_SETUP, pinnable=False,
@@ -887,5 +891,6 @@ m.screens("settings", (
            row_actions=(A("acct.set_bank_account", "Sửa", bind={"code": "code"},
                           prefill={"label": "label", "bank": "bank", "account_no": "account_no", "entity_code": "entity", "col_date": "col_date",
                                    "col_credit": "col_credit", "col_debit": "col_debit", "col_signed": "col_signed", "col_memo": "col_memo",
-                                   "col_party": "col_party", "col_ref": "col_ref"}),)),
+                                   "col_party": "col_party", "col_ref": "col_ref"}),),
+           about="Tài khoản ngân hàng của công ty và mẫu tệp sao kê. Cần khai trước khi nạp sao kê."),
 ), rank=90)

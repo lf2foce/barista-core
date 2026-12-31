@@ -608,6 +608,8 @@ m.screens("work", (
            actions=(A("work.start", style="primary"),),
            row_actions=(A("work.ack", bind={"item_id": "id"}, when={"status": ["waiting"]}, style="primary"),
                         A("work.cancel", bind={"item_id": "id"}, when={"status": ["active", "waiting"]}, style="destructive")),
-           row_click="open", open=Open("work.view", {"item_id": "id"}, "Xem việc")),
-    Screen("work_outcomes", "Kết quả việc theo dõi", "chart.bar.doc.horizontal", "work.outcomes", tint="purple", min_scope="all"),
+           row_click="open", open=Open("work.view", {"item_id": "id"}, "Xem việc"),
+           about="Việc trợ lý đang theo dõi giúp bạn nhiều ngày."),
+    Screen("work_outcomes", "Kết quả việc theo dõi", "chart.bar.doc.horizontal", "work.outcomes", tint="purple", min_scope="all",
+           about="Trợ lý theo dõi bao nhiêu việc, xong được bao nhiêu."),
 ), rank=30)

@@ -416,5 +416,6 @@ m.screens("settings", (
                         A("connect.set_access", "Đổi quyền", bind={"app_id": "id"}, prefill={"grants": "grants", "events": "events",
                                                                                             "webhook_url": "webhook_url"}, when={"status": ["active"]}),
                         A("connect.rotate_secret", "Xoay khoá", bind={"app_id": "id"}, when={"status": ["active"]}),
-                        A("connect.revoke", "Thu hồi", bind={"app_id": "id"}, when={"status": ["active"]}, style="destructive"))),
+                        A("connect.revoke", "Thu hồi", bind={"app_id": "id"}, when={"status": ["active"]}, style="destructive")),
+           about="Các ứng dụng ngoài đang được phép vào dữ liệu công ty. Thu hồi ở đây."),
 ), rank=40)

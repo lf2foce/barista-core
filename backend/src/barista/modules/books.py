@@ -830,9 +830,11 @@ m.workspace(Workspace("books", "Sổ sách", "book.closed.fill", (
     Screen("periods", "Kỳ sổ sách", "calendar.circle.fill", "books.periods", tint="blue",
            row_actions=(A("books.create_request", "Gửi yêu cầu cho khách", bind={"period_id": "id"}, when={"status": ["open"]}, style="primary"),
                         A("books.add_filing", "Bổ sung nghĩa vụ", bind={"period_id": "id"}, when={"status": ["open"]})),
-           open=Open("flow.case", {"subject_kind": "subject_kind", "subject_id": "id"}, "Hồ sơ kỳ")),
+           open=Open("flow.case", {"subject_kind": "subject_kind", "subject_id": "id"}, "Hồ sơ kỳ"),
+           about="Công việc làm sổ từng tháng: đang tới bước nào, ai giữ, còn thiếu giấy tờ gì."),
     Screen("client_requests", "Yêu cầu gửi khách", "paperplane.fill", "asks.requests", tint="teal", actions=(A("books.create_request", style="primary"),),
-           open=Open("asks.request", {"once_link": "id"}, "Yêu cầu gửi khách")),
+           open=Open("asks.request", {"once_link": "id"}, "Yêu cầu gửi khách"),
+           about="Giấy tờ đang xin khách gửi, ai đã gửi, ai chưa."),
     Screen("filings", "Nghĩa vụ & hạn nộp", "checklist.checked", "books.filings", tint="orange",
            desk=Desk("do", say=lambda o: [_attn_filings(o), _attn_filings_2(o)], menu=True, rank=160),
            row_actions=(A("books.mark_filing", "Đã nộp", bind={"filing_id": "id"}, when={"status": ["pending"]}, style="primary"),
@@ -841,7 +843,8 @@ m.workspace(Workspace("books", "Sổ sách", "book.closed.fill", (
                           when={"status": ["filed", "not_required"]}),
                         A("books.reschedule_filing", "Điều chỉnh hạn", bind={"filing_id": "id", "expected_due_on": "due_on"},
                           prefill={"due_on": "due_on"}, when={"status": ["pending"]})),
-           open=Open("books.filing", {"filing_id": "id"}, "Lịch sử nghĩa vụ")),
+           open=Open("books.filing", {"filing_id": "id"}, "Lịch sử nghĩa vụ"),
+           about="Các tờ khai, báo cáo phải nộp và hạn nộp gần nhất."),
 ), order=60))
 # Cấu hình của Sổ sách (danh mục nghĩa vụ, bộ quy định, thiết lập dịch vụ) nằm ở Cài đặt › Sổ sách như mọi màn thiết lập khác
 m.screens("settings", (
@@ -850,7 +853,10 @@ m.screens("settings", (
            row_actions=(A("books.upsert_obligation", "Sửa", prefill={"code": "code", "label": "label", "cadence": "cadence", "due_months": "due_months",
                                                                     "due_day": "due_day", "active": "active",
                                                                     "holiday_rule": "holiday_rule", "holiday_calendar": "holiday_calendar"},
-                          when={"source": ["manual"]}),)),
-    Screen("regulation", "Bộ quy định", "building.columns", "books.regulation", group="Sổ sách", pinnable=False),
-    Screen("books_setup", "Thiết lập dịch vụ", "gearshape", "books.setup_view", group="Sổ sách", pinnable=False),
+                          when={"source": ["manual"]}),),
+           about="Danh sách loại tờ khai, báo cáo phải nộp và chu kỳ. Hệ thống dựa vào đây để nhắc hạn."),
+    Screen("regulation", "Bộ quy định", "building.columns", "books.regulation", group="Sổ sách", pinnable=False,
+           about="Luật, nghị định công ty đang theo và phiên bản đang áp dụng."),
+    Screen("books_setup", "Thiết lập dịch vụ", "gearshape", "books.setup_view", group="Sổ sách", pinnable=False,
+           about="Ai phụ trách sổ sách, ai soát xét, làm từ kỳ nào và theo bộ quy định nào. Khai một lần."),
 ), rank=62)

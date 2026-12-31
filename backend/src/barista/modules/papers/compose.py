@@ -1282,7 +1282,8 @@ m.screens("settings", (
            row_actions=(A("papers.publish_template", bind={"template_id": "id"}, when={"has_draft": [True]}, style="primary"),
                         A("papers.set_template_active", "Ngừng dùng", bind={"template_id": "id"}, preset={"active": False}, when={"state": ["draft", "published"]}),
                         A("papers.set_template_active", "Dùng lại", bind={"template_id": "id"}, preset={"active": True}, when={"state": ["off"]})),
-           open=Open("papers.template_view", {"template_id": "id"}, "Xem mẫu")),
+           open=Open("papers.template_view", {"template_id": "id"}, "Xem mẫu"),
+           about="Mẫu hợp đồng, biên bản, giấy tờ của công ty."),
 ), rank=60)   # màn THIẾT LẬP: ở phân hệ Cài đặt, nhóm "Văn bản" — không chiếm chỗ ở menu làm việc
 
 

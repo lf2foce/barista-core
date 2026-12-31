@@ -155,7 +155,11 @@ async def test_reads_are_counted_per_query_so_unused_screens_show_up_and_desk_ca
     by = {r["id"]: r for r in page["rows"]}
     assert by["accounting/receivables"]["reads"] == 2 and by["accounting/receivables"]["users"] == 1 and by["accounting/receivables"]["state"] == "used"
     assert by["accounting/payables"]["reads"] == 0 and by["accounting/payables"]["state"] == "unused"
-    assert [r["reads"] for r in page["rows"]] == sorted(r["reads"] for r in page["rows"])           # ít dùng nhất lên đầu
+    assert by["accounting/receivables"]["about"]                                                        # từ điển: mỗi màn nói mình để làm gì
+    said = [r["about"] for r in page["rows"]]
+    assert all(said) and len(set(said)) == len(said)                                                    # không màn nào thiếu câu, không hai màn chung một câu
+    unused = await q(admin, "core.screen_usage", show="unused")
+    assert {r["state"] for r in unused["rows"]} == {"unused"} and len(unused["rows"]) < len(page["rows"])
     assert next(k for k in page["kpis"] if k["label"] == "Chưa ai mở")["value"] >= 1
 
 

@@ -505,5 +505,6 @@ def _attn(o: Any) -> Line | None:
 
 
 m.screens("docs", (Screen("asks", "Yêu cầu gửi bên ngoài", "paperplane", "asks.requests", tint="teal", desk=Desk("watch", say=_attn, menu=True, rank=178),
-                          open=Open("asks.request", {"once_link": "id"}, "Yêu cầu gửi bên ngoài")),), rank=20)
+                          open=Open("asks.request", {"once_link": "id"}, "Yêu cầu gửi bên ngoài"),
+                          about="Những thứ đang xin người ngoài công ty gửi hoặc xác nhận."),), rank=20)
 

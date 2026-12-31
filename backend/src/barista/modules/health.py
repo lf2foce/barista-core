@@ -143,5 +143,6 @@ async def overview(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.screens("admin", (
-    Screen("health", "Sức khoẻ dữ liệu", "stethoscope", "health.overview", group="Hệ thống", min_scope="all"),
+    Screen("health", "Sức khoẻ dữ liệu", "stethoscope", "health.overview", group="Hệ thống", min_scope="all",
+           about="Dữ liệu nào thiếu, sai hoặc lâu chưa cập nhật khiến số báo cáo lệch."),
 ), rank=20)

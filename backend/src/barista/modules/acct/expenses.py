@@ -947,12 +947,15 @@ async def cost_object(ctx: Ctx, inp: CostObjectIn) -> dict[str, Any]:
 m.screens("accounting", (
     Screen("expenses", "Phiếu chi phí", "cart", "acct.expenses", tint="orange", min_scope="all", group=G_OUT,
            actions=(A("acct.record_expense", "Ghi phiếu chi phí", style="primary"),),
-           row_actions=(A("acct.cancel_expense", "Huỷ phiếu", bind={"bill_id": "id"}, when={"state": ["active"]}, style="destructive"),)),
+           row_actions=(A("acct.cancel_expense", "Huỷ phiếu", bind={"bill_id": "id"}, when={"state": ["active"]}, style="destructive"),),
+           about="Phiếu chi phí của công ty: mua gì, bao nhiêu, đã trả chưa."),
 ), rank=25)
 m.screens("accounting", (
-    Screen("pnl", "Kết quả kinh doanh", "chart.bar.doc.horizontal", "acct.pnl", tint="green", min_scope="all", group=G_REPORT),
+    Screen("pnl", "Kết quả kinh doanh", "chart.bar.doc.horizontal", "acct.pnl", tint="green", min_scope="all", group=G_REPORT,
+           about="Doanh thu trừ chi phí theo từng tháng, lấy từ sổ kế toán."),
 ), rank=70)
 m.screens("settings", (
     Screen("cost_objects", "Đối tượng tập hợp chi phí", "folder", "acct.cost_objects", min_scope="all", group=G_SETUP, feature=USE_COST_OBJECTS, pinnable=False,
-           actions=(A("acct.set_cost_object", style="primary"),)),
+           actions=(A("acct.set_cost_object", style="primary"),),
+           about="Chi phí gom theo gì, ví dụ dự án hoặc chi nhánh."),
 ), rank=90)

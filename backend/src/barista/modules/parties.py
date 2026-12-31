@@ -1749,7 +1749,7 @@ m.screens(
             actions=(A("parties.create", style="primary"),),
             row_actions=(A("parties.update", "Sửa", bind={"party_id": "id"}, prefill={"display_name": "display_name", "active": "active", "listed": "listed"}),),
             row_click="open", open=Open("parties.person", {"party_id": "id"}, "Thông tin người"),
-        ),
+               about="Cộng tác viên, đại lý, nhà cung cấp và những người ngoài công ty có nhận hoặc trả tiền."),
         Screen(
             "party_duplicates",
             "Người nghi trùng",
@@ -1761,7 +1761,7 @@ m.screens(
             tab_of="parties", tab="Nghi trùng",
             row_actions=(A("parties.merge", "Gộp", bind={"party_id": "party_id", "into_party_id": "other_party_id"}, style="primary"),
                          A("parties.dismiss_candidate", "Không trùng", bind={"candidate_id": "id"})),
-        ),
+               about="Những hồ sơ có vẻ là cùng một người, xem rồi gộp."),
     ),
     rank=90,
 )

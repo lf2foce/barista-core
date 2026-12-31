@@ -199,8 +199,8 @@ export function ScreenView({
   const head = useFrameHead();
   const tools = head?.tools ?? null;
   // tiêu đề server gửi mang kỳ / phạm vi ("Sổ giao dịch · năm 2026") ⇒ phần riêng thành phụ đề đầu thẻ (trước đây bị bỏ, chỉ hiện tên menu)
-  // phụ đề: phần riêng của tiêu đề server (kỳ / phạm vi); không có ⇒ câu "màn này để làm gì" (G1) — người mở màn lần đầu biết mình đang ở đâu
-  useFrameSub(tools ? head : null, (table ? titleTail(table.title, spec.title) : null) ?? spec.about ?? null);
+  // phụ đề: phần riêng của tiêu đề server (kỳ / phạm vi). Câu "màn này để làm gì" (`about`) nằm ở Từ điển màn hình và lúc màn trống, không đứng dưới mọi tên màn
+  useFrameSub(tools ? head : null, table ? titleTail(table.title, spec.title) : null);
   const renderFilter = (f: FieldSpec) => (
     <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} />
   );
@@ -303,11 +303,11 @@ export function ScreenView({
   const open = full && !flush && !selfFramed && (!page || page.kind === "table");
   const actsUp = open && primary.length === 0 && !panel;
   const bar = !dash && !inHead && !flush && !selfFramed && !actsUp && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
-  // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
-  const excelAt: "row" | "head" | "bar" | "up" = actsUp ? "up" : (!table && !cardExport) || table?.views ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   // góc nhìn của CÙNG các dòng; chỉ một góc thì không có gì để chọn
   const alt = [...(table?.views?.board ? [{ key: "board", title: "Kanban" }] : []), ...(table?.views?.calendar ? [{ key: "calendar", title: "Lịch" }] : []),
                ...(table?.views?.timeline ? [{ key: "timeline", title: "Dòng thời gian" }] : [])];
+  // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
+  const excelAt: "row" | "head" | "bar" | "up" = actsUp ? "up" : (!table && !cardExport) || (alt.length > 0 && !bar) ? "row" : tools && (inHead || !bar) ? "head" : bar ? "bar" : "row";
   const views = alt.length ? [{ key: "table", title: table?.views?.rows ? "Danh sách" : "Bảng" }, ...alt] : [];
   const viewPick = views.length ? <Segmented label="Góc nhìn" size={open ? "md" : "sm"} value={mode} onChange={setMode} items={views} /> : null;
   const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
@@ -333,6 +333,7 @@ export function ScreenView({
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {tools || flush || actsUp ? null : askEl}
           {inHead || flush || actsUp ? null : actionEls}
+          {excelAt === "bar" && !open ? viewPick : null}
           {excelAt === "bar" ? exportButton : null}
         </div>
       </div>

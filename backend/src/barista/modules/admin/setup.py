@@ -1,10 +1,11 @@
 """Thiết lập từng gói theo câu trả lời của chính công ty (ADR 0300). Chỉ tạo phương án riêng."""
 import json
+from collections import Counter
 from typing import Any
 from uuid import UUID
 
 from barista.api import Conflict, Ctx, Denied, Input, Invalid, NoInput, NotFound, Prep, field, ui
-from barista.kernel import ai, company_settings, config_bundle, executor, registry
+from barista.kernel import ai, company_settings, config_bundle, executor, pack_art, registry
 from barista.kernel.guided_skills import REASONS, Preview, Proposal, cards, mine, save_preview
 from barista.kernel.principal import Principal
 from barista.modules.admin.base import ACTION_LABEL, SCOPE_LABEL, m
@@ -45,18 +46,29 @@ def _version(rows: dict[str, Row]) -> str:
     return config_bundle.version({"questions": [{k: r[k] for k in ("key", "choices", "options", "current", "command", "scheduled") if k in r} for r in rows.values()]})
 
 
+class SetupPack(Input):
+    pack: str = field("Gói", max_length=100, hidden=True)
+
+
 @m.query("company_setup", resource="core.admin", action="manage", title="Thiết lập theo gói", agent="deny")
 async def company_setup(ctx: Ctx, inp: NoInput) -> Row:
+    """Mỗi gói một dòng; câu hỏi của gói nằm ở trang mở ra từ dòng đó (31/12/2026: trước đây mọi câu của mọi gói bày hết ra một màn)."""
     _human(ctx.p)
     page = await ctx.call("admin.config_questions")
-    blocks = []
-    for pack in dict.fromkeys(r["pack"] for r in page["rows"]):
-        rows = _sheet(page, pack)
-        blocks.append(ui.b_callout("default", registry.pack_title(pack), facts=[r["ask"] for r in rows.values()],
-                                   actions=[ui.act("admin.design_setup", "Trả lời để xem đề xuất", {"pack": pack})]))
-    blocks.extend(await cards(ctx))
-    return ui.card("Thiết lập theo gói", blocks,
-                   subtitle="Chọn gói rồi mô tả cách công ty làm việc. Xem lại từng đề xuất trước khi quyết định.")
+    count = Counter(r["pack"] for r in page["rows"])
+    items = [{"title": registry.pack_title(pack), "subtitle": f"{n} câu hỏi", "module": registry.pack_module(pack), **pack_art.image(pack),
+              "open": {"query": "admin.setup_pack", "input": {"pack": pack}}} for pack, n in count.items()]
+    return ui.card("Thiết lập theo gói", [ui.b_tiles(items, style="rows"), *await cards(ctx)], subtitle="Chọn gói rồi mô tả cách công ty làm việc.")
+
+
+@m.query("setup_pack", resource="core.admin", action="manage", title="Câu hỏi của gói", agent="deny")
+async def setup_pack(ctx: Ctx, inp: SetupPack) -> Row:
+    _human(ctx.p)
+    rows = _sheet(await ctx.call("admin.config_questions"), inp.pack)
+    return ui.card(registry.pack_title(inp.pack), [
+        ui.b_callout("default", "Công ty mình thế nào?", facts=[r["ask"] for r in rows.values()],
+                     actions=[ui.act("admin.design_setup", "Trả lời để xem đề xuất", {"pack": inp.pack}, style="primary")]),
+    ], subtitle="Trả lời phần đã rõ. Đề xuất chỉ áp dụng khi bạn xác nhận từng mục.")
 
 
 async def prepare(prep: Prep, inp: Interview) -> Row:

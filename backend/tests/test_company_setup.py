@@ -22,10 +22,13 @@ async def test_setup_only_suggests_for_current_company_and_requires_a_real_confi
     admin, tech, staff = await _tenant()
     other, _, _ = await _tenant()
     home = await q(admin, "admin.company_setup")
-    assert any(a["preset"] == {"pack": "crm"} for b in home["blocks"] for a in b.get("actions", []))
+    assert {"query": "admin.setup_pack", "input": {"pack": "crm"}} in [i.get("open") for b in home["blocks"] for i in b.get("items", [])]
+    one = await q(admin, "admin.setup_pack", pack="crm")
+    assert [a["preset"] for b in one["blocks"] for a in b.get("actions", [])] == [{"pack": "crm"}]
+    assert not (await executor.query(staff, "admin.setup_pack", {"pack": "crm"})).ok and not (await executor.query(admin, "admin.setup_pack", {"pack": "missing"})).ok
     assert any(s["key"] == "company_setup" and s["tab_of"] == "settings"
                for w in manifest(admin, "Thử")["workspaces"] for s in w["screens"])
-    assert all(registry.OPS[n].agent == "deny" for n in ("admin.design_setup", "admin.setup_preview", "admin.company_setup"))
+    assert all(registry.OPS[n].agent == "deny" for n in ("admin.design_setup", "admin.setup_preview", "admin.company_setup", "admin.setup_pack"))
     rows = [r for r in (await q(admin, "admin.config_questions"))["rows"] if r["pack"] == "crm"]
     target = rows[0]
     decision = "off" if target["current"] == "on" else "on"

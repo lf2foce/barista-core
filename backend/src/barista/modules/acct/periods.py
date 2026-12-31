@@ -710,9 +710,11 @@ m.screens("accounting", (
     Screen("periods", "Kỳ kế toán", "lock.fill", "acct.periods", min_scope="all", group=G_BOOK, tab="Khoá kỳ", desk=Desk("do", say=_say, menu=True, rank=60, doers_only=True),
            actions=(A("acct.lock_period", "Khoá kỳ", style="primary"), A("acct.reopen_period", "Xin mở lại kỳ")),
            row_actions=(A("acct.lock_period", "Khoá kỳ", bind={"entity_code": "entity_code"}, style="primary"),
-                        A("acct.reopen_period", "Xin mở lại", bind={"entity_code": "entity_code"}))),
+                        A("acct.reopen_period", "Xin mở lại", bind={"entity_code": "entity_code"})),
+           about="Từng tháng của sổ kế toán đang mở hay đã khoá. Khoá rồi thì không ai sửa được số tháng đó."),
     Screen("opening_batches", "Số dư đầu kỳ", "tray.and.arrow.down", "acct.opening_batches", min_scope="all", group=G_BOOK, tab_of="periods", tab="Số dư đầu kỳ",
            actions=(A("acct.add_opening_line", "Nhập dòng đầu kỳ", style="primary"), A("acct.open_balances", "Ghi lô đầu kỳ"),
                     A("acct.discard_opening_lines", "Bỏ bản nháp")),
-           row_actions=(A("acct.reverse_opening_batch", "Đảo lô", bind={"batch": "code"}, when={"status": ["posted"]}, style="destructive"),)),
+           row_actions=(A("acct.reverse_opening_batch", "Đảo lô", bind={"batch": "code"}, when={"status": ["posted"]}, style="destructive"),),
+           about="Nhập số dư lúc bắt đầu dùng hệ thống. Thường chỉ dùng một lần."),
 ), rank=45)

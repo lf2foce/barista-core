@@ -726,5 +726,6 @@ m.screens("settings", (
                         A("connectors.set_status", "Tạm dừng", bind={"connection_id": "id"}, preset={"status": "paused"}, when={"status": ["active"]}),
                         A("connectors.set_status", "Chạy lại", bind={"connection_id": "id"}, preset={"status": "active"}, when={"status": ["paused"]}),
                         A("connectors.set_mode", bind={"connection_id": "id"}, prefill={"mode": "mode"}),
-                        A("connectors.remove", bind={"connection_id": "id"}, style="destructive"))),
+                        A("connectors.remove", bind={"connection_id": "id"}, style="destructive")),
+           about="Nối hệ thống khác vào Barista để lấy dữ liệu."),
 ), rank=14)

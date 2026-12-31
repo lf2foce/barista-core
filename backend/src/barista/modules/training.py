@@ -508,12 +508,15 @@ async def progress(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("training", "Đào tạo", "graduationcap.fill", (
     Screen("my_training", "Bài đào tạo của tôi", "graduationcap", "training.my", row_click="open", open=Open("training.take", {"assignment_id": "id"}, "Học & làm bài"),
-           desk=Desk("do", rank=150)),
-    Screen("training_progress", "Tiến độ đào tạo", "chart.bar.xaxis", "training.progress", min_scope="team"),
+           desk=Desk("do", rank=150),
+           about="Bài học được giao cho bạn."),
+    Screen("training_progress", "Tiến độ đào tạo", "chart.bar.xaxis", "training.progress", min_scope="team",
+           about="Ai đã học xong, ai chưa đạt, ai quá hạn."),
     Screen("courses", "Khoá học", "books.vertical", "training.courses", actions=(A("training.upsert_course", style="primary"),),
            row_actions=(A("training.add_lesson", "Thêm bài học", bind={"course_code": "code"}),
                         A("training.generate_questions", "Trợ lý soạn câu hỏi", bind={"course_code": "code"}),
                         A("training.publish_course", "Đưa vào dùng", bind={"code": "code"}, when={"status": ["draft"]}, style="primary"),
                         A("training.assign", "Giao bài", bind={"course_code": "code"}, when={"status": ["published"]}, style="primary")),
-           open=Open("training.course", {"code": "code"}, "Soạn khoá học")),
+           open=Open("training.course", {"code": "code"}, "Soạn khoá học"),
+           about="Các khoá học nội bộ và bài kiểm tra. Nơi soạn và giao bài."),
 ), order=40))

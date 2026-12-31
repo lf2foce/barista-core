@@ -970,13 +970,17 @@ m.screens("marketing", (
         A("mkt.set_ad_budget", "Giảm ngân sách ngày", bind=_bind, prefill={"daily_budget": "proposed_budget"}, when={"proposal": ["cut"]}, style="primary"),
         A("mkt.record_ad_manual", "Đã làm tay", bind=_bind, prefill={"action": "manual_action", "daily_budget": "proposed_budget"},
           when={"has_object": [True], "state": ["open"]}),
-        A("mkt.dismiss_ad_finding", "Bỏ qua", bind={"finding_id": "id"}, when={"state": ["open"]}))),
+        A("mkt.dismiss_ad_finding", "Bỏ qua", bind={"finding_id": "id"}, when={"state": ["open"]})),
+           about="Những quảng cáo hệ thống thấy nên dừng, giảm hoặc tăng, kèm số."),
     Screen("ad_changes", "Sổ thay đổi quảng cáo", "list.bullet.rectangle", "mkt.ad_changes", tint="gray", feature=USE_ADS,
-           tab_of="ad_findings", tab="Sổ thay đổi"),
+           tab_of="ad_findings", tab="Sổ thay đổi",
+           about="Ai đã đổi gì trên tài khoản quảng cáo, lúc nào, kênh đã nhận chưa."),
     Screen("ad_conversions", "Chuyển đổi gửi về kênh", "arrow.up.forward.square", "mkt.ad_conversions", tint="gray", feature=USE_ADS,
-           tab_of="ad_findings", tab="Chuyển đổi gửi về kênh"),
+           tab_of="ad_findings", tab="Chuyển đổi gửi về kênh",
+           about="Kết quả bán gửi ngược về Facebook, Google để quảng cáo tìm đúng khách hơn."),
 ), rank=40)
 # chính sách quảng cáo là THIẾT LẬP (khai một lần) ⇒ Cài đặt › Marketing (rà màn 06/12/2026); khoá màn giữ nguyên nên ghim cũ vẫn mở được
 m.screens("settings", (
-    Screen("ad_policy", "Chính sách quảng cáo", "slider.horizontal.3", "mkt.ad_policy_page", tint="gray", group="Marketing", pinnable=False),
+    Screen("ad_policy", "Chính sách quảng cáo", "slider.horizontal.3", "mkt.ad_policy_page", tint="gray", group="Marketing", pinnable=False,
+           about="Giới hạn khi hệ thống đề xuất đổi quảng cáo: tối đa bao nhiêu tiền, ai duyệt."),
 ), rank=40)

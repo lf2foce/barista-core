@@ -1255,8 +1255,10 @@ async def settings_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                    subtitle="Dịch vụ gọi của chính công ty", icon="video", actions=[ui.act("meet.configure", "Đặt link phòng", {"room_url": url} if ctx.p.via != "agent" else {})])
 
 
-m.screens("work", (Screen("meet_calls", "Cuộc gọi", "video", "meet.calls", tint="teal", row_click="open", open=Open("meet.call", {"call_id": "id"}, "Cuộc gọi")),), rank=15)
-m.screens("settings", (Screen("meet_settings", "Gọi video", "video", "meet.settings", tint="gray", group="Gói & kết nối", pinnable=False),), rank=60)
+m.screens("work", (Screen("meet_calls", "Cuộc gọi", "video", "meet.calls", tint="teal", row_click="open", open=Open("meet.call", {"call_id": "id"}, "Cuộc gọi"),
+                          about="Các cuộc gọi đã diễn ra và nội dung ghi lại."),), rank=15)
+m.screens("settings", (Screen("meet_settings", "Gọi video", "video", "meet.settings", tint="gray", group="Gói & kết nối", pinnable=False,
+                              about="Nối dịch vụ gọi video. Khai một lần."),), rank=60)
 
 
 

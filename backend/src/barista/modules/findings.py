@@ -223,7 +223,8 @@ async def digest(ctx: Ctx, inp: DigestIn) -> dict[str, Any]:
 
 
 m.workspace(Workspace("parallel", "Chạy song song", "arrow.triangle.branch", (
-    Screen("overview", "Báo cáo chạy song song", "chart.bar.doc.horizontal", "findings.overview", tint="orange", min_scope="all"),), order=26))
+    Screen("overview", "Báo cáo chạy song song", "chart.bar.doc.horizontal", "findings.overview", tint="orange", min_scope="all",
+           about="Barista bắt được gì trong lúc chạy cùng hệ thống cũ: tiền quảng cáo không ra khách, việc chưa ai nhận, dữ liệu trùng, chia lệch."),), order=26))
 
 
 # ── Xuất cho hội đồng quản trị: công thức ``compose.brochure`` (0224) — mọi con số là ảnh chụp các truy vấn dưới đây, chạy bằng quyền người soạn ──

@@ -171,6 +171,7 @@ def rows_view(title: str, *, note: str = "", group: str = "", who: str = "", pro
 def board_view(by: str, title: str, subtitle: str = "", move: dict[str, Any] | None = None) -> dict[str, Any]:
     """Kanban theo cột ``by`` (cột badge có ``labels`` — thứ tự nhãn là thứ tự cột). ``move`` = ``{command, id_key, column_key,
     form_columns?}`` như khối board: kéo thẻ sang cột = CHẠY LỆNH đó (server kiểm quyền / luật như mọi lệnh); không có ``move`` ⇒ chỉ xem.
+    CHỈ khai cho màn mà người ta đẩy việc qua từng bước (vd khách theo giai đoạn). Trạng thái do nơi khác quyết (tiền về, có duyệt) thì ô lọc Trạng thái là đủ.
     Đừng khai ``move`` cho cột mà đổi trạng thái không phải một lệnh (vd "đã ký" là cả một bước có duyệt)."""
     return {"by": by, "title": title, "subtitle": subtitle, **({"move": move} if move else {})}
 

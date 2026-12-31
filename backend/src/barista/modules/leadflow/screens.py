@@ -53,15 +53,19 @@ def _attn_mine(o: Any) -> list[Line | None]:
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.screens("sales", (
     Screen("leadflow", "Chia lead & hạn gọi", "arrow.triangle.branch", "leadflow.overview", group="Khách hàng", tint="blue", tab="Chia lead",
-           desk=Desk("decide", say=lambda o: [_attn_overview(o), _attn_grace(o), _attn_overview_2(o), _attn_returned(o)], menu=True, rank=40)),
+           desk=Desk("decide", say=lambda o: [_attn_overview(o), _attn_grace(o), _attn_overview_2(o), _attn_returned(o)], menu=True, rank=40),
+           about="Lead đang chờ ai gọi, ai sắp quá hạn, ai bị thu hồi. Trưởng nhóm mở để đôn đốc."),
     Screen("lead_queue", "Lead chờ chia", "tray.and.arrow.down.fill", "leadflow.queue", group="Khách hàng", tint="indigo", min_scope="team",
-           desk=Desk("decide", say=_attn_queue, team_only=True, menu=True, rank=50), tab="Chờ chia"),
+           desk=Desk("decide", say=_attn_queue, team_only=True, menu=True, rank=50), tab="Chờ chia",
+           about="Lead mới chưa có người nhận, kèm gợi ý giao cho ai. Trưởng nhóm hoặc điều phối mở để chia."),
     Screen("lead_junk", "Lead rác", "trash", "leadflow.junked", group="Khách hàng", min_scope="team", tab_of="lead_queue", tab="Lead rác", pinnable=False,
            about="Lead đã bị loại vì số ảo, trùng hoặc lead thử; loại nhầm thì đưa lại hàng chờ ở đây.",
            row_actions=(A("leadflow.unjunk", "Đưa lại hàng chờ", bind={"lead_id": "id"}),)),
-    Screen("lead_mine", "Lead của tôi — hạn liên hệ", "timer", "leadflow.mine", group="Khách hàng", tint="orange", max_scope="own", desk=Desk("do", say=_attn_mine, rank=35)),
+    Screen("lead_mine", "Lead của tôi — hạn liên hệ", "timer", "leadflow.mine", group="Khách hàng", tint="orange", max_scope="own", desk=Desk("do", say=_attn_mine, rank=35),
+           about="Lead mới giao cho bạn và còn bao lâu để gọi."),
     Screen("lead_scorecard", "Phản hồi lead theo người", "chart.bar.xaxis", "leadflow.scorecard", group="Khách hàng", min_scope="team",
-           tab_of="leadflow", tab="Phản hồi theo người"),
+           tab_of="leadflow", tab="Phản hồi theo người",
+           about="Mỗi sale nhận bao nhiêu lead, gọi đúng hạn được mấy phần trăm."),
 ), rank=10)
 
 # Người phụ trách chiến dịch chia lead của chiến dịch mình (0294) — chỉ khi công ty bật
@@ -75,5 +79,6 @@ m.screens("settings", (
     Screen("lead_policy", "Lead đi đâu", "signpost.right", "leadflow.policy", needs_action=True, group="Sales", pinnable=False,
            about="Luật chia lead: lead của nguồn, kế hoạch nào thì ai nhận, gọi trong bao lâu, quá hạn thì thu hồi thế nào.", actions=(A("leadflow.set_rule", style="primary"),)),
     Screen("lead_members", "Thành viên [[offering|l]]", "person.3", "leadflow.members", needs_action=True, group="Sales", pinnable=False,
-           actions=(A("leadflow.set_member", style="primary"),)),
+           actions=(A("leadflow.set_member", style="primary"),),
+           about="Ai được nhận lead của [[offering|l]] nào, mức ưu tiên và có đang nhận được không."),
 ), rank=31)

@@ -382,12 +382,14 @@ def _attn_review(o: Any) -> Line | None:
 m.workspace(Workspace("account", "Tài khoản", "person.crop.circle", (
     Screen("memory", "Trí nhớ của trợ lý", "brain.head.profile", "memory.items", tint="pink", pinnable=False,
            actions=(A("memory.remember", style="primary"),),
-           row_actions=(A("memory.forget", bind={"memory_id": "id"}, style="destructive"),)),
+           row_actions=(A("memory.forget", bind={"memory_id": "id"}, style="destructive"),),
+           about="Những điều trợ lý đang nhớ về bạn và công ty. Xoá được điều sai."),
 ), order=99))
 m.screens("work", (
     Screen("memory_review", "Trí nhớ cần xem lại", "clock.arrow.circlepath", "memory.review", tint="pink", desk=Desk("decide", say=_attn_review, rank=170),
            row_actions=(A("memory.keep", bind={"memory_id": "id"}),
                         A("memory.remember", "Chuyển thành trí nhớ chung", bind={"replaces": "id"}, prefill={"text": "text", "kind": "kind"},
                           preset={"scope": "company"}, when={"scope": ["person"]}),
-                        A("memory.forget", bind={"memory_id": "id"}, style="destructive"))),
+                        A("memory.forget", bind={"memory_id": "id"}, style="destructive")),
+           about="Điều trợ lý nhớ đã lâu, cần bạn xem còn đúng không."),
 ), rank=60)

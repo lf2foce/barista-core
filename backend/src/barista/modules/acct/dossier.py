@@ -611,11 +611,13 @@ m.screens("accounting", (
     Screen("discrepancies", "Khoản lệch", "exclamationmark.triangle", "acct.dossiers", tint="red", min_scope="all", group=G_IN, tab_of="reconcile", tab="Khoản lệch",
            desk=Desk("decide", say=_say_dossiers, menu=True, rank=25), open=Open("acct.dossier", {"code": "code"}, "Hồ sơ khoản lệch"), row_click="open",
            row_actions=(A("acct.refresh_dossier", "Làm mới", bind={"code": "code"}, when={"state": ["open"]}),
-                        A("acct.dismiss_dossier", "Đóng hồ sơ", bind={"code": "code"}, when={"state": ["open"]}))),
+                        A("acct.dismiss_dossier", "Đóng hồ sơ", bind={"code": "code"}, when={"state": ["open"]})),
+           about="Từng khoản tiền về không khớp công nợ, ai đang xử lý."),
 ), rank=22)
 m.screens("settings", (
     Screen("discrepancy_rules", "Luật phân công khoản lệch", "person.badge.key", "acct.discrepancy_rules", min_scope="all", pinnable=False,
-           group=G_SETUP, actions=(A("acct.set_discrepancy_rule", style="primary"),)),
+           group=G_SETUP, actions=(A("acct.set_discrepancy_rule", style="primary"),),
+           about="Tiền về bị lệch thì giao cho ai xử lý, trong mấy ngày."),
 ), rank=90)
 
 

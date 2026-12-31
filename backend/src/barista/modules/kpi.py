@@ -510,12 +510,14 @@ async def set_policy(ctx: Ctx, inp: PolicyIn) -> dict[str, Any]:
 # Phân hệ RIÊNG (0124): KPI không còn là màn góp vào "Kinh doanh" (phân hệ của gói Khách hàng) — công ty không dùng Khách hàng vẫn có KPI.
 m.workspace(Workspace("kpi", "KPI & xếp hạng", "target", (
     Screen("kpi_mine", "KPI của tôi", "target", "kpi.mine", tint="indigo",
-           desk=Desk("watch", say=_attn_mine, menu=True, rank=40)),
+           desk=Desk("watch", say=_attn_mine, menu=True, rank=40),
+           about="Chỉ tiêu tháng của bạn: đạt bao nhiêu, còn thiếu bao nhiêu, đứng thứ mấy."),
     Screen("kpi_board", "KPI đội", "chart.bar.xaxis", "kpi.board", tint="indigo", min_scope="team",
            about="Theo dõi chỉ tiêu tháng của người và đội bạn quản lý: ai đạt, ai đang chậm; hết tháng thì chốt số để tính thưởng.",
            desk=Desk("watch", say=_attn_board, menu=True, team_only=True, rank=41),
            actions=(A("kpi.set_target", style="primary"), A("kpi.copy_targets"), A("kpi.close_period"), A("kpi.set_policy"))),
-    Screen("kpi_ranking", "Xếp hạng KPI", "trophy.fill", "kpi.ranking", tint="yellow"),
+    Screen("kpi_ranking", "Xếp hạng KPI", "trophy.fill", "kpi.ranking", tint="yellow",
+           about="So mức hoàn thành chỉ tiêu tháng giữa mọi người."),
 ), order=25))
 
 

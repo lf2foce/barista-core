@@ -1460,13 +1460,16 @@ m.workspace(Workspace("schedule", "Lịch làm việc", "calendar", (
     # ghim / bộ menu theo vai không đổi; bảng "Lịch tuần" (schedule.week) vẫn là truy vấn cho trợ lý / xuất Excel.
     # MỘT cách tạo lịch (rà UI 21/11): nút "Thêm lịch" của khối lịch (ô nổi → "Thêm chi tiết…" mở form đầy đủ) + ô gõ câu máy điền hộ — bỏ nút "Đặt lịch chi tiết" trùng việc
     # TRỌN KHUNG (rà UI 22/11): vào "Lịch làm việc" là ra lịch luôn như Trợ lý — không cột danh sách màn; các màn khác ở menu tên màn đầu khung
-    Screen("schedule_week", "Lịch", "calendar", "schedule.calendar", tint="orange", full_frame=True),
+    Screen("schedule_week", "Lịch", "calendar", "schedule.calendar", tint="orange", full_frame=True,
+           about="Lịch họp, lịch hẹn khách và lịch bận của mọi người. Dùng để đặt lịch và tìm giờ trống."),
     Screen("schedule_time", "Tìm giờ cho nhiều người", "clock.badge.checkmark", "schedule.find_time", tint="green", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.create"),),
            row_actions=(A("schedule.create", "Đặt giờ này", prefill={"day": "day", "start": "start", "end": "end", "attendee_emails": "attendee_emails",
-                                                                      "resource_ids": "resource_ids"}),)),
+                                                                      "resource_ids": "resource_ids"}),),
+           about="Tìm khung giờ mà mọi người cần họp đều rảnh."),
     Screen("schedule_agenda", "Lịch của tôi", "calendar.badge.clock", "schedule.my_agenda", tint="orange",
-           row_click="open", open=Open("schedule.event", {"event_id": "id"}, "Xem lịch"), desk=Desk("do", say=_say_today, rank=30)),
+           row_click="open", open=Open("schedule.event", {"event_id": "id"}, "Xem lịch"), desk=Desk("do", say=_say_today, rank=30),
+           about="Những lịch có tên bạn trong các ngày tới."),
     Screen("schedule_outside", "Lịch Google, Outlook", "arrow.triangle.2.circlepath", "schedule.outside", tint="teal", pinnable=False,
            about="Xem lịch Barista ở điện thoại của bạn, và cho đồng nghiệp biết giờ bạn bận ở lịch riêng."),
 ), order=45))
@@ -1477,10 +1480,12 @@ m.screens("settings", (
                           prefill={"name": "name", "nature": "nature", "kind": "kind", "tags": "tags", "capacity": "capacity", "slots": "slots", "team_code": "team_code",
                                    "user_email": "user_email", "party_id": "party_id", "note": "note", "active": "active"}),
                         A("schedule.set_availability", "Giờ rảnh", bind={"resource_id": "id"})),
-           open=Open("schedule.resource", {"resource_id": "id"}, "Xem")),
+           open=Open("schedule.resource", {"resource_id": "id"}, "Xem"),
+           about="Người và phòng có thể đặt lịch, giờ làm của từng nơi."),
     Screen("schedule_kinds", "Loại lịch", "tag", "schedule.kinds", tint="blue", group="Lịch làm việc", needs_action=True, feature=USE_RESOURCES, pinnable=False,
            actions=(A("schedule.save_kind", style="primary"),),
-           row_actions=(A("schedule.save_kind", "Sửa", prefill={"key": "key", "label": "label", "active": "active", "sort": "sort", "tone": "tone"}),)),
+           row_actions=(A("schedule.save_kind", "Sửa", prefill={"key": "key", "label": "label", "active": "active", "sort": "sort", "tone": "tone"}),),
+           about="Các loại lịch, ví dụ hẹn khách, họp, tập huấn."),
 ), rank=45)
 
 

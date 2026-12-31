@@ -622,7 +622,8 @@ _ROW_ACTIONS = (A("hr.verify_credentials", "Xác nhận", bind={"credential_id":
 
 m.workspace(Workspace("hr", "Nhân sự", "person.text.rectangle.fill", (
     Screen("hr_my_credentials", "Chứng chỉ của tôi", "checkmark.seal", "hr.my_credentials", tint="blue",
-           desk=Desk("watch", say=_say_mine, menu=True, rank=70)),
+           desk=Desk("watch", say=_say_mine, menu=True, rank=70),
+           about="Chứng chỉ của chính bạn và ngày hết hạn."),
     # MỘT màn cho mọi phạm vi (gộp màn "Chứng chỉ của đội" — cùng truy vấn, chỉ khác phạm vi, 24/11/2026): truy vấn đã chỉ trả người trong phạm vi người xem;
     # nút ghi / xác nhận tự ẩn với ai không chạy được lệnh. Khoá cũ giữ ở ``aliases`` để ghim đã lưu vẫn mở được.
     Screen("hr_credentials", "Chứng chỉ nhân sự", "checkmark.seal.fill", "hr.credentials", tint="indigo", min_scope="team", aliases=("hr_team_credentials",),
@@ -636,5 +637,6 @@ m.screens("settings", (
            row_actions=(A("hr.save_credential_kind", "Sửa", prefill={"key": "key", "name": "name", "issuer_hint": "issuer_hint", "expires": "expires",
                                                                      "validity_months": "validity_months", "remind_days": "remind_days",
                                                                      "required_roles": "required_roles", "required_teams": "required_teams",
-                                                                     "active": "active"}),)),
+                                                                     "active": "active"}),),
+           about="Các loại chứng chỉ cần theo dõi hạn."),
 ), rank=46)

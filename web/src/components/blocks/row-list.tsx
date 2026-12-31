@@ -53,16 +53,16 @@ function OneRow({ r, view, due, onOpen }: { r: Row; view: RowsViewSpec; due: str
     <>
       <span className="min-w-0 flex-1 basis-full @min-[640px]:basis-0">
         <span className="block truncate text-[17px] font-semibold tracking-[-0.01em]">{val(view.title)}</span>
-        {note ? <span className="t14 mt-0.5 line-clamp-2 text-muted-foreground @min-[640px]:line-clamp-1" title={note}>{note}</span> : null}
+        {note ? <span className="t14 mt-0.5 line-clamp-2 text-muted-foreground" title={note}>{note}</span> : null}
       </span>
       {done ? (
-        <span className="flex shrink-0 items-center gap-2.5" title={`Đã xong ${done} việc`}>
+        <span className="flex shrink-0 items-center gap-2.5" title={part !== null ? `Đã xong ${done} việc` : undefined}>
           {part !== null ? (
             <span className="h-1.5 w-24 overflow-hidden rounded-full bg-foreground/10" aria-hidden>
               <span className="block h-full rounded-full" style={{ width: `${part * 100}%`, background: part >= 1 ? "var(--ok)" : "var(--primary)" }} />
             </span>
           ) : null}
-          <span className="t14 tnum w-12 text-muted-foreground">{done}</span>
+          <span className={cn("t14 tnum text-muted-foreground", part !== null && "w-12")}>{done}</span>
         </span>
       ) : null}
       {view.who ? <PersonDot name={val(view.who)} /> : null}
