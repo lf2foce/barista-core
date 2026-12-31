@@ -22,6 +22,8 @@ import { SoloScreenFrame, useFullFrame } from "@/components/desk/full-frame";
 import { FrameHeadProvider, isCalendarPage, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
 import { selectClass } from "@/components/forms/form-body";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import { Combobox } from "@/components/forms/combobox";
 import { DatePicker } from "@/components/forms/date-picker";
 import { CardView } from "./card";
 import { DetailView } from "./detail";
@@ -34,7 +36,7 @@ import { PickerBlock } from "@/components/blocks/picker";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
 import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/remembered-filters";
-import { splitFilters } from "@/lib/filter-layout";
+import { choices, isSearch, picked, splitFilters, withRange } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
 import { UploadButton } from "./upload-button";
 import { ClampNote } from "@/components/clamp-note";
@@ -95,7 +97,6 @@ export function ScreenView({
   }, [refresh, reload]);
   const [uploading, setUploading] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [sideOpen, setSideOpen] = useState(false);   // điện thoại: cột lọc của màn báo cáo gập lại, số hiện trước   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
 
   useEffect(() => {
     let alive = true;
@@ -193,35 +194,34 @@ export function ScreenView({
     }),
     [filters],
   );
-  // dashboard tự dựng: bộ lọc nằm cùng hàng tên (cột lọc riêng cho 1–4 ô bỏ trống cả chiều cao màn, đẩy số sang phải)
+  // dashboard tự dựng: bộ lọc nằm cùng hàng tên
   const dash = page?.kind === "card" && !!page.dash;
-  const side = !dash && spec.query !== "apps.open" && !!spec.filters_side && spec.filters.some((f) => !f.group);
   const head = useFrameHead();
   const tools = head?.tools ?? null;
   // tiêu đề server gửi mang kỳ / phạm vi ("Sổ giao dịch · năm 2026") ⇒ phần riêng thành phụ đề đầu thẻ (trước đây bị bỏ, chỉ hiện tên menu)
   // phụ đề: phần riêng của tiêu đề server (kỳ / phạm vi); không có ⇒ câu "màn này để làm gì" (G1) — người mở màn lần đầu biết mình đang ở đâu
   useFrameSub(tools ? head : null, (table ? titleTail(table.title, spec.title) : null) ?? spec.about ?? null);
-  const renderFilter = (f: FieldSpec, stacked = false) => (
-    <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} stacked={stacked} />
+  const renderFilter = (f: FieldSpec) => (
+    <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} />
   );
-  // BỘ LỌC (rà bố cục 18/11, kiểu Linear / Notion / Airtable): ô CHÍNH ở ngoài (server khai `primary`, thiếu ⇒ đoán 2 ô đầu); màn > 3 ô thì mọi ô còn
-  // lại — kể cả nhóm gấp `group` — vào nút "Bộ lọc" (mở nguyên bộ form, Áp dụng / Xoá lọc); ô phụ đang bật hiện thành chip dưới hàng đầu.
-  // Màn kiểu báo cáo BI (`filters_side`): cột lọc bên trái giữ nguyên, chỉ nhóm gấp vào nút.
+  // BỘ LỌC: một cách bày cho mọi màn (lib/filter-layout.ts)
   const shownFilters = spec.filters.filter((f) => f.key !== table?.tabs?.param);   // đã là tab thì không lặp ô lọc
-  const split = side ? { inline: [] as FieldSpec[], more: shownFilters.filter((f) => f.group) } : splitFilters(shownFilters);
+  const split = splitFilters(shownFilters);
   const applyMany = (next: Record<string, Input[string] | undefined>) =>
     setFilters((cur) => {
       const out = { ...cur };
-      for (const [k, v] of Object.entries(next)) {
+      for (const [k, v] of Object.entries(withRange(spec.filters, next))) {
         if (v === undefined) delete out[k];
         else out[k] = v;
       }
       return out;
     });
   const panel = split.more.length ? (
-    <FilterPanel key="filters" fields={split.more} values={filters} open={panelOpen} onOpenChange={setPanelOpen} onApply={applyMany}
-                 render={(f, v, set) => <Filter f={f} value={v} options={f.options ?? options[f.key]} onApply={set} stacked />} />
+    <FilterPanel key="filters" fields={split.more} values={filters} options={options} open={panelOpen} onOpenChange={setPanelOpen} onApply={applyMany}
+                 render={(f) => <Filter f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} bare />} />
   ) : null;
+
+  const chips = <FilterChips fields={split.more} values={filters} options={options} onEdit={() => setPanelOpen(true)} onApply={applyMany} />;
 
   // ĐẦU THẺ GỌN (rà bố cục 18/11): trong khung làm việc, bộ lọc chính + nút hỏi trợ lý (+ ít nút lệnh) lên hàng tên thẻ ⇒ ô số lên sát đầu.
   // Màn nhiều bộ lọc / nhiều nút thì chỉ nút hỏi trợ lý lên đầu, hàng lọc vẫn nằm trong thân như cũ (đầu thẻ không thành một bức tường ô).
@@ -229,7 +229,7 @@ export function ScreenView({
   // chỉ MỘT ô lọc chính (vd Kỳ) mới lên hàng tên thẻ; từ hai ô trở lên thì xuống hàng riêng dưới tên — trước đây tới ba ô + hai nút cùng chen hàng
   // tên làm tên thẻ bị bóp (rà giao diện 23/11/2026: Khoản phải thu, Tiền vào / ra theo tài khoản)
   // Màn CÓ nút lệnh ⇒ cũng xuống hàng riêng: lọc trái, lệnh phải, một hàng — lọc + lệnh + Excel chen hàng tên làm gãy dòng (rà 25/11/2026: Phí CĐT, Hàng ôm, Cá nhân & tổ chức)
-  const inHead = !dash && !!tools && primary.length <= 1 && spec.actions.length === 0;
+  const inHead = !dash && !!tools && primary.length <= 1 && !panel && spec.actions.length === 0;
   const showAsk = !!spec.ask && !(page?.kind === "card" && page.blocks.some((b) => b.type === "prompt")) && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
   const askNow = () => {
     if (spec.ask!.mode !== "builder") return desk.ask(spec.ask!.prompt);
@@ -295,12 +295,12 @@ export function ScreenView({
       Xuất Excel
     </button>
   ) : null;
-  const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{inHead ? panel : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
+  const headTools = tools ? createPortal(<>{inHead ? primary.map((f) => renderFilter(f)) : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
   // phân hệ một màn mà màn là danh sách / bảng ⇒ nội dung đứng thẳng trên nền, mặt trắng duy nhất là chính bảng; không có ô lọc thì nút của màn lên đầu ngăn
-  const open = full && !flush && !selfFramed && !side && (!page || page.kind === "table");
+  const open = full && !flush && !selfFramed && (!page || page.kind === "table");
   const actsUp = open && primary.length === 0 && !panel;
   const bar = !dash && !inHead && !flush && !selfFramed && !actsUp && (primary.length > 0 || !!panel || (!tools && showAsk) || spec.actions.length > 0);
   // Xuất Excel không có góc nhìn đi cùng ⇒ không đứng một mình một hàng: lên đầu thẻ (đầu thẻ đã cầm bộ lọc / thẻ không có hàng lọc) hoặc vào cuối hàng lọc
@@ -328,14 +328,15 @@ export function ScreenView({
       ) : null}
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
         {inHead ? null : primary.map((f) => renderFilter(f))}
-        {inHead || flush ? null : panel}
+        {flush ? null : panel}
+        {bar ? chips : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {tools || flush || actsUp ? null : askEl}
           {inHead || flush || actsUp ? null : actionEls}
           {excelAt === "bar" ? exportButton : null}
         </div>
       </div>
-      <FilterChips fields={split.more} values={filters} options={options} onEdit={() => setPanelOpen(true)} onApply={applyMany} />
+      {bar ? null : chips}
       {error ? <LoadError message={error} at={errorAt} busy={loading} compact={!!page} onRetry={() => void reload()} /> : null}
       {!page && loading ? <div className="grid flex-1 place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
@@ -423,31 +424,14 @@ export function ScreenView({
       ) : null}
     </div>
   );
-  // bộ lọc kiểu báo cáo BI (0166): cột bên trái, nội dung bên phải; hẹp (< md) thì cột lọc nằm trên
-  // KHÔNG đặt min-h-0 / flex-1 theo chiều dọc ở đây: hàng phải cao BẰNG nội dung thì cột lọc (sticky) mới dính suốt chiều cuộn — bó vào chiều cao khung cuộn thì nó chỉ dính được một màn rồi trôi mất
-  const body = side ? (
-    <div className="flex w-full flex-col gap-3 md:flex-row md:gap-4">
-      <aside className="flex shrink-0 flex-col gap-3 rounded-[var(--panel-r)] border border-panel-line bg-surface p-3 md:sticky md:top-0 md:max-h-[calc(100vh-140px)] md:w-[190px] md:self-start md:overflow-y-auto" aria-label="Bộ lọc">
-        <div className="flex items-center justify-between gap-2">
-          <button type="button" onClick={() => setSideOpen((v) => !v)} aria-expanded={sideOpen} className="t12m rounded px-1 text-left text-foreground md:pointer-events-none md:text-muted-foreground">
-            Bộ lọc<ChevronDown className={cn("ml-1 inline size-3.5 text-muted-foreground transition-transform md:hidden", sideOpen && "rotate-180")} aria-hidden />
-          </button>
-          {clear}
-        </div>
-        <div className={cn("flex-col gap-3 md:flex", sideOpen ? "flex" : "hidden")}>{shownFilters.filter((f) => !f.group).map((f) => renderFilter(f, true))}</div>
-      </aside>
-      {content}
-    </div>
-  ) : (
-    content
-  );
   // đầu thẻ chỉ một màn nhận (màn này) ⇒ cây con (thẻ lồng, chi tiết…) thấy null
-  const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{body}</ScreenFiltersContext.Provider></FrameHeadProvider>;
+  const framed = <FrameHeadProvider value={null}><ScreenFiltersContext.Provider value={bridge}>{content}</ScreenFiltersContext.Provider></FrameHeadProvider>;
   // phân hệ một màn (khung để trần): chỉ màn tự vẽ ngăn (khối soạn với AI / khung app riêng) dùng trần; màn thường có đầu + thẻ bọc như mọi màn
   return full && !selfFramed ? <SoloScreenFrame flush={flush} center={open ? viewPick : null} tools={flush ? <>{panel}{askEl}{actionEls}</> : actsUp ? <>{excelAt === "up" ? exportButton : null}{askEl}{[...upActs].sort((a, b) => Number(a.style === "primary") - Number(b.style === "primary")).map(actionEl)}</> : null}>{framed}</SoloScreenFrame> : framed;
 }
 
-function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; stacked?: boolean }) {
+/** Ô nhập của một điều kiện. `bare`: chỉ ô (trong bảng Bộ lọc, nhãn đã đứng bên trái); còn lại nhãn nằm TRONG ô ("Trạng thái  Chưa thu"). */
+function Filter({ f, value, options, onApply, bare = false }: { f: FieldSpec; value: Input[string] | undefined; options?: Option[]; onApply: (v: Input[string] | undefined) => void; bare?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = useMemo(() => {
     if (draft !== null) return draft;
@@ -458,39 +442,40 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
     return text(value);
   }, [draft, f.kind, value]);
   const id = `flt-${f.key}`;
-  // cột lọc bên trái (`stacked`): nhãn trên, ô dưới, rộng hết cột. Hàng lọc trên đầu: nhãn nằm TRONG ô ("Trạng thái  Chưa thu") — một viên một điều kiện
-  const row = stacked ? "t12 flex flex-col items-stretch gap-1 text-muted-foreground"
-    : "t12 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-input bg-field pl-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40";
-  const bare = "h-full rounded-lg border-0 bg-transparent pl-0 focus-visible:ring-0";
-  const name = <span className={stacked ? undefined : "shrink-0 whitespace-nowrap"}>{f.label}</span>;
+  const search = !bare && isSearch(f);
+  const wrap = (input: React.ReactNode) =>
+    bare ? input : (
+      <label htmlFor={id} className="t12 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-input bg-field pl-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
+        {search ? <Search className="size-3.5 shrink-0" aria-hidden /> : <span className="shrink-0 whitespace-nowrap">{f.label}</span>}
+        {input}
+      </label>
+    );
+  const inner = "h-full rounded-lg border-0 bg-transparent pl-0 focus-visible:ring-0";
   if (f.kind === "bool") {
     // vd kb.search include_history: "Gồm bản cũ / hết hiệu lực"
+    if (bare) return <Switch className="sm:mt-1.5" checked={value === true} onCheckedChange={(on) => onApply(on ? true : undefined)} aria-label={f.label} />;
     return (
-      <label className={stacked ? row : cn(row, "pr-2.5")} htmlFor={id}>
+      <label className="t12 flex h-8 items-center gap-1.5 rounded-lg border border-input bg-field px-2.5 text-muted-foreground" htmlFor={id}>
         <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={value === true} onChange={(e) => onApply(e.target.checked ? true : undefined)} />
         {f.label}
       </label>
     );
   }
+  if (options && bare) {
+    return <Combobox id={id} label={f.label} value={text(value)} options={choices(f, options)} onChange={(v) => onApply(picked(f, v ?? ""))}
+                     className={cn("sm:max-w-80", text(value) && "border-primary bg-primary/10 text-primary")} />;
+  }
   if (options) {
-    return (
-      <label className={row} htmlFor={id}>
-        {name}
-        <select id={id} className={cn(selectClass, "t12m h-8 text-foreground", stacked ? "w-full" : cn(bare, "w-auto max-w-[220px]"))} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
-          {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
-          {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      </label>
+    return wrap(
+      <select id={id} aria-label={f.label} className={cn(selectClass, "t12m h-8 text-foreground", inner, "w-auto max-w-[220px]")} value={text(value ?? f.default ?? "")} onChange={(e) => onApply(e.target.value)}>
+        {allowsEmpty(f) && !options.some((o) => o.value === "") ? <option value="">Tất cả</option> : null}
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>,
     );
   }
   if (f.kind === "date") {
     // ngày: ô chọn ngày dùng chung (lịch thả xuống); giá trị gửi lên là ISO yyyy-mm-dd (lõi nhận)
-    return (
-      <label className={row} htmlFor={id}>
-        {name}
-        <DatePicker id={id} size="sm" value={text(value)} placeholder={stacked ? "Chọn ngày" : "Tất cả"} onChange={(v) => onApply(v)} className={stacked ? "w-full" : cn(bare, "min-w-24 pr-2")} />
-      </label>
-    );
+    return wrap(<DatePicker id={id} size="sm" value={text(value)} placeholder={bare ? "Chọn ngày" : "Tất cả"} onChange={(v) => onApply(v)} className={bare ? "w-44" : cn(inner, "min-w-24 pr-2")} />);
   }
   const commit = () => {
     if (draft === null) return;
@@ -500,22 +485,17 @@ function Filter({ f, value, options, onApply, stacked = false }: { f: FieldSpec;
     else if (f.kind === "number" && Number.isFinite(Number(t))) onApply(Number(t));
     else onApply(t);
   };
-  // ô TÌM (kiểu Apple): kính lúp + tên ô làm chữ gợi ý, không nhãn riêng — trước đây ô tìm ghi "Tất cả"
-  const search = !stacked && f.kind !== "number" && f.kind !== "money" && (f.key === "q" || /^Tìm/.test(f.label));
-  return (
-    <label className={row} htmlFor={id}>
-      {search ? <Search className="size-3.5 shrink-0" aria-hidden /> : name}
-      <input
-        id={id}
-        type={search ? "search" : undefined}
-        aria-label={search ? f.label : undefined}
-        value={shown}
-        placeholder={f.placeholder || (f.kind === "money" ? "VD 4,5 tỷ" : search ? f.label : "Tất cả")}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === "Enter" && commit()}
-        className={cn("t12 h-8 text-foreground outline-none", stacked ? "w-full rounded-lg border border-input bg-field px-2 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40" : cn(bare, "pr-2.5", f.kind === "number" ? "t12m w-12" : search ? "w-48" : "w-32"))}
-      />
-    </label>
+  return wrap(
+    <input
+      id={id}
+      type={search ? "search" : undefined}
+      aria-label={f.label}
+      value={shown}
+      placeholder={f.placeholder || (f.kind === "money" ? "VD 4,5 tỷ" : search ? f.label : "Tất cả")}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+      className={cn("t12 h-8 text-foreground outline-none", bare ? "t14 w-44 rounded-lg border border-input bg-field px-2.5 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40" : cn(inner, "pr-2.5", f.kind === "number" ? "t12m w-12" : search ? "w-48" : "w-32"))}
+    />,
   );
 }

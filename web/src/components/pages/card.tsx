@@ -278,6 +278,8 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   // trang của một ứng dụng: khối đầu mang icon + tên + nút của trang, không lặp phụ đề và hàng nút phía trên
   const lead = page.blocks[0];
   const hero = lead?.type === "tiles" && lead.style === "hero" ? lead.items[0] : undefined;
+  // thẻ chỉ có MỘT nút ⇒ nút lên hàng tên thẻ, không đứng một mình một hàng
+  const single = tools && !page.open.length && !arrange && page.actions.length === 1 ? (pageButtons[0] ?? null) : null;
   const top = hero ? <HeroTile tile={hero} onClose={onClose}>{pageButtons}{removeButtons}</HeroTile> : dash ? (
     <>
       {tools && editMenu ? createPortal(editMenu, tools) : null}
@@ -286,8 +288,8 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
   ) : (
     <>
       {page.subtitle && !tools ? <p className="t14 select-text text-muted-foreground">{page.subtitle}</p> : null}
-      {tools && askButton ? createPortal(askButton, tools) : null}
-      {(page.ask && !tools) || page.actions.length || page.open.length || arrange ? (
+      {tools && (askButton || single) ? createPortal(<>{askButton}{single}</>, tools) : null}
+      {(page.ask && !tools) || (page.actions.length && !single) || page.open.length || arrange ? (
         <div className="flex flex-wrap items-center gap-2">
           {arrange ? (
             <button type="button" className={actionClass("default")} onClick={() => setEditing({ selected: null })} title="Kéo thả, đổi bề rộng, chọn trường, thêm / bỏ khối">

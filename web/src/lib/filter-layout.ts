@@ -1,23 +1,25 @@
 import { cell, compactMoney, text, toNumber } from "@/lib/format";
+import { allowsEmpty } from "@/lib/remembered-filters";
 import type { FieldSpec, Json, Option } from "@/lib/types";
 
 /**
- * Bày bộ lọc của màn (rà bố cục 18/11/2026, kiểu Linear / Notion / Airtable): ô CHÍNH nằm ngoài hàng đầu, ô còn lại (kể cả nhóm gấp `group`) gom vào
- * nút "Bộ lọc" mở NGUYÊN bộ form; ô phụ đang bật hiện thành chip. Chỉ quyết CÁCH BÀY — giá trị lọc vẫn gửi nguyên cho server như trước.
+ * Bày bộ lọc của màn, MỘT cách cho mọi màn (anh Anh chốt 30/12/2026): từ ba điều kiện lọc trở lên thì ngoài chỉ còn ô tìm và nút "Bộ lọc" (mở nguyên bộ
+ * form); điều kiện đang dùng — kể cả giá trị server đặt sẵn (vd tháng này) — hiện thành nhãn cạnh nút, để không ai đọc nhầm số của một phần thành số của
+ * tất cả. Chỉ quyết CÁCH BÀY — giá trị lọc vẫn gửi nguyên cho server.
  */
 
-/** Màn có tới ngần này ô (không ô nào thuộc nhóm gấp) thì bày hết ra ngoài — không cần nút "Bộ lọc" cho ba ô. */
-export const INLINE_MAX = 3;
-/** Server cũ chưa gửi cờ `primary` ⇒ đoán: ngần này ô đầu không thuộc nhóm gấp là chính (cùng luật mặc định của server). */
-export const GUESS_PRIMARY = 2;
+/** Tới ngần này điều kiện (không kể ô tìm) thì bày hết ra ngoài, không cần nút. */
+export const INLINE_MAX = 2;
+
+export const isSearch = (f: FieldSpec) => f.kind === "text" && (f.key === "q" || f.label.startsWith("Tìm"));
 
 export function splitFilters(fields: FieldSpec[]): { inline: FieldSpec[]; more: FieldSpec[] } {
-  const plain = fields.filter((f) => !f.group);
-  if (fields.length <= INLINE_MAX) return { inline: plain, more: fields.filter((f) => f.group) };
-  const flagged = fields.some((f) => f.primary !== undefined) ? plain.filter((f) => f.primary) : [];
-  const keys = new Set((flagged.length ? flagged : plain.slice(0, GUESS_PRIMARY)).map((f) => f.key));
-  return { inline: fields.filter((f) => keys.has(f.key)), more: fields.filter((f) => !keys.has(f.key)) };
+  const out = fields.filter((f) => !isSearch(f)).length > INLINE_MAX ? isSearch : (f: FieldSpec) => !f.group;
+  return { inline: fields.filter(out), more: fields.filter((f) => !out(f)) };
 }
+
+/** Điều kiện hiện thành nhãn: đang có giá trị, hoặc bị bỏ khỏi giá trị đặt sẵn ("Tất cả"). */
+export const isShown = (f: FieldSpec, v: Json | undefined): boolean => !empty(v) || isActive(f, v);
 
 const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -40,4 +42,42 @@ export function chipText(f: FieldSpec, v: Json | undefined, options?: Option[]):
   if (v === "" || v === undefined || v === null) return `${f.label}: Tất cả`;
   const n = f.kind === "money" ? toNumber(v) : null;
   return `${f.label}: ${n !== null ? compactMoney(n) : cell(v, f.kind === "date" ? "date" : "text")}`;
+}
+
+const FLAT_FIXED = 12;
+const FLAT_DATA = 4;
+
+/** Lựa chọn của một điều kiện, ô trống (không lọc) đứng đầu, giữ chữ server khai (vd "Theo phạm vi"); "—" thì không nói được gì ⇒ "Tất cả". */
+export function choices(f: FieldSpec, options: Option[]): Option[] {
+  const none = options.find((o) => o.value === "")?.label;
+  const rest = options.filter((o) => o.value !== "");
+  return allowsEmpty(f) ? [{ value: "", label: none && none !== "—" ? none : "Tất cả" }, ...rest] : rest;
+}
+
+/** Giá trị gửi lên khi chọn: ô số thì gửi số; chọn ô trống thì bỏ hẳn điều kiện, trừ khi server có mặc định cần ghi đè bằng "". */
+export function picked(f: FieldSpec, v: string): Json | undefined {
+  if (v === "") return empty(f.default) ? undefined : "";
+  return f.kind === "number" ? Number(v) : v;
+}
+
+/** Bày phẳng thành nút hay để ô chọn có tìm: danh sách cố định (kỳ, trạng thái) là nút; dữ liệu của công ty (dự án, nhân viên) còn dài ra nên chỉ là
+ * nút khi thật ít. */
+export const isFlat = (f: FieldSpec, options?: Option[]): options is Option[] =>
+  !!options && options.filter((o) => o.value !== "").length <= (f.options_query ? FLAT_DATA : FLAT_FIXED);
+
+/** Ô kỳ có lựa chọn "Khoảng ngày" (`custom`): hai ô ngày là phần nối dài của nó. */
+const rangeField = (fields: FieldSpec[]) => fields.find((f) => f.options?.some((o) => o.value === "custom"));
+
+/** Ô ngày chỉ bày khi kỳ là "Khoảng ngày" (hoặc đang có giá trị) — bày sẵn thì người ta điền một ngày mà số không đổi. */
+export function offered(fields: FieldSpec[], values: Record<string, Json | undefined>): FieldSpec[] {
+  const range = rangeField(fields);
+  if (!range || text(values[range.key]) === "custom") return fields;
+  return fields.filter((f) => f.kind !== "date" || !empty(values[f.key]));
+}
+
+/** Đổi sang kỳ có sẵn ⇒ bỏ hai ngày đang điền, không thì server vẫn tính theo khoảng ngày cũ. */
+export function withRange(fields: FieldSpec[], next: Record<string, Json | undefined>): Record<string, Json | undefined> {
+  const range = rangeField(fields);
+  if (!range || !(range.key in next) || next[range.key] === "custom") return next;
+  return { ...Object.fromEntries(fields.filter((f) => f.kind === "date").map((f) => [f.key, undefined])), ...next };
 }

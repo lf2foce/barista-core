@@ -149,7 +149,7 @@ export function ListBlock({ items, onOpen, onAsk }: { items: ListItem[]; onOpen:
               <span className="t14">{it.title}</span>
               {it.subtitle ? <span className="t12 text-muted-foreground">{it.subtitle}</span> : null}
             </span>
-            {it.badge ? <span className="t12 tnum shrink-0 text-muted-foreground">{it.badge}</span> : null}
+            {it.badge ? <span className="t14 tnum shrink-0 text-muted-foreground">{it.badge}</span> : null}
             {it.open || it.ask ? <ChevronRight className="mt-1 size-3 shrink-0 text-muted-foreground/70" aria-hidden /> : null}
           </>
         );

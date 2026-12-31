@@ -1,8 +1,9 @@
 "use client";
 
-import { ListFilter, X } from "lucide-react";
+import { ChevronDown, ListFilter, X } from "lucide-react";
 import { useState } from "react";
-import { chipText, cleared, isActive } from "@/lib/filter-layout";
+import { chipText, choices, cleared, isActive, isFlat, isShown, offered, picked } from "@/lib/filter-layout";
+import { text } from "@/lib/format";
 import type { FieldSpec, Input, Json, Option } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useMedia } from "@/hooks/use-media";
@@ -10,64 +11,51 @@ import { actionClass } from "@/components/primitives";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
-type RenderField = (f: FieldSpec, value: Json | undefined, set: (v: Json | undefined) => void) => React.ReactNode;
+type Apply = (next: Record<string, Json | undefined>) => void;
 
 /**
- * Nút "Bộ lọc" (rà bố cục 18/11/2026, kiểu Linear / Notion / Airtable): mở NGUYÊN bộ ô lọc phụ của màn — popover trên máy tính, tấm trượt từ dưới lên
- * trên điện thoại. Sửa trong bản nháp; "Áp dụng" mới chạy lại truy vấn (một lần cho nhiều ô), "Xoá lọc" đưa mọi ô phụ về mặc định server khai.
- * Huy hiệu = số ô phụ đang lọc. Ô phụ đang bật hiện thành chip ở `FilterChips`.
+ * Nút "Bộ lọc" kiểu iOS (anh Anh chốt 31/12/2026): mở ra là thấy hết lựa chọn, bày phẳng thành nút; chạm nút nào nút đó sáng và màn lọc ngay, không
+ * có bước "Áp dụng". Máy tính: khung thả xuống; điện thoại: tấm trượt từ dưới lên. Ô không bày phẳng được (ngày, số, dự án, nhân viên) do `render` vẽ.
  */
-export function FilterPanel({ fields, values, open, onOpenChange, onApply, render }: {
+export function FilterPanel({ fields, values, options, open, onOpenChange, onApply, render }: {
   fields: FieldSpec[];
   values: Input;
+  options: Record<string, Option[]>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onApply: (next: Record<string, Json | undefined>) => void;
-  render: RenderField;
+  onApply: Apply;
+  render: (f: FieldSpec) => React.ReactNode;
 }) {
   const phone = useMedia("(max-width: 639px)");
-  const [draft, setDraft] = useState<Record<string, Json | undefined>>({});
   const count = fields.filter((f) => isActive(f, values[f.key])).length;
-  const toggle = (next: boolean) => {
-    if (next) setDraft(Object.fromEntries(fields.map((f) => [f.key, values[f.key]])));
-    onOpenChange(next);
+  const groups = [...new Set(fields.flatMap((f) => f.group ?? []))];
+  const row = (f: FieldSpec) => {
+    const list = f.options ?? options[f.key];
+    return (
+      <div key={f.key} role="group" aria-label={f.label} className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:gap-3">
+        <span className="t14 shrink-0 text-muted-foreground sm:w-28 sm:pt-1.5">{f.label}</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {isFlat(f, list) ? <Choices items={choices(f, list)} value={text(values[f.key])} onPick={(v) => onApply({ [f.key]: picked(f, v) })} /> : render(f)}
+        </div>
+      </div>
+    );
   };
-  const apply = () => {
-    onApply(draft);
-    onOpenChange(false);
-  };
-  const clear = () => {
-    onApply(Object.fromEntries(fields.map((f) => [f.key, cleared(f)])));
-    onOpenChange(false);
-  };
-  // ô cùng nhóm gấp (`group`, vd "Thêm điều kiện") đứng chung dưới một tiêu đề nhỏ; ô không nhóm đứng đầu
-  const sections: [string, FieldSpec[]][] = [];
-  for (const f of fields) {
-    const g = f.group ?? "";
-    const last = sections.find(([k]) => k === g);
-    if (last) last[1].push(f);
-    else sections.push([g, [f]]);
-  }
-  sections.sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0));
   const body = (
     <>
-      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
-        {sections.map(([g, fs]) => (
-          <section key={g || "-"} className="flex flex-col gap-2.5">
-            {g ? <h4 className="t12m text-muted-foreground">{g}</h4> : null}
-            <div className="grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-2">
-              {fs.map((f) => (
-                <div key={f.key} className="min-w-0">{render(f, draft[f.key], (v) => setDraft((d) => ({ ...d, [f.key]: v })))}</div>
-              ))}
-            </div>
-          </section>
-        ))}
+      <div className="flex min-h-0 flex-col divide-y divide-hairline overflow-y-auto">
+        {offered(fields, values).filter((f) => !f.group).map(row)}
+        {groups.map((g) => {
+          const own = fields.filter((f) => f.group === g);
+          return (
+            <Fold key={g} title={g} start={!fields.some((f) => !f.group) || own.some((f) => isActive(f, values[f.key]))}>{own.map(row)}</Fold>
+          );
+        })}
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-hairline pt-3">
-        <button type="button" onClick={clear} className="t14m rounded-md px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
+        <button type="button" disabled={!count} onClick={() => onApply(Object.fromEntries(fields.map((f) => [f.key, cleared(f)])))}
+                className="t14m rounded-md px-1 text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/60">Xoá lọc</button>
         <span className="flex-1" />
-        <button type="button" onClick={() => onOpenChange(false)} className={actionClass("default")}>Huỷ</button>
-        <button type="button" onClick={apply} className={actionClass("primary")}>Áp dụng</button>
+        <button type="button" onClick={() => onOpenChange(false)} className={actionClass("primary")}>Xong</button>
       </div>
     </>
   );
@@ -82,16 +70,13 @@ export function FilterPanel({ fields, values, open, onOpenChange, onApply, rende
   if (phone) {
     return (
       <>
-        <button type="button" className={cn(actionClass("default"), count && "border-primary/50")} onClick={() => toggle(true)} aria-label={label} aria-haspopup="dialog">{trigger}</button>
-        <Dialog open={open} onOpenChange={toggle}>
-          {/* tấm trượt từ dưới lên: rộng hết màn, bo hai góc trên, cao tối đa 85% — ngón cái với tới "Áp dụng" */}
+        <button type="button" className={cn(actionClass("default"), count && "border-primary/50")} onClick={() => onOpenChange(true)} aria-label={label} aria-haspopup="dialog">{trigger}</button>
+        <Dialog open={open} onOpenChange={onOpenChange}>
+          {/* tấm trượt từ dưới lên: rộng hết màn, bo hai góc trên, cao tối đa 85% — ngón cái với tới "Xong" */}
           <DialogContent showCloseButton={false}
                          className="top-auto bottom-0 left-0 flex max-h-[85vh] max-w-none translate-x-0 translate-y-0 flex-col gap-3 rounded-none rounded-t-2xl p-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:max-w-none">
-            <div className="flex items-center gap-2">
-              <DialogTitle className="t16 flex-1">Bộ lọc</DialogTitle>
-              <button type="button" onClick={() => toggle(false)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent" aria-label="Đóng"><X className="size-4" /></button>
-            </div>
-            <DialogDescription className="sr-only">Chọn điều kiện lọc rồi bấm Áp dụng</DialogDescription>
+            <DialogTitle className="t16">Bộ lọc</DialogTitle>
+            <DialogDescription className="sr-only">Chạm một lựa chọn để lọc ngay</DialogDescription>
             {body}
           </DialogContent>
         </Dialog>
@@ -99,35 +84,66 @@ export function FilterPanel({ fields, values, open, onOpenChange, onApply, rende
     );
   }
   return (
-    <Popover open={open} onOpenChange={toggle}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger className={cn(actionClass("default"), count && "border-primary/50")} aria-label={label}>{trigger}</PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(70vh,560px)] w-[min(560px,calc(100vw-2rem))] gap-3 rounded-xl p-4">
+      <PopoverContent align="start" className="max-h-[min(70vh,600px)] w-[min(600px,calc(100vw-2rem))] gap-3 rounded-2xl p-4 pt-2">
         {body}
       </PopoverContent>
     </Popover>
   );
 }
 
-/** Ô phụ đang lọc thành chip dưới hàng đầu: bấm chip ⇒ mở bộ lọc để sửa; × ⇒ bỏ đúng ô đó (về mặc định server). Không ô nào ⇒ không vẽ gì. */
+/** Các lựa chọn của một điều kiện: nút đang chọn sáng xanh, "Tất cả" (không lọc) chỉ xanh nhạt để mắt thấy ngay chỗ đang lọc thật. */
+function Choices({ items, value, onPick }: { items: Option[]; value: string; onPick: (v: string) => void }) {
+  return (
+    <>
+      {items.map((o) => {
+        const on = o.value === value;
+        return (
+          <button key={o.value} type="button" aria-pressed={on} onClick={() => onPick(o.value)}
+                  className={cn("t14 h-8 max-w-full truncate rounded-full px-3 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:h-9",
+                    !on ? "bg-foreground/5 text-foreground hover:bg-foreground/10" : o.value ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary")}>{o.label}</button>
+        );
+      })}
+    </>
+  );
+}
+
+function Fold({ title, start, children }: { title: string; start: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  return (
+    <section>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="t14m flex w-full items-center justify-between rounded-md py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {title}
+        <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open ? <div className="divide-y divide-hairline border-t border-hairline">{children}</div> : null}
+    </section>
+  );
+}
+
+/** Điều kiện đang dùng thành nhãn cạnh nút Bộ lọc: bấm ⇒ mở bộ lọc để sửa. Xám = giá trị đặt sẵn của màn; xanh = người xem đã đổi, có × để về như cũ. */
 export function FilterChips({ fields, values, options, onEdit, onApply }: {
   fields: FieldSpec[];
   values: Input;
   options: Record<string, Option[]>;
   onEdit: () => void;
-  onApply: (next: Record<string, Json | undefined>) => void;
+  onApply: Apply;
 }) {
-  const on = fields.filter((f) => isActive(f, values[f.key]));
-  if (!on.length) return null;
+  const shown = fields.filter((f) => isShown(f, values[f.key]));
+  const on = shown.filter((f) => isActive(f, values[f.key]));
+  if (!shown.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5" aria-label="Bộ lọc đang bật">
-      {on.map((f) => {
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="Điều kiện đang lọc">
+      {shown.map((f) => {
+        const mine = on.includes(f);
         const t = chipText(f, values[f.key], f.options ?? options[f.key]);
         return (
-          <span key={f.key} className="t12 inline-flex max-w-full items-center rounded-full bg-primary/10 text-primary">
-            <button type="button" onClick={onEdit} className="min-w-0 truncate rounded-l-full py-1 pr-1 pl-2.5 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" title={`Sửa: ${t}`}>{t}</button>
-            <button type="button" onClick={() => onApply({ [f.key]: cleared(f) })} className="grid size-6 shrink-0 place-items-center rounded-r-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Bỏ lọc ${f.label}`}>
+          <span key={f.key} className={cn("t14 inline-flex h-8 max-w-full items-center rounded-full", mine ? "bg-primary/10 text-primary" : "bg-foreground/5 text-foreground/80")}>
+            <button type="button" onClick={onEdit} className={cn("min-w-0 truncate rounded-full py-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring", mine ? "pr-1" : "pr-3")} title={`Sửa: ${t}`}>{t}</button>
+            {mine ? <button type="button" onClick={() => onApply({ [f.key]: cleared(f) })} className="mr-1 grid size-6 shrink-0 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Bỏ lọc ${f.label}`}>
               <X className="size-3" aria-hidden />
-            </button>
+            </button> : null}
           </span>
         );
       })}

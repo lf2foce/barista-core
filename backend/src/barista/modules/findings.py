@@ -133,57 +133,53 @@ def _can(ctx: Ctx, name: str) -> bool:
     return can_run(ctx.p, name)
 
 
-def _open(ctx: Ctx, drill: dict[str, Any] | None) -> list[dict[str, Any]]:
-    if not drill or not _can(ctx, drill["query"]):
-        return []
-    return [{"title": "Xem các dòng gốc", "query": drill["query"], "input": drill["input"]}]
-
-
-def _blocks_for(ctx: Ctx, x: fd.Finding) -> list[dict[str, Any]]:
-    facts = [f"Cách tính: {x.formula}", f"Độ tin cậy: {fd.CONFIDENCE[x.confidence]}", *x.caveats]
-    hit = x.needs_attention
-    tone = "warn" if hit else "ok"
-    out = [ui.b_callout(tone, x.title, x.summary, facts=facts)]
-    tiles = []
+def _amount(x: fd.Finding) -> str:
+    """Con số đứng cuối dòng: tác động; phát hiện không ước tính tác động (vd xu hướng chi) ⇒ số đo đầu tiên."""
     if x.impact:
-        imp = fd.Metric(label=x.impact.label[:1].upper() + x.impact.label[1:], value=x.impact.value, format="money" if x.impact.kind == "money" else "number", drill=x.impact.drill)
-        tiles.append(_kpi(ctx, imp, tone="orange" if hit else "green"))
-    tiles += [_kpi(ctx, mt) for mt in x.metrics[:5]]
-    if tiles:
-        out.append(ui.b_kpis(tiles))
-    return out
+        if not x.impact.value:   # cần chú ý dù tác động bằng 0 (vd luật chia không giao được lead nào): câu bên dưới nói rõ, số 0 trơ gây hiểu nhầm là ổn
+            return ""
+        return fd.money_text(x.impact.value) if x.impact.kind == "money" else fd.n_text(x.impact.value)
+    if not x.metrics:
+        return ""
+    v, how = x.metrics[0].value, x.metrics[0].format
+    if not isinstance(v, int | float):
+        return ""
+    return fd.money_text(v) if how == "money" else fd.n_text(v) if how == "number" else ""
+
+
+def _rows(found: list[fd.Finding], win: dict[str, Any], tone: str) -> list[dict[str, Any]]:
+    return [{"title": x.title, "subtitle": x.summary, "badge": _amount(x), "tone": tone,
+             "open": {"query": "findings.detail", "input": {**win, "key": x.key}, "title": x.title}} for x in found]
 
 
 async def _overview(ctx: Ctx, f: date, t: date) -> dict[str, Any]:
+    """Kết luận trước: có mấy điều cần xử lý, từng điều một dòng (bấm ⇒ số, dòng gốc, cách tính); phần đã ổn, chưa đo được và ghi chú số liệu gập lại."""
     r = await collect(ctx, f, t)
+    win = {"date_from": f.isoformat(), "date_to": t.isoformat()}
     got = [x for x in r["findings"] if x.measurable]
     miss = [x for x in r["findings"] if not x.measurable]
     hits = [x for x in got if x.needs_attention]
-    blocks: list[dict[str, Any]] = [ui.b_kpis([
-        *[ui.kpi(c["label"], c["value"], c.get("format", "number"), hint=c.get("hint", "")) for c in r["context"][:3]],
-        ui.kpi("Phát hiện cần chú ý", len(hits), tone="orange" if hits else "green"),
-        ui.kpi("Đã kiểm, không thấy vấn đề", len(got) - len(hits), tone="green"),
-        ui.kpi("Chưa đo được", len(miss), tone=None),
-    ])]
-    blocks.append(ui.b_callout("accent", "Cách đọc báo cáo", facts=[
-        "Hệ thống đang chạy song song ở chế độ chỉ ghi nhận: dữ liệu vào đủ nhưng chưa giao việc cho ai — báo cáo này chỉ ĐỌC, không gửi thông báo, không giao việc cho ai.",
-        "Mỗi con số có công thức và dòng gốc (bấm vào ô số). Các ước tính có thể chồng lên nhau (một lead vừa chưa có người nhận vừa là lead trùng) nên KHÔNG cộng lại thành một tổng.",
-        "“Chưa đo được” khác với 0: 0 nghĩa là đã kiểm và không thấy; chưa đo được nghĩa là hệ thống chưa có dữ liệu để kiểm."]))
-    if r["notes"]:
-        blocks.append(ui.b_callout("muted", "Lưu ý về dữ liệu của kỳ này", facts=r["notes"]))
+    fine = [x for x in got if not x.needs_attention]
+    head = f"{len(hits)} điều cần xử lý" if hits else "Không có điều nào cần xử lý" if got else "Chưa đủ dữ liệu để kết luận"
+    seen = " · ".join(f"{c['label']}: {fd.money_text(c['value']) if c.get('format') == 'money' else fd.n_text(c['value'])}" for c in r["context"][:3])
+    blocks: list[dict[str, Any]] = [ui.b_callout("warn" if hits else "ok" if got else "muted", head, seen)]
     problems = [*[f"Phần của {x} chưa kiểm (gói chưa bật)." for x in r["unchecked"]], *[f"Phần của {x} chưa đọc được do lỗi hệ thống — đã ghi lại." for x in r["failed"]],
                 *[f"Một phát hiện của module nêu mã {k} sai khuôn nên bị bỏ." for k in r["invalid"]]]
     if problems:
         blocks.append(ui.b_callout("warn", "Chưa kiểm hết", facts=problems))
-    for x in got:
-        blocks += _blocks_for(ctx, x)
+    if hits:
+        blocks.append(ui.b_list(_rows(hits, win, "orange")))
+    if fine:
+        blocks.append(ui.b_list(_rows(fine, win, "green"), f"Đã kiểm, không thấy vấn đề ({len(fine)})", folded=True))
     if miss:
-        blocks.append(ui.b_list([{"title": x.title, "subtitle": f"Chưa đo được — vì {x.why_not}. Sẽ đo được khi {x.unlock}.", "badge": "Chưa đo được", "tone": "muted"}
-                                 for x in miss], "Chưa đo được (không phải bằng 0)"))
-    actions = [ui.act("compose.brochure", "Xuất tờ cho hội đồng quản trị", {"kind": BRIEF_KIND, "subject": f"{f.isoformat()}..{t.isoformat()}"}, "primary")] \
+        blocks.append(ui.b_list([{"title": x.title, "subtitle": f"Chưa đo được — vì {x.why_not}. Sẽ đo được khi {x.unlock}.", "tone": "muted"} for x in miss],
+                                f"Chưa đo được ({len(miss)})", folded=True))
+    blocks.append(ui.b_list([{"title": n, "tone": "muted"} for n in (
+        *r["notes"], "Các số ước tính có thể trùng nhau (một lead vừa chưa có người nhận vừa là lead trùng) nên không cộng lại thành một tổng.",
+        "Báo cáo chỉ đọc dữ liệu: không giao việc, không gửi thông báo cho ai.")], "Ghi chú về số liệu", folded=True))
+    actions = [ui.act("compose.brochure", "Xuất cho hội đồng quản trị", {"kind": BRIEF_KIND, "subject": f"{f.isoformat()}..{t.isoformat()}"})] \
         if _can(ctx, "compose.brochure") else []
-    return ui.card("Báo cáo chạy song song", blocks, subtitle=f"{f:%d/%m/%Y} – {t:%d/%m/%Y} · Barista bắt được gì từ dữ liệu thật của công ty", icon="arrow.triangle.branch",
-                   actions=actions, ask={"title": "Hỏi trợ lý về báo cáo này", "prompt": "Về báo cáo chạy song song: "})
+    return ui.card("Báo cáo chạy song song", blocks, subtitle=f"{f:%d/%m/%Y} – {t:%d/%m/%Y}", icon="arrow.triangle.branch", actions=actions)
 
 
 @m.query("overview", resource="findings", title="Báo cáo chạy song song", min_scope="all")
@@ -239,6 +235,26 @@ async def _pick(ctx: Ctx, inp: ItemIn) -> fd.Finding:
         if x.key == inp.key:
             return x
     raise Invalid("Không có phát hiện này trong kỳ")
+
+
+@m.query("detail", resource="findings", title="Một phát hiện: số, dòng gốc, cách tính", min_scope="all")
+async def detail(ctx: Ctx, inp: ItemIn) -> dict[str, Any]:
+    """Mở một phát hiện từ báo cáo: điều bắt được, các số, dòng gốc tạo nên con số, cách tính và lưu ý. Chỉ đọc."""
+    x = await _pick(ctx, inp)
+    if not x.measurable:
+        raise Invalid(f"Chưa đo được — vì {x.why_not}")
+    tiles = []
+    if x.impact:
+        imp = fd.Metric(label=x.impact.label[:1].upper() + x.impact.label[1:], value=x.impact.value, format="money" if x.impact.kind == "money" else "number", drill=x.impact.drill)
+        tiles.append(_kpi(ctx, imp, tone="orange" if x.needs_attention else "green"))
+    tiles += [_kpi(ctx, mt) for mt in x.metrics[:5]]
+    blocks: list[dict[str, Any]] = [ui.b_text(x.summary)]
+    if tiles:
+        blocks.append(ui.b_kpis(tiles))
+    if x.drill and _can(ctx, x.drill["query"]):
+        blocks.append(ui.b_table(await ctx.call(x.drill["query"], **x.drill["input"])))
+    blocks.append(ui.b_list([{"title": line, "tone": "muted"} for line in (x.formula, f"Độ tin cậy: {fd.CONFIDENCE[x.confidence]}", *x.caveats) if line], "Cách tính", folded=True))
+    return ui.card(x.title, blocks, subtitle=f"{inp.date_from:%d/%m/%Y} – {inp.date_to:%d/%m/%Y}")
 
 
 @m.query("item", resource="findings", title="Một phát hiện: số, bảng dòng gốc, công thức", min_scope="all")

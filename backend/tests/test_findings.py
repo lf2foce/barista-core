@@ -39,13 +39,12 @@ def _window() -> dict[str, str]:
     return {"date_from": today().isoformat(), "date_to": today().isoformat()}
 
 
-def _cards(card: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """tiêu đề ⇒ khối callout của phát hiện (mỗi phát hiện đo được một callout; kèm khối ô số liền sau)."""
+async def _cards(p: Principal, card: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """tiêu đề ⇒ phát hiện ĐO ĐƯỢC: dòng trên báo cáo (tone cam = cần xử lý) + ô số của trang mở ra từ dòng đó."""
     out: dict[str, dict[str, Any]] = {}
-    blocks = card["blocks"]
-    for i, b in enumerate(blocks):
-        if b["type"] == "callout" and b["tone"] in ("warn", "ok") and i + 1 < len(blocks):
-            out[b["title"]] = {"callout": b, "kpis": blocks[i + 1]["items"] if blocks[i + 1]["type"] == "kpis" else []}
+    for row in (i for b in card["blocks"] if b["type"] == "list" for i in b["items"] if i.get("open")):
+        page = await q(p, row["open"]["query"], **row["open"]["input"])
+        out[row["title"]] = {"row": row, "blocks": page["blocks"], "kpis": [k for b in page["blocks"] if b["type"] == "kpis" for k in b["items"]]}
     return out
 
 
@@ -97,7 +96,7 @@ async def test_findings_catch_what_the_parallel_run_left_behind() -> None:
     await _intake(admin, name="Khách trùng", phone=phone, offering_code="PRO", source="ads", campaign_code=cheap[1], team_code="DIG")
 
     card = await q(admin, "findings.overview", **_window())
-    got = _cards(card)
+    got = await _cards(admin, card)
     spend0 = got["Tiền chạy quảng cáo mà không thấy lead nào"]
     assert _kpi(spend0, "Tiền chi cho chiến dịch không ra lead") == 3_000_000 and _kpi(spend0, "Chiến dịch chi mà không có lead") == 1
     rows = await _rows(admin, next(k["drill"] for k in spend0["kpis"] if k.get("drill")))
@@ -113,7 +112,7 @@ async def test_findings_catch_what_the_parallel_run_left_behind() -> None:
 
     gap = got["Luật chia lead hiện tại sẽ giao được bao nhiêu lead đang chờ"]
     # luật chung (sản phẩm MEM) giao được 21 lead; lead sản phẩm PRO chưa có luật nào ⇒ vẫn kẹt — mô phỏng chỉ đọc, không giao thật
-    assert _kpi(gap, "Lead đang chờ mà luật hiện tại sẽ giao ngay") == 21 and _kpi(gap, "Vẫn kẹt sau khi chia") == 1 and gap["callout"]["tone"] == "warn"
+    assert _kpi(gap, "Lead đang chờ mà luật hiện tại sẽ giao ngay") == 21 and _kpi(gap, "Vẫn kẹt sau khi chia") == 1 and gap["row"]["tone"] == "orange"
     sim = {r["offering"]: r for r in await _rows(admin, next(k["drill"] for k in gap["kpis"] if k.get("drill")))}
     assert sim["PRO"]["now"] == "Chưa có luật chia" and sim["MEM"]["assign"] == 21
     assert await owner_val("SELECT count(*) FROM leadflow.lead_state WHERE tenant_id = %s AND status = 'queued'", (tid,)) == 22   # chưa ai bị giao
@@ -127,8 +126,8 @@ async def test_drill_rows_match_every_number_that_offers_a_drill() -> None:
         await _intake(admin, offering_code="MEM", source="ads", campaign_code=code, team_code="DIG")
     await _campaign(boss, "DR2", spend=1_000_000)
     checked = 0
-    for b in (await q(admin, "findings.overview", **_window()))["blocks"]:
-        for k in b.get("items", []) if b["type"] == "kpis" else []:
+    for found in (await _cards(admin, await q(admin, "findings.overview", **_window()))).values():
+        for k in found["kpis"]:
             if not k.get("drill"):
                 continue
             rows = await _rows(admin, k["drill"])
@@ -147,10 +146,11 @@ async def test_not_measurable_is_stated_never_shown_as_zero() -> None:
     titles = {i["title"]: i for i in miss}
     assert "Khách được gọi lại nhanh hay chậm" in titles and "Bao nhiêu lead thành giao dịch" in titles
     assert titles["Khách được gọi lại nhanh hay chậm"]["subtitle"].startswith("Chưa đo được — vì ") and "Sẽ đo được khi" in titles["Khách được gọi lại nhanh hay chậm"]["subtitle"]
-    all_labels = {k["label"] for b in card["blocks"] if b["type"] == "kpis" for k in b["items"]}
+    measured = await _cards(admin, card)
+    all_labels = {k["label"] for found in measured.values() for k in found["kpis"]}
     assert not any("gọi" in label.lower() or "giao dịch" in label.lower() for label in all_labels)   # không ô số nào cho thứ chưa đo được
     # không có chi phí nào ⇒ phần chiến dịch cũng "chưa đo được", không phải 0
-    assert "Tiền chạy quảng cáo mà không thấy lead nào" in titles or "Tiền chạy quảng cáo mà không thấy lead nào" in _cards(card)
+    assert "Tiền chạy quảng cáo mà không thấy lead nào" in titles or "Tiền chạy quảng cáo mà không thấy lead nào" in measured
 
 
 async def test_leads_without_campaign_make_spend_vs_leads_unmeasurable() -> None:
@@ -160,7 +160,7 @@ async def test_leads_without_campaign_make_spend_vs_leads_unmeasurable() -> None
     for _ in range(4):
         await _intake(admin, offering_code="MEM", source="ads", team_code="DIG")            # lead quảng cáo nhưng KHÔNG gắn chiến dịch nào
     card = await q(admin, "findings.overview", **_window())
-    assert "Tiền chạy quảng cáo mà không thấy lead nào" not in _cards(card)                 # không kết luận "chiến dịch không ra lead"
+    assert "Tiền chạy quảng cáo mà không thấy lead nào" not in await _cards(admin, card)                 # không kết luận "chiến dịch không ra lead"
     item = next(i for b in card["blocks"] if b["type"] == "list" for i in b["items"] if i["title"] == "Tiền chạy quảng cáo mà không thấy lead nào")
     assert "chưa gắn được chiến dịch" in item["subtitle"]
 
@@ -176,7 +176,7 @@ async def test_cost_share_fairness_compares_leads_with_the_shares() -> None:
         await ok(boss, "mkt.set_cost_share", plan_code=PLAN, team_code=team, share_pct=pct, valid_from=(today() - timedelta(days=5)).isoformat())
     for _ in range(10):
         await _intake(admin, offering_code="MEM", source="ads", campaign_code=code)            # xoay vòng a / c ⇒ 5 / 5 trong khi phần góp là 7 / 3
-    fair = _cards(await q(admin, "findings.overview", **_window()))["Bên góp tiền quảng cáo có nhận đủ phần lead tương ứng không"]
+    fair = (await _cards(admin, await q(admin, "findings.overview", **_window())))["Bên góp tiền quảng cáo có nhận đủ phần lead tương ứng không"]
     assert _kpi(fair, "Lead bên góp nhận thiếu so với phần góp") == 2
     rows = {r["party"]: r for r in await _rows(admin, next(k["drill"] for k in fair["kpis"] if k.get("drill")))}
     assert rows["Team Kinh doanh A"]["got"] == 5 and rows["Team Kinh doanh A"]["expected"] == 7.0 and rows["Team Kinh doanh B"]["shortfall"] == 0
@@ -224,7 +224,7 @@ async def test_a_broken_contributor_does_not_take_the_report_down(monkeypatch: p
     card = await q(pp["admin"], "findings.overview", **_window())
     warn = next(b for b in card["blocks"] if b["type"] == "callout" and b["title"] == "Chưa kiểm hết")
     assert any("chưa đọc được" in f for f in warn["facts"])
-    assert "Chi phí quảng cáo tăng hay giảm" in _cards(card) or any(b["type"] == "list" for b in card["blocks"])   # phần của module khác vẫn còn
+    assert "Chi phí quảng cáo tăng hay giảm" in await _cards(pp["admin"], card) or any(b["type"] == "list" for b in card["blocks"])   # phần của module khác vẫn còn
 
 
 async def test_the_board_document_plug_is_registered() -> None:
@@ -244,6 +244,6 @@ async def test_speed_and_conversion_get_numbers_once_sales_log_work_in_the_syste
     for x in leads[:2]:
         holder = next(p for p in pp.values() if p.user_id == x["assigned_to"])
         await ok(holder, "crm.log_activity", lead_id=str(x["lead_id"]), kind="call", outcome="connected")
-    got = _cards(await q(admin, "findings.overview", **_window()))["Khách được gọi lại nhanh hay chậm"]
+    got = (await _cards(admin, await q(admin, "findings.overview", **_window())))["Khách được gọi lại nhanh hay chậm"]
     assert _kpi(got, "Lead đã giao trong kỳ") == 4 and _kpi(got, "Lead đã giao nhưng chưa có cuộc gọi nào") == 2
-    assert "Bao nhiêu lead thành giao dịch" in _cards(await q(admin, "findings.overview", **_window()))
+    assert "Bao nhiêu lead thành giao dịch" in await _cards(admin, await q(admin, "findings.overview", **_window()))
