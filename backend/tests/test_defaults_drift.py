@@ -230,3 +230,20 @@ async def test_a_rule_whose_chain_the_company_removed_is_skipped_with_a_reason()
     await _forget(tid, rule)
     out = await ok(system_principal(tid), "admin.fill_defaults")
     assert out["installed"] == [] and "không còn chuỗi access_change" in out["skipped"][0]
+
+
+async def test_an_upgrade_turns_on_the_pack_that_the_new_version_of_a_running_pack_needs() -> None:
+    """31/12/2026: gói lập báo cáo tài chính bản mới đòi thêm gói Kế toán; công ty đã bật từ trước mất hết màn của gói vì gói Kế toán chưa bật."""
+    tid, _, name = await _company()
+    await _exec("INSERT INTO core.tenant_packs (tenant_id, pack) VALUES (%s, 'timekeeping')", (tid,))   # như công ty bật gói trước khi gói đòi ``hr``
+    roles = await _all("SELECT key FROM core.roles WHERE tenant_id = %s ORDER BY 1", (tid,))
+    grants = await _all("SELECT role || resource FROM core.grants WHERE tenant_id = %s ORDER BY 1", (tid,))
+    (line,) = await defaults_report.fill(name)
+    assert f"gói {registry.pack_title('hr')} (gói đang dùng cần)" in line, line
+    assert set(await _all("SELECT pack FROM core.tenant_packs WHERE tenant_id = %s", (tid,))) >= {"timekeeping", "hr", "finance", "directory"}
+    # bật bù chỉ cho màn hiện ra: vai và quyền của gói đó vẫn chờ người của công ty (ADR 0304)
+    assert await _all("SELECT key FROM core.roles WHERE tenant_id = %s ORDER BY 1", (tid,)) == roles
+    assert await _all("SELECT role || resource FROM core.grants WHERE tenant_id = %s ORDER BY 1", (tid,)) == grants
+    page = (await executor.query(system_principal(tid), "admin.defaults_drift", {})).output
+    assert {r["status"] for r in page["rows"] if r["pack_key"] == "hr"} & {"missing", "held"}
+    assert (await ok(system_principal(tid), "admin.fill_defaults"))["also_enabled"] == []   # chạy lại không làm gì thêm

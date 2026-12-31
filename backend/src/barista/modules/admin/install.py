@@ -334,17 +334,32 @@ def _pick(items: list[Any], gaps: list[Any]) -> list[Any]:
     return [it for it in items if (it.kind, it.key) in want]
 
 
+async def _bring_required(ctx: Ctx) -> list[str]:
+    """Bản mới của một gói ĐANG BẬT có thể đòi thêm gói khác (``Pack(requires=)``); thiếu gói đó thì màn của nó ẩn hết khỏi menu. Bật bù như lúc bấm bật gói:
+    gói đang dùng thì có quyền dùng gói nó cần. Trả các gói vừa bật, gói được cần đứng trước."""
+    on = await _enabled(ctx)
+    more = list(dict.fromkeys(p for k in sorted(on) for p in registry.pack_order(k) if p not in on))
+    for p in more:
+        await ctx.exec("INSERT INTO core.tenant_packs (pack, enabled_by) VALUES (%s, core.me()) ON CONFLICT DO NOTHING", (p,))
+    if more:
+        ctx.after_commit(_forget(ctx.p.tenant_id))
+    return more
+
+
 @m.command("fill_defaults", resource="core.admin", action="manage", title="Bổ sung phần mặc định sau nâng cấp", internal=True, agent="deny")
 async def fill_defaults(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
-    """Bước cuối của một lần nâng cấp, cho từng công ty (ADR 0304): cài phần chỉ thêm lựa chọn (mức ``auto``), rồi báo người phải quyết phần còn lại.
-    Không vai, quyền, luật duyệt, quy trình, kỹ năng nào vào công ty ở đây."""
+    """Bước cuối của một lần nâng cấp, cho từng công ty (ADR 0304): bật bù gói mà bản mới của gói đang dùng đòi thêm, cài phần chỉ thêm lựa chọn (mức
+    ``auto``), rồi báo người phải quyết phần còn lại. Không vai, quyền, luật duyệt, quy trình, kỹ năng nào vào công ty ở đây, kể cả của gói vừa bật bù."""
     from barista import presets
 
-    items, gaps = await _gaps(ctx)
-    n, skipped, _, done = await _install_items(ctx, _pick(items, [g for g in gaps if g.status == presets.PENDING[presets.AUTO]]))
+    more = await _bring_required(ctx)
+    with packs.changing(ctx.conn, frozenset(await _enabled(ctx))):   # phần mặc định của gói vừa bật bù chạy được ngay trong lượt này
+        items, gaps = await _gaps(ctx)
+        n, skipped, _, done = await _install_items(ctx, _pick(items, [g for g in gaps if g.status == presets.PENDING[presets.AUTO]]))
     asks, held = [g for g in gaps if g.status == "missing"], [_grant_line(g.data) for g in gaps if g.status == "held"]
     await _tell(ctx, held=held, asks=len(asks))
-    return {"installed": done, "skipped": skipped, "asks": len(asks), "held": held, "summary": _install_summary(n, skipped, [], [])}
+    return {"installed": done, "skipped": skipped, "asks": len(asks), "held": held, "also_enabled": more,
+            "summary": _install_summary(n, skipped, [], [f"gói {registry.pack_title(p)} (gói đang dùng cần)" for p in more])}
 
 
 DRIFT_STATUS = {"auto": "Tự bổ sung", "missing": "Chờ quản trị duyệt", "held": "Chờ chủ tài khoản", "changed": "Công ty đổi khác"}
