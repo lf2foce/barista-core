@@ -647,8 +647,7 @@ async def background_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                            ui.col("last_run", "Lần chạy gần nhất", width=170), ui.col("waiting", "Đang giữ chờ", width=170),
                            ui.col("changed", "Đổi lần cuối", width=220)],
                     title="Việc tự chạy",
-                    note="Những việc hệ thống tự làm không cần người bấm. Mặc định TẮT cho công ty mới — bật từng việc khi công ty đã sẵn sàng (đổi qua "
-                         "chủ tài khoản duyệt). Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế; việc đã xếp hàng mà chưa chạy được GIỮ CHỜ (không chạy, "
+                    note="Bật hoặc tắt phải qua chủ tài khoản duyệt. Tắt một việc: dữ liệu giữ nguyên, việc đó thôi tự chạy từ lượt kế; việc đã xếp hàng mà chưa chạy được GIỮ CHỜ (không chạy, "
                          "không gửi ra ngoài, không mất) và chạy tiếp khi bật lại. Việc giữ dữ liệu nhất quán (dọn dữ liệu "
                          "hết hạn, kiểm sổ tiền, đồng bộ giữa các phân hệ) luôn chạy và không có ở đây.")
 

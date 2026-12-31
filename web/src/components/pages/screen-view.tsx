@@ -39,7 +39,7 @@ import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/
 import { choices, isSearch, picked, splitFilters, withRange } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
 import { UploadButton } from "./upload-button";
-import { ClampNote } from "@/components/clamp-note";
+import { TableNote } from "@/components/clamp-note";
 
 /** Một màn: bộ lọc + nút lệnh + KPI + bảng (hoặc trang chi tiết / thẻ). Mọi thứ theo `ScreenSpec` server gửi (ScreenView.swift). */
 export function ScreenView({
@@ -357,7 +357,7 @@ export function ScreenView({
             : null)}
           {table.views?.rows ? null : <KpiRow kpis={table.kpis} inset />}{/* danh sách đã gom nhóm kèm số đếm */}
           <HeaderCharts page={table} />
-          {table.note ? <ClampNote text={table.note} /> : null}
+          <TableNote page={table} at="top" />
           {/* hàng ngay TRÊN bảng: góc nhìn (nếu có) bên trái, Xuất Excel bên phải — nút thuộc về cái bảng nó xuất. Không có góc nhìn ⇒ `excelAt` */}
           {excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
           <div className={cn("flex flex-wrap items-center justify-between gap-2", (excelAt !== "row" || (open ? !canExport : !table.views && !canExport)) && "hidden")}>
@@ -392,6 +392,7 @@ export function ScreenView({
                          onMore={more} />
             </div>
           )}
+          <TableNote page={table} at="foot" />
           {!selectedRow && table.rows.length > 0 && spec.row_actions.length > 0 && !spec.row_click && !tapsOnlyAction(spec) ? (
             <p className="t12 text-muted-foreground">Bấm một dòng để xem thao tác cho dòng đó.</p>
           ) : null}

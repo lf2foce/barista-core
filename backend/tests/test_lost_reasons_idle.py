@@ -180,7 +180,7 @@ async def test_idle_leads_finding_is_unmeasured_without_thresholds_and_its_drill
     await ok(admin, "crm.save_stage", key="new", label="Mới", phase="lead", sort=10, idle_days=5)
     await _age(lead, 6)
     await _lead(sale, "Khách vừa về")
-    got = _cards(await q(admin, "findings.overview", **window))["Lead nằm im quá lâu ở một chặng"]
+    got = (await _cards(admin, await q(admin, "findings.overview", **window)))["Lead nằm im quá lâu ở một chặng"]
     assert _kpi(got, "Lead nằm im quá ngưỡng") == 1 and _kpi(got, "Lead đang theo ở chặng có ngưỡng") == 2
     drill = next(k["drill"] for k in got["kpis"] if k["label"] == "Lead nằm im quá ngưỡng")
     assert sum(r["n"] for r in await _rows(admin, drill)) == 1

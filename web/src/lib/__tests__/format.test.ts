@@ -77,4 +77,23 @@ describe("chưa có gì thì ẩn (rà UI 23/11/2026)", () => {
     expect(f.cardToneVar("red")).toBe("var(--bad)");
     expect(f.cardToneVar("orange")).toBe("var(--warn)");
   });
+  it("hàng số: hiện sẵn vài số đầu, số đỏ không bao giờ bị giấu", () => {
+    const k = (label: string, tone: string | null = null) => ({ label, tone });
+    const many = [k("a"), k("b"), k("c"), k("d"), k("e"), k("f"), k("g", "red")];
+    expect(f.leadKpis(many, 4).map((x) => x.label)).toEqual(["a", "b", "c", "g"]);
+    expect(f.leadKpis(many.slice(0, 4), 4).length).toBe(4);
+    expect(f.shortHint("quá hạn 126 tr")).toBe(true);
+    expect(f.shortHint("tiền CĐT đã trả thật, khác số ghi nhận trên sổ")).toBe(false);
+  });
+  it("bảng rộng hơn khung: giữ cột đầu, cột tiền, cột trạng thái; cột toàn 0 gập trước", () => {
+    const cols = [{ key: "ma" }, { key: "can" }, { key: "khach" }, { key: "tt", format: "badge" }, { key: "t1", format: "money" }, { key: "gia", format: "money" }];
+    const zero = (c: { key: string }) => c.key === "t1";
+    const w = [100, 100, 100, 100, 100, 100];
+    expect([...f.fitColumns(cols, w, 600, zero)]).toEqual(["ma", "can", "khach", "tt", "t1", "gia"]);
+    expect([...f.fitColumns(cols, w, 500, zero)].sort()).toEqual(["can", "gia", "ma", "tt"]);
+    expect([...f.fitColumns(cols, w, 90, zero)]).toEqual(["ma"]);
+    expect(f.zeroColumn({ key: "x", format: "money" }, [{ values: { x: 0 } }, { values: { x: null } }])).toBe(true);
+    expect(f.zeroColumn({ key: "x", format: "money" }, [{ values: { x: 0 } }, { values: { x: 5 } }])).toBe(false);
+    expect(f.zeroColumn({ key: "x", format: "text" }, [{ values: { x: 0 } }])).toBe(false);
+  });
 });

@@ -31,6 +31,44 @@ export function shownKpis<K extends { value: Json | null }>(kpis: K[]): K[] {
   return kpis.filter((k) => !isBlank(k.value));
 }
 
+/** Hàng ô số của màn danh sách chỉ hiện sẵn chừng này số; phần còn lại bấm mới mở. */
+export const KPI_MAX = 5;
+
+/** Các số hiện sẵn, giữ thứ tự server: đủ chỗ thì hiện hết; không thì lấy từ đầu, nhưng số ĐỎ (đang có vấn đề) không bao giờ bị giấu. */
+export function leadKpis<K extends { tone: string | null }>(kpis: K[], max = KPI_MAX): K[] {
+  if (kpis.length <= max) return kpis;
+  const red = kpis.filter((k) => k.tone === "red");
+  const rest = kpis.filter((k) => k.tone !== "red").slice(0, Math.max(0, max - red.length));
+  return kpis.filter((k) => red.includes(k) || rest.includes(k));
+}
+
+/** Chữ dưới con số: ngắn là DỮ LIỆU ("quá hạn 126 tr", "1 đợt") nên hiện luôn; dài là lời giải thích nên chỉ hiện khi mở đủ. */
+export const shortHint = (hint: string) => hint.length <= 28;
+
+/** Cột hiện sẵn khi bảng rộng hơn khung (`widths` = bề rộng từng cột lúc vẽ đủ): giữ cột đầu, cột `main` / cột tiền đầu tiên và cột trạng thái, rồi lấy
+ *  thêm theo thứ tự server tới khi hết chỗ; cột số toàn 0 xếp sau cùng. Trả khoá các cột, bảng vừa khung thì đủ. */
+export function fitColumns<C extends { key: string; format?: string; main?: boolean }>(columns: C[], widths: number[], room: number, zero: (c: C) => boolean, reserve = 100): Set<string> {
+  const all = new Set(columns.map((c) => c.key));
+  if (widths.length !== columns.length || widths.reduce((a, w) => a + w, 0) <= room + 1) return all;
+  const live = columns.filter((c) => !zero(c));
+  const first = [columns[0], ...live.filter((c) => c.main), live.find((c) => c.format === "money"), live.find((c) => c.format === "badge")];
+  const out = new Set<string>();
+  let left = room - reserve;
+  for (const c of [...first, ...live, ...columns]) {
+    if (!c || out.has(c.key)) continue;
+    const w = widths[columns.indexOf(c)];
+    if (out.size && w > left) { if (first.includes(c)) continue; break; }
+    out.add(c.key);
+    left -= w;
+  }
+  return out;
+}
+
+/** Cột số mà mọi dòng đều 0 / trống (vd các tháng chưa có số liệu). */
+export function zeroColumn(c: { key: string; format?: string }, rows: { values: Record<string, Json> }[]): boolean {
+  return ["money", "number", "percent"].includes(c.format ?? "") && rows.length > 0 && rows.every((r) => !toNumber(r.values[c.key]));
+}
+
 /** Số tiền in to của một dòng trên điện thoại: cột server khai `main`, không có thì cột tiền đầu tiên. */
 export function leadMoney<X extends { c: { main?: boolean } }>(moneys: X[]): X | undefined {
   return moneys.find((x) => x.c.main) ?? moneys[0];

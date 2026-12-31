@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRight, Phone } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Phone } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import * as fmt from "@/lib/format";
 import { openInput, opens } from "@/lib/form";
 import type { Column, Json, Kpi, Row, TablePage } from "@/lib/types";
@@ -12,58 +12,76 @@ import { EditButton } from "./edit-block";
 import { WhyButton } from "./why-button";
 import { ChartCard } from "@/components/blocks/chart";
 
-/** `dash`: ô số của dashboard tự dựng — "hôm nay tiền về 0" là tin cần thấy nên ô 0 vẫn hiện, ô trải kín chỗ để thẳng hàng với biểu đồ bên dưới. */
+/** Hàng số của màn danh sách: một hàng gọn, tối đa KPI_MAX số; "Xem đủ" mở phần còn lại cùng lời giải thích từng số.
+ *  `dash`: ô số của dashboard — "hôm nay tiền về 0" là tin cần thấy nên hiện đủ, mỗi số một ô để thẳng hàng với biểu đồ bên dưới. */
 export function KpiRow({ kpis: all, inset = false, dash = false, onChanged }: { kpis: Kpi[]; inset?: boolean; dash?: boolean; onChanged?: () => void }) {
   const desk = useDesk();
+  const [open, setOpen] = useState(false);
   const kpis = dash ? all : fmt.shownKpis(all);   // chưa có gì thì ẩn: ô 0 / trống không vẽ, cả hàng 0 thì không có hàng
   if (!kpis.length) return null;
+  const lead = dash ? kpis : fmt.leadKpis(kpis);
+  const folds = !dash && (lead.length < kpis.length || kpis.some((k) => !fmt.shortHint(k.hint)));
+  const one = (k: Kpi) => {
+    const hint = k.hint && (dash || open || fmt.shortHint(k.hint)) ? k.hint : "";
+    const box = cn("flex min-w-0 flex-col rounded-[var(--panel-r)] text-left", dash ? "gap-1 p-3.5 sm:p-4" : "gap-0.5 px-2.5 py-2 sm:px-3 sm:py-2.5", inset ? "bg-panel" : "border border-panel-line bg-surface");
+    const body = (
+      <>
+        <span className="t12 flex items-center gap-1 text-muted-foreground">
+          <span className="line-clamp-2 [overflow-wrap:anywhere]" title={k.label}>{k.label}</span>
+          {k.drill ? <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden /> : null}
+        </span>
+        <span className={cn("tnum [overflow-wrap:anywhere]", dash ? "t20 sm:text-[26px] sm:leading-[1.2]" : "t16 sm:text-[18px]", fmt.toneClass(k.tone))}>{fmt.kpi(k)}</span>
+        {hint ? <span className={cn("t12 text-muted-foreground/80", !open && "line-clamp-2")}>{hint}</span> : null}
+      </>
+    );
+    // nguồn gốc con số (0097): bấm ô số ⇒ mở đúng các dòng tạo nên nó, bằng quyền người xem
+    const cell = k.drill ? (
+      <button
+        key={k.label}
+        type="button"
+        className={cn(box, "outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring")}
+        title={`${k.hint ? k.hint + " · " : ""}Bấm để xem các dòng tạo nên con số này`}
+        onClick={() => void desk.openTarget(k.drill!.query, k.drill!.input, k.label)}
+      >
+        {body}
+      </button>
+    ) : (
+      <div key={k.label} className={box} title={k.hint || undefined}>
+        {body}
+      </div>
+    );
+    // "Vì sao?" (0220 lát 7): nút riêng ở góc dưới ô số (không lồng trong nút mở dòng gốc)
+    const withWhy = k.why ? (
+      <div key={k.label} className="group/why relative flex flex-col [&>*:first-child]:flex-1">
+        {cell}
+        <WhyButton prompt={k.why} className="absolute bottom-2 right-2" />
+      </div>
+    ) : cell;
+    // app tự ghép (0098): ô số có nút "Sửa khối này"
+    return k.edit ? <div key={k.label} className="group relative flex flex-col [&>*]:flex-1">{withWhy}<EditButton edit={k.edit} onChanged={onChanged} /></div> : withWhy;
+  };
+  if (dash)
+    return (
+      // ≤ 6 ô thì giãn đều cùng một hàng khi đủ rộng; hẹp (điện thoại) vẫn ÍT NHẤT hai cột, số ô lẻ ⇒ ô cuối trải hết hàng (rà bố cục 18/11)
+      <div className="@container flex w-full min-w-0 flex-col self-stretch">
+        <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? "grid-cols-1" : kpis.length <= 6
+          ? "grid-cols-[repeat(auto-fit,minmax(min(140px,calc(50%-5px)),1fr))] @max-[449px]:[&>*:last-child:nth-child(odd)]:col-span-2"
+          : "grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%-5px)),1fr))] @max-[559px]:[&>*:last-child:nth-child(odd)]:col-span-2")}>
+          {kpis.map(one)}
+        </div>
+      </div>
+    );
   return (
-    // một, hai ô số thì gọn (tối đa 280px mỗi ô — nửa màn cho một con số trông trống, rà 25/11 + 23/12); ≤ 6 ô thì giãn đều cùng một hàng khi đủ rộng (không để ô thứ năm rơi xuống hàng riêng — rà UI 18/11);
-    // hẹp (điện thoại) vẫn ÍT NHẤT hai cột — ô tối thiểu là min(150px, nửa hàng), không để mỗi ô một hàng đẩy bảng xuống mấy màn (rà bố cục 18/11)
-    // hai cột (thẻ hẹp hơn chỗ cho ba ô) mà số ô lẻ ⇒ ô cuối trải hết hàng, không để nửa hàng trống
-    <div className="@container flex w-full min-w-0 flex-col self-stretch">
-    <div className={cn("grid flex-1 gap-2.5", kpis.length === 1 ? (dash ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-[minmax(0,280px)]") : kpis.length === 2 && !dash ? "grid-cols-2 sm:grid-cols-[repeat(2,minmax(0,280px))]" : kpis.length <= 6
-      ? "grid-cols-[repeat(auto-fit,minmax(min(150px,calc(50%-5px)),1fr))] @max-[469px]:[&>*:last-child:nth-child(odd)]:col-span-2"
-      : "grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%-5px)),1fr))] @max-[559px]:[&>*:last-child:nth-child(odd)]:col-span-2")}>
-      {kpis.map((k) => {
-        const box = cn("flex min-w-0 flex-col gap-1 text-left", "rounded-[var(--panel-r)]", dash ? "p-3.5 sm:p-4" : "p-3 sm:p-3.5", inset ? "bg-panel" : "border border-panel-line bg-surface");
-        const body = (
-          <>
-            <span className="t12 flex items-center gap-1 text-muted-foreground">
-              <span className="line-clamp-2 [overflow-wrap:anywhere]" title={k.label}>{k.label}</span>
-              {k.drill ? <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden /> : null}
-            </span>
-            <span className={cn("t20 tnum [overflow-wrap:anywhere]", dash && "sm:text-[26px] sm:leading-[1.2]", fmt.toneClass(k.tone))}>{fmt.kpi(k)}</span>
-            {k.hint ? <span className="t12 line-clamp-2 text-muted-foreground/80">{k.hint}</span> : null}
-          </>
-        );
-        // nguồn gốc con số (0097): bấm ô số ⇒ mở đúng các dòng tạo nên nó, bằng quyền người xem
-        const cell = k.drill ? (
-          <button
-            key={k.label}
-            type="button"
-            className={cn(box, "outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring")}
-            title={`${k.hint ? k.hint + " · " : ""}Bấm để xem các dòng tạo nên con số này`}
-            onClick={() => void desk.openTarget(k.drill!.query, k.drill!.input, k.label)}
-          >
-            {body}
-          </button>
-        ) : (
-          <div key={k.label} className={box} title={k.hint || undefined}>
-            {body}
-          </div>
-        );
-        // "Vì sao?" (0220 lát 7): nút riêng ở góc dưới ô số (không lồng trong nút mở dòng gốc)
-        const withWhy = k.why ? (
-          <div key={k.label} className="group/why relative flex flex-col [&>*:first-child]:flex-1">
-            {cell}
-            <WhyButton prompt={k.why} className="absolute bottom-2 right-2" />
-          </div>
-        ) : cell;
-        // app tự ghép (0098): ô số có nút "Sửa khối này"
-        return k.edit ? <div key={k.label} className="group relative flex flex-col [&>*]:flex-1">{withWhy}<EditButton edit={k.edit} onChanged={onChanged} /></div> : withWhy;
-      })}
-    </div>
+    // thu gọn: MỘT hàng ô đều nhau, một hai số thì ô không kéo dài hết màn; mở đủ: lưới. Nút mở là ô cuối của hàng.
+    <div className={cn("grid w-full min-w-0 grid-cols-3 gap-2 self-stretch", kpis.length <= 2 && !folds && "grid-cols-2", open ? "sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]" : "sm:flex sm:[&>*]:max-w-[240px] sm:[&>*]:flex-1")}>
+      {(open ? kpis : lead).map(one)}
+      {folds ? (
+        <button type="button" aria-expanded={open} aria-label={open ? "Thu gọn các con số" : "Xem đủ các con số và cách tính"} title={open ? "Thu gọn" : "Xem đủ các con số và cách tính"} onClick={() => setOpen(!open)}
+                className={cn("t12m flex min-h-10 items-center justify-center gap-0.5 rounded-[var(--panel-r)] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", !open && "sm:max-w-14!")}>
+          {open ? "Thu gọn" : lead.length < kpis.length ? `+${kpis.length - lead.length}` : null}
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -139,7 +157,7 @@ export function DataTable({
   // Trang phía server (`paging`): mỗi lần server gửi một trang ⇒ vẽ hết dòng đã có, "Hiện thêm" xin trang kế; không có ⇒ vẽ dần dòng đã có sẵn.
   const server = page.paging && onMore ? page.paging : null;
   const total = page.paging?.total ?? page.rows.length;
-  const canFind = findable && Math.max(page.rows.length, total) > 8;
+  const canFind = findable && Math.max(page.rows.length, total) > 20;   // ít dòng thì nhìn là thấy
   const needle = canFind ? plain(term.trim()) : "";
   const found = needle ? page.rows.filter((r) => Object.values(r.values).some((v) => plain(String(v ?? "")).includes(needle))) : page.rows;
   const rows = server ? found : found.length > n ? found.slice(0, n) : found;
@@ -159,11 +177,14 @@ export function DataTable({
   }
   const columns = fmt.shownColumns(page.columns, page.rows);   // cột trống ở mọi dòng ⇒ ẩn
   const { ref, more, onScroll } = useMoreRight();
+  const { ref: tableRef, fits, wide, toggle: toggleWide } = useFitColumns(columns, page.rows);
+  const shownCols = fits ? columns.filter((c) => fits.has(c.key)) : columns;
+  const folded = columns.filter((c) => !shownCols.includes(c));
   return (
     // bo góc theo khung chứa: nền của hàng đầu / dòng đang chọn không đè lên viền bo (trước đây viền đứt ở bốn góc)
     <div className="relative min-w-0 overflow-hidden rounded-[inherit]">
     {/* còn cột khuất bên phải ⇒ mép phải mờ dần: người xem biết là cuộn ngang được, không tưởng số bị cắt */}
-    <div aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-10 bg-gradient-to-l from-surface to-transparent transition-opacity sm:block", more ? "opacity-100" : "opacity-0")} />
+    <div aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-10 bg-gradient-to-l from-surface to-transparent transition-opacity sm:block", more && !wide ? "opacity-100" : "opacity-0")} />
     <div ref={ref} onScroll={onScroll} className="overflow-auto">
       {canFind ? (
         <div className="sticky left-0 flex flex-wrap items-center gap-2 px-2 py-2">
@@ -178,9 +199,10 @@ export function DataTable({
           const cells = columns.map((c) => ({ c, v: row.values[c.key], text: fmt.cell(row.values[c.key], c.format, c.labels) })).filter((x) => x.text !== "" && x.text !== "—");
           // cột tên là tiêu đề của dòng, dù bảng xếp ngày / giờ đứng trước ("Chốt số cuối ngày", không phải "13:30–14:00")
           const head = cells.find((x) => x.c.key === "title" || x.c.key === "name") ?? cells.find((x) => !["badge", "money", "number", "percent", "date", "datetime"].includes(x.c.format ?? "")) ?? cells[0];
-          const chips = cells.filter((x) => x.c.format === "badge" && x.text !== head?.text);
+          // hai nhãn đầu là đủ nhận ra dòng (thường là trạng thái); nhãn đỏ đứng sau vẫn hiện
+          const chips = cells.filter((x) => x.c.format === "badge" && x.text !== head?.text).filter((x, i) => i < 2 || x.c.tones?.[fmt.text(x.v)] === "red");
           const moneys = cells.filter((x) => x.c.format === "money");
-          const money = fmt.leadMoney(moneys);
+          const money = fmt.leadMoney(moneys.filter((x) => !fmt.zeroColumn(x.c, rows)));
           // bảng nhiều cột tiền: số to phải kèm tên cột (không thì "Đầu kỳ" bị đọc thành "Cuối kỳ"); chỗ còn lại nhường cột khác 0
           const others = cells.filter((x) => x !== head && x !== money && x.c.format !== "badge");
           const rest = (moneys.length > 1 && others.length > 4 ? others.filter((x) => fmt.toNumber(x.v) !== 0) : others).slice(0, 4);
@@ -209,14 +231,23 @@ export function DataTable({
           );
         })}
       </ul>
-      <table className="t14 hidden w-full min-w-max border-separate border-spacing-0 sm:table">
+      <table ref={tableRef} className="t14 hidden w-full min-w-max border-separate border-spacing-0 sm:table">
         <thead className="sticky top-0 z-10 bg-surface">
           <tr>
-            {columns.map((c) => (
+            {shownCols.map((c) => (
               <th key={c.key} scope="col" className={cn("t12m h-9 border-b border-border px-3 text-left text-muted-foreground", numeric(c) && "text-right")}>
                 {c.label}
               </th>
             ))}
+            {wide || folded.length > 0 ? (
+              // cột không vừa khung: gập sau một nút ở cuối hàng đầu; mở chi tiết một dòng vẫn thấy đủ
+              <th className="sticky right-0 h-9 w-14 border-b border-border bg-surface px-1 text-right">
+                <button type="button" aria-expanded={wide} onClick={toggleWide} title={wide ? "Thu gọn cột" : `Hiện thêm ${folded.length} cột: ${folded.map((c) => c.label).join(", ")}`}
+                        className="t12m inline-flex h-7 items-center gap-0.5 rounded-lg px-1.5 whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                  {wide ? "Gọn" : `+${folded.length} cột`}
+                </button>
+              </th>
+            ) : null}
             {onOpen ? <th className="w-8 border-b border-border" aria-hidden /> : null}
           </tr>
         </thead>
@@ -244,11 +275,12 @@ export function DataTable({
                 }}
                 className={cn("group/row outline-none focus-visible:bg-accent", onActivate && openable ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
               >
-                {columns.map((c) => (
+                {shownCols.map((c) => (
                   <td key={c.key} className={cn("h-10 border-b border-border/60 px-3 py-1.5 align-middle group-last/row:border-b-0", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
                     <Cell c={c} v={row.values[c.key]} />
                   </td>
                 ))}
+                {wide || folded.length > 0 ? <td className="border-b border-border/60 group-last/row:border-b-0" aria-hidden /> : null}
                 {onOpen ? (
                   <td className="border-b border-border/60 px-1 align-middle group-last/row:border-b-0">
                     {openable ? <button type="button" aria-label="Mở chi tiết" className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={(e) => { e.stopPropagation(); onOpen(row); }}>
@@ -290,6 +322,32 @@ function useMoreRight() {
     return () => ro.disconnect();
   }, [onScroll]);
   return { ref, more, onScroll };
+}
+
+/** Cột nào vừa bề rộng khung (`fitColumns`). Lần đầu vẽ đủ để đo từng cột (trong layout effect nên mắt không thấy), sau đó khung đổi cỡ chỉ tính lại.
+ *  Bảng đang ẩn (điện thoại dùng danh sách khối) đo ra 0 ⇒ giữ đủ cột. */
+function useFitColumns(columns: Column[], rows: Row[]) {
+  const signature = columns.map((c) => c.key).join();
+  const [state, setState] = useState<{ signature: string; widths: number[]; room: number } | null>(null);
+  const [wide, setWide] = useState(false);
+  const table = useRef<HTMLTableElement | null>(null);
+  const measured = state?.signature === signature ? state : null;
+  useLayoutEffect(() => {
+    const el = table.current, box = el?.parentElement;
+    if (!el || !box || wide) return;
+    const apply = () => {
+      const room = box.clientWidth;
+      if (!room || !el.offsetWidth) return;
+      const widths = measured?.widths ?? [...el.querySelectorAll<HTMLElement>("thead th[scope=col]")].map((th) => th.offsetWidth);
+      if (measured?.room !== room) setState({ signature, widths, room });
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [signature, measured, wide]);
+  const fits = wide || !measured ? null : fmt.fitColumns(columns, measured.widths, measured.room, (c) => fmt.zeroColumn(c, rows));
+  return { ref: table, fits, wide, toggle: () => setWide(!wide) };
 }
 
 const ROWS_STEP = 300;

@@ -32,3 +32,12 @@ export function ClampNote({ text, className }: { text: string; className?: strin
     </div>
   );
 }
+
+/** Ghi chú của một bảng. Bảng ngắn: chữ nhỏ ngay DƯỚI bảng (như Cài đặt iPhone), đọc đủ, không đẩy bảng xuống. Bảng dài hơn một màn: người xem không
+ *  cuộn tới cuối ⇒ giữ một dòng ở TRÊN. Gọi ở cả hai chỗ, mỗi chỗ tự biết có vẽ hay không. */
+export function TableNote({ page, at }: { page: { note: string; rows: unknown[] }; at: "top" | "foot" }) {
+  const foot = page.rows.length > 0 && page.rows.length <= NOTE_FOOT_ROWS;
+  if (!page.note || (at === "foot") !== foot) return null;
+  return foot ? <p className="t12 max-w-[75ch] px-3 whitespace-pre-line text-muted-foreground select-text">{page.note}</p> : <ClampNote text={page.note} />;
+}
+const NOTE_FOOT_ROWS = 15;

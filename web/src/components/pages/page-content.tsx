@@ -6,7 +6,7 @@ import { LoadError, Spinner } from "@/components/primitives";
 import { CardView } from "./card";
 import { DetailView } from "./detail";
 import { DataTable, KpiRow } from "./table";
-import { ClampNote } from "@/components/clamp-note";
+import { TableNote } from "@/components/clamp-note";
 
 /** Vẽ một trang theo `kind` (bảng tĩnh / chi tiết / thẻ) kèm trạng thái tải, lỗi, rỗng. Bảng có thao tác thì dùng ScreenView. */
 export function PageContent({
@@ -38,12 +38,13 @@ export function PageContent({
       {page?.kind === "table" ? (
         <>
           <KpiRow kpis={page.kpis} inset />
-          {page.note ? <ClampNote text={page.note} /> : null}
+          <TableNote page={page} at="top" />
           {page.rows.length ? (
             <div className="max-h-[60vh] overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"><DataTable page={page} onMore={onMore} /></div>
           ) : (
             <Empty text={page.empty} />
           )}
+          <TableNote page={page} at="foot" />
         </>
       ) : null}
     </div>

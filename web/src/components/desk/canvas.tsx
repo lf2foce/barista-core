@@ -26,7 +26,7 @@ import { BriefView, SettledLine } from "./brief";
 import { FullFrameProvider } from "./full-frame";
 import { FrameHeadProvider, FrameShellProvider, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
-import { ClampNote } from "@/components/clamp-note";
+import { TableNote } from "@/components/clamp-note";
 
 /** Khung làm việc: câu trả lời của trợ lý (hoặc màn bấm mở) hiện thành MỘT thẻ lớn; những thứ đang mở nằm ở MỘT hàng thẻ trên đầu, như tab trình duyệt
  *  (23/12/2026 — trước đó có hai hàng: màn ghim ở trên, "Đã mở" ở dưới). */
@@ -419,9 +419,10 @@ function StaticPage({ page, onChanged, onMore }: { onMore?: () => Promise<void>;
   return (
     <div className="flex flex-col gap-3">
       <KpiRow kpis={page.kpis} inset />
-      {page.note ? <ClampNote text={page.note} /> : null}
+      <TableNote page={page} at="top" />
       <HeaderCharts page={page} />
       {page.rows.length ? <div className="overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"><DataTable page={page} onMore={onMore} /></div> : <Empty text={page.empty} />}
+      <TableNote page={page} at="foot" />
     </div>
   );
 }
