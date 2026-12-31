@@ -346,9 +346,11 @@ async def test_empty_month_points_to_previous_bills_without_changing_period(co: 
     later = now.replace(day=1) + timedelta(days=70)
     monkeypatch.setattr("barista.modules.acct.expenses.today", lambda: later)
     page = await q(kt, "acct.expenses")
-    assert not page["rows"] and f"{now:%m/%Y}" in page["empty"]
+    # bài múi giờ ở trên ghi phiếu theo giờ UTC+14: tối ngày cuối tháng thì phiếu đó đã sang tháng sau ⇒ so với phiếu mới nhất thật, không với tháng này
+    last = await owner_val("SELECT max(bill_on) FROM acct.bills WHERE tenant_id = %s AND cancelled_on IS NULL", (co["tid"],))
+    assert last >= now and not page["rows"] and f"{last:%m/%Y}" in page["empty"]
     explicit = await q(kt, "acct.expenses", date_from=later.isoformat(), date_to=later.isoformat())
-    assert not explicit["rows"] and f"{now:%m/%Y}" not in explicit["empty"]
+    assert not explicit["rows"] and f"{last:%m/%Y}" not in explicit["empty"]
 
 
 async def test_percentage_allocations_preserve_tax_money_and_replay(co: dict[str, Any]) -> None:
