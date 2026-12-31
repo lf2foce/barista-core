@@ -15,6 +15,11 @@ async def _entity(who: Who, tax: str) -> tuple[str, str]:
     return code, name
 
 
+async def _category(kt: Principal) -> str:
+    """Loại chi đang có: công ty khai loại riêng thì danh sách mặc định không còn, nên không gõ cứng tên."""
+    return str((await q(kt, "acct.expense_category_options"))[0]["value"])
+
+
 def _tax() -> str:
     return f"09{uuid.uuid4().int % 10**8:08d}"
 
@@ -24,7 +29,7 @@ async def test_a_bill_from_our_own_company_is_flagged_and_counted_apart(who: Who
     code, name = await _entity(who, tax)
     before = {k["label"]: k["value"] for k in (await q(kt, "acct.payables", state=""))["kpis"]}
     # tên viết khác hẳn, nhận ra bằng mã số thuế
-    out = await ok(kt, "acct.record_expense", category="Chi thưởng", amount_vnd="15tr", mode="payable", supplier=f"Cty NB {code}", supplier_tax_code=tax,
+    out = await ok(kt, "acct.record_expense", category=await _category(kt), amount_vnd="15tr", mode="payable", supplier=f"Cty NB {code}", supplier_tax_code=tax,
                    doc_no=uuid.uuid4().hex[:8])
     assert "công ty của mình" in out["warning"] and code in out["warning"]
     page = await q(kt, "acct.payables", state="", q=f"Cty NB {code}")
@@ -40,17 +45,18 @@ async def test_a_bill_from_our_own_company_is_flagged_and_counted_apart(who: Who
 async def test_name_decides_only_when_a_tax_code_is_missing(who: Who) -> None:
     kt, tax = await who("ketoan"), _tax()
     _, name = await _entity(who, tax)
-    same_name = await ok(kt, "acct.record_expense", category="Chi thưởng", amount_vnd="1tr", mode="payable", supplier=name.upper(), doc_no=uuid.uuid4().hex[:8])
+    same_name = await ok(kt, "acct.record_expense", category=await _category(kt), amount_vnd="1tr", mode="payable", supplier=name.upper(), doc_no=uuid.uuid4().hex[:8])
     assert "warning" in same_name                       # hồ sơ chưa ghi mã số thuế: tên pháp lý đủ để nhận ra
     tax2 = _tax()
     _, name2 = await _entity(who, tax2)
-    other = await ok(kt, "acct.record_expense", category="Chi thưởng", amount_vnd="1tr", mode="payable", supplier=name2, supplier_tax_code=_tax(),
+    other = await ok(kt, "acct.record_expense", category=await _category(kt), amount_vnd="1tr", mode="payable", supplier=name2, supplier_tax_code=_tax(),
                      doc_no=uuid.uuid4().hex[:8])
     assert "warning" not in other                       # cùng tên nhưng mã số thuế khác: là công ty khác
 
 
 async def test_an_ordinary_supplier_is_untouched(who: Who) -> None:
-    out = await ok(await who("ketoan"), "acct.record_expense", category="Chi thưởng", amount_vnd="1tr", mode="payable",
+    kt = await who("ketoan")
+    out = await ok(kt, "acct.record_expense", category=await _category(kt), amount_vnd="1tr", mode="payable",
                    supplier=f"Công ty Quảng cáo {uuid.uuid4().hex[:6]}", doc_no=uuid.uuid4().hex[:8])
     assert "warning" not in out
 
