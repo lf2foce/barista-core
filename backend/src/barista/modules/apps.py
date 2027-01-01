@@ -338,7 +338,6 @@ class Appearance(_Strict):
 class AppSpec(_Strict):
     appearance: Appearance | None = None
     params: list[Param] = Field(default_factory=list, max_length=MAX_PARAMS)
-    filters: Literal["top", "side"] = Field("top", description="side: tham số hiện thành CỘT LỌC bên trái, dính khi cuộn (kiểu dashboard BI)")
     pages: list[Page] = Field(min_length=1, max_length=MAX_PAGES)
 
 
@@ -1129,7 +1128,6 @@ class CreateIn(Input):
     tint: str = field("Màu", "", options={t: t or "Mặc định" for t in TINTS})
     params: list[Param] = field("Tham số chung", [], help="Bộ lọc dùng chung mọi trang (kỳ, dự án…) — tối đa 4")
     pages: list[PageMeta] = field("Trang", [], help="Các tab (key, title, actions); trống = một trang")
-    filters: Literal["top", "side"] = field("Bộ lọc", "top", options={"top": "Hàng trên đầu", "side": "Cột bên trái (dashboard)"})
     pin: bool = field("Ghim lên sidebar", True)
 
 
@@ -1148,7 +1146,7 @@ async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
     trace = executor.current_trace() or ""
     if trace and await ctx.val("SELECT count(*) FROM apps.versions WHERE trace = %s AND version = 1", (trace,)) >= MAX_NEW_PER_TURN:
         raise Invalid(f"Một lượt chỉ tạo tối đa {MAX_NEW_PER_TURN} app — sửa app đã tạo thay vì tạo thêm")
-    spec = AppSpec(appearance=inp.appearance, params=inp.params, filters=inp.filters, pages=[Page(**p.model_dump()) for p in inp.pages] or [Page(key="main", title="Tổng quan")])
+    spec = AppSpec(appearance=inp.appearance, params=inp.params, pages=[Page(**p.model_dump()) for p in inp.pages] or [Page(key="main", title="Tổng quan")])
     await _validate_all(ctx, title, spec)
     app_id = await ctx.val("INSERT INTO apps.items (title, icon, tint, spec, version, via) VALUES (%s, %s, %s, '{}', 1, %s) RETURNING id",
                            (title, inp.icon, inp.tint, ctx.p.via if ctx.p.via in ("agent", "app") else "human"))
@@ -1167,7 +1165,6 @@ class ConfigureIn(Input):
     tint: str | None = field("Màu", None, help="Bỏ trống = giữ")
     params: list[Param] | None = field("Tham số chung", None, help="Có = thay toàn bộ tham số")
     pages: list[PageMeta] | None = field("Trang", None, help="Có = thay danh sách trang (khối giữ theo key trang; trang mới trống; trang bỏ mất khối)")
-    filters: Literal["top", "side"] | None = field("Bộ lọc", None, options={"top": "Hàng trên đầu", "side": "Cột bên trái (dashboard)"}, help="Bỏ trống = giữ")
 
 
 @m.command("configure", resource=None, title="Sửa app: đổi tên, tham số, trang, nút", agent="allow", category="builder", shows=("apps.open", "app_id"))
@@ -1185,8 +1182,6 @@ async def configure(ctx: Ctx, inp: ConfigureIn) -> dict[str, Any]:
         spec = spec.model_copy(update={"appearance": style})
     if inp.params is not None:
         spec = spec.model_copy(update={"params": inp.params})
-    if inp.filters is not None:
-        spec = spec.model_copy(update={"filters": inp.filters})
     if inp.pages is not None:
         if not inp.pages:
             raise Invalid("App cần ít nhất một trang")
@@ -1412,7 +1407,7 @@ async def answer(ctx: Ctx, inp: AnswerIn) -> dict[str, Any]:
     except ValidationError as e:
         raise Invalid(f"Khối sai: {e.errors()[0].get('msg', '')}") from None
     title = " ".join(inp.title.split()) or "Trả lời"
-    spec = AppSpec(filters="top", pages=[Page(key="main", title=title, blocks=blocks)])
+    spec = AppSpec(pages=[Page(key="main", title=title, blocks=blocks)])
     try:
         page = await _render(ctx, title, spec, {}, "main", strict=True)
     except Invalid as e:
@@ -1444,7 +1439,7 @@ async def keep(ctx: Ctx, inp: KeepIn) -> dict[str, Any]:
         raise Invalid(f"Cần 1–{MAX_ANSWER_BLOCKS} khối")
     app_id = inp.app_id
     if app_id is None:
-        made = await ctx.call("apps.create", title=" ".join(inp.title.split()) or "Dashboard của tôi", filters="top", pin=True)
+        made = await ctx.call("apps.create", title=" ".join(inp.title.split()) or "Dashboard của tôi", pin=True)
         app_id = UUID(str(made["app_id"]))
     r = await _load(ctx, app_id)
     spec = _spec(r)
@@ -1673,11 +1668,11 @@ async def shared(ctx: Ctx, inp: SharedIn) -> list[dict[str, Any]]:
     for r in rows:
         try:
             spec = AppSpec.model_validate(r["spec"])
-            filters, side = [_param_filter(p) for p in spec.params], spec.filters == "side"
+            filters = [_param_filter(p) for p in spec.params]
         except ValidationError:
-            filters, side = [], False
+            filters = []
         out.append({"app_id": str(r["id"]), "title": r["title"], "icon": r["icon"], "tint": r["tint"], "published": r["published"],
-                    "filters": filters, "filters_side": side})
+                    "filters": filters})
     return out
 
 
@@ -1700,7 +1695,7 @@ Cách làm (như một nhà thiết kế hỏi trước rồi mới vẽ):
 5. Không có nguồn cho điều người dùng muốn ⇒ nói rõ, gợi ý nguồn gần nhất; không bịa cột / số. Dự phóng / tương lai: dùng nguồn dự phóng nếu có.
 5b. TỶ LỆ (chi phí / lead, tỷ lệ chốt, CTR…): dùng chỉ số tỷ lệ có sẵn của tập (mô tả có "ratio") — KHÔNG tự chia hai con số. SQL TỰ DO (source.sql) CHỈ khi
    không tập dữ liệu / truy vấn nào trả lời được và công ty đã bật; xem apps__sql_tables trước; nói rõ với người dùng đây là số thử nghiệm.
-6. DASHBOARD (người dùng nói dashboard / báo cáo / "kiểu Power BI"): apps__create với filters="side" và tham số kỳ + 1–2 chiều chính (dự án,
+6. DASHBOARD (người dùng nói dashboard / báo cáo / "kiểu Power BI"): apps__create với tham số kỳ + 1–2 chiều chính (dự án,
    đội…). BỐ CỤC MỖI TRANG, theo đúng thứ tự: một hàng 3–4 ô số (w chia đều đủ 12: 4 ô w=3, 3 ô w=4) → MỘT biểu đồ chính trả lời câu hỏi lớn nhất
    của trang (w=8, cạnh một biểu đồ phụ w=4; hoặc w=12) → tối đa hai biểu đồ w=6 → bảng chi tiết w=12 CUỐI cùng. Mỗi hàng cộng đủ 12. Câu kết luận
    đầu trang hệ thống tự viết từ số, bạn không tạo khối cho nó. Hai chuyện khác nhau (vd dòng tiền và marketing) ⇒ hai tab, không dồn một trang.
@@ -1886,11 +1881,11 @@ async def screens(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
     for r in await ctx.all("SELECT id, title, icon, tint, spec FROM apps.items WHERE owner_id = core.me() AND removed_at IS NULL ORDER BY created_at"):
         try:
             spec = AppSpec.model_validate(r["spec"])
-            params, side = spec.params, spec.filters == "side"
+            params = spec.params
         except ValidationError:
-            params, side = [], False
+            params = []
         out.append({"key": _key(r["id"]), "title": r["title"], "icon": r["icon"], "tint": r["tint"], "query": "apps.open",
-                    "input": {"app_id": str(r["id"])}, "filters": [_param_filter(p) for p in params], **({"filters_side": True} if side else {}),
+                    "input": {"app_id": str(r["id"])}, "filters": [_param_filter(p) for p in params],
                     "ask": {"title": "Sửa app", "mode": "builder", "app_id": str(r["id"])}})   # mở trình tạo trên app này
     return out
 

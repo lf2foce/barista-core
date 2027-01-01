@@ -33,8 +33,7 @@ export function ConnectAi() {
     return () => {
       alive = false;
     };
-    // chạy một lần theo mã yêu cầu (tự đồng ý gọi decide — hàm khai bên dưới, không đổi theo lượt vẽ)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chạy một lần theo mã yêu cầu
   }, [req]);
 
   async function decide(approve: boolean) {

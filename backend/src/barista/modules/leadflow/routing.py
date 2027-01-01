@@ -1103,10 +1103,9 @@ async def rehome_departed(ctx: Ctx, user_ids: list[UUID] | None = None, *, live_
         if live_only and st is not None and st["imported_at"] is not None:
             continue
         if st is not None and st["status"] in HELD:
-            if st["holder_id"] == r["owner_id"]:
-                await handover(ctx, st, r["why"])
-                n += 1
-            continue   # lệch người giữ ⇒ vòng quét đồng bộ trước (follow), lượt sau xét lại
+            await handover(ctx, st, r["why"])
+            n += 1
+            continue
         if st is not None and st["status"] == "queued":
             continue
         owner = r["owner_id"]
@@ -1154,22 +1153,19 @@ async def team_changed(ctx: Ctx, event: Event) -> None:
 
 # ── MỘT nguồn "ai giữ lead" (0153): người phụ trách ở crm.leads quyết; lead_state.holder_id đi theo trong CÙNG giao dịch ──
 
-async def follow(ctx: Ctx, st: dict[str, Any], owner: UUID | None, *, by: UUID | None = None, closing: bool = False) -> bool:
+async def follow(ctx: Ctx, st: dict[str, Any], owner: UUID, *, by: UUID | None = None, closing: bool = False) -> bool:
     """Người phụ trách bên Khách đã đổi (``crm.assign`` / tạo giao dịch) ⇒ trạng thái chia đi theo. Chờ nhận / chờ gọi / hàng chờ ⇒ người mới có
     đủ hạn từ đầu; đã liên hệ ⇒ người mới tiếp hạn chăm sóc lại; lead đóng ⇒ chỉ ghi người. Cùng người ⇒ không làm gì (lưu lại KHÔNG đặt lại
     đồng hồ — lỗi hệ cũ: mỗi lần lưu xếp lại hẹn giờ thu hồi)."""
     if st["holder_id"] == owner and not (closing and st["status"] != "closed"):
         return False
     lid, prev = st["lead_id"], st["holder_id"]
-    holders: list[UUID] = list(dict.fromkeys([*st["holders"], *([owner] if owner else [])]))
+    holders: list[UUID] = list(dict.fromkeys([*st["holders"], owner]))
     if closing or st["status"] == "closed":
         await ctx.exec("UPDATE leadflow.lead_state SET holder_id = %s, holders = %s, status = CASE WHEN %s THEN 'closed' ELSE status END,"
                        " updated_at = now() WHERE lead_id = %s", (owner, holders, closing, lid))
         return True
     rule = await _rule_for(ctx, st["offering_code"], st["source"], today(), st.get("plan_code") or "")
-    if owner is None:   # bên Khách bỏ người phụ trách ngoài chia lead (bản cũ đang chạy song song) ⇒ hàng chờ có chủ, có tuổi
-        await _queue(ctx, lid, st["offering_code"], st["source"], rule["team_id"] if rule else None, "no_eligible", rule, tuple(holders), st["recalls"])
-        return True
     if prev:
         await _event(ctx, lid, "handed_over", prev, {"to": str(owner), "why": "manager", "by": str(by) if by else None})
     if st["status"] == "contacted":
@@ -1185,7 +1181,7 @@ async def follow(ctx: Ctx, st: dict[str, Any], owner: UUID | None, *, by: UUID |
 
 class FollowIn(Input):
     lead_id: UUID
-    owner_id: UUID | None
+    owner_id: UUID
     by: UUID | None = None
     closing: bool = False
 

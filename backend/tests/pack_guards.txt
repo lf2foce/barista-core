@@ -7,7 +7,6 @@ tests/test_guards.py
 tests/test_internal_person_ids.py
 tests/test_lead_safety.py
 tests/test_ledger_dates.py
-tests/test_legacy_trial.py
 tests/test_meta.py
 tests/test_phone_display.py
 tests/test_pack_surface.py

@@ -1,5 +1,5 @@
 {
- "version": "2.52.0",
+ "version": "2.53.0",
  "names": [
   "Action",
   "Ask",
@@ -530,7 +530,7 @@
   "Ratio": "label, num, den, fmt=, needs=",
   "Ratio.of": "self, num, den",
   "Role": "label, grants=, home=, picker=, account_owner=, entry=, suggest=, showcase=, ai_tier=, tools=",
-  "Screen": "key, title, icon, query, group=, actions=, row_actions=, open=, min_scope=, max_scope=, needs_action=, tint=, desk=, input=, fields=, ask=, pinnable=, badge=, needs_plug=, full_frame=, filters_side=, row_click=, aliases=, replaces=, needs=, feature=, multi_entity=, about=, tab_of=, tab=",
+  "Screen": "key, title, icon, query, group=, actions=, row_actions=, open=, min_scope=, max_scope=, needs_action=, tint=, desk=, input=, fields=, ask=, pinnable=, badge=, needs_plug=, full_frame=, row_click=, aliases=, replaces=, needs=, feature=, multi_entity=, about=, tab_of=, tab=",
   "SearchIn": "*, q",
   "SearchTerms": "q",
   "SearchTerms.match": "self, *cols, tel=",

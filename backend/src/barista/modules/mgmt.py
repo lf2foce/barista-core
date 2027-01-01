@@ -79,7 +79,7 @@ async def dashboards(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
             continue
         out.append({"key": key, "title": a["title"] if a["published"] else f"{a['title']} (đã gỡ)", "icon": a["icon"], "tint": a["tint"],
                     "query": "apps.open", "input": {"app_id": a["app_id"]}, "group": "Dashboard tự tạo",
-                    "filters": a["filters"] if a["published"] else [], **({"filters_side": True} if a["published"] and a["filters_side"] else {})})
+                    "filters": a["filters"] if a["published"] else []})
     return out
 
 

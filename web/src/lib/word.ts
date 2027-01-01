@@ -28,7 +28,7 @@ export type WordPage = { w: number; h: number; ml: number; mr: number; mt: numbe
 export type WordDocRef = { id: string; title: string; version: number; updatedAt: string };
 export type WordOps = { home: string; view: string; save: string; autosave: string; versions: string; restore: string; archive: string; rename: string; assist: string; create: string; send: string; attach: string; resolve: string };
 export type WordData = {
-  /** Loại tài liệu ở hộp Chia sẻ chung (ADR 0299); rỗng (máy chủ cũ) ⇒ không vẽ nút. */ kind: string;
+  /** Loại tài liệu ở hộp Chia sẻ chung (ADR 0299); rỗng ⇒ không vẽ nút. */ kind: string;
   documentId: string; title: string; version: number; editable: boolean; page: WordPage; blocks: WordBlock[]; notes: string[];
   docxUrl: string; pdfUrl: string; documents: WordDocRef[];
   /** Tên thao tác + đường tải lên do máy chủ gửi (web không viết cứng tên thao tác của gói). */
@@ -39,9 +39,9 @@ export type WordData = {
   record: { title: string; open: { query: string; input: Record<string, string> } | null } | null;
   /** Cuộc trò chuyện với agent của văn bản (màn Soạn thảo) — server lưu, mở lại văn bản là thấy lại. */
   chat: { role: "user" | "agent"; text: string; note?: string; sources?: AssistSource[] }[];
-  /** Mô tả màn Soạn thảo gửi kèm văn bản (``word.view``): có ⇒ mở văn bản là vào màn Soạn thảo (agent bên trái) — một giao diện soạn. */
+  /** Mô tả màn Soạn thảo gửi kèm văn bản (``word.view``); thư viện (chưa chọn văn bản) không có. */
   studio?: StudioData | null;
-  /** Thay đổi có theo dõi + ghi chú của phiên bản đang mở (ADR 0292); máy chủ cũ không gửi ⇒ rỗng. */
+  /** Thay đổi có theo dõi + ghi chú của phiên bản đang mở (ADR 0292). */
   revisions: WordRevision[]; comments: WordComment[];
   /** Danh sách đang có trong văn bản (theo mã) + các loại tạo mới được (bullet / dash / number) — máy chủ gửi, trùng đúng thứ sẽ ghi vào file. */
   lists: Map<string, ListDef>; listKinds: Map<string, ListDef>;

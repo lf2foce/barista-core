@@ -6,9 +6,7 @@ export type Row = { messages: ThreadMsg[]; outgoing: Outgoing[] };
 
 const NEAR = 5 * 60_000;
 
-// Lõi cũ thiếu khoá người gửi. Chỉ có thể chắc chắn hai tin của chính mình là cùng người.
-export const sameSender = (a: ThreadMsg, b: ThreadMsg) =>
-  a.mine === b.mine && (a.mine || (!!a.author_key && a.author_key === b.author_key));
+export const sameSender = (a: ThreadMsg, b: ThreadMsg) => a.author_key === b.author_key;
 
 /** Khi tin kế tiếp đang chờ xác nhận, vẫn nhóm theo đúng mốc giờ như khi đã gửi. */
 export function endsTurn(m: ThreadMsg, after?: Row): boolean {

@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { FilePlus, FileText } from "lucide-react";
 import { StudioBlock } from "@/components/blocks/studio";
-import { loadWord, WordEditor } from "@/components/blocks/word-editor";
+import { loadWord } from "@/components/blocks/word-editor";
 import { UploadButton, useNewDocument } from "@/components/blocks/word-new";
 import { useDesk } from "@/components/desk/desk-context";
 import { actionClass } from "@/components/primitives";
@@ -14,13 +14,11 @@ import type { WordData } from "@/lib/word";
 
 /**
  * Văn bản Word sửa trong app (0227). Hai chế độ theo khối server gửi: THƯ VIỆN (chưa chọn văn bản: tải lên + danh sách) và VĂN BẢN (màn Soạn thảo với văn
- * bản đó). Máy chủ cũ không gửi mô tả màn Soạn thảo ⇒ chỉ trang giấy, không có trợ lý.
+ * bản đó).
  */
 export function WordDocBlock({ block }: { block: WordData }) {
-  const desk = useDesk();
   if (!block.documentId) return <Library initial={block} />;
-  if (block.studio) return <StudioBlock block={block.studio} initial={block} />;
-  return <div className="flex min-h-0 flex-1 flex-col"><WordEditor initial={block} notify={desk.show} /></div>;
+  return block.studio ? <StudioBlock block={block.studio} initial={block} /> : null;
 }
 
 function Library({ initial }: { initial: WordData }) {

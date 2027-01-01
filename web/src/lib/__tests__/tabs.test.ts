@@ -10,7 +10,7 @@ describe("nhóm tab (rà màn 06/12/2026)", () => {
   const parent = s("cash_moves", { tab_group: group });
   const child = s("cash_brief", { tab_of: "cash_moves", tab_group: group });
 
-  it("màn là tab của màn khác không lên menu; core cũ (không tab_of) giữ nguyên", () => {
+  it("màn là tab của màn khác không lên menu; màn thường giữ nguyên", () => {
     expect(menuScreens({ screens: [parent, child, s("misa")] }).map((x) => x.key)).toEqual(["cash_moves", "misa"]);
     expect(menuScreens({ screens: [s("a"), s("b")] }).map((x) => x.key)).toEqual(["a", "b"]);
     expect(menuScreens(undefined)).toEqual([]);

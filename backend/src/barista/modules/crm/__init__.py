@@ -120,7 +120,7 @@ Pack("crm", "Khách hàng",
 
 m = Module("crm", "Khách hàng", pack="crm", resources={"crm": "Khách hàng & lead"})
 m.consumes("plug")
-# Từ vựng (0124): MỘT khái niệm cho "thứ khách quan tâm" — chữ hiện ra do công ty đặt (gói ngành mang nhãn mặc định). Cột / khoá vẫn tên cũ (N2 mới đổi).
+# Từ vựng (0124): MỘT khái niệm cho "thứ khách quan tâm" — chữ hiện ra do công ty đặt (gói ngành mang nhãn mặc định).
 m.term("offering", "Sản phẩm", "thứ khách quan tâm và công ty bán")
 # Lịch sử thay đổi theo trường (ADR 0246): chặng đã có crm.stage_events; đây là các trường hay bị hỏi "ai đổi, khi nào"
 LEAD = "crm.lead"

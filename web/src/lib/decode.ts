@@ -124,7 +124,7 @@ export function decodeThread(o: Obj): ThreadBlockData {
       return {
         id: int(mo.id),
         author: str(mo.author),
-        ...(mo.author_key ? { author_key: str(mo.author_key) } : {}),
+        author_key: str(mo.author_key),
         mine: bool(mo.mine),
         body: str(mo.body),
         at: str(mo.at),
@@ -585,7 +585,6 @@ export function decodeSheet(raw: unknown): Sheet | null {
         ...(typeof bo.slot === "string" && bo.slot ? { slot: bo.slot, hint: str(bo.hint), ...(bo.empty === true ? { empty: true } : {}) } : {}),
       };
     }),
-    signers: strs(raw.signers),
     notes: strs(raw.notes),
     actions: arr(raw.actions).map(decodeAction),
     legend: arr(raw.legend).map((l) => ({ layer: str(obj(l).layer), label: str(obj(l).label) })),
@@ -1017,8 +1016,7 @@ export function decodeComposer(o: Obj): ComposerData {
     const k = obj(x);
     return { key: str(k.key), label: str(k.label), templates: pairs(k.templates), formats: pairs(k.formats), paper: k.paper === "deck" ? "deck" : "page", example: str(k.example) };
   }).filter((k) => k.key);
-  // máy chủ cũ chưa gửi `default_kind` ⇒ loại đầu được mời chọn (web không tự biết khoá loại nào)
-  const defaultKind = str(o.default_kind) || kinds[0]?.key || "";
+  const defaultKind = str(o.default_kind);   // web không tự biết khoá loại nào
   const st = obj(o.stats);
   const br = obj(o.brand);
   return {

@@ -188,8 +188,7 @@ export function splitMentions(body: string): { text: string; mention: boolean }[
 }
 
 /** Có nên đọc hộp tin không: core khai `talk.inbox` trong danh sách truy vấn người này chạy được (gói Trao đổi bật + có quyền). Chưa có manifest ⇒
- *  không; core cũ không gửi danh sách ⇒ vẫn đọc như trước (lỗi thì giữ null). */
+ *  không. */
 export function talkAvailable(m: Manifest | null): boolean {
-  if (!m) return false;
-  return m.queries === undefined || m.queries.includes("talk.inbox");
+  return !!m?.queries.includes("talk.inbox");
 }

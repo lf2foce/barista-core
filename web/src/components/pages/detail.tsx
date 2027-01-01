@@ -249,8 +249,6 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- theo nội dung (server gửi bản mới mỗi lần tải lại), không theo tham chiếu
   }, [composeKey, setWorking]);
   const official = sheet.official;
-  // các bên ký: bản mới mang họ tên (`sign`); máy chủ cũ chỉ gửi nhãn (`signers`)
-  const signers = sheet.sign.length ? sheet.sign : sheet.signers.map((who) => ({ who, name: "" }));
   const runs = (b: Sheet["blocks"][number]) =>
     (b.runs ?? [{ t: b.text }]).map((r, i) => {
       const look = cn(r.b && "font-semibold", r.i && "italic");   // đậm / nghiêng theo dấu của mẫu (ADR 0279)
@@ -319,9 +317,9 @@ function SheetView({ sheet, onChanged }: { sheet: Sheet; onChanged?: () => void 
           : b.type === "table" && b.columns ? <PaperTable key={i} block={b} />
           : <p key={i} className={cn("leading-relaxed", b.type === "bullet" && "pl-4", b.place === "c" && "text-center", b.place === "r" && "text-right")}>{b.type === "bullet" ? "– " : null}{runs(b)}</p>)}
         {sheet.notes.map((n) => <p key={n} className="t12 text-neutral-500">{n}</p>)}
-        {signers.length ? (
-          <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${signers.length}, minmax(0, 1fr))` }}>
-            {signers.map((s) => (
+        {sheet.sign.length ? (
+          <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${sheet.sign.length}, minmax(0, 1fr))` }}>
+            {sheet.sign.map((s) => (
               <div key={s.who} className="flex flex-col items-center gap-12 text-center">
                 <p className="t14m">{s.who}</p>
                 {s.name ? <p className="t14m">{s.name}</p> : null}

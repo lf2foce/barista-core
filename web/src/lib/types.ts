@@ -36,8 +36,6 @@ export type FieldSpec = {
   group?: string;
   /** Chữ mờ của ô trống — nói trống nghĩa là gì (vd "Hôm nay"); không có ⇒ "Tất cả". */
   placeholder?: string;
-  /** Ô lọc CHÍNH của màn (server khai / mặc định 2 ô đầu không gấp — rà bố cục 18/11): nằm ngoài hàng đầu; ô còn lại vào nút "Bộ lọc". */
-  primary?: boolean;
   fields?: FieldSpec[]; // kind "rows": ô con của mỗi dòng (vd các việc của dự án: việc · người nhận · hạn)
 };
 
@@ -92,23 +90,21 @@ export type ScreenSpec = {
   badge?: string;
   /** Một câu "màn này để làm gì" (cơ chế lõi G1) — hiện dưới tên màn, và là câu của màn trống khi bảng không nói gì hơn. */
   about?: string;
-  /** Bộ lọc xếp thành cột bên trái (báo cáo quản trị — 0166); không có ⇒ hàng trên đầu như cũ. */
-  filters_side?: boolean;
   /** Màn TỰ VẼ TRỌN khung làm việc (không thẻ bọc, không đầu khung) — như phân hệ một màn; vd "Soạn" (agent + văn bản). */
   full_frame?: boolean;
   /** Bấm MỘT lần vào dòng (core 12/11/2026): "open" ⇒ mở `open`; tên lệnh ⇒ form của nút đó trong `row_actions`. Không có ⇒ bấm chỉ chọn dòng.
    *  Server chỉ gửi khi người xem chạy được đích. */
   row_click?: string;
-  /** Màn là MỘT TAB của màn `tab_of` (rà màn 06/12/2026): không lên menu, mở qua thanh tab của màn gốc. Core cũ không gửi. */
+  /** Màn là MỘT TAB của màn `tab_of` (rà màn 06/12/2026): không lên menu, mở qua thanh tab của màn gốc. */
   tab_of?: string;
-  /** Các màn cùng nhóm tab (màn gốc trước) — có ⇒ màn vẽ thanh tab, bấm tab = mở màn đó. Core cũ không gửi. */
+  /** Các màn cùng nhóm tab (màn gốc trước) — có ⇒ màn vẽ thanh tab, bấm tab = mở màn đó. */
   tab_group?: { key: string; title: string }[];
-  /** Màn này THAY những màn "phân hệ.màn" kia (ADR 0299: Tệp thay Kho tài liệu): có nó thì các màn ấy không hiện nữa. Core cũ không gửi. */
+  /** Màn này THAY những màn "phân hệ.màn" kia (ADR 0299: Tệp thay Kho tài liệu): có nó thì các màn ấy không hiện nữa. */
   replaces?: string[];
 };
 
-/** `pinned`: người xem tự ghim CẢ PHÂN HỆ này lên thanh bên (ADR 0255) — kể cả khi nó đã nằm ở nhóm "Theo vai". Core cũ không gửi. */
-/** `fixed`: phân hệ LUÔN trên thanh bên cho mọi vai, ở chỗ cố định ngay trên "Tất cả mục" (vd "Kết nối & kỹ năng" — ADR 0261). Core cũ không gửi. */
+/** `pinned`: người xem tự ghim CẢ PHÂN HỆ này lên thanh bên (ADR 0255) — kể cả khi nó đã nằm ở nhóm "Theo vai". */
+/** `fixed`: phân hệ LUÔN trên thanh bên cho mọi vai, ở chỗ cố định ngay trên "Tất cả mục" (vd "Kết nối & kỹ năng" — ADR 0261). */
 /** `page`: màn của phân hệ chiếm trọn ngăn phải như màn chat (không đầu "Khung làm việc", không viền thẻ, không kệ) — phân hệ cần nhìn hết bảng (vd Kế toán). */
 export type WorkspaceSpec = { key: string; title: string; icon: string; screens: ScreenSpec[]; pinned?: boolean; fixed?: boolean; page?: boolean };
 
@@ -120,14 +116,14 @@ export type Manifest = {
   /** `mine`: ghim của CHÍNH người đó (0098) — bỏ ghim được; không có ⇒ ghim mặc định theo vai. */
   pins: { workspace: string; key: string; mine?: boolean }[];
   /** Thanh bên trái theo vai (ADR 0255): khoá phân hệ của nhóm "Theo vai" (công ty / gói khai) và "Đã ghim" (người xem ghim, không lặp ở "Theo vai"), đã lọc quyền,
-   *  đúng thứ tự hiện. Không có ⇒ vai không có mặc định nào ⇒ thanh bên vẽ hết `workspaces` như trước. Core cũ không gửi. */
+   *  đúng thứ tự hiện. Không có ⇒ vai không có mặc định nào ⇒ thanh bên vẽ hết `workspaces` như trước. */
   rail?: { role: string[]; pinned: string[] };
   /** Màn VIỆC chỉ ở bàn việc (0094) — vẫn mở được (lời chào trợ lý, thông báo, ⌘K), không lặp ở menu. */
   desk?: (ScreenSpec & { workspace: string })[];
-  /** Màn CÁ NHÂN (trí nhớ của trợ lý…) — vẽ trong menu tài khoản, không ở menu phân hệ. Core cũ không gửi. */
+  /** Màn CÁ NHÂN (trí nhớ của trợ lý…) — vẽ trong menu tài khoản, không ở menu phân hệ. */
   account?: ScreenSpec[];
-  /** Truy vấn người này chạy được (gói đang bật + quyền) — phần gắn thêm (hộp tin…) chỉ gọi khi có tên ở đây. Core cũ không gửi ⇒ coi như có. */
-  queries?: string[];
+  /** Truy vấn người này chạy được (gói đang bật + quyền) — phần gắn thêm (hộp tin…) chỉ gọi khi có tên ở đây. */
+  queries: string[];
 };
 
 /** Bàn việc (0094): một điểm vào "tôi phải làm gì" — server ráp + lọc quyền; web chỉ vẽ. */
@@ -365,14 +361,13 @@ export type Sheet = {
   number: string;
   draftMark: string;
   blocks: SheetBlock[];
-  signers: string[];
   notes: string[];
   actions: ActionSpec[];
   legend: { layer: string; label: string }[];
   /** Chạm số từ hồ sơ ⇒ mở hồ sơ để sửa (số không sửa trên giấy). */
   open?: OpenRef;
   compose?: SheetCompose;
-  /** Các bên ký kèm họ tên in dưới chỗ ký (ADR 0279 lát 2) — `signers` giữ nhãn như cũ. */
+  /** Các bên ký kèm họ tên in dưới chỗ ký (ADR 0279 lát 2). */
   sign: SheetSigner[];
   /** KHUÔN CÔNG VĂN (Nghị định 30): phần thể thức quanh thân — có ⇒ vẽ đầu hai cột, Kính gửi, nơi nhận + người ký. */
   official?: SheetOfficial;
@@ -438,7 +433,7 @@ export type BoardMove = { command: string; id_key: string; column_key: string; f
 export type ThreadMsg = {
   id: number;
   author: string;
-  author_key?: string;
+  author_key: string;
   mine: boolean;
   body: string;
   at: string;

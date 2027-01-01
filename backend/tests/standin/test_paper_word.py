@@ -13,7 +13,6 @@ from docx import Document
 from barista.kernel import docx_fill, executor
 from barista.kernel.principal import Principal
 from barista.modules.papers import word_body
-from barista.modules.papers.template import parse
 from tests.conftest import Who, ok, owner_val, q
 from tests.standin import pack
 from tests.standin.mock_contract import contract, part, patched
@@ -98,13 +97,9 @@ def _with_member(data: bytes, name: str, body: bytes) -> bytes:
     return out.getvalue()
 
 
-def test_the_extracted_text_reads_as_a_text_template_for_a_core_that_predates_word_bodies() -> None:
-    """Chuyển bản không dừng (rolling) / quay lui: bản lõi cũ đọc ``body`` của phiên bản Word bằng bộ đọc mẫu chữ — phải đọc được, không gặp ô nó không biết."""
-    items = docx_fill.outline(contract("Ghi chú: a | b và # không phải tiêu đề"))
-    text = word_body.text(NAME, items)
-    blocks = parse(text)
-    assert blocks[0].type == "title" and blocks[0].text == NAME and "paper_number" not in text and "Số: ……" in text
-    assert [b.type for b in blocks].count("grid") == 2 and "{{amount_vnd|chu}}" in text and "a ¦ b" in text
+def test_the_extracted_text_keeps_the_words_of_the_file() -> None:
+    text = word_body.text(docx_fill.outline(contract("Ghi chú: a | b và # không phải tiêu đề")))
+    assert "Số: {{paper_number}}" in text and "{{amount_vnd|chu}}" in text and "a | b và # không phải tiêu đề" in text
 
 
 # ── Trọn vòng: tải mẫu → phát hành → lập → xem → cấp số → tải lại ──
@@ -142,7 +137,7 @@ async def test_a_company_word_contract_becomes_a_template_and_is_filled_in_place
     page = await q(admin, "papers.template_view", template_id=tid)
     info = {f["label"]: f["value"] for f in page["sections"][0]["fields"]}
     assert info["Khuôn in"].startswith("File Word của công ty") and "Các bên ký" not in info
-    assert "Số: ……" in page["sections"][1]["text"] and page["sections"][1]["title"].startswith("Chữ trong file Word v1 — bản nháp")
+    assert "Số: {{paper_number}}" in page["sections"][1]["text"] and page["sections"][1]["title"].startswith("Chữ trong file Word v1 — bản nháp")
     keys = [f["label"] for f in page["sections"][2]["fields"]]
     assert "{{paper_number}}" in keys and "{{stages}}" not in keys   # ô bảng chưa dùng được trong mẫu Word ⇒ không mời dùng
     assert [a["command"] for a in page["actions"]] == ["papers.publish_template"] and page["links"][0]["path"] == f"/v1/papers/templates/{tid}/docx"

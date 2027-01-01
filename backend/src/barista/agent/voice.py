@@ -375,13 +375,16 @@ class Bridge:
         await self._respond(live, call, answer)
 
     async def _respond(self, live: Any, call: types.FunctionCall, answer: str) -> None:
-        with contextlib.suppress(Exception):
-            await live.send_tool_response(function_responses=[types.FunctionResponse(
-                id=call.id, name=call.name,
-                response={"answer": answer[:4000],
-                          "cach_noi": "Nói 2–4 câu: điều quan trọng nhất + việc cần làm. Không đọc bảng, mã, danh sách dài — chi tiết đã hiện "
-                                      "trên màn hình. Việc cần ghi mới chỉ là ĐỀ XUẤT chờ người dùng bấm xác nhận. Nếu câu trả lời đang hỏi "
-                                      "lại thì hỏi lại đúng ý đó."})])
+        reply = types.FunctionResponse(
+            id=call.id, name=call.name,
+            response={"answer": answer[:4000],
+                      "cach_noi": "Nói 2–4 câu: điều quan trọng nhất + việc cần làm. Không đọc bảng, mã, danh sách dài — chi tiết đã hiện "
+                                  "trên màn hình. Việc cần ghi mới chỉ là ĐỀ XUẤT chờ người dùng bấm xác nhận. Nếu câu trả lời đang hỏi "
+                                  "lại thì hỏi lại đúng ý đó."})
+        try:
+            await live.send_tool_response(function_responses=[reply])
+        except Exception:   # phiên Live đóng giữa chừng: câu trả lời đã lưu vào cuộc trò chuyện, người dùng vẫn đọc được
+            log.warning("gửi kết quả cho phiên giọng nói không được", exc_info=True)
 
 
 async def serve(ws: WebSocket, p: Principal, thread_id: UUID | None = None, *, model: Model | None = None,

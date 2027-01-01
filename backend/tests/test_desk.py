@@ -97,8 +97,9 @@ def test_personal_work_screens_must_join_the_desk() -> None:
     """Gói mới góp nguồn việc vào bàn chung, không tự dựng thêm hộp việc cá nhân: màn mang tên kiểu "của tôi / hôm nay / cần xử lý / chờ bạn"
     phải khai ``desk=``."""
     looks_personal = re.compile(r"của tôi|hôm nay|cần xử lý|chờ bạn|chờ chia|cần xem lại|cần làm")
+    joined = {k for w in workspaces.workspaces() for s in w.screens if s.desk for k in s.replaces}   # màn đã có màn khác thay, màn thay nằm trên bàn
     offenders = [f"{w.key}.{s.key} “{s.title}”" for w in workspaces.workspaces() for s in w.screens
-                 if looks_personal.search(s.title.lower()) and s.desk is None]
+                 if looks_personal.search(s.title.lower()) and s.desk is None and f"{w.key}.{s.key}" not in joined]
     assert not offenders, offenders
 
 

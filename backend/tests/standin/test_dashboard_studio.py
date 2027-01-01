@@ -23,7 +23,7 @@ async def _dashboard(p: Any) -> str:
          "filter_param": "dong", "w": 8},
         {"kind": "chart", "chart": "treemap", "title": "Cơ cấu theo dòng dịch vụ", "source": SRC, "measure": "value", "filter_param": "dong", "w": 4},
         {"kind": "chart", "chart": "scatter", "title": "Số đơn × giá trị", "source": SRC, "measure": "count", "measure2": "value", "w": 6},
-    ], params=PARAMS, filters="side")
+    ], params=PARAMS)
 
 
 async def test_dashboard_blocks_carry_width_and_new_chart_kinds(who: Who) -> None:
@@ -66,12 +66,12 @@ async def test_filter_param_must_be_a_select_param_of_the_app(who: Who) -> None:
     assert r2.status == "invalid" and "measure2" in r2.error                                  # combo cần chỉ số thứ hai
 
 
-async def test_side_filters_reach_the_menu_and_layout_reorders_and_resizes_only(who: Who) -> None:
+async def test_app_params_reach_the_menu_and_layout_reorders_and_resizes_only(who: Who) -> None:
     gd = await who("giamdoc")
     app = await _dashboard(gd)
     m = workspaces.manifest(gd, "", mine=await workspaces.personal(gd))
     screen = next(s for w in m["workspaces"] for s in w["screens"] if s["key"] == f"app-{app}")
-    assert screen.get("filters_side") is True
+    assert [f["key"] for f in screen["filters"]] == [x["key"] for x in PARAMS]
     before = await q(gd, "apps.open", app_id=app)
     titles = [b.get("title") or b["items"][0]["label"] for b in before["blocks"]]
     await ok(gd, "apps.layout", app_id=app, order=[3, 4, 5, 1, 2], widths=[12, 6, 6, 6, 6])

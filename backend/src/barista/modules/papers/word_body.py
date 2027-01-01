@@ -5,7 +5,7 @@
 * Giấy lập từ đó mang khuôn ``word``: khung trang (quốc hiệu, số, khối ký) là của chính file. File in = file gốc điền TẠI CHỖ bằng chữ đã in của từng ô
   (``content.fills`` — một nguồn với tờ giấy trên màn); phần còn lại của file giữ nguyên từng byte.
 * Ô ``{{paper_number}}`` chỉ có ở mẫu Word: số ký hiệu, điền lúc cấp số (trước đó "……").
-* ``body`` của phiên bản Word là CHỮ TRÍCH viết đúng cú pháp mẫu chữ (``text``) — bản lõi cũ lúc chuyển / sau quay lui đọc được như mẫu chữ.
+* ``body`` của phiên bản Word là CHỮ TRÍCH (``text``) để xem trong app; không đường nào điền hay in từ nó.
 """
 
 import re
@@ -16,7 +16,7 @@ from uuid import UUID
 from barista.kernel import docx_fill, files
 from barista.kernel.errors import Invalid
 from barista.kernel.executor import Ctx
-from barista.modules.papers.template import GAP, TOKEN, Block, Field, used, validate
+from barista.modules.papers.template import GAP, Block, Field, used, validate
 
 WORD = "word"
 PAPER_NUMBER = "paper_number"
@@ -48,27 +48,14 @@ def blocks(items: list[dict[str, Any]]) -> list[Block]:
     return out
 
 
-def text(name: str, items: list[dict[str, Any]]) -> str:
-    """CHỮ TRÍCH của file — ``body`` của phiên bản Word: xem mẫu, tìm, so phiên bản, trợ lý đọc. Đúng cú pháp mẫu chữ (dòng tên, mỗi đoạn một dòng, bảng
-    ``| ô |``) để bản lõi CŨ chạy song song lúc chuyển (rolling) / sau quay lui đọc giấy ``word`` như một mẫu chữ — xem, tải được dạng chữ, không lỗi (rà
-    Codex 06/12). Thứ bộ đọc mẫu chữ của bản cũ không hiểu thì đổi: ô ``{{paper_number}}`` (bản cũ không có ô này) thành chỗ trống, ``|`` ngoài ô và ``#``
-    đầu dòng thành ký tự gần giống."""
-    def clean(s: str) -> str:
-        s = TOKEN.sub(lambda m: GAP if m[1] == PAPER_NUMBER else m[0].replace("|", "\x00"), " ".join(s.split()))
-        return s.replace("|", "¦").replace("\x00", "|")
-
-    lines = [f"# {clean(name)}"]
-    prev_table = False
+def text(items: list[dict[str, Any]]) -> str:
+    """CHỮ TRÍCH của file — ``body`` của phiên bản Word, chỉ để xem trong app và cho trợ lý đọc; điền và in luôn đọc từ file."""
+    lines: list[str] = []
     for x in items:
         if x["type"] == "table":
-            if prev_table:
-                lines.append("")   # hai bảng liền nhau: dòng trống ngăn để không gộp thành một bảng
-            lines += ["| " + " | ".join(clean(c) for c in r) + " |" for r in x["rows"]]
-            prev_table = True
+            lines += ["| " + " | ".join(" ".join(c.split()) for c in r) + " |" for r in x["rows"]]
         else:
-            s = clean(x["text"])
-            lines.append("＃" + s[1:] if s.startswith("#") else s)
-            prev_table = False
+            lines.append(" ".join(x["text"].split()))
     return "\n".join(lines)
 
 

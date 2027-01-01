@@ -137,13 +137,13 @@ const STATUS: Record<string, string> = {
 };
 
 /**
- * Nhập Excel TỰ KHỚP (ADR 0226): thả file → khớp cột (máy đoán, người xác nhận) → xem trước → nhập. Lệnh đọc file theo mẫu riêng của công ty (không tự khớp)
- * rơi về cách cũ bên dưới với đúng file đã chọn.
+ * Nhập Excel TỰ KHỚP (ADR 0226): thả file → khớp cột (máy đoán, người xác nhận) → xem trước → nhập. Lệnh có MẪU FILE RIÊNG (máy chủ báo không tự khớp)
+ * thì sang hộp nhập theo mẫu bên dưới với đúng file đã chọn.
  */
 function ImportDialog({ req }: { req: ImportRequest }) {
   const { closeImport } = useDesk();
-  const [legacy, setLegacy] = useState<File | null>(null);
-  if (legacy) return <LegacyImportDialog req={req} initialFile={legacy} />;
+  const [templated, setTemplated] = useState<File | null>(null);
+  if (templated) return <TemplateImportDialog req={req} initialFile={templated} />;
   return (
     <Dialog open onOpenChange={(o) => !o && closeImport(req.id)}>
       <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-3xl">
@@ -151,16 +151,16 @@ function ImportDialog({ req }: { req: ImportRequest }) {
           <DialogTitle className="t20">{req.action.import_only ? req.action.title : `Nhập từ Excel — ${req.action.title}`}</DialogTitle>
           <DialogDescription className="t12">Hệ thống tự khớp cột của file vào trường; bạn xem lại rồi nhập. Chạy thử trước, chưa ghi gì.</DialogDescription>
         </DialogHeader>
-        <ImportWizard command={req.action.command} title={req.action.title} preset={req.action.preset} onDone={req.onDone} onClose={() => closeImport(req.id)} onLegacy={setLegacy} />
+        <ImportWizard command={req.action.command} title={req.action.title} preset={req.action.preset} onDone={req.onDone} onClose={() => closeImport(req.id)} onTemplate={setTemplated} />
       </DialogContent>
     </Dialog>
   );
 }
 
-/** Cách nhập cũ theo mẫu: tải mẫu → chọn .xlsx → CHẠY THỬ (server chạy thật rồi bỏ, báo lỗi từng dòng) → nhập thật. Nhập lại cùng file không nhân đôi. */
-function LegacyImportDialog({ req, initialFile }: { req: ImportRequest; initialFile?: File }) {
+/** Nhập theo mẫu file riêng của lệnh: tải mẫu → chọn .xlsx → CHẠY THỬ (server chạy thật rồi bỏ, báo lỗi từng dòng) → nhập thật. Nhập lại cùng file không nhân đôi. */
+function TemplateImportDialog({ req, initialFile }: { req: ImportRequest; initialFile: File }) {
   const { closeImport } = useDesk();
-  const [file, setFile] = useState<File | null>(initialFile ?? null);
+  const [file, setFile] = useState<File | null>(initialFile);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

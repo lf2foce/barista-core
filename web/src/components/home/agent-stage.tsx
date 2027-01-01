@@ -235,8 +235,7 @@ function Play({ scen, onReplay }: { scen: Scenario; onReplay: () => void }) {
       run.alive = false;
       g?.querySelectorAll("circle").forEach((c) => c.remove());
     };
-    // một lượt cho mỗi lần dựng (đổi tình huống / chạy lại dựng lại qua key)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- một lượt cho mỗi lần dựng (đổi tình huống / chạy lại dựng lại qua key)
   }, []);
 
   // xong ⇒ chấm nhỏ chạy dọc một nét đang dùng mỗi 450ms (dữ liệu đang chảy); thẻ trình duyệt ẩn ⇒ thôi

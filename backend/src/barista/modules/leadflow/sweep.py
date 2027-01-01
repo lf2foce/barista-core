@@ -1,21 +1,20 @@
 """VÒNG QUÉT chấm hạn (``enforce_sla``) — MỘT lượt của MỘT công ty, quyền hệ thống, khoá dòng bỏ qua dòng đang bận:
 
 0. người giữ không còn được giữ (nghỉ việc, mất quyền, rời đội / [[offering|l]]) ⇒ chuyển ngay qua luật chia, không tính thu hồi (0153);
-1. người giữ lệch người phụ trách bên Khách (chỉ còn khi bản cũ chạy song song — đường chính đi theo trong cùng giao dịch) ⇒ đi theo bên Khách;
-2. có BẰNG CHỨNG liên hệ theo luật (``contact_proof``: liên hệ ghi tay theo loại, cuộc gọi tổng đài khách nghe máy ≥ N giây) ⇒ ghi nhận đúng / trễ hạn;
-3. người giữ đang nghỉ phép (điểm cắm ``leadflow.away``) ⇒ chuyển ngay, không tính là thu hồi;
-4. luật có bước nhận mà quá hạn bấm nhận ⇒ chia người khác (tính như thu hồi);
-5. quá hạn gọi ⇒ ghi vi phạm + báo trưởng nhóm (một lần), hết ân hạn ⇒ thu hồi sang người mới / hàng chờ khi hết số lần;
-6. sắp tới hạn ⇒ nhắc người giữ (một lần, theo phút làm việc);
-7. lead đã liên hệ: nhắc trước / báo khi quá hạn chăm sóc lại (một lần cho mỗi hạn), báo trưởng nhóm; luật khai thu hồi lead bỏ lửng (0294) ⇒ quá hạn thêm
-   ngần ấy giờ làm việc mà vẫn im, chưa lên Tiềm năng, không còn hẹn nào với khách ⇒ thu hồi như bước 5;
-8. lead nằm hàng chờ quá ``queue_escalate_min`` phút làm việc ⇒ báo người sở hữu hàng chờ, lặp lại tới khi có người nhận — kể cả lead đã hết
+1. có BẰNG CHỨNG liên hệ theo luật (``contact_proof``: liên hệ ghi tay theo loại, cuộc gọi tổng đài khách nghe máy ≥ N giây) ⇒ ghi nhận đúng / trễ hạn;
+2. người giữ đang nghỉ phép (điểm cắm ``leadflow.away``) ⇒ chuyển ngay, không tính là thu hồi;
+3. luật có bước nhận mà quá hạn bấm nhận ⇒ chia người khác (tính như thu hồi);
+4. quá hạn gọi ⇒ ghi vi phạm + báo trưởng nhóm (một lần), hết ân hạn ⇒ thu hồi sang người mới / hàng chờ khi hết số lần;
+5. sắp tới hạn ⇒ nhắc người giữ (một lần, theo phút làm việc);
+6. lead đã liên hệ: nhắc trước / báo khi quá hạn chăm sóc lại (một lần cho mỗi hạn), báo trưởng nhóm; luật khai thu hồi lead bỏ lửng (0294) ⇒ quá hạn thêm
+   ngần ấy giờ làm việc mà vẫn im, chưa lên Tiềm năng, không còn hẹn nào với khách ⇒ thu hồi như bước 4;
+7. lead nằm hàng chờ quá ``queue_escalate_min`` phút làm việc ⇒ báo người sở hữu hàng chờ, lặp lại tới khi có người nhận — kể cả lead đã hết
    số lần thu hồi: không trạng thái nào là ngõ cụt. Lead chờ mà bên Khách đã Mất / thành giao dịch thì rời hàng chờ;
 rồi chuyển lead của người đã nghỉ mà chưa từng qua chia lead, và thử chia lại lead kẹt trong hàng chờ. Quét XOAY VÒNG theo ``checked_at``: công ty
 có hơn ``SWEEP_LIMIT`` lead đang mở thì lượt sau xét tiếp phần chưa xét, không lead nào đứng mãi sau hàng lead cũ.
 
 Lead NẠP TỪ HỆ KHÁC đang đỗ (``imported_at`` — 0185) không vào vòng quét: không chấm hạn, không nhắc, không thu hồi, không chia lại.
-Tin cho TRƯỞNG NHÓM / chủ hàng chờ (bước 5, 7, 8) là BẢN GỘP: một lượt quét gửi mỗi người MỘT tin cho mỗi loại (quá hạn gọi lần đầu / quá hạn chăm sóc lại
+Tin cho TRƯỞNG NHÓM / chủ hàng chờ (bước 4, 6, 7) là BẢN GỘP: một lượt quét gửi mỗi người MỘT tin cho mỗi loại (quá hạn gọi lần đầu / quá hạn chăm sóc lại
 / hàng chờ lâu) kèm số lead + vài cái tên; khoá chống lặp theo người × loại × giờ ⇒ tồn đọng lớn cũng chỉ một tin / loại / giờ / người. Sổ ``sla_events`` vẫn
 ghi từng lead. Nhắc NGƯỜI GIỮ ("còn N phút", "quá hạn gọi") vẫn từng lead — gửi cho người phải làm."""
 
@@ -47,7 +46,6 @@ from barista.modules.leadflow.routing import (
     _queue,
     _recalled,
     away,
-    follow,
     handover,
     ineligible,
     invites_due,
@@ -55,8 +53,8 @@ from barista.modules.leadflow.routing import (
     step_up,
 )
 
-# bản chụp luật trên lead chia TRƯỚC 0152 không có các khoá này ⇒ hành vi cũ
-LEGACY = {"calendar": "", "contact_proof": ["any"], "min_talk_s": 0, "remind_before_min": 0, "escalate": False, "grace_min": 0, "accept_min": 0, "hide_contact": False,
+# lead vào hệ thống khi chưa có luật nào khớp (bản chụp luật trống) ⇒ chấm theo các mức này
+NO_RULE = {"calendar": "", "contact_proof": ["any"], "min_talk_s": 0, "remind_before_min": 0, "escalate": False, "grace_min": 0, "accept_min": 0, "hide_contact": False,
           "off_hours": "defer", "duty_days": [1, 2, 3, 4, 5, 6, 7], "duty_open_min": 1080, "duty_close_min": 1320, "receivers": "team", "reopen_lost": True,
           "queue_escalate_min": QUEUE_ESCALATE_MIN, "followup_recall_hours": 0}
 ALWAYS = Hours((1, 2, 3, 4, 5, 6, 7), 0, 1440)   # hàng chờ chưa có luật: tuổi tính theo đồng hồ thường
@@ -214,7 +212,7 @@ async def _age_queue(ctx: Ctx, st: dict[str, Any], now: datetime, digest: Digest
     rule = st["rule"]
     hs = clock_of(rule, False) if "work_days" in rule else (ALWAYS,)
     since = st["queue_escalated_at"] or st["queued_at"] or st["updated_at"]
-    every = int(rule.get("queue_escalate_min") or QUEUE_ESCALATE_MIN)
+    every = int(rule["queue_escalate_min"])
     if now < due_in(since, every, hs):
         return 0
     n = st["queue_escalations"] + 1
@@ -242,10 +240,10 @@ async def _steps_past_hold(ctx: Ctx, st: dict[str, Any], cache: dict[Any, list[d
 @m.command("enforce_sla", resource="leadflow", title="Chấm hạn xử lý lead", internal=True,
            background="leadflow.sla", sweep="SELECT DISTINCT tenant_id FROM leadflow.lead_state WHERE status IN ('offered', 'waiting', 'contacted', 'queued') AND imported_at IS NULL")
 async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
-    """Một vòng quét của MỘT công ty: người giữ còn được giữ không, đồng bộ người giữ, liên hệ đầu, nghỉ phép, bấm nhận, chấm hạn, nhắc, báo trưởng
+    """Một vòng quét của MỘT công ty: người giữ còn được giữ không, liên hệ đầu, nghỉ phép, bấm nhận, chấm hạn, nhắc, báo trưởng
     nhóm, thu hồi, tuổi hàng chờ, lead của người đã nghỉ, rồi chia lại hàng chờ."""
     out = {"met": 0, "breached": 0, "recalled": 0, "queued": 0, "followup": 0, "closed": 0, "reminded": 0, "escalated": 0, "handed_over": 0,
-           "accept_missed": 0, "resynced": 0, "queue_escalated": 0, "stepped": 0, "invites": 0}
+           "accept_missed": 0, "queue_escalated": 0, "stepped": 0, "invites": 0}
     now = lf.clock()
     digest = Digest()
     picked = await ctx.all("SELECT * FROM leadflow.lead_state WHERE status IN ('offered', 'waiting', 'contacted', 'queued') AND imported_at IS NULL"
@@ -253,7 +251,7 @@ async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
     if picked:
         await ctx.exec("UPDATE leadflow.lead_state SET checked_at = now() WHERE lead_id = ANY(%s)", ([s["lead_id"] for s in picked],))
     for st in picked:
-        st["rule"] = {**LEGACY, **st["rule"]}
+        st["rule"] = st["rule"] or NO_RULE
     states = [s for s in picked if s["status"] != "queued"]
     first = [s for s in states if s["status"] in OPEN]
     info = await ctx.call_system("crm.contact_info", lead_ids=[s["lead_id"] for s in picked],
@@ -270,10 +268,6 @@ async def enforce_sla(ctx: Ctx, inp: NoInput) -> dict[str, int]:
         if i is None or i["stage"] not in ("lead", "prospect"):
             await ctx.exec("UPDATE leadflow.lead_state SET status = 'closed', updated_at = now() WHERE lead_id = %s", (lid,))
             out["closed"] += 1
-            continue
-        if i["owner_id"] != st["holder_id"]:   # MỘT nguồn: người phụ trách bên Khách quyết — trạng thái chia đi theo (0153)
-            await follow(ctx, st, i["owner_id"])
-            out["resynced"] += 1
             continue
         if (why := unfit.get(lid)) is not None:   # nghỉ việc / mất quyền / rời đội / rời [[offering|l]]: chuyển NGAY, không tính thu hồi
             await handover(ctx, st, why)

@@ -119,7 +119,6 @@ def _screen(p: Principal, s: Screen) -> dict[str, Any] | None:
         **({} if s.pinnable else {"pinnable": False}),
         **({"badge": s.badge} if s.badge else {}),
         **({"about": s.about} if s.about else {}),
-        **({"filters_side": True} if s.filters_side else {}),
         **({"full_frame": True} if s.full_frame else {}),
         **({"replaces": list(s.replaces)} if s.replaces else {}),
         "filters": primary_filters([f for f in field_specs(op, p.vocab) if not f["hidden"] and f["key"] not in s.input] + list(s.fields)),
@@ -191,8 +190,7 @@ def _personal_screen(d: dict[str, Any]) -> Screen | None:
         ask = screens.Ask(str(a.get("title") or ""), str(a.get("prompt") or ""), str(a.get("mode") or ""), str(a.get("app_id") or "")) if a else None
         return Screen(str(d["key"]), str(d["title"]), str(d.get("icon") or "square.grid.2x2"), str(d["query"]), tint=str(d.get("tint") or ""), ask=ask,
                       input=dict(d.get("input") or {}), group=str(d.get("group") or ""),
-                      fields=tuple(f for f in d.get("filters") or [] if isinstance(f, dict) and isinstance(f.get("key"), str)),
-                      filters_side=d.get("filters_side") is True)
+                      fields=tuple(f for f in d.get("filters") or [] if isinstance(f, dict) and isinstance(f.get("key"), str)))
     except (KeyError, TypeError, ValueError):
         return None
 

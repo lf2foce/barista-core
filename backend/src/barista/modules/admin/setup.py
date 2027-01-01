@@ -1,5 +1,6 @@
 """Thiết lập từng gói theo câu trả lời của chính công ty (ADR 0300). Chỉ tạo phương án riêng."""
 import json
+import logging
 from collections import Counter
 from typing import Any
 from uuid import UUID
@@ -9,6 +10,8 @@ from barista.kernel import ai, company_settings, config_bundle, executor, pack_a
 from barista.kernel.guided_skills import REASONS, Preview, Proposal, cards, mine, save_preview
 from barista.kernel.principal import Principal
 from barista.modules.admin.base import ACTION_LABEL, SCOPE_LABEL, m
+
+log = logging.getLogger("barista.admin.setup")
 
 Row = dict[str, Any]
 PREFIX = "setup:"
@@ -87,6 +90,7 @@ async def prepare(prep: Prep, inp: Interview) -> Row:
     except Denied:
         raise
     except Exception:
+        log.warning("lập phương án cấu hình hỏng", exc_info=True)
         raise Invalid("Chưa lập được phương án. Hãy thử lại hoặc dùng Cài đặt công ty.") from None
     if result.issue == "unclear" or (not result.changes and result.issue == "ok"):
         raise Invalid("Hãy nêu rõ một câu hỏi trong gói và lựa chọn công ty muốn áp dụng.")

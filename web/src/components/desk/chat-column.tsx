@@ -207,14 +207,6 @@ function Conversation() {
   );
 }
 
-/** Câu mặc định khi server chưa có `apps.builder_ideas` (bản cũ) hoặc gọi lỗi. */
-export const BUILDER_IDEAS = ["Màn điều hành công nợ: còn phải thu, theo tháng đến hạn, danh sách quá hạn có nút nhắc",
-                              "Việc hôm nay của đội tôi: khách cần gọi, hồ sơ kẹt, việc trễ hạn",
-                              "Doanh thu và chi phí theo tháng, so với cùng kỳ"];
-export const BUILDER_EDITS = ["Thêm biểu đồ xu hướng theo tháng cho số chính",
-                              "Thêm bộ lọc ở đầu trang (kỳ, nhóm hay dùng nhất)",
-                              "Thêm bảng các dòng cần xử lý ngay (vd quá hạn) dưới biểu đồ"];
-
 /** Mở trình tạo app (0098): nói app để làm gì — trình tạo hỏi lại vài câu, gợi ý cách làm hay hơn rồi mới dựng (kiểu Claude Design).
  *  Ý tưởng do server gửi (`apps.builder_ideas`: hợp vai — dựng từ tập dữ liệu người này đọc được; đang sửa app ⇒ gợi ý sửa) — app Mac / iPhone dùng chung. */
 function BuilderIntro() {
@@ -225,13 +217,12 @@ function BuilderIntro() {
   const ideas = got && got.appId === appId ? got.ideas : null;
   useEffect(() => {
     let alive = true;
-    const fallback = appId ? BUILDER_EDITS : BUILDER_IDEAS;
     api.queryRaw<{ ideas?: { text?: unknown }[] }>("apps.builder_ideas", appId ? { app_id: appId } : {}).then(
       (r) => {
         const list = (r?.ideas ?? []).map((i) => (typeof i?.text === "string" ? i.text : "")).filter(Boolean);
-        if (alive) setGot({ appId, ideas: list.length ? list : fallback });
+        if (alive) setGot({ appId, ideas: list });
       },
-      () => alive && setGot({ appId, ideas: fallback }),
+      () => alive && setGot({ appId, ideas: [] }),   // không có gợi ý thì ô nhập vẫn dùng được
     );
     return () => {
       alive = false;

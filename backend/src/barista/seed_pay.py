@@ -35,7 +35,8 @@ OFFICE = [("giamdoc", "Lê Hồng Nhung", "director", "HQ", True), ("ketoan", "P
 
 
 def _year_start() -> str:
-    return date(today().year, 1, 1).isoformat()
+    """Đầu năm của NGÀY CÔNG MẪU (hôm qua): chạy đúng 01/01 thì mức lương vẫn phủ lượt làm ngày 31/12."""
+    return date((today() - timedelta(days=1)).year, 1, 1).isoformat()
 
 
 async def _people(tid: UUID, domain: str, locals_: tuple[str, ...]) -> dict[str, Principal]:

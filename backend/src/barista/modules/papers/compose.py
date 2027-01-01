@@ -557,7 +557,7 @@ async def upload_template(ctx: Ctx, inp: UploadTemplate) -> dict[str, Any]:
     subj = await _subject(ctx, kind)
     blocks = word_body.check(subj.fields, outline)
     stored = await files.put(ctx, data, inp.filename or f"{name}.docx", docx_fill.DOCX_MIME, max_bytes=docx_fill.MAX_BYTES)
-    text = word_body.text(t["name"] if t else name, outline)
+    text = word_body.text(outline)
     old_file = None
     if t is None:
         tid = await ctx.val("""INSERT INTO papers.templates (key, name, subject_kind, abbr, authority, layout, series, created_by)
@@ -684,7 +684,7 @@ async def template_view(ctx: Ctx, inp: TemplateRef) -> dict[str, Any]:
             *frame,
             ui.field("Ai phát hành", authority_label(t["authority"] or (subj.authority if subj else OFFICE))),
         ]),
-        ui.section(f"Chữ trong file Word v{latest['version']} — {state}", text=latest["body"].partition("\n")[2]) if word else
+        ui.section(f"Chữ trong file Word v{latest['version']} — {state}", text=latest["body"]) if word else
         ui.section(f"Thân mẫu v{latest['version']} — {state}", text=latest["body"]),
     ]
     if subj:

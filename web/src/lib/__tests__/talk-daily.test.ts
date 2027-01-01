@@ -58,7 +58,7 @@ describe("khối trao đổi: trường mới", () => {
     const other = { ...fresh, subject_id: "other" };
     expect(reuseHistory(prev, other)).toBe(other);
   });
-  it("server cũ (không có trường mới) ⇒ mặc định an toàn", () => {
+  it("tin chỉ có chữ (thiếu mọi trường phụ) ⇒ mặc định an toàn", () => {
     const b = decodeBlock({ type: "thread", subject_kind: "crm.lead", subject_id: "s", messages: [{ id: 1, author: "An", body: "chào" }] });
     if (b.type !== "thread") throw new Error("không phải khối trao đổi");
     expect(b.messages[0]).toMatchObject({ edited: false, recalled: false, attachments: [], reactions: [], reply: null, history: null, can_edit: false });
@@ -115,7 +115,7 @@ describe("hộp tin: tin riêng / phòng / hồ sơ", () => {
 });
 
 describe("tab Tệp của trao đổi (0128)", () => {
-  it("khối trao đổi: `files` là tham chiếu trang; server cũ không gửi ⇒ null", () => {
+  it("khối trao đổi: `files` là tham chiếu trang; không có tệp ⇒ null", () => {
     const old = decodeBlock({ type: "thread", subject_kind: "talk.room", subject_id: "r", messages: [] });
     const now = decodeBlock({ type: "thread", subject_kind: "talk.room", subject_id: "r", messages: [], files: { title: "Tệp", query: "talk.files", input: { thread_id: "t" } } });
     if (old.type !== "thread" || now.type !== "thread") throw new Error("không phải khối trao đổi");

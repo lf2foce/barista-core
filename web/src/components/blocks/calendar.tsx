@@ -104,8 +104,7 @@ export function CalendarBlock({ block, onChanged }: { block: CalendarData; onCha
     const first = items.filter((i) => !i.all_day).map((i) => minutesOf(i.start)).sort((a, b) => a - b)[0];
     const target = block.today >= block.start && block.today <= block.end ? Math.min(now - 60, first ?? now) : (first ?? 8 * 60);
     el.scrollTop = Math.max(0, y(target) - 16);
-    // chỉ khi đổi khung đang xem
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ cuộn khi đổi khung đang xem
   }, [block.start, block.end, block.view]);
 
   const minsAt = (el: HTMLElement, clientY: number) => {
@@ -692,7 +691,7 @@ function QuickAdd({ draft, creators, laneTitle, attendee, invite, onClose, onSav
     const a = toMin(start);
     const b = Math.max(toMin(end), a + 15);
     if (/^\d{4}-\d{2}-\d{2}$/.test(day) && /^\d{2}:\d{2}/.test(start)) onEdit({ day, start: a, end: Math.min(b, 24 * 60) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ khi người dùng đổi ngày / giờ; `onEdit` mới mỗi lượt vẽ
   }, [day, start, end]);
   const missing = c.subject?.required && !subject ? `Chọn ${c.subject.label.toLowerCase()}` : !c.subject && !title.trim() ? "Nhập tiêu đề" : "";
 

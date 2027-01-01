@@ -108,7 +108,7 @@ async def test_customer_card_reassignment_moves_the_routing_state_in_the_same_tr
     assert await _events(lead, "handed_over") == [{"to": str(pp["b"].user_id), "why": "manager", "by": str(pp["truong"].user_id)}]
     assert await _state(lead, "recalls") == 0
     res = await _sweep(tid)
-    assert res["breached"] == 0 and res["resynced"] == 0 and await _holders_match_owners(tid) == 0
+    assert res["breached"] == 0 and await _holders_match_owners(tid) == 0
     # đã liên hệ rồi mới chuyển: người giữ (nhắc / báo chăm sóc lại) cũng đi theo — hệ trước 0153 để người cũ nhận nhắc mãi
     await ok(pp["b"], "crm.log_activity", lead_id=lead, kind="call", outcome="connected")
     assert (await _sweep(tid))["met"] == 1

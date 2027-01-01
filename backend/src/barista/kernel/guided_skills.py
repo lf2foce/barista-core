@@ -1,6 +1,7 @@
 """ADR 0300. Guided setup produces a closed decision table. No code, command names or recipients come from AI."""
 
 import json
+import logging
 from typing import Any, Literal
 from uuid import UUID
 
@@ -13,6 +14,8 @@ from barista.kernel.errors import Conflict, Denied, Invalid, NotFound
 from barista.kernel.executor import Ctx, Prep
 from barista.kernel.fields import Input, field
 from barista.kernel.skill_specs import WORKFLOWS, Workflow
+
+log = logging.getLogger("barista.guided_skills")
 
 Row = dict[str, Any]
 REASONS = {
@@ -141,6 +144,7 @@ async def prepare(prep: Prep, inp: Answers) -> Row:
     except Denied:
         raise
     except Exception:
+        log.warning("dựng bản xem thử kỹ năng hỏng", exc_info=True)
         raise Invalid("Chưa tạo được bản xem thử. Cấu hình đang dùng vẫn giữ nguyên.") from None
     rules = dict(prior["rules"])
     changed: set[str] = set()

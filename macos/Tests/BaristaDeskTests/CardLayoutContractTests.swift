@@ -154,22 +154,19 @@ final class CardGridTests: XCTestCase {
         } }
     }
 
-    private func field(_ key: String, group: String? = nil, primary: Bool? = nil) -> FieldSpec {
+    private func field(_ key: String, group: String? = nil) -> FieldSpec {
         let json = #"{"key":"\#(key)","label":"\#(key)","kind":"text","required":false,"help":"","hidden":false,"example":null,"fields":null"#
-            + (group.map { #","group":"\#($0)""# } ?? "") + (primary.map { #","primary":\#($0)"# } ?? "") + "}"
+            + (group.map { #","group":"\#($0)""# } ?? "") + "}"
         return try! JSONDecoder().decode(FieldSpec.self, from: Data(json.utf8))
     }
 
-    func testFiltersSplitPrimaryFromMore() {
+    func testFiltersSplitInlineFromMore() {
         // ≤ 3 ô: bày hết ra ngoài
         XCTAssertEqual(FilterSplit.split([field("a"), field("b"), field("c")]).inline.map(\.key), ["a", "b", "c"])
-        // server cũ (không cờ): 2 ô đầu không gấp là chính
-        let old = FilterSplit.split([field("a"), field("g", group: "Thêm"), field("b"), field("c"), field("d")])
-        XCTAssertEqual(old.inline.map(\.key), ["a", "b"])
-        XCTAssertEqual(old.more.map(\.key), ["g", "c", "d"])
-        // server khai cờ
-        let flagged = FilterSplit.split([field("a"), field("b", primary: true), field("c"), field("d", primary: true)])
-        XCTAssertEqual(flagged.inline.map(\.key), ["b", "d"])
+        // nhiều hơn: 2 ô đầu không thuộc nhóm gấp ở ngoài
+        let many = FilterSplit.split([field("a"), field("g", group: "Thêm"), field("b"), field("c"), field("d")])
+        XCTAssertEqual(many.inline.map(\.key), ["a", "b"])
+        XCTAssertEqual(many.more.map(\.key), ["g", "c", "d"])
     }
 
     func testIconsFollowTheSharedMap() {

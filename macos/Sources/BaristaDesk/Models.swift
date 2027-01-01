@@ -148,8 +148,6 @@ struct ScreenSpec: Decodable, Identifiable, Hashable {
     /// Bấm MỘT lần vào dòng (core 12/11/2026): "open" ⇒ mở ``open``; tên lệnh ⇒ form của nút đó trong ``row_actions``. nil ⇒ bấm chỉ chọn dòng.
     /// Server chỉ gửi khi người xem chạy được đích.
     var row_click: String? = nil
-    /// Màn kiểu báo cáo BI (0166): bộ lọc là CỘT bên trái, nội dung bên phải (hẹp ⇒ bộ lọc lên trên).
-    var filters_side: Bool? = nil
     /// Màn tự vẽ trọn khung làm việc (không thẻ bọc) — vd "Soạn"; chỉ web vẽ, app khác bỏ qua.
     var full_frame: Bool? = nil
     /// Màn là MỘT TAB của màn ``tab_of`` (rà màn 06/12/2026): không lên menu, mở qua thanh tab của màn gốc. Core cũ không gửi.
@@ -413,8 +411,6 @@ struct FieldSpec: Decodable, Hashable, Identifiable {
     var group: String? = nil
     /// Chữ mờ của ô trống (vd "Hôm nay") — thiếu ⇒ "Tất cả".
     var placeholder: String? = nil
-    /// Ô lọc CHÍNH của màn (server khai; thiếu ⇒ 2 ô đầu không gấp — rà bố cục 18/11): nằm ngoài, ô còn lại vào nút "Bộ lọc".
-    var primary: Bool? = nil
     let example: JSON?
     let fields: [FieldSpec]?   // kind "rows": ô con của mỗi dòng (vd các việc của kế hoạch: việc · người nhận · hạn)
     var id: String { key }

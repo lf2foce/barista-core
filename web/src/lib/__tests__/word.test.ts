@@ -153,7 +153,7 @@ describe("rà soát: so chữ theo từ", () => {
                                    { id: "b5", why: "Văn bản ghi 3%, biểu phí ghi 2%", quote: "3%", source: "Biểu phí môi giới" }] }).checks)
       .toEqual([{ id: "b3", why: "Số tiền bằng chữ lệch", quote: "Năm mươi bốn triệu", source: "" },   // thiếu lý do ⇒ bỏ
                 { id: "b5", why: "Văn bản ghi 3%, biểu phí ghi 2%", quote: "3%", source: "Biểu phí môi giới" }]);   // lệch tài liệu tham chiếu ⇒ tên tài liệu
-    expect(decodeAssist({}).checks).toEqual([]);   // máy chủ cũ / trợ lý soạn thường: không có mục ⇒ rỗng
+    expect(decodeAssist({}).checks).toEqual([]);   // trợ lý soạn thường: không có mục ⇒ rỗng
     expect(decodeAssist({ sources: [{ title: "Sổ tay", kind: "picked", document_id: "d1", complete: false, percent: 42.4 },
                                     { title: "Biểu phí", kind: "found", document_id: "d2", complete: true, percent: 100, used: true }, { kind: "found" }] }).sources)
       .toEqual([{ title: "Sổ tay", kind: "picked", documentId: "d1", complete: false, percent: 42, used: false },

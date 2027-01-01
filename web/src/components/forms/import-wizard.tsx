@@ -44,7 +44,7 @@ export function ImportWizard({
   title: initialTitle,
   onDone,
   onClose,
-  onLegacy,
+  onTemplate,
   preset,
 }: {
   command: string;
@@ -54,7 +54,7 @@ export function ImportWizard({
   onDone?: () => void;
   onClose: () => void;
   /** Lệnh này đọc file theo mẫu riêng của công ty (không tự khớp) ⇒ chuyển sang cách nhập cũ với đúng file đã chọn. */
-  onLegacy: (file: File) => void;
+  onTemplate: (file: File) => void;
 }) {
   const [command, setCommand] = useState(initialCommand);
   const [title, setTitle] = useState(initialTitle);
@@ -85,7 +85,7 @@ export function ImportWizard({
       try {
         const r = await api.importAnalyze(cmd, f, sheet);
         if (!r.auto) {
-          onLegacy(f);
+          onTemplate(f);
           return;
         }
         setA(r);
@@ -100,7 +100,7 @@ export function ImportWizard({
         setBusy(false);
       }
     },
-    [onLegacy],
+    [onTemplate],
   );
 
   function pick(f: File | null | undefined) {

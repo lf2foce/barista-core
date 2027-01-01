@@ -11,7 +11,7 @@ export function withoutReplaced(m: Manifest): Manifest {
   return { ...m, workspaces };
 }
 
-/** Màn lên MENU của phân hệ (rà màn 06/12/2026): màn là tab của màn khác (`tab_of`) chỉ mở qua thanh tab của màn gốc. Core cũ không gửi `tab_of` ⇒ như trước. */
+/** Màn lên MENU của phân hệ (rà màn 06/12/2026): màn là tab của màn khác (`tab_of`) chỉ mở qua thanh tab của màn gốc. */
 export function menuScreens(ws: { screens: ScreenSpec[] } | null | undefined): ScreenSpec[] {
   return (ws?.screens ?? []).filter((s) => !s.tab_of);
 }

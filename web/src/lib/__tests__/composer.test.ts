@@ -103,7 +103,7 @@ describe("composer", () => {
     expect(old.blocks[0].from_record).toBe(false);
   });
 
-  it("loại ấn phẩm do máy chủ mô tả: cách vẽ, câu gợi ý, loại mặc định, đường luồng bắt buộc; bản cũ thiếu ⇒ loại đầu + tờ giấy", () => {
+  it("loại ấn phẩm do máy chủ mô tả: cách vẽ, câu gợi ý, loại mặc định, đường luồng chỉ nhận của chính máy chủ", () => {
     const page = decodePage({
       kind: "card", title: "Ấn phẩm", blocks: [{
         type: "composer", session_id: "", kind: "", default_kind: "b", stream: "/v1/x/stream",
@@ -117,9 +117,9 @@ describe("composer", () => {
     expect([c.kind, c.default_kind, c.stream, c.recipes[0].piece]).toEqual(["b", "b", "/v1/x/stream", "b"]);
     expect(paperOf({ ...c, kind: "a" })).toBe("deck");
     expect(paperOf({ ...c, kind: "lạ" })).toBe("page");
-    const old = decodePage({ kind: "card", title: "Cũ", blocks: [{ type: "composer", session_id: "s", stream: "http://evil/x", kinds: [{ key: "a", label: "A" }] }] });
-    if (old.kind !== "card" || old.blocks[0].type !== "composer") throw new Error("composer");
-    expect([old.blocks[0].default_kind, old.blocks[0].kind, old.blocks[0].stream, old.blocks[0].kinds[0].paper]).toEqual(["a", "a", "", "page"]);
+    const odd = decodePage({ kind: "card", title: "Lạ", blocks: [{ type: "composer", session_id: "s", stream: "http://evil/x", kinds: [{ key: "a", label: "A" }] }] });
+    if (odd.kind !== "card" || odd.blocks[0].type !== "composer") throw new Error("composer");
+    expect([odd.blocks[0].stream, odd.blocks[0].kinds[0].paper]).toEqual(["", "page"]);
   });
 
   it("thân lượt soạn mới: loại chỉ khi người chọn, tài liệu kho bằng mã, lời mô tả giữ nguyên", () => {

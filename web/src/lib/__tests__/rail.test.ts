@@ -7,7 +7,7 @@ import type { Manifest, WorkspaceSpec } from "../types";
 const ws = (key: string, extra: Partial<WorkspaceSpec> = {}): WorkspaceSpec => ({ key, title: `Phân hệ ${key}`, icon: "square.grid.2x2", screens: [], ...extra });
 const manifest = (workspaces: WorkspaceSpec[], rail?: { role: string[]; pinned: string[] }): Manifest => ({
   user: { id: "u", name: "A", email: "a@x.demo", role: "r", role_label: "Vai", team: null },
-  tenant: { id: "t", name: "T" }, workspaces, inbox: null, pins: [], ...(rail ? { rail } : {}),
+  tenant: { id: "t", name: "T" }, workspaces, inbox: null, pins: [], queries: [], ...(rail ? { rail } : {}),
 });
 const all = [ws("a"), ws("b"), ws("c"), ws("d"), ws("e")];
 

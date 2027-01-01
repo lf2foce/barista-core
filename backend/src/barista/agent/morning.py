@@ -153,8 +153,8 @@ async def outside_status(p: Principal, source: str, proposal_id: UUID) -> dict[s
     # ``status`` giữ từ vựng đã công bố cho ứng dụng ngoài (open / done / dismissed / expired) — hợp đồng chỉ THÊM (luật 7, rà 22/11): trạng thái mới
     # (đang chạy, lỗi, cần đối soát) đi ở trường THÊM ``state``; ``status`` của chúng là "open" (chưa có kết cục) / "failed" chỉ khi đã có kết cục lỗi
     state = _proposal_status(row)
-    legacy = {"running": "open", previews.RECONCILIATION: "open"}.get(state, state)
-    return {"status": legacy, "state": state, "title": row["title"], "decided_at": row["decided_at"]}
+    published = {"running": "open", previews.RECONCILIATION: "open"}.get(state, state)
+    return {"status": published, "state": state, "title": row["title"], "decided_at": row["decided_at"]}
 
 
 async def open_titles(p: Principal, prefix: str) -> list[dict[str, Any]]:

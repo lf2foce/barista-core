@@ -59,7 +59,7 @@ function PaletteBody() {
       clearTimeout(t);
       ctl.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tìm lại khi chữ đổi; danh sách nguồn cố định trong một lần mở
   }, [term]);
 
   // gõ trống ⇒ màn hay dùng của vai; gõ ⇒ màn khớp tên (bỏ dấu) + trao đổi khớp tên hồ sơ / phòng

@@ -85,7 +85,6 @@ struct ScreenView: View {
     @State private var picking: FieldSpec?   // ô lọc nhiều lựa chọn đang mở tờ chọn
     @State private var term = ""          // chữ đang gõ ở thanh tìm
     @State private var mode = "table"   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
-    @State private var width: CGFloat = 0
 
     private var table: TablePage? { if case .table(let t)? = page { t } else { nil } }
     private var card: CardPage? { if case .card(let c)? = page { c } else { nil } }
@@ -93,11 +92,8 @@ struct ScreenView: View {
 
     // MARK: cách bày bộ lọc (web filter-layout.ts)
 
-    /// Màn kiểu báo cáo BI (0166): cột lọc bên trái — hẹp (< 640) thì lọc nằm trên như màn thường.
-    private var side: Bool { spec.filters_side == true && spec.filters.contains { $0.group == nil } && (width == 0 || width >= 640) }
     private var split: (inline: [FieldSpec], more: [FieldSpec]) {
-        let shown = spec.filters.filter { $0.key != table?.tabs?.param }   // đã là tab thì không lặp ô lọc
-        return side ? ([], shown.filter { $0.group != nil }) : FilterSplit.split(shown)
+        FilterSplit.split(spec.filters.filter { $0.key != table?.tabs?.param })   // đã là tab thì không lặp ô lọc
     }
     /// Bộ lọc chính + nút lên ĐẦU THẺ khi ít (≤ 3 ô, ≤ 2 nút) — đầu thẻ không thành một bức tường ô.
     #if os(iOS)
@@ -136,14 +132,7 @@ struct ScreenView: View {
             }
             chips
             if let error { LoadError(message: error, at: errorAt, busy: loading, compact: page != nil) { Task { await reload() } } }
-            if side {
-                HStack(alignment: .top, spacing: 16) {
-                    sideColumn
-                    contentArea
-                }
-            } else {
-                contentArea
-            }
+            contentArea
         }
         .padding(embedded ? 0 : 20)
         #if os(iOS)
@@ -161,7 +150,6 @@ struct ScreenView: View {
         .onAppear { term = searchFilter.flatMap { filters[$0.key]?.text } ?? ""; publishMenu() }
         .onChange(of: table != nil) { publishMenu() }
         #endif
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in if abs(w - width) > 1 { width = w } }
         .overlay(alignment: .bottom) { toastView }
         .environment(\.screenPick, ScreenPick(get: { k in filters[k].flatMap { $0.isNull ? nil : $0.text } },
                                                set: { k, v in filters[k] = v.map { .string($0) }; Task { await reload() } }))
@@ -475,36 +463,6 @@ struct ScreenView: View {
 
     // MARK: bộ lọc
 
-    /// Cột lọc bên trái của màn kiểu báo cáo BI: nhãn trên, ô dưới, rộng hết cột; cột đứng yên khi nội dung cuộn.
-    private var sideColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Bộ lọc").font(.t12m).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if filtersChanged {
-                    Button("Xoá lọc") { filters = [:]; applyFilterDefaults(); Task { await reload() } }
-                        .buttonStyle(.borderless).font(.t12m)
-                }
-            }
-            ForEach(spec.filters.filter { $0.group == nil }) { f in filterControl(f, stacked: true) }
-            if !split.more.isEmpty { panelButton }
-        }
-        .controlSize(.regular)
-        .font(.t12)
-        .padding(12)
-        .frame(width: 190, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-    }
-
-    /// Có ô nào khác mặc định không (kể cả ô do bấm vào biểu đồ) — để hiện "Xoá lọc".
-    private var filtersChanged: Bool {
-        spec.filters.contains { f in
-            let normal = f.default?.text ?? ""
-            return (filters[f.key].map { $0.isNull ? "" : $0.text } ?? normal) != normal
-        }
-    }
-
     private var activeMore: Int { moreFields.filter { FilterSplit.isActive($0, filters[$0.key]) }.count }
 
     /// Ô lọc vẽ được thành chip một chạm (chọn từ danh sách, bật / tắt); ô ngày, ô gõ chữ bị cắt cụt trên hàng chip.
@@ -592,7 +550,7 @@ struct ScreenView: View {
     }
 
     @ViewBuilder
-    private func filterControl(_ f: FieldSpec, stacked: Bool = false) -> some View {
+    private func filterControl(_ f: FieldSpec) -> some View {
         let opts = f.options ?? filterOptions[f.key]
         if f.kind == "bool" {   // đúng / sai ⇒ ô tích chọn (không phải ô gõ chữ "false")
             Toggle(f.label, isOn: Binding(
@@ -635,21 +593,13 @@ struct ScreenView: View {
                     .onSubmit { Task { await reload() } }
                 }
             }
-            if stacked {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(f.label).foregroundStyle(.secondary).lineLimit(2)
-                    control.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .help(f.help)
-            } else {
-                // ô luôn có nhãn đứng trước — giá trị "2" đứng một mình thì không ai biết là số PN; ô chọn dài ⇒ cắt (≤ 220), không kéo cả hàng
-                HStack(spacing: 6) {
-                    Text(f.label).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    if opts != nil { control.frame(maxWidth: 220).fixedSize() }
-                    else { control.frame(width: f.kind == "number" ? 60 : f.kind == "date" ? 150 : 130) }
-                }
-                .help(f.help)
+            // ô luôn có nhãn đứng trước — giá trị "2" đứng một mình thì không ai biết là số PN; ô chọn dài ⇒ cắt (≤ 220), không kéo cả hàng
+            HStack(spacing: 6) {
+                Text(f.label).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                if opts != nil { control.frame(maxWidth: 220).fixedSize() }
+                else { control.frame(width: f.kind == "number" ? 60 : f.kind == "date" ? 150 : 130) }
             }
+            .help(f.help)
         }
     }
 

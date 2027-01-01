@@ -15,6 +15,7 @@ người đó đồng ý phạm vi ``propose`` — SOẠN ĐỀ XUẤT thành th
 """
 
 import json
+import logging
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -30,6 +31,8 @@ from barista.config import settings
 from barista.db import db
 from barista.kernel import auth, executor, oauth, packs, ratelimit, registry, vocab
 from barista.kernel.principal import Principal
+
+log = logging.getLogger("barista.mcp")
 
 MAX_ROWS = 200
 MAX_CHARS = 60_000
@@ -78,6 +81,7 @@ async def _company_packs() -> frozenset[str]:
         async with db.owner.connection() as conn:
             return await packs.enabled(conn, tid)
     except Exception:
+        log.exception("không đọc được gói của công ty: danh sách công cụ chỉ nêu gói luôn bật")
         return _static
 
 

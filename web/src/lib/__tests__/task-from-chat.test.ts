@@ -6,7 +6,7 @@ import type { FieldSpec, ThreadBlockData } from "../types";
 // Tạo việc từ một tin (0115 / 0117, ghi chú 07/11): nút + dấu theo tin do server gửi, ô điền sẵn `values`, danh sách chọn kèm `options_with`.
 
 describe("tin nhắn: nút và dấu do gói khác góp", () => {
-  it("giải mã nút + dấu; thiếu trường ⇒ rỗng (server cũ)", () => {
+  it("giải mã nút + dấu; thiếu trường ⇒ rỗng", () => {
     const b = decodeBlock({
       type: "thread",
       messages: [

@@ -218,7 +218,7 @@ export function FormBody({
         setError(e instanceof Error ? e.message : "Không tải được form");
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nạp form một lần cho mỗi nút / dòng; giá trị đang gõ không được nạp lại
   }, [action, initial, prefetched, row]);
 
   // tự focus ô đầu khi form đã vẽ và các danh sách chọn đã về (ô chọn đang tải bị khoá, không focus được) — người mở hộp là gõ luôn

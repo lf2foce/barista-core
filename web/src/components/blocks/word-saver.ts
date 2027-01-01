@@ -57,7 +57,6 @@ export class WordSaver {
     return this.line(async () => {
       const now = JSON.stringify(this.read());
       if (now === this.kept) return this.calm();
-      if (!this.doc.ops.autosave) return this.seal(now, "");   // máy chủ chưa có tự lưu ⇒ lưu thành phiên bản như trước
       // rỗng = lại đúng bằng phiên bản mới nhất ⇒ máy chủ bỏ bản sửa dở
       const ok = await this.send(this.doc.ops.autosave, { ops_json: now === this.sealed ? "" : now }, now);
       if (ok) this.kept = now;

@@ -11,7 +11,7 @@ describe("tờ giấy (0251)", () => {
       { label: "Địa chỉ", value: "", format: "text", placeholder: "Chạm để điền", action: { command: "papers.set_field", title: "Điền", preset: { paper_id: "p1", key: "addr" } } },
       { label: "Lạ", value: "x", open: { input: {} }, action: { title: "thiếu lệnh" } },
     ] }],
-    sheet: { title: "PHIẾU", number: "Số: (cấp khi phát hành)", draft_mark: "CHƯA PHÁT HÀNH", signers: ["BÊN A"], notes: [], legend: [{ layer: "record", label: "Số từ hồ sơ" }],
+    sheet: { title: "PHIẾU", number: "Số: (cấp khi phát hành)", draft_mark: "CHƯA PHÁT HÀNH", notes: [], legend: [{ layer: "record", label: "Số từ hồ sơ" }],
              actions: [{ command: "papers.set_field", title: "Điền", preset: { paper_id: "p1", key: "addr" } }],
              blocks: [{ type: "para", text: "Giá 5 tỷ, địa chỉ ……", runs: [{ t: "Giá " }, { t: "5 tỷ", k: "price", layer: "record" }, { t: ", địa chỉ " }, { t: "……", k: "addr", layer: "missing" }] },
                       { type: "table", text: "", columns: ["Đợt", "Tiền"], rows: [["1", "5"]], total: ["Tổng", "5"], align: ["l", "r"] }] },
@@ -34,7 +34,7 @@ describe("tờ giấy (0251)", () => {
     expect(p.sheet?.actions[0].preset.key).toBe("addr");
   });
 
-  it("khuôn công văn (ADR 0279 lát 2): phần thể thức + họ tên dưới chỗ ký; máy chủ cũ không gửi ⇒ không có", () => {
+  it("khuôn công văn (ADR 0279 lát 2): phần thể thức + họ tên dưới chỗ ký; tờ thường ⇒ không có", () => {
     const official = { company: "CÔNG TY A", dated: "Hà Nội, ngày …… tháng …… năm ……", recipient: "Công ty B", summary: "V/v thanh toán phí",
                        receivers: ["Như trên;", "Lưu: VT, KT.", 3], signer_title: "GIÁM ĐỐC", signer_name: "Nguyễn Văn Mẫu" };
     const p = decodePage({ ...raw, sheet: { ...raw.sheet, official, sign: [{ who: "BÊN A", name: "Ông X" }, { name: "không nhãn" }] } });
@@ -62,7 +62,7 @@ describe("tờ giấy (0251)", () => {
     expect(p.sheet?.blocks[1].runs).toEqual([{ t: "Ghi chú ", i: true }, { t: "Khách A", k: "customer_name", layer: "record", b: true }]);
   });
 
-  it("trang chi tiết cũ (không sheet) vẫn như trước", () => {
+  it("trang chi tiết không có tờ giấy", () => {
     const p = decodePage({ kind: "detail", title: "T", sections: [{ title: "A", fields: [{ label: "x", value: 1 }] }] });
     if (p.kind !== "detail") return;
     expect(p.sheet).toBeNull();

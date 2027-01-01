@@ -9,7 +9,7 @@ const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 8, min)).toISOString()
 const msg = (id: number, over: Partial<ThreadMsg> & { photo?: boolean } = {}): ThreadMsg => {
   const { photo = true, ...rest } = over;
   return {
-    id, author: "Lan", mine: true, body: photo ? "" : "chữ", at: at(id), mentions_me: false, card: null, edited: false, recalled: false, pinned: false, reply: null,
+    id, author: "Lan", author_key: over.mine === false ? "khach" : "toi", mine: true, body: photo ? "" : "chữ", at: at(id), mentions_me: false, card: null, edited: false, recalled: false, pinned: false, reply: null,
     attachments: photo ? [{ id: `f${id}`, filename: "a.jpg", content_type: "image/jpeg", size_bytes: 1, is_image: true }] : [],
     reactions: [], can_edit: false, history: null, actions: [], marks: [], ...rest,
   } as ThreadMsg;
@@ -35,9 +35,9 @@ describe("gom ảnh gửi liền nhau", () => {
   it("cùng người, sát giờ thì một cụm; ảnh đầu được mang chữ", () => {
     expect(shape(toRows([msg(1, { body: "ảnh công trình" }), msg(2), msg(3)], []))).toEqual([[1, 2, 3]]);
   });
-  it("cùng tên vẫn tách theo người gửi, thiếu khoá ở lõi cũ cũng không gom nhầm", () => {
-    const photo = (id: number, key?: string) => msg(id, { mine: false, author_key: key });
-    expect(shape(toRows([photo(1, "a"), photo(2, "b"), photo(3, "b"), photo(4), photo(5)], []))).toEqual([[1], [2, 3], [4], [5]]);
+  it("cùng tên vẫn tách theo người gửi", () => {
+    const photo = (id: number, key: string) => msg(id, { mine: false, author_key: key });
+    expect(shape(toRows([photo(1, "a"), photo(2, "b"), photo(3, "b")], []))).toEqual([[1], [2, 3]]);
   });
   it("tách khi khác người, cách lâu, có chữ, có trích dẫn, đã thu hồi hoặc là tin mới đầu tiên", () => {
     expect(shape(toRows([msg(1), msg(2, { author: "An", mine: false })], []))).toEqual([[1], [2]]);

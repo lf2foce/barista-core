@@ -219,7 +219,7 @@ async def test_manager_reassignment_restarts_the_clock_and_notes_are_not_contact
     due = await owner_val("SELECT first_call_due FROM leadflow.lead_state WHERE lead_id = %s", (lead,))
     assert due > datetime.now(VN) and await owner_val("SELECT holder_id FROM leadflow.lead_state WHERE lead_id = %s", (lead,)) == other.user_id
     res = await _sweep(tid)
-    assert res["breached"] == 0 and res["met"] == 0 and res["resynced"] == 0
+    assert res["breached"] == 0 and res["met"] == 0
 
 
 async def test_followup_overdue_is_flagged_once_and_closed_leads_leave_the_sweep() -> None:

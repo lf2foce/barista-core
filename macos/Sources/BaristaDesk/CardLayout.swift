@@ -203,18 +203,17 @@ struct LoadError: View {
     }
 }
 
-/// Bày bộ lọc (web filter-layout.ts): ô CHÍNH ở ngoài, ô còn lại (kể cả nhóm gấp) vào nút "Bộ lọc"; ô phụ đang bật thành chip. Hàm thuần — ``FilterSplitTests``.
+/// Bày bộ lọc: hai ô đầu ở ngoài, ô còn lại (kể cả nhóm gấp) vào nút "Bộ lọc"; ô phụ đang bật thành chip. Hàm thuần — ``CardLayoutContractTests``.
 enum FilterSplit {
     /// Màn có tới ngần này ô (không ô nào thuộc nhóm gấp) thì bày hết ra ngoài.
     static let inlineMax = 3
-    /// Server cũ chưa gửi cờ ``primary`` ⇒ ngần này ô đầu không thuộc nhóm gấp là chính.
-    static let guessPrimary = 2
+    /// Nhiều hơn thì ngần này ô đầu không thuộc nhóm gấp nằm ngoài.
+    static let inlineCount = 2
 
     static func split(_ fields: [FieldSpec]) -> (inline: [FieldSpec], more: [FieldSpec]) {
         let plain = fields.filter { $0.group == nil }
         if fields.count <= inlineMax { return (plain, fields.filter { $0.group != nil }) }
-        let flagged = fields.contains { $0.primary != nil } ? plain.filter { $0.primary == true } : []
-        let keys = Set((flagged.isEmpty ? Array(plain.prefix(guessPrimary)) : flagged).map(\.key))
+        let keys = Set(plain.prefix(inlineCount).map(\.key))
         return (fields.filter { keys.contains($0.key) }, fields.filter { !keys.contains($0.key) })
     }
 
