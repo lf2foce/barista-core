@@ -271,7 +271,7 @@ export function ScreenView({
       }
       return out;
     });
-  // TÌM NHANH: bảng dài mà màn không có ô tìm riêng. Đã hiện thì ở lại, để lọc còn ít dòng không làm thanh công cụ nhảy
+  // TÌM NHANH: bảng dài mà màn không có ô tìm riêng, đứng cạnh Bộ lọc như ô tìm riêng. Đã hiện thì ở lại, để lọc còn ít dòng không làm thanh công cụ nhảy
   const total = table?.paging?.total ?? table?.rows.length ?? 0;
   const [long, setLong] = useState(!!find);
   if (!long && total > 20) setLong(true);
@@ -434,14 +434,13 @@ export function ScreenView({
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
         {tools || flush || actsUp ? null : entityEl}
         <div className={cn("contents", phone && (!!quickFind || primary.some(isSearch)) && "flex w-full flex-wrap items-center gap-2")}>
-          {phone ? quickFind : null}
+          {quickFind}
           {inHead ? null : primary.map((f) => renderFilter(f))}
           {flush ? null : panel}
           {extras}
         </div>
         {bar ? chips : null}
         <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
-          {phone ? null : quickFind}
           {tools || flush || actsUp ? null : askEl}
           {inHead || flush || actsUp ? null : actionEls}
           {excelAt === "bar" && !open && !phone ? viewPick : null}

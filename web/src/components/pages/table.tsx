@@ -181,11 +181,12 @@ export function DataTable({
   const folded = columns.filter((c) => !shownCols.includes(c));
   return (
     // bo góc theo khung chứa: nền của hàng đầu / dòng đang chọn không đè lên viền bo (trước đây viền đứt ở bốn góc)
-    // `clip` chứ không `hidden` / `auto`: khung cuộn riêng ở đây làm hàng tiêu đề không dính được lên đầu thẻ; chỉ khi bảng rộng hơn khung mới cuộn ngang
+    // `clip` chứ không `hidden` / `auto`: khung cuộn riêng ở đây làm hàng tiêu đề không dính được lên đầu thẻ; chỉ khi bảng rộng hơn khung mới cuộn ngang,
+    // lúc đó khung này cuộn cả dọc (cao tối đa bằng phần thẻ thấy được) để hàng tiêu đề vẫn đứng yên
     <div className="relative min-w-0 overflow-clip rounded-[inherit]">
     {/* còn cột khuất bên phải ⇒ mép phải mờ dần: người xem biết là cuộn ngang được, không tưởng số bị cắt */}
     <div aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-10 bg-gradient-to-l from-surface to-transparent transition-opacity sm:block", more && !wide ? "opacity-100" : "opacity-0")} />
-    <div ref={ref} onScroll={onScroll} className={spill ? "overflow-x-auto" : "overflow-x-clip"}>
+    <div ref={ref} onScroll={onScroll} className={spill ? "overflow-x-auto sm:max-h-[calc(100dvh-9rem)] sm:overflow-y-auto" : "overflow-x-clip"}>
       {/* điện thoại: bảng nhiều cột chỉ thấy hai cột ⇒ mỗi dòng thành một khối gọn (như app iPhone); đủ cột xem khi mở dòng hoặc xoay ngang */}
       {onSort && rows.length > 1 ? (
         <div className="t12 flex items-center gap-1.5 bg-head px-[max(0.5rem,var(--edge,0px))] py-0.5 text-muted-foreground sm:hidden">
@@ -244,7 +245,7 @@ export function DataTable({
         <thead className="sticky top-0 z-10">
           <tr>
             {shownCols.map((c) => (
-              <th key={c.key} scope="col" aria-sort={onSort ? sortDir(sort, c.key) : undefined} className={cn("t12m h-9 bg-head px-3 text-left text-muted-foreground first:pl-[max(0.75rem,var(--edge,0px))] last:pr-[max(0.75rem,var(--edge,0px))]", numeric(c) && "text-right")}>
+              <th key={c.key} scope="col" aria-sort={onSort ? sortDir(sort, c.key) : undefined} className={cn("t12m h-9 bg-head px-3 text-left text-foreground first:pl-[max(0.75rem,var(--edge,0px))] last:pr-[max(0.75rem,var(--edge,0px))]", numeric(c) && "text-right")}>
                 {onSort && c.label ? <SortHead c={c} sort={sort} onSort={onSort} /> : c.label}
               </th>
             ))}
