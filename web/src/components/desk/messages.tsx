@@ -84,7 +84,6 @@ function DetailHeader({ title, subtitle, icon, children }: { title: string; subt
 function InboxList() {
   const desk = useDesk();
   const chat = useChat();
-  const firstName = desk.manifest?.user.name.trim().split(/\s+/).pop() ?? "bạn";
   const talk = desk.talk;
   const { directs, rooms, records } = splitInbox(talk?.items ?? []);
   const lastReply = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.text)?.text.replace(/\s+/g, " ");
@@ -139,7 +138,7 @@ function InboxList() {
       </ColumnHeader>
       <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2" aria-label="Danh sách tin nhắn">
         <InboxRow
-          title={`Trợ lý của ${firstName}`}
+          title="Trợ lý"
           tag={{ text: "Trợ lý", color: "var(--cold)" }}
           preview={assistantPreview}
           time={chat.threads[0] ? stamp(chat.threads[0].updated_at) : ""}

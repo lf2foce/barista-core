@@ -40,7 +40,6 @@ export function Rail() {
   const current = sectionId(chat.builder && desk.section.kind === "assistant" ? chat.builder.origin : desk.section);
   const badge = messagesBadge(desk.unread, desk.talk);
   const keyOf = (s: Section) => sectionKey(sections.findIndex((x) => sectionId(x) === sectionId(s)));
-  const firstName = desk.manifest?.user.name.trim().split(/\s+/).pop() ?? "bạn";
   // phân hệ đang mở nhưng thanh bên không hiện (mở từ "Tất cả mục") vẫn có một mục sáng
   const openKey = current.startsWith("ws:") ? current.slice(3) : null;
   const here = railCurrent(layout, openKey);
@@ -99,7 +98,7 @@ export function Rail() {
         <Search className="size-[18px]" />
       </RailButton>
       <span className="my-1 h-px w-9 bg-foreground/10 max-sm:hidden" aria-hidden />
-      <RailButton title="Trợ lý" selected={current === "assistant"} onHover={() => peek.enter(null)} help={`Trợ lý của ${firstName} (${keyOf({ kind: "assistant" })})`} onClick={() => (chat.builder ? chat.exitBuilder() : desk.select({ kind: "assistant" }))}>   {/* đang ở trình tạo app ⇒ bấm Trợ lý là thoát về trợ lý thường */}
+      <RailButton title="Trợ lý" selected={current === "assistant"} onHover={() => peek.enter(null)} help={`Trợ lý (${keyOf({ kind: "assistant" })})`} onClick={() => (chat.builder ? chat.exitBuilder() : desk.select({ kind: "assistant" }))}>   {/* đang ở trình tạo app ⇒ bấm Trợ lý là thoát về trợ lý thường */}
         <Orb size={26} busy={!!chat.live} />
       </RailButton>
       <RailButton

@@ -108,7 +108,6 @@ function ChatHeader() {
   const desk = useDesk();
   const chat = useChat();
   const m = desk.manifest;
-  const first = m?.user.name.trim().split(/\s+/).pop() ?? "bạn";
   const subtitle = m ? [m.user.role_label, m.user.team && m.user.team !== m.tenant.name ? m.user.team : "", m.tenant.name].filter(Boolean).join(" · ") : "";   // tên đội trùng tên công ty ⇒ không lặp
 
   return (
@@ -117,7 +116,7 @@ function ChatHeader() {
       <Orb busy={!!chat.live} size={36} />
       <div className="min-w-0 flex-1">
         <h1 className="t16 truncate">
-          {chat.builder ? "Trình tạo app" : `Trợ lý của ${first}`}
+          {chat.builder ? "Trình tạo app" : "Trợ lý"}
         </h1>
         <p className="t12 flex items-center gap-1.5 text-muted-foreground">
           <span className={cn("size-[7px] shrink-0 rounded-full", desk.loadError ? "bg-muted-foreground/50" : chat.builder ? "bg-primary" : "bg-ok")} />
@@ -129,12 +128,12 @@ function ChatHeader() {
       {chat.builder && <button type="button" className="t12m inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-2 text-primary min-[980px]:hidden"
         onClick={() => desk.setNarrowShowsCanvas(true)}><PanelsTopLeft size={15}/> Bản xem</button>}
       {!chat.builder ? <HeaderGroup>
-      <button type="button" className={pillBtn} onClick={chat.newThread} aria-label="Cuộc trò chuyện mới" title="Cuộc trò chuyện mới">
-        <MessageSquarePlus className="size-4" />
+      <button type="button" className={cn(pillBtn, "w-9")} onClick={chat.newThread} aria-label="Cuộc trò chuyện mới" title="Cuộc trò chuyện mới">
+        <MessageSquarePlus className="size-[18px]" strokeWidth={2.2} />
       </button>
       <DropdownMenu>
-        <DropdownMenuTrigger className={pillBtn} aria-label="Cuộc trò chuyện trước" title="Cuộc trò chuyện trước">
-          <History className="size-4" />
+        <DropdownMenuTrigger className={cn(pillBtn, "w-9")} aria-label="Cuộc trò chuyện trước" title="Cuộc trò chuyện trước">
+          <History className="size-[18px]" strokeWidth={2.2} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-96 w-72">
           <DropdownMenuGroup>
