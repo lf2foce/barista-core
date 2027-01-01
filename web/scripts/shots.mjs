@@ -116,7 +116,7 @@ const rail = (page, name) => page.getByRole("navigation", { name: "Thanh bên tr
   await page.click('[data-login="giamdoc@sanmau.demo"]');
   await page.getByRole("heading", { name: "Khung làm việc" }).waitFor();
   await rail(page, "Kế toán").click();
-  await page.getByRole("button", { name: /^Tổng quan điều hành/ }).first().click();
+  await page.getByRole("button", { name: /^Tổng quan/ }).first().click();
   await page.waitForSelector("figure", { timeout: 15000 });
   await page.waitForTimeout(1500);
   await shot(page, "11-exec-charts");

@@ -195,7 +195,7 @@ STATEMENT = "acct.add_statement_line"   # lệnh nhận dòng của tệp sao k�
 
 # ---- Màn hình (0069): module tự khai phân hệ / góp màn vào phân hệ khác; workspaces.py chỉ ráp và lọc theo quyền
 m.workspace(Workspace("transactions", "Giao dịch", "banknote.fill", (
-    Screen("reconcile", "Đối soát sao kê", "arrow.left.arrow.right.square.fill", "acct.reconcile", tint="purple", min_scope="all", group=G_IN,
+    Screen("reconcile", "Đối soát sao kê", "arrow.left.arrow.right.square.fill", "acct.reconcile", tint="purple", min_scope="all", group=G_IN, tab="Cần khớp",
            desk=Desk("do", say=_say_reconcile, input={"desk_only": True}, menu=True, doers_only=True, rank=31, slow=True),
            about="Ghép từng khoản tiền về trong sao kê ngân hàng với khoản phải thu: dòng khớp đủ ghi một lần, dòng lệch có gợi ý để bạn quyết.",
            # "Ghi các dòng khớp đủ" không còn trên thanh công cụ: màn tự đưa nút vào khối đầu bảng khi có dòng khớp đủ (reconcile.py).
@@ -206,7 +206,7 @@ m.workspace(Workspace("transactions", "Giao dịch", "banknote.fill", (
                         # ADR 0192: tiền một pháp nhân khác của công ty chuyển trả công nợ nội bộ ⇒ ghép với dòng tiền ra của bên trả
                         A("acct.intercompany_settle", "Thanh toán nội bộ", bind={"in_line_id": "id"}, when={"state": ["unmatched", "amount_only", "parked"]}),
                         A("acct.ignore_line", "Bỏ qua", bind={"line_id": "id"}))),
-    Screen("receivables", "Khoản phải thu", "list.bullet.rectangle.portrait.fill", "acct.receivables", tint="teal", min_scope="all", group=G_AR,
+    Screen("receivables", "Khoản phải thu", "list.bullet.rectangle.portrait.fill", "acct.receivables", tint="teal", min_scope="all", group=G_AR, tab="Tất cả khoản",
            open=Open("acct.receivable_pay", {"code": "code"}, "Mã QR chuyển khoản"),
            row_actions=(A("acct.record_payment", "Ghi thu", bind={"code": "code"}, when={"status": ["open", "partial"]}, style="primary"),
                         A("acct.credit_receivable", "Giảm phải thu", bind={"code": "code"}, when={"status": ["open", "partial", "paid"]}),
@@ -228,13 +228,13 @@ m.screens("transactions", (
     Screen("unapplied", "Tiền về chưa phân bổ", "tray.and.arrow.down", "acct.unapplied", tint="orange", min_scope="all", group=G_IN,
            tab_of="cash_moves", tab="Chưa phân bổ",
            about="Tiền đã vào sổ nhưng chưa biết trả cho khoản nào."),
-    Screen("payables", "Phải trả & ứng", "banknote", "acct.payables", tint="orange", min_scope="all", group=G_OUT,
+    Screen("payables", "Phải trả & ứng", "banknote", "acct.payables", tint="orange", min_scope="all", group=G_OUT, tab="Tất cả khoản",
            row_actions=(A("acct.request_payment", "Đề nghị chi", bind={"payable_id": "id"}, when={"kind": ["payable"], "open": ["yes"]}, style="primary"),
                         A("acct.recover_payment", "Ghi nhận hoàn tiền", bind={"payable_id": "id"}, when={"kind": ["advance", "recovery"], "open": ["yes"]}),
                         # tài khoản nhận tiền ghi MỘT lần ở người nhận; đề nghị chi để trống "Tài khoản nhận" thì chụp tài khoản này (ADR 0280)
                         A("parties.save_bank_account", "Ghi tài khoản nhận", bind={"party_id": "party_id"}, when={"kind": ["payable"]})),
            about="Các khoản công ty phải trả và tiền đã ứng cho từng người, từng bên."),
-    Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT, tab="Lệnh chi",
+    Screen("payouts", "Lệnh chi", "arrow.up.right.square.fill", "acct.payouts", tint="orange", group=G_OUT, tab="Danh sách",
            # thả ảnh / PDF uỷ nhiệm chi: máy đọc, ghép với lệnh chi đang chờ; bấm MỘT dòng = trang lệnh chi: chứng từ + nút "Đã chuyển khoản" điền sẵn, tra soát /
            # huỷ cũng ở đó (ADR 0280; rà UI 07/12 — không còn hàng bốn nút "Dòng đang chọn" trên danh sách)
            actions=(A("acct.upload_slip", "Tải uỷ nhiệm chi"),), open=Open("acct.payout_view", {"payout_id": "id"}, "Lệnh chi"), row_click="open",

@@ -365,3 +365,55 @@ async def collections(ctx: Ctx, inp: CollectIn) -> dict[str, Any]:
     # cùng định nghĩa "phần còn phân bổ được" với dòng chi tiết ở Đối soát sao kê / Tiền về chưa phân bổ (``common.LINE_LEFT`` — có tính khấu trừ của bên trả)
     unrecorded = await ctx.val(f"SELECT coalesce(sum({LINE_LEFT}), 0)::bigint FROM acct.bank_lines WHERE direction = 'in' AND status = 'open'")
     return {"recognized": recognized, "received": received, "aging": ag, "top_parties": top, "unrecorded_vnd": int(unrecorded or 0)}
+
+
+class FlowIn(Input):
+    source: str
+    since: date
+
+
+@m.query("receivable_flow", resource="acct", title="Khoản phải thu đang ở đâu", internal=True, agent="deny", family="company_figures",
+         why="Màn Tổng quan của gói khai consumes(\"company_figures\") (thao tác gọi khai min_scope=\"all\") hỏi tiền của MỘT nguồn <module>.<loại> đang ở đâu, cả công ty, "
+             "tới hôm nay. Trả số gộp {total, recorded, waiting, late, not_due}, số khoản, ngày; kèm tối đa 2 mã ngắn và tên bên trả nhiều nhất của phần cần xử lý để "
+             "người xem biết gọi ai, và refs = mã nguồn của chính gói gọi để gói đếm và cộng tiếp phần của mình. Không nội dung sao kê, không người chuyển.")
+async def receivable_flow(ctx: Ctx, inp: FlowIn) -> dict[str, Any]:
+    """Mỗi khoản phải thu chia ĐÚNG một lần vào bốn phần: đã ghi thu, tiền đã về mà sổ chưa ghi, trễ hạn, chưa tới hạn. Gồm khoản lập từ ``since`` và mọi khoản cũ
+    hơn còn nợ. "Đã về mà chưa ghi" chỉ tính dòng sao kê có mã của khoản trong nội dung, và không quá phần khoản đó còn thiếu: tiền chưa biết của ai thì không tính."""
+    if ctx.caller and not re.fullmatch(r"[a-z_]+\.[a-z_]+", inp.source):
+        raise Invalid("Cần nguồn dạng <module>.<loại>")
+    recs = await ctx.all(
+        """SELECT id, source_ref, coalesce(match_hints[1], code) AS name, party, issued_on, due_on, paid_vnd,
+                  CASE WHEN status IN ('open', 'partial') THEN amount_vnd - paid_vnd ELSE 0 END AS rest
+           FROM acct.receivables WHERE source = %s AND status <> 'void' AND (issued_on >= %s OR status IN ('open', 'partial')) ORDER BY due_on, code""", (inp.source, inp.since))
+    # mã khoản / mã riêng trong nội dung chuyển khoản, so sau khi bỏ dấu cách và gạch (cùng cách đọc với hồ sơ khoản lệch); tiền vào nhầm tài khoản của pháp nhân
+    # khác trong công ty vẫn là tiền đã về
+    hits = await ctx.all(
+        f"""WITH l AS (SELECT id, {LINE_LEFT} AS left_vnd, lower(regexp_replace(memo, '[^A-Za-z0-9]', '', 'g')) AS memo
+                       FROM acct.bank_lines WHERE direction = 'in' AND status = 'open')
+            SELECT l.id AS line, l.left_vnd, r.id AS rec FROM l CROSS JOIN acct.receivables r
+            WHERE r.source = %s AND r.status IN ('open', 'partial') AND l.left_vnd > 0 AND EXISTS (
+                SELECT 1 FROM unnest(r.match_keys || r.code) k, lower(regexp_replace(k, '[^A-Za-z0-9]', '', 'g')) x WHERE length(x) >= 4 AND strpos(l.memo, x) > 0)
+            ORDER BY l.id, r.due_on, r.code""", (inp.source,))
+    rest = {r["id"]: int(r["rest"]) for r in recs}
+    came = dict.fromkeys(rest, 0)
+    left = {h["line"]: int(h["left_vnd"]) for h in hits}
+    for h in hits:
+        v = min(left[h["line"]], rest[h["rec"]] - came[h["rec"]])
+        came[h["rec"]] += v
+        left[h["line"]] -= v
+    day = today()
+
+    def part(rows: list[dict[str, Any]], of: dict[Any, int]) -> dict[str, Any]:
+        rows = [r for r in rows if of[r["id"]] > 0]
+        by: dict[str, int] = {}
+        for r in rows:
+            by[r["party"]] = by.get(r["party"], 0) + of[r["id"]]
+        return {"v": sum(by.values()), "n": len(rows), "names": [r["name"] for r in rows[:2]], "party": max(by, key=lambda k: by[k]) if by else "", "parties": len(by),
+                "due_on": rows[0]["due_on"] if rows else None}
+
+    owed = {k: v - came[k] for k, v in rest.items()}
+    recorded = sum(int(r["paid_vnd"]) for r in recs)
+    out = {"recorded": recorded, "waiting": part(recs, came), "late": part([r for r in recs if r["due_on"] < day], owed),
+           "not_due": part([r for r in recs if r["due_on"] >= day], owed)}
+    return {**out, "total": recorded + sum(out[k]["v"] for k in ("waiting", "late", "not_due")), "refs": [r["source_ref"] for r in recs],
+            "first": min((r["issued_on"] for r in recs), default=None), "older": any(r["issued_on"] < inp.since for r in recs)}

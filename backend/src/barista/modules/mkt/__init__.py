@@ -1315,7 +1315,7 @@ m.workspace(Workspace("marketing", "Marketing", "megaphone.fill", (
            tab_of="overview", tab="Chi phí theo ngày",
            about="Tiền quảng cáo đã chi từng ngày của từng chiến dịch. Nơi nhập hoặc đối chiếu chi phí."),
     Screen("ads", "Quảng cáo", "photo.on.rectangle", "mkt.ads", tint="pink", actions=(A("mkt.upsert_ad"), A("mkt.record_ad_day")), feature=USE_ADS,
-           tab="Quảng cáo",
+           tab="Danh sách",
            about="Từng mẫu quảng cáo và số liệu nền tảng báo về. Dùng để so mẫu nào hiệu quả."),
     Screen("cost_shares", "Đồng chi trả", "person.2.fill", "mkt.cost_shares", tint="orange", actions=(A("mkt.set_cost_share", style="primary"),), feature=USE_COST_SHARE,
            tab="Thoả thuận",

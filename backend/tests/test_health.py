@@ -134,7 +134,7 @@ async def test_dead_deliveries_are_counted(who: Who, demo: dict[str, Any]) -> No
 
 def test_close_phones_are_found_without_comparing_every_pair(monkeypatch: pytest.MonkeyPatch) -> None:
     """Khách nghi trùng: kết quả y như so mọi cặp, nhưng công ty có hàng nghìn khách ghi cùng một tên không phải so hàng triệu cặp (dữ liệu thật 23/12/2026:
-    3,66 triệu cặp ⇒ màn Sức khoẻ dữ liệu và Tổng quan điều hành mất 27 giây, treo mọi request khác)."""
+    3,66 triệu cặp ⇒ màn Sức khoẻ dữ liệu và Tổng quan mất 27 giây, treo mọi request khác)."""
     import random
 
     from barista.modules.crm import reports

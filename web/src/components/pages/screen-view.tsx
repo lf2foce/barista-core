@@ -22,7 +22,7 @@ import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
 import { RowList } from "@/components/blocks/row-list";
 import { SoloScreenFrame, useFullFrame } from "@/components/desk/full-frame";
-import { FrameHeadProvider, isCalendarPage, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
+import { FrameHeadProvider, HEAD_TABS, isCalendarPage, isSelfFramed, useBareFrame, useFrameHead, useFrameSub } from "@/components/desk/frame-context";
 import { selectClass } from "@/components/forms/form-body";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
@@ -40,7 +40,7 @@ import { TimelineBlock } from "@/components/blocks/timeline";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
 import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/remembered-filters";
-import { choices, isSearch, picked, splitFilters, withRange } from "@/lib/filter-layout";
+import { choices, isSearch, picked, splitFilters, unsaid, withRange } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
 import { aboutFilters, pendingRows, rowTitle, sameView } from "@/lib/open-view";
 import { UploadButton } from "./upload-button";
@@ -251,14 +251,16 @@ export function ScreenView({
     ? `barista-layout:${desk.manifest.tenant.id}:${desk.manifest.user.id}:${filters.app_id}` : null;
   const head = useFrameHead();
   const tools = head?.tools ?? null;
+  const middle = head?.middle ?? null;
   // tiêu đề server gửi mang kỳ / phạm vi ("Sổ giao dịch · năm 2026") ⇒ phần riêng thành phụ đề đầu thẻ (trước đây bị bỏ, chỉ hiện tên menu)
   // phụ đề: phần riêng của tiêu đề server (kỳ / phạm vi). Câu "màn này để làm gì" (`about`) nằm ở Từ điển màn hình và lúc màn trống, không đứng dưới mọi tên màn
-  useFrameSub(tools ? head : null, table ? titleTail(table.title, spec.title) : null);
+  useFrameSub(tools ? head : null, table ? unsaid(titleTail(table.title, spec.title), spec.filters, filters) : null);
   const renderFilter = (f: FieldSpec) => (
     <Filter key={f.key} f={f} value={filters[f.key]} options={f.options ?? options[f.key]} onApply={applyFilter(f.key)} fill={phone && isSearch(f)} />
   );
+  const pageTabsOf = page && "tabs" in page ? page.tabs : undefined;
   // BỘ LỌC: một cách bày cho mọi màn (lib/filter-layout.ts)
-  const shownFilters = spec.filters.filter((f) => f !== shared && f.key !== table?.tabs?.param);   // đã là tab thì không lặp ô lọc
+  const shownFilters = spec.filters.filter((f) => f !== shared && f.key !== pageTabsOf?.param && !pageTabsOf?.unused?.includes(f.key));   // đã là tab thì không lặp ô lọc; ô không có tác dụng ở trang đang mở thì giấu
   const phone = useMedia("(max-width: 639px)");
   const split = splitFilters(shownFilters, phone);
   const applyMany = (next: Record<string, Input[string] | undefined>) =>
@@ -306,7 +308,7 @@ export function ScreenView({
       {pickHere ? <EntityPick /> : null}
     </span>
   ) : null;
-  const inHead = !dash && !!tools && primary.length <= 1 && !panel && spec.actions.length === 0;
+  const inHead = !dash && !!page && !table && !!tools && primary.length <= 1 && !panel && spec.actions.length === 0;
   const showAsk = !!spec.ask && !(page?.kind === "card" && page.blocks.some((b) => b.type === "prompt")) && !(spec.ask.app_id && chat.builder?.appId === spec.ask.app_id);
   const askNow = () => {
     if (spec.ask!.mode !== "builder") return desk.ask(spec.ask!.prompt);
@@ -409,13 +411,17 @@ export function ScreenView({
     </DropdownMenu>
   ) : null;
   const rowTools = excelAt === "row" && (canExport || (!open && views.length > 0));
-  const pageTabs = (page?.kind === "card" || page?.kind === "table") && page.tabs ? (
+  const pageTabs = pageTabsOf ? (
     // một màn, nhiều trang theo một tham số (thẻ app tự ghép — 0098; bảng chia theo tình trạng): tab = chạy lại truy vấn với tham số đó
-    <Segmented label="Trang" value={page.tabs.current} items={page.tabs.items}
-               onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [page.tabs!.param]: k })); }} />
+    <Segmented label="Trang" value={pageTabsOf.current} items={pageTabsOf.items} className={page?.kind === "card" && !dash && middle ? "w-full [&>button]:flex-1 @min-[760px]:w-fit" : undefined}
+               onChange={(k) => { setSelected(null); setFilters((cur) => ({ ...cur, [pageTabsOf.param]: k })); }} />
+  ) : null;
+  const groupTabs = tabs ? (   // ít tab ⇒ lên giữa đầu thẻ, cạnh tên nhóm; nhiều tab ⇒ một hàng riêng
+    <Segmented label={spec.title} value={spec.key} items={tabs.map((t) => ({ key: t.spec.key, title: t.title }))}
+               onChange={(k) => { const t = tabs.find((x) => x.spec.key === k); if (t) desk.switchScreen(spec, t.spec); }} />
   ) : null;
   const clear = spec.filters.some((f) => f !== shared && (filters[f.key] ?? f.default ?? "") !== (f.default ?? "")) ? (
-    <button key="clear" type="button" onClick={() => setFilters(clearedFilters(spec, filters, page && "tabs" in page ? page.tabs?.param : undefined))}
+    <button key="clear" type="button" onClick={() => setFilters(clearedFilters(spec, filters, pageTabsOf?.param))}
             className="t12m rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Bỏ lọc</button>
   ) : null;
   const card = page?.kind === "card" ? (
@@ -423,20 +429,17 @@ export function ScreenView({
               controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}
               onAskEdit={dash && showAsk && spec.ask?.app_id ? askNow : undefined} />
   ) : null;
-  const content = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      {headTools}
-      {tabs ? (
-        <Segmented label={spec.title} value={spec.key} items={tabs.map((t) => ({ key: t.spec.key, title: t.title }))}
-                   onChange={(k) => { const t = tabs.find((x) => x.spec.key === k); if (t) desk.switchScreen(spec, t.spec); }} />
-      ) : null}
+  // bảng: hàng này đứng ngay trên bảng, dưới ô số (nút thuộc về cái bảng nó lọc và xuất); màn khác: trên đầu nội dung. Chưa biết màn là gì thì chưa vẽ, khỏi nhảy chỗ
+  const finds = phone && (!!quickFind || primary.some(isSearch));   // điện thoại có ô tìm: tìm, lọc, "…" chung một hàng
+  const toolbar = (
+    <>
       <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-2", !bar && "hidden")}>
         {tools || flush || actsUp ? null : entityEl}
-        <div className={cn("contents", phone && (!!quickFind || primary.some(isSearch)) && "flex w-full flex-wrap items-center gap-2")}>
+        <div className={cn("contents", finds && "flex w-full flex-wrap items-center gap-2")}>
           {quickFind}
           {inHead ? null : primary.map((f) => renderFilter(f))}
           {flush ? null : panel}
-          {extras}
+          {finds ? extras : null}
         </div>
         {bar ? chips : null}
         <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
@@ -444,13 +447,21 @@ export function ScreenView({
           {inHead || flush || actsUp ? null : actionEls}
           {excelAt === "bar" && !open && !phone ? viewPick : null}
           {excelAt === "bar" && !phone ? exportButton : null}
+          {finds ? null : extras}
         </div>
       </div>
       {bar ? null : chips}
+    </>
+  );
+  const content = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      {headTools}
+      {tabs && tabs.length <= HEAD_TABS && middle ? createPortal(groupTabs, middle) : groupTabs}
+      {table || (!page && !error) ? null : toolbar}
       {error ? <LoadError message={error} at={errorAt} busy={loading} compact={!!page} onRetry={() => void reload()} /> : null}
       {!page && loading ? <div className="grid flex-1 place-items-center py-16"><Spinner className="size-6" /></div> : null}
       {page?.kind === "detail" ? <DetailView page={page} onChanged={changed} /> : null}
-      {dash ? null : pageTabs}
+      {dash ? null : page?.kind === "card" && middle ? createPortal(pageTabs, middle) : pageTabs}
       {cardExport && excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
       {cardExport && excelAt === "row" ? <div className="flex justify-end">{exportButton}</div> : null}
       {appDashboard ? <DashboardLook suggested={page.dash?.appearance ? "custom" : reportLayout(page)?.kind} key={lookKey} storageKey={lookKey}>{card}</DashboardLook> : card}
@@ -460,6 +471,7 @@ export function ScreenView({
           {table.views?.rows ? null : <KpiRow kpis={table.kpis} inset />}{/* danh sách đã gom nhóm kèm số đếm */}
           <HeaderCharts page={table} />
           <TableNote page={table} at="top" />
+          {toolbar}
           {/* hàng ngay TRÊN bảng: góc nhìn (nếu có) bên trái, Xuất Excel bên phải — nút thuộc về cái bảng nó xuất. Không có góc nhìn ⇒ `excelAt` */}
           {excelAt === "head" && tools ? createPortal(exportButton, tools) : null}
           {rowTools || (quickFind && !bar) ? (

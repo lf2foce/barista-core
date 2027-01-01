@@ -13,11 +13,12 @@ export const INLINE_MAX = 2;
 
 export const isSearch = (f: FieldSpec) => f.kind === "text" && (f.key === "q" || f.label.startsWith("Tìm"));
 
-/** `phone`: màn hẹp chỉ đủ một hàng ⇒ có ô tìm thì mọi điều kiện khác vào nút "Bộ lọc"; không có ô tìm thì một điều kiện đứng ngoài. */
+/** Thứ tự ở mọi màn: ô tìm, rồi điều kiện lọc. `phone`: màn hẹp chỉ đủ một hàng ⇒ có ô tìm thì mọi điều kiện khác vào nút "Bộ lọc"; không có ô tìm thì một điều kiện đứng ngoài. */
 export function splitFilters(fields: FieldSpec[], phone = false): { inline: FieldSpec[]; more: FieldSpec[] } {
   const max = !phone ? INLINE_MAX : fields.some(isSearch) ? 0 : 1;
   const out = fields.filter((f) => !isSearch(f)).length > max ? isSearch : (f: FieldSpec) => !f.group;
-  return { inline: fields.filter(out), more: fields.filter((f) => !out(f)) };
+  const inline = fields.filter(out);
+  return { inline: [...inline.filter(isSearch), ...inline.filter((f) => !isSearch(f))], more: fields.filter((f) => !out(f)) };
 }
 
 /** Điều kiện hiện thành nhãn: đang có giá trị, hoặc bị bỏ khỏi giá trị đặt sẵn ("Tất cả"). */
@@ -44,6 +45,12 @@ export function chipText(f: FieldSpec, v: Json | undefined, options?: Option[]):
   if (v === "" || v === undefined || v === null) return `${f.label}: Tất cả`;
   const n = f.kind === "money" ? toNumber(v) : null;
   return `${f.label}: ${n !== null ? compactMoney(n) : cell(v, f.kind === "date" ? "date" : "text")}`;
+}
+
+/** Phụ đề đầu thẻ không nhắc lại điều kiện đã thành nhãn cạnh nút Bộ lọc ("Sổ giao dịch · 12 tháng qua" ⇒ "Sổ giao dịch"). */
+export function unsaid(sub: string | null, fields: FieldSpec[], values: Record<string, Json | undefined>): string | null {
+  const said = new Set(fields.map((f) => f.options?.find((o) => o.value === text(values[f.key]))?.label));
+  return sub?.split(" · ").filter((x) => !said.has(x)).join(" · ") || null;
 }
 
 const FLAT_FIXED = 12;

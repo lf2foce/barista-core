@@ -58,3 +58,22 @@ export function effectiveSpans(ws: number[], width: number): number[] {
   if (width >= TWO_UP) return ws.map((_, i) => (ws.length % 2 === 1 && i === ws.length - 1 ? GRID_COLUMNS : GRID_COLUMNS / 2));
   return ws.map(() => GRID_COLUMNS);
 }
+
+/** Khối liền nhau có `fold` (ui.fold_row) gom thành các hàng gập; khối thường giữ nguyên đoạn. Tên khối trùng tên hàng thì bỏ, khỏi nhắc hai lần. */
+export function foldRuns(blocks: Block[]): { blocks: Block[]; folds?: { title: string; text: string; blocks: Block[] }[] }[] {
+  const out: ReturnType<typeof foldRuns> = [];
+  for (const b of blocks) {
+    let last = out[out.length - 1];
+    if (!b.fold) {
+      if (!last || last.folds) out.push(last = { blocks: [] });
+      last.blocks.push(b);
+      continue;
+    }
+    if (!last?.folds) out.push(last = { blocks: [], folds: [] });
+    const { title, text } = b.fold;
+    let row = last.folds!.find((f) => f.title === title);
+    if (!row) last.folds!.push(row = { title, text, blocks: [] });
+    row.blocks.push("title" in b && b.title === title ? { ...b, title: "" } : b);
+  }
+  return out;
+}

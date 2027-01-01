@@ -17,6 +17,11 @@ export function compactMoney(v: number): string {
   return `${number(v)} đ`;
 }
 
+/** Như `compactMoney` nhưng viết đủ chữ "triệu", số và đơn vị không rời nhau khi xuống dòng: cho chỗ đọc thành câu. */
+export function moneyWords(v: number): string {
+  return compactMoney(v).replace(/ tr$/, " triệu").replace(" ", "\u00a0");
+}
+
 /** Ô số ĐÃ ĐO và bằng 0 (kể cả "0" dạng chữ) hoặc chữ rỗng. KHÔNG gồm null / "—": đó là CHƯA ĐO / không tính được — phải hiện ("—"), không được
  *  biến mất lặng lẽ (rà của Codex 23/11/2026: "chưa đo" khác "đo ra 0"). */
 export function isBlank(v: Json | undefined): boolean {

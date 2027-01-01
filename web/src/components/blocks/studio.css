@@ -5,7 +5,7 @@
 .appstudio-home :is(button,input,select):focus-visible{outline:2px solid #468dba;outline-offset:3px}
 .appstudio-home svg{flex-shrink:0}
 .appstudio-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:21px;min-height:clamp(300px,27cqw,370px);padding:40px 20px 31px;border-radius:15px;background: #dbece6 url(/studio/valley.svg) center/100% 100% no-repeat;color:#143c33}
-.appstudio-hero h2{font-size:clamp(26px,3.1cqw,42px);font-weight:600;letter-spacing:-.052em;line-height:1.24;text-align:center}
+.appstudio-hero h2{font-size:clamp(26px,3.1cqw,42px);font-weight:600;letter-spacing:-.02em;line-height:1.24;text-align:center}
 .appstudio-composer{background:#fff;width:min(700px,72%);padding:18px 18px 14px;border-radius:21px;box-shadow:0 0 0 1px #224b4012,0 8px 24px #132f2421,0 2px 4px #18372d0d;transition:box-shadow .2s}
 .appstudio-composer:focus-within{box-shadow:0 0 0 3px #23766048,0 10px 25px #162f2521}
 .appstudio-composer textarea{font-size:16px;line-height:1.55;resize:none;width:100%;color:#172d27;outline:0;min-height:60px;padding:0 3px;display:block;margin-bottom:9px}
@@ -23,7 +23,7 @@
 .appstudio-go:enabled:hover,.appstudio-save:enabled:hover{background:#114838}
 .appstudio-hint{font-size:12px;line-height:1.4;text-align:center;gap:6px;max-width:680px;color:white;text-shadow:0 1px 4px #112d21;margin-top:-4px;padding:5px 12px;border-radius:12px;background:#163f34b0}
 .appstudio-inner,.appstudio-analysis{width:min(1120px,94%);margin:30px auto 0}
-.appstudio-home h3,.appstudio-analysis h2{font-weight:600;letter-spacing:-.036em;font-size:21px;line-height:1.4}
+.appstudio-home h3,.appstudio-analysis h2{font-weight:600;letter-spacing:-.01em;font-size:21px;line-height:1.4}
 .appstudio-home h3 small{display:inline-block;font-size:13px;vertical-align:middle;padding:1px 7px;background:var(--surface2);border-radius:6px;color:var(--muted);margin-left:4px;font-weight:500}
 .appstudio-more,.appstudio-back{color:var(--muted);gap:6px;font-size:13px;padding:5px 0}
 .appstudio-more[aria-expanded=true] svg{transform:rotate(180deg)}
@@ -35,7 +35,7 @@
 .appstudio-mini{width:30%;max-width:106px;flex-shrink:0;overflow:hidden;border-radius:10px}
 .appstudio-mini svg{width:100%;display:block}
 .appstudio-meta{display:flex;flex-direction:column;gap:4px;min-width:0}
-.appstudio-meta strong{font-size:15px;font-weight:600;line-height:1.45;letter-spacing:-.02em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.appstudio-meta strong{font-size:15px;font-weight:600;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .appstudio-meta strong svg{display:inline;margin-right:6px;vertical-align:middle;transform:rotate(35deg)}
 .appstudio-meta small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .appstudio-shelf{margin-top:33px}
@@ -80,7 +80,7 @@
 .appstudio-empty,.appstudio-wait{gap:9px;justify-content:center;border:1px dashed var(--border);border-radius:14px;color:var(--muted);padding:32px 12px;margin-top:14px;font-size:14px}
 .appstudio-empty button,.appstudio-notice button{color:var(--primary)}
 .appstudio-analysis{display:flex;flex-direction:column;gap:18px;margin-top:3px}
-.appstudio-analysis h2{font-size:32px;letter-spacing:-.045em}
+.appstudio-analysis h2{font-size:32px;letter-spacing:-.02em}
 .appstudio-save{border-radius:10px;padding:11px 16px;gap:0;font-size:14px;font-weight:500}
 .appstudio-save:disabled{opacity:.48}
 .appstudio-notice{padding:15px 0}
@@ -155,13 +155,13 @@
 .appstudio-metric:after{content:"";position:absolute;inset:auto 0 0;height:130px;background:url(/studio/dusk.svg) bottom center/100% 100% no-repeat;z-index:-1}
 .appstudio-metric>div{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;font-size:15px;color:#e2f4ec}
 .appstudio-metric small{font-weight:450;background:#ffffff17;font-size:12px;white-space:nowrap;padding:4px 10px;border-radius:30px}
-.appstudio-metric strong{font-size:clamp(32px,5.3cqw,64px);font-weight:550;letter-spacing:-.048em;line-height:1.15}
+.appstudio-metric strong{font-size:clamp(32px,5.3cqw,64px);font-weight:550;letter-spacing:-.02em;line-height:1.15}
 .appstudio-metric p{font-size:15px;font-weight:400;text-wrap:pretty}
 .appstudio-metric button{border-radius:20px;padding:7px 12px;font-size:13px;margin-top:5px;background:#0e3f3575;border:1px solid #ffffff4d}
 .appstudio-metric button:hover{background:#ffffff25}
 .appstudio-figure,.appstudio-breakdown{border:1px solid var(--border);border-radius:18px;padding:20px 23px}
 .appstudio-figure{display:flex;flex-direction:column;align-self:stretch;gap:12px}
-.appstudio-figure figcaption,.appstudio-analysis .appstudio-breakdown h3{font-size:17px;letter-spacing:-.022em;font-weight:600}
+.appstudio-figure figcaption,.appstudio-analysis .appstudio-breakdown h3{font-size:17px;font-weight:600}
 .appstudio-figure figcaption{flex:1 1 160px}
 .appstudio-figure button:disabled{opacity:.38}
 .appstudio-figure button[aria-pressed=true]{color:color-mix(in srgb,#219375 75%,var(--fg))}

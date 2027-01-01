@@ -707,7 +707,7 @@ async def opening_batches(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 
 m.screens("transactions", (
-    Screen("periods", "Khoá kỳ", "lock.fill", "acct.periods", min_scope="all", group=G_BOOK, tab="Khoá kỳ", desk=Desk("do", say=_say, menu=True, rank=60, doers_only=True),
+    Screen("periods", "Khoá kỳ", "lock.fill", "acct.periods", min_scope="all", group=G_BOOK, tab="Các kỳ", desk=Desk("do", say=_say, menu=True, rank=60, doers_only=True),
            actions=(A("acct.lock_period", "Khoá kỳ", style="primary"), A("acct.reopen_period", "Xin mở lại kỳ")),
            row_actions=(A("acct.lock_period", "Khoá kỳ", bind={"entity_code": "entity_code"}, style="primary"),
                         A("acct.reopen_period", "Xin mở lại", bind={"entity_code": "entity_code"})),

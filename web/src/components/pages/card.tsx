@@ -23,6 +23,8 @@ import { PickerBlock } from "@/components/blocks/picker";
 import { ImageBlock } from "@/components/blocks/image-block";
 import { AppFrameBlock } from "@/components/blocks/app-frame";
 import { Callout, ListBlock, StageList, StepStrip } from "@/components/blocks/misc";
+import { DecideList, FoldRow, Headline } from "@/components/blocks/news";
+import { FlowBlock } from "@/components/blocks/flow";
 import { HeroTile, TilesBlock } from "@/components/blocks/tiles";
 import { FindingCard } from "@/components/blocks/finding";
 import { RecordFilesBlock } from "@/components/blocks/record-files";
@@ -31,14 +33,15 @@ import { CalendarBlock, ComposerBlock, DashboardEditor, ProjectBlock, StudioBloc
 import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
 import { KpiRow, DataTable } from "./table";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { createPortal } from "react-dom";
 import { useFrameSub, type FrameHead } from "@/components/desk/frame-context";
 import { useLater } from "@/hooks/use-later";
 import { shownKpis } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { applies, openInput } from "@/lib/form";
-import type { ActionSpec, Kpi, Question, Row, TablePage } from "@/lib/types";
+import { foldRuns } from "@/lib/layout";
+import type { ActionSpec, Input, Kpi, OpenRef, Question, Row, TablePage } from "@/lib/types";
 import { AppHome, AppTiles } from "@/components/blocks/app-home";
 import { EditFrame } from "./edit-block";
 import { reportLayout } from "@/lib/report-layout";
@@ -340,16 +343,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
       ) : null}
     </>
   );
-  const content = (
-    <SourcesGathered value={dash}>
-    <div {...(design ? designProps(design) : {})} data-report={dash && !design ? look : undefined} className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
-      {top}
-      {banner && <AppBanner design={banner} page={page}/>}
-      {plan ? (
-        <ReportCanvas page={page} plan={plan} onChanged={onChanged} render={(b) =>
-          <EditFrame edit={b.edit} onChanged={onChanged}>{b.type === "chart" ? <ChartCard block={b} /> : blockView(0, { ...b, edit: undefined })}</EditFrame>
-        } />
-      ) : segments(hero ? page.blocks.slice(1) : page.blocks, dash).map(({ i, block: b, charts, row, solo }) => {
+  const draw = (list: Block[]) => segments(list, dash).map(({ i, block: b, charts, row, solo }) => {
         if (solo) return <EditFrame key={i} edit={solo.edit} onChanged={onChanged}><ChartCard block={solo} /></EditFrame>;
         if (row) {
           // hàng chỉ gồm ô số ⇒ xếp bằng flex-wrap (mỗi ô ≥ 170px): hẹp thì xuống hàng, KHÔNG cắt số / nhãn; hàng có biểu đồ ⇒ lưới 12 cột
@@ -373,7 +367,19 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
         if (charts) return <ChartGrid key={i} blocks={charts} onChanged={onChanged} />;
         if (b.edit && b.type !== "kpis") return <EditFrame key={i} edit={b.edit} onChanged={onChanged}>{blockView(i, { ...b, edit: undefined })}</EditFrame>;
         return blockView(i, b);
-      })}
+      });
+  const content = (
+    <SourcesGathered value={dash}>
+    <div {...(design ? designProps(design) : {})} data-report={dash && !design ? look : undefined} className={cn("flex flex-col gap-4", dash && "gap-3", plainMode && "min-h-0 flex-1 overflow-auto p-4 md:p-6")}>
+      {top}
+      {banner && <AppBanner design={banner} page={page}/>}
+      {plan ? (
+        <ReportCanvas page={page} plan={plan} onChanged={onChanged} render={(b) =>
+          <EditFrame edit={b.edit} onChanged={onChanged}>{b.type === "chart" ? <ChartCard block={b} /> : blockView(0, { ...b, edit: undefined })}</EditFrame>
+        } />
+      ) : foldRuns(hero ? page.blocks.slice(1) : page.blocks).map((run, n) => run.folds ? (
+        <div key={n}>{run.folds.map((f) => <FoldRow key={f.title} title={f.title} text={f.text} busy={f.blocks.every((b) => b.type === "later")}>{draw(f.blocks)}</FoldRow>)}</div>
+      ) : <Fragment key={n}>{draw(run.blocks)}</Fragment>)}
       {dash ? (
         <footer className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <SourcesLine blocks={page.blocks} />
@@ -388,6 +394,18 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
     </SourcesGathered>
   );
   return arrange ? <DesignProvider open={(t) => setEditing({ selected: t.index ?? "new" })}>{content}</DesignProvider> : content;
+
+  function openRef(query: string, input: Input, title?: string) {
+    if (Object.keys(input).length === 0 && desk.screenFor(query)) void desk.openTarget(query, input, title);
+    else desk.openPage(query, input, title);
+  }
+
+  /** Nút của một ô việc / một nhánh: chạy lệnh; không có (hoặc người xem không được chạy) thì hỏi trợ lý, không nữa thì mở trang. */
+  function run(x: { action?: ActionSpec; ask?: string; open?: OpenRef; title?: string }) {
+    if (x.action) desk.openForm(x.action, { onDone: onChanged });
+    else if (x.ask) desk.ask(x.ask);
+    else if (x.open) openRef(x.open.query, x.open.input, x.open.title ?? x.title);
+  }
 
   function blockView(i: number, b: Block, fill = false) {
         switch (b.type) {
@@ -411,7 +429,12 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
               <FindingCard key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: onChanged })}
                            onOpenDocument={(id, page, title) => desk.openPage("kb.document", page ? { document_id: id, page } : { document_id: id }, title)} />
             );
+          case "headline":
+            return <Headline key={i} parts={b.parts} />;
+          case "flow":
+            return <FlowBlock key={i} flow={b} onRun={run} />;
           case "list":
+            if (b.style === "decide") return <DecideList key={i} items={b.items} onRun={run} />;
             if (b.attach) {   // khối "Tệp" của hồ sơ (ADR 0249): cùng danh sách + gắn tệp
               return (
                 <RecordFilesBlock key={i} title={b.title} items={b.items} attach={b.attach} onChanged={onChanged}
@@ -424,7 +447,7 @@ export function CardView({ page: raw, onClose, onChanged, head, controls, tabs, 
                   items={b.items}
                   // mục trỏ tới cả một màn (không tham số, vd "Sức khoẻ dữ liệu" → Khách & lead) ⇒ mở màn đó trên khung làm việc;
                   // trỏ tới một bản ghi ⇒ hộp chi tiết như cũ
-                  onOpen={(q, input, title) => (Object.keys(input).length === 0 && desk.screenFor(q) ? void desk.openTarget(q, input, title) : desk.openPage(q, input, title))}
+                  onOpen={openRef}
                   onAsk={(q) => { desk.select({ kind: "assistant" }); chat.send(q); }}
                 />
               </Section>

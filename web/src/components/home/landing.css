@@ -3,7 +3,7 @@
 /* ---- thang chữ của trang giới thiệu (chỉ 6 bậc): tiêu đề lớn · tiêu đề mục · dẫn 18 · thân 15 · nút/menu 14 (t14m của app) · nhỏ 13.
    Chữ BÊN TRONG hình minh hoạ (giao diện thu nhỏ) theo app: 12–13. ---- */
 .bl-lead { font-size: 18px; line-height: 1.55; }
-.bl-title { font-size: 18px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+.bl-title { font-size: 18px; line-height: 1.35; font-weight: 600; }
 .bl-body { font-size: 15px; line-height: 1.6; }
 .bl-small { font-size: 13px; line-height: 1.45; }
 
@@ -15,7 +15,7 @@
   font-size: clamp(44px, 7vw, 80px);
   line-height: 1.02;
   font-weight: 600;
-  letter-spacing: -0.035em;
+  letter-spacing: -.01em;
   text-wrap: balance;
 }
 
@@ -65,7 +65,6 @@
   font-size: clamp(26px, 3vw, 34px);
   line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.02em;
   text-wrap: pretty;
 }
 
@@ -155,7 +154,7 @@
   font-size: clamp(26px, 3vw, 34px);   /* cùng bậc tiêu đề mục */
   line-height: 1.15;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -.01em;
 }
 
 .bl-ink {

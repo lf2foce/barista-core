@@ -276,7 +276,14 @@ def _compact_card(page: dict[str, Any], limit: int) -> dict[str, Any]:
                 item["thao tác"] = acts
             out.append(item)
         elif t == "list":
-            out.append({b.get("title") or "danh sách": [f"{i['title']} — {i.get('subtitle', '')}" for i in b["items"][:limit]]})
+            out.append({b.get("title") or "danh sách": [(f"{i['badge']}: " if b.get("style") == "decide" and i.get("badge") else "") + f"{i['title']} — {i.get('subtitle', '')}" for i in b["items"][:limit]]})
+        elif t == "headline":
+            out.append({"kết luận": "".join(x["text"] for x in b["parts"])})
+        elif t == "flow":
+            names = {n["key"]: n["label"] for n in b["nodes"]}
+            out.append({b["title"]: [{"khoản": n["label"], "số": n["value"], **({"thuộc": names[n["parent"]]} if n["parent"] else {}), **({"ghi chú": n["note"]} if n["note"] else {})}
+                                     for n in b["nodes"]],
+                        **({"chưa chắc, không cộng vào tổng": [{"khoản": n["label"], "số": n["value"], "ghi chú": n["note"]} for n in b["maybe"]]} if b["maybe"] else {})})
         elif t == "text":
             out.append({"văn bản": b["markdown"][:1500]})
         elif t == "table":

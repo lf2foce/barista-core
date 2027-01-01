@@ -17,7 +17,7 @@ _STORE_SCREENS = (
     Screen("vocabulary", "Từ vựng công ty", "textformat", "admin.vocabulary",
            row_actions=(A("admin.set_term", "Đổi chữ", bind={"term": "id"}, prefill={"label": "label"}, style="primary"),),
            about="Đổi cách gọi cho hợp công ty, ví dụ Khách hàng thành Thành viên."),
-    Screen("settings", "Cài đặt công ty", "switch.2", "admin.settings",
+    Screen("settings", "Cài đặt công ty", "switch.2", "admin.settings", tab="Mọi cài đặt",
            open=Open("admin.setting_impact", {"key": "id"}, "Tác động và lịch sử"), row_click="open",
            about="Các công tắc bật, tắt cách làm việc của công ty."),
     Screen("company_setup", "Thiết lập theo gói", "questionmark.bubble", "admin.company_setup", tab_of="settings",

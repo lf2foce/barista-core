@@ -54,10 +54,13 @@ const noTitle = () => undefined;
 
 /**
  * Đầu thẻ gọn (rà bố cục 18/11): màn đặt BỘ LỌC CHÍNH (vd Kỳ) và nút hỏi trợ lý lên cùng hàng tên thẻ, khoảng ngày của thẻ thành phụ đề —
- * ô số lên sát đầu thẻ. `tools` là chỗ cắm (portal) trong đầu thẻ; `setSub` thay phụ đề của đầu thẻ. Chỉ MỘT màn nhận (màn ngoài cùng của thẻ):
+ * ô số lên sát đầu thẻ. `tools` là chỗ cắm (portal) bên phải đầu thẻ, `middle` ở giữa (nút đổi trang của thẻ); `setSub` thay phụ đề của đầu thẻ. Chỉ MỘT màn nhận (màn ngoài cùng của thẻ):
  * màn nhận xong đặt lại null cho cây con ⇒ thẻ / màn lồng bên trong không giành chỗ. Ngoài khung làm việc ⇒ null, màn vẽ tại chỗ như cũ.
  */
-export type FrameHead = { tools: HTMLElement | null; setSub: (sub: string | null) => void };
+export type FrameHead = { tools: HTMLElement | null; middle: HTMLElement | null; setSub: (sub: string | null) => void };
+
+/** Nhóm màn tới ngần này tab thì thanh tab lên giữa đầu thẻ; nhiều hơn thì một hàng riêng. */
+export const HEAD_TABS = 3;
 
 const HeadCtx = createContext<FrameHead | null>(null);
 

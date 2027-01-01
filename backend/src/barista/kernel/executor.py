@@ -1738,13 +1738,14 @@ async def _fill_later(p: Principal, r: Result, depth: int) -> Result:
         if depth >= LATER_DEPTH:
             continue
         q, sub_inp, want = str(b.get("query") or ""), b.get("input") or {}, b.get("part")
+        row = {"fold": b["fold"]} if "fold" in b else {}   # phần tải sau vẫn nằm trong hàng gập của chỗ chờ, trừ khi khối tự khai hàng của nó (như web: useLater)
         sub = localized(p, await _query_with(p, q, sub_inp, parts=ui._Parts(q, dict(sub_inp), str(want)) if want else None))
         if sub.ok:
             sub = await _fill_later(p, sub, depth + 1)
         if sub.ok and isinstance(sub.output, dict) and sub.output.get("kind") == "card":
-            blocks += sub.output.get("blocks") or []
+            blocks += [{**row, **x} for x in sub.output.get("blocks") or []]
         elif sub.status == "error":
-            blocks.append(ui.b_callout("muted", b.get("title") or "Phần này chưa tải được", "Tạm thời chưa tải được phần này — mở lại màn sau ít phút."))
+            blocks.append({**row, **ui.b_callout("muted", b.get("title") or "Phần này chưa tải được", "Tạm thời chưa tải được phần này — mở lại màn sau ít phút.")})
         # không có quyền / không có truy vấn / gói tắt ⇒ bỏ phần đó (như ``call_optional``)
     return Result(r.status, {**out, "blocks": blocks}, approval_id=r.approval_id)
 

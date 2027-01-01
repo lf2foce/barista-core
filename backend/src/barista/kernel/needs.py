@@ -70,6 +70,8 @@ def _empty(x: dict[str, Any]) -> bool:
         return not x.get("items")
     if t == "chart":
         return not x.get("series")
+    if t == "headline":
+        return not x.get("parts")
     if t == "table":
         return not ((x.get("page") or {}).get("columns"))
     return False

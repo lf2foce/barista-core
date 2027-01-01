@@ -437,7 +437,12 @@ export type AppTile = { appearance?: AppAppearance; key: string; id: string; ico
 /** Ô mô tả mở một chế độ trò chuyện (vd trình tạo app) kèm gợi ý bấm được. */
 export type PromptData = { mode: string; title: string; placeholder: string; submit: string; note: string; ideas: string[]; off: boolean };
 /** `file` (0128, tab Tệp của trao đổi): tệp đính kèm của dòng — app tải / vẽ ảnh thu nhỏ qua đường tải tệp sẵn có. */
-export type ListItem = { title: string; subtitle?: string; tone?: string; badge?: string; open?: OpenRef; ask?: string; file?: TalkFile };
+export type ListItem = { title: string; subtitle?: string; tone?: string; badge?: string; open?: OpenRef; ask?: string; cta?: string; action?: ActionSpec; file?: TalkFile };
+/** Một mẩu của câu kết luận (ui.b_headline): `pick` ⇒ bấm là đặt ô lọc của màn. */
+export type HeadlinePart = { text: string; tone?: string; pick?: { param: string; value: string } };
+/** Dòng chảy (ui.b_flow): nhánh gốc không có `parent`; nhánh con cộng đúng bằng nhánh cha; `maybe` là khoản chưa chắc, không cộng vào gốc. */
+export type FlowNode = { key: string; label: string; value: number; parent: string; tone: string; note: string; cta?: string; action?: ActionSpec; ask?: string; open?: OpenRef };
+export type Flow = { title: string; unit: string; nodes: FlowNode[]; maybe: FlowNode[] };
 export type BoardCard = { id: string; title: string; subtitle?: string; tone?: string; badge?: string; open?: OpenRef };
 export type BoardColumn = { key: string; title: string; subtitle?: string; tone?: string; items: BoardCard[] };
 export type BoardMove = { command: string; id_key: string; column_key: string; form_columns?: string[] };
@@ -510,7 +515,9 @@ export type Block = (
   | { type: "stages"; title: string; stages: Stage[] }
   | ({ type: "brief" } & Brief)
   | { type: "callout"; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[] }
-  | { type: "list"; title: string; items: ListItem[]; folded?: boolean; attach?: ListAttach }
+  | { type: "list"; title: string; items: ListItem[]; folded?: boolean; style?: "decide"; attach?: ListAttach }
+  | { type: "headline"; parts: HeadlinePart[] }
+  | ({ type: "flow" } & Flow)
   | { type: "tiles"; title: string; items: Tile[]; style?: TileStyle | "apps" }
   | ({ type: "prompt" } & PromptData)
   | { type: "text"; title: string; markdown: string; folded?: boolean }
@@ -541,6 +548,7 @@ export type Block = (
 ) & {
   /** "Sửa khối này" (app tự ghép — 0098) */ edit?: ActionSpec;
   /** Bề rộng 1–12 trên lưới 12 cột (0166): khối liền nhau có `w` mà tổng ≤ 12 nằm cùng một hàng; không có ⇒ cả hàng */ w?: number;
+  /** Khối liền nhau cùng `title` gập thành một hàng (ui.fold_row) */ fold?: { title: string; text: string };
   /** Nguồn gốc của số (0220): nguồn, phạm vi quyền, số đủ tới ngày nào, cảnh báo độ phủ — server gửi, web chỉ hiện */ source?: BlockSource;
   /** Câu hỏi "vì sao" điền sẵn của biểu đồ (0220 lát 7) — bấm ⇒ gửi vào chat */ why?: string;
 };
@@ -555,8 +563,8 @@ export type PickerData = { title: string; items: PickerItem[]; current: string; 
 /** Câu hỏi TRƯỚC khi làm (0098): người chọn rồi gửi một lần — web ghép thành một tin nhắn vào chat. */
 export type Question = { key: string; question: string; options: string[]; multi: boolean };
 /** Thẻ nhiều trang (app tự ghép — 0098): bấm tab = chạy lại truy vấn của màn với `param` = key. */
-/** `landing`: bảng — tab nên mở khi người xem chưa chọn (chỗ đang có việc). */
-export type Tabs = { param: string; items: { key: string; title: string }[]; current: string; landing?: string };
+/** `landing`: bảng — tab nên mở khi người xem chưa chọn (chỗ đang có việc). `unused`: ô lọc không có tác dụng ở trang đang mở, màn giấu đi. */
+export type Tabs = { param: string; items: { key: string; title: string }[]; current: string; landing?: string; unused?: string[] };
 
 export type CardPage = {
   kind: "card";

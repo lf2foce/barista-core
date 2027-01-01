@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-be-vietnam), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, var(--font-inter), "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -94,19 +94,19 @@
   --chart-mint: #00c7be;
 
   --background: var(--canvas);
-  --foreground: #1c1c1e;
+  --foreground: #111113;
   --card: var(--surface);
-  --card-foreground: #1c1c1e;
+  --card-foreground: #111113;
   --popover: var(--surface);
-  --popover-foreground: #1c1c1e;
+  --popover-foreground: #111113;
   --primary: #007aff;
   --primary-foreground: #ffffff;
   --secondary: #e9e9eb;
-  --secondary-foreground: #1c1c1e;
+  --secondary-foreground: #111113;
   --muted: var(--surface2);
-  --muted-foreground: #6c6c70;
+  --muted-foreground: #76767b;
   --accent: rgb(0 0 0 / 0.06);
-  --accent-foreground: #1c1c1e;
+  --accent-foreground: #111113;
   --destructive: #ff3b30;
   --border: rgb(0 0 0 / 0.1);
   --input: rgb(0 0 0 / 0.14);
@@ -117,11 +117,11 @@
   --panel-line: var(--hairline);
   --panel-r: 14px;
   --sidebar: var(--bar);
-  --sidebar-foreground: #1c1c1e;
+  --sidebar-foreground: #111113;
   --sidebar-primary: #007aff;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: rgb(0 0 0 / 0.06);
-  --sidebar-accent-foreground: #1c1c1e;
+  --sidebar-accent-foreground: #111113;
   --sidebar-border: rgb(0 0 0 / 0.1);
   --sidebar-ring: #007aff;
   color-scheme: light;
@@ -189,7 +189,7 @@
   body {
     @apply bg-background text-foreground font-sans;
     font-size: 14px;
-    line-height: 1.45;
+    line-height: 1.4;
     -webkit-font-smoothing: antialiased;
   }
   button {
@@ -245,12 +245,12 @@ select:not([multiple]):not([size]) {
 }
 @utility t14 {
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.4;
   font-weight: 400;
 }
 @utility t14m {
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.4;
   font-weight: 500;
 }
 @utility t12 {

@@ -227,7 +227,9 @@ def detail(title: str, sections: list[dict[str, Any]], subtitle: str = "") -> di
 #     finding  {tone, title, badge?, text, facts?: [str], evidence: [bằng chứng], actions?: [hành động]}   — kết luận có BẰNG CHỨNG mở được:
 #              bằng chứng {label, quote, value?, page?, document_id?, scan?, filename?} — file gốc .pdf ⇒ app mở đúng trang, tô câu nguyên văn;
 #              tài liệu khác (Word, chữ dán) ⇒ mở trang tài liệu
-#     list     {title?, items: [{title, subtitle?, tone?, badge?, open?: {query, input}, ask?}]}
+#     headline {parts: [{text, tone?, pick?: {param, value}}]}   — câu kết luận của thẻ (``b_headline``)
+#     flow     {title, unit, nodes: [nhánh], maybe: [nhánh]}   — dòng chảy chia nhánh (``b_flow``); nhánh {key, label, value, parent, tone, note, cta?, action?, ask?, open?}
+#     list     {title?, items: [{title, subtitle?, tone?, badge?, open?: {query, input}, ask?, cta?, action?}], style?}
 #     text     {title?, markdown}
 #     table    {page: <trang bảng>}
 #     chart    {title, kind: bar|hbar|line|area|donut|funnel|combo, unit: vnd|count|pct|text, labels: [str], note?, unit_right?,
@@ -259,8 +261,9 @@ def detail(title: str, sections: list[dict[str, Any]], subtitle: str = "") -> di
 #     board    {title, columns: [...], move}   thread {…}   (xem flow.py / talk.py)
 #     choices  {title, questions: [{key, question, options: [str], multi}], submit, prefix}   — câu hỏi TRƯỚC khi làm (0098): người chọn rồi bấm
 #              gửi ⇒ app ghép thành MỘT tin nhắn "prefix\n- câu hỏi: lựa chọn" vào chat
-#   Thẻ có thể kèm ``tabs: {param, items: [{key, title}], current}`` (app tự ghép nhiều trang — 0098): app vẽ thanh tab, bấm tab = chạy lại truy
-#   vấn của màn với ``param`` = key. Bảng trong thẻ có thể kèm ``row_actions`` + ``open`` như ScreenSpec (nút của dòng, mở chi tiết). Cột có thể
+#   MỌI khối có thể kèm ``fold: {title, text}`` (``fold_row``, 2.55): khối liền nhau cùng ``title`` gập thành một hàng, bấm mới mở.
+#   Thẻ có thể kèm ``tabs: {param, items: [{key, title}], current, unused?}`` (app tự ghép nhiều trang — 0098): app vẽ thanh tab, bấm tab = chạy lại truy
+#   vấn của màn với ``param`` = key. ``unused`` (2.55): ô lọc không có tác dụng ở trang đang mở, app giấu đi. Bảng trong thẻ có thể kèm ``row_actions`` + ``open`` như ScreenSpec (nút của dòng, mở chi tiết). Cột có thể
 #   kèm ``order: "asc"`` (trục thời gian — tháng).
 #   Hành động: cùng dạng với ``actions`` của trang chi tiết ({command, title, style, bind, preset, when, importable}).
 
@@ -489,9 +492,49 @@ def b_split(left: list[dict[str, Any]], right: list[dict[str, Any]], *, ratio: s
     return gated({"type": "split", "left": left, "right": right, "ratio": ratio}, needs)
 
 
-def b_list(items: list[dict[str, Any]], title: str = "", *, folded: bool = False, needs: Needs = None) -> dict[str, Any]:
-    """``folded``: chỉ hiện dòng tên, bấm mới mở (chi tiết ít người cần). Mục của danh sách có thể tự khai ``needs`` (``gated(mục, …)``) — vd gợi ý dựa trên doanh thu chỉ cho người thấy doanh thu."""
-    return gated({"type": "list", "title": title, "items": items, **({"folded": True} if folded else {})}, needs)
+LIST_STYLES = ("", "decide")
+
+
+def b_list(items: list[dict[str, Any]], title: str = "", *, folded: bool = False, style: str = "", needs: Needs = None) -> dict[str, Any]:
+    """``folded``: chỉ hiện dòng tên, bấm mới mở (chi tiết ít người cần). Mục của danh sách có thể tự khai ``needs`` (``gated(mục, …)``) — vd gợi ý dựa trên doanh thu chỉ cho người thấy doanh thu.
+    ``style="decide"`` (2.55): vài việc cần quyết, mỗi việc một ô. ``badge`` là con số lớn, ``cta`` là chữ trên nút; nút chạy ``action`` (``act``), không có
+    thì gửi ``ask`` cho trợ lý, không có nữa thì mở ``open``."""
+    assert style in LIST_STYLES, style
+    return gated({"type": "list", "title": title, "items": items, **({"folded": True} if folded else {}), **({"style": style} if style else {})}, needs)
+
+
+def headline_part(text: str, *, tone: str = "", pick: tuple[str, str] | None = None, needs: Needs = None) -> dict[str, Any]:
+    """Một mẩu của câu kết luận. ``tone="muted"`` chữ nhạt; ``pick=(ô lọc, giá trị)``: bấm vào chữ thì màn đặt ô lọc đó (vd sang trang khác của thẻ)."""
+    return gated({"text": text, **({"tone": tone} if tone else {}), **({"pick": {"param": pick[0], "value": pick[1]}} if pick else {})}, needs)
+
+
+def b_headline(parts: list[dict[str, Any]], *, needs: Needs = None) -> dict[str, Any]:
+    """CÂU KẾT LUẬN của thẻ, chữ lớn, đứng đầu (2.55). Từng mẩu có quyền riêng, nên câu vẫn phải đọc được khi thiếu một mẩu."""
+    return gated({"type": "headline", "parts": parts}, needs)
+
+
+def fold_row(title: str, text: str, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gập các khối liền nhau thành MỘT HÀNG ``title`` + câu ``text``, bấm mới mở (2.55). App chưa biết thì vẽ các khối như thường."""
+    return [{**b, "fold": {"title": title, "text": text}} for b in blocks]
+
+
+def flow_node(key: str, label: str, value: int, *, parent: str = "", tone: str = "", note: str = "", cta: str = "", action: dict[str, Any] | None = None,
+              ask: str = "", open: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Một nhánh của ``b_flow``. ``tone``: warn | bad | muted | "". Nút ``cta`` chạy ``action``, hoặc gửi ``ask``, hoặc mở ``open`` (như ``b_list`` kiểu "decide")."""
+    out: dict[str, Any] = {"key": key, "label": label, "value": value, "parent": parent, "tone": tone, "note": note}
+    return {**out, **{k: v for k, v in (("cta", cta), ("action", action), ("ask", ask), ("open", open)) if v}}
+
+
+def b_flow(title: str, nodes: list[dict[str, Any]], *, maybe: list[dict[str, Any]] | None = None, unit: str = "vnd", needs: Needs = None) -> dict[str, Any]:
+    """DÒNG CHẢY (2.55): một lượng (nhánh gốc, không ``parent``) chia dần, bề dày = giá trị. ``maybe``: khoản CHƯA CHẮC (``flow_node``), vẽ nét đứt bên dưới và
+    không cộng vào gốc. Nhánh con phải cộng đúng bằng nhánh cha."""
+    kids: dict[str, int] = {}
+    for x in nodes:
+        kids[x["parent"]] = kids.get(x["parent"], 0) + x["value"]
+    wrong = [x["key"] for x in nodes if x["value"] < 0 or (x["key"] in kids and kids[x["key"]] != x["value"])]
+    if wrong or sum(not x["parent"] for x in nodes) != 1:
+        raise ValueError(f"{title}: nhánh con không cộng bằng nhánh cha ({', '.join(wrong) or 'cần đúng một nhánh gốc'})")
+    return gated({"type": "flow", "title": title, "unit": unit, "nodes": nodes, "maybe": maybe or []}, needs)
 
 
 TILE_STYLES = ("", "rows", "home", "hero", "facts", "shots", "parts")

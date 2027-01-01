@@ -5,6 +5,8 @@ import { api } from "@/lib/api";
 import { clock } from "@/lib/format";
 import type { Block, CardPage } from "@/lib/types";
 
+const fold = (b: Block) => (b.fold ? { fold: b.fold } : {});
+
 type Got = Record<number, Block[] | { error: number }>;
 
 /**
@@ -43,8 +45,8 @@ export function useLater(page: CardPage): CardPage {
     const g = got[i];
     if (g === undefined) return [b];
     // lỗi là tin cần thấy (không phải chú thích) ⇒ tông warn: không bị gấp như ghi chú nhạt; kèm giờ lỗi để báo đúng lần hỏng
-    if (!Array.isArray(g)) return [{ type: "callout", tone: "warn", title: b.title || "Phần này chưa tải được", text: `Tạm thời chưa tải được phần này (lúc ${clock(new Date(g.error))}) — bấm Tải lại ở đầu thẻ sau ít phút.`, facts: [], draft: "", actions: [] }];
-    return g;
+    if (!Array.isArray(g)) return [{ type: "callout", tone: "warn", title: b.title || "Phần này chưa tải được", text: `Tạm thời chưa tải được phần này (lúc ${clock(new Date(g.error))}) — bấm Tải lại ở đầu thẻ sau ít phút.`, facts: [], draft: "", actions: [], ...fold(b) }];
+    return g.map((x) => ({ ...fold(b), ...x }));   // về rồi vẫn nằm trong hàng gập của chỗ chờ, trừ khi khối tự khai hàng của nó
   });
   return { ...page, blocks };
 }

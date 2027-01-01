@@ -43,7 +43,7 @@ export function StudioHome({ block, docs, busy, error, lead, uploading, uploadUr
       </header>
 
       <div className="mx-auto w-full max-w-[47.5rem] px-4 pt-[clamp(0.5rem,4vh,2.25rem)]">
-        <h2 className="mb-5 text-center text-[28px] leading-9 font-bold tracking-tight @max-xl:text-[24px]">Hôm nay soạn gì?</h2>
+        <h2 className="mb-5 text-center text-[28px] leading-9 font-bold @max-xl:text-[24px]">Hôm nay soạn gì?</h2>
         <AskBox big placeholder="Ví dụ: đề nghị tạm ứng 5 triệu đi công tác Đà Nẵng 3 ngày" label="Cần soạn gì" busy={busy} kb={block.doc.kb_documents} sources={sources} setSources={setSources} onSend={onAsk} />
         {error ? <div className="mt-3"><Failed text={error} /></div> : null}
       </div>

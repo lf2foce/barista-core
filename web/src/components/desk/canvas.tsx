@@ -26,7 +26,7 @@ import { ProposalRow, ResolveActions } from "./chat-cards";
 import { BriefView, SettledLine } from "./brief";
 import { FullFrameProvider } from "./full-frame";
 import { EntityPick, useEntityBar } from "./entity-scope";
-import { FrameHeadProvider, FrameShellProvider, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
+import { FrameHeadProvider, FrameShellProvider, HEAD_TABS, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
 import { TableNote } from "@/components/clamp-note";
 import { BuilderBack, BuilderPreview, builderStatus } from "./builder-preview";
@@ -305,9 +305,12 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   const [bare, setBare] = useState(() => item.kind !== "screen" && isSelfFramed(item.card.page));
   // màn mở từ menu / ghim: phụ đề nói màn thuộc đâu (phân hệ · nhóm) — không ghi "Màn ghim" cho mọi màn
   const home = item.kind === "screen" ? desk.manifest?.workspaces.find((w) => w.screens.some((s) => s.key === item.spec.key && s.query === item.spec.query)) : undefined;
+  // màn là một tab của nhóm: đầu thẻ mang tên CẢ NHÓM, tên màn đã nằm ở tab đang chọn
+  const family = item.kind === "screen" && item.spec.tab_of ? home?.screens.find((s) => s.key === item.spec.tab_of)?.title : undefined;
+  const title = family ?? st.title;
   const sub =
     item.kind === "screen"
-      ? [home?.title, item.spec.group].filter(Boolean).join(" · ")
+      ? [...new Set([home?.title, item.spec.group])].filter((x) => x && x !== title).join(" · ")
       : item.card.kind === "proposal"
         ? (desk.settled(item.card)?.label ?? "Trợ lý soạn sẵn và đã chạy thử — chưa ghi gì cho tới khi bạn xác nhận")
         : item.card.id.startsWith("open:")
@@ -336,26 +339,29 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   // đầu thẻ gọn: màn cắm bộ lọc chính + nút hỏi trợ lý vào `tools`, đặt khoảng ngày làm phụ đề (`ownSub`) — ô số lên sát đầu thẻ.
   // Thẻ đủ rộng (đo theo THẺ, không theo cửa sổ): công cụ nằm cùng hàng tên, bên phải; hẹp: xuống một hàng riêng ngay dưới tên.
   const [tools, setTools] = useState<HTMLElement | null>(null);
+  const [middle, setMiddle] = useState<HTMLElement | null>(null);
   const [ownSub, setOwnSub] = useState<string | null>(null);
   // điện thoại: tên màn đã ở hàng trên cùng ⇒ đầu thẻ chỉ còn phụ đề và nút, không nhắc lại tên
   const named = inCanvasView && !desk.canvasMax && item.kind === "screen";
-  const head = useMemo(() => (bare ? null : { tools, setSub: setOwnSub }), [bare, tools]);
+  const tabbed = named && item.spec.tab_group?.length !== undefined && item.spec.tab_group.length <= HEAD_TABS;   // điện thoại: nhóm ít tab thì thanh tab thế chỗ tên thẻ, khỏi thêm một hàng
+  const head = useMemo(() => (bare ? null : { tools, middle, setSub: setOwnSub }), [bare, tools, middle]);
   // cùng một cây (section › [đầu] › nội dung) ở cả hai kiểu ⇒ đổi kiểu không dựng lại nội dung (không tải lại màn)
   return (
     <FrameShellProvider value={{ actions: bare ? actions : null, back, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
       {/* điện thoại: CẢ thẻ cuộn (đầu thẻ + bộ lọc trôi đi theo) — đầu thẻ ghim cố định ăn mất nửa màn hình nhỏ, bảng chỉ còn vài dòng */}
       <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "gap-3 rounded-[20px] border border-border bg-surface p-3 [--edge:12px] max-sm:overflow-y-auto min-[980px]:p-4 min-[980px]:[--edge:16px]")} aria-label={st.title}>
         {bare ? null : (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto]">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <div className="group/head grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto] @min-[760px]:has-[[data-middle]:not(:empty)]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
+            <div className={cn("flex min-w-0 items-center gap-2.5", tabbed && "max-sm:hidden")}>
             <span className={cn("contents", named && "max-sm:hidden")}><IconTile icon={st.icon} tint={st.tint} /></span>
             <div className="min-w-0 flex-1">
-              <h3 className={cn("t16 truncate", named && "max-sm:sr-only")}>{st.title}</h3>
-              {(ownSub ?? sub) !== st.title ? <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p> : null}
+              <h3 className={cn("t16 truncate", named && "max-sm:sr-only")}>{title}</h3>
+              {(ownSub ?? sub) && (ownSub ?? sub) !== title ? <p className={cn("t12 text-muted-foreground", ownSub ? "line-clamp-2 select-text" : "truncate")} title={ownSub ? [sub, ownSub].join(" · ") : undefined}>{ownSub ?? sub}</p> : null}
             </div>
             </div>
-            <div ref={setTools} className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden @min-[760px]:col-span-1 @min-[760px]:col-start-2 @min-[760px]:row-start-1 @min-[760px]:justify-end" />
-            <div className="col-start-2 row-start-1 flex shrink-0 items-center @min-[760px]:col-start-3">{actions}</div>
+            <div ref={setTools} className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden @min-[760px]:col-span-1 @min-[760px]:col-start-2 @min-[760px]:row-start-1 @min-[760px]:justify-end group-has-[[data-middle]:not(:empty)]/head:row-start-3 @min-[760px]:group-has-[[data-middle]:not(:empty)]/head:col-start-3 @min-[760px]:group-has-[[data-middle]:not(:empty)]/head:row-start-1" />
+            <div ref={setMiddle} data-middle className={cn("col-span-2 row-start-2 min-w-0 empty:hidden", tabbed && "max-sm:col-span-1 max-sm:row-start-1", "@min-[760px]:col-span-1 @min-[760px]:col-start-2 @min-[760px]:row-start-1")} />
+            <div className="col-start-2 row-start-1 flex shrink-0 items-center @min-[760px]:col-start-3 @min-[760px]:group-has-[[data-middle]:not(:empty)]/head:col-start-4">{actions}</div>
           </div>
         )}
         <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible",

@@ -29,7 +29,7 @@ const ink = (tone: string) => (tone === "warn" ? "color-mix(in oklab, var(--warn
 
 /** Mặt trắng nổi trên nền xám: ranh giới là độ tương phản của nền, không viền, không đổ bóng (danh sách nhóm của iOS). */
 const PANEL = "rounded-[20px] bg-surface";
-const HEADING = "text-[20px] font-semibold tracking-[-0.015em]";
+const HEADING = "text-[20px] font-semibold";
 
 /**
  * Trang một dự án (ADR 0297). Mở ra đọc được ngay một câu: có đang vướng không, ai giữ, bấm gì. Máy chủ tính hết; ở đây chỉ bố cục bốn trang: Tổng quan · Việc ·
@@ -139,7 +139,7 @@ function Overview({ p, today, run }: { p: ProjectData; today: string; run: (a: A
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-9 pt-5 @min-[760px]:pt-9">
       <div className="flex flex-col gap-5 px-1 @min-[760px]:flex-row @min-[760px]:items-end @min-[760px]:gap-10">
         <div className="min-w-0 flex-1 select-text">
-          <h2 className="text-[32px] font-semibold leading-[1.1] tracking-[-0.03em] [text-wrap:balance] @min-[760px]:text-[44px]">
+          <h2 className="text-[32px] font-semibold leading-[1.1] tracking-[-0.01em] [text-wrap:balance] @min-[760px]:text-[44px]">
             {lead ? <span style={{ color: p.tone === "bad" || p.tone === "warn" ? ink(p.tone) : undefined }}>{lead}</span> : null}{p.title.slice(lead.length)}
           </h2>
           {p.text ? <p className="mt-3 max-w-[62ch] text-[17px] leading-relaxed text-muted-foreground">{p.text}</p> : null}
@@ -294,7 +294,7 @@ function Tasks({ p, data, run, onChanged }: { p: ProjectData; data: TimelineData
           <section key={g.key} className="flex flex-col gap-2">
             <button type="button" aria-expanded={!closed} onClick={() => setShut((s) => ({ ...s, [g.key]: !closed }))} className="flex w-full items-center gap-1.5 rounded-lg px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", closed && "-rotate-90")} aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em]">{g.title}</span>
+              <span className="min-w-0 flex-1 truncate text-[17px] font-semibold">{g.title}</span>
               <span className="t14 tnum text-muted-foreground">{countOf(g).text}</span>
             </button>
             {closed ? null : (

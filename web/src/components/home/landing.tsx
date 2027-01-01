@@ -188,7 +188,7 @@ function HeroPhoto() {
 }
 
 function Wordmark({ small = false }: { small?: boolean }) {
-  return <span className={`font-semibold tracking-tight text-foreground ${small ? "text-[15px]" : "text-[18px]"}`}>Barista</span>;
+  return <span className={`font-semibold text-foreground ${small ? "text-[15px]" : "text-[18px]"}`}>Barista</span>;
 }
 
 /** Tiêu đề mục kiểu "câu dẫn đậm + phần xám nối tiếp", căn trái. */

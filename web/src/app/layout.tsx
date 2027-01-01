@@ -1,15 +1,17 @@
 import { ViewportFix } from "@/components/viewport-fix";
 import type { Metadata, Viewport } from "next";
-import { Be_Vietnam_Pro } from "next/font/google";
+import { Inter } from "next/font/google";
 import { CallProvider } from "@/components/call/call-provider";
 import "./globals.css";
 
-// Be Vietnam Pro có bộ chữ tiếng Việt đầy đủ; chỉ dùng ba độ đậm 400 / 500 / 600 (thang chữ của app Mac).
-const font = Be_Vietnam_Pro({
-  variable: "--font-be-vietnam",
+// Máy Apple dùng San Francisco có sẵn (như app iPhone / Mac); máy khác dùng Inter, dáng gần giống và đủ dấu tiếng Việt (thứ tự ở --font-sans, globals.css).
+// Không tải trước: máy Apple không cần tệp này. Trục opsz: chữ lớn tự khít lại như San Francisco, nên kiểu chữ không đặt letter-spacing âm cho chữ lớn.
+const font = Inter({
+  variable: "--font-inter",
   subsets: ["vietnamese", "latin"],
-  weight: ["400", "500", "600"],
+  axes: ["opsz"],
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {

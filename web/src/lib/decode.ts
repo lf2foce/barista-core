@@ -37,6 +37,7 @@ import type {
   Paging,
   Json,
   Kpi,
+  FlowNode,
   OpenRef,
   Page,
   Row,
@@ -634,7 +635,22 @@ export function decodeBlock(raw: unknown): Block {
   const why = obj(raw).why;
   const withSource0 = source ? { ...withEdit, source } : withEdit;
   const withSource = typeof why === "string" && why ? { ...withSource0, why } : withSource0;
-  return w === undefined ? withSource : { ...withSource, w };
+  const fold = obj(obj(raw).fold);
+  const withFold = str(fold.title) ? { ...withSource, fold: { title: str(fold.title), text: str(fold.text) } } : withSource;
+  return w === undefined ? withFold : { ...withFold, w };
+}
+
+/** Một nhánh của dòng chảy (ui.flow_node). */
+function decodeFlowNode(raw: unknown): FlowNode {
+  const o = obj(raw);
+  return { key: str(o.key), label: str(o.label), value: typeof o.value === "number" ? o.value : 0, parent: str(o.parent), tone: str(o.tone), note: str(o.note), ...decodeRun(o) };
+}
+
+/** Việc của một nút `cta`: chạy lệnh, hỏi trợ lý, hoặc mở trang. */
+function decodeRun(o: Obj): { cta?: string; action?: ActionSpec; ask?: string; open?: OpenRef } {
+  const open = decodeOpen(o.open);
+  return { ...(str(o.cta) ? { cta: str(o.cta) } : {}), ...(isObj(o.action) && typeof o.action.command === "string" ? { action: decodeAction(o.action) } : {}),
+           ...(str(o.ask) ? { ask: str(o.ask) } : {}), ...(open ? { open } : {}) };
 }
 
 /** Nguồn gốc của số (0220). Không có nhãn nguồn ⇒ bỏ (khối vẫn vẽ như cũ). */
@@ -740,12 +756,13 @@ function decodeBlockBody(raw: unknown): Block {
           type: "list",
           title: str(o.title),
           ...(o.folded === true ? { folded: true } : {}),
+          ...(o.style === "decide" ? { style: "decide" as const } : {}),
           ...(decodeAttach(o.attach) ? { attach: decodeAttach(o.attach)! } : {}),
           items: arr(o.items).map((i) => {
             const io = obj(i);
             const f = isObj(io.file) && typeof io.file.id === "string" && io.file.id ? io.file : null;
             return {
-              title: str(io.title), subtitle: optStr(io.subtitle), tone: optStr(io.tone), badge: optStr(io.badge), open: decodeOpen(io.open), ask: optStr(io.ask),
+              title: str(io.title), subtitle: optStr(io.subtitle), tone: optStr(io.tone), badge: optStr(io.badge), ...decodeRun(io),
               ...(f ? { file: { id: str(f.id), filename: str(f.filename, "tệp"), content_type: str(f.content_type), size_bytes: int(f.size_bytes), is_image: bool(f.is_image) } } : {}),
             };
           }),
@@ -785,6 +802,13 @@ function decodeBlockBody(raw: unknown): Block {
           start: o.start && typeof o.start === "object" && !Array.isArray(o.start) ? (o.start as Record<string, unknown>) : undefined,
         };
       }
+      case "headline":
+        return { type: "headline", parts: arr(o.parts).map((x) => {
+          const p = obj(x), pick = obj(p.pick);
+          return { text: str(p.text), ...(str(p.tone) ? { tone: str(p.tone) } : {}), ...(str(pick.param) ? { pick: { param: str(pick.param), value: str(pick.value) } } : {}) };
+        }) };
+      case "flow":
+        return { type: "flow", title: str(o.title), unit: str(o.unit, "vnd"), nodes: arr(o.nodes).map(decodeFlowNode), maybe: arr(o.maybe).map(decodeFlowNode) };
       case "split": {
         // chia hai cột (ui.b_split): giải mã đệ quy từng cột, bỏ khối lạ; tỉ lệ sai dạng ⇒ 1:1
         const ratio = /^[1-9]:[1-9]$/.test(str(o.ratio)) ? str(o.ratio) : "1:1";
@@ -1120,7 +1144,7 @@ export function decodeAsk(ask: Record<string, unknown>): AskSpec | null {
 export function decodeTabs(raw: unknown): { tabs?: Tabs } {
   if (!isObj(raw) || typeof raw.param !== "string") return {};
   const items = arr(raw.items).map((i) => ({ key: str(obj(i).key), title: str(obj(i).title) })).filter((i) => i.key);
-  return items.length > 1 ? { tabs: { param: raw.param, items, current: str(raw.current, items[0].key), ...(typeof raw.landing === "string" && raw.landing ? { landing: raw.landing } : {}) } } : {};
+  return items.length > 1 ? { tabs: { param: raw.param, items, current: str(raw.current, items[0].key), ...(typeof raw.landing === "string" && raw.landing ? { landing: raw.landing } : {}), ...(arr(raw.unused).length ? { unused: arr(raw.unused).map((x) => str(x)) } : {}) } } : {};
 }
 
 /** Trang theo `kind` (thiếu / lạ ⇒ bảng, như app Mac). */

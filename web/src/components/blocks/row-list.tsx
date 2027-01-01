@@ -30,7 +30,7 @@ export function RowList({ page, view, onOpen }: { page: TablePage; view: RowsVie
         return (
           <section key={g.key} className="flex flex-col gap-3">
             {g.key ? (
-              <h3 className="flex items-center gap-2.5 px-1 text-[20px] font-semibold tracking-[-0.015em]">
+              <h3 className="flex items-center gap-2.5 px-1 text-[20px] font-semibold">
                 <span aria-hidden className="size-2.5 rounded-full" style={{ background: cardToneVar(tone ?? "muted") }} />
                 {by?.labels?.[g.key] ?? g.key}
                 <span className="font-normal text-muted-foreground">{g.rows.length}</span>
@@ -52,7 +52,7 @@ function OneRow({ r, view, due, onOpen }: { r: Row; view: RowsViewSpec; due: str
   const inner = (
     <>
       <span className="min-w-0 flex-1 basis-full @min-[640px]:basis-0">
-        <span className="block truncate text-[17px] font-semibold tracking-[-0.01em]">{val(view.title)}</span>
+        <span className="block truncate text-[17px] font-semibold">{val(view.title)}</span>
         {note ? <span className="t14 mt-0.5 line-clamp-2 text-muted-foreground" title={note}>{note}</span> : null}
       </span>
       {done ? (

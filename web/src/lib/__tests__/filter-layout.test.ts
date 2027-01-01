@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chipText, choices, cleared, isActive, isFlat, isShown, offered, picked, splitFilters, withRange } from "@/lib/filter-layout";
+import { chipText, choices, cleared, isActive, isFlat, isShown, offered, picked, splitFilters, unsaid, withRange } from "@/lib/filter-layout";
 import type { FieldSpec } from "@/lib/types";
 
 const f = (key: string, extra: Partial<FieldSpec> = {}) => ({ key, label: key, kind: "text", required: false, help: "", hidden: false, ...extra }) as FieldSpec;
@@ -20,8 +20,15 @@ describe("bày bộ lọc: từ ba điều kiện trở lên thì gom vào một
 
   it("ít điều kiện mà có nhóm gấp ⇒ nhóm gấp vào nút", () => {
     const r = splitFilters([f("stage"), f("q"), f("team", { group: "Theo đội" })]);
-    expect(keys(r.inline)).toEqual(["stage", "q"]);
+    expect(keys(r.inline)).toEqual(["q", "stage"]);   // ô tìm luôn đứng đầu, server khai thứ tự nào cũng vậy
     expect(keys(r.more)).toEqual(["team"]);
+  });
+
+  it("phụ đề không nhắc lại điều kiện đã thành nhãn", () => {
+    const kỳ = [f("period", { default: "12m", options: [{ value: "12m", label: "12 tháng qua" }, { value: "all", label: "Toàn bộ lịch sử" }] as FieldSpec["options"] })];
+    expect(unsaid("Sổ giao dịch · 12 tháng qua", kỳ, { period: "12m" })).toBe("Sổ giao dịch");
+    expect(unsaid("12 tháng qua", kỳ, { period: "12m" })).toBeNull();
+    expect(unsaid(null, kỳ, {})).toBeNull();
   });
 
   it("nhãn hiện cả giá trị đặt sẵn lẫn giá trị sẵn đã bỏ; ô trống thì không", () => {

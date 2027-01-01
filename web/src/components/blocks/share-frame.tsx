@@ -19,7 +19,7 @@ export function ShareFrame({ title, sub, look, focus, acts, onClose, children }:
                      className={cn("flex max-h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg", look ? "rounded-[20px]" : "rounded-2xl", look?.dark && "dark")}>
         <header className={cn("flex items-start gap-3 px-5 pt-5", look?.wash ? "mb-4 pb-4" : "pb-3")} style={look?.wash ? { background: look.wash } : undefined}>
           <div className="min-w-0 flex-1">
-            <DialogTitle className={cn("line-clamp-2 break-words", look ? "text-[22px] leading-7 font-extrabold tracking-[-0.03em]" : "t16m")}>{title}</DialogTitle>
+            <DialogTitle className={cn("line-clamp-2 break-words", look ? "text-[22px] leading-7 font-extrabold tracking-[-0.01em]" : "t16m")}>{title}</DialogTitle>
             {sub ? <p className={cn("t14 truncate", look?.wash ? "text-foreground/80" : "text-muted-foreground")}>{sub}</p> : null}
           </div>
           <button type="button" onClick={onClose} aria-label="Đóng" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"><X className="size-5" /></button>

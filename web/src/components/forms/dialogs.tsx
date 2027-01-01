@@ -108,7 +108,7 @@ function PageDialog({ req }: { req: PageRequest }) {
   // một hàng đầu: tên, phụ đề, nút của thẻ; phần còn lại là nội dung
   const [tools, setTools] = useState<HTMLElement | null>(null);
   const [sub, setSub] = useState<string | null>(null);
-  const head = useMemo<FrameHead>(() => ({ tools, setSub }), [tools]);
+  const head = useMemo<FrameHead>(() => ({ tools, middle: null, setSub }), [tools]);
   const app = page?.kind === "card" && page.blocks[0]?.type === "tiles" && page.blocks[0].style === "hero";   // trang của một ứng dụng tự mang tên cạnh icon
   if (card) return null;
   if (page?.kind === "detail" && page.style === "file") return <FileDialog page={page} guard={guard} onChanged={reload} />;

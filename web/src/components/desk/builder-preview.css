@@ -7,7 +7,7 @@
 .build-inner {padding:clamp(24px,6cqw,64px) clamp(16px,5cqw,60px) 72px;max-width:990px;margin:auto}
 .build-stage {display:flex;align-items:center;gap:9px;font-size:13px;color:var(--primary);font-weight:550}
 .build-spin {height:15px;width:15px;border:2px solid currentColor;border-bottom-color:transparent;display:block;border-radius:50%;animation:build-rotate .9s linear infinite}
-.build-inner h2 {font-size:clamp(21px,3.65cqw,34px);line-height:1.24;letter-spacing:-.035em;font-weight:630;text-wrap:balance;margin:14px 0 22px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.build-inner h2 {font-size:clamp(21px,3.65cqw,34px);line-height:1.24;letter-spacing:-.01em;font-weight:630;text-wrap:balance;margin:14px 0 22px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .build-summary {font-size:15px;color:var(--muted-foreground);line-height:1.55;margin:-10px 0 18px}
 .build-plan summary,.build-plan p {font-size:14px;display:flex;align-items:center;gap:10px;line-height:1.5}
 .build-plan summary {cursor:pointer;font-weight:540;color:var(--primary);width:fit-content}
