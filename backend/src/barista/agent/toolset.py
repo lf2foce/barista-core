@@ -124,7 +124,8 @@ def retrieve_for(question: str, names: Iterable[str], k: int, terms: tuple[tuple
 def plan(role: str, catalog: Iterable[str], *, recent_modules: Iterable[str] = (), describe: dict[str, str] | None = None,
          schema: dict[str, dict[str, object]] | None = None, question: str = "", retrieve: int = 0,
          terms: Mapping[str, str] | None = None) -> Plan:
-    """Phần cố định (lõi → màn ghim → màn của phân hệ chính → module vừa dùng; dừng ở trần) + K công cụ tìm theo câu hỏi."""
+    """Phần cố định (lõi → màn ghim → màn của phân hệ chính; dừng ở trần) + module vừa dùng + K công cụ tìm theo câu hỏi.
+    Module vừa dùng đổi theo cuộc trò chuyện ⇒ tính vào phần gửi SAU (``retrieved``) và không lấn chỗ phần cố định: phần đầu giữ nguyên thì bộ đệm mới dùng lại được."""
     have = set(catalog)
     describe, schema = describe or {}, schema or {}
     order: list[str] = [n for n in have if registry.tool_kind(registry.OPS[n]) == "core"]
@@ -142,20 +143,22 @@ def plan(role: str, catalog: Iterable[str], *, recent_modules: Iterable[str] = (
     keep = {n for n, op in registry.OPS.items() if op.module in set(recent_modules)}
     visible: set[str] = set()
     used = 0
-    for n in [*sorted(keep), *order]:
+    for n in order:
         if n not in have or n in visible or registry.tool_kind(registry.OPS[n]) == "setup":
             continue
         size = _size(registry.OPS[n], describe, schema)
-        must = registry.tool_kind(registry.OPS[n]) == "core" or n in keep
+        must = registry.tool_kind(registry.OPS[n]) == "core"
         if not must and (len(visible) >= settings.agent_tool_budget or used + size > settings.agent_tool_chars):
             continue
         visible.add(n)
         used += size
     normal = {n for n in have if registry.tool_kind(registry.OPS[n]) != "setup"}
+    again = sorted((keep & normal) - visible)
+    visible |= set(again)
     tk = terms_key(terms)
     found = retrieve_for(question, normal - visible, retrieve, tk) if retrieve and question.strip() else []
     visible |= set(found)
-    return Plan(visible, normal - visible, found, terms=tk)
+    return Plan(visible, normal - visible, [*found, *again], terms=tk)
 
 
 def open_search(p: Plan, query: str) -> dict[str, object]:

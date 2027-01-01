@@ -99,6 +99,17 @@ def test_recent_modules_put_the_confirmed_card_first_and_skip_core_tools() -> No
     turns = [{"steps": [{"tool": "crm.leads"}, {"tool": "core.find"}]}, {"steps": [{"tool": "acct.receivables"}]}]
     assert chat.recent_modules(turns) == ("acct", "crm")
     assert chat.recent_modules(turns, first=["flow.save_automation"]) == ("flow", "acct")
+    look = [{"role": "assistant", "steps": [{"tool": "crm.leads", "view": True}]}]                          # chỉ đọc thẻ đang mở
+    assert chat.recent_modules(look, viewing=True) == () and chat.recent_modules(look) == ("crm",)          # đóng thẻ rồi thì mang nhóm theo như thường
+
+
+def test_a_module_used_just_now_never_moves_the_fixed_tools() -> None:
+    """Phần công cụ cố định giống hệt dù vừa dùng module nào ⇒ nhà cung cấp dùng lại được bộ đệm ở câu hỏi sau."""
+    names = [n for n, op in registry.OPS.items() if not op.internal]
+    plain = toolset.plan("director", names)
+    for module in ("crm", "acct", "flow"):
+        again = toolset.plan("director", names, recent_modules=(module,))
+        assert again.visible - set(again.retrieved) == plain.visible and {n for n in again.visible if registry.OPS[n].module == module} > {n for n in plain.visible if registry.OPS[n].module == module}
 
 
 async def test_all_mode_keeps_every_tool_as_before(who: Who, monkeypatch: pytest.MonkeyPatch) -> None:

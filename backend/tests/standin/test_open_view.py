@@ -250,6 +250,7 @@ async def test_the_server_does_the_sums_on_the_open_table(who: Who) -> None:
     ask = {"calc": "sum", "calc_column": "amount_vnd", "top": 1}
     events, model = await _ask(sale, "đơn lớn nhất chiếm bao nhiêu phần trăm?", [[call(open_view.FILTER, show=True, **ask)], "Đây ạ."], _working())
     got = model.returns[0]["calculated"]
+    assert [r["Giá trị đơn" if "Giá trị đơn" in r else next(k for k in r if k.startswith("Giá trị"))] for r in model.returns[0]["data"]["rows"]] == [got["top"]["value"]]   # chỉ kèm dòng được hỏi
     assert not _cards(events) and got["rows"] == model.returns[0]["data"]["total_rows"]                    # bảng đứng yên, tính trên mọi dòng
     assert got["top"]["share_pct"] == round(100 * got["top"]["value"] / got["total"], 1)
     events, model = await _ask(sale, "vẽ biểu đồ theo mã đơn", [[call(open_view.FILTER, show=False, calc="sum", calc_column="amount_vnd", group_by="code", top=2)], "Đây ạ."], _working())
@@ -289,3 +290,17 @@ async def test_a_chart_of_the_largest_rows_draws_only_those_rows(who: Who) -> No
         events, _model = await _ask(sale, "vẽ biểu đồ 3 đơn lớn nhất", [[call(open_view.FILTER, show=True, top=3, **args)], "Đây ạ."], _working())
         page = _cards(events)[0]["page"]
         assert page["header"][-1]["series"][0]["values"] == sorted((r["amount_vnd"] for r in page["rows"]), reverse=True)[:3]
+
+
+def test_a_past_table_keeps_its_first_rows_and_every_number() -> None:
+    """Lịch sử chat: bảng cũ giữ 10 dòng đầu kèm mã (hỏi "cái thứ ba" vẫn được), ô số và phép tính giữ đủ; nội dung khác để nguyên."""
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+
+    def kept(content: Any) -> Any:
+        return chat._pack([ModelRequest(parts=[ToolReturnPart("view__filter", content, tool_call_id="1")])])[0]["parts"][0]["content"]
+
+    table = {"status": "ok", "data": {"title": "Đơn", "total_rows": 25, "kpis": {"Tổng": 9}, "rows": [{"id": str(i)} for i in range(25)]}, "calculated": {"total": 9}}
+    got = kept(table)
+    assert [r["id"] for r in got["data"]["rows"]] == [str(i) for i in range(10)] and got["data"]["total_rows"] == 25
+    assert got["calculated"] == {"total": 9} and got["data"]["kpis"] == {"Tổng": 9} and len(table["data"]["rows"]) == 25
+    assert kept({"status": "ok", "data": [1, 2]}) == {"status": "ok", "data": [1, 2]} and kept("chữ") == "chữ"

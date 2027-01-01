@@ -309,6 +309,14 @@ def compact(page: dict[str, Any], limit: int = 25) -> dict[str, Any]:
             "total_rows": len(page["rows"]), "rows": rows, "note": page.get("note", "")}
 
 
+def _told(page: dict[str, Any], ask: dict[str, Any] | None, done: dict[str, Any]) -> dict[str, Any]:
+    """Phần model đọc. Máy chủ đã tính xong thì chỉ cần con số: không kèm 25 dòng bảng (hỏi N dòng lớn nhất thì kèm đúng các dòng đó). Chưa tính được ⇒ như thường."""
+    if not ask or not done or "error" in done["calculated"]:
+        return compact(page)
+    few = largest_rows(page, ask["of"], min(ask["top"], 10)) if ask["top"] and not ask["by"] else []
+    return {**compact({**page, "rows": few}), "total_rows": len(page["rows"]), "rows_left_out": "Cần từng dòng hay mã dòng thì gọi lại, không kèm calc"}
+
+
 def _found(view: open_view.OpenView | None, page: dict[str, Any]) -> dict[str, Any]:
     """Đang tìm nhanh trên bảng: ô số của màn không tính theo các dòng tìm thấy nên đã bỏ; đưa tổng các cột cộng được do code cộng để model khỏi tự cộng."""
     if view is None or not view.find or page.get("kind") != "table":
@@ -540,7 +548,7 @@ class ToolRun:
         hint = "" if op.name == "core.read_document" else args_summary(op, args, self.terms)
         if view is not None:
             hint = " · ".join(x for x in (hint, open_view.state_text(view)) if x)
-        step: dict[str, Any] = {"n": n, "tool": op.name, "title": op.title, "status": "running", "summary": hint}
+        step: dict[str, Any] = {"n": n, "tool": op.name, "title": op.title, "status": "running", "summary": hint, **({"view": True} if view is not None else {})}
         card_id: str | None = None
         await self.emit({"type": "step", **step})
         if n > self.cap:
@@ -556,7 +564,7 @@ class ToolRun:
             draw = paged and (chart_by or WANTS_CHART.search(self.question))   # người hỏi xin hình ⇒ code dựng từ chính bảng này
             chart = None if not draw else _summary_chart(r.output, ask, done["calculated"]) if ask and done and (ask["by"] or ask["top"]) else ui.chart_of(r.output, chart_by)
             if paged and chart is None and (not show or (view is not None and open_view.same(view, self.view))):   # chỉ đọc bảng đang mở: bảng đứng yên, không thêm thẻ
-                result = {"status": "ok", "data": compact(r.output), **_found(view, r.output), **done, "view": "Người dùng KHÔNG thấy kết quả này, bảng trên màn GIỮ NGUYÊN; trả lời thẳng vào câu hỏi."}
+                result = {"status": "ok", "data": _told(r.output, ask, done), **_found(view, r.output), **done, "view": "Người dùng KHÔNG thấy kết quả này, bảng trên màn GIỮ NGUYÊN; trả lời thẳng vào câu hỏi."}
             elif paged:
                 card_id = uuid.uuid4().hex
                 into = view if chart is None else None   # hình chỉ có trong thẻ trả lời (màn đọc lại truy vấn thì không có) ⇒ thẻ riêng, bảng đang mở đứng yên
@@ -581,7 +589,7 @@ class ToolRun:
                     self.held.append(card)
                 else:
                     await self._card(card)
-                result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output), **_found(view, r.output), **done}
+                result = {"status": "ok", "shown_to_user_as_card": True, "data": _told(r.output, ask, done), **_found(view, r.output), **done}
                 if into is not None:
                     result["view"] = f"Bảng trên màn ĐÃ đổi: {hint or 'bỏ hết lọc'}. Nói một câu kết quả, không chép lại các dòng."
                 if drawn := [str(b.get("title") or "") for b in [*(r.output.get("header") or []), *(r.output.get("blocks") or [])] if b.get("type") == "chart"]:
@@ -941,6 +949,15 @@ TOOL_RETURN_MAX = 6000    # kết quả công cụ dài hơn thì cắt khi LƯU
 IMAGE_GONE = "[ảnh đính kèm — không lưu lại; xem phần đã trích ở các bước sau]"
 
 
+HISTORY_ROWS = 10         # bảng trong lịch sử: đủ cho "cái đầu", "cái thứ ba" kèm mã; dòng xa hơn thì đọc lại bảng
+
+
+def _few_rows(content: Any) -> Any:
+    if not isinstance(content, dict) or not isinstance(data := content.get("data"), dict) or not isinstance(rows := data.get("rows"), list) or len(rows) <= HISTORY_ROWS:
+        return content
+    return {**content, "data": {**data, "rows": rows[:HISTORY_ROWS], "rows_left_out": f"Lịch sử chỉ giữ {HISTORY_ROWS} dòng đầu; cần dòng khác thì đọc lại bảng"}}
+
+
 def _pack(msgs: list[ModelMessage]) -> list[dict[str, Any]]:
     """Lịch sử pydantic-ai của một lượt ⇒ JSON lưu được. Bỏ ``instructions`` (mỗi lượt dựng lại theo quyền HIỆN TẠI), cắt kết quả công
     cụ quá dài."""
@@ -960,7 +977,8 @@ def _pack(msgs: list[ModelMessage]) -> list[dict[str, Any]]:
                     part["args"] = {}
                 continue
             if part.get("part_kind") == "tool-return":
-                raw = json.dumps(part.get("content"), ensure_ascii=False)
+                part["content"] = _few_rows(part.get("content"))
+                raw = json.dumps(part["content"], ensure_ascii=False)
                 if len(raw) > TOOL_RETURN_MAX:
                     part["content"] = {"rút_gọn": True, "phần_đầu": raw[:TOOL_RETURN_MAX]}
     return out
@@ -1226,11 +1244,12 @@ async def _run_agent(p: Principal, run: ToolRun, *, prompt: str | list[Any] | No
     return reply, packed, waiting
 
 
-def recent_modules(turns: list[dict[str, Any]], first: Iterable[str] = (), n: int = 2) -> tuple[str, ...]:
-    """Module vừa dùng (mới nhất trước, tối đa ``n``) — thẻ vừa xác nhận (``first``) rồi các bước của lượt gần đây; bỏ công cụ lõi (luôn mang)."""
+def recent_modules(turns: list[dict[str, Any]], first: Iterable[str] = (), n: int = 2, *, viewing: bool = False) -> tuple[str, ...]:
+    """Module vừa dùng (mới nhất trước, tối đa ``n``) — thẻ vừa xác nhận (``first``) rồi các bước của lượt gần đây; bỏ công cụ lõi (luôn mang).
+    ``viewing``: đang mở một thẻ ⇒ bước đọc / lọc chính thẻ đó không tính: thẻ đã mang sẵn công cụ của nó, kéo cả nhóm theo chỉ nặng thêm mỗi câu hỏi."""
     out: list[str] = []
     # nhóm mở bằng core.open_group (0218) tính như module vừa dùng — "mở cho phần còn lại của cuộc trò chuyện" khi còn trong số vừa dùng
-    names = [*first, *(n for t in reversed(turns) for st in reversed(t.get("steps") or [])
+    names = [*first, *(n for t in reversed(turns) for st in reversed(t.get("steps") or []) if not (viewing and st.get("view"))
                        for n in ([f"{g}.*" for g in st.get("groups") or []] if st.get("tool") == "core.open_group" else [st.get("tool", "")]))]
     for name in names:
         if name.endswith(".*"):
@@ -1308,7 +1327,7 @@ async def chat_turn(p: Principal, message: str, *, emit: Emit, thread_id: UUID |
             thread_id = None
         else:
             turns = thread["turns"]
-    run = ToolRun(p, emit, uuid.uuid4().hex, defer=True, recent_modules=recent_modules(turns), question=message, mode=mode, standing=standing, view=view)
+    run = ToolRun(p, emit, uuid.uuid4().hex, defer=True, recent_modules=recent_modules(turns, viewing=view is not None), question=message, mode=mode, standing=standing, view=view)
     if view is not None:
         context = f"{context} {open_view.describe(view, lambda op, inp: args_summary(op, inp, p.vocab))}".strip()
     run.mode_context = context
