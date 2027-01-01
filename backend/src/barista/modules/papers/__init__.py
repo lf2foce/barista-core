@@ -664,7 +664,7 @@ def _authoring_tile(x: Any) -> dict[str, Any] | None:
     return x
 
 
-@m.query("studio", resource=None, title="Soạn thảo", agent="deny")
+@m.query("studio", resource=None, title="Văn bản", agent="deny")
 async def studio(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Điểm bắt đầu soạn. Gói đang bật góp trình soạn bằng quyền người mở (điểm cắm ``papers.authoring`` — api 1.79): mỗi phần cắm trả DANH SÁCH ô; kết quả sai
     hình bị bỏ + ghi log (một gói lỗi không làm hỏng màn), ô người mở không chạy được ``open.query`` không hiện (bấm vào chỉ gặp "không có quyền")."""
@@ -698,7 +698,7 @@ async def studio(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                   *({"label": t["title"], "subtitle": t.get("subtitle", ""), "open": t["open"]} for t in items
                                     if t.get("module") != doc.get("module"))]}
         blocks = [studio_block, *blocks]
-        return ui.card("Soạn thảo", blocks, subtitle="Nói với agent — văn bản hiện ra bên cạnh, sửa tiếp bằng lời.", icon="square.and.pencil")
+        return ui.card("Văn bản", blocks, subtitle="Nói với agent — văn bản hiện ra bên cạnh, sửa tiếp bằng lời.", icon="square.and.pencil")
     return ui.card("Soạn", blocks, subtitle="Chọn cách bắt đầu hoặc mở một văn bản đã soạn.", icon="square.and.pencil")
 
 
@@ -713,7 +713,7 @@ DISCARD_ROW = tuple(A("papers.void", f["discard"], bind={"paper_id": "id"}, when
                     for k, f in FAMILIES.items())
 m.screens("docs", (
     # agent + văn bản: tự vẽ trọn khung; chỉ khi có gói cắm trình soạn văn bản mới (vd Văn bản Word) — không thì ẩn, phân hệ mở như thường
-    Screen("authoring", "Soạn thảo", "square.and.pencil", "papers.studio", full_frame=True, needs_plug="papers.studio_doc",
+    Screen("authoring", "Văn bản", "square.and.pencil", "papers.studio", full_frame=True, needs_plug="papers.studio_doc",
            about="Bắt đầu một văn bản mới từ mẫu của công ty."),
 ), rank=-3)
 # THỨ TỰ phân hệ (anh Anh 23/11, thay 0231): Soạn thảo (khi có trình soạn) → Kho tài liệu (màn chủ phân hệ, rank 0 — không có gói soạn thảo thì phân hệ là
