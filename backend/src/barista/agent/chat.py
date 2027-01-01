@@ -78,7 +78,7 @@ from barista.kernel.clock import using as in_zone
 from barista.kernel.forms import field_specs
 from barista.kernel.principal import Principal
 from barista.kernel.standing import Revoked, Standing
-from barista.kernel.table_rows import column_totals
+from barista.kernel.table_rows import column_totals, is_complete, largest_rows, summarize
 from barista.kernel.text import vnd_text
 
 log = logging.getLogger("barista.agent")
@@ -313,8 +313,24 @@ def _found(view: open_view.OpenView | None, page: dict[str, Any]) -> dict[str, A
     """Đang tìm nhanh trên bảng: ô số của màn không tính theo các dòng tìm thấy nên đã bỏ; đưa tổng các cột cộng được do code cộng để model khỏi tự cộng."""
     if view is None or not view.find or page.get("kind") != "table":
         return {}
+    if not is_complete(page):
+        return {"scope": f"CHỈ các dòng có chữ “{view.find}” trong phần đọc được; bảng có thể chưa đủ dòng nên KHÔNG đưa tổng, nói rõ như vậy."}
     return {"found_totals": column_totals(page), "scope": f"CHỈ các dòng có chữ “{view.find}” (ô tìm nhanh), không phải cả bảng: câu trả lời phải nói rõ phạm vi này. "
             "Cột không có trong found_totals thì KHÔNG tự cộng (giá trị có thể lặp qua nhiều dòng): nói chưa tính được."}
+
+
+def _summary_chart(page: dict[str, Any], ask: dict[str, Any], got: dict[str, Any]) -> dict[str, Any] | None:
+    """Phép tính ⇒ hình, đúng các con số trợ lý đọc: mỗi nhóm một thanh, hoặc mỗi dòng trong N dòng lớn nhất một thanh."""
+    if not ask["by"]:
+        if not is_complete(page):
+            return None
+        few = {**page, "rows": largest_rows(page, ask["of"], ask["top"]), "header": []}
+        chart = ui.chart_of(few, ask["of"])
+        return {**chart, "title": f"{chart['title']}: {len(few['rows'])} dòng lớn nhất"} if chart else None
+    groups = got.get("groups") or []
+    if len(groups) < 2:
+        return None
+    return ui.b_chart("hbar", [str(g["name"]) for g in groups], [ui.line(got["what"], [float(g["value"]) for g in groups])], title=f"{got['what']} theo {got['by']}", unit=got["unit"])
 
 
 # Hỏi MỘT CON SỐ ("bao nhiêu", "mấy", "tổng cộng") mà không xin xem danh sách ⇒ trả lời trong chat
@@ -462,11 +478,15 @@ class ToolRun:
                     args[k] = got
         new = open_view.merge(self.view, args)
         show, chart = args.get("show") is not False, str(args.get("chart") or "")
-        if show and open_view.same(new, self.view) and not (chart or WANTS_CHART.search(self.question)):   # không có gì đổi ⇒ nói thật, đừng để model báo "đã bỏ lọc"
+        of, by = str(args.get("calc_column") or chart), str(args.get("group_by") or "")
+        top = n if isinstance(n := args.get("top"), int) and n > 0 else 0
+        calc = str(args.get("calc") or "") or (("sum" if of else "count") if by or top else "")   # model chỉ nói cột cần vẽ + N ⇒ vẫn là phép tính trên đúng cột đó
+        ask = {"calc": calc, "of": of, "by": by, "top": top} if calc else None
+        if show and open_view.same(new, self.view) and not (chart or ask or WANTS_CHART.search(self.question)):   # không có gì đổi ⇒ nói thật, đừng để model báo "đã bỏ lọc"
             other = [t.title for t in self.view.others if t.view and args_summary(t.view.op, t.view.input, self.terms)]
             return {"status": "ok", "message": f"“{self.view.title}” vốn đã đúng như vậy, KHÔNG có gì thay đổi."
                                                 + (f" Thẻ đang có bộ lọc: {', '.join(other)}; nếu người dùng nói về thẻ đó thì gọi {open_view.SHOW} rồi lọc lại." if other else "")}
-        return await self.call(new.op, new.input, view=new, show=show, chart_by=chart)
+        return await self.call(new.op, new.input, view=new, show=show, chart_by=chart, ask=ask)
 
     async def _show_view(self, card: str) -> dict[str, Any]:
         assert self.view is not None
@@ -507,9 +527,9 @@ class ToolRun:
         return out
 
     async def call(self, op: registry.Op, args: dict[str, Any], ctx: RunContext[Any] | None = None, *, view: open_view.OpenView | None = None,
-                   show: bool = True, chart_by: str = "") -> dict[str, Any]:
+                   show: bool = True, chart_by: str = "", ask: dict[str, Any] | None = None) -> dict[str, Any]:
         """``view``: đọc chính bảng đang mở với bộ lọc / cách sắp mới; ``show`` ⇒ thẻ trả về mang ``into`` để app đổi đúng bảng đó tại chỗ;
-        ``chart_by``: cột số model chọn vẽ."""
+        ``chart_by``: cột số model chọn vẽ; ``ask``: phép tính trên mọi dòng của bảng (``table_rows.summarize``)."""
         await self.standing.check()   # Revoked ⇒ ra khỏi agent.run (_run_agent dừng lượt) — không chạy công cụ bằng quyền đã bị thu hồi
         if ctx is not None and ctx.tool_call_approved:
             # người đã xác nhận và lệnh ĐÃ chạy bằng quyền họ (decide) — trả đúng kết quả đó, không chạy lại
@@ -532,9 +552,11 @@ class ToolRun:
             r = await executor.query(self.agent, op.name, args, sort=view.sort if view else "", find=view.find if view else "")
             status, error = r.status, r.error
             paged = r.status == "ok" and isinstance(r.output, dict) and r.output.get("kind") in ("table", "detail", "card")   # truy vấn khác trả dữ liệu thô
-            chart = ui.chart_of(r.output, chart_by) if paged and (chart_by or WANTS_CHART.search(self.question)) else None   # người hỏi xin hình ⇒ code dựng từ chính bảng này
+            done = {"calculated": summarize(r.output, **ask)} if ask and paged and r.output.get("kind") == "table" else {}
+            draw = paged and (chart_by or WANTS_CHART.search(self.question))   # người hỏi xin hình ⇒ code dựng từ chính bảng này
+            chart = None if not draw else _summary_chart(r.output, ask, done["calculated"]) if ask and done and (ask["by"] or ask["top"]) else ui.chart_of(r.output, chart_by)
             if paged and chart is None and (not show or (view is not None and open_view.same(view, self.view))):   # chỉ đọc bảng đang mở: bảng đứng yên, không thêm thẻ
-                result = {"status": "ok", "data": compact(r.output), **_found(view, r.output), "view": "Người dùng KHÔNG thấy kết quả này, bảng trên màn GIỮ NGUYÊN; trả lời thẳng vào câu hỏi."}
+                result = {"status": "ok", "data": compact(r.output), **_found(view, r.output), **done, "view": "Người dùng KHÔNG thấy kết quả này, bảng trên màn GIỮ NGUYÊN; trả lời thẳng vào câu hỏi."}
             elif paged:
                 card_id = uuid.uuid4().hex
                 into = view if chart is None else None   # hình chỉ có trong thẻ trả lời (màn đọc lại truy vấn thì không có) ⇒ thẻ riêng, bảng đang mở đứng yên
@@ -559,7 +581,7 @@ class ToolRun:
                     self.held.append(card)
                 else:
                     await self._card(card)
-                result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output), **_found(view, r.output)}
+                result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output), **_found(view, r.output), **done}
                 if into is not None:
                     result["view"] = f"Bảng trên màn ĐÃ đổi: {hint or 'bỏ hết lọc'}. Nói một câu kết quả, không chép lại các dòng."
                 if drawn := [str(b.get("title") or "") for b in [*(r.output.get("header") or []), *(r.output.get("blocks") or [])] if b.get("type") == "chart"]:

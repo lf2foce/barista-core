@@ -1,11 +1,12 @@
 """THẺ ĐANG MỞ đi kèm câu hỏi (``agent/open_view.py``, 2.54): hỏi nối tiếp thì bảng đang mở đổi tại chỗ; hỏi việc khác thì vẫn làm việc khác; hỏi một con số
 thì bảng đứng yên. Cộng luật SẮP XẾP / TÌM NHANH chung cho bảng trên màn, trợ lý và tệp Excel (``kernel.table_rows``)."""
 
+from decimal import Decimal
 from typing import Any
 
 from barista.agent import chat, open_view
 from barista.kernel import executor, ui
-from barista.kernel.table_rows import column_totals, find_rows, sort_rows
+from barista.kernel.table_rows import column_totals, find_rows, is_complete, sort_rows, summarize
 from tests.conftest import Who
 from tests.standin import helpers
 from tests.test_assistant import Scripted, call
@@ -212,3 +213,79 @@ async def test_sorting_happens_before_the_page_is_cut(who: Who) -> None:
     r = await executor.query(sale, "orderdesk.list", {"line": "TV"}, page=ui.Paging(0, 1), sort="-amount_vnd")
     full = await executor.query(sale, "orderdesk.list", {"line": "TV"})
     assert r.output["rows"][0]["amount_vnd"] == max(x["amount_vnd"] for x in full.output["rows"]) and r.output["paging"]["total"] == len(full.output["rows"])
+
+
+def _dues(**over: Any) -> dict[str, Any]:
+    rows = [{"id": str(i), "party": p, "deal": d, "left": n, "price": 900} for i, (p, d, n) in
+            enumerate([("An", "D1", 50), ("An", "D1", 10), ("Bình", "D2", 20), ("Chi", "D3", 15), (None, "D4", 5)])]
+    return {**ui.table(rows, [ui.col("party", "Đối tác"), ui.col("deal", "Mã"), ui.col("left", "Còn lại", "money", total=True), ui.col("price", "Giá trị", "money")], limit=100), **over}
+
+
+def test_sums_shares_and_distinct_counts_cover_every_row() -> None:
+    page = _dues()
+    assert summarize(page, "distinct", "deal")["total"] == 4 and summarize(page, "count")["total"] == 5
+    top = summarize(page, "sum", "left", "party", 2)
+    assert [(g["name"], g["value"], g["share_pct"]) for g in top["groups"]] == [("An", 60, 60.0), ("Bình", 20, 20.0), ("Khác (2 nhóm)", 20, 20.0)]
+    assert top["total"] == 100 and top["top"] == {"count": 2, "value": 80, "share_pct": 80.0}             # mẫu số là CẢ kết quả, không phải phần đang hiện
+    assert summarize(page, "sum", "left", top=1)["top"] == {"count": 1, "value": 50, "share_pct": 50.0}   # một DÒNG lớn nhất, khác một NHÓM lớn nhất
+    assert all(g["share_pct"] is None for g in summarize(page, "distinct", "deal", "party")["groups"])
+    assert summarize({**page, "rows": []}, "count")["error"]
+
+
+def test_a_number_that_cannot_be_trusted_is_refused() -> None:
+    page = _dues()
+    assert "không cộng được" in summarize(page, "sum", "price")["error"]                                  # giá trị lặp qua nhiều dòng
+    assert "avg" in summarize(page, "avg", "left")["error"]
+    assert "không có cột" in summarize(page, "sum", "left", "la")["error"]
+    cut = {**page, "rows": page["rows"][:2]}                                                              # một trang: có tổng thật nhưng thiếu dòng
+    assert is_complete(page) and not is_complete(cut) and "đủ dòng" in summarize(cut, "count")["error"]
+    page["rows"][0]["left"] = "•••"
+    assert "không phải số" in summarize(page, "sum", "left")["error"]
+
+
+async def test_the_server_does_the_sums_on_the_open_table(who: Who) -> None:
+    sale = await who("sale1")
+    for n in (1, 2, 3):
+        await helpers.order(who, owner="sale1", line="LD", amount=n * 1_000_000)
+    ask = {"calc": "sum", "calc_column": "amount_vnd", "top": 1}
+    events, model = await _ask(sale, "đơn lớn nhất chiếm bao nhiêu phần trăm?", [[call(open_view.FILTER, show=True, **ask)], "Đây ạ."], _working())
+    got = model.returns[0]["calculated"]
+    assert not _cards(events) and got["rows"] == model.returns[0]["data"]["total_rows"]                    # bảng đứng yên, tính trên mọi dòng
+    assert got["top"]["share_pct"] == round(100 * got["top"]["value"] / got["total"], 1)
+    events, model = await _ask(sale, "vẽ biểu đồ theo mã đơn", [[call(open_view.FILTER, show=False, calc="sum", calc_column="amount_vnd", group_by="code", top=2)], "Đây ạ."], _working())
+    chart = _cards(events)[0]["page"]["header"][-1]
+    assert chart["series"][0]["values"] == [g["value"] for g in model.returns[0]["calculated"]["groups"]]  # hình và lời đọc cùng một phép tính
+
+
+def test_top_n_is_counted_in_full_even_when_fewer_groups_are_listed() -> None:
+    def groups(n: int) -> dict[str, Any]:
+        return ui.table([{"id": str(i), "g": f"N{i}", "v": i} for i in range(1, n + 1)], [ui.col("g", "Nhóm"), ui.col("v", "Số", "number", total=True)], limit=500)
+
+    got = summarize(groups(30), "sum", "v", "g", 20)
+    assert got["top"] == {"count": 20, "value": 410, "share_pct": 88.2} and len(got["groups"]) == 21     # 20 nhóm + "Khác"
+    assert summarize(groups(30), "sum", "v", "g", 50)["top"] == {"count": 30, "value": 465, "share_pct": 100.0}   # N phủ hết vẫn có tổng
+    wide = summarize(groups(100), "sum", "v", "g", 50)
+    assert wide["top"]["value"] == sum(range(51, 101)) and len(wide["groups"]) == 37                      # kể tên ít hơn, tính vẫn đủ 50
+    plain = summarize(groups(30), "sum", "v", "g")
+    assert len(plain["groups"]) == 13 and "top" not in plain and sum(g["value"] for g in plain["groups"]) == plain["total"]
+
+
+def test_searching_a_partial_table_never_makes_it_complete() -> None:
+    full = ui.table([{"id": str(i), "g": "khớp"} for i in range(30)], [ui.col("g", "Nhóm")], limit=100)
+    assert is_complete(find_rows(full, "khớp")) and not is_complete(find_rows({**full, "rows": full["rows"][:5]}, "khớp"))
+
+
+def test_decimal_cells_are_added_exactly() -> None:
+    for a, b in ((1.5, 2.5), ("1.5", "2.5"), (Decimal("1.5"), 2.5)):                                     # ô lẻ: float, chữ (đã qua JSON), Decimal
+        page = ui.table([{"id": "1", "v": a}, {"id": "2", "v": b}, {"id": "3", "v": None}], [ui.col("v", "Giờ", "number", total=True)], limit=9)
+        assert summarize(page, "sum", "v")["total"] == 4 and column_totals(page) == {"Giờ": 4}
+
+
+async def test_a_chart_of_the_largest_rows_draws_only_those_rows(who: Who) -> None:
+    sale = await who("sale1")
+    for n in range(1, 6):
+        await helpers.order(who, owner="sale1", line="LD", amount=n * 1_000_000)
+    for args in ({"calc": "sum", "calc_column": "amount_vnd"}, {"chart": "amount_vnd"}):                   # model có khi chỉ nói cột cần vẽ + N
+        events, _model = await _ask(sale, "vẽ biểu đồ 3 đơn lớn nhất", [[call(open_view.FILTER, show=True, top=3, **args)], "Đây ạ."], _working())
+        page = _cards(events)[0]["page"]
+        assert page["header"][-1]["series"][0]["values"] == sorted((r["amount_vnd"] for r in page["rows"]), reverse=True)[:3]

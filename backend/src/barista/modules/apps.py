@@ -18,7 +18,6 @@ import logging
 import re
 import time
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Any, Literal, LiteralString, cast
 from uuid import UUID
 
@@ -47,6 +46,16 @@ from barista.db import db
 from barista.kernel import company_settings, datasets, executor, registry
 from barista.kernel.findings import money_text
 from barista.kernel.screens import assemble
+from barista.kernel.table_rows import (
+    chart_unit,
+    columns_of,
+    group_axis,
+    is_complete,
+    measure_rows,
+    month_label,
+    time_axis,
+    time_key,
+)
 
 m = Module("apps", "App của tôi", pack="base")
 
@@ -452,17 +461,8 @@ def _table(out: dict[str, Any]) -> dict[str, Any]:
     raise BlockError("nguồn không có bảng dòng")
 
 
-def _complete(page: dict[str, Any]) -> bool:
-    """Biết chắc nguồn trả ĐỦ dòng — chỉ khi đó mới đếm / cộng / vẽ từ các dòng."""
-    return "total" in page
-
-
-def _cols(page: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {c["key"]: c for c in page.get("columns") or []}
-
-
 def _known(page: dict[str, Any], keys: list[str], what: str) -> None:
-    cols = _cols(page)
+    cols = columns_of(page)
     row_keys = set((page.get("rows") or [{}])[0]) if page.get("rows") else set()
     bad = [k for k in keys if k not in cols and k not in row_keys and k != page.get("row_key")]
     if bad:
@@ -478,32 +478,17 @@ def _filtered(page: dict[str, Any], where: dict[str, list[Any]]) -> list[dict[st
     return rows
 
 
-def _number(v: Any) -> int | float | Decimal | None:
-    return v if isinstance(v, int | float | Decimal) and not isinstance(v, bool) else None
-
-
 def _measure_col(b: Block, page: dict[str, Any]) -> str | None:
     """Cột được cộng (None = đếm dòng). Khoá chỉ số của tập dữ liệu = cột của bảng nhóm."""
-    if b.measure == "count" and "count" not in _cols(page):
+    if b.measure == "count" and "count" not in columns_of(page):
         return None
     col = b.measure[4:] if b.measure.startswith("sum:") else b.measure
     _known(page, [col], "cột / chỉ số")
     return col
 
 
-def _measure(col: str | None, page: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[Any, str]:
-    if col is None:
-        return len(rows), "number"
-    meta = _cols(page).get(col, {})
-    if meta.get("ratio"):   # tỷ lệ (0220): không cộng — nhóm đúng một dòng thì lấy giá trị đó, gộp nhiều dòng thì không đo được (trống)
-        return (rows[0].get(col) if len(rows) == 1 else None), meta.get("format") or "number"
-    total = sum((n for r in rows if (n := _number(r.get(col))) is not None), Decimal(0))
-    fmt = "money" if _cols(page).get(col, {}).get("format") == "money" else "number"
-    return (int(total) if total == int(total) else float(total)), fmt
-
-
 def _aggregate_guard(page: dict[str, Any]) -> None:
-    if not _complete(page):
+    if not is_complete(page):
         raise BlockError("nguồn không cho biết đã trả đủ dòng (có thể đã cắt) — đếm / cộng / vẽ từ đó sẽ thiếu mà tưởng đủ; dùng tập dữ liệu "
                          "(apps__datasets) hoặc ô số sẵn có của nguồn (source_kpis)")
 
@@ -521,41 +506,6 @@ def _row_action(p: Any, a: RowAction, page: dict[str, Any], strict: bool) -> dic
             "style": a.style, "importable": False}
 
 
-def _month_label(k: str) -> str:
-    y, _, mo = k.partition("-")
-    return f"T{int(mo)}/{y}" if y.isdigit() and mo.isdigit() else (k or "—")
-
-
-def _time(k: str) -> tuple[str, str, str] | None:
-    """Khoá tháng / ngày ("2026-12", "12/2026", "2026-12-24") ⇒ khoá xếp theo thời gian; không phải thời gian ⇒ None."""
-    if x := re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2}))?", k):
-        return x[1], x[2], x[3] or ""
-    x = re.fullmatch(r"(\d{1,2})/(\d{4})", k)
-    return (x[2], x[1].zfill(2), "") if x else None
-
-
-def _on_time(page: dict[str, Any], key: str, groups: Any) -> bool:
-    """Trục là THỜI GIAN: tập dữ liệu khai thứ tự, hoặc mọi nhãn của bảng là tháng / ngày (bảng dòng tiền ghi "12/2026")."""
-    keys = [k for k in groups if k]
-    return _cols(page).get(key, {}).get("order") == "asc" or (bool(keys) and all(_time(k) for k in keys))
-
-
-def _axis(page: dict[str, Any], key: str, groups: dict[str, Any], values: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """(khoá theo thứ tự, nhãn) của một trục: cột tháng ⇒ thời gian tăng dần; cột badge ⇒ thứ tự nhãn; còn lại ⇒ lớn trước."""
-    col = _cols(page).get(key, {})
-    names = col.get("labels") or {}
-    if _on_time(page, key, groups):
-        order = sorted(groups, key=lambda k: _time(k) or ("", "", ""))
-        return order, [_month_label(k) for k in order]
-    order = [k for k in names if k in groups] + [k for k in sorted(groups, key=lambda k: -float(values.get(k) or 0)) if k not in names]   # trống (tỷ lệ không đo được) xếp như 0
-    return order, [names.get(k, k or "—") for k in order]
-
-
-def _unit(fmt: str) -> str:
-    """Đơn vị trục của biểu đồ theo định dạng chỉ số: tiền ⇒ vnd, tỷ lệ (0220) ⇒ pct (app in “%”), còn lại ⇒ số đếm."""
-    return {"money": "vnd", "percent": "pct"}.get(fmt, "count")
-
-
 def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     by = b.by or ""
     if not by:
@@ -565,10 +515,10 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         groups.setdefault(str(r.get(by)) if r.get(by) is not None else "", []).append(r)
-    totals = {k: _measure(col, page, rs)[0] for k, rs in groups.items()}
-    fmt = _measure(col, page, rows)[1]
-    order, labels = _axis(page, by, groups, totals)
-    ordered = _on_time(page, by, groups)
+    totals = {k: measure_rows(col, page, rs)[0] for k, rs in groups.items()}
+    fmt = measure_rows(col, page, rows)[1]
+    order, labels = group_axis(page, by, groups, totals)
+    ordered = time_axis(page, by, groups)
     rest = order[MAX_GROUPS:] if not ordered else []
     order = order[:len(order) - len(rest)] if rest else order
     labels = labels[:len(order)] + (["Khác"] if rest else [])
@@ -577,8 +527,8 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         splits: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             splits.setdefault(str(r.get(b.split) or ""), []).append(r)
-        s_tot = {k: _measure(col, page, rs)[0] for k, rs in splits.items()}
-        s_order, s_labels = _axis(page, b.split, splits, s_tot)
+        s_tot = {k: measure_rows(col, page, rs)[0] for k, rs in splits.items()}
+        s_order, s_labels = group_axis(page, b.split, splits, s_tot)
         tones = ("blue", "green", "orange", "purple", "teal", "red")
         # quá MAX_SERIES chuỗi ⇒ phần còn lại GỘP thành "Khác" (chỉ số cộng được) — không bỏ im lặng một chuỗi nào
         keep = s_order if len(s_order) <= MAX_SERIES else s_order[:MAX_SERIES - 1]
@@ -587,14 +537,14 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         if len(keep) < len(s_order):
             buckets.append((set(s_order[len(keep):]), "Khác"))
         for i, (keys, label) in enumerate(buckets):
-            vals = [_measure(col, page, [r for r in groups[k] if str(r.get(b.split) or "") in keys])[0] for k in order]
+            vals = [measure_rows(col, page, [r for r in groups[k] if str(r.get(b.split) or "") in keys])[0] for k in order]
             if rest:
-                vals.append(_measure(col, page, [r for k in rest for r in groups[k] if str(r.get(b.split) or "") in keys])[0])
+                vals.append(measure_rows(col, page, [r for k in rest for r in groups[k] if str(r.get(b.split) or "") in keys])[0])
             series.append(ui.line(label, vals, tones[i % len(tones)]))
     else:
-        vals = [totals[k] for k in order] + ([_measure(col, page, [r for k in rest for r in groups[k]])[0]] if rest else [])   # "Khác": gộp DÒNG rồi tính (tỷ lệ ⇒ trống), không cộng các tổng
+        vals = [totals[k] for k in order] + ([measure_rows(col, page, [r for k in rest for r in groups[k]])[0]] if rest else [])   # "Khác": gộp DÒNG rồi tính (tỷ lệ ⇒ trống), không cộng các tổng
         series.append(ui.line(b.title or "Số", vals))
-    unit = _unit(fmt)
+    unit = chart_unit(fmt)
     pick = (b.filter_param, order + ([""] * (len(labels) - len(order)))) if b.filter_param else None   # nhóm "Khác" bấm vào ⇒ bỏ lọc
     if b.chart in ("combo", "scatter"):
         if b.split:
@@ -602,10 +552,10 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         if not b.measure2:
             raise BlockError(f"biểu đồ {b.chart} cần chỉ số thứ hai (measure2)")
         col2 = _measure_col(b.model_copy(update={"measure": b.measure2}), page)
-        tot2 = {k: _measure(col2, page, rs)[0] for k, rs in groups.items()}
-        fmt2 = _measure(col2, page, rows)[1]
+        tot2 = {k: measure_rows(col2, page, rs)[0] for k, rs in groups.items()}
+        fmt2 = measure_rows(col2, page, rows)[1]
         vals2 = [tot2[k] for k in order] + ([sum(tot2[k] for k in rest)] if rest else [])
-        unit2 = _unit(fmt2)
+        unit2 = chart_unit(fmt2)
         name2 = _measure_label(page, b.measure2)
         if b.chart == "combo":
             # cùng đơn vị ⇒ chung một trục (hai trục tiền khác thang làm hai con số trông bằng nhau); nhóm không phải thời gian ⇒ chỉ chấm điểm,
@@ -624,21 +574,21 @@ def _chart(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
 def _measure_label(page: dict[str, Any], measure: str) -> str:
     """Nhãn người đọc của một chỉ số ("count" ⇒ "Số dòng"; "sum:cột" ⇒ nhãn cột; khoá chỉ số tập dữ liệu ⇒ nhãn cột cùng khoá)."""
     key = measure.split(":", 1)[1] if measure.startswith("sum:") else measure
-    return "Số dòng" if measure == "count" else str(_cols(page).get(key, {}).get("label") or key)
+    return "Số dòng" if measure == "count" else str(columns_of(page).get(key, {}).get("label") or key)
 
 
 def _say(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
     """Điều đáng nói nhất của một khối, bằng lời, tính từ CHÍNH các dòng đang vẽ (không model, không đoán): (độ quan trọng, sắc thái, câu).
     Tiền âm theo tháng · tháng trọn vẹn gần nhất so với tháng trước nó · nhóm chiếm phần lớn nhất. Không đủ dữ kiện ⇒ không nói."""
-    cols = _cols(page)
+    cols = columns_of(page)
     by = b.by if b.kind == "chart" else next(iter(cols), "")
     if b.kind not in ("chart", "table") or not by or not rows:
         return []
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         groups.setdefault(str(r.get(by)) if r.get(by) is not None else "", []).append(r)
-    order, names = _axis(page, by, groups, {})
-    on_time = _on_time(page, by, groups)
+    order, names = group_axis(page, by, groups, {})
+    on_time = time_axis(page, by, groups)
     if b.kind == "chart":
         keys = [c for c in (_measure_col(b.model_copy(update={"measure": x}), page) for x in (b.measure2, b.measure) if x) if c]
     else:
@@ -646,7 +596,7 @@ def _say(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> list[tup
     out: list[tuple[int, str, str]] = []
     for key in keys:
         label, ratio = cols.get(key, {}).get("label") or key, bool(cols.get(key, {}).get("ratio"))
-        vals = [_measure(key, page, groups[k])[0] for k in order]
+        vals = [measure_rows(key, page, groups[k])[0] for k in order]
         nums = [(n, v) for n, v in zip(names, vals, strict=True) if v is not None]
         money = cols.get(key, {}).get("format") == "money"
         if on_time:
@@ -655,7 +605,7 @@ def _say(b: Block, page: dict[str, Any], rows: list[dict[str, Any]]) -> list[tup
                 out.append((3, "bad", f"{label} âm, thấp nhất −{money_text(-low[1])} vào {low[0].removeprefix('T')}."))
                 break
             this = today().strftime("%Y-%m")
-            done = [(n, v) for k, n, v in zip(order, names, vals, strict=True) if v is not None and (t := _time(k)) and f"{t[0]}-{t[1]}" < this and not t[2]]
+            done = [(n, v) for k, n, v in zip(order, names, vals, strict=True) if v is not None and (t := time_key(k)) and f"{t[0]}-{t[1]}" < this and not t[2]]
             if not ratio and len(done) >= 2 and done[-2][1] > 0 and (step := round(100 * (done[-1][1] / done[-2][1] - 1))):
                 out.append((2, "", f"{label} {done[-1][0]} {'cao' if step > 0 else 'thấp'} hơn {done[-2][0]} {abs(step)}%."))
         elif not ratio and len(nums) >= 2 and all(v >= 0 for _, v in nums) and (total := sum(v for _, v in nums)) > 0:
@@ -740,7 +690,7 @@ async def _block_body(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], c
             return ui.b_kpis([{**hit, "label": b.title or hit["label"]}]), None
         _aggregate_guard(page)
         col = _measure_col(b, page)
-        value, fmt = _measure(col, page, rows)
+        value, fmt = measure_rows(col, page, rows)
         drill = ui.drill(name, inp, sum=col) if not b.where and out.get("kind") == "table" else None
         return ui.b_kpis([ui.kpi(b.title or page.get("title") or "Số dòng", value, fmt, drill=drill)]), None
     if b.kind == "chart":
@@ -767,18 +717,18 @@ async def _block_body(ctx: Ctx, b: Block, spec: AppSpec, vals: dict[str, Any], c
         except TypeError:
             present.sort(key=lambda r: str(r[k]), reverse=desc)
         rows = present + [r for r in rows if r.get(k) is None]
-    cols = _cols(page)
+    cols = columns_of(page)
     columns = [{**cols[k], "label": b.labels.get(k, cols[k]["label"])} if k in cols else ui.col(k, b.labels.get(k, k)) for k in keys]
     shown = rows[:b.rows]
     notes = [page["note"]] if ds is not None and page.get("note") else []
     seen["say"] = _say(b, page, rows)
-    if not _complete(page) and len(rows) >= MAYBE_CUT:   # nguồn ít dòng mà không khai trần thì là đủ, không doạ người xem
+    if not is_complete(page) and len(rows) >= MAYBE_CUT:   # nguồn ít dòng mà không khai trần thì là đủ, không doạ người xem
         notes.append("Nguồn có thể đã cắt bớt — mở đủ nguồn để xem hết.")
     elif len(rows) > len(shown):
         notes.append(f"Đang hiện {len(shown)}/{len(rows)} dòng.")
     t = ui.table(shown, columns, title=b.title, empty=page.get("empty") or "Không có dòng nào", row_key=page.get("row_key") or "id",
                  note=" ".join(notes))
-    if _complete(page):
+    if is_complete(page):
         t["total"] = len(rows)
     acts = [x for a in b.row_actions if (x := _row_action(ctx.p, a, page, strict))]
     if acts:
@@ -1107,7 +1057,7 @@ async def _source_desc(ctx: Ctx, query: str, given: dict[str, Any]) -> dict[str,
     except BlockError:
         page = None
     if page is not None:
-        desc |= {"complete": _complete(page), "row_count": len(page.get("rows") or []), "row_key": page.get("row_key") or "id",
+        desc |= {"complete": is_complete(page), "row_count": len(page.get("rows") or []), "row_key": page.get("row_key") or "id",
                  "columns": [{k: c[k] for k in ("key", "label", "format", "labels") if k in c} for c in page.get("columns") or []],
                  "row_fields": sorted(set((page.get("rows") or [{}])[0])) if page.get("rows") else []}
     declared = [s for w in assemble() for s in w.screens if s.query == query]
@@ -1578,7 +1528,7 @@ async def dim_values(ctx: Ctx, inp: DimValuesIn) -> list[dict[str, Any]]:
     except BlockError as e:
         raise Invalid(str(e)) from None
     vals = [x[inp.dim] for x in page.get("rows") or [] if x.get(inp.dim) not in (None, "")]
-    return executor.jsonable([{"value": v, "label": _month_label(str(v)) if d.month else str(v)} for v in vals[:DIM_VALUES]])
+    return executor.jsonable([{"value": v, "label": month_label(str(v)) if d.month else str(v)} for v in vals[:DIM_VALUES]])
 
 
 class PreviewIn(DesignIn):

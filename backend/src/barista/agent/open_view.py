@@ -20,7 +20,7 @@ from barista.kernel.text import fold
 FILTER = "view__filter"
 SHOW = "view__show"
 INPUT_CHARS = 1200        # bộ lọc dài hơn mức này ⇒ bỏ ngữ cảnh (không cắt giữa chừng thành bộ lọc khác)
-RESERVED = ("sort_by", "sort_desc", "clear", "show", "chart")
+RESERVED = ("sort_by", "sort_desc", "clear", "show", "chart", "calc", "calc_column", "group_by", "top")
 _KEY = re.compile(r"[a-z0-9_]{1,60}")
 
 
@@ -111,6 +111,12 @@ def filter_schema(v: OpenView, schema: dict[str, Any]) -> dict[str, Any]:
         props["sort_desc"] = {"type": "boolean", "description": "true = lớn nhất / mới nhất trước"}
         props["chart"] = {"type": "string", "enum": [k for k, _ in v.columns],
                           "description": "CHỈ khi người dùng xin biểu đồ: cột SỐ cần vẽ, đúng con số họ hỏi (hỏi khoản còn nợ thì cột còn phải thu, không phải cột tổng)"}
+        cols = [k for k, _ in v.columns]
+        props["calc"] = {"type": "string", "enum": ["count", "distinct", "sum"], "description": "Máy chủ tính trên MỌI dòng sau khi lọc: count = đếm dòng; distinct = đếm giá trị KHÔNG TRÙNG; sum = cộng. "
+                                                                                       "Dùng cho mọi câu tổng, tỷ trọng, nhóm, không trùng; không tự tính từ các dòng đọc được"}
+        props["calc_column"] = {"type": "string", "enum": cols, "description": "Cột cho distinct / sum"}
+        props["group_by"] = {"type": "string", "enum": cols, "description": "Chia kết quả theo cột này (mỗi nhóm kèm % của tổng)"}
+        props["top"] = {"type": "integer", "description": "N nhóm lớn nhất; không có group_by = N DÒNG lớn nhất. Trả kèm % của cả kết quả đang lọc"}
     if keys:
         props["clear"] = {"type": "array", "items": {"type": "string", "enum": [*keys, "*"]}, "description": "Ô lọc cần BỎ; [\"*\"] = bỏ hết lọc" + ("; find = chữ đang tìm nhanh, bỏ khi nó không còn hợp với điều người dùng hỏi" if v.find else "")}
     props["show"] = {"type": "boolean", "description": "true = đổi bảng người dùng đang xem. false = chỉ đọc để trả lời một con số hoặc lấy mã dòng, bảng đứng yên"}
