@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, MessageSquarePlus,
+  ArrowUpRight, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileText, FolderOpen, History, LockKeyhole, MessageSquarePlus,
   RotateCcw, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { api, composeStream, type ComposeTurnBody } from "@/lib/api";
@@ -10,16 +10,17 @@ import { saveBlob } from "@/lib/download";
 import { newKey } from "@/lib/idempotency";
 import { applyComposeEvent, currentOverflow, groupSteps, liveTurn, overflowActions, pickDocs, retryTarget, startBody, type LiveStep, type LiveTurn } from "@/lib/composer";
 import { datetime, text as jsonText } from "@/lib/format";
-import type { ComposerData, ComposerKind, ComposerOverflowBlock, ComposerOverflowPage, ComposerTurn, Input, Option } from "@/lib/types";
+import type { ComposerData, ComposerItem, ComposerKind, ComposerOverflowBlock, ComposerOverflowPage, ComposerTurn, Input, Option } from "@/lib/types";
 import { actionClass } from "@/components/primitives";
 import { useDesk } from "@/components/desk/desk-context";
 import { useFrameActions } from "@/components/desk/frame-context";
 import { useFullFrame } from "@/components/desk/full-frame";
-import { HeaderGroup, Orb, PANE_HEADER, pillBtn, RailToggle } from "@/components/desk/column";
+import { HeaderGroup, PANE_HEADER, pillBtn, RailToggle } from "@/components/desk/column";
 import { DictateMic } from "@/components/desk/dictate-mic";
-import { COMPOSER_PILL, COMPOSER_TEXT, SendStopButton } from "@/components/desk/send-button";
+import { SendStopButton } from "@/components/desk/send-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { PublicationHome } from "./publication-home";
 import { ComposerPaper } from "./composer-paper";
 import { ShareDialog } from "./share-dialog";
 
@@ -43,13 +44,14 @@ async function loadComposer(query: string, sid: string): Promise<ComposerData | 
 export type KbRef = { id: string; title: string; shelf: string };
 
 /**
- * Ấn phẩm kiểu Data Analyst Artifact Canvas (phenau_v3):
+ * Studio Ấn phẩm
  * - Trái = hội thoại tự nhiên + thư viện tài liệu gần đây + chọn loại / hồ sơ / kho tài liệu gọn trên ô nhập;
- * - Phải = Artifact Canvas trượt ra khi có ấn phẩm (đầu 56px tối giản + tờ giấy trắng hoặc bộ slide 16:9).
+ * - Phải = mẫu gợi ý, bản tạm theo luồng, rồi bản đã lưu có thể chỉnh từng đoạn.
  */
 export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () => void }) {
   const desk = useDesk();
   const [doc, setDoc] = useState(block);
+  const [question, setQuestion] = useState<{ brief: string; text: string } | null>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [sharing, setSharing] = useState(false);
   const [local, setLocal] = useState<{ user: LiveTurn; error: string } | null>(null);
@@ -59,9 +61,10 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   const [kindLocked, setKindLocked] = useState(false);
   const [kbRef, setKbRef] = useState<KbRef | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [target, setTarget] = useState<ComposerItem | null>(null);
   const [draftOpen, setDraftOpen] = useState(block.blocks.length > 0);
   const [view, setView] = useState<"chat" | "draft">(block.blocks.length > 0 ? "draft" : "chat");
-  const [pct, setPct] = useState(58);
+  const [pct, setPct] = useState(67);
   const row = useRef<HTMLDivElement>(null);
   const full = useFullFrame();
   const c = doc.commands;
@@ -72,14 +75,16 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   if (seen !== block) {
     setSeen(block);
     setDoc(block);
+    setTarget(null);
+    setQuestion(null);
     setLocal(null);
   }
 
-  const hasDraft = doc.blocks.length > 0 || (!!live && (live.data.length > 0 || !!live.blocks));
+  const hasDraft = doc.blocks.length > 0 || (!!live && (live.data.length > 0 || live.preview.length > 0 || !!live.blocks));
   const [hadDraft, setHadDraft] = useState(hasDraft);
   if (hasDraft !== hadDraft) {
     setHadDraft(hasDraft);
-    if (hasDraft) setDraftOpen(true);
+    if (hasDraft) { setDraftOpen(true); if (live) setView("draft"); }
     else setView("chat");
   }
   const [sess, setSess] = useState(doc.session_id);
@@ -93,7 +98,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
     if (!sid || !viewQuery) return;
     try {
       const next = await loadComposer(viewQuery, sid);
-      if (next) setDoc(next);
+      if (next) { setTarget(null); setDoc(next); }
     } catch (e) {
       desk.show(e instanceof Error ? e.message : "Không tải được ấn phẩm", true);
     }
@@ -117,10 +122,19 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
       ? { session_id: sid, instruction: raw, block: opts.block ?? "", mode: opts.mode ?? "rewrite", retry: !!opts.retry }
       : startBody(raw, opts.kind ?? (kindLocked ? kind : null), kbRef ? [kbRef.id] : []);
     let turn = liveTurn(raw, opts.block ?? "", opts.mode ?? "");
+    setQuestion(null);
     setLocal(null);
+    setTarget(null);
     setLive(turn);
+    setDraftOpen(true);
     try {
       for await (const ev of composeStream(body, doc.stream)) {
+        if (!sid && ev.type === "question" && ev.text) {
+          setQuestion({ brief: raw, text: ev.text });
+          setLive(null);
+          setDraftOpen(false);
+          return;
+        }
         turn = applyComposeEvent(turn, ev);
         setLive(turn);
       }
@@ -203,13 +217,17 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
 
   async function open(id: string) {
     if (id === doc.session_id || live) return;
+    setQuestion(null);
     setLocal(null);
     await reload(id);
   }
 
   function fresh() {
     if (live) return;
+    setQuestion(null);
     setLocal(null);
+    recipe.clear();
+    setTarget(null);
     setKindLocked(false);
     setKind(doc.default_kind);
     setKbRef(null);
@@ -228,31 +246,27 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
   }
 
   const recipe = useRecipe(doc, kind, !!live, (sid) => void reload(sid));
-  const panes = hasDraft && draftOpen;
+  const preparing = !!live && !hasDraft;
+  const panes = (hasDraft && draftOpen) || preparing;
   const showDraft = () => { setView("draft"); setDraftOpen(true); };
   const onView = (v: "chat" | "draft") => (v === "draft" ? showDraft() : setView("chat"));
   const newData = !!live && live.data.length > 0 && !live.blocks;
   const tabs = (where: "chat" | "draft") => (hasDraft ? <ViewTabs id={tabsId} where={where} view={view} onView={onView} fresh={newData} /> : null);
   const docs = <HistoryMenu doc={doc} disabled={!!live} onOpen={open} onNew={fresh} onDelete={remove} />;
-  const title = live?.blocks ? live.title || doc.title : doc.session_id ? doc.title : "Ấn phẩm mới";
+  const title = (live?.block ? "" : live?.title) || (doc.session_id ? doc.title : "Ấn phẩm mới");
   const frameActions = useFrameActions();
+  const home = !doc.session_id && !live && !local && !hasDraft;
 
   return (
-    <div ref={row} className={cn("@container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
+    <div ref={row} className={cn("pub-studio @container relative flex min-h-0 flex-1", full ? "" : "min-h-[min(75vh,680px)] overflow-hidden rounded-xl border border-hairline")}
          style={{ "--draft": `${100 - pct}%` } as React.CSSProperties}>
       <section id={`${tabsId}-panel-chat`} role={hasDraft ? "tabpanel" : undefined}
-               className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background", panes && "@3xl:flex-none @3xl:basis-(--draft)",
-                             hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label="Trò chuyện với AI">
+               className={cn("pub-chat flex min-h-0 min-w-0 flex-1 flex-col bg-background", panes && "@3xl:flex-none @3xl:basis-(--draft)",
+                             hasDraft && view === "draft" && "@max-3xl:hidden")} aria-label={home ? "Tạo ấn phẩm" : "Trò chuyện với AI"}>
         <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
-          <Orb busy={!!live} size={34} />
-          <div className="min-w-0 flex-1">
-            <h1 className="t16 truncate">Ấn phẩm</h1>
-            <p className="t12 flex items-center gap-1.5 text-muted-foreground">
-              <span className={cn("size-[7px] shrink-0 rounded-full", live ? "bg-primary" : "bg-ok")} />
-              <span className="truncate">{live ? "đang soạn…" : doc.session_id ? title : "Số liệu đúng quyền · bản in tức thì"}</span>
-            </p>
-          </div>
+          <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span>
+          <h1 className="t16 min-w-0 flex-1 truncate">Ấn phẩm</h1>
           <HeaderGroup>
             {docs}
             {hasDraft && !draftOpen ? (
@@ -260,31 +274,38 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
                 <FileText className="size-4" />
               </button>
             ) : null}
-            <button type="button" className={pillBtn} onClick={fresh} disabled={!!live} aria-label="Ấn phẩm mới" title="Ấn phẩm mới">
+            {!home && <button type="button" className={pillBtn} onClick={fresh} disabled={!!live} aria-label="Ấn phẩm mới" title="Ấn phẩm mới">
               <MessageSquarePlus className="size-4" />
-            </button>
+            </button>}
           </HeaderGroup>
           {frameActions}
         </header>
         {tabs("chat")}
-        <Conversation
-          doc={doc} live={live} local={local} showDraft={hasDraft ? showDraft : undefined} draftOpen={draftOpen}
+        {!home && <Conversation
+          doc={doc} live={live} local={local} showDraft={hasDraft ? showDraft : undefined}
           onRetry={(t, retry) => void send(t.text, { block: t.block, mode: t.mode, retry })}
-          onExample={(k) => { setKind(k.key); setKindLocked(true); void send(k.example, { kind: k.key }); }}
-          onOpenHistory={(id) => void open(id)}
           onContinue={() => void send(CONTINUE)}
           onFit={(b) => { if (b.action) void send(b.action.input.instruction, { block: b.action.input.block, mode: b.action.input.mode }); }}
-        />
-        <ChatInput
+        />}
+        <ChatInput question={question} key={doc.session_id || (home ? "new" : "sending")} home={home} onOpenHistory={(id) => void open(id)}
           doc={doc} hasDraft={hasDraft} kinds={doc.kinds} kind={kind} kindLocked={kindLocked}
           setKind={(k) => { setKind(k); setKindLocked(true); }}
           autoKind={() => { setKind(doc.default_kind); setKindLocked(false); }}
           recipe={recipe} kbRef={kbRef} setKbRef={setKbRef}
           running={!!live} stopping={stopping} canStop={!!live?.sessionId}
-          onSend={(t) => void send(t)} onStop={() => void stop()}
+          target={target} unselect={() => setTarget(null)}
+          onSend={(t) => void send(t, target ? { block: target.id, mode: "rewrite" } : {})} onStop={() => void stop()}
         />
       </section>
 
+      {preparing && (
+        <aside className="pub-wait hidden @3xl:grid" aria-label="Đang chuẩn bị bản xem">
+          <div><span>{doc.kinds.find(k => k.key === kind && kindLocked)?.label || "Bản nháp"}</span>
+            <h2>{live.status || "Đang soạn ấn phẩm…"}</h2>
+            <i/><i/><i/><i/><i/>
+          </div>
+        </aside>
+      )}
       {hasDraft ? (
         <>
           {panes ? (
@@ -307,6 +328,10 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
             {tabs("draft")}
             <ComposerPaper
               doc={doc} live={live} busy={busy} title={title} docs={docs} frameActions={frameActions}
+              selection={{ id: target?.id || live?.block || "", choose: b => {
+                setTarget(b); setView("chat");
+                requestAnimationFrame(() => row.current?.querySelector<HTMLTextAreaElement>(".pub-box textarea")?.focus());
+              } }}
               onClose={() => { setDraftOpen(false); setView("chat"); }}
               onRevise={(b, instruction, mode) => { setView("chat"); void send(instruction, { block: b, mode }); }}
               onEdit={(b, text) => void act(c.edit, { session_id: doc.session_id, block: b, text }, "Đang lưu…")}
@@ -316,6 +341,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
               onExport={(f) => void exportAs(f)} onDownload={(id) => void download(id)}
               onLayout={(template) => void act(c.set_layout, { session_id: doc.session_id, template }, "Đang đổi mẫu…")}
               onSlot={(b, slot) => void act(c.set_slot, { session_id: doc.session_id, block: b, slot }, "Đang đổi chỗ…")}
+              onImage={(stock_id, slot) => void act(c.add_illustration, { session_id: doc.session_id, stock_id, slot }, "Chèn ảnh…")}
               onCover={(b) => void act(c.set_cover, { session_id: doc.session_id, block: b }, "Đang đặt bìa…")}
               onShare={() => setSharing(true)}
               onDuplicate={async (leadId) => {
@@ -492,12 +518,10 @@ export function ViewTabs({ id, where, view, onView, fresh }: {
 
 // ── Hội thoại bên trái ──
 
-function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onExample, onOpenHistory, onContinue, onFit }: {
+function Conversation({ doc, live, local, showDraft, onRetry, onContinue, onFit }: {
   doc: ComposerData; live: LiveTurn | null; local: { user: LiveTurn; error: string } | null;
-  showDraft?: () => void; draftOpen: boolean;
+  showDraft?: () => void;
   onRetry: (t: { text: string; block: string; mode: string }, retry: boolean) => void;
-  onExample: (k: ComposerKind) => void;
-  onOpenHistory: (id: string) => void;
   onContinue: () => void;
   onFit: (b: ComposerOverflowBlock) => void;
 }) {
@@ -505,52 +529,15 @@ function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onExamp
   const retry = retryTarget(doc.turns);
   const empty = !doc.turns.length && !live && !local;
   const over = live ? [] : currentOverflow(doc.turns, doc.version);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [doc.turns.length, live, local]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [doc.turns.length, live?.steps.length, live?.status, local]);
   return (
     <div className="relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto px-4 py-4" role="log" aria-live="polite" aria-label="Hội thoại với AI soạn">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
-          {empty ? (
-            <div className="flex flex-col gap-6 pt-6 @3xl:pt-10">
-              <div className="flex flex-col gap-1.5">
-                <h2 className="t20">Bạn cần soạn ấn phẩm gì?</h2>
-                <p className="t14 text-muted-foreground">
-                  Mô tả bằng lời tự nhiên — hoặc chọn tài liệu trong kho / hồ sơ ở ngay trên ô nhập. Bản xem sẽ trượt ra bên cạnh để đọc và xuất Word / PDF ngay.
-                </p>
-              </div>
-              <div className="grid gap-2 @lg:grid-cols-2">
-                {doc.kinds.filter((k) => k.example).slice(0, 4).map((k) => (
-                  <button key={k.key} type="button" onClick={() => onExample(k)}
-                          className="t14 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="line-clamp-2">{k.example}</span>
-                    <ArrowUp className="size-3.5 shrink-0 rotate-45 text-muted-foreground" aria-hidden />
-                  </button>
-                ))}
-              </div>
-              {doc.history.length ? (
-                <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-                  <p className="t12m text-muted-foreground">Ấn phẩm gần đây</p>
-                  <div className="flex flex-col gap-1">
-                    {doc.history.slice(0, 4).map((h) => (
-                      <button key={h.id} type="button" onClick={() => onOpenHistory(h.id)}
-                              className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left outline-none transition-colors hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                          <span className="t14 truncate">{h.title}</span>
-                        </span>
-                        <span className="t12 shrink-0 text-muted-foreground">{h.kind_label} · {datetime(h.at).slice(0, 10)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              {doc.note ? <p className="t12 text-muted-foreground">{doc.note}</p> : null}
-            </div>
-          ) : null}
+          {empty && doc.blocks.length > 0 ? <p className="t14 text-muted-foreground">Chọn một phần trên bản xem để sửa, hoặc mô tả thay đổi bạn muốn.</p> : null}
           {doc.turns.map((t, i) => (
             <TurnBubble key={i} t={t} onRetry={i === doc.turns.length - 1 && retry && !live ? () => onRetry(retry, true) : undefined}
                         onContinue={i === doc.turns.length - 1 && t.partial && !live ? onContinue : undefined}
-                        onShowDraft={i === doc.turns.length - 1 && t.version && showDraft ? showDraft : undefined} draftOpen={draftOpen}
                         overflow={i === doc.turns.length - 1 ? over : undefined} onFit={onFit} fitting={!!doc.fitting} />
           ))}
           {doc.status === "drafting" && !live ? <Working status="Em đang soạn — bản xem sẽ tự hiện bên cạnh" steps={[]} /> : null}
@@ -569,6 +556,11 @@ function Conversation({ doc, live, local, showDraft, draftOpen, onRetry, onExamp
               <Working status={live.status} steps={live.steps} />
             </>
           ) : null}
+          {showDraft && !live && doc.blocks.length > 0 && (
+            <button type="button" className="pub-result" onClick={showDraft}>
+              <BookOpenText size={22}/><span><b>{doc.title}</b><small>{doc.kind_label} · Phiên bản {doc.version}</small></span><ArrowUpRight size={16}/>
+            </button>
+          )}
           <div ref={end} />
         </div>
       </div>
@@ -600,8 +592,8 @@ export function CopyButton({ text }: { text: string }) {
   );
 }
 
-function TurnBubble({ t, onRetry, onContinue, onShowDraft, draftOpen, overflow, onFit, fitting }: {
-  t: ComposerTurn; onRetry?: () => void; onContinue?: () => void; onShowDraft?: () => void; draftOpen?: boolean;
+function TurnBubble({ t, onRetry, onContinue, overflow, onFit, fitting }: {
+  t: ComposerTurn; onRetry?: () => void; onContinue?: () => void;
   overflow?: ComposerOverflowPage[]; onFit?: (b: ComposerOverflowBlock) => void; fitting?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -615,13 +607,8 @@ function TurnBubble({ t, onRetry, onContinue, onShowDraft, draftOpen, overflow, 
           : t.partial ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden /> : <Check className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />}
         <span>{t.text}</span>
       </p>
-      {onContinue || onRetry || onShowDraft ? (
+      {onContinue || onRetry ? (
         <div className="ml-6 flex flex-wrap gap-2">
-          {onShowDraft ? (
-            <button type="button" onClick={onShowDraft} className={cn(actionClass(onContinue ? "default" : "primary"), "h-8 w-fit px-3", draftOpen && "@3xl:hidden")}>
-              <FileText className="size-3.5" aria-hidden /> Mở bản xem
-            </button>
-          ) : null}
           {onContinue ? (
             <button type="button" onClick={onContinue} className={cn(actionClass("primary"), "h-8 w-fit px-3")}>
               <Sparkles className="size-3.5" aria-hidden /> Tiếp tục
@@ -722,19 +709,19 @@ export function Working({ status, steps }: { status: string; steps: LiveStep[] }
  *  (`commands.kb_documents`, đúng quyền kệ của người dùng); không xem được kho ⇒ báo gọn, không vỡ ô nhập. Danh sách lấy trọn một trang (máy chủ trả tới 1.000
  *  tài liệu), lọc theo chữ gõ, chỉ hiện 50 dòng đầu — còn nữa thì nhắc gõ để thu hẹp. */
 /** Tài liệu Kho người gọi xem được (bảng của truy vấn ``query``) — tải một lần khi mở bộ chọn lần đầu. */
-function useKbDocs(query: string, open: boolean): { docs: KbRef[] | null; failed: boolean } {
+function useKbDocs(query: string, open: boolean, activeOnly = false): { docs: KbRef[] | null; failed: boolean } {
   const [docs, setDocs] = useState<KbRef[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!open || docs !== null) return;
-    api.query(query, {}).then((page) => {
+    api.query(query, activeOnly ? { state: "active" } : {}).then((page) => {
       setDocs(page.kind === "table" ? page.rows.map((r) => ({
         id: r.id,
         title: jsonText(r.values.title) || jsonText(r.values.name),
         shelf: jsonText(r.values.shelf_name),
       })).filter((d) => d.id && d.title) : []);
     }, () => { setFailed(true); setDocs([]); });
-  }, [open, docs, query]);
+  }, [open, docs, query, activeOnly]);
   return { docs, failed };
 }
 
@@ -797,18 +784,18 @@ export function KbMultiPicker({ query, picked, max, onChange }: { query: string;
 export function KbPicker({ query, picked, onPick }: { query: string; picked: KbRef | null; onPick: (d: KbRef | null) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const { docs, failed } = useKbDocs(query, open);
+  const { docs, failed } = useKbDocs(query, open, true);
   const { shown, more } = pickDocs(docs ?? [], q);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={cn("t12m inline-flex h-7 items-center gap-1 rounded-full border px-2.5", RING,
                                     picked ? "border-primary/40 bg-primary/10 text-primary" : "border-hairline bg-surface text-muted-foreground hover:bg-accent hover:text-foreground")}>
         <BookOpen className="size-3.5" aria-hidden />
-        <span className="max-w-[14rem] truncate">{picked ? picked.title : "Kho tài liệu"}</span>
+        <span className="max-w-[14rem] truncate">{picked ? picked.title : "Kho công ty"}</span>
         <ChevronDown className="size-3" aria-hidden />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))] gap-2 p-2.5">
-        <p className="t12m text-muted-foreground">Tham khảo từ Kho tài liệu (kệ bạn có quyền xem)</p>
+        <p className="t12m text-muted-foreground">Kho công ty · Tài liệu đang hiệu lực bạn được đọc</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên tài liệu…" aria-label="Tìm tài liệu trong kho"
                className="t14 h-8 w-full rounded-lg border border-border bg-surface px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         <ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto" aria-label="Tài liệu trong kho">
@@ -834,28 +821,32 @@ export function KbPicker({ query, picked, onPick }: { query: string; picked: KbR
   );
 }
 
-function ChatInput({ doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+function ChatInput({ question, target, unselect, home, onOpenHistory, doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, recipe, kbRef, setKbRef, running, stopping, canStop, onSend, onStop }: {
+  question: { brief: string; text: string } | null;
+  target: ComposerItem | null; unselect: () => void;
+  home: boolean; onOpenHistory: (id: string) => void;
   doc: ComposerData; hasDraft: boolean; kinds: ComposerData["kinds"]; kind: string; kindLocked: boolean; setKind: (k: string) => void; autoKind: () => void;
   recipe: Recipe; kbRef: KbRef | null; setKbRef: (d: KbRef | null) => void;
   running: boolean; stopping: boolean; canStop: boolean;
   onSend: (text: string) => void; onStop: () => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(question ? question.brief + " " : "");
   const [kindOpen, setKindOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (question) ta.current?.focus(); }, [question]);
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (el.scrollHeight > el.clientHeight) el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
 
-  const fresh = !doc.session_id;
+  const fresh = !doc.session_id && !running;
   const fromRecord = fresh && recipe.ready;
   const has = draft.trim().length > 0 || fromRecord;
   // chưa chọn ⇒ máy chủ nhận loại từ lời mô tả (thiếu `kind` ở luồng soạn) — nói rõ trên ô chọn thay vì hiện một loại mà có thể không phải
-  const kindLabel = kindLocked ? kinds.find((k) => k.key === kind)?.label ?? kind : "Loại: tự nhận";
+  const kindLabel = kindLocked ? kinds.find((k) => k.key === kind)?.label ?? kind : "Tự động";
   const submit = () => {
     if (!has || running || recipe.busy) return;
     if (fromRecord) void recipe.build(draft);
@@ -863,126 +854,158 @@ function ChatInput({ doc, hasDraft, kinds, kind, kindLocked, setKind, autoKind, 
     setDraft("");
   };
 
-  return (
-    <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
-        {fresh ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-1">
-            <Popover open={kindOpen} onOpenChange={setKindOpen}>
-              <PopoverTrigger className="t12m inline-flex h-7 items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-                <FileText className="size-3.5 text-primary" aria-hidden />
-                {kindLabel}
-                <ChevronDown className="size-3 text-muted-foreground" aria-hidden />
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-64 gap-1 p-1.5">
-                <button type="button" onClick={() => { autoKind(); setKindOpen(false); }} aria-current={!kindLocked ? "true" : undefined}
-                        className={cn("t14 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-accent", RING, !kindLocked && "t14m bg-primary/10 text-primary")}>
-                  Tự nhận theo lời mô tả
-                  {!kindLocked ? <Check className="size-3.5" aria-hidden /> : null}
-                </button>
-                {kinds.map((k) => {
-                  const on = kindLocked && kind === k.key;
-                  return (
-                    <button key={k.key} type="button" onClick={() => { setKind(k.key); setKindOpen(false); }} aria-current={on ? "true" : undefined}
-                            className={cn("t14 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-accent", RING, on && "t14m bg-primary/10 text-primary")}>
-                      {k.label}
-                      {on ? <Check className="size-3.5" aria-hidden /> : null}
-                    </button>
-                  );
-                })}
-              </PopoverContent>
-            </Popover>
-
-            {doc.commands.kb_documents ? <KbPicker query={doc.commands.kb_documents} picked={kbRef} onPick={setKbRef} /> : null}
-            {kbRef ? (
-              <button type="button" onClick={() => setKbRef(null)} aria-label="Bỏ chọn tài liệu" className={cn("t12 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground", RING)}>
-                <X className="size-3" />
+  const controls = fresh ? (
+    <div className="flex flex-wrap items-center gap-1.5 px-1">
+      <Popover open={kindOpen} onOpenChange={setKindOpen}>
+        <PopoverTrigger title="Chọn loại ấn phẩm" className="t12m inline-flex h-7 items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+          <FileText className="size-3.5 text-primary" aria-hidden />
+          <span className="truncate">{kindLabel}</span>
+          <ChevronDown className="size-3 text-muted-foreground" aria-hidden />
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-64 gap-1 p-1.5">
+          <button type="button" onClick={() => { autoKind(); setKindOpen(false); }} aria-current={!kindLocked ? "true" : undefined}
+                  className={cn("t14 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-accent", RING, !kindLocked && "t14m bg-primary/10 text-primary")}>
+            Tự nhận theo lời mô tả
+            {!kindLocked ? <Check className="size-3.5" aria-hidden /> : null}
+          </button>
+          {kinds.map((k) => {
+            const on = kindLocked && kind === k.key;
+            return (
+              <button key={k.key} type="button" onClick={() => { setKind(k.key); setKindOpen(false); }} aria-current={on ? "true" : undefined}
+                      className={cn("t14 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-accent", RING, on && "t14m bg-primary/10 text-primary")}>
+                {k.label}
+                {on ? <Check className="size-3.5" aria-hidden /> : null}
               </button>
-            ) : null}
+            );
+          })}
+        </PopoverContent>
+      </Popover>
 
-            {recipe.available ? (
-              <Popover open={recOpen} onOpenChange={setRecOpen}>
-                <PopoverTrigger className={cn("t12m inline-flex h-7 items-center gap-1 rounded-full border px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                              recipe.armed ? "border-primary/40 bg-primary/10 text-primary" : "border-hairline bg-surface text-muted-foreground hover:bg-accent hover:text-foreground")}>
-                  <FolderOpen className="size-3.5" aria-hidden />
-                  <span className="max-w-[14rem] truncate">
-                    {recipe.armed ? (recipe.subjectLabel || recipe.recipe?.label || "Từ hồ sơ") : "Từ hồ sơ"}
-                    {recipe.armed && recipe.customerLabel ? ` · ${recipe.customerLabel}` : ""}
-                  </span>
-                  <ChevronDown className="size-3" aria-hidden />
-                </PopoverTrigger>
-                <PopoverContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))] gap-2.5 p-3">
-                  <p className="t12m text-muted-foreground">Dựng nhanh từ dữ liệu hồ sơ có sẵn</p>
-                  {recipe.recipes.length > 1 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {recipe.recipes.map((x) => (
-                        <button key={x.key} type="button" onClick={() => recipe.setPicked(x.key)}
-                                className={cn("t12 rounded-full border px-2.5 py-1", recipe.recipe?.key === x.key ? "border-primary bg-primary text-white" : "border-border bg-surface hover:bg-accent")}>
-                          {x.label}
-                        </button>
-                      ))}
-                    </div>
-                  ) : recipe.recipe ? (
-                    <p className="t14">{recipe.recipe.label}{recipe.recipe.about ? <span className="t12 block text-muted-foreground">{recipe.recipe.about}</span> : null}</p>
-                  ) : null}
-                  {recipe.needs ? (
-                    <label className="t12 flex flex-col gap-1">Hồ sơ
-                      <select value={recipe.subject} disabled={recipe.busy || recipe.subjects === null} onChange={(e) => recipe.setSubject(e.target.value)} className={SELECT}>
-                        <option value="">{recipe.subjects === null ? "Đang tải…" : recipe.subjects.length ? "Chọn hồ sơ" : "Chưa có hồ sơ nào"}</option>
-                        {(recipe.subjects ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
-                    </label>
-                  ) : null}
-                  {recipe.takesCustomer ? (
-                    <label className="t12 flex flex-col gap-1">Cho khách (không bắt buộc)
-                      <select value={recipe.customer} disabled={recipe.busy} onChange={(e) => recipe.setCustomer(e.target.value)} className={SELECT}>
-                        <option value="">Không riêng khách nào</option>
-                        {(recipe.customers ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
-                    </label>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    {recipe.armed ? (
-                      <button type="button" onClick={() => recipe.clear()} className="t12 text-muted-foreground hover:text-foreground">Bỏ chọn</button>
-                    ) : <span />}
-                    <button type="button" disabled={!recipe.canBuild} onClick={() => { setRecOpen(false); void recipe.build(draft); setDraft(""); }}
-                            className={cn(actionClass("primary"), "h-8 text-[12px]")}>
-                      {recipe.busy ? "Đang dựng…" : "Dựng ngay"}
-                    </button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            ) : null}
+      {doc.commands.kb_documents ? <KbPicker query={doc.commands.kb_documents} picked={kbRef} onPick={setKbRef} /> : null}
+      {kbRef ? (
+        <button type="button" onClick={() => setKbRef(null)} aria-label="Bỏ chọn tài liệu" className={cn("t12 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground", RING)}>
+          <X className="size-3" />
+        </button>
+      ) : null}
 
-            {recipe.armed ? (
-              <button type="button" onClick={() => recipe.clear()} aria-label="Bỏ chọn hồ sơ" className="t12 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
-                <X className="size-3" />
+      {recipe.available ? (
+        <Popover open={recOpen} onOpenChange={setRecOpen}>
+          <PopoverTrigger className={cn("t12m inline-flex h-7 items-center gap-1 rounded-full border px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                        recipe.armed ? "border-primary/40 bg-primary/10 text-primary" : "border-hairline bg-surface text-muted-foreground hover:bg-accent hover:text-foreground")}>
+            <FolderOpen className="size-3.5" aria-hidden />
+            <span className="max-w-[14rem] truncate">
+              {recipe.armed ? (recipe.subjectLabel || recipe.recipe?.label || "Từ hồ sơ") : "Từ hồ sơ"}
+              {recipe.armed && recipe.customerLabel ? ` · ${recipe.customerLabel}` : ""}
+            </span>
+            <ChevronDown className="size-3" aria-hidden />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))] gap-2.5 p-3">
+            <p className="t12m text-muted-foreground">Dựng nhanh từ dữ liệu hồ sơ có sẵn</p>
+            {recipe.recipes.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {recipe.recipes.map((x) => (
+                  <button key={x.key} type="button" onClick={() => recipe.setPicked(x.key)}
+                          className={cn("t12 rounded-full border px-2.5 py-1", recipe.recipe?.key === x.key ? "border-primary bg-primary text-white" : "border-border bg-surface hover:bg-accent")}>
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            ) : recipe.recipe ? (
+              <p className="t14">{recipe.recipe.label}{recipe.recipe.about ? <span className="t12 block text-muted-foreground">{recipe.recipe.about}</span> : null}</p>
+            ) : null}
+            {recipe.needs ? (
+              <label className="t12 flex flex-col gap-1">Hồ sơ
+                <select value={recipe.subject} disabled={recipe.busy || recipe.subjects === null} onChange={(e) => recipe.setSubject(e.target.value)} className={SELECT}>
+                  <option value="">{recipe.subjects === null ? "Đang tải…" : recipe.subjects.length ? "Chọn hồ sơ" : "Chưa có hồ sơ nào"}</option>
+                  {(recipe.subjects ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {recipe.takesCustomer ? (
+              <label className="t12 flex flex-col gap-1">Cho khách (không bắt buộc)
+                <select value={recipe.customer} disabled={recipe.busy} onChange={(e) => recipe.setCustomer(e.target.value)} className={SELECT}>
+                  <option value="">Không riêng khách nào</option>
+                  {(recipe.customers ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            ) : null}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {recipe.armed ? (
+                <button type="button" onClick={() => recipe.clear()} className="t12 text-muted-foreground hover:text-foreground">Bỏ chọn</button>
+              ) : <span />}
+              <button type="button" disabled={!recipe.canBuild} onClick={() => { setRecOpen(false); void recipe.build(draft); setDraft(""); }}
+                      className={cn(actionClass("primary"), "h-8 text-[12px]")}>
+                {recipe.busy ? "Đang dựng…" : "Dựng ngay"}
               </button>
-            ) : null}
-          </div>
-        ) : null}
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : null}
 
-        <div className={cn(COMPOSER_PILL, "pl-3")}>
-          <textarea
-            ref={ta}
-            value={draft}
-            rows={1}
-            autoFocus
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder={fromRecord ? "Thêm ý riêng (không bắt buộc), Enter để dựng…" : hasDraft ? "Yêu cầu sửa ấn phẩm…" : "Mô tả tài liệu, slide hoặc ấn phẩm cần soạn…"}
-            aria-label={fresh ? "Cần soạn gì" : "Muốn sửa gì"}
-            className={COMPOSER_TEXT}
-          />
-          <DictateMic onText={(text) => { setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text)); ta.current?.focus(); }} />
-          <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />
+      {recipe.armed ? (
+        <button type="button" onClick={() => recipe.clear()} aria-label="Bỏ chọn hồ sơ" className="t12 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+          <X className="size-3" />
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+  const field = (
+    <textarea
+      ref={ta}
+      value={draft}
+      rows={1}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
+      placeholder={fromRecord ? "Thêm ý riêng (không bắt buộc), Enter để dựng…" : target ? "Bạn muốn sửa đoạn này thế nào?" : hasDraft ? "Yêu cầu sửa ấn phẩm…" : "Mô tả nội dung, người đọc và phong cách…"}
+      aria-label={fresh ? "Cần soạn gì" : "Muốn sửa gì"}
+    />
+  );
+  const mic = <DictateMic onText={(text) => { setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text)); ta.current?.focus(); }} />;
+  const choose = (k: ComposerKind) => {
+    setKind(k.key);
+    setDraft((d) => !d.trim() || d.trim() === question?.brief || kinds.some((other) => other.example === d) ? k.example : d);
+    ta.current?.focus({ preventScroll: true });
+    ta.current?.closest(".pub-start")?.scrollTo({ top: 0 });
+  };
+  const createLabel = fromRecord ? "Dựng bản" : "Soạn với AI";
+  const composer = (
+    <div className="pub-compose">
+      {hasDraft && !running && !draft && !target && <div className="pub-prompts">
+        {["Viết ngắn hơn", "Đổi tiêu đề", "Thêm lời mời liên hệ"].map(t =>
+          <button key={t} type="button" onClick={() => { setDraft(t); ta.current?.focus(); }}>{t}</button>)}
+      </div>}
+      <div className="pub-box">
+        {question && !kbRef && draft.trim() === question.brief && <p role="status" className="pub-clarify">{question.text}</p>}
+        {target && <div className="pub-target">
+          <Sparkles size={15}/><span>{target.text}</span>
+          <button type="button" aria-label="Bỏ chọn đoạn" onClick={unselect}><X size={15}/></button>
+        </div>}
+        {field}
+        <div className="pub-tools">
+          {controls}
+          {home ? <>
+            {mic}
+            <button type="button" className="pub-create" aria-label={createLabel} title="Gửi (Enter)" onClick={submit} disabled={!has || recipe.busy}>
+              <span>{createLabel}</span><ArrowUpRight size={17}/>
+            </button>
+          </> : <div className="pub-submit">
+            {mic}
+            <SendStopButton canSend={has} running={running} canStop={canStop} stopping={stopping} onSend={submit} onStop={onStop} />
+          </div>}
         </div>
       </div>
+      <small>{home ? <><LockKeyhole size={12}/>Chỉ bạn thấy bản nháp đến khi chia sẻ</> : "Enter để gửi · Shift + Enter để xuống dòng"}</small>
     </div>
+  );
+  if (!home) return composer;
+  return (
+    <PublicationHome doc={doc} selected={kindLocked ? kind : ""} choose={choose} onOpen={onOpenHistory}>
+      {composer}
+    </PublicationHome>
   );
 }

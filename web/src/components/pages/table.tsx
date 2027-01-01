@@ -23,7 +23,7 @@ export function KpiRow({ kpis: all, inset = false, dash = false, onChanged }: { 
   const folds = !dash && (lead.length < kpis.length || kpis.some((k) => !fmt.shortHint(k.hint)));
   const one = (k: Kpi) => {
     const hint = k.hint && (dash || open || fmt.shortHint(k.hint)) ? k.hint : "";
-    const box = cn("flex min-w-0 flex-col rounded-[var(--panel-r)] text-left", dash ? "gap-1 p-3.5 sm:p-4" : "gap-0.5 px-2.5 py-2 sm:px-3 sm:py-2.5", inset ? "bg-panel" : "border border-panel-line bg-surface");
+    const box = cn(dash && "report-kpi", "flex min-w-0 flex-col rounded-[var(--panel-r)] text-left", dash ? "gap-1 p-3.5 sm:p-4" : "gap-0.5 px-2.5 py-2 sm:px-3 sm:py-2.5", inset ? "bg-panel" : "border border-panel-line bg-surface");
     const body = (
       <>
         <span className="t12 flex items-center gap-1 text-muted-foreground">

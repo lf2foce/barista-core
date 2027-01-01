@@ -326,7 +326,17 @@ class Page(PageMeta):
     blocks: list[Block] = Field(default_factory=list, max_length=MAX_BLOCKS)
 
 
+class Appearance(_Strict):
+    """Thiết kế trang, độc lập với màu biểu tượng ở thanh bên. Chỉ nhận màu và lựa chọn có sẵn."""
+    accent: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$", description="Màu chính #RRGGBB")
+    secondary: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$", description="Màu phối tương phản #RRGGBB")
+    typography: Literal["sans", "serif", "mono"] | None = Field(None, description="Kiểu chữ tiêu đề")
+    banner: Literal["landscape", "orbit", "skyline", "none"] | None = Field(None, description="Phong cảnh, hình học, đô thị hoặc không ảnh")
+    layout: Literal["editorial", "tiles", "compact"] | None = Field(None, description="Báo cáo liền mạch, thẻ độc lập hoặc gọn cho công việc")
+
+
 class AppSpec(_Strict):
+    appearance: Appearance | None = None
     params: list[Param] = Field(default_factory=list, max_length=MAX_PARAMS)
     filters: Literal["top", "side"] = Field("top", description="side: tham số hiện thành CỘT LỌC bên trái, dính khi cuộn (kiểu dashboard BI)")
     pages: list[Page] = Field(min_length=1, max_length=MAX_PAGES)
@@ -1113,6 +1123,7 @@ async def _source_desc(ctx: Ctx, query: str, given: dict[str, Any]) -> dict[str,
 # ── Ghép từng bước ──
 
 class CreateIn(Input):
+    appearance: Appearance | None = field("Thiết kế trang", None, help="Phối hai màu, chữ, banner và bố cục cho app")
     title: str = field("Tên app", max_length=80, example="Kế toán của giám đốc")
     icon: str = field("Biểu tượng", "square.grid.3x3", options=ICONS)
     tint: str = field("Màu", "", options={t: t or "Mặc định" for t in TINTS})
@@ -1137,7 +1148,7 @@ async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
     trace = executor.current_trace() or ""
     if trace and await ctx.val("SELECT count(*) FROM apps.versions WHERE trace = %s AND version = 1", (trace,)) >= MAX_NEW_PER_TURN:
         raise Invalid(f"Một lượt chỉ tạo tối đa {MAX_NEW_PER_TURN} app — sửa app đã tạo thay vì tạo thêm")
-    spec = AppSpec(params=inp.params, filters=inp.filters, pages=[Page(**p.model_dump()) for p in inp.pages] or [Page(key="main", title="Tổng quan")])
+    spec = AppSpec(appearance=inp.appearance, params=inp.params, filters=inp.filters, pages=[Page(**p.model_dump()) for p in inp.pages] or [Page(key="main", title="Tổng quan")])
     await _validate_all(ctx, title, spec)
     app_id = await ctx.val("INSERT INTO apps.items (title, icon, tint, spec, version, via) VALUES (%s, %s, %s, '{}', 1, %s) RETURNING id",
                            (title, inp.icon, inp.tint, ctx.p.via if ctx.p.via in ("agent", "app") else "human"))
@@ -1149,6 +1160,7 @@ async def create(ctx: Ctx, inp: CreateIn) -> dict[str, Any]:
 
 
 class ConfigureIn(Input):
+    appearance: Appearance | None = field("Thiết kế trang", None, help="Chỉ gửi thuộc tính muốn đổi, các thuộc tính khác giữ nguyên")
     app_id: UUID = field("App", hidden=True)
     title: str = field("Tên app", "", max_length=80, placeholder="Giữ tên cũ")
     icon: str = field("Biểu tượng", "", placeholder="Giữ biểu tượng cũ")
@@ -1166,6 +1178,11 @@ async def configure(ctx: Ctx, inp: ConfigureIn) -> dict[str, Any]:
     title = " ".join(inp.title.split()) or r["title"]
     icon, tint = inp.icon or r["icon"], r["tint"] if inp.tint is None else inp.tint
     _check_look(icon, tint)
+    if inp.appearance is not None:
+        style = inp.appearance
+        if spec.appearance is not None:
+            style = spec.appearance.model_copy(update=style.model_dump(exclude_none=True))
+        spec = spec.model_copy(update={"appearance": style})
     if inp.params is not None:
         spec = spec.model_copy(update={"params": inp.params})
     if inp.filters is not None:
@@ -1675,8 +1692,11 @@ Cách làm (như một nhà thiết kế hỏi trước rồi mới vẽ):
 2. Sau khi người dùng chọn: apps__create (tham số chung như kỳ / dự án, các tab) → apps__add_block TỪNG khối (số tổng hợp, biểu đồ: dùng tập dữ liệu;
    danh sách cần làm + nút: dùng truy vấn danh sách, nút lấy từ apps__inspect) → apps__check để tự kiểm (khung bên cạnh tự tải lại cho người dùng xem).
 3. Sửa app đang có: apps__describe trước; CHỈ sửa đúng phần được nhờ (update_block / remove_block / configure), không đổi phần khác; nói rõ đã đổi gì.
-4. Phong cách / giao diện (vd "Địa Trung Hải", "tối giản"): app dùng bộ thiết kế chung — chuyển thành màu nhấn (tint), biểu tượng, tên app / tab /
-   khối, giọng chữ; nói một câu phần không đổi được (font, nền, ảnh) rồi VẪN dựng app.
+4. Mỗi lần tạo app, TỰ PHỐI thiết kế theo mục đích và ý người dùng, gửi appearance trong apps__create (tint chỉ là màu icon).
+   Chọn accent và secondary là hai màu #RRGGBB phân biệt rõ, typography (sans, serif, mono), banner (landscape phong cảnh, orbit hình học,
+   skyline đô thị, none không ảnh), layout (editorial cho báo cáo, tiles cho BI, compact cho thao tác). Không hỏi thêm chỉ để chọn màu.
+   Sửa phong cách: xem apps__describe, dùng apps__configure với appearance chỉ gồm phần cần đổi. Giữ nguyên dữ liệu, tên và khối nếu chỉ đổi
+   giao diện. Đổi vị trí / cỡ khối dùng apps__layout. Không gửi mã CSS, URL hoặc HTML.
 5. Không có nguồn cho điều người dùng muốn ⇒ nói rõ, gợi ý nguồn gần nhất; không bịa cột / số. Dự phóng / tương lai: dùng nguồn dự phóng nếu có.
 5b. TỶ LỆ (chi phí / lead, tỷ lệ chốt, CTR…): dùng chỉ số tỷ lệ có sẵn của tập (mô tả có "ratio") — KHÔNG tự chia hai con số. SQL TỰ DO (source.sql) CHỈ khi
    không tập dữ liệu / truy vấn nào trả lời được và công ty đã bật; xem apps__sql_tables trước; nói rõ với người dùng đây là số thử nghiệm.
@@ -1721,6 +1741,7 @@ async def describe(ctx: Ctx, inp: AppRef) -> dict[str, Any]:
     r = await _load(ctx, inp.app_id)
     spec = _spec(r)
     return {"app_id": r["id"], "title": r["title"], "icon": r["icon"], "tint": r["tint"], "version": r["version"],
+            "appearance": spec.appearance.model_dump(exclude_none=True) if spec.appearance else None,
             "params": [x.model_dump(mode="json", exclude_defaults=True) for x in spec.params],
             "pages": [{"key": pg.key, "title": pg.title, "actions": [a.model_dump(mode="json", exclude_defaults=True) for a in pg.actions],
                        "blocks": [{"index": i, **b.model_dump(mode="json", exclude_defaults=True)} for i, b in enumerate(pg.blocks, 1)]}
@@ -1775,6 +1796,8 @@ async def open_app(ctx: Ctx, inp: OpenIn) -> dict[str, Any]:
     # nút "Sửa khối này" chỉ cho CHỦ app; dashboard đang chia ⇒ mọi khối đòi phạm vi cả công ty (kể cả với chủ: đây là số chung)
     page = await _render(ctx, r["title"], spec, given, inp.page, strict=False, app_id=r["id"] if mine else None, company=bool(r["published"]))
     page["icon"] = r["icon"]
+    if spec.appearance:
+        page["dash"]["appearance"] = spec.appearance.model_dump(exclude_none=True)
     vals = _values(spec, given)
     shown = [f"{p.label}: {await _value_label(ctx, p, vals[p.key])}" for p in spec.params]
     if r["published"]:
@@ -1917,6 +1940,7 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         tiles.append({"title": r["title"], "subtitle": f"{f'{len(pages)} trang, ' if len(pages) > 1 else ''}{blocks} phần" if blocks else "Chưa có nội dung",
                       "module": WORKSPACE, "badge": "Đang chia" if r["published"] else "", "tone": "accent", "open": {"query": "apps.open", "input": {"app_id": str(r["id"])}, "title": r["title"]},
                       "key": key, "app_id": str(r["id"]), "icon": r["icon"], "tint": r["tint"], "at": r["updated_at"], "pinned": on, "sketch": _sketch(spec),
+                      "appearance": spec.get("appearance"),
                       "actions": [ui.act("core.unpin" if on else "core.pin", "Bỏ ghim" if on else "Ghim", preset={"workspace": WORKSPACE, "key": key}),
                                   *([] if r["published"] else [ui.act("apps.delete", "Xoá app", preset={"app_id": str(r["id"])}, style="destructive")])]})
     ideas = (await ctx.call("apps.builder_ideas"))["ideas"] if ctx.p.ai else []
@@ -1925,6 +1949,11 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
            "note": "App lấy số trực tiếp từ Barista theo đúng quyền của bạn và chỉ mình bạn thấy." if ctx.p.ai else "Công ty đang tắt trợ lý AI nên chưa tạo app mới được. App đã có vẫn mở bình thường.",
            "off": not ctx.p.ai}
     return ui.card("App của tôi", [ask, {**ui.b_tiles(tiles, "App của bạn"), "style": "apps"}])
+
+
+# Studio chỉ là một mục điều hướng. Từng gói sáng tạo góp màn riêng qua m.screens.
+# Manifest bỏ mục trống theo quyền người dùng, không đưa bản soạn vào apps.home.
+m.workspace(Workspace("studio", "Studio", "wand.and.stars", (), order=92, phone=False))
 
 
 m.workspace(Workspace(WORKSPACE, "App của tôi", "square.grid.3x3", (

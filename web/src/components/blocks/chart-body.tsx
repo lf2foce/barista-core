@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, Pie, PieChart, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis, ZAxis } from "recharts";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
-import { useScreenFilters } from "@/components/pages/filter-context";
+import { usePick } from "./chart-pick";
 import { chartAxis, chartColor, chartRows, chartValue, comboSeries, donutSlices, funnelSteps, headroom, seriesUnit, type ChartData } from "@/lib/chart";
 import { cn } from "@/lib/utils";
 
@@ -102,23 +102,6 @@ function useIntro(): boolean {
     return () => clearTimeout(t);
   }, []);
   return on;
-}
-
-/** Lọc chéo (0173): bấm nhãn i đặt bộ lọc của màn; nhãn đang được lọc nổi lên, các nhãn khác mờ đi. Ngoài màn ⇒ không bấm được. */
-function usePick(block: ChartData) {
-  const f = useScreenFilters();
-  const pick = block.pick;
-  if (!f || !pick) return { clickable: false, sel: -1, pickAt: () => {} };
-  const cur = f.get(pick.param);
-  return {
-    clickable: true,
-    sel: cur ? pick.values.indexOf(cur) : -1,
-    pickAt: (i: number) => {
-      const v = pick.values[i];
-      if (v === undefined) return;
-      f.set(pick.param, cur === v ? undefined : v);
-    },
-  };
 }
 
 const dimmed = (sel: number, i: number, active: number | null) => (sel >= 0 ? (sel === i ? 1 : 0.3) : active === null || active === i ? 1 : 0.35);
@@ -480,7 +463,7 @@ function Donut({ block }: { block: ChartData }) {
   const { clickable, sel, pickAt } = usePick(block);
   const faded = (i: number) => (sel >= 0 ? (slices[i]?.index === sel ? 1 : 0.3) : hover === null || hover === i ? 1 : 0.4);
   return (
-    <div className="flex flex-wrap items-center gap-6">
+    <div className="chart-ring flex flex-wrap items-center gap-6">
       <div className="relative size-[168px] shrink-0">
         <PieChart width={168} height={168}>
           <Pie

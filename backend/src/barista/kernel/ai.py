@@ -5,7 +5,7 @@ model, không tự ghi hạn mức. Công ty tắt AI / hết hạn mức ⇒ ``
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterable, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -30,7 +30,7 @@ class ModelError(Invalid):
 async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type: type[T], category: str, modules: list[str],
                  model: Any = None, usage: Any = None, thinking: Literal["low", "medium", "high"] | None = None,
                  tools: Sequence[Callable[..., Awaitable[Any]]] = (), max_requests: int = 3, timeout_s: float = 180.0,
-                 check: Callable[[T], str] | None = None) -> T:
+                 check: Callable[[T], str] | None = None, on_preview: Callable[[T], Awaitable[None]] | None = None) -> T:
     """``ctx``: ngữ cảnh handler, hoặc — tốt hơn cho lệnh ghi — bước chuẩn bị ``Prep`` của ``Module.command(prepare=…)`` (ADR 0200): model chạy khi KHÔNG
     giữ giao dịch / khoá dòng nào. Gọi trong handler vẫn được (lượt dùng ghi sau khi handler trả kết nối, không mượn thêm kết nối).
     ``usage``: ``RunUsage`` do bên gọi đưa vào để ĐỌC số token của lượt (vd đo chi phí của một bước) — không đưa thì lõi tự dựng.
@@ -44,6 +44,8 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
     chờ: tới 60); vượt ⇒ ``ModelError`` ``limit``, không trả nửa chừng. Lượt dùng AI, chi phí và quyết toán ghế tính trên cả các vòng.
     ``check`` (api 2.45): kiểm đầu ra BẰNG CODE — trả câu nói chỗ sai ⇒ model sửa lại MỘT lần trong cùng lượt (thấy đủ những gì đã tra), "" ⇒ đạt. Lần sửa vẫn
     sai ⇒ vẫn trả về, bên gọi tự đánh dấu.
+    ``on_preview``: nhận bản tạm từ luồng JSON, có thể bị thay khi model sửa lại. Không ghi, không dùng để thực thi.
+    Chỉ kết quả trả về của run mới qua kiểm tra cuối. Không bật ⇒ giữ nguyên đường gọi model của gói.
     ``timeout_s`` (api 2.24): hạn của MỘT lần gọi model; kể cả thử lại thì không quá hai lần số đó. Trước đây không có hạn: nhà cung cấp mở kết nối rồi im
     (gặp 24/12/2026, hơn 4 phút) là màn của người dùng treo theo. Việc ngắn có người đang chờ nên đặt thấp (20–30).
 
@@ -92,7 +94,37 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
         extra: dict[str, Any] = {"tools": [Tool(f, takes_ctx=False) for f in tools]} if tools else {}
         if check is not None:
             extra["retries"] = {"output": 2}   # một lần cho đầu ra sai khuôn, một lần cho ``check``
-        agent = make_agent(m, instructions=instructions, output_type=output_type, **extra)
+        stream: dict[str, Any] = {}
+        if on_preview is not None:
+            from pydantic import TypeAdapter
+            from pydantic_ai import AgentStreamEvent, PartDeltaEvent, PartStartEvent, PromptedOutput, TextPart, TextPartDelta
+            from pydantic_core import from_json
+
+            adapter = TypeAdapter(output_type)
+
+            async def preview(_: Any, events: AsyncIterable[AgentStreamEvent]) -> None:
+                # Một bộ đệm riêng mỗi lượt model (cả khi thử lại). Không chuyển suy luận hay đối số công cụ.
+                text = ""
+                async for event in events:
+                    if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                        text = event.part.content
+                    elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+                        text += event.delta.content_delta
+                    else:
+                        continue
+                    try:
+                        raw = from_json(text.lstrip().removeprefix("```json").removeprefix("```").strip(),
+                                        allow_partial="trailing-strings")
+                        value = adapter.validate_python(raw, experimental_allow_partial=True)
+                    except ValueError:
+                        continue
+                    await on_preview(value)
+
+            stream["event_stream_handler"] = preview
+            extra["output_type"] = PromptedOutput(output_type)
+        else:
+            extra["output_type"] = output_type
+        agent = make_agent(m, instructions=instructions, **extra)
         if check is not None:
             def once(out: T) -> T:
                 if not fixes and (fix := check(out)):
@@ -102,7 +134,7 @@ async def run[T](ctx: Ctx | Prep, prompt: Any, *, instructions: str, output_type
             agent.output_validator(once)
         result = await agent.run(
             prompt, usage=used, model_settings=ModelSettings(timeout=timeout_s, request_timeout=2 * timeout_s, **({"thinking": thinking} if thinking else {})),  # type: ignore[typeddict-item]
-            usage_limits=UsageLimits(request_limit=max_requests) if tools else None)
+            usage_limits=UsageLimits(request_limit=max_requests) if tools else None, **stream)
         ok, msgs = True, result.new_messages()
         return result.output
     except UsageLimitExceeded as e:   # gói không import pydantic_ai: trả lỗi của lõi, người đọc được

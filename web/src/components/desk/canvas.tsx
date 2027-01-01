@@ -2,6 +2,7 @@
 
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Maximize2, Minimize2, Pin, PinOff, Plus, RefreshCw, X, XCircle } from "lucide-react";
 import { activeKey, menuScreens, tabGroupHas } from "@/lib/tabs";
+import { waitingForAppContent } from "@/lib/chat";
 import { cn } from "@/lib/utils";
 import type { ChatCard, Input, ScreenSpec } from "@/lib/types";
 import { usePage } from "@/hooks/use-page";
@@ -28,6 +29,7 @@ import { EntityPick, useEntityBar } from "./entity-scope";
 import { FrameHeadProvider, FrameShellProvider, isDocument, isSelfFramed, useBareFrame, useFrameHead } from "./frame-context";
 import { useFullScreen, useSolo } from "./solo";
 import { TableNote } from "@/components/clamp-note";
+import { BuilderBack, BuilderPreview, builderStatus } from "./builder-preview";
 
 /** Khung làm việc: câu trả lời của trợ lý (hoặc màn bấm mở) hiện thành MỘT thẻ lớn; những thứ đang mở nằm ở MỘT hàng thẻ trên đầu, như tab trình duyệt
  *  (23/12/2026 — trước đó có hai hàng: màn ghim ở trên, "Đã mở" ở dưới). */
@@ -37,6 +39,41 @@ export function CanvasView() {
   const solo = useSolo();
   const fullScreen = useFullScreen();
   const hero = desk.canvas.find((c) => c.id === desk.activeId);
+  if (chat.builder && desk.section.kind === "assistant") {
+    const builder = chat.builder;
+    const app = builder.appId ? desk.canvas.find(c => c.kind === "screen" && c.spec.query === "apps.open" && c.spec.input?.app_id === builder.appId) : undefined;
+    // Chỉ mở nội dung khác khi người dùng chọn một thẻ chi tiết trong lúc làm việc.
+    const detail = hero && hero.id !== builder.entryId && hero.id !== app?.id &&
+      (hero.kind === "card" ? hero.card.query !== "apps.open" && hero.card.query !== "apps.brief" : !!app && hero.spec.query !== "apps.home" && hero.spec.query !== "apps.open");
+    if (detail) {
+      return <div className="flex h-full min-h-0 flex-col bg-canvas p-2">
+        <CardFrame key={hero.id} item={hero} onClose={() => {
+          desk.closeItem(hero.id);
+          if (app) desk.setActiveId(app.id);
+        }} closeLabel="Về bản xem app" />
+      </div>;
+    }
+    if (app?.kind !== "screen" || (chat.live && waitingForAppContent(chat.live.steps))) return <BuilderPreview/>;
+    return <section className="flex h-full min-h-0 flex-col bg-surface" aria-label="Bản xem app">
+      <header className="flex h-16 shrink-0 items-center gap-2 border-b border-hairline px-3 sm:px-5">
+        <BuilderBack/>
+        <h2 className="t14m flex min-w-0 flex-1 items-center gap-2" role="status">
+          {chat.live ? <Spinner className="size-4 shrink-0 text-primary"/> : <IconTile icon={app.spec.icon} tint={screenTint(app.spec)} size={26}/>}
+          <span className="truncate">{chat.live ? builderStatus(chat.live) : "Bản xem app"}</span>
+        </h2>
+        <PinButton spec={app.spec}/>
+        <button className="t12m rounded-full border border-hairline px-3 py-1.5 disabled:opacity-40 min-[980px]:hidden"
+          type="button" disabled={!!chat.live} onClick={chat.exitBuilder}>Xong</button>
+        <button type="button" className={headerBtn} onClick={() => desk.refreshItem(app.id)} title="Tải lại app" aria-label="Tải lại app"><RefreshCw size={15}/></button>
+        <button type="button" className={cn(headerBtn, "max-[979px]:hidden")} onClick={desk.toggleCanvasMax} aria-label={desk.canvasMax ? "Hiện chat" : "Mở rộng bản xem"}>
+          {desk.canvasMax ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
+        </button>
+      </header>
+      <div className="@container flex min-h-0 flex-1 flex-col overflow-auto p-3 sm:p-5">
+        <FrameContent key={app.id} item={app}/>
+      </div>
+    </section>;
+  }
   // phân hệ một màn: màn là CẢ khung (không đầu khung, không thẻ bọc) — màn tự vẽ các ngăn của mình (FullFrame)
   // …hoặc màn tự khai ``full_frame`` (vd Soạn: agent + văn bản) — trọn khung dù phân hệ có nhiều màn
   const bare = hero?.kind === "screen" && ((!!solo && hero.id === solo.id) || fullScreen?.id === hero.id);
@@ -49,7 +86,7 @@ export function CanvasView() {
     );
   }
   // phân hệ một màn đang mở một thẻ TỰ VẼ KHUNG (vd một dự án): thẻ là cả ngăn, một thanh trên cùng có nút về danh sách — không hàng thẻ, không khung lồng khung
-  if (solo && !chat.builder && hero?.kind === "card" && isSelfFramed(hero.card.page)) {
+  if (solo && hero?.kind === "card" && isSelfFramed(hero.card.page)) {
     const back = () => {
       desk.openScreen(solo.screen);
       desk.closeItem(hero.id);
@@ -61,7 +98,7 @@ export function CanvasView() {
     );
   }
   // một VĂN BẢN đang mở trong phân hệ nhiều màn: màn riêng dùng trọn khung (29/12) — không hàng màn ghim, nút quay lại đóng văn bản về màn vừa đứng
-  if (desk.section.kind === "workspace" && !chat.builder && hero?.kind === "card" && isDocument(hero.card.page)) {
+  if (desk.section.kind === "workspace" && hero?.kind === "card" && isDocument(hero.card.page)) {
     const back = () => {
       const first = desk.canvas.length < 2 && desk.section.kind === "workspace" ? menuScreens(desk.manifest?.workspaces.find((w) => desk.section.kind === "workspace" && w.key === desk.section.key))[0] : null;
       desk.closeItem(hero.id);
@@ -89,9 +126,7 @@ export function CanvasView() {
  *  (0098) ⇒ không có (khung dành cho app đang dựng). */
 function useContextPins(): ScreenSpec[] {
   const desk = useDesk();
-  const chat = useChat();
   const m = desk.manifest;
-  if (chat.builder) return [];
   if (desk.section.kind !== "workspace" || !m) return desk.quickScreens;
   const ws = m.workspaces.find((w) => w.key === (desk.section as { key: string }).key);
   const keys = new Set((m.pins ?? []).filter((p) => p.workspace === ws?.key).map((p) => p.key));
@@ -102,27 +137,26 @@ function useContextPins(): ScreenSpec[] {
  *  trái ở bề rộng đủ); ngoài phân hệ ⇒ màn ghim. */
 function useMenuScreens(): { title: string; screens: ScreenSpec[] } {
   const desk = useDesk();
-  const chat = useChat();
   const pins = useContextPins();
-  if (chat.builder || desk.section.kind !== "workspace") return { title: "Màn ghim", screens: pins };
+  if (desk.section.kind !== "workspace") return { title: "Màn ghim", screens: pins };
   const key = desk.section.key;
   const ws = desk.manifest?.workspaces.find((w) => w.key === key);
   return { title: ws?.title ?? "Màn", screens: menuScreens(ws) };
 }
 
 function CanvasHeader() {
-  const desk = useDesk();
   const chat = useChat();
+  const desk = useDesk();
   const solo = useSolo();
   const menu = useMenuScreens();
   const entityBar = useEntityBar();
   const inbox = chat.builder ? null : desk.manifest?.inbox;
   const inWorkspace = desk.section.kind === "workspace";
   // phân hệ một màn: khi đang mở thêm thẻ (vd một dự án) thì hàng thẻ là đường quay lại màn — tên phân hệ chỉ hiện lúc chưa có thẻ nào
-  const title = chat.builder ? "Xem trước app" : solo && !desk.canvas.length ? solo.ws.title : "";
+  const title = solo && !desk.canvas.length ? solo.ws.title : "";
   // Quy tắc chung của mọi phân hệ: hàng trên cùng mở đầu bằng TÊN phân hệ (nút mở menu các màn), rồi tới màn ghim và thẻ đang mở. Hẹp (< 980px): gộp thành một nút
   // "Vận hành › Nhật ký thao tác". Cột danh sách đang đứng cạnh thì tên đã ở đầu cột ⇒ không lặp.
-  const showMenu = !chat.builder && !solo && inWorkspace && menu.screens.length > 1;
+  const showMenu = !solo && inWorkspace && menu.screens.length > 1;
   const pins = useRowPins();
   const hero = desk.canvas.find((c) => c.id === desk.activeId);
   const nowTitle = hero ? itemStyle(hero).title : null;
@@ -136,7 +170,6 @@ function CanvasHeader() {
       {title ? (
         <div className="min-w-0 shrink-0">
           <h2 className="t16 whitespace-nowrap">{title}</h2>
-          {chat.builder ? <p className="t12 hidden text-muted-foreground min-[1100px]:block">Cập nhật sau mỗi bước của trình tạo — dữ liệu thật, đúng quyền của bạn</p> : null}
         </div>
       ) : null}
       {showMenu ? (

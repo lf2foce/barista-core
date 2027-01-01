@@ -5,6 +5,7 @@ import { decodeWord } from "./word";
 import { TILE_STYLES } from "./types";
 import type {
   TileStyle,
+  AppAppearance,
   StudioData,
   ComposerData,
   ComposerKind,
@@ -658,6 +659,7 @@ function decodeSpan(v: unknown): number | undefined {
 function decodeAppTile(o: Obj): AppTile {
   return {
     key: str(o.key), id: str(o.app_id), icon: str(o.icon, "square.grid.2x2"), tint: str(o.tint), at: str(o.at), pinned: o.pinned === true,
+    appearance: decodeAppearance(o.appearance),
     sketch: arr(o.sketch).map((x) => ({ kind: str(obj(x).kind, "table"), w: Math.min(12, Math.max(1, int(obj(x).w, 12))) })),
     actions: arr(o.actions).map(decodeAction),
   };
@@ -1083,11 +1085,28 @@ function decodeCard(raw: unknown): CardPage {
   };
 }
 
+// Chỉ đưa mã màu đã kiểm vào biến CSS. Không nhận CSS, URL ảnh hoặc font từ mô hình.
+function decodeAppearance(raw: unknown): AppAppearance | undefined {
+  const a = obj(raw);
+  if (!Object.keys(a).length) return;
+  const color = (v: unknown, fallback: string) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
+  const accent = color(a.accent, "#2756bc");
+  const secondary = color(a.secondary, "#db7846");
+  return {
+    accent,
+    secondary: secondary.toLowerCase() === accent.toLowerCase() ? (accent.toLowerCase() === "#db7846" ? "#2756bc" : "#db7846") : secondary,
+    typography: a.typography === "serif" || a.typography === "mono" ? a.typography : "sans",
+    banner: a.banner === "landscape" || a.banner === "orbit" || a.banner === "skyline" ? a.banner : "none",
+    layout: a.layout === "compact" || a.layout === "editorial" ? a.layout : "tiles",
+  };
+}
+
 function decodeDash(raw: unknown): { dash?: Dash } {
   if (!raw || typeof raw !== "object") return {};
   const d = obj(raw);
   const headline = arr(d.headline).map(obj).filter((h) => typeof h.text === "string" && h.text).map((h) => ({ tone: str(h.tone), text: str(h.text) }));
-  return { dash: { headline, ...(typeof d.note === "string" && d.note ? { note: d.note } : {}), ...(d.share ? { share: decodeAction(d.share) } : {}) } };
+  const appearance = decodeAppearance(d.appearance);
+  return { dash: { headline, ...(appearance ? { appearance } : {}), ...(typeof d.note === "string" && d.note ? { note: d.note } : {}), ...(d.share ? { share: decodeAction(d.share) } : {}) } };
 }
 
 /** Nút "hỏi trợ lý" của trang; `mode` (vd "builder" — trình tạo app, 0098) + `app_id` chỉ thêm khi có. */

@@ -2,6 +2,7 @@
 
 import { ChevronDown, Pencil, Share2, SlidersHorizontal, Sparkles, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { LayoutOptions } from "./dashboard-look";
 import { useDesk } from "@/components/desk/desk-context";
 import { actionClass } from "@/components/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -24,13 +25,14 @@ export function EditMenu({ onHand, onAsk, share, onChanged }: { onHand?: () => v
         {onAsk ? <DropdownMenuItem className={item} onClick={onAsk}><Sparkles className="size-4 text-primary" aria-hidden />Nhờ AI sửa</DropdownMenuItem> : null}
         {onHand ? <DropdownMenuItem className={item} onClick={onHand}><SlidersHorizontal className="size-4" aria-hidden />Tự sắp xếp, chọn số</DropdownMenuItem> : null}
         {share ? <DropdownMenuItem className={item} onClick={() => desk.openForm(share, { onDone: onChanged })}><Share2 className="size-4" aria-hidden />{share.title}</DropdownMenuItem> : null}
+        <LayoutOptions />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 /** Đầu trang của dashboard tự dựng: tên + bộ lọc + nút trên một hàng, rồi tới tab, rồi câu kết luận máy chủ tính từ số. Con số đứng ngay sau đó. */
-export function DashHead({ page, title, controls, buttons, tabs }: { page: CardPage; title: boolean; controls?: ReactNode; buttons?: ReactNode; tabs?: ReactNode }) {
+export function DashHead({ page, title, controls, buttons, tabs, summary = true }: { page: CardPage; summary?: boolean; title: boolean; controls?: ReactNode; buttons?: ReactNode; tabs?: ReactNode }) {
   const dash = page.dash;
   return (
     <header className="flex flex-col gap-3">
@@ -46,8 +48,8 @@ export function DashHead({ page, title, controls, buttons, tabs }: { page: CardP
         </div>
       ) : null}
       {tabs}
-      {dash?.headline.length ? (
-        <div className="flex flex-col gap-0.5" aria-label="Điểm chính">
+      {summary && dash?.headline.length ? (
+        <div className="report-summary flex flex-col gap-0.5" aria-label="Điểm chính">
           {dash.headline.map((h, i) => (
             <p key={h.text} className={cn("flex items-start gap-1.5 select-text", i === 0 ? "t16" : "t14 text-muted-foreground")}>
               {h.tone === "bad" ? <TriangleAlert className="mt-[3px] size-4 shrink-0 text-bad" aria-label="Cần chú ý" /> : null}

@@ -163,3 +163,28 @@ async def test_why_button_carries_a_question_built_from_the_block(who: Who) -> N
     kpi = next(b for b in page["blocks"] if b["type"] == "kpis")
     assert all(k["why"].startswith("Vì sao Số lead") for k in kpi["items"])
     await ok(gd, "apps.delete", app_id=app["app_id"])
+
+
+async def test_app_style_follows_the_app_and_partial_changes_keep_sources(who: Who) -> None:
+    gd = await who("giamdoc")
+    style = {"accent": "#145AC9", "secondary": "#dc8115", "typography": "serif", "layout": "editorial", "banner": "skyline"}
+    app = await ok(gd, "apps.create", title="Báo cáo bán hàng", appearance=style, pin=False)
+    ref = app["app_id"]
+    try:
+        await ok(gd, "apps.add_block", app_id=ref, block=CHART)
+        before = await q(gd, "apps.describe", app_id=ref)
+        assert before["appearance"] == style
+        await ok(gd, "apps.configure", app_id=ref, appearance={"accent": "#4338ca", "banner": "none"})
+        await ok(gd, "apps.configure", app_id=ref, title="Lead")
+        after = await q(gd, "apps.describe", app_id=ref)
+        assert after["pages"] == before["pages"]
+        assert after["appearance"] == {**style, "accent": "#4338ca", "banner": "none"}
+        assert (await q(gd, "apps.open", app_id=ref))["dash"]["appearance"] == after["appearance"]
+        tiles = (await q(gd, "apps.home"))["blocks"][1]["items"]
+        assert next(t for t in tiles if t["app_id"] == str(ref))["appearance"] == after["appearance"]
+        for bad in ({"accent": "url(image)"}, {"banner": "external"}, {"css": "body{}"}):
+            result = await executor.run(gd, "apps.configure", {"app_id": ref, "appearance": bad})
+            assert result.status == "invalid"
+        assert (await q(gd, "apps.describe", app_id=ref)) == after
+    finally:
+        await ok(gd, "apps.delete", app_id=ref)

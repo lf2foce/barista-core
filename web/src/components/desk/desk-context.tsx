@@ -255,7 +255,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const openScreenFresh = useCallback((spec: ScreenSpec) => {
     // đang mở ⇒ CHỈ tăng số làm mới (màn tải lại TẠI CHỖ, giữ nội dung + vị trí cuộn — không dựng lại khung, không nháy); chưa mở ⇒ mở
     const id = screenItemId(spec);
-    setNarrowShowsCanvas(true);
+    // Mở trình tạo đã chọn khung xem. Khi app cập nhật, giữ ngăn người dùng đang đọc trên điện thoại.
     setCanvas((cur) =>
       cur.some((c) => c.id === id)
         ? cur.map((c) => (c.id === id ? { ...c, spec, rev: (c.rev ?? 0) + 1 } as CanvasItem : c))

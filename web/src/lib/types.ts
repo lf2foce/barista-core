@@ -427,7 +427,7 @@ export type TileStyle = (typeof TILE_STYLES)[number];
 /** `image`: đường ảnh `/v1/…` của core (icon của gói). `dot`: chấm đỏ trên icon (có bản mới). */
 export type Tile = { title: string; subtitle?: string; badge?: string; tone?: string; module?: string; logo?: string; image?: string; icon?: string; dot?: boolean; open?: OpenRef; /** thẻ app (`style: "apps"`) */ app?: AppTile };
 /** Một app của người xem trên màn App của tôi. `sketch`: khối của trang đầu (loại + bề rộng 12 cột) để vẽ hình thu nhỏ, không có số liệu. */
-export type AppTile = { key: string; id: string; icon: string; tint: string; at: string; pinned: boolean; sketch: { kind: string; w: number }[]; actions: ActionSpec[] };
+export type AppTile = { appearance?: AppAppearance; key: string; id: string; icon: string; tint: string; at: string; pinned: boolean; sketch: { kind: string; w: number }[]; actions: ActionSpec[] };
 /** Ô mô tả mở một chế độ trò chuyện (vd trình tạo app) kèm gợi ý bấm được. */
 export type PromptData = { mode: string; title: string; placeholder: string; submit: string; note: string; ideas: string[]; off: boolean };
 /** `file` (0128, tab Tệp của trao đổi): tệp đính kèm của dòng — app tải / vẽ ảnh thu nhỏ qua đường tải tệp sẵn có. */
@@ -568,7 +568,15 @@ export type CardPage = {
   /** thẻ xuất được Excel: mọi bảng trong thẻ vào một tệp, mỗi bảng một trang tính */
   export?: boolean;
 };
-export type Dash = { headline: { tone: string; text: string }[]; note?: string; share?: ActionSpec };
+export type AppAppearance = {
+  accent: string;
+  secondary: string;
+  typography: "sans" | "serif" | "mono";
+  banner: "landscape" | "orbit" | "skyline" | "none";
+  layout: "editorial" | "tiles" | "compact";
+};
+
+export type Dash = { appearance?: AppAppearance; headline: { tone: string; text: string }[]; note?: string; share?: ActionSpec };
 
 export type Page = TablePage | DetailPage | CardPage;
 
