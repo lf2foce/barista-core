@@ -2,6 +2,7 @@
 
 import { FileSpreadsheet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { PickerBlock } from "@/components/blocks/picker";
 import { Callout, ListBlock } from "@/components/blocks/misc";
 import { useChat } from "@/components/desk/chat-context";
 import { useDesk } from "@/components/desk/desk-context";
@@ -33,7 +34,6 @@ export function TableTools({ page, query, input, onChanged }: {
   onChanged: () => void;
 }) {
   const desk = useDesk();
-  const chat = useChat();
   const [busy, setBusy] = useState(false);
   if (!page.header?.some((b) => b.type === "callout" || b.type === "list")) return null;
 
@@ -51,22 +51,29 @@ export function TableTools({ page, query, input, onChanged }: {
 
   return (
     <div className="mb-3 flex flex-col gap-3">
-      <button type="button" disabled={busy} className={actionClass("default") + " self-start"} onClick={() => void download()}>
+      {!page.reference_only && <button type="button" disabled={busy} className={actionClass("default") + " self-start"} onClick={() => void download()}>
         <FileSpreadsheet className="size-4" aria-hidden />
         {busy ? "Đang xuất…" : "Tải Excel theo bộ lọc"}
-      </button>
-      {page.header.map((b, i) => {
-        if (b.type === "callout") return <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: onChanged })} />;
-        if (b.type !== "list" || b.attach) return null;
-        return (
-          <section key={i}>
-            <h3 className="t14 mb-2 font-medium">{b.title}</h3>
-            <div className="max-h-[35vh] overflow-auto">
-              <ListBlock items={b.items} onOpen={desk.openPage} onAsk={(q) => { desk.select({ kind: "assistant" }); chat.send(q); }} />
-            </div>
-          </section>
-        );
-      })}
+      </button>}
+      <TableHeader page={page} onChanged={onChanged} />
     </div>
   );
+}
+
+export function TableHeader({ page, onChanged }: { page: TablePage; onChanged: () => void }) {
+  const desk = useDesk();
+  const chat = useChat();
+  return page.header?.map((b, i) => {
+    if (b.type === "picker") return <PickerBlock key={i} block={b} onChanged={onChanged} />;
+    if (b.type === "callout") return <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: onChanged })} />;
+    if (b.type !== "list" || b.attach) return null;
+    return (
+      <section key={i}>
+        {b.title && <h3 className="t14 mb-2 font-medium">{b.title}</h3>}
+        <div className="max-h-[35vh] overflow-auto">
+          <ListBlock items={b.items} onOpen={desk.openPage} onAsk={(q) => { desk.select({ kind: "assistant" }); chat.send(q); }} />
+        </div>
+      </section>
+    );
+  });
 }

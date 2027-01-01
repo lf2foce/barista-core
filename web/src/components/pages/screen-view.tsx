@@ -17,7 +17,7 @@ import { actionClass, LoadError, Spinner } from "@/components/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useMedia } from "@/hooks/use-media";
 import { usePage } from "@/hooks/use-page";
-import { Callout } from "@/components/blocks/misc";
+import { TableHeader } from "./table-tools";
 import { useDesk } from "@/components/desk/desk-context";
 import { useChat } from "@/components/desk/chat-context";
 import { RowList } from "@/components/blocks/row-list";
@@ -37,7 +37,6 @@ import { DataTable, HeaderCharts, KpiRow } from "./table";
 import { Agenda } from "./agenda";
 import { Board } from "@/components/blocks/board";
 import { TimelineBlock } from "@/components/blocks/timeline";
-import { PickerBlock } from "@/components/blocks/picker";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
 import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/remembered-filters";
@@ -368,7 +367,7 @@ export function ScreenView({
   // Xuất Excel chỉ khi bảng CÓ dòng: bảng rỗng không có gì để xuất (rà UI 20/11: 20/46 màn rỗng vẫn hiện nút)
   // Thẻ khai `export` (vd bộ báo cáo tài chính): một tệp, mỗi bảng một trang tính
   const cardExport = page?.kind === "card" && !!page.export;
-  const canExport = cardExport || (!!table && table.rows.length > 0);
+  const canExport = cardExport || (!!table && !table.reference_only && table.rows.length > 0);
   const exportButton = canExport ? (
     <button key="xlsx" type="button" className={actionClass("default")} onClick={() => void exportXlsx()} title={cardExport ? "Xuất mọi bảng trên thẻ ra một tệp Excel, mỗi bảng một trang tính" : "Xuất bảng đang xem ra tệp Excel"}>
       <FileSpreadsheet className="size-3.5" aria-hidden />
@@ -458,11 +457,7 @@ export function ScreenView({
       {appDashboard ? <DashboardLook suggested={page.dash?.appearance ? "custom" : reportLayout(page)?.kind} key={lookKey} storageKey={lookKey}>{card}</DashboardLook> : card}
       {table ? (
         <>
-          {/* khối đầu bảng: "chọn mức" và CẢNH BÁO (kèm nút việc nên làm) — trước đây khối cảnh báo bị bỏ qua lặng lẽ nên nút trên đó không bao giờ hiện (rà UI 20/11) */}
-          {table.header?.map((b, i) =>
-            b.type === "picker" ? <PickerBlock key={i} block={b} onChanged={changed} />
-            : b.type === "callout" ? <Callout key={i} {...b} onAction={(a) => desk.openForm(a, { onDone: changed })} />
-            : null)}
+          <TableHeader page={table} onChanged={changed} />
           {table.views?.rows ? null : <KpiRow kpis={table.kpis} inset />}{/* danh sách đã gom nhóm kèm số đếm */}
           <HeaderCharts page={table} />
           <TableNote page={table} at="top" />
@@ -500,7 +495,7 @@ export function ScreenView({
             // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
             // không khung riêng: bảng là mặt của chính thẻ, chạy tới sát hai mép (`--edge` = lề thẻ), hàng tiêu đề dính lên đầu khi cuộn
             <div className="-mx-[var(--edge,0px)] shrink-0">
-              <DataTable page={table} sort={sort} onSort={setSort} marks={marks} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
+              <DataTable page={table} sort={sort} onSort={table.reference_only ? undefined : setSort} marks={marks} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
                          onMore={more} />
             </div>
           )}

@@ -301,6 +301,8 @@ export type RowsViewSpec = { title: string; note: string; group: string; who: st
 export type TableViews = { rows: RowsViewSpec | null; board: BoardViewSpec | null; calendar: CalendarViewSpec | null; timeline: TimelineData | null };
 
 export type TablePage = {
+  /** Bảng thông tin cố định, giữ thứ tự của máy chủ và ẩn công cụ xuất dữ liệu. */
+  reference_only?: boolean;
   kind: "table";
   title: string;
   kpis: Kpi[];
