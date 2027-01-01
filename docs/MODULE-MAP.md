@@ -27,7 +27,7 @@
 | `talk` | Tin nhắn | năng lực | — | `talk` |
 | `timekeeping` | Chấm công | năng lực | `hr` | `timekeeping` |
 | `training` | Đào tạo nội bộ | năng lực | — | `training` |
-| `word` | Văn bản Word | năng lực | — | `word` |
+| `word` | Văn bản | năng lực | — | `word` |
 
 ## Module
 
@@ -64,7 +64,7 @@
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 18 | 21 | 9 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |
-| `word` | Văn bản Word | `word` | `word` | `modules/word/` (4 file) | 12 | 14 | 4 |
+| `word` | Văn bản | `word` | `word` | `modules/word/` (4 file) | 12 | 14 | 4 |
 | `work` | Việc theo dõi | `base` | `work` | `modules/work.py` | 6 | 5 | 3 |
 
 ## Từng module
@@ -585,7 +585,7 @@
 
 - **Tài nguyên quyền:** `training`, `training.manage`
 
-### `word` — Văn bản Word
+### `word` — Văn bản
 
 - **Mã:** `word/__init__.py`, `word/docx_model.py`, `word/forms.py`, `word/revisions.py`
 - **Tài nguyên quyền:** —
