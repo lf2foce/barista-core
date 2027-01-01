@@ -59,11 +59,11 @@ from barista.modules.word import revisions as rv
 
 log = logging.getLogger("barista.word")
 
-Pack("word", "Văn bản Word",
+Pack("word", "Văn bản",
      "Mở file Word ngay trong Barista, sửa mà vẫn giữ đúng trình bày gốc, lưu từng phiên bản, tải lại file hoặc xem bản in",
      tagline="Mở, sửa file Word và xem bản in",
      kind="capability", starter=True)
-m = Module("word", "Văn bản Word", pack="word")
+m = Module("word", "Văn bản", pack="word")
 
 MAX_DOCS = 300          # văn bản đang mở (chưa cất) mỗi người
 NOTE = "Sửa trực tiếp trên file gốc: chữ, đoạn, phông / cỡ / màu chữ, đậm / nghiêng / gạch chân, danh sách, căn lề, giãn dòng, thụt lề, ô bảng. Phần khác (đầu / chân trang, hình, mục lục) giữ nguyên trong file."
@@ -349,7 +349,7 @@ def _review_text(model: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-@m.query("home", resource=None, title="Văn bản Word")
+@m.query("home", resource=None, title="Tệp Word")
 async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Trang của phân hệ: khối ``word`` ở chế độ THƯ VIỆN (web vẽ nút tải lên + danh sách, bấm mở trình sửa) + bảng chữ cho app chưa vẽ được."""
     rows = await ctx.all("""SELECT d.id, d.title, d.version, d.updated_at FROM word.documents d
@@ -360,7 +360,7 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
              "documents": [{"id": str(r["id"]), "title": r["title"], "version": r["version"], "updated_at": r["updated_at"].isoformat()} for r in rows]}
     items = [{"title": r["title"], "subtitle": f"Phiên bản {r['version']} · sửa {r['updated_at'].astimezone(zone()):%d/%m/%Y %H:%M}",
               "open": {"query": "word.view", "input": {"document_id": str(r["id"])}}} for r in rows[:50]] or [{"title": "Chưa có văn bản nào", "tone": "muted"}]
-    return ui.card("Văn bản Word", [block, ui.b_list(items, "")], subtitle="Soạn mới, hoặc tải file Word lên để sửa ngay trong app", icon="doc.richtext")
+    return ui.card("Tệp Word", [block, ui.b_list(items, "")], subtitle="Soạn mới, hoặc tải file Word lên để sửa ngay trong app", icon="doc.richtext")
 
 
 class ListIn(Input):
@@ -1063,6 +1063,6 @@ def _studio_spec() -> dict[str, Any]:
 # "Văn bản & tài liệu" (khoá "docs"), ngay sau giấy tờ, trước kho tài liệu.
 # 23/12/2026: MỘT màn thay hai ("Sửa file Word" + "File Word đã mở" cùng là danh sách văn bản của tôi). Soạn mới ở màn "Soạn thảo".
 m.screens("docs", (
-    Screen("word_docs", "Văn bản Word", "doc.richtext", "word.home", tint="indigo", aliases=("word_list",),
+    Screen("word_docs", "Tệp Word", "doc.richtext", "word.home", tint="indigo", aliases=("word_list",),
            about="Các tệp Word: tải lên, mở ra sửa, tìm lại."),
 ), rank=2)   # sau Kho tài liệu (0) và Giấy tờ (1) — thứ tự 23/11

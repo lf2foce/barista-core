@@ -224,6 +224,7 @@ export function decodeTable(raw: unknown): TablePage {
     ...(Array.isArray(o.empty_actions) && o.empty_actions.length ? { empty_actions: arr(o.empty_actions).map(decodeAction) } : {}),
     note: str(o.note),
     views: decodeViews(o.views),
+    ...(o.reference_only === true ? { reference_only: true } : {}),
     ...decodeCompact(o.compact),
     ...(Array.isArray(o.row_actions) && o.row_actions.length ? { row_actions: arr(o.row_actions).map(decodeAction) } : {}),
     ...(isObj(o.open) && typeof o.open.query === "string" ? { open: { query: o.open.query, bind: stringMap(o.open.bind), title: str(o.open.title) } } : {}),

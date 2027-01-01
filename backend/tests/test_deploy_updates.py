@@ -333,7 +333,7 @@ def test_off_instance_apply_touches_nothing(tmp_path: Path):
 def _ask(root: Path, body: str | None = None, *, release: str = SHA, at: datetime | None = None) -> Path:
     (root / "updates").mkdir(exist_ok=True)
     f = root / "updates" / "request.json"
-    f.write_text(body if body is not None else json.dumps({"by": "Quản trị", "tenant": "Công ty Mẫu", "at": (at or NOW).isoformat(), "release": release, "cmd": "rm"}))
+    f.write_text(body if body is not None else json.dumps({"by": "Quản trị", "tenant": "Công ty Mẫu", "at": (at or NOW).isoformat(), "release": release, "mode": "rolling", "cmd": "rm"}))
     return f
 
 
@@ -352,7 +352,7 @@ def test_button_request_runs_now_and_is_consumed(repo):
     flag = _ask(root)
     assert updates.apply(inst, store, root, ship, now=NOW)["done"] and calls == [CORE] and not flag.exists()
     st = json.loads((root / "updates" / "status.json").read_text())
-    assert st["running"] == SHA and st["available"] is None and st["requested"] == {"by": "Quản trị", "tenant": "Công ty Mẫu", "at": NOW.isoformat(), "release": SHA}
+    assert st["running"] == SHA and st["available"] is None and st["requested"] == {"by": "Quản trị", "tenant": "Công ty Mẫu", "at": NOW.isoformat(), "release": SHA, "mode": "rolling"}
 
 
 def test_request_is_ignored_when_button_is_off(repo):
@@ -406,14 +406,37 @@ def test_request_installs_only_the_release_the_person_saw(repo):
     assert updates.apply(inst, store, root, never, now=NOW)["action"] == "wait"
 
 
-def test_channel_moving_between_the_two_reads_does_not_install_the_other_release(repo, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("mode", [None, "maintenance"])
+def test_button_needs_the_confirmed_mode(repo, mode):
+    root = _root(repo)
+    flag = {"at": NOW.isoformat(), "release": SHA}
+    if mode:
+        flag["mode"] = mode
+    _ask(root, json.dumps(flag))
+    r = updates.apply(_instance(PACKS, channel="early", button=True), updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
+    assert r["action"] == "wait"
+
+
+@pytest.mark.parametrize("reason", ["held", "skipped"])
+def test_deferred_is_not_current(repo, reason):
+    root = _root(repo)
+    if reason == "skipped":
+        (root / updates.STATE).write_text(json.dumps({"skipped": [SHA]}))
+    inst = _instance(PACKS, channel="early", button=True, hold=OLD if reason == "held" else None)
+    updates.apply(inst, updates.Store(str(repo["out"])), root, lambda *a: pytest.fail("không được chạy"), now=NOW)
+    status = json.loads((root / "updates" / "status.json").read_text())
+    assert status["deferred"] == reason and not status["current"] and status["available"] is None
+
+
+@pytest.mark.parametrize("change", [{"release": "e" * 40}, {"mode": "maintenance"}])
+def test_channel_moving_between_the_two_reads_does_not_install_the_other_release(repo, monkeypatch: pytest.MonkeyPatch, change):
     """Người dùng đồng ý bản A; lượt kéo thấy A rồi đọc kênh lần nữa để cho phép cài ngay — kênh sang B đúng lúc đó ⇒ B KHÔNG được cài."""
-    root, other, real, reads = _root(repo), "e" * 40, updates.plan, []
+    root, real, reads = _root(repo), updates.plan, []
 
     def plan(*a, **kw):
         result = real(*a, **kw)
         reads.append(kw.get("allow_now"))
-        return {**result, "release": other, "action": "update"} if kw.get("allow_now") else result
+        return {**result, **change, "action": "update"} if kw.get("allow_now") else result
 
     monkeypatch.setattr(updates, "plan", plan)
     _ask(root)
@@ -439,9 +462,9 @@ async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: 
     assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                    # lượt hẹn giờ 1: có bản mới, chưa ai cho phép
     row = instance._update()
     assert row["state"] == "available" and row["release"] == SHA and calls == []
-    instance_update.request("Quản trị", "Công ty Mẫu", NOW, row["release"])                       # người bấm Cập nhật
+    instance_update.request("Quản trị", "Công ty Mẫu", NOW, row["release"], row["mode"])                       # người bấm Cập nhật
     assert instance._update()["state"] == "requested"
     assert updates.apply(inst, store, root, ship, now=NOW + timedelta(minutes=5))["done"]         # lượt hẹn giờ 2: nhận yêu cầu, cài
     assert calls == [CORE] and not (root / "updates" / "request.json").exists()
     row = instance._update()
-    assert row["state"] == "current" and row["release"] == "" and "Yêu cầu" not in row["note"]
+    assert row["state"] == "current" and row["installed"] and row["release"] == "" and "Yêu cầu" not in row["note"]

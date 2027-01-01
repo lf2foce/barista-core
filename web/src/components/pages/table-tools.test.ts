@@ -24,3 +24,12 @@ it("giữ nguyên bộ lọc chi tiết và danh sách đã xem khi mở bảng 
   expect(fixedInput(notice.actions[0], null)).toEqual(preset);
   expect(list.items[0].open?.input).toEqual(input);
 });
+
+it("bảng phiên bản giữ liên kết cấu hình và ẩn nút Excel", () => {
+  const page = decodeTable({ reference_only: true, header: [
+    { type: "list", title: "", items: [{ title: "Phần mặc định chưa cài", open: { query: "admin.defaults_drift", input: {} } }] },
+  ] });
+  const html = renderToStaticMarkup(createElement(TableTools, { page, query: "admin.instance_update", input: {}, onChanged: vi.fn() }));
+  expect(html).toContain("Phần mặc định chưa cài");
+  expect(html).not.toContain("Excel");
+});

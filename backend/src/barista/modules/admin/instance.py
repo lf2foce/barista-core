@@ -2,9 +2,9 @@
 
 import asyncio
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from barista.api import Ctx, Invalid, NoInput, ui
+from barista.api import Ctx, Input, Invalid, NoInput, field, ui
 from barista.api import __version__ as CORE_VERSION
 from barista.kernel import clock, instance_update, loader, packs, registry
 from barista.modules.admin.base import m
@@ -12,22 +12,32 @@ from barista.modules.admin.settings import _when
 
 
 def _update() -> dict[str, Any]:
-    """Trạng thái cập nhật từ ``status.json`` máy chủ ghi. ``state``: ``available`` (bấm Cập nhật được) | ``requested`` (đã xin, chờ máy chủ) |
-    ``current`` | ``attention`` | ``managed`` (bản cài không có nút: nhà vận hành cập nhật)."""
-    st = instance_update.status()
-    checked = _when(_parsed(st.get("checked_at"))) if st else ""
-    new = (st or {}).get("available") or {}
-    if st is None or not st.get("button"):
+    """Chỉ báo mới nhất khi máy chủ xác nhận bản đang chạy khớp kênh."""
+    st = instance_update.status() or {}
+    checked = _when(_parsed(st.get("checked_at")))
+    last = st.get("last") or {}
+    installed = _when(_parsed(last.get("at"))) if last.get("ok") and last.get("release") == st.get("running") else ""
+    new = st.get("available") or {}
+    if not st.get("button"):
         state, new = "managed", {}
     elif instance_update.pending():
         state = "requested"
     elif st.get("attention"):
         state = "attention"
+    elif st.get("current") is True:
+        state = "current"
+    elif st.get("deferred") in ("held", "skipped"):
+        state = st["deferred"]
+    elif new.get("release") and new.get("mode") in ("rolling", "maintenance"):
+        state = "available"
     else:
-        state = "available" if new else "current"
-    return {"state": state, "release": str(new.get("release", "")), "stops": new.get("mode") == "maintenance", "version": str(new.get("version", "")),
+        state = "unknown"
+    note = str(st.get("message", ""))
+    if state == "available" and not (st.get("requested") or {}).get("outcome"):
+        note = str(new.get("notes", ""))
+    return {"state": state, "release": str(new.get("release", "")), "mode": new.get("mode"), "version": str(new.get("version", "")),
             "packs": {k: str(v).removeprefix("v") for k, v in (new.get("packs") or {}).items()},
-            "note": str(new.get("notes", "")) or (str((st or {}).get("message", "")) if state != "managed" else ""), "checked": checked}
+            "note": note, "checked": checked, "installed": installed, "window": st.get("window")}
 
 
 def _parsed(at: Any) -> Any:
@@ -50,18 +60,41 @@ async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     up = _update()
     on = await packs.enabled(ctx.conn, ctx.p.tenant_id)
     rows = [{"id": k, "name": title, "current": have, "new": new} for k, title, have, new in _changes(up) if k == "barista" or k in on]
-    n = sum(bool(r["new"]) for r in rows)
-    stop = "Dịch vụ dừng vài phút khi cập nhật. " if up["stops"] else ""
+    stop = "Dịch vụ sẽ dừng vài phút." if up["mode"] == "maintenance" else "Không cần dừng dịch vụ."
+    schedule = f"Tự cập nhật trong khung {up['window']} (giờ Việt Nam)." if up["window"] else ""
+    changes = [f"{r['name']} {r['new']}" for r in rows if r["new"]]
+    n = len(changes)
+    target = ", ".join(changes[:3]) or "bản vá mới"
+    if n > 3:
+        target += f" và {n - 3} gói khác"
     head = {
-        "available": lambda: ui.b_callout("info", f"Có bản mới cho {n} phần" if n else "Có bản vá mới", f"{stop}{up['note']}".strip(),
-                                          actions=[ui.act("admin.request_update", "Cập nhật", {}, style="primary")]),
-        "requested": lambda: ui.b_callout("info", "Đã yêu cầu cập nhật", "Máy chủ sẽ cập nhật trong vài phút."),
+        "available": lambda: ui.b_callout("info", f"Có bản mới cho {n} phần" if n else "Có bản vá mới",
+                                          " ".join(filter(None, (stop, schedule, up["note"]))),
+                                          actions=[ui.act("admin.request_update", "Gửi yêu cầu cập nhật", {"release": up["release"], "mode": up["mode"]},
+                                                          style="primary", confirm=f"Yêu cầu cài ngay {target} cho mọi người dùng trên máy chủ này? {stop}")]),
+        "requested": lambda: ui.b_callout("info", "Đã yêu cầu cập nhật", "Đang chờ máy chủ kiểm tra bản đã xác nhận."),
         "attention": lambda: ui.b_callout("warn", "Cần người vận hành xem", up["note"]),
-        "current": lambda: ui.b_callout("ok", "Đang dùng bản mới nhất", up["note"]),
-        "managed": lambda: ui.b_callout("ok", "Nhà vận hành cập nhật", ""),
+        "current": lambda: ui.b_callout("ok", "Đang dùng bản mới nhất"),
+        "held": lambda: ui.b_callout("info", "Đang giữ phiên bản hiện tại", "Máy chủ tạm dừng nhận bản mới."),
+        "skipped": lambda: ui.b_callout("warn", "Đã bỏ qua bản cập nhật", "Lần cài trước chưa thành công. Máy chủ sẽ chờ bản tiếp theo."),
+        "unknown": lambda: ui.b_callout("info", "Chưa xác nhận được phiên bản mới nhất", up["note"]),
+        "managed": lambda: ui.b_callout("info", "Nhà vận hành cập nhật", "Barista và các gói được cập nhật cùng nhau."),
     }[up["state"]]()
-    return ui.table(sorted(rows, key=lambda r: not r["new"]), [ui.col("name", "Tên", width=280), ui.col("current", "Đang dùng", width=140), ui.col("new", "Bản mới", width=140)],
-                    title="Cập nhật", header=[head], note=f"Máy chủ kiểm lúc {up['checked']}" if up["checked"] else "")
+    defaults = ui.b_list([{"title": "Phần mặc định chưa cài", "subtitle": "Xem quyền và thiết lập cần duyệt sau khi nâng cấp",
+                           "open": {"query": "admin.defaults_drift", "input": {}}}])
+    columns = [ui.col("name", "Tên", width=280), ui.col("current", "Đang dùng", width=140)]
+    if n:
+        columns.append(ui.col("new", "Bản mới", width=140))
+    times = [f"{label} lúc {at}" for label, at in (("Đã cập nhật", up["installed"]), ("Máy chủ kiểm", up["checked"])) if at]
+    page = ui.table(sorted(rows, key=lambda r: not r["new"]), columns, title="Cập nhật", header=[head, defaults],
+                    note=" · ".join(times))
+    page["reference_only"] = True
+    return page
+
+
+class RequestUpdate(Input):
+    release: str = field("Mã bản đã xem", hidden=True)
+    mode: Literal["rolling", "maintenance"] = field("Cách cài đã xem", hidden=True)
 
 
 @m.command("request_update", purpose="Cập nhật Barista và các gói trên máy chủ này lên bản mới — máy chủ tự kiểm chữ ký rồi cài trong vài phút.",
@@ -69,7 +102,7 @@ async def instance_update_page(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
            effect="Máy chủ sẽ cài bản mới cho MỌI người dùng của bản cài này trong vài phút tới. Bản mới không khởi động được thì bản đang dùng chạy tiếp; "
                   "bản phải dừng dịch vụ thì máy chủ sao lưu trước khi chuyển.",
            resource="core.admin", action="manage", title="Cập nhật bản cài", agent="deny", risk="authority", category="setup")
-async def request_update(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+async def request_update(ctx: Ctx, inp: RequestUpdate) -> dict[str, Any]:
     """Ghi một yêu cầu cho máy chủ (ADR 0278), gắn với ĐÚNG bản người bấm đang thấy — KHÔNG tự cài gì: bộ hẹn giờ trên máy chủ đọc yêu cầu, kiểm bản đã ký của kênh đã cấu hình rồi cài.
     Trợ lý không bấm thay. Chỉ chạy khi bản cài bật nút và máy chủ báo có bản mới bấm được."""
     up = _update()
@@ -79,13 +112,15 @@ async def request_update(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
         raise Invalid("Đã có yêu cầu cập nhật đang chờ máy chủ thực hiện")
     if up["state"] != "available":
         raise Invalid("Không có bản mới nào để cập nhật lúc này")
-    who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (ctx.p.user_id,)) or "Quản trị"
-    company = await ctx.val("SELECT name FROM core.tenants") or ""
-    await asyncio.to_thread(instance_update.request, str(who), str(company), clock.now(), up["release"])
+    if (inp.release, inp.mode) != (up["release"], up["mode"]):
+        raise Invalid("Bản cập nhật hoặc cách cài đã thay đổi. Hãy tải lại trang và xem lại trước khi xác nhận.")
     on = await packs.enabled(ctx.conn, ctx.p.tenant_id)
     changes = [{"label": title, "before": have, "after": new} for k, title, have, new in _changes(up) if new and (k == "barista" or k in on)]
-    stop = [{"label": "Gián đoạn", "before": "Không", "after": "Dịch vụ dừng vài phút trong lúc cập nhật"}] if up["stops"] else []
-    return {"summary": f"Đã yêu cầu cập nhật{' — DỊCH VỤ SẼ DỪNG VÀI PHÚT' if up['stops'] else ''}; máy chủ thực hiện trong vài phút. "
+    stop = [{"label": "Gián đoạn", "before": "Không", "after": "Dịch vụ dừng vài phút trong lúc cập nhật"}] if inp.mode == "maintenance" else []
+    who = await ctx.val("SELECT name FROM core.users WHERE id = %s", (ctx.p.user_id,)) or "Quản trị"
+    company = await ctx.val("SELECT name FROM core.tenants") or ""
+    await asyncio.to_thread(instance_update.request, str(who), str(company), clock.now(), inp.release, inp.mode)
+    return {"summary": f"Đã yêu cầu cập nhật{' — DỊCH VỤ SẼ DỪNG VÀI PHÚT' if inp.mode == 'maintenance' else ''}; máy chủ thực hiện trong vài phút. "
                        "Có bản mới hơn trước lúc đó thì máy chủ không cài, màn này báo lại để xem bản mới",
             "subject": {"label": "Bản cài", "open": None},
             "changes": [*(changes or [{"label": "Bản cài", "before": "Đang dùng", "after": "Bản vá mới"}]), *stop]}

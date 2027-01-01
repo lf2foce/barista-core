@@ -266,7 +266,7 @@ export function ComposerBlock({ block }: { block: ComposerData; onChanged?: () =
         <header className={cn(PANE_HEADER, "pr-3 pl-4")}>
           {full ? <RailToggle /> : null}
           <span className="grid size-8 place-items-center rounded-[10px] pub-action text-white"><BookOpenText size={18} /></span>
-          <h1 className="t16 min-w-0 flex-1 truncate">Ấn phẩm</h1>
+          <h1 className="t16 min-w-0 flex-1 truncate">Studio</h1>
           <HeaderGroup>
             {docs}
             {hasDraft && !draftOpen ? (

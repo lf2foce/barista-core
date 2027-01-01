@@ -361,13 +361,15 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
             asked = {**asked, "outcome": "yêu cầu đã quá hạn — xem lại bản mới rồi bấm Cập nhật lần nữa"}
         try:
             result = _apply(instance, store, root, ship, allow_now=allow_now, resume=resume, now=now,
-                            only=asked["release"] if asked and "outcome" not in asked else None)
+                            only=(asked["release"], asked["mode"]) if asked and "outcome" not in asked else None)
         except Refused as e:
             write_status(root, cfg, {"action": "none", "attention": True, "why": f"TỪ CHỐI: {e}"}, asked, now)
             raise
         if asked and "outcome" not in asked and result.get("release") != asked["release"]:
             # người bấm đã đồng ý với MỘT bản cụ thể; kênh đã sang bản khác ⇒ không cài thay, để họ xem bản mới rồi bấm lại
             asked = {**asked, "outcome": f"kênh đã chuyển sang bản {short(result.get('release', ''))} sau lúc bấm — xem bản mới rồi bấm Cập nhật lần nữa"}
+        elif asked and "outcome" not in asked and result.get("mode") != asked["mode"]:
+            asked = {**asked, "outcome": "cách cài đặt đã thay đổi. Hãy xem lại bản mới trước khi xác nhận"}
         write_status(root, cfg, result, asked, now)
         return result
 
@@ -380,7 +382,7 @@ EXCHANGE = "updates"
 
 
 def take_request(root: Path) -> dict | None:
-    """Đọc RỒI XOÁ ``updates/request.json``. Trả ``{"by", "tenant", "at", "release"}`` (chữ, đã cắt; ``release`` = mã bản người bấm đã xem)
+    """Đọc RỒI XOÁ ``updates/request.json``. Trả ``{"by", "tenant", "at", "release", "mode"}`` (chữ, đã cắt; ``release`` = mã bản người bấm đã xem)
     hoặc None. Tệp hỏng / lạ / thiếu mã bản ⇒ None (vẫn xoá)."""
     path = root / EXCHANGE / "request.json"
     try:
@@ -400,7 +402,9 @@ def take_request(root: Path) -> dict | None:
         return None
     if not RELEASE_RE.fullmatch(str(data.get("release", ""))):
         return None
-    return {k: str(data.get(k, ""))[:200] for k in ("by", "tenant", "at", "release")}
+    if data.get("mode") not in MODES:    # cờ từ bản cũ chưa xác nhận có dừng dịch vụ hay không
+        return None
+    return {k: str(data.get(k, ""))[:200] for k in ("by", "tenant", "at", "release", "mode")}
 
 
 def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: datetime) -> None:
@@ -415,7 +419,11 @@ def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: d
     # "bấm được": có bản khác bản đang chạy mà lượt này chưa cài, và bấm thì máy chủ SẼ thử (không bị giữ / bỏ qua / đứng yên / cần người xem)
     can = bool(sha and sha != running and not blocked and sha not in (state.get("skipped") or [])
                and (result["action"] == "wait" or (result.get("failed") and not result.get("done"))))
+    rule = cfg["maintenance"] if result.get("mode") == "maintenance" else cfg["when"]
     status = {"v": 1, "checked_at": now.isoformat(timespec="seconds"), "channel": cfg["channel"], "button": cfg["button"], "running": running,
+              "current": bool(sha and sha == running),
+              "deferred": "held" if cfg["hold"] else "skipped" if sha in (state.get("skipped") or []) else "",
+              "window": cfg["window"] if can and rule == "window" else "",
               "available": ({"release": sha, "version": result.get("version", ""), "packs": result.get("packs") or {}, "mode": result.get("mode"), "notes": str(result.get("notes", ""))[:2000],
                              "published_at": result.get("published_at", "")} if can else None),
               "attention": bool(result.get("attention")) or blocked,
@@ -440,8 +448,8 @@ def fresh(asked: dict, now: datetime) -> bool:
     return at.tzinfo is not None and timedelta(minutes=-5) <= now - at <= REQUEST_TTL
 
 
-def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime, only: str | None = None) -> dict:
-    """``only``: mã bản người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm."""
+def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime, only: tuple[str, str] | None = None) -> dict:
+    """``only``: mã bản và cách cài người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm."""
     state = _state(root)
     if resume and state.pop("blocked", None):
         _save(root, state)
@@ -452,10 +460,10 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     current_file = root / "release.json"
     current = json.loads(current_file.read_text()) if current_file.is_file() else None
     result = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=allow_now)
-    if only and result["action"] == "wait" and result.get("release") == only:   # đúng bản đã ký mà người dùng xem ⇒ được phép ngay
+    if only and result["action"] == "wait" and (result.get("release"), result.get("mode")) == only:   # đúng bản đã ký mà người dùng xem ⇒ được phép ngay
         allowed = plan(instance, store, root / "ops" / "allowed_signers", current=current, state=state, now=now, allow_now=True)
         # lần đọc kênh thứ hai có thể đã thấy bản KHÁC (kênh đổi giữa hai lần đọc): sự cho phép chỉ dành cho bản người dùng đã xem
-        if allowed.get("release") == only:
+        if (allowed.get("release"), allowed.get("mode")) == only:
             result = allowed
     channel = update_config(instance)["channel"]
     if "sequence" in result:   # con trỏ hợp lệ ⇒ nhớ số + mã băm: lần sau không nhận con trỏ cũ hơn, không nhận con trỏ khác cùng số
