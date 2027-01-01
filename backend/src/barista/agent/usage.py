@@ -62,6 +62,18 @@ def quota_tokens(u: RunUsage) -> int:
     return max(0, u.input_tokens - u.cache_read_tokens) + u.output_tokens
 
 
+# Model thư viện giá chưa biết: USD cho 1 triệu token (vào, vào đọc từ bộ nhớ đệm, ra), theo bảng giá nhà cung cấp ngày 23/12/2026. Thư viện có giá rồi thì bỏ dòng.
+OWN_PRICES = {"gemini-helium": (Decimal("1.5"), Decimal("0.075"), Decimal("7.5"))}
+
+
+def _own_price(m: ModelResponse) -> Decimal | None:
+    if (price := OWN_PRICES.get(m.model_name or "")) is None:
+        return None
+    fresh, cached, out = price
+    u = m.usage
+    return ((u.input_tokens - u.cache_read_tokens) * fresh + u.cache_read_tokens * cached + u.output_tokens * out) / 1_000_000
+
+
 def cost_usd(messages: Iterable[ModelMessage]) -> Decimal | None:
     """Tổng chi phí ước tính các lần gọi model; một lần không tra được giá ⇒ cả lượt NULL (đừng báo thiếu mà tưởng đủ)."""
     total = Decimal(0)
@@ -73,7 +85,9 @@ def cost_usd(messages: Iterable[ModelMessage]) -> Decimal | None:
         try:
             total += Decimal(str(m.cost().total_price))
         except Exception:   # model / nhà cung cấp chưa có trong bảng giá
-            return None
+            if (own := _own_price(m)) is None:
+                return None
+            total += own
     return total if seen else None
 
 

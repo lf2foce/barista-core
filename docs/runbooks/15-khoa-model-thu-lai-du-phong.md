@@ -7,7 +7,7 @@ Người viết: Claude Opus 5.5 (agent), 10/11/2026. Mã: `backend/src/barista/
 
 Một cửa dựng model: `llm.model_for(p)` — kiểm công tắc AI + hạn mức tháng của công ty TRƯỚC, rồi mới dựng. Khoá model chính:
 `BARISTA_LLM_API_KEY`, hoặc đọc một biến từ file .env khác: `BARISTA_LLM_API_KEY_FILE` + `BARISTA_LLM_API_KEY_VAR`, hoặc biến môi trường chuẩn
-của nhà cung cấp (`GOOGLE_API_KEY`…). Model: `BARISTA_LLM_MODEL=google:gemini-3.8-flash` (chuỗi Pydantic AI). Bản cài VPS: khoá vào
+của nhà cung cấp (`GOOGLE_API_KEY`…). Model: `BARISTA_LLM_MODEL=google:gemini-helium` (chuỗi Pydantic AI). Bản cài VPS: khoá vào
 `/root/<bản cài>/llm.key` rồi `bootstrap.py prepare` (runbook 11).
 
 ## 2. Thử lại (mọi lượt model: chat, soạn tài liệu, đọc tài liệu, việc theo dõi, embedding)

@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # hồ sơ đọc (chuỗi bộ đọc, model, công tắc scan / bảng / ảnh, trần trang, hạn mức token tháng). Công ty ghi đè từng mục đích bằng
     # ``python -m barista.ai_policy docread-set`` (chỉ nhà vận hành). Trống = mặc định trong mã (chữ miễn phí; model chỉ đọc trang thật sự cần).
     docread: dict[str, Any] = {}
-    llm_model: str = "google:gemini-3.8-flash"
+    llm_model: str = "google:gemini-helium"
     llm_api_key: str = ""
     llm_api_key_file: str = ""
     llm_api_key_var: str = ""

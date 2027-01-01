@@ -131,3 +131,19 @@ async def test_system_errors_notify_company_admins_once_a_day_and_the_operator_w
     n = await owner_val("SELECT count(*) FROM core.notifications WHERE user_id = %s AND kind = 'system' AND title = 'Có lỗi hệ thống hôm nay'",
                         (gd.user_id,))
     assert n == 1                                                                       # 4 lỗi trong ngày: một thông báo
+
+
+def test_a_model_the_price_library_does_not_know_still_has_a_cost() -> None:
+    from decimal import Decimal
+
+    from pydantic_ai import ModelResponse
+    from pydantic_ai.usage import RequestUsage
+
+    from barista.agent import usage
+    from barista.config import Settings
+
+    default = Settings.model_fields["llm_model"].default.partition(":")[2]                # model mặc định lúc nào cũng phải tính được tiền
+    for name, known in ((default, True), ("model-la", False)):
+        m = ModelResponse(parts=[], model_name=name, provider_name="google", usage=RequestUsage(input_tokens=1_000_000, cache_read_tokens=400_000, output_tokens=100_000))
+        assert (usage.cost_usd([m]) is not None) is known
+    assert usage.cost_usd([ModelResponse(parts=[], model_name="gemini-helium", usage=RequestUsage(input_tokens=1_000_000, cache_read_tokens=400_000, output_tokens=100_000))]) == Decimal("1.68")
