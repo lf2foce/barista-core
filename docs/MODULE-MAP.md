@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-19 gói · 33 module · 1373 thao tác (385 nội bộ) · 29 bên nghe sự kiện.
+19 gói · 33 module · 1374 thao tác (386 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -34,7 +34,7 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `accounting` | Kế toán | `accounting` | — | `modules/accounting.py` | 0 | 0 | 0 |
-| `acct` | Giao dịch | `finance` | `acct` | `modules/acct/` (32 file) | 91 | 123 | 76 |
+| `acct` | Giao dịch | `finance` | `acct` | `modules/acct/` (32 file) | 91 | 124 | 77 |
 | `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 52 | 70 | 21 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 21 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
@@ -119,6 +119,7 @@
   - `acct.prepare_payout` → `settlement`
   - `acct.receipt_facts` → `receivable`
   - `acct.receipt_months` → `receivable`
+  - `acct.receivable_flow` → `company_figures`
   - `acct.receivable_totals` → `receivable`
   - `acct.receivables_for` → `receivable`
   - `acct.recognize_payable` → `settlement`
