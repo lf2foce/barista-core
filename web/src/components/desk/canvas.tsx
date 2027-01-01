@@ -344,7 +344,7 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
   return (
     <FrameShellProvider value={{ actions: bare ? actions : null, back, setBare, setTitle: (t) => desk.retitleItem(item.id, t) }}>
       {/* điện thoại: CẢ thẻ cuộn (đầu thẻ + bộ lọc trôi đi theo) — đầu thẻ ghim cố định ăn mất nửa màn hình nhỏ, bảng chỉ còn vài dòng */}
-      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "gap-3 rounded-[20px] border border-border bg-surface p-3 max-sm:overflow-y-auto min-[980px]:p-4")} aria-label={st.title}>
+      <section className={cn("@container flex min-h-0 flex-1 flex-col", !bare && "gap-3 rounded-[20px] border border-border bg-surface p-3 [--edge:12px] max-sm:overflow-y-auto min-[980px]:p-4 min-[980px]:[--edge:16px]")} aria-label={st.title}>
         {bare ? null : (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 @min-[760px]:grid-cols-[minmax(220px,1fr)_auto_auto]">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -359,8 +359,8 @@ export function CardFrame({ item, onClose, closeLabel = "Đóng thẻ", inCanvas
           </div>
         )}
         <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "overflow-y-auto max-sm:flex-none max-sm:overflow-visible",
-                         // vạch cuộn nằm sát mép thẻ (bù đúng lề của thẻ)
-                         !bare && "-mx-3 px-3 min-[980px]:-mx-4 min-[980px]:px-4")}>
+                         // vùng cuộn phủ tới mép thẻ: vạch cuộn sát mép, dòng bảng trôi tới tận đáy thẻ chứ không bị cắt lơ lửng
+                         !bare && "-mx-(--edge) -mb-(--edge) rounded-b-[19px] px-(--edge) pb-(--edge)")}>
           <FrameHeadProvider value={head}>
             <FrameContent item={item} />
           </FrameHeadProvider>
@@ -401,14 +401,14 @@ function PinButton({ spec }: { spec: ScreenSpec }) {
 
 function FrameContent({ item }: { item: CanvasItem }) {
   const desk = useDesk();
-  if (item.kind === "screen") return <ScreenView spec={item.spec} refresh={item.rev} onChanged={() => void desk.refreshInbox()} />;
+  if (item.kind === "screen") return <ScreenView viewId={item.id} spec={item.spec} refresh={item.rev} onChanged={() => void desk.refreshInbox()} />;
   const card = item.card;
   if (card.kind === "proposal") return <ProposalBody card={card} />;
   const spec = desk.screenFor(card.query ?? "");
   // cùng truy vấn với một màn ghim ⇒ có luôn bộ lọc, nút thao tác dòng, xuất Excel của màn đó
-  if (spec) return <ScreenView spec={spec} initialFilters={card.input ?? {}} initialPage={card.page ?? null} onChanged={() => void desk.refreshInbox()} />;
+  if (spec) return <ScreenView viewId={item.id} refresh={item.rev} initialSort={card.sort} initialFind={card.find} spec={spec} initialFilters={card.input ?? {}} initialPage={card.page ?? null} onChanged={() => void desk.refreshInbox()} />;
   if (card.page?.kind === "detail" && card.page.sheet?.compose && card.query) return <LiveSheetPage card={card} />;
-  if (card.page && card.query) return <LivePage card={card} />;
+  if (card.page && card.query) return <LivePage card={card} rev={item.rev} />;
   if (card.page) return <StaticPage page={card.page} />;
   return <Empty text="Thẻ không có nội dung" />;
 }
@@ -434,10 +434,16 @@ function LiveSheetPage({ card }: { card: ChatCard }) {
 
 /** Thẻ mở từ một truy vấn (phiếu duyệt, hồ sơ…): bấm thao tác trong thẻ xong ⇒ đọc lại đúng truy vấn đó bằng quyền người xem, để thẻ nói trạng thái
  *  mới (vd phiếu đã duyệt thì hết nút "Duyệt") — không giữ bản cũ rồi bấm lần hai mới báo "đã xử lý". Lỗi tải lại ⇒ giữ bản đang có. */
-function LivePage({ card }: { card: ChatCard }) {
+function LivePage({ card, rev }: { card: ChatCard; rev?: number }) {
   const desk = useDesk();
   const { page, reload, more } = usePage(card.query!, card.input ?? {}, card.page);
   useReloadAfterChild(reload);
+  const seen = useRef(rev);
+  useEffect(() => {
+    if (rev === seen.current) return;
+    seen.current = rev;
+    void reload();
+  }, [rev, reload]);
   if (!page) return null;
   const changed = () => { void reload(); void desk.refreshInbox(); };
   return (
@@ -459,7 +465,7 @@ function StaticPage({ page, onChanged, onMore }: { onMore?: () => Promise<void>;
       <KpiRow kpis={page.kpis} inset />
       <TableNote page={page} at="top" />
       <HeaderCharts page={page} />
-      {page.rows.length ? <div className="overflow-auto rounded-[var(--panel-r)] border border-panel-line bg-surface"><DataTable page={page} onMore={onMore} /></div> : <Empty text={page.empty} />}
+      {page.rows.length ? <DataTable page={page} onMore={onMore} /> : <Empty text={page.empty} />}
       <TableNote page={page} at="foot" />
     </div>
   );

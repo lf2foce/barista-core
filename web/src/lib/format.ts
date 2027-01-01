@@ -75,10 +75,11 @@ export function leadMoney<X extends { c: { main?: boolean } }>(moneys: X[]): X |
 }
 
 /** Cột còn hiện: bỏ cột mà MỌI dòng đều trống (null / "" / "—"). Số 0 vẫn là dữ liệu của cột (một dòng có thể 0, dòng khác không). */
-export function shownColumns<C extends { key: string }>(columns: C[], rows: { values: Record<string, Json> }[]): C[] {
+export function shownColumns<C extends { key: string; labels?: Record<string, string> }>(columns: C[], rows: { values: Record<string, Json> }[]): C[] {
   if (!rows.length) return columns;
-  const empty = (v: Json | undefined) => v === null || v === undefined || v === "" || v === "—";
-  return columns.filter((c) => rows.some((r) => !empty(r.values[c.key])));
+  // nhãn có chữ rỗng cũng là trống (cột "Theo dõi" khi chưa theo dõi dự án nào từng thành một cột trắng đứng đầu bảng)
+  const empty = (c: C, v: Json | undefined) => v === null || v === undefined || v === "" || v === "—" || c.labels?.[String(v)] === "";
+  return columns.filter((c) => rows.some((r) => !empty(c, r.values[c.key])));
 }
 
 /** Phần riêng của tiêu đề server gửi so với tên màn trên menu ("Sổ giao dịch · năm 2026" ⇒ "năm 2026") — làm phụ đề đầu thẻ. Trùng ⇒ null. */

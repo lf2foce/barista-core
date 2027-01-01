@@ -55,7 +55,7 @@ export function FilterPanel({ fields, values, options, open, onOpenChange, onApp
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-hairline pt-3">
         <button type="button" disabled={!count} onClick={() => onApply(Object.fromEntries(fields.map((f) => [f.key, cleared(f)])))}
-                className="t14m rounded-md px-1 text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/60">Xoá lọc</button>
+                className="t14m rounded-md px-1 text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/60">Bỏ lọc</button>
         <span className="flex-1" />
         <button type="button" onClick={() => onOpenChange(false)} className={actionClass("primary")}>Xong</button>
       </div>
@@ -149,8 +149,8 @@ export function FilterChips({ fields, values, options, onEdit, onApply }: {
           </span>
         );
       })}
-      {on.length > 1 ? (
-        <button type="button" onClick={() => onApply(Object.fromEntries(on.map((f) => [f.key, cleared(f)])))} className="t12m rounded px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Xoá lọc</button>
+      {on.length ? (
+        <button type="button" onClick={() => onApply(Object.fromEntries(on.map((f) => [f.key, cleared(f)])))} className="t12m h-8 rounded-full px-2.5 text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring">Bỏ lọc</button>
       ) : null}
     </div>
   );

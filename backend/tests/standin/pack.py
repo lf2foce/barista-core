@@ -320,7 +320,7 @@ async def list_orders(ctx: Ctx, inp: Filter) -> dict[str, Any]:
         ui.col("code", "Mã đơn"), ui.col("customer", "Khách hàng"), ui.col("title", "Nội dung", width=240),
         ui.col("line", "Dòng dịch vụ", "badge", labels=LINES), ui.col("owner", "Người phụ trách"),
         ui.col("status", "Trạng thái", "badge", labels=STATUS, tones=TONES), ui.col("signed_on", "Ngày ký", "date"),
-        ui.col("amount_vnd", "Giá trị", "money"), ui.col("fee_vnd", "Phí", "money"),
+        ui.col("amount_vnd", "Giá trị", "money", total=True), ui.col("fee_vnd", "Phí", "money"),
     ], title="[[service_order]]", limit=2000, empty="Chưa có đơn",
         kpis=[ui.kpi("Đơn", len(rows)), ui.kpi("Đã ký", len(signed), tone="green" if signed else None, drill=ui.drill("orderdesk.list", signed_only)),
               ui.kpi("Giá trị đã ký", sum(r["amount_vnd"] for r in signed), "money", drill=ui.drill("orderdesk.list", signed_only, sum="amount_vnd")),

@@ -1,5 +1,6 @@
 "use client";
 
+import { sameView, type Pushed } from "@/lib/open-view";
 import { settledOf, type DecisionLabel, type Settled } from "@/lib/brief";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, auth, listenSignals, sessionGone } from "@/lib/api";
@@ -11,7 +12,7 @@ import { leaveSession, takePrimedDesk } from "@/lib/session";
 import type { OpenRecord } from "@/lib/documents";
 import { decodeInbox, noticeIdsForSubject, talkAvailable, talkItemFor, type Section, type TalkInbox, type TalkItem } from "@/lib/talk";
 import { menuScreens, withoutReplaced } from "@/lib/tabs";
-import type { ActionSpec, ChatCard, DeskPage, Input, Json, Manifest, Notice, Row, ScreenSpec, SessionInfo, SheetCompose, UndoSpec } from "@/lib/types";
+import type { ActionSpec, ChatCard, DeskPage, Input, Json, Manifest, Notice, Row, ScreenSpec, SessionInfo, SheetCompose, UndoSpec, ViewState, WorkingView, OpenView } from "@/lib/types";
 import { useCallHub } from "@/components/call/call-provider";
 
 // Trạng thái dùng chung của một người × một công ty (Desk.swift): manifest, khung làm việc (thẻ + màn), hộp thông báo, hộp thoại.
@@ -47,6 +48,9 @@ function readFlag(key: string): boolean {
   }
 }
 
+/** Trạng thái bảng mà thẻ trả lời muốn đặt. */
+const viewOf = (c: ChatCard): ViewState => ({ input: c.input ?? {}, sort: c.sort ?? "", find: c.find ?? "" });
+
 // tờ giấy ĐANG LẬP (0251 lát 2): mỗi lần trợ lý sửa lại phát một thẻ trang mới ⇒ cùng một tờ giấy = MỘT ô trên khung (theo truy vấn + đầu vào), tự tải lại
 export const cardItemId = (c: ChatCard) =>
   c.page?.kind === "detail" && c.page.sheet?.compose && c.query ? `live:${c.query}:${JSON.stringify(c.input ?? {})}` : `card:${c.id}`;
@@ -79,6 +83,9 @@ type DeskValue = {
   openItem: (item: CanvasItem, show?: boolean) => void;
   openScreen: (spec: ScreenSpec) => void;
   openCard: (card: ChatCard, show?: boolean) => void;
+  /** Nhận thẻ của TRỢ LÝ cho một lượt hỏi: thao tác MỚI NHẤT của người thắng. Trong lúc chờ mà họ chuyển sang
+   *  thẻ khác ⇒ khung đứng yên ở chỗ họ đang làm; họ tự đổi bộ lọc của bảng đó ⇒ bảng giữ lựa chọn của họ. Thẻ trả lời vẫn ở trong chat, bấm là áp. */
+  followAssistant: () => { card: (card: ChatCard) => void; focus: (id: string) => void };
   closeItem: (id: string) => void;
   clearCanvas: () => void;
   screenFor: (query: string) => ScreenSpec | undefined;
@@ -146,6 +153,14 @@ type DeskValue = {
   /** "Soạn với agent" (0251 lát 2): thứ đang lập ở khung (tờ giấy) — chat hiện dòng "Về" + chip và gửi ngữ cảnh kèm câu hỏi. */
   working: SheetCompose | null;
   setWorking: (w: SheetCompose | null) => void;
+  /** MÀN ĐANG MỞ (2.54): màn báo trạng thái của nó (bộ lọc, cách sắp, dòng chọn); giữ cả khi chuyển thẻ ⇒ quay lại đúng chỗ cũ. */
+  views: Record<string, OpenView>;
+  reportView: (v: OpenView) => void;
+  /** Trạng thái do TRỢ LÝ vừa đặt cho một màn đang mở (kèm bước để quay lại). */
+  pushed: Record<string, Pushed>;
+  /** Màn / thẻ đang xem — tự gửi kèm mỗi câu hỏi. */
+  openView: WorkingView | null;
+  /** Đưa một thẻ đang mở lên trước (còn mở thì mới đổi). */
   /** Hồ sơ nhận tệp đang mở trên khung (ADR 0249) — khối "Tệp" của thẻ báo lên khi hiện, gỡ khi đóng; tài liệu thả vào chat mặc định gắn vào đây. */
   openRecord: OpenRecord | null;
   setOpenRecord: (r: OpenRecord | null, owner?: string) => void;
@@ -206,6 +221,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [askPrompt, setAskPrompt] = useState<{ text: string; n: number } | null>(null);
   const [shareTarget, setShareTarget] = useState<DeskValue["shareTarget"]>(null);
   const [working, setWorking] = useState<SheetCompose | null>(null);
+  const [views, setViews] = useState<Record<string, OpenView>>({});
+  const [pushed, setPushed] = useState<Record<string, Pushed>>({});
   const [openRecord, setOpenRecordState] = useState<OpenRecord | null>(null);
   const [recordFilesRev, setRecordFilesRev] = useState(0);
   // khối gỡ chỉ được gỡ CHÍNH hồ sơ nó báo (thẻ khác vừa mở đã thay thì giữ)
@@ -238,6 +255,24 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (showCanvas) setNarrowShowsCanvas(true);
     setCanvas((cur) => (cur.some((c) => c.id === item.id) ? cur : [item, ...cur].slice(0, MAX_OPEN)));
     setActiveId(item.id);
+  }, []);
+  // đọc trạng thái MỚI NHẤT trong lúc trợ lý đang trả lời (sự kiện tới sau khi hàm gửi câu hỏi đã được tạo)
+  const canvasRef = useRef<CanvasItem[]>([]);
+  const viewsRef = useRef<Record<string, OpenView>>({});
+  const pushedRef = useRef<Record<string, Pushed>>({});
+  const activeRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeRef.current = activeId;
+    canvasRef.current = canvas;
+    viewsRef.current = views;
+    pushedRef.current = pushed;
+  }, [canvas, views, pushed, activeId]);
+  const reportView = useCallback((v: OpenView) => setViews((cur) => (JSON.stringify(cur[v.id]) === JSON.stringify(v) ? cur : { ...cur, [v.id]: v })), []);
+  const putView = useCallback((id: string, view: ViewState) => {
+    const to: Pushed = { ...view, n: (pushedRef.current[id]?.n ?? 0) + 1 };
+    pushedRef.current = { ...pushedRef.current, [id]: to };
+    setPushed(pushedRef.current);
+    setViews((cur) => (cur[id] ? { ...cur, [id]: { ...cur[id], ...view } } : cur));   // màn đang ở thẻ khác: mở lại là đúng trạng thái mới
   }, []);
   const openScreen = useCallback((spec: ScreenSpec) => openItem({ id: screenItemId(spec), kind: "screen", spec }, true), [openItem]);
   // nhớ màn dùng gần nhất của phân hệ đang chọn (màn đang hiện trên khung thuộc phân hệ đó) — lần sau vào phân hệ chọn sẵn màn này
@@ -284,15 +319,70 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [canvasMax]);
   const screenByKey = useCallback((key: string) => manifestRef.current?.workspaces.flatMap((w) => w.screens).find((s) => s.key === key), []);
-  const openCard = useCallback((card: ChatCard, showCanvas = false) => openItem({ id: cardItemId(card), kind: "card", card }, showCanvas), [openItem]);
+  const openCard = useCallback((card: ChatCard, showCanvas = false) => {
+    // thẻ trả lời cho màn đang mở ⇒ đổi bộ lọc / cách sắp của CHÍNH màn đó; người đã đóng màn ấy thì mở thành thẻ như thường
+    if (card.into && canvasRef.current.some((c) => c.id === card.into)) {
+      const to = viewOf(card);
+      if (!sameView(viewsRef.current[card.into], to)) putView(card.into, to);
+      if (showCanvas) setNarrowShowsCanvas(true);
+      return setActiveId(card.into);
+    }
+    openItem({ id: cardItemId(card), kind: "card", card }, showCanvas);
+  }, [openItem, putView]);
+  const followAssistant = useCallback(() => {
+    const ours = new Set([activeRef.current]);   // thẻ lúc hỏi + các thẻ lượt này đã mở
+    const moved = () => !ours.has(activeRef.current);
+    const known: Record<string, ViewState[]> = Object.fromEntries(Object.entries(viewsRef.current).map(([id, v]) => [id, [v]]));   // trạng thái lúc hỏi + các trạng thái lượt này đã đặt
+    return {
+      card: (card: ChatCard) => {
+        const inPlace = card.into && canvasRef.current.some((c) => c.id === card.into);
+        if (inPlace) {
+          const now = viewsRef.current[card.into!], seen = known[card.into!];
+          if (now && seen && !seen.some((v) => sameView(v, now))) return show("Bảng giữ theo lựa chọn vừa đổi. Bấm thẻ trong câu trả lời để lọc theo trợ lý.");
+          known[card.into!] = [...(seen ?? []), viewOf(card)];
+        }
+        if (!moved()) {
+          ours.add(inPlace ? card.into! : cardItemId(card));
+          openCard(card);
+        } else if (inPlace) putView(card.into!, viewOf(card));
+        // thẻ mới thì nằm trong câu trả lời, bấm là mở
+      },
+      focus: (id: string) => {
+        if (moved() || !canvasRef.current.some((c) => c.id === id)) return;
+        ours.add(id);
+        setActiveId(id);
+      },
+    };
+  }, [openCard, putView, show]);
+  const forget = useCallback((id: string) => {
+    const without = <T,>(cur: Record<string, T>) => Object.fromEntries(Object.entries(cur).filter(([k]) => k !== id));
+    setViews(without);
+    setPushed(without);
+  }, []);
   const closeItem = useCallback((id: string) => {
+    forget(id);
     setCanvas((cur) => {
       const next = cur.filter((c) => c.id !== id);
       setActiveId((a) => (a === id ? (next[0]?.id ?? null) : a));
       return next;
     });
-  }, []);
+  }, [forget]);
+  const openView = useMemo<WorkingView | null>(() => {
+    const hero = canvas.find((c) => c.id === activeId);
+    if (!hero) return null;
+    const name = (c: CanvasItem) => (c.kind === "screen" ? c.spec.title : c.card.title);
+    const others = canvas.filter((c) => c !== hero && !(c.kind === "card" && c.card.kind === "proposal")).slice(0, 8).map((c) => {
+      const o = views[c.id];
+      return o ? { id: c.id, title: o.title, query: o.query, input: o.input, sort: o.sort, find: o.find, filter: o.filter, columns: o.columns } : { id: c.id, title: name(c) };
+    });
+    const v = views[hero.id];
+    if (v) return { ...v, others };
+    if (hero.kind === "screen") return { id: hero.id, query: hero.spec.query, input: hero.spec.input ?? {}, title: hero.spec.title, filter: hero.spec.filters.length > 0, others };
+    return hero.kind === "card" && hero.card.kind === "page" && hero.card.query ? { id: hero.id, query: hero.card.query, input: hero.card.input ?? {}, title: hero.card.title, others } : null;
+  }, [canvas, activeId, views]);
   const clearCanvas = useCallback(() => {
+    setViews({});
+    setPushed({});
     setCanvas([]);
     setActiveId(null);
   }, []);
@@ -619,10 +709,11 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     narrowShowsCanvas, setNarrowShowsCanvas,
     forms, openForm, closeForm, pages, openPage, closePage, imports, openImport, closeImport,
     toast, show, inboxCount, changes, deskPage, deskFailed, refreshDesk, refreshInbox, notices, unread, refreshNotices, openNotice, markAllNoticesRead,
-    askPrompt, ask, shareTarget, setShareTarget, working, setWorking, openRecord, setOpenRecord, recordFilesRev, bumpRecordFiles,
+    askPrompt, ask, shareTarget, setShareTarget, working, setWorking, views, reportView, pushed, openView, followAssistant, openRecord, setOpenRecord, recordFilesRev, bumpRecordFiles,
     confirmed,
     setConfirmed: (id, message, approvalId, status) => {
       setConfirmedMap((c) => ({ ...c, [id]: { message, approvalId, status } }));
+      setCanvas((cur) => cur.map((c) => ({ ...c, rev: (c.rev ?? 0) + 1 }) as CanvasItem));   // phiếu vừa quyết ⇒ bảng đang mở đọc lại, không còn "Chưa giao" cạnh câu "đã giao"
     },
     settled: (card) => settledOf(card, confirmed[card.id]),
     proposalEdits, setProposalEdit: (id, input) => setProposalEdits((p) => ({ ...p, [id]: input })),

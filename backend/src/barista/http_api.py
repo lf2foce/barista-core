@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response, Streami
 
 import barista.modules  # noqa: F401  — đăng ký mọi module
 from barista import mcp_server, production, sweeps, work_runtime
-from barista.agent import chat, decisions, desk, field_note, morning, turns, voice
+from barista.agent import chat, decisions, desk, field_note, morning, open_view, turns, voice
 from barista.agent import usage as metering
 from barista.agent.llm import AIDisabled
 from barista.config import settings
@@ -701,8 +701,8 @@ async def query(name: str, request: Request, x_dev_user: DevUser = None, x_tenan
             page = ui.Paging(max(0, int(qp.get("offset") or 0)), min(max(1, int(qp["limit"])), ui.PAGE_MAX))
         except ValueError as e:
             raise HTTPException(422, "limit / offset phải là số") from e
-    r = await executor.query(p, name, body, later=qp.get("later") == "1" and not compact, part=(qp.get("part") or None) if not compact else None, page=page,
-                             count=not compact)   # thẻ gọn của bàn việc tự tải, không phải người mở màn ⇒ không đếm (ADR 0260)
+    r = await executor.query(p, name, body, later=qp.get("later") == "1" and not compact, part=(qp.get("part") or None) if not compact else None, page=page, sort=qp.get("sort", "")[:61],
+                             find=qp.get("find", "")[:80], count=not compact)   # thẻ gọn của bàn việc tự tải, không phải người mở màn ⇒ không đếm (ADR 0260)
     if r.ok and compact and (small := ui.compact(r.output)) is not None:
         r = executor.Result(r.status, small)   # thẻ gọn (0094 đợt 2): cùng truy vấn, cùng quyền — server cắt bớt, app vẽ bằng bộ vẽ trang sẵn có
     return _result(r)
@@ -714,7 +714,8 @@ async def query_xlsx(name: str, request: Request, x_dev_user: DevUser = None, x_
     body = await request.json() if await request.body() else {}
     token = ui._EXPORT_XLSX.set(True)
     try:
-        r = await executor.query(p, name, body)
+        qp = request.query_params
+        r = await executor.query(p, name, body, sort=qp.get("sort", "")[:61], find=qp.get("find", "")[:80])   # tệp giữ đúng thứ tự và các dòng đang xem
     finally:
         ui._EXPORT_XLSX.reset(token)
     if not r.ok:
@@ -927,8 +928,10 @@ async def chat_stream(request: Request, body: Annotated[dict[str, Any], Body()],
             pass
     # ĐANG MỞ Ở KHUNG LÀM VIỆC (0251 lát 2 "Soạn với agent"): app gửi truy vấn + đầu vào của thứ đang mở bên cạnh (vd tờ giấy đang lập) ⇒ "giấy này /
     # đoạn này" là về nó. Chỉ là NGỮ CẢNH chữ: trợ lý vẫn đọc / sửa bằng công cụ thường, quyền người hỏi; truy vấn lạ / đầu vào quá dài thì bỏ qua.
+    # Màn / thẻ thường (có mã thẻ ``id``, 2.54): ``open_view`` — thêm công cụ lọc đúng bảng đó cho riêng lượt này.
     working = body.get("working")
-    if mode == "assistant" and isinstance(working, dict) and (wop := registry.get(str(working.get("query") or ""))) is not None and wop.kind == "query":
+    view = open_view.parse(working) if mode == "assistant" else None
+    if view is None and mode == "assistant" and isinstance(working, dict) and not working.get("id") and (wop := registry.get(str(working.get("query") or ""))) is not None and wop.kind == "query":
         winp = json.dumps(working.get("input") if isinstance(working.get("input"), dict) else {}, ensure_ascii=False)
         if len(winp) <= 400:
             title = " ".join(str(working.get("title") or wop.title).split())[:120]
@@ -938,7 +941,7 @@ async def chat_stream(request: Request, body: Annotated[dict[str, Any], Body()],
     key = str(body.get("turn_key") or "")[:64]   # mã lượt app tạo ⇒ bấm "Dừng" được
     held = standing.for_request(request.headers, p, epoch)   # kiểm lại tư cách trước mỗi công cụ của lượt (khoá / đổi vai / đăng xuất giữa lượt)
     return _ndjson(lambda emit: chat.chat_turn(p, message, emit=emit, thread_id=thread_id, images=images, mode=mode, context=context,
-                                               standing=held, documents=documents), p, stop_key=key)
+                                               standing=held, documents=documents, view=view), p, stop_key=key)
 
 
 @app.post("/v1/assistant/chat/stop")

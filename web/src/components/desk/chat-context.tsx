@@ -61,7 +61,7 @@ const mid = () => crypto.randomUUID();
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const desk = useDesk();
-  const { openCard, manifest, setShareTarget, show } = desk;
+  const { openCard, followAssistant, manifest, setShareTarget, show } = desk;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -124,6 +124,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const runTurn = useCallback(
     (events: AsyncGenerator<StreamEvent>) => {
       let turn = newTurn();
+      const canvas = followAssistant();
       setLive(turn);
       void (async () => {
         let reply = "";
@@ -152,7 +153,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               builderRef.current = { ...builderRef.current, appId };   // trình tạo vừa tạo / sửa app ⇒ các lượt sau làm trên app này
               setBuilder(builderRef.current);
               void showBuilderApp(appId);       // HIỆN DẦN: app lên khung ngay sau từng bước, không đợi hết lượt
-            } else if (!builderRef.current && r.card && opensOnCanvas(r.card)) openCard(r.card, false);
+            } else if (!builderRef.current && r.card && opensOnCanvas(r.card)) canvas.card(r.card);
+            if (r.focus) canvas.focus(r.focus);
             if (r.reply !== undefined) reply = r.reply;
             if (r.cont) cont = r.cont;
           }
@@ -170,7 +172,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         void api.threads().then(setThreads).catch(() => null);
       })();
     },
-    [openCard, showBuilderApp, desk],
+    [followAssistant, showBuilderApp, desk],
   );
 
   const send = useCallback(
@@ -187,7 +189,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       // hỏi từ khối trao đổi (shareTarget) ⇒ gửi kèm loại + mã đối tượng: trợ lý đọc đúng luồng đó bằng quyền người hỏi (0115)
       const st = desk.shareTarget;
       const subject = !b && st ? { kind: st.subjectKind, id: st.subjectId, title: st.title } : null;
-      const working = !b && desk.working ? desk.working.context : null;
+      // thứ đang mở bên cạnh đi kèm câu hỏi: tờ giấy đang lập, hoặc màn / thẻ đang xem — người dùng không phải chọn ngữ cảnh
+      const working = b ? null : (desk.working?.context ?? desk.openView);
       runTurn(chatStream(text, threadRef.current, undefined, images, { ...(b ? { mode: "builder", app_id: b.appId } : {}), turn_key: turnKey.current, subject, documents, working }));
     },
     [runTurn, desk],
@@ -316,6 +319,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         };
         void (async () => {
           let st = startDecide();
+          const canvas = followAssistant();
           let owns = false; // lượt chạy tiếp đang chiếm khung "đang trả lời" (không chen khi người đang hỏi câu khác)
           let reply: string | undefined;
           try {
@@ -334,7 +338,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   threadRef.current = r.threadId;
                   setThreadId(r.threadId);
                 }
-                if (r.card && opensOnCanvas(r.card)) openCard(r.card, false);
+                if (r.card && opensOnCanvas(r.card)) canvas.card(r.card);
                 if (r.reply !== undefined) reply = r.reply;
               } else if (r.card) openCard(r.card, false); // trợ lý không chạy tiếp: thẻ kết quả (vd link gửi khách) vẫn mở
             }
@@ -352,7 +356,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           }
         })();
       }),
-    [openCard],
+    [openCard, followAssistant],
   );
 
   return (

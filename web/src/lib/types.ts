@@ -148,6 +148,8 @@ export type Column = {
   width?: number;
   /** Con số người đọc cần trước (vd "Cuối kỳ"): điện thoại in to cột này thay vì cột tiền đầu tiên. */
   main?: boolean;
+  /** Cột chữ ghép từ số: khoá giá trị gốc server dùng để sắp. */
+  sort?: string;
 };
 
 /** Góc nhìn khác của CÙNG các dòng bảng (0087) — server khai bảng nào hợp Kanban (cột trạng thái) / Lịch (cột ngày). */
@@ -348,6 +350,13 @@ export type StudioData = {
 };
 /** "SOẠN VỚI AGENT" (0251 lát 2): tờ giấy đang lập nói cho khung chat — dòng "Về", lần sửa cuối, chip do server chọn (`ask` gửi vào chat nguyên văn ·
  *  `action` mở form điền), nút sửa đoạn tại chỗ (`write`, khoá đoạn điền ở `key`), ngữ cảnh gửi kèm câu hỏi (`context`). */
+/** Trạng thái một màn đang mở: bộ lọc + cách sắp ("cột" tăng dần · "-cột" giảm dần · "" = thứ tự của màn) + chữ ở ô tìm nhanh. Chuột và trợ lý cùng đổi MỘT trạng thái này. */
+export type ViewState = { input: Input; sort: string; find?: string };
+/** Màn đang mở báo lên khung: chat hiện dòng "Về: …" và gửi kèm câu hỏi (2.54) — người dùng không phải chọn ngữ cảnh. */
+export type OpenView = ViewState & { id: string; query: string; title: string; about: string; filter: boolean; columns: { key: string; label: string }[]; row: { id: string; title: string } | null };
+/** Thứ gửi kèm câu hỏi: màn / thẻ đang mở + tên các thẻ khác đang mở. Chỉ là gợi ý, hỏi việc khác vẫn trả lời như thường. */
+export type WorkingView = Partial<Pick<OpenView, "sort" | "find" | "filter" | "columns" | "row">> & { id: string; query: string; input: Input; title: string; about?: string; others: (Partial<Pick<OpenView, "query" | "input" | "sort" | "find" | "filter" | "columns">> & { id: string; title: string })[] };
+
 export type SheetCompose = {
   about: string;
   status: string;
@@ -776,6 +785,13 @@ export type ChatCard = {
   query?: string;
   input?: Input;
   page?: Page | null;
+  /** Thẻ này ĐỔI một thẻ đang mở tại chỗ (mã thẻ app đã gửi kèm câu hỏi, 2.54) thay vì mở thẻ mới. */
+  into?: string;
+  /** Cách sắp của bảng ("cột" · "-cột") và chữ đang tìm nhanh. */
+  sort?: string;
+  find?: string;
+  /** Câu hỏi chỉ xin một con số khi đang mở việc khác ⇒ thẻ nằm trong chat, khung giữ nguyên. */
+  inline?: boolean;
   /** Thẻ gọn ngay trong câu trả lời (0094 đợt 2): server cắt từ chính kết quả vừa chạy; "Mở" xem bản đủ. */
   preview?: Page | null;
   command?: string;
@@ -796,6 +812,8 @@ export type ChatCard = {
 export type UndoSpec = { command: string; input: Input; title: string };
 export type StreamEvent = {
   type: string;
+  /** focus: mã thẻ đang mở cần đưa lên trước */
+  id?: string;
   text?: string;
   message?: string;
   thread_id?: string;

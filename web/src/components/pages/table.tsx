@@ -1,9 +1,10 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Phone } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Phone } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import * as fmt from "@/lib/format";
 import { openInput, opens } from "@/lib/form";
+import { nextSort, sortDir, sortKey } from "@/lib/open-view";
 import type { Column, Json, Kpi, Row, TablePage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Pill, Spinner } from "@/components/primitives";
@@ -96,7 +97,7 @@ function Cell({ c, v }: { c: Column; v: Json | undefined }) {
   const t = fmt.cell(v, c.format, c.labels);
   switch (c.format) {
     case "badge":
-      return <Pill text={t} tone={c.tones?.[fmt.text(v)]} />;
+      return t ? <span className="flex"><Pill text={t} tone={c.tones?.[fmt.text(v)]} /></span> : null;
     case "money":
     case "number":
     case "percent": {
@@ -121,9 +122,6 @@ function Cell({ c, v }: { c: Column; v: Json | undefined }) {
 }
 
 /** Bảng dữ liệu: server mô tả cột + định dạng. Chọn dòng ⇒ thanh thao tác của màn; nhấp đúp / Enter ⇒ mở chi tiết. */
-/** So chữ không phân biệt hoa / dấu (gõ "nguyen" khớp "Nguyễn"). */
-const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
-
 export function DataTable({
   page,
   selected,
@@ -131,7 +129,9 @@ export function DataTable({
   onOpen: openGiven,
   onActivate: activateGiven,
   onMore,
-  findable = false,
+  sort = "",
+  onSort,
+  marks,
 }: {
   page: TablePage;
   selected?: string | null;
@@ -141,8 +141,11 @@ export function DataTable({
   onActivate?: (row: Row) => void;
   /** Bảng có trang phía server (`page.paging`): tải trang kế từ server. */
   onMore?: () => Promise<void>;
-  /** Màn không có ô tìm phía máy chủ: bảng dài có ô lọc các dòng ĐÃ TẢI (như app Mac / iPhone). */
-  findable?: boolean;
+  /** Cách sắp đang áp và nơi đổi (server sắp cả tập): có `onSort` thì tiêu đề cột bấm được. */
+  sort?: string;
+  onSort?: (sort: string) => void;
+  /** Dòng nằm trong đề xuất đang chờ xác nhận: tô lên để người thấy lệnh sẽ chạy trên dòng nào. */
+  marks?: Set<string>;
 }) {
   const desk = useDesk();
   // bảng tự khai đường mở dòng (server `open`, 2.27) mà nơi vẽ không giao cách mở riêng ⇒ bấm một lần là mở: bảng trong thẻ, trang mở từ một con số
@@ -150,19 +153,14 @@ export function DataTable({
   const onOpen = openGiven ?? own, onActivate = activateGiven ?? own;
   const canOpen = (r: Row) => !own || opens(page.open!.bind, r);
   const [busy, setBusy] = useState(false);
-  const [term, setTerm] = useState("");
   // Vẽ dần (đo 18/11/2026: màn 1.000–2.000 dòng × 10+ cột = hàng chục nghìn ô DOM, trình duyệt khựng vài giây lúc mở). Dữ liệu vẫn đủ (ô số, xuất
   // Excel, tìm của màn dùng cả tập); chỉ phần VẼ theo từng mẻ. Trang mới (lọc lại) ⇒ về mẻ đầu.
   const [shown, setShown] = useState({ page, n: ROWS_STEP });
   const n = shown.page === page ? shown.n : ROWS_STEP;
   // Trang phía server (`paging`): mỗi lần server gửi một trang ⇒ vẽ hết dòng đã có, "Hiện thêm" xin trang kế; không có ⇒ vẽ dần dòng đã có sẵn.
   const server = page.paging && onMore ? page.paging : null;
-  const total = page.paging?.total ?? page.rows.length;
-  const canFind = findable && Math.max(page.rows.length, total) > 20;   // ít dòng thì nhìn là thấy
-  const needle = canFind ? plain(term.trim()) : "";
-  const found = needle ? page.rows.filter((r) => Object.values(r.values).some((v) => plain(String(v ?? "")).includes(needle))) : page.rows;
-  const rows = server ? found : found.length > n ? found.slice(0, n) : found;
-  const rest = server ? Math.max(0, server.total - page.rows.length) : found.length - rows.length;
+  const rows = server || page.rows.length <= n ? page.rows : page.rows.slice(0, n);
+  const rest = (server ? server.total : page.rows.length) - rows.length;
   const step = server ? server.limit : ROWS_STEP;
   async function showMore() {
     if (!server || !onMore) {
@@ -178,23 +176,33 @@ export function DataTable({
   }
   const columns = fmt.shownColumns(page.columns, page.rows);   // cột trống ở mọi dòng ⇒ ẩn
   const { ref, more, onScroll } = useMoreRight();
-  const { ref: tableRef, fits, wide, toggle: toggleWide } = useFitColumns(columns, page.rows);
+  const { ref: tableRef, fits, wide, spill, toggle: toggleWide } = useFitColumns(columns, page.rows);
   const shownCols = fits ? columns.filter((c) => fits.has(c.key)) : columns;
   const folded = columns.filter((c) => !shownCols.includes(c));
   return (
     // bo góc theo khung chứa: nền của hàng đầu / dòng đang chọn không đè lên viền bo (trước đây viền đứt ở bốn góc)
-    <div className="relative min-w-0 overflow-hidden rounded-[inherit]">
+    // `clip` chứ không `hidden` / `auto`: khung cuộn riêng ở đây làm hàng tiêu đề không dính được lên đầu thẻ; chỉ khi bảng rộng hơn khung mới cuộn ngang
+    <div className="relative min-w-0 overflow-clip rounded-[inherit]">
     {/* còn cột khuất bên phải ⇒ mép phải mờ dần: người xem biết là cuộn ngang được, không tưởng số bị cắt */}
     <div aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-10 bg-gradient-to-l from-surface to-transparent transition-opacity sm:block", more && !wide ? "opacity-100" : "opacity-0")} />
-    <div ref={ref} onScroll={onScroll} className="overflow-auto">
-      {canFind ? (
-        <div className="sticky left-0 flex flex-wrap items-center gap-2 px-2 py-2">
-          <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Lọc các dòng đã tải" aria-label="Lọc các dòng đã tải"
-            className="t14 h-8 w-64 max-w-full rounded-lg border border-border bg-surface px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-          {needle ? <span className="t12 text-muted-foreground">{found.length} / {page.rows.length} dòng đã tải{total > page.rows.length ? ` (cả bảng ${total})` : ""}</span> : null}
+    <div ref={ref} onScroll={onScroll} className={spill ? "overflow-x-auto" : "overflow-x-clip"}>
+      {/* điện thoại: bảng nhiều cột chỉ thấy hai cột ⇒ mỗi dòng thành một khối gọn (như app iPhone); đủ cột xem khi mở dòng hoặc xoay ngang */}
+      {onSort && rows.length > 1 ? (
+        <div className="t12 flex items-center gap-1.5 bg-head px-[max(0.5rem,var(--edge,0px))] py-0.5 text-muted-foreground sm:hidden">
+          <label className="relative flex min-h-8 items-center gap-1">
+            Sắp theo <span className="t12m text-foreground">{columns.find((c) => c.key === sortKey(sort))?.label ?? "mặc định"}</span><ChevronDown className="size-3.5" aria-hidden />
+            <select aria-label="Sắp theo" value={sortKey(sort)} onChange={(e) => { const c = columns.find((x) => x.key === e.target.value); onSort(c ? nextSort("", c) : ""); }} className="absolute inset-0 opacity-0">
+              <option value="">Mặc định</option>
+              {columns.filter((c) => c.label).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
+          </label>
+          {sort ? (
+            <button type="button" onClick={() => onSort(sort.startsWith("-") ? sortKey(sort) : `-${sort}`)} className="grid size-8 place-items-center rounded-full text-foreground hover:bg-accent" aria-label={sort.startsWith("-") ? "Đang giảm dần, đổi sang tăng dần" : "Đang tăng dần, đổi sang giảm dần"}>
+              {sort.startsWith("-") ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {/* điện thoại: bảng nhiều cột chỉ thấy hai cột ⇒ mỗi dòng thành một khối gọn (như app iPhone); đủ cột xem khi mở dòng hoặc xoay ngang */}
       <ul className="divide-y divide-border sm:hidden">
         {rows.map((row) => {
           const cells = columns.map((c) => ({ c, v: row.values[c.key], text: fmt.cell(row.values[c.key], c.format, c.labels) })).filter((x) => x.text !== "" && x.text !== "—");
@@ -210,7 +218,7 @@ export function DataTable({
           const on = selected === row.id, openable = canOpen(row);
           return (
             <li key={row.id}>
-              <button type="button" aria-pressed={onSelect ? on : undefined} className={cn("flex w-full flex-col gap-1 px-2 py-2.5 text-left outline-none focus-visible:bg-accent", on && "bg-primary/10")}
+              <button type="button" aria-pressed={onSelect ? on : undefined} className={cn("flex w-full flex-col gap-1 px-[max(0.5rem,var(--edge,0px))] py-2.5 text-left outline-none focus-visible:bg-accent", on ? "bg-primary/10" : marks?.has(row.id) && "bg-primary/5 shadow-[inset_3px_0_0_var(--primary)]")}
                 onClick={() => {
                   if (onActivate && openable) { onSelect?.(row.id); onActivate(row); }
                   else if (onOpen && openable) { onSelect?.(row.id); onOpen(row); }
@@ -233,23 +241,23 @@ export function DataTable({
         })}
       </ul>
       <table ref={tableRef} className="t14 hidden w-full min-w-max border-separate border-spacing-0 sm:table">
-        <thead className="sticky top-0 z-10 bg-surface">
+        <thead className="sticky top-0 z-10">
           <tr>
             {shownCols.map((c) => (
-              <th key={c.key} scope="col" className={cn("t12m h-9 border-b border-border px-3 text-left text-muted-foreground", numeric(c) && "text-right")}>
-                {c.label}
+              <th key={c.key} scope="col" aria-sort={onSort ? sortDir(sort, c.key) : undefined} className={cn("t12m h-9 bg-head px-3 text-left text-muted-foreground first:pl-[max(0.75rem,var(--edge,0px))] last:pr-[max(0.75rem,var(--edge,0px))]", numeric(c) && "text-right")}>
+                {onSort && c.label ? <SortHead c={c} sort={sort} onSort={onSort} /> : c.label}
               </th>
             ))}
             {wide || folded.length > 0 ? (
               // cột không vừa khung: gập sau một nút ở cuối hàng đầu; mở chi tiết một dòng vẫn thấy đủ
-              <th className="sticky right-0 h-9 w-14 border-b border-border bg-surface px-1 text-right">
+              <th className={cn(spill && "sticky right-0", "h-9 w-14 bg-head px-1 text-right last:pr-[max(0.25rem,var(--edge,0px))]")}>
                 <button type="button" aria-expanded={wide} onClick={toggleWide} title={wide ? "Thu gọn cột" : `Hiện thêm ${folded.length} cột: ${folded.map((c) => c.label).join(", ")}`}
                         className="t12m inline-flex h-7 items-center gap-0.5 rounded-lg px-1.5 whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                   {wide ? "Gọn" : `+${folded.length} cột`}
                 </button>
               </th>
             ) : null}
-            {onOpen ? <th className="w-8 border-b border-border" aria-hidden /> : null}
+            {onOpen ? <th className="w-8 bg-head" aria-hidden /> : null}
           </tr>
         </thead>
         <tbody>
@@ -274,10 +282,10 @@ export function DataTable({
                     onSelect(on ? null : row.id);
                   }
                 }}
-                className={cn("group/row outline-none focus-visible:bg-accent", onActivate && openable ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : "hover:bg-accent/60")}
+                className={cn("group/row outline-none focus-visible:bg-accent", onActivate && openable ? "cursor-pointer" : onSelect && "cursor-default", on ? "bg-primary/10" : marks?.has(row.id) ? "bg-primary/5 [&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]" : "hover:bg-accent/60")}
               >
                 {shownCols.map((c) => (
-                  <td key={c.key} className={cn("h-10 border-b border-border/60 px-3 py-1.5 align-middle group-last/row:border-b-0", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
+                  <td key={c.key} className={cn("h-10 border-b border-border/60 px-3 py-1.5 align-middle first:pl-[max(0.75rem,var(--edge,0px))] last:pr-[max(0.75rem,var(--edge,0px))] group-last/row:border-b-0", !c.width && !wraps(c) && "whitespace-nowrap")} style={c.width ? { minWidth: Math.min(c.width, 240) } : undefined}>
                     <Cell c={c} v={row.values[c.key]} />
                   </td>
                 ))}
@@ -302,6 +310,20 @@ export function DataTable({
       ) : null}
     </div>
     </div>
+  );
+}
+
+/** Tiêu đề cột bấm để sắp: mũi tên chỉ hiện ở cột đang sắp (hoặc khi rê chuột) — hàng tiêu đề không thành một hàng mũi tên. Mũi tên đứng ngoài dòng
+ *  chữ nên bật / tắt không làm cột đổi bề rộng. */
+function SortHead({ c, sort, onSort }: { c: Column; sort: string; onSort: (sort: string) => void }) {
+  const dir = sortDir(sort, c.key);
+  const Icon = dir === "descending" ? ArrowDown : dir === "ascending" ? ArrowUp : ArrowUpDown;
+  return (
+    <button type="button" onClick={() => onSort(nextSort(sort, c))} title={dir === "none" ? `Sắp theo ${c.label}` : dir === "descending" ? "Đang giảm dần" : "Đang tăng dần"}
+            className={cn("group/sort relative -mx-1.5 inline-flex h-7 items-center rounded-md px-1.5 whitespace-nowrap outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", numeric(c) ? "pl-4" : "pr-4", dir !== "none" && "text-foreground")}>
+      {c.label}
+      <Icon aria-hidden className={cn("absolute size-3", numeric(c) ? "left-0.5" : "right-0.5", dir === "none" && "opacity-0 group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60")} />
+    </button>
   );
 }
 
@@ -331,6 +353,7 @@ function useFitColumns(columns: Column[], rows: Row[]) {
   const signature = columns.map((c) => c.key).join();
   const [state, setState] = useState<{ signature: string; widths: number[]; room: number } | null>(null);
   const [wide, setWide] = useState(false);
+  const [spill, setSpill] = useState(false);
   const table = useRef<HTMLTableElement | null>(null);
   const measured = state?.signature === signature ? state : null;
   useLayoutEffect(() => {
@@ -347,8 +370,18 @@ function useFitColumns(columns: Column[], rows: Row[]) {
     ro.observe(box);
     return () => ro.disconnect();
   }, [signature, measured, wide]);
+  useLayoutEffect(() => {   // bảng rộng hơn khung (người mở đủ cột, khung quá hẹp) ⇒ cho cuộn ngang
+    const el = table.current, box = el?.parentElement;
+    if (!el || !box) return;
+    const look = () => setSpill(el.offsetWidth > box.clientWidth + 1);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(box);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const fits = wide || !measured ? null : fmt.fitColumns(columns, measured.widths, measured.room, (c) => fmt.zeroColumn(c, rows));
-  return { ref: table, fits, wide, toggle: () => setWide(!wide) };
+  return { ref: table, fits, wide, spill, toggle: () => setWide(!wide) };
 }
 
 const ROWS_STEP = 300;

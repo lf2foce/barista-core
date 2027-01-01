@@ -8,6 +8,7 @@ import { newKey } from "@/lib/idempotency";
 import { addImages, IMAGE_MAX, imageFilesOf, prepareImage, type ChatImage } from "@/lib/images";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clock } from "@/lib/format";
+import { sameView } from "@/lib/open-view";
 import { asideCards, resultCards, stepDone, type ChatMessage, type LiveTurn } from "@/lib/chat";
 import { ProposalRow, ResultRow } from "./chat-cards";
 import { CompactCard } from "./compact-card";
@@ -444,7 +445,7 @@ function Bubble({ message }: { message: ChatMessage }) {
           <ResultRow key={c.id} card={c} />
         ) : c.kind === "proposal" && c.resumable && !c.source ? (
           <ProposalRow key={c.id} card={c} />
-        ) : c.preview && c.query && !(beside && !asksBack(c)) ? (
+        ) : c.preview && c.query && (c.inline || !beside || asksBack(c)) ? (
           <CompactCard key={c.id} title={c.title} query={c.query} input={c.input ?? {}} initial={c.preview} onOpen={() => desk.openCard(c, true)} />
         ) : (
           <PreviewRow key={c.id} card={c} />
@@ -521,7 +522,7 @@ function PreviewRow({ card }: { card: ChatCard }) {
   const proposal = card.kind === "proposal";
   const done = desk.settled(card)?.label;
   const op = card.query ?? card.command ?? "";
-  const here = desk.activeId === cardItemId(card);
+  const here = card.into ? desk.activeId === card.into && sameView(desk.views[card.into], { input: card.input ?? {}, sort: card.sort ?? "", find: card.find }) : desk.activeId === cardItemId(card);
   const sub = done
     ? done
     : proposal
@@ -630,6 +631,13 @@ function WorkingBar({ busy }: { busy: boolean }) {
   const desk = useDesk();
   const chat = useChat();
   const w = desk.working;
+  const v = desk.openView;
+  if (!w && v)   // màn / thẻ đang mở: câu hỏi tự hiểu là về nó, hỏi việc khác vẫn được — không có gì phải bấm
+    return (
+      <p className="t12 truncate px-1 text-muted-foreground" title="Câu hỏi nối tiếp được hiểu là về màn này. Hỏi việc khác thì trợ lý vẫn trả lời như thường.">
+        Về: <span className="text-foreground">{[v.title, v.about, v.row?.title].filter(Boolean).join(" · ")}</span>
+      </p>
+    );
   if (!w) return null;
   return (
     <div className="flex flex-col gap-1.5">
@@ -697,7 +705,7 @@ function Composer({ pending, docs, setDocs }: {
   return (
     // ô nhập NỔI trên nền màn (kiểu ChatGPT, anh Anh 18/11): không dải nền / đường kẻ riêng; ảnh · chữ · mic · gửi nằm trong MỘT viên
     <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
-      {desk.working && !chat.builder ? <WorkingBar busy={busy} /> : null}
+      {(desk.working || desk.openView) && !chat.builder ? <WorkingBar busy={busy} /> : null}
       {!chat.builder && chat.messages.length > 0 && !has && !busy && chat.suggestions.length && !desk.working ? (
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
           {chat.suggestions.map((s) => (

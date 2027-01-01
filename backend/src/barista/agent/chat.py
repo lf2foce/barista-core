@@ -50,9 +50,10 @@ from pydantic_ai import (
 from pydantic_ai.capabilities import AbstractCapability, Capability
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 
-from barista.agent import reliability, toolset
+from barista.agent import open_view, reliability, toolset
 from barista.agent import turns as live_turns
 from barista.agent import usage as metering
 from barista.agent.llm import CHAT_SETTINGS, VOICE_SETTINGS, AIDisabled, make_agent, model_for
@@ -77,6 +78,7 @@ from barista.kernel.clock import using as in_zone
 from barista.kernel.forms import field_specs
 from barista.kernel.principal import Principal
 from barista.kernel.standing import Revoked, Standing
+from barista.kernel.table_rows import column_totals
 from barista.kernel.text import vnd_text
 
 log = logging.getLogger("barista.agent")
@@ -202,12 +204,13 @@ def args_summary(op: registry.Op, args: dict[str, Any], terms: Mapping[str, str]
 _UI_ONLY = ("group", "primary", "placeholder", "hidden", "aliases", "options_with", "options_args", "options_query")
 
 
-def _drop_agent_hidden(node: Any) -> None:
-    """Bỏ trường khai ``field(..., agent=False)`` khỏi schema trợ lý thấy — cả trong form nhiều dòng (``$defs``) — và các gợi ý chỉ để vẽ form."""
+def _drop_agent_hidden(node: Any, full: bool = False) -> None:
+    """Bỏ trường khai ``field(..., agent=False)`` khỏi schema trợ lý thấy — cả trong form nhiều dòng (``$defs``) — và các gợi ý chỉ để vẽ form.
+    ``full``: giữ ô ``agent=False`` mà NGƯỜI thấy trên màn (bộ lọc hiếm của bảng đang mở — ``open_view``), chỉ bỏ ô ẩn."""
     if isinstance(node, dict):
         props = node.get("properties")
         if isinstance(props, dict):
-            gone = [k for k, v in props.items() if isinstance(v, dict) and v.get("agent") is False]
+            gone = [k for k, v in props.items() if isinstance(v, dict) and ((v.get("ui") or {}).get("hidden") if full else v.get("agent") is False)]
             for k in gone:
                 props.pop(k)
             if gone and isinstance(node.get("required"), list):
@@ -222,17 +225,17 @@ def _drop_agent_hidden(node: Any) -> None:
                         if not ui:
                             v.pop("ui")
         for v in node.values():
-            _drop_agent_hidden(v)
+            _drop_agent_hidden(v, full)
     elif isinstance(node, list):
         for v in node:
-            _drop_agent_hidden(v)
+            _drop_agent_hidden(v, full)
 
 
-def tool_schema(op: registry.Op, terms: Mapping[str, str] | None = None, fields: Mapping[str, tuple[Any, ...]] | None = None) -> dict[str, Any]:
+def tool_schema(op: registry.Op, terms: Mapping[str, str] | None = None, fields: Mapping[str, tuple[Any, ...]] | None = None, *, full: bool = False) -> dict[str, Any]:
     """JSON schema của thao tác + danh sách giá trị hợp lệ cho ô lựa chọn (enum, kèm nhãn tiếng Việt) — để model không
     đoán bừa ("overdue", "all"…) rồi ra 0 dòng. Chữ trong schema đã đổi theo từ vựng công ty (0124)."""
     schema = op.input.model_json_schema()
-    _drop_agent_hidden(schema)
+    _drop_agent_hidden(schema, full)
     if op.extra:   # trường tuỳ biến của công ty (0060): ô phẳng x_<khoá> thay cho ô ``extra`` thô — executor gộp lại và kiểm kiểu
         props = schema.setdefault("properties", {})
         props.pop("extra", None)
@@ -306,12 +309,32 @@ def compact(page: dict[str, Any], limit: int = 25) -> dict[str, Any]:
             "total_rows": len(page["rows"]), "rows": rows, "note": page.get("note", "")}
 
 
+def _found(view: open_view.OpenView | None, page: dict[str, Any]) -> dict[str, Any]:
+    """Đang tìm nhanh trên bảng: ô số của màn không tính theo các dòng tìm thấy nên đã bỏ; đưa tổng các cột cộng được do code cộng để model khỏi tự cộng."""
+    if view is None or not view.find or page.get("kind") != "table":
+        return {}
+    return {"found_totals": column_totals(page), "scope": f"CHỈ các dòng có chữ “{view.find}” (ô tìm nhanh), không phải cả bảng: câu trả lời phải nói rõ phạm vi này. "
+            "Cột không có trong found_totals thì KHÔNG tự cộng (giá trị có thể lặp qua nhiều dòng): nói chưa tính được."}
+
+
+# Hỏi MỘT CON SỐ ("bao nhiêu", "mấy", "tổng cộng") mà không xin xem danh sách ⇒ trả lời trong chat
+ASKS_NUMBER = re.compile(r"bao\s*nhiêu|\bmấy\b|tổng\s*(?:cộng|số)|\bđếm\b", re.IGNORECASE)
+ASKS_LIST = re.compile(r"liệt\s*kê|danh\s*sách|\bxem\b|\bmở\b|\bhiện\b|\bbảng\b|\bnhững\b", re.IGNORECASE)
+
+
+def asks_number(question: str) -> bool:
+    """Chỉ xin MỘT CON SỐ: đang mở bảng khác thì thẻ trả lời nằm gọn trong chat, khung giữ nguyên."""
+    return bool(ASKS_NUMBER.search(question)) and not ASKS_LIST.search(question)
+
+
 WANTS_CHART = re.compile(r"biểu\s*đồ|đồ\s*thị|\bchart\b|\bvẽ\b", re.IGNORECASE)   # người hỏi xin hình ⇒ ``ui.chart_of`` dựng từ bảng trả về
 
 # Trợ lý NHẬN đã làm: "em / mình / tôi đã …" hoặc dòng / câu mở đầu bằng "Đã …". KHÔNG bắt câu tả dữ liệu ngôi thứ ba ("lệnh rút ví của An đã
-# chuyển khoản thành công", "khách đã đặt cọc") — 31/10 câu hỏi đọc của kế toán bị gắn nhầm lời cảnh báo vì vậy.
+# chuyển khoản thành công", "khách đã đặt cọc") — 31/10 câu hỏi đọc của kế toán bị gắn nhầm lời cảnh báo vì vậy. Cũng không bắt việc chỉ đổi cách
+# XEM ("em đã cập nhật biểu đồ", "đã thêm bộ lọc").
 CLAIM = re.compile(r"(?:\b(?:em|mình|tôi)\s+(?:cũng\s+|vừa\s+)?|(?:^|[.!:]\s+)[\s>*•\-–]*)đã\s+"
-                   r"(?:ghi\s*nhận|ghi|lưu|tạo|cập\s*nhật|gửi|giao|chuyển|đặt|huỷ|hủy|xoá|xóa|chốt|duyệt|thêm)\b", re.IGNORECASE | re.MULTILINE)
+                   r"(?:ghi\s*nhận|ghi|lưu|tạo|cập\s*nhật|gửi|giao|chuyển|đặt|huỷ|hủy|xoá|xóa|chốt|duyệt|thêm)\b"
+                   r"(?!\s+(?:lại\s+|sang\s+)?(?:biểu\s*đồ|bộ\s*lọc))", re.IGNORECASE | re.MULTILINE)
 NO_WRITE_NOTE = ("\n\n⚠︎ Lưu ý: trong lượt này em chưa chạy thao tác ghi nào nên CHƯA có gì được lưu. "
                  "Anh/chị nhờ lại một lần nữa, em sẽ soạn đề xuất để anh/chị bấm Xác nhận.")
 
@@ -377,7 +400,8 @@ class ToolRun:
     ``defer``: đề xuất ⇒ lượt TẠM DỪNG chờ người (chat, 0049); không ⇒ trả "proposed" cho model như cũ (việc theo dõi chạy nền)."""
 
     def __init__(self, p: Principal, emit: Emit, turn_id: str, *, defer: bool = False, recent_modules: tuple[str, ...] = (),
-                 question: str = "", mode: str = "assistant", standing: Standing | None = None) -> None:
+                 question: str = "", mode: str = "assistant", standing: Standing | None = None, view: open_view.OpenView | None = None) -> None:
+        self.view = view   # thẻ đang mở ở khung làm việc khi hỏi (app tự gửi) — gợi ý ngữ cảnh + công cụ lọc đúng bảng đó
         self.mode_context = ""   # ngữ cảnh nơi hỏi (vd "đang sửa app mã …", "đang mở trao đổi …") — vào khối bối cảnh của lượt (turn_facts)
         self.mode = mode   # "assistant" (trợ lý cá nhân) · chế độ riêng module khai (registry.MODES — "builder": trình tạo app, 0098)
         self.agent = p.as_agent()
@@ -399,6 +423,8 @@ class ToolRun:
         self.cap = registry.MODE_STEPS.get(mode, settings.agent_max_tool_calls)
         self.capped = False
         self.cards: list[dict[str, Any]] = []
+        self.held: list[dict[str, Any]] = []   # thẻ tra cứu trong lúc đang mở một bảng: chờ hết lượt mới biết là câu trả lời hay chỉ là bước để làm việc
+        self.acted = False                     # lượt đã gọi một lệnh
         self.steps: list[dict[str, Any]] = []
         self.pending: dict[str, dict[str, Any]] = {}   # tool_call_id → đề xuất đang chờ người
         self.asides: dict[str, dict[str, Any]] = {}    # card_id → đề xuất BÊN LỀ (``Op.aside``): người bấm lúc nào cũng được, lượt không chờ
@@ -422,7 +448,68 @@ class ToolRun:
             self.skills = await ai_skills.for_role(conn, p)
             self.role_tools = await ai_tools.for_role(conn, p.role)
 
-    async def call(self, op: registry.Op, args: dict[str, Any], ctx: RunContext[Any] | None = None) -> dict[str, Any]:
+    async def _filter_view(self, **args: Any) -> dict[str, Any]:
+        """``view__filter``: lọc / sắp bảng đang mở tại chỗ, hoặc chỉ đọc (``show=False``). Lựa chọn nói bằng tên ⇒ đổi sang mã qua danh sách chọn của ô."""
+        assert self.view is not None
+        for f in field_specs(self.view.op, self.terms):
+            k = f["key"]
+            if f.get("options_query") and args.get(k) not in (None, "", []):
+                r = await executor.query(self.agent, f["options_query"], {}, quiet=True, count=False)
+                if r.ok and isinstance(r.output, list):
+                    got, near = open_view.pick_option(args[k], r.output)
+                    if got is None:
+                        return {"status": "error", "error": f"{f['label']}: không có lựa chọn nào đúng “{args[k]}”. Gần nhất: {', '.join(near) or 'không có'}."}
+                    args[k] = got
+        new = open_view.merge(self.view, args)
+        show, chart = args.get("show") is not False, str(args.get("chart") or "")
+        if show and open_view.same(new, self.view) and not (chart or WANTS_CHART.search(self.question)):   # không có gì đổi ⇒ nói thật, đừng để model báo "đã bỏ lọc"
+            other = [t.title for t in self.view.others if t.view and args_summary(t.view.op, t.view.input, self.terms)]
+            return {"status": "ok", "message": f"“{self.view.title}” vốn đã đúng như vậy, KHÔNG có gì thay đổi."
+                                                + (f" Thẻ đang có bộ lọc: {', '.join(other)}; nếu người dùng nói về thẻ đó thì gọi {open_view.SHOW} rồi lọc lại." if other else "")}
+        return await self.call(new.op, new.input, view=new, show=show, chart_by=chart)
+
+    async def _show_view(self, card: str) -> dict[str, Any]:
+        assert self.view is not None
+        tab = next((t for t in self.view.others if t.no == card), None)
+        if tab is None:
+            return {"status": "error", "error": "Thẻ đó đang ở trước rồi, hoặc không còn mở"}
+        await self.emit({"type": "focus", "id": tab.id})
+        if tab.view is None:
+            return {"status": "ok", "message": f"Đã đưa “{tab.title}” lên trước."}
+        self.view = open_view.show(self.view, tab)
+        kept = args_summary(tab.view.op, tab.view.input, self.terms)
+        return {"status": "ok", "message": f"Đã đưa “{tab.title}” lên trước, giữ nguyên bộ lọc cũ của nó ({kept or 'không lọc gì'})."
+                                           + (f" {open_view.FILTER} giờ là của thẻ này." if tab.view.can_filter else "")}
+
+    async def _filter_now(self, ctx: RunContext[Any], spec: ToolDefinition) -> ToolDefinition | None:
+        """``view__filter`` theo thẻ đang ở trước: ``view__show`` đổi thẻ giữa lượt thì ô lọc đổi theo; thẻ không lọc được ⇒ công cụ vắng mặt."""
+        v = self.view
+        if v is None or not v.can_filter:
+            return None
+        return replace(spec, description=open_view.filter_description(v), parameters_json_schema=self._filter_schema(v))
+
+    def _filter_schema(self, v: open_view.OpenView) -> dict[str, Any]:
+        return open_view.filter_schema(v, tool_schema(v.op, self.terms, self.fields, full=True))
+
+    def _view_tools(self) -> list[Tool[Any]]:
+        """Công cụ của thẻ đang mở — khai theo LƯỢT, đứng cuối danh sách nên không đụng phần đầu prompt đã có bộ đệm."""
+        v, out = self.view, []
+        if v is None or self.mode != "assistant":
+            return []
+        if v.can_filter or any(t.view and t.view.can_filter for t in v.others):
+            tool = Tool.from_schema(self._filter_view, name=open_view.FILTER, description=open_view.filter_description(v), json_schema=self._filter_schema(v), takes_ctx=False)
+            tool.prepare = self._filter_now
+            out.append(tool)
+        if v.others:
+            out.append(Tool.from_schema(self._show_view, name=open_view.SHOW, description="Đưa một thẻ khác ĐANG MỞ lên trước khi người dùng muốn quay lại nó.",
+                                        json_schema={"type": "object", "properties": {"card": {"type": "string", "enum": [t.no for t in v.others], "description": "Số thẻ: " + "; ".join(f"{t.no} = {t.title}" for t in v.others)}}, "required": ["card"]},
+                                        takes_ctx=False))
+        return out
+
+    async def call(self, op: registry.Op, args: dict[str, Any], ctx: RunContext[Any] | None = None, *, view: open_view.OpenView | None = None,
+                   show: bool = True, chart_by: str = "") -> dict[str, Any]:
+        """``view``: đọc chính bảng đang mở với bộ lọc / cách sắp mới; ``show`` ⇒ thẻ trả về mang ``into`` để app đổi đúng bảng đó tại chỗ;
+        ``chart_by``: cột số model chọn vẽ."""
         await self.standing.check()   # Revoked ⇒ ra khỏi agent.run (_run_agent dừng lượt) — không chạy công cụ bằng quyền đã bị thu hồi
         if ctx is not None and ctx.tool_call_approved:
             # người đã xác nhận và lệnh ĐÃ chạy bằng quyền họ (decide) — trả đúng kết quả đó, không chạy lại
@@ -431,6 +518,8 @@ class ToolRun:
         self.calls += 1
         n = self.calls
         hint = "" if op.name == "core.read_document" else args_summary(op, args, self.terms)
+        if view is not None:
+            hint = " · ".join(x for x in (hint, open_view.state_text(view)) if x)
         step: dict[str, Any] = {"n": n, "tool": op.name, "title": op.title, "status": "running", "summary": hint}
         card_id: str | None = None
         await self.emit({"type": "step", **step})
@@ -440,24 +529,41 @@ class ToolRun:
                                                                    "việc CÒN LẠI (người dùng bấm Tiếp tục thì làm nốt từ đó)."}
             status, error = "error", result["error"]
         elif op.kind == "query":
-            r = await executor.query(self.agent, op.name, args)
+            r = await executor.query(self.agent, op.name, args, sort=view.sort if view else "", find=view.find if view else "")
             status, error = r.status, r.error
-            if r.status == "ok" and isinstance(r.output, dict) and r.output.get("kind") in ("table", "detail", "card"):
+            paged = r.status == "ok" and isinstance(r.output, dict) and r.output.get("kind") in ("table", "detail", "card")   # truy vấn khác trả dữ liệu thô
+            chart = ui.chart_of(r.output, chart_by) if paged and (chart_by or WANTS_CHART.search(self.question)) else None   # người hỏi xin hình ⇒ code dựng từ chính bảng này
+            if paged and chart is None and (not show or (view is not None and open_view.same(view, self.view))):   # chỉ đọc bảng đang mở: bảng đứng yên, không thêm thẻ
+                result = {"status": "ok", "data": compact(r.output), **_found(view, r.output), "view": "Người dùng KHÔNG thấy kết quả này, bảng trên màn GIỮ NGUYÊN; trả lời thẳng vào câu hỏi."}
+            elif paged:
                 card_id = uuid.uuid4().hex
-                if WANTS_CHART.search(self.question) and (chart := ui.chart_of(r.output)) is not None:   # người hỏi xin hình ⇒ code dựng từ chính bảng này
+                into = view if chart is None else None   # hình chỉ có trong thẻ trả lời (màn đọc lại truy vấn thì không có) ⇒ thẻ riêng, bảng đang mở đứng yên
+                if chart is not None:
                     r = replace(r, output={**r.output, "header": [*(r.output.get("header") or []), chart]})
                 card = {"id": card_id, "kind": "page", "query": op.name, "input": args, "subtitle": hint,
                         "title": r.output.get("title") or op.title, "page": r.output}
+                if view is not None:
+                    card |= {"sort": view.sort, "find": view.find}
+                if into is not None:
+                    self.view = into   # lần lọc sau trong cùng lượt tính từ trạng thái này
+                    card["into"] = into.id
+                elif self.view is not None and asks_number(self.question):
+                    card["inline"] = True
                 if as_ := r.output.get("shown_as"):   # truy vấn nói người nên xem nó bằng màn nào (lịch tuần ⇒ hình lịch) — cùng quyền; model vẫn đọc các dòng
                     face = await executor.query(self.agent, as_["query"], as_["input"])
                     if face.status == "ok" and isinstance(face.output, dict):
                         card |= {"query": as_["query"], "input": as_["input"], "page": face.output}
                 if (small := ui.compact(r.output)) is not None:
                     card["preview"] = small   # thẻ gọn ngay trong câu trả lời — cắt từ CHÍNH kết quả vừa chạy, không truy vấn lại
-                await self._card(card)
-                result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output)}
-                if any(b.get("type") == "chart" for b in [*(r.output.get("header") or []), *(r.output.get("blocks") or [])]):
-                    result["chart"] = "Thẻ ĐÃ có biểu đồ — không nói là chưa vẽ được."
+                if self.view is not None and into is None:
+                    self.held.append(card)
+                else:
+                    await self._card(card)
+                result = {"status": "ok", "shown_to_user_as_card": True, "data": compact(r.output), **_found(view, r.output)}
+                if into is not None:
+                    result["view"] = f"Bảng trên màn ĐÃ đổi: {hint or 'bỏ hết lọc'}. Nói một câu kết quả, không chép lại các dòng."
+                if drawn := [str(b.get("title") or "") for b in [*(r.output.get("header") or []), *(r.output.get("blocks") or [])] if b.get("type") == "chart"]:
+                    result["chart"] = f"Thẻ ĐÃ có biểu đồ{f' “{drawn[-1]}”' if drawn[-1] else ''} — không nói là chưa vẽ được; nói đúng tên số đang vẽ."
                 if r.output.get("kind") == "table":
                     n_rows = len(r.output["rows"])
                     hint = f"{hint} → {n_rows} dòng" if hint else f"{n_rows} dòng"
@@ -468,6 +574,7 @@ class ToolRun:
                 if r.ok and op.name == "core.read_document":
                     card_id = await self._source_card(r.output)
         else:
+            self.acted = self.acted or not op.aside
             r = await executor.run(self.agent, op.name, args, key=f"agent:{self.turn_id}:{n}", attended=self.defer)   # 0143: nới chỉ áp lượt có người
             status, error = r.status, r.error
             if r.status == "proposed":
@@ -540,6 +647,13 @@ class ToolRun:
         page = ui.card(src["title"], [ui.b_list([{"title": "Xem đoạn đã đọc", "subtitle": read["location"], "open": link}])])
         await self._card({"id": card_id, "kind": "page", **link, "title": src["title"], "subtitle": read["location"], "page": page})
         return card_id
+
+    async def show_held(self) -> None:
+        """Hết lượt: có gọi lệnh ("giao Minh 3 khoản") ⇒ các bảng tra trên đường đi (tìm người, tìm mã) bỏ, người dùng chỉ cần phiếu xác nhận cạnh đúng
+        bảng đang mở. Không gọi lệnh nào ⇒ chúng là câu trả lời, hiện ra. Theo việc ĐÃ xảy ra, không đoán từ câu hỏi."""
+        cards, self.held = self.held, []
+        for card in [] if self.acted else cards:
+            await self._card(card)
 
     async def _card(self, card: dict[str, Any]) -> None:
         self.cards.append(card)
@@ -643,6 +757,11 @@ class ToolRun:
                     self.plan.rest -= set(more)
                     self.plan.retrieved += [t for t in more if t not in self.plan.retrieved]
             self.plan_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if self.view is not None:   # thẻ đang mở: luôn mang công cụ đọc nó và nút của chính màn đó ("giao 3 khoản đầu cho…")
+                near = {n for n in (self.view.op.name, *toolset.ops_of_query(self.view.op.name)) if n in self.plan.rest}
+                self.plan.visible |= near
+                self.plan.rest -= near
+                self.plan.retrieved += sorted(near)
         caps = self.plan is not None and self.plan.stable is not None
         # danh mục khả năng = các nhóm ngoài bộ của VAI (``plan.index``, như nhau mọi câu hỏi) ⇒ phần danh mục trong instructions không đổi giữa các
         # lượt (bộ đệm prompt); công cụ đã tìm theo câu hỏi thì gửi thẳng, khả năng giữ phần còn lại (có thể rỗng)
@@ -674,6 +793,7 @@ class ToolRun:
             out.append(more)
         if self.mode == "assistant" and self.skills:
             self.capabilities += self._skills({op.name for op, _ in ops if registry.tool_kind(op) != "setup"})
+        out += self._view_tools()
         if setup_tools:
             self.capabilities.append(Capability(id="thiet_lap", description=SETUP_DESC, tools=setup_tools, defer_loading=True))
         self.offered = set(self.plan.visible) if self.plan is not None else {op.name for op, _ in ops if registry.tool_kind(op) != "setup"}
@@ -1051,6 +1171,7 @@ async def _run_agent(p: Principal, run: ToolRun, *, prompt: str | list[Any] | No
     category, modules = metering.category_of(run.steps)
     await metering.record(p, surface=surface, category=category, modules=modules, usage=used, model=getattr(m, "model_name", ""),
                           messages=new, ok=ok, steps=run.steps, started=started, error=failure, skills=run.skills_used)
+    await run.show_held()
     if waiting:
         n = len(run.pending)
         # một đề xuất ⇒ nhắc lại đúng câu tóm tắt của thẻ (code tính lúc chạy thử: "7 việc · 6 người · 5 phòng…") thay vì câu chung chung
@@ -1148,7 +1269,8 @@ def document_parts(documents: list[tuple[str, bytes]]) -> list[Any]:
 async def chat_turn(p: Principal, message: str, *, emit: Emit, thread_id: UUID | None = None,
                     model: Model | None = None, style: str = "", fast: bool = False, surface: str = "chat",
                     images: list[tuple[bytes, str]] | None = None, mode: str = "assistant", context: str = "",
-                    standing: Standing | None = None, documents: list[tuple[str, bytes]] | None = None) -> dict[str, Any]:
+                    standing: Standing | None = None, documents: list[tuple[str, bytes]] | None = None,
+                    view: open_view.OpenView | None = None) -> dict[str, Any]:
     """Chạy một lượt; phát sự kiện qua ``emit``; lưu lượt vào cuộc trò chuyện. Trả {thread_id, text, cards, steps, pending}.
     ``style``: dặn thêm cách trả lời (giọng nói: ngắn, không bảng) — nối vào lời dặn hệ thống, không đổi bộ công cụ / quyền.
     ``images``: (bytes, media_type) — model đọc trong lượt này; KHÔNG lưu (chỉ ghi "có N ảnh").
@@ -1164,7 +1286,9 @@ async def chat_turn(p: Principal, message: str, *, emit: Emit, thread_id: UUID |
             thread_id = None
         else:
             turns = thread["turns"]
-    run = ToolRun(p, emit, uuid.uuid4().hex, defer=True, recent_modules=recent_modules(turns), question=message, mode=mode, standing=standing)
+    run = ToolRun(p, emit, uuid.uuid4().hex, defer=True, recent_modules=recent_modules(turns), question=message, mode=mode, standing=standing, view=view)
+    if view is not None:
+        context = f"{context} {open_view.describe(view, lambda op, inp: args_summary(op, inp, p.vocab))}".strip()
     run.mode_context = context
     if mode == "assistant" and (extra := await turn_context(p)):   # việc vừa xảy ra quanh người hỏi (vd cuộc gọi vừa xong) — module khai, agent không biết module nào
         run.mode_context = f"{context}\n{extra}".strip()

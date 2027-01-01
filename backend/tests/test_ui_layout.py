@@ -84,6 +84,11 @@ def test_chart_of_a_plain_table() -> None:
     assert [(s["name"], s["values"]) for s in chart["series"]] == [("Ròng", [-1.0, -2.0, -3.0]), ("Cuối kỳ", [10.0, 20.0, 30.0])]
     people = ui.chart_of(ui.table([{"id": "1", "n": "An", "k": 3}, {"id": "2", "n": "Bình", "k": 5}], [ui.col("n", "Tên"), ui.col("k", "Số khách", "number")]))
     assert people is not None and (people["kind"], people["unit"], [s["name"] for s in people["series"]]) == ("hbar", "count", ["Số khách"])
+    money = [ui.col("n", "Tên"), ui.col("left", "Còn nợ", "money"), ui.col("all", "Phải thu", "money")]
+    debts = ui.table([{"id": "1", "n": "An", "left": 3, "all": 9}, {"id": "2", "n": "Bình", "left": 5, "all": 8}], money)
+    for asked, title in (("left", "Còn nợ"), ("", "Phải thu"), ("lạ", "Phải thu")):                      # cột người hỏi muốn xem thắng luật cột cuối
+        drawn = ui.chart_of(debts, asked)
+        assert drawn is not None and drawn["title"] == title and drawn["unit"] == "vnd"
     assert ui.chart_of(ui.table(rows[:1], cols)) is None                                        # một dòng: không có gì để so
     assert ui.chart_of(ui.table(rows, cols[:1])) is None                                        # không có cột số
     assert ui.chart_of(ui.table(rows, cols, header=[chart])) is None                            # đã có hình của truy vấn

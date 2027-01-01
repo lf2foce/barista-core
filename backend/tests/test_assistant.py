@@ -175,6 +175,8 @@ def test_claim_detector_only_flags_completion_wording() -> None:
     assert not chat.unbacked_write_claim("- Khách Lan đã đặt cọc 200 triệu.", [])
     assert chat.unbacked_write_claim("Xong ạ. Đã giao lead cho sale2.", [])
     assert chat.unbacked_write_claim("Mình đã lưu lịch hẹn.", [])
+    assert not chat.unbacked_write_claim("Em đã cập nhật biểu đồ Còn phải thu. Đã thêm bộ lọc theo dự án.", [])   # đổi cách xem, không ghi gì
+    assert chat.unbacked_write_claim("Em đã cập nhật biểu đồ. Em đã tạo bảng giá mới.", [])
 
 
 

@@ -6,6 +6,7 @@ import { newKey } from "./idempotency";
 import type { Decision } from "./decide";
 import { primeDesk } from "./session";
 import type {
+  WorkingView,
   Attention,
   AuthConfig,
   ChatCard,
@@ -135,8 +136,8 @@ export const api = {
 
   query: async (name: string, input: Input = {}, signal?: AbortSignal): Promise<Page> => decodePage(await envelope<unknown>(await post(`/v1/queries/${name}`, input, {}, signal))),
   /** Trang của màn: như `query` nhưng thẻ về ngay với phần nhanh — khối nặng là khối `later`, thẻ tự tải (`useLater` ở card.tsx). */
-  page: async (name: string, input: Input = {}, signal?: AbortSignal, rows?: { offset: number; limit: number }): Promise<Page> =>
-    decodePage(await envelope<unknown>(await post(`/v1/queries/${name}?later=1${rows ? `&limit=${rows.limit}&offset=${rows.offset}` : ""}`, input, {}, signal))),
+  page: async (name: string, input: Input = {}, signal?: AbortSignal, rows?: { offset: number; limit: number }, sort = "", find = ""): Promise<Page> =>
+    decodePage(await envelope<unknown>(await post(`/v1/queries/${name}?later=1${rows ? `&limit=${rows.limit}&offset=${rows.offset}` : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${find ? `&find=${encodeURIComponent(find)}` : ""}`, input, {}, signal))),
   /** Một phần tải sau của thẻ (`ui.part` — khối `later` có `part`): server chạy lại phần nhanh, dựng đúng phần này. */
   part: async (name: string, input: Input, part: string, signal?: AbortSignal): Promise<Page> =>
     decodePage(await envelope<unknown>(await post(`/v1/queries/${name}?part=${encodeURIComponent(part)}`, input, {}, signal))),
@@ -166,8 +167,8 @@ export const api = {
     return { status: body.status, output: body.output ?? null, error: body.error ?? "", approval_id: body.approval_id ?? null, replayed: !!body.replayed };
   },
 
-  xlsx: async (query: string, input: Input): Promise<Blob> => {
-    const res = await post(`/v1/queries/${query}/xlsx`, input);
+  xlsx: async (query: string, input: Input, sort = "", find = ""): Promise<Blob> => {
+    const res = await post(`/v1/queries/${query}/xlsx?${new URLSearchParams({ sort, find })}`, input);
     if (!res.ok) throw new ApiError(await detailOf(res, `Xuất Excel lỗi (${res.status})`), res.status);
     return res.blob();
   },
@@ -360,7 +361,7 @@ export async function* chatStream(
   signal?: AbortSignal,
   images: { media_type: string; data: string }[] = [],
   opts?: { mode?: string; app_id?: string | null; turn_key?: string; subject?: { kind: string; id: string; title: string } | null; documents?: ChatDocument[];
-          working?: { query: string; input: Input; title: string } | null },
+          working?: { query: string; input: Input; title: string } | WorkingView | null },
 ): AsyncGenerator<StreamEvent> {
   const body: Record<string, Json> = { message };
   if (threadId) body.thread_id = threadId;
@@ -370,7 +371,7 @@ export async function* chatStream(
   if (opts?.mode) body.mode = opts.mode;
   if (opts?.app_id) body.app_id = opts.app_id;
   // đang lập ở khung làm việc (0251 lát 2): "giấy này / đoạn này" là về nó — chỉ ngữ cảnh, trợ lý vẫn đọc / sửa bằng công cụ, quyền người hỏi
-  if (opts?.working) body.working = { query: opts.working.query, input: opts.working.input, title: opts.working.title };
+  if (opts?.working) body.working = JSON.parse(JSON.stringify(opts.working)) as Json;
   if (opts?.turn_key) body.turn_key = opts.turn_key;   // mã lượt ⇒ bấm "Dừng" được (stopTurn)
   // ảnh (0050): model đọc trong lượt này, server không lưu byte ảnh
   if (images.length) body.images = images.map((i) => ({ media_type: i.media_type, data: i.data }));

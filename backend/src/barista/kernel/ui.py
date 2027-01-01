@@ -72,8 +72,11 @@ def row_open(query: str, bind: dict[str, str], title: str = "") -> dict[str, Any
 
 
 def col(key: str, label: str, fmt: str = "text", *, labels: dict[str, str] | None = None,
-        tones: dict[str, str] | None = None, width: int | None = None, needs: Needs = None) -> dict[str, Any]:
-    """``needs``: cột của một nhóm thông tin — người xem thiếu quyền ⇒ cột VÀ giá trị ``key`` của mọi dòng bị bỏ ở cửa ra (lớp 3)."""
+        tones: dict[str, str] | None = None, width: int | None = None, needs: Needs = None, sort: str = "", total: bool = False) -> dict[str, Any]:
+    """``needs``: cột của một nhóm thông tin — người xem thiếu quyền ⇒ cột VÀ giá trị ``key`` của mọi dòng bị bỏ ở cửa ra (lớp 3). ``sort`` (2.54): khoá
+    giá trị GỐC trong dòng để sắp xếp khi cột là chữ đã ghép ("còn 12/340 căn" ⇒ ``sort="available"``); cột số / ngày / nhãn không cần khai.
+    ``total`` (2.54): cộng cột này qua các dòng ra con số có nghĩa. KHÔNG khai khi một giá trị lặp ở nhiều dòng (giá trị hợp đồng trên từng đợt thu),
+    hay đơn giá, phần trăm: trợ lý sẽ nói chưa tính được thay vì đưa tổng sai."""
     assert fmt in FORMATS, fmt
     c: dict[str, Any] = {"key": key, "label": label, "format": fmt}
     if n := needs_of(needs):
@@ -84,6 +87,10 @@ def col(key: str, label: str, fmt: str = "text", *, labels: dict[str, str] | Non
         c["tones"] = tones
     if width:
         c["width"] = width
+    if sort:
+        c["sort"] = sort
+    if total:
+        c["total"] = True
     return c
 
 
@@ -305,6 +312,7 @@ def compact(page: Any, rows: int = COMPACT_ROWS) -> dict[str, Any] | None:
         cols = page.get("columns") or []
         badge = [c for c in cols if c.get("format") == "badge"][:1]
         keep = {c["key"] for c in badge + [c for c in cols if c.get("format") != "badge"][:COMPACT_COLUMNS]}
+        keep.add(str(page.get("sort") or "").removeprefix("-"))   # "rẻ nhất lên đầu" ⇒ thẻ gọn phải còn cột giá
         out = {**page, "kpis": [] if all_rows else (page.get("kpis") or [])[:COMPACT_KPIS], "columns": [c for c in cols if c["key"] in keep],
                "rows": all_rows[:rows], "compact": {"shown": min(rows, len(all_rows)), "total": page.get("total")}}
         out.pop("views", None)   # Kanban / lịch là góc nhìn của màn đầy đủ
@@ -535,10 +543,10 @@ _MONTH_OR_DAY = re.compile(r"^(?:\d{1,2}/\d{4}|\d{4}-\d{2}(?:-\d{2})?|\d{1,2}/\d
 CHART_ROWS = 36   # nhiều dòng hơn thì biểu đồ thành răng cưa — để bảng
 
 
-def chart_of(page: Any) -> dict[str, Any] | None:
+def chart_of(page: Any, value: str = "") -> dict[str, Any] | None:
     """Biểu đồ dựng thẳng từ một BẢNG bất kỳ — trợ lý được bảo "vẽ biểu đồ" thì có hình ngay, không cần truy vấn riêng. Trục = cột chữ / ngày đầu tiên có
     giá trị khác nhau ở mọi dòng; chuỗi = tối đa hai cột số CUỐI bảng cùng loại (tiền trước số đếm; cột toàn 0 bỏ — cột tổng luôn đứng cuối). Trục thời gian ⇒ đường,
-    còn lại ⇒ thanh ngang một chuỗi. Bảng không vẽ được (1 dòng, quá dài, không có cột số) hoặc đã kèm biểu đồ ⇒ None."""
+    còn lại ⇒ thanh ngang một chuỗi. ``value`` (2.54): cột số người hỏi muốn xem, thay cho luật cột cuối. Bảng không vẽ được (1 dòng, quá dài, không có cột số) hoặc đã kèm biểu đồ ⇒ None."""
     if not isinstance(page, dict) or page.get("kind") != "table" or any(b.get("type") == "chart" for b in page.get("header") or []):
         return None
     rows, cols = page.get("rows") or [], page.get("columns") or []
@@ -559,7 +567,9 @@ def chart_of(page: Any) -> dict[str, Any] | None:
         return [c for c in cols if c.get("format") == fmt and not c.get("needs_info") and any(isinstance(r.get(c["key"]), (int, float)) and r[c["key"]] for r in rows)]
 
     money = numbers("money")
-    picked = (money or numbers("number"))[-2:]
+    if asked := [c for c in [*money, *numbers("number")] if c["key"] == value]:
+        money = [c for c in money if c in asked]
+    picked = (asked or money or numbers("number"))[-2:]
     if not picked:
         return None
     labels = [label(axis, r) for r in rows]

@@ -38,6 +38,6 @@ export function ClampNote({ text, className }: { text: string; className?: strin
 export function TableNote({ page, at }: { page: { note: string; rows: unknown[] }; at: "top" | "foot" }) {
   const foot = page.rows.length > 0 && page.rows.length <= NOTE_FOOT_ROWS;
   if (!page.note || (at === "foot") !== foot) return null;
-  return foot ? <p className="t12 max-w-[75ch] px-3 whitespace-pre-line text-muted-foreground select-text">{page.note}</p> : <ClampNote text={page.note} />;
+  return foot ? <p className="t12 max-w-[75ch] whitespace-pre-line text-muted-foreground select-text">{page.note}</p> : <ClampNote text={page.note} />;
 }
 const NOTE_FOOT_ROWS = 15;

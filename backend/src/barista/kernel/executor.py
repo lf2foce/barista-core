@@ -58,6 +58,7 @@ from barista.kernel.agent_policy import Caller, Company, Decision, Run, decide, 
 from barista.kernel.errors import Conflict, Denied, Invalid, NotFound, OpError
 from barista.kernel.fields import has_secret
 from barista.kernel.principal import Principal
+from barista.kernel.table_rows import find_rows, sort_rows
 
 log = logging.getLogger("barista.executor")
 
@@ -1690,13 +1691,15 @@ async def _propose_as(p: Principal, name: str, inp: dict[str, Any], reason: str 
 
 
 async def query(p: Principal, name: str, inp: dict[str, Any] | None = None, *, quiet: bool = False, later: bool = False,
-                part: str | None = None, page: ui.Paging | None = None, count: bool = True) -> Result:
-    """``later``: bên gọi tự tải khối tải sau (``ui.b_later`` / ``ui.part`` — web qua ``?later=1``); mặc định executor chạy luôn các khối đó và ghép
+                part: str | None = None, page: ui.Paging | None = None, count: bool = True, sort: str = "", find: str = "") -> Result:
+    """``sort`` / ``find`` (2.54): sắp theo một cột, tìm nhanh trên cả bảng rồi mới cắt trang (``table_rows``) — truy vấn tự chia trang ở SQL thì chạy bản đủ dòng. ``later``: bên gọi tự tải khối tải sau (``ui.b_later`` / ``ui.part`` — web qua ``?later=1``); mặc định executor chạy luôn các khối đó và ghép
     vào thẻ. ``part``: chỉ dựng một phần ``ui.part`` của thẻ (web tải phần đó — ``?part=``). ``page``: bên gọi xin MỘT trang của bảng (``?limit=``
     / ``?offset=``) — xem ``ui.slice_page`` / ``ui.paging``. ``count=False``: không tính vào bộ đếm lượt dùng (thẻ gọn tự tải của bàn việc — không phải người mở màn)."""
     door(p, f"query {name}")
     with timing.span("executor"):
-        r = localized(p, await _query_with(p, name, inp, quiet=quiet, parts=ui._Parts(name, dict(inp or {}), part) if part or later else None, page=page, count=count))
+        r = localized(p, await _query_with(p, name, inp, quiet=quiet, parts=ui._Parts(name, dict(inp or {}), part) if part or later else None, page=None if sort or find else page, count=count))
+    if (sort or find) and r.ok:
+        r = Result(r.status, sort_rows(find_rows(r.output, find), sort), approval_id=r.approval_id)
     if page is not None and r.ok:
         r = Result(r.status, ui.slice_page(r.output, page), approval_id=r.approval_id)
     if not later and r.ok:

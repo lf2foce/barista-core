@@ -1,5 +1,5 @@
 {
- "version": "2.53.0",
+ "version": "2.54.0",
  "names": [
   "Action",
   "Ask",
@@ -798,8 +798,8 @@
   "ui.cal_item": "id, title, start, end, *, lane=, subtitle=, all_day=, kind=, tone=, status=, busy=, repeats=, open=, links=, move=, cancel=, organizer=, people=, respond=",
   "ui.calendar_view": "date, title, subtitle=, *, overdue=",
   "ui.card": "title, blocks, *, subtitle=, icon=, actions=, open=, ask=, headline=, export=",
-  "ui.chart_of": "page",
-  "ui.col": "key, label, fmt=, *, labels=, tones=, width=, needs=",
+  "ui.chart_of": "page, value=",
+  "ui.col": "key, label, fmt=, *, labels=, tones=, width=, needs=, sort=, total=",
   "ui.compact": "page, rows=",
   "ui.detail": "title, sections, subtitle=",
   "ui.drill": "query, input=, *, sum=",

@@ -41,6 +41,7 @@
   --color-card: var(--card);
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
+  --color-head: var(--surface2);
   --color-surface2: var(--surface2);
   --color-hairline: var(--hairline);
   --color-panel: var(--panel);

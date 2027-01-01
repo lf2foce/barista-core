@@ -199,6 +199,7 @@ function decodeColumn(raw: unknown): Column {
     tones: o.tones ? stringMap(o.tones) : undefined,
     width: typeof o.width === "number" ? o.width : undefined,
     ...(o.main === true ? { main: true } : {}),
+    ...(str(o.sort) ? { sort: str(o.sort) } : {}),
   };
 }
 

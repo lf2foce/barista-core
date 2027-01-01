@@ -40,6 +40,11 @@ def _screen_ops(s: object) -> list[str]:
     return [n for n in names if n]
 
 
+def ops_of_query(query: str) -> set[str]:
+    """Thao tác của các MÀN đọc bằng truy vấn này (nút trên màn, nút của dòng, trang chi tiết)."""
+    return {n for ws in workspaces.workspaces() for s in ws.screens if s.query == query for n in _screen_ops(s)}
+
+
 def _size(op: registry.Op, describe: dict[str, str], schema: dict[str, dict[str, object]]) -> int:
     return len(op.name) + len(describe.get(op.name, "")) + len(json.dumps(schema.get(op.name, {}), ensure_ascii=False))
 

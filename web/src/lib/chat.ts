@@ -44,7 +44,8 @@ export function decodeCard(raw: ChatCard): ChatCard {
  *  bên phải đứng yên ở màn cũ). Bảng rỗng, đề xuất (xác nhận ngay trong câu trả lời — 0144) và kết quả lần tự làm (nút Hoàn tác ở câu trả lời) ⇒ không.
  *  Màn đang xem không mất: vẫn nằm ở hàng thẻ trên đầu. Màn hẹp: chỉ nằm sẵn trong khung, không rời khung chat. */
 export function opensOnCanvas(card: ChatCard): boolean {
-  if (card.kind === "result") return false;
+  if (card.into) return true;   // người dùng vừa bảo lọc bảng đang xem ⇒ bảng đổi theo, kể cả khi không còn dòng nào
+  if (card.kind === "result" || card.inline) return false;
   if (card.kind === "proposal" && card.resumable && !card.aside) return false;
   return !(card.page?.kind === "table" && card.page.rows.length === 0);
 }
@@ -58,6 +59,8 @@ export type Applied = {
   card?: ChatCard;
   /** "done" của lượt chạm trần bước: câu gửi khi bấm "Tiếp tục". */
   cont?: string;
+  /** Thẻ đang mở cần đưa lên trước ("quay lại bảng dự án"). */
+  focus?: string;
 };
 
 /** Câu "Tiếp tục" từ trường ``limit`` của sự kiện done / lượt đã lưu (lõi soạn câu; thiếu / lạ ⇒ không có nút). */
@@ -84,6 +87,8 @@ export function applyEvent(turn: LiveTurn, ev: StreamEvent): Applied {
     }
     case "text":
       return { turn: { ...turn, text: turn.text + (ev.text ?? "") } };
+    case "focus":
+      return { turn, focus: ev.id };
     case "text_reset":
       return { turn: { ...turn, text: "" } };
     case "done":

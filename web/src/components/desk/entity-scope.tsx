@@ -39,7 +39,7 @@ export async function entityScopeOf(who: string): Promise<{ scope: string; many:
   return state.who === who ? { scope: state.scope, many: state.entities.length > 1 } : { scope: "", many: false };
 }
 
-function choose(scope: string) {
+export function choose(scope: string) {
   put({ ...state, scope });
   try {
     if (scope) window.localStorage.setItem(storeKey(state.who), scope);

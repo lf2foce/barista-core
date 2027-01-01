@@ -5,8 +5,9 @@ import { api } from "@/lib/api";
 import type { Input, Page } from "@/lib/types";
 
 /** Tải một trang (bảng / chi tiết / thẻ) của truy vấn; đổi `input` hoặc gọi `reload` ⇒ tải lại. `initialPage`: bản chụp có sẵn (thẻ trợ lý). */
+/** `sort` / `find`: server sắp theo một cột, tìm nhanh trên cả tập rồi mới cắt trang. */
 /** `paged`: bảng xin trang phía server (`PAGE_ROWS` dòng / lần) — tắt khi đang ở góc nhìn cần đủ dòng (Kanban, lịch, dòng thời gian). */
-export function usePage(query: string, input: Input, initialPage?: Page | null, paged = true) {
+export function usePage(query: string, input: Input, initialPage?: Page | null, paged = true, sort = "", find = "") {
   const [page, setPage] = useState<Page | null>(initialPage ?? null);
   const [error, setError] = useState<string | null>(null);
   const [errorAt, setErrorAt] = useState<number | null>(null);   // giờ lỗi — màn lỗi ghi "lúc 14:05" để người báo đúng lần hỏng
@@ -23,13 +24,17 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
     performance.measure("barista:page-request", { start: mark.start, end: mark.received });
     performance.measure("barista:page-commit", { start: mark.received });
   }, [page]);
-  const seed = useRef(!!initialPage);
   const seq = useRef(0);
-  const key = `${query}|${JSON.stringify(input)}|${paged}`;
+  const key = `${query}|${JSON.stringify(input)}|${paged}|${sort}|${find}`;
+  const seed = useRef(initialPage ? key : null);   // bản chụp đúng cho trạng thái này ⇒ chưa phải tải
   const pagedRef = useRef(paged);
   const inputRef = useRef(input);
+  const sortRef = useRef(sort);
+  const findRef = useRef(find);
   useEffect(() => {
     inputRef.current = input;
+    sortRef.current = sort;
+    findRef.current = find;
     pagedRef.current = paged;
   });
 
@@ -38,7 +43,7 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
     setLoading(true);
     try {
       const start = performance.now();
-      const p = await api.page(query, inputRef.current, undefined, pagedRef.current ? { offset: 0, limit: PAGE_ROWS } : undefined);
+      const p = await api.page(query, inputRef.current, undefined, pagedRef.current ? { offset: 0, limit: PAGE_ROWS } : undefined, sortRef.current, findRef.current);
       if (n !== seq.current) return;
       timing.current = { start, received: performance.now(), page: p };
       setPage(p);
@@ -54,10 +59,8 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
   }, [query]);
 
   useEffect(() => {
-    if (seed.current) {
-      seed.current = false;
-      return;
-    }
+    if (seed.current === key) return;
+    seed.current = null;
     void reload();
   }, [key, reload]);
 
@@ -66,7 +69,7 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
     const cur = page;
     if (cur?.kind !== "table" || !cur.paging) return;
     const n = seq.current;
-    const next = await api.page(query, inputRef.current, undefined, { offset: cur.rows.length, limit: PAGE_ROWS });
+    const next = await api.page(query, inputRef.current, undefined, { offset: cur.rows.length, limit: PAGE_ROWS }, sortRef.current, findRef.current);
     if (n !== seq.current || next.kind !== "table") return;
     const seen = new Set(cur.rows.map((r) => r.id));
     setPage({ ...cur, rows: [...cur.rows, ...next.rows.filter((r) => !seen.has(r.id))], paging: next.paging ?? cur.paging });
