@@ -10,6 +10,7 @@ import psycopg
 import pytest
 
 from barista import seed
+from barista.config import settings
 from barista.db import db
 from barista.kernel import events, executor
 from barista.kernel.clock import today
@@ -200,7 +201,9 @@ async def test_exclusive_invoice_posts_balanced_entries_then_adjustment_reduces_
     assert books["tone"] == "green"
 
 
-async def test_inclusive_reduced_rate_cancel_is_reversal_and_replacement_gets_new_number(who: Who, verified_law: None, vat_on: None) -> None:
+async def test_inclusive_reduced_rate_cancel_is_reversal_and_replacement_gets_new_number(who: Who, verified_law: None, vat_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Cả hoá đơn gốc và hoá đơn thay thế thuộc thời gian áp dụng của quy định mẫu.
+    monkeypatch.setattr(settings, "demo_today", "2026-12-15")
     ketoan = await who("ketoan")
     f = await _fee(who)
     code, fee = f["code"], f["fee"]
