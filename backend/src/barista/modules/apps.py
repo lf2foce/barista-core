@@ -1898,7 +1898,7 @@ async def home(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 
 # Studio chỉ là một mục điều hướng. Từng gói sáng tạo góp màn riêng qua m.screens.
 # Manifest bỏ mục trống theo quyền người dùng, không đưa bản soạn vào apps.home.
-m.workspace(Workspace("studio", "Studio", "wand.and.stars", (), order=92, phone=False))
+m.workspace(Workspace("studio", "Studio", "wand.and.stars", (), order=92))
 
 
 m.workspace(Workspace(WORKSPACE, "App của tôi", "square.grid.3x3", (

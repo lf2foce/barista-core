@@ -106,8 +106,8 @@ enum ContractCheck {
             }
         case .card(let c):
             for o in c.open { targets.append((o.query, o.input)) }
-            for case .list(_, let items) in c.blocks { for it in items { if let o = it.open { targets.append((o.query, o.input)) } } }
-            for case .tiles(_, let items) in c.blocks { for it in items { if let o = it.open { targets.append((o.query, o.input)) } } }
+            for case .list(_, let items, _) in c.blocks { for it in items { if let o = it.open { targets.append((o.query, o.input)) } } }
+            for case .tiles(_, let items, _) in c.blocks { for it in items { if let o = it.open { targets.append((o.query, o.input)) } } }
             for case .timeline(let t) in c.blocks { for g in t.groups { for it in g.items { if let o = it.open { targets.append((o.query, o.input)) } } } }
             // khối tải sau (ui.b_later / ui.part): tải đúng như app tải, trang con cũng phải giải mã được và không mang khối lạ
             for case .later(let l) in c.blocks {

@@ -495,7 +495,7 @@ struct PhoneSearch: View {
         searching = false
         guard case .card(let c)? = result else { found = []; return }
         var out: [Hit] = []
-        for case .list(let title, let items) in c.blocks {
+        for case .list(let title, let items, _) in c.blocks {
             for (i, it) in items.enumerated() {
                 guard let o = it.open else { continue }
                 out.append(Hit(id: "\(title):\(i):\(it.title)", group: title, title: it.title,

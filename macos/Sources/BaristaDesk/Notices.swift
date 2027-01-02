@@ -92,17 +92,27 @@ extension API {
     /// URL / nhật ký truy cập. Server kiểm cỡ + loại theo nội dung; cùng khoá ⇒ một tin.
     func talkUpload(_ data: Data, filename: String, subjectKind: String, subjectId: String, caption: String, replyTo: Int?,
                     mentions: [String] = [], key: String) async throws -> CommandResult {
-        var req = URLRequest(url: base.appending(path: "/v1/talk/files"))
+        var fields: [(String, String)] = [("subject_kind", subjectKind), ("subject_id", subjectId)]
+        if !caption.isEmpty { fields.append(("body", caption)) }
+        if let replyTo { fields.append(("reply_to", String(replyTo))) }
+        if !mentions.isEmpty, let list = try? JSONEncoder().encode(mentions) { fields.append(("mentions", String(decoding: list, as: UTF8.self))) }   // danh sách JSON, như web
+        return try await sendFile("/v1/talk/files", data, filename: filename, fields: fields, key: key)
+    }
+
+    /// Gắn một tệp vào hồ sơ (ADR 0249).
+    func attachFile(_ path: String, data: Data, filename: String, fields: [String: String]) async throws -> CommandResult {
+        try await sendFile(path, data, filename: filename, fields: fields.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }, key: UUID().uuidString)
+    }
+
+    /// multipart/form-data: trường chữ trước, tệp sau cùng (server đọc theo khúc).
+    private func sendFile(_ path: String, _ data: Data, filename: String, fields: [(String, String)], key: String) async throws -> CommandResult {
+        var req = URLRequest(url: base.appending(path: path))
         req.httpMethod = "POST"
         req.timeoutInterval = 120
         identify(&req)
         let boundary = "barista-\(UUID().uuidString)"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(key, forHTTPHeaderField: "Idempotency-Key")
-        var fields: [(String, String)] = [("subject_kind", subjectKind), ("subject_id", subjectId)]
-        if !caption.isEmpty { fields.append(("body", caption)) }
-        if let replyTo { fields.append(("reply_to", String(replyTo))) }
-        if !mentions.isEmpty, let list = try? JSONEncoder().encode(mentions) { fields.append(("mentions", String(decoding: list, as: UTF8.self))) }   // danh sách JSON, như web
         var body = Data()
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))

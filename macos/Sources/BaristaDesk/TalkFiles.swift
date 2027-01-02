@@ -78,7 +78,7 @@ struct ThreadFilesView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface))
-        case .list(let title, let items):
+        case .list(let title, let items, _):
             VStack(alignment: .leading, spacing: 8) {
                 if !title.isEmpty { Text(title).font(.t12m).foregroundStyle(.secondary) }
                 if current == "media" {

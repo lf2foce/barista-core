@@ -10,8 +10,10 @@ struct CardImage: Decodable, Hashable {
     let caption: String
     let alt: String
     let note: String
+    /// Ảnh giới thiệu: cao vừa phải, cắt cho đầy khung.
+    let cover: Bool
 
-    private enum K: String, CodingKey { case src, caption, alt, note }
+    private enum K: String, CodingKey { case src, caption, alt, note, cover }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -20,6 +22,7 @@ struct CardImage: Decodable, Hashable {
         caption = (try? c.decodeIfPresent(String.self, forKey: .caption)) ?? ""
         alt = (try? c.decodeIfPresent(String.self, forKey: .alt)) ?? ""
         note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? ""
+        cover = (try? c.decodeIfPresent(Bool.self, forKey: .cover)) ?? false
     }
 
     /// Link ký của kho tệp (http/https) hoặc đường của chính core (/v1/…). Đường core tải KÈM danh tính; link ngoài tải KHÔNG kèm (không lộ phiên).
@@ -51,7 +54,9 @@ struct CardImageView: View {
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface2))
             } else if let image {
                 Button { zoom = true } label: {
-                    image.resizable().scaledToFit()
+                    Group {
+                        if block.cover { Color.clear.frame(height: 192).overlay { image.resizable().scaledToFill() } } else { image.resizable().scaledToFit() }
+                    }
                         .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))

@@ -99,12 +99,17 @@ struct PhoneShell: View {
         }
     }
 
-    /// Một ngăn: Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
+    /// Một ngăn: nơi để làm việc (``Desk.activeIsPlace``) phủ kín màn; còn lại Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
     /// màn vẫn bấm được chat phía sau (khối giọng nói, ô nhập). Rà iPhone 25/11: lớp phủ tự vẽ trước đây nặng và lạc chuẩn iOS.
     private func canvasSheet(_ content: some View) -> some View {
         // đang ở màn giọng nói ⇒ không bật sheet (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
         // mở là TOÀN MÀN (như app Phê Nâu — rà 01/12: nửa màn chỉ thấy đầu thẻ); kéo xuống nửa màn để vừa xem thẻ vừa chat
-        content.sheet(isPresented: Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode }, set: { desk.narrowShowsCanvas = $0 })) {
+        let shown = { (place: Bool) in
+            Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode && desk.activeIsPlace == place },
+                    set: { if desk.activeIsPlace == place { desk.narrowShowsCanvas = $0 } })   // đổi từ thẻ sang màn riêng không phải là đóng
+        }
+        return content.fullScreenCover(isPresented: shown(true)) { PhoneCanvas().environment(desk) }
+        .sheet(isPresented: shown(false)) {
             PhoneCanvas()
                 .environment(desk)
                 .presentationDetents([.medium, .large], selection: $canvasDetent)
@@ -179,6 +184,7 @@ private struct PhoneTabs: View {
             if case .workspace = desk.section { return .rail(.assistant) }
             return .rail(desk.section)
         }, set: { t in
+            if case .pinned(let k) = t, let w = pinnedSpaces.first(where: { $0.key == k }), w.screens.count == 1 { return desk.open(.screen(w.screens[0]), show: true) }   // một màn: mở luôn
             if case .rail(let s) = t { local = nil; desk.section = s } else { local = t }
         })
     }
@@ -469,30 +475,22 @@ struct PhoneAllItems: View {
                     Section("Tất cả mục") {
                         PhoneMessagesRow()
                         ForEach(layout.all) { i in
-                            DisclosureGroup {
-                                if i.ws.key == "settings" {
-                                    let groups = i.ws.screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
-                                    ForEach(groups, id: \.self) { group in
-                                        DisclosureGroup(group) {
-                                            ForEach(i.ws.screens.filter { $0.group == group }) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
+                            if i.ws.screens.count == 1, let only = i.ws.screens.first {   // một màn duy nhất: bấm là mở, không xổ ra thêm một dòng trùng tên
+                                moduleLabel(i) { desk.open(.screen(only), show: true) }
+                            } else {
+                                DisclosureGroup {
+                                    if i.ws.key == "settings" {
+                                        let groups = i.ws.screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+                                        ForEach(groups, id: \.self) { group in
+                                            DisclosureGroup(group) {
+                                                ForEach(i.ws.screens.filter { $0.group == group }) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
+                                            }
                                         }
+                                    } else {
+                                        ForEach(i.ws.screens) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
                                     }
-                                } else {
-                                    ForEach(i.ws.screens) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    IconTile(symbol: i.ws.icon, tint: i.ws.screens.first?.tintColor ?? .accent, size: 30)
-                                    Text(i.ws.title).font(.t16).lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    Button { Task { await desk.togglePin(i) } } label: {
-                                        Image(systemName: i.pinned ? "pin.fill" : "pin")
-                                            .font(.system(size: 17, weight: .medium))
-                                            .foregroundStyle(i.pinned ? Color.accent : Color.secondary)
-                                            .frame(width: 40, height: 36)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel(i.pinned ? "Bỏ ghim \(i.ws.title)" : "Ghim \(i.ws.title) xuống thanh dưới")
+                                } label: {
+                                    moduleLabel(i)
                                 }
                             }
                         }
@@ -505,6 +503,25 @@ struct PhoneAllItems: View {
             .toolbarVisibility(tabHeader ? .hidden : .automatic, for: .navigationBar)
             // ô tìm ở ĐÁY, ngay trên thanh menu (vừa tầm ngón cái). Tự vẽ: thanh tab hệ thống ẩn thì ``searchable`` vẫn đứng ở đầu trang
             .modifier(FloatingBottom { searchField.padding(.bottom, barInset) })
+        }
+    }
+
+    private func moduleLabel(_ i: RailLayout.Item, open: (() -> Void)? = nil) -> some View {
+        let name = HStack(spacing: 12) {
+            IconTile(symbol: i.ws.icon, tint: i.ws.screens.first?.tintColor ?? .accent, size: 30)
+            Text(i.ws.title).font(.t16).foregroundStyle(Color.primary).lineLimit(1)
+            Spacer(minLength: 8)
+        }
+        return HStack(spacing: 12) {
+            if let open { Button(action: open) { name.contentShape(Rectangle()) }.buttonStyle(.plain) } else { name }
+            Button { Task { await desk.togglePin(i) } } label: {
+                Image(systemName: i.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(i.pinned ? Color.accent : Color.secondary)
+                    .frame(width: 40, height: 36)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(i.pinned ? "Bỏ ghim \(i.ws.title)" : "Ghim \(i.ws.title) xuống thanh dưới")
         }
     }
 
@@ -643,8 +660,15 @@ struct PhoneCanvas: View {
     }
 
     var body: some View {
+        if desk.builder == nil, let hero = desk.active, desk.fills(hero) {
+            CardFrame(item: hero, headless: true, bare: true).id(hero.id).environment(\.stageClose, { dismiss() })
+                .background(Color.surface.ignoresSafeArea())
+        } else { framed }
+    }
+
+    private var framed: some View {
         let ws = module
-        VStack(spacing: 10) {
+        return VStack(spacing: 10) {
             // Đầu khung: tên phân hệ, "…" và nút THU XUỐNG (thẻ vẫn còn đó ⇒ "v", không phải "✕"); ngay dưới là hàng màn cuộn ngang
             HStack(spacing: 8) {
                 Text(ws?.title ?? heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
@@ -714,7 +738,7 @@ struct PhoneCanvas: View {
         // màn là tab của mục khác không đứng riêng; mục gốc không có trong quyền của người này thì vẫn hiện
         let entries = all.filter { s in s.tab_of == nil || !all.contains { $0.key == s.tab_of } }
         let waiting = desk.inboxCount > 0 ? desk.manifest?.inbox : nil
-        if !entries.isEmpty || waiting != nil {
+        if entries.count > 1 || waiting != nil || (current == nil && !entries.isEmpty) {   // một màn duy nhất: tên đã ở đầu khung
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1044,7 +1068,7 @@ struct PhoneMessages: View {
         searching = false
         guard case .card(let c)? = result else { found = []; return }
         var out: [Hit] = []
-        for case .list(let title, let items) in c.blocks {
+        for case .list(let title, let items, _) in c.blocks {
             for (i, it) in items.enumerated() {
                 guard let o = it.open else { continue }
                 out.append(Hit(id: "\(title):\(i):\(it.title)", group: title, title: it.title,

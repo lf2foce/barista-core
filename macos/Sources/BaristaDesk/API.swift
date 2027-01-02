@@ -60,11 +60,11 @@ struct API: Sendable {
         return parts?.url ?? base.appending(path: path)
     }
 
-    private func request(_ path: String, method: String = "GET", json: Encodable? = nil, body: Data? = nil,
-                         headers: [String: String] = [:]) async throws -> (Data, Int) {
+    func request(_ path: String, method: String = "GET", json: Encodable? = nil, body: Data? = nil,
+                 headers: [String: String] = [:], timeout: TimeInterval = 60) async throws -> (Data, Int) {
         var req = URLRequest(url: Self.url(base, path))
         req.httpMethod = method
-        req.timeoutInterval = 60
+        req.timeoutInterval = timeout
         identify(&req)
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if let json {
@@ -149,8 +149,8 @@ struct API: Sendable {
     }
 
     /// Lệnh trả kết quả nghiệp vụ (kể cả bị từ chối) — không ném lỗi trừ khi mạng / server hỏng.
-    func command(_ name: String, _ input: Input, key: String) async throws -> CommandResult {
-        let (d, c) = try await request("/v1/commands/\(name)", method: "POST", json: input, headers: ["Idempotency-Key": key])
+    func command(_ name: String, _ input: Input, key: String, timeout: TimeInterval = 60) async throws -> CommandResult {
+        let (d, c) = try await request("/v1/commands/\(name)", method: "POST", json: input, headers: ["Idempotency-Key": key], timeout: timeout)
         return try decode(d, c)
     }
 
@@ -318,7 +318,12 @@ struct API: Sendable {
         events(path, data: (try? JSONEncoder().encode(body)) ?? Data(), contentType: "application/json")
     }
 
-    private func events(_ path: String, data: Data, contentType: String, query: [URLQueryItem] = []) -> AsyncThrowingStream<StreamEvent, Error> {
+    /// Một luồng NDJSON khác của máy chủ (vd soạn ấn phẩm).
+    func lines<Event: Decodable>(_ path: String, _ body: [String: JSON]) -> AsyncThrowingStream<Event, Error> {
+        events(path, data: (try? JSONEncoder().encode(body)) ?? Data(), contentType: "application/json")
+    }
+
+    private func events<Event: Decodable>(_ path: String, data: Data, contentType: String, query: [URLQueryItem] = []) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -335,7 +340,7 @@ struct API: Sendable {
                         throw APIError(message: "Trợ lý không trả lời (\((resp as? HTTPURLResponse)?.statusCode ?? 0))")
                     }
                     for try await line in bytes.lines where !line.isEmpty {
-                        if let ev = try? JSONDecoder().decode(StreamEvent.self, from: Data(line.utf8)) { continuation.yield(ev) }
+                        if let ev = try? JSONDecoder().decode(Event.self, from: Data(line.utf8)) { continuation.yield(ev) }
                     }
                     continuation.finish()
                 } catch {

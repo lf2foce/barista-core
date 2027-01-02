@@ -17,15 +17,30 @@ struct CardPage: Decodable {
         let title: String
         let subtitle, badge, tone, module: String?
         let open: Open?
+        /// Ảnh của core (``/v1/…``), biểu tượng riêng, chấm đỏ "có bản mới" (``ui.b_tiles``).
+        let image, icon: String?
+        let dot: Bool?
+        let app: App?
+        struct App: Decodable, Hashable { let icon, tint: String?; let actions: [ActionSpec]? }
     }
     struct ListItem: Decodable, Hashable {
         let title: String
         let subtitle, tone, badge: String?
         let open: Open?
         let ask: String?
+        /// Nút làm luôn của ô cần quyết: chạy ``action``, không có thì gửi ``ask``, không có nữa thì mở ``open``.
+        var cta: String? = nil
+        var action: ActionSpec? = nil
         /// Dòng là một tệp trong trao đổi (tab "Tệp" — 0128): mã + loại để vẽ ảnh thu nhỏ qua đường tải tệp sẵn có. Trường thêm, thường không có.
         var file: ThreadBlock.File? = nil
     }
+    struct ListLook: Decodable, Hashable {
+        let style: String?
+        let folded: Bool?
+        let attach: ListAttach?
+    }
+    /// Các khối liền nhau cùng ``title`` gập thành một hàng (``ui.fold_row``).
+    struct Fold: Decodable, Hashable { let title, text: String }
     /// Bảng kanban: cột → thẻ. ``move`` có ⇒ kéo thẻ sang cột = chạy lệnh đó (server vẫn kiểm quyền / luật); cột trong ``form_columns``
     /// cần hỏi thêm (vd "Kẹt" cần lý do) ⇒ mở form điền sẵn thay vì chạy luôn. ``move`` trống ⇒ thẻ chỉ chuyển cột theo dữ kiện (hồ sơ).
     struct Board: Decodable, Hashable {
@@ -40,9 +55,19 @@ struct CardPage: Decodable {
         case steps(title: String, steps: [Step])
         case stages(title: String, stages: [Stage])
         case callout(tone: String, title: String, text: String, facts: [String], draft: String, actions: [ActionSpec])
-        case list(title: String, items: [ListItem])
-        case tiles(title: String, items: [Tile])
-        case text(title: String, markdown: String)
+        case list(title: String, items: [ListItem], look: ListLook)
+        case tiles(title: String, items: [Tile], style: String)
+        case text(title: String, markdown: String, folded: Bool)
+        case headline([HeadlinePart])
+        case flow(FlowBlock)
+        case picker(PickerBlock)
+        case brief(BriefBlock)
+        case audio(AudioBlock)
+        case prompt(PromptBlock)
+        /// Khung giao diện riêng của gói (AppFrame.swift): có khung thì cả thẻ là khung.
+        case frame(FrameBlock)
+        /// Ba màn soạn cũng chiếm trọn thẻ (WordBlock.swift, StudioBlocks.swift).
+        case word(WordBlock), studio(StudioBlock), composer(ComposerBlock)
         case table(TablePage)
         case board(title: String, board: Board)
         case thread(ThreadBlock)
@@ -58,11 +83,9 @@ struct CardPage: Decodable {
         case split(ratio: String, left: [Block], right: [Block])
         /// Lịch (0240): lưới giờ / danh sách theo ngày (CalendarBlock.swift).
         case calendar(CalendarData)
-        /// "Soạn với AI" (thử nghiệm): trình soạn chỉ có trên web — app không vẽ, thẻ server gửi kèm bản chữ thay thế ngay sau khối này
-        case composer
         case unknown
 
-        private enum K: String, CodingKey { case type, items, title, steps, stages, tone, text, facts, draft, actions, markdown, page, left, right, ratio }
+        private enum K: String, CodingKey { case type, items, title, steps, stages, tone, text, facts, draft, actions, markdown, page, left, right, ratio, style, folded, parts }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: K.self)
@@ -74,9 +97,22 @@ struct CardPage: Decodable {
                 self = .callout(tone: try c.decodeIfPresent(String.self, forKey: .tone) ?? "muted", title: try c.decode(String.self, forKey: .title),
                                 text: try c.decodeIfPresent(String.self, forKey: .text) ?? "", facts: try c.decodeIfPresent([String].self, forKey: .facts) ?? [],
                                 draft: try c.decodeIfPresent(String.self, forKey: .draft) ?? "", actions: try c.decodeIfPresent([ActionSpec].self, forKey: .actions) ?? [])
-            case "list": self = .list(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([ListItem].self, forKey: .items))
-            case "tiles": self = .tiles(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([Tile].self, forKey: .items))
-            case "text": self = .text(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", markdown: try c.decode(String.self, forKey: .markdown))
+            case "list": self = .list(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([ListItem].self, forKey: .items),
+                                      look: try ListLook(from: decoder))
+            case "tiles": self = .tiles(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([Tile].self, forKey: .items),
+                                        style: try c.decodeIfPresent(String.self, forKey: .style) ?? "")
+            case "text": self = .text(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", markdown: try c.decode(String.self, forKey: .markdown),
+                                      folded: try c.decodeIfPresent(Bool.self, forKey: .folded) ?? false)
+            case "headline": self = .headline(try c.decode([HeadlinePart].self, forKey: .parts))
+            case "flow": self = .flow(try FlowBlock(from: decoder))
+            case "picker": self = .picker(try PickerBlock(from: decoder))
+            case "brief": self = .brief(try BriefBlock(from: decoder))
+            case "audio": self = .audio(try AudioBlock(from: decoder))
+            case "word": self = .word(try WordBlock(from: decoder))
+            case "studio": self = .studio(try StudioBlock(from: decoder))
+            case "composer": self = .composer(try ComposerBlock(from: decoder))
+            case "frame": self = .frame(try FrameBlock(from: decoder))
+            case "prompt": self = .prompt(try PromptBlock(from: decoder))
             case "table": self = .table(try c.decode(TablePage.self, forKey: .page))
             case "board": self = .board(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", board: try Board(from: decoder))
             case "thread": self = .thread(try ThreadBlock(from: decoder))
@@ -94,7 +130,6 @@ struct CardPage: Decodable {
                 self = .split(ratio: CardImage.validRatio(ratio) ? ratio : "1:1",
                               left: known(try c.decodeIfPresent([Block].self, forKey: .left) ?? []),
                               right: known(try c.decodeIfPresent([Block].self, forKey: .right) ?? []))
-            case "composer": self = .composer
             default: self = .unknown
             }
         }
@@ -127,8 +162,12 @@ struct CardPage: Decodable {
     let tabs: Tabs?
     /// "Sửa khối này" theo vị trí khối (app tự ghép — 0098) — đọc riêng từ cùng mảng khối, khối không có thì không có.
     var edits: [Int: ActionSpec] = [:]
+    /// Hàng gập theo vị trí khối.
+    var folds: [Int: Fold] = [:]
+    /// Trang tự đổi (đang cập nhật…): màn tải lại sau ngần này giây.
+    let refreshAfter: Int?
 
-    private enum CK: String, CodingKey { case title, subtitle, icon, blocks, actions, open, ask, compact, tabs }
+    private enum CK: String, CodingKey { case title, subtitle, icon, blocks, actions, open, ask, compact, tabs, refresh_s }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -141,8 +180,9 @@ struct CardPage: Decodable {
         ask = try c.decodeIfPresent(DetailPage.Ask.self, forKey: .ask)
         compact = try c.decodeIfPresent(Compact.self, forKey: .compact)
         tabs = try? c.decodeIfPresent(Tabs.self, forKey: .tabs)
+        refreshAfter = try c.decodeIfPresent(Int.self, forKey: .refresh_s)
         if let raw = try? c.decode([OptionalEdit].self, forKey: .blocks) {
-            for (i, e) in raw.enumerated() { if let a = e.edit { edits[i] = a } }
+            for (i, e) in raw.enumerated() { edits[i] = e.edit; folds[i] = e.fold }
             widths = raw.map { $0.w.map { min(max($0, 1), CardGrid.columns) } }
         }
         if widths.count != blocks.count { widths = blocks.map { _ in nil } }
@@ -150,12 +190,14 @@ struct CardPage: Decodable {
     private struct OptionalEdit: Decodable {
         let edit: ActionSpec?
         let w: Int?
+        let fold: Fold?
         init(from decoder: Decoder) throws {
             let c = try? decoder.container(keyedBy: K.self)
             edit = try? c?.decodeIfPresent(ActionSpec.self, forKey: .edit)
             w = (try? c?.decodeIfPresent(Int.self, forKey: .w)) ?? nil
+            fold = (try? c?.decodeIfPresent(Fold.self, forKey: .fold)) ?? nil
         }
-        private enum K: String, CodingKey { case edit, w }
+        private enum K: String, CodingKey { case edit, w, fold }
     }
 
     /// Thay khối ``index`` (khối tải sau) bằng các khối của trang con — bề rộng / nút sửa của khối sau dời theo.
@@ -165,10 +207,13 @@ struct CardPage: Decodable {
         let addW = sub.map { $0.widths.count == add.count ? $0.widths : add.map { _ in nil } } ?? []
         out.blocks.replaceSubrange(index...index, with: add)
         out.widths.replaceSubrange(index...index, with: addW)
-        var e: [Int: ActionSpec] = [:]
-        for (k, a) in edits where k != index { e[k < index ? k : k + add.count - 1] = a }
-        for (k, a) in sub?.edits ?? [:] { e[index + k] = a }
-        out.edits = e
+        let moved = { (k: Int) in k < index ? k : k + add.count - 1 }
+        out.edits = [:]
+        for (k, a) in edits where k != index { out.edits[moved(k)] = a }
+        for (k, a) in sub?.edits ?? [:] { out.edits[index + k] = a }
+        out.folds = [:]
+        for (k, f) in folds where k != index { out.folds[moved(k)] = f }
+        for i in add.indices { out.folds[index + i] = folds[index] ?? sub?.folds[i] }   // khối tải sau nằm trong hàng gập thì phần nó mang về cũng ở trong hàng đó
         return out
     }
 
@@ -271,13 +316,37 @@ struct CardView: View {
         return out
     }
 
+    private struct FoldedRow: Identifiable { let id: Int; let fold: CardPage.Fold?; var segments: [(Int, Segment)] }
+
+    /// Các hàng của thẻ: khối liền nhau cùng hàng gập nằm chung một hàng.
+    private func rows(_ p: CardPage) -> [FoldedRow] {
+        segments(p).reduce(into: []) { out, seg in
+            let fold = p.folds[seg.0]
+            if fold != nil, out.last?.fold?.title == fold?.title { out[out.count - 1].segments.append(seg) }
+            else { out.append(FoldedRow(id: seg.0, fold: fold, segments: [seg])) }
+        }
+    }
+
     var body: some View {
+        switch page.stage {
+        case .frame(let frame)?: AppFrameView(frame: frame) { onChanged?() }.padding(.horizontal, -edge).padding(.bottom, -edge)
+        case .word(let w)?: WordStage(block: w)
+        case .studio(let s)?: StudioView(block: s, open: open)
+        case .composer(let c)?: ComposerView(first: c, firstText: page.plain)
+        default: blocks
+        }
+    }
+
+    private var blocks: some View {
         let p = shown
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if !p.subtitle.isEmpty && !inHead { Text(p.subtitle).font(.t14).foregroundStyle(.secondary).textSelection(.enabled) }
                 toolbar
-                ForEach(segments(p), id: \.0) { i, seg in segmentView(p, i, seg) }
+                ForEach(rows(p)) { row in
+                    if let f = row.fold { FoldRow(title: f.title, text: f.text) { ForEach(row.segments, id: \.0) { i, seg in segmentView(p, i, seg) } } }
+                    else { ForEach(row.segments, id: \.0) { i, seg in segmentView(p, i, seg) } }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.dashboardIsScrolling, dashboardScrolling)
@@ -431,21 +500,24 @@ struct CardView: View {
         case .stages(let title, let stages): section(title) { StageList(stages: stages) }
         case .callout(let tone, let title, let text, let facts, let draft, let actions):
             Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { action = $0 }
-        case .list(let title, let items):
-            section(title) {
-                CappedList(items: items) { o in open(OpenRequest(title: o.query, query: o.query, input: o.input)) }
+        case .list(let title, let items, let look) where look.style == "decide":
+            section(title) { DecideList(items: items) { it in act(it.action, it.ask, it.open, title: it.title) } }
+        case .list(let title, let items, let look):
+            foldable(title, look.folded == true) {
+                if let attach = look.attach { AttachFilesButton(attach: attach) { onChanged?() } }
+                CappedList(items: look.attach == nil ? items : items.filter { $0.open != nil }) { o in open(OpenRequest(title: o.query, query: o.query, input: o.input)) }
                 .padding(.horizontal, 12)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface2))
             }
-        case .tiles(let title, let items):
-            section(title) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, t in
-                        TileView(tile: t) { o in open(OpenRequest(title: t.title, query: o.query, input: o.input)) }
-                    }
-                }
-            }
-        case .text(let title, let md): section(title) { MarkdownText(text: md) }
+        case .tiles(let title, let items, let style):
+            section(title) { TilesView(items: items, style: style, open: openTile, enter: enter) { action = $0 } }
+        case .text(let title, let md, let folded): foldable(title, folded) { MarkdownText(text: md) }
+        case .headline(let parts): HeadlineView(parts: parts)
+        case .flow(let f): FlowView(flow: f) { n in act(n.action, n.ask, n.open, title: n.label) }
+        case .picker(let b): PickerBlockView(block: b) { onChanged?() }
+        case .brief(let b): BriefView(brief: b) { o, title in open(OpenRequest(title: title, query: o.query, input: o.input)) }
+        case .audio(let a): AudioBlockView(block: a)
+        case .prompt(let b): PromptBlockView(block: b)
         case .table(let t):
             section(t.title) { tableBody(t) }
         case .choices(let q): section(q.title ?? "") { ChoicesView(block: q) { text in desk?.send(text) } }
@@ -484,7 +556,7 @@ struct CardView: View {
             } right: {
                 ForEach(Array(right.enumerated()), id: \.offset) { _, x in AnyView(block(x)) }
             }
-        case .composer, .unknown: EmptyView()
+        case .frame, .word, .studio, .composer, .unknown: EmptyView()
         }
     }
 
@@ -512,11 +584,31 @@ struct CardView: View {
         }
     }
 
-    @ViewBuilder private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(title).font(.t16) }
-            content()
-        }
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: @escaping () -> C) -> some View { BlockSection(title: title, content: content) }
+
+    @ViewBuilder private func foldable<C: View>(_ title: String, _ folded: Bool, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        if folded { FoldRow(title: title, content: content) } else { section(title, content) }
+    }
+
+    /// Nút làm luôn của một ô / một nhánh: chạy lệnh, hỏi trợ lý, hoặc mở trang.
+    private func act(_ run: ActionSpec?, _ ask: String?, _ target: CardPage.Open?, title: String) {
+        if let run { action = run } else if let ask, !ask.isEmpty { desk?.send(ask); onClose?() }
+        else if let target { open(OpenRequest(title: target.title ?? title, query: target.query, input: target.input)) }
+    }
+
+    private func openTile(_ t: CardPage.Tile) {
+        if let o = t.open { open(OpenRequest(title: t.title, query: o.query, input: o.input)) }
+    }
+
+    /// Bấm icon ứng dụng ⇒ vào thẳng phân hệ của nó; màn không nằm trong phân hệ nào thì mở trang.
+    private func enter(_ t: CardPage.Tile) {
+        guard let desk, let o = t.open else { return }
+        if t.module == "talk" { desk.section = .messages; onClose?(); return }
+        guard o.input.isEmpty, let ws = desk.manifest?.workspaces.first(where: { $0.screens.contains { $0.query == o.query } }),
+              let screen = ws.screens.first(where: { $0.query == o.query }) else { openTile(t); return }
+        desk.section = .workspace(ws.key)
+        withAnimation(.snappy) { desk.open(.screen(screen), show: true) }
+        onClose?()
     }
 }
 
@@ -707,14 +799,14 @@ struct Callout: View {
 
 struct TileView: View {
     let tile: CardPage.Tile
-    let open: (CardPage.Open) -> Void
+    let open: () -> Void
 
     var body: some View {
         let style = ModuleStyle.of(tile.module ?? "")
-        Button { if let o = tile.open { open(o) } } label: {
+        Button(action: open) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
-                    IconTile(symbol: style.symbol, tint: style.tint, size: 34)
+                    if tile.image != nil { TileIcon(tile: tile, size: 40) } else { IconTile(symbol: style.symbol, tint: style.tint, size: 34) }
                     Spacer(minLength: 8)
                     if let b = tile.badge, !b.isEmpty {
                         Text(b).font(.t12m).foregroundStyle(Color.card(tile.tone)).lineLimit(1)

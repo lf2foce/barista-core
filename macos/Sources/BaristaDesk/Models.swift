@@ -49,6 +49,11 @@ enum JSON: Codable, Hashable, Sendable {
     }
 }
 
+extension JSON {
+    /// Đọc thành kiểu cụ thể (kết quả của một lệnh).
+    func decoded<T: Decodable>() -> T? { (try? JSONEncoder().encode(self)).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+}
+
 typealias Input = [String: JSON]
 
 // MARK: - Đăng nhập dev / manifest
@@ -285,6 +290,9 @@ struct TableViews: Decodable, Hashable {
         let move: CardPage.Board.Move?
     }
     struct CalendarSpec: Decodable, Hashable { let date, title: String; let subtitle: String? }
+    /// Danh sách hồ sơ (``ui.rows_view``): tên cột cho từng chỗ; trống = không có.
+    struct RowsSpec: Decodable, Hashable { let title, note, group, who, progress, when: String }
+    let rows: RowsSpec?
     let board: BoardSpec?
     let calendar: CalendarSpec?
     let timeline: TimelineData?   // dòng thời gian (0222): server dựng sẵn cả khối, không tham chiếu cột
@@ -423,6 +431,7 @@ struct FormSpec: Decodable {
     /// LUẬT XÁC NHẬN MỘT CHỖ (ADR 0253): "none" = đảo được; "consequence" = hộp nói hệ quả bằng `effect`. Server thêm — app cũ bỏ qua.
     let confirm: String?
     let effect: String?
+    var irreversible: Bool? = nil
     /// Thẻ kết quả nên mở khi lệnh xong: [truy vấn, ô trong kết quả = tham số truy vấn]. Link `once_*` chỉ có ở lần này — không mở là mất.
     var shows: [String]? = nil
 
@@ -438,6 +447,9 @@ struct CommandResult: Decodable {
     let error: String
     let approval_id: String?
     let replayed: Bool
+
+    /// Câu báo kết quả máy chủ soạn.
+    var summary: String? { if case .object(let o) = output, case .string(let s)? = o["summary"], !s.isEmpty { s } else { nil } }
 }
 
 struct Envelope<T: Decodable>: Decodable {

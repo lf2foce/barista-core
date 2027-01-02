@@ -572,6 +572,32 @@ final class Desk {
         activeId = item.id
     }
 
+    /// Thứ đang mở chiếm trọn màn iPhone (khung của gói, màn soạn): không đầu khung, không hàng màn. Màn ``full_frame`` mà app vẽ bằng khối thường
+    /// (vd Lịch) thì nhớ lại sau lần mở đầu để lần sau không đổi khung giữa chừng.
+    func fills(_ item: CanvasItem) -> Bool {
+        switch item {
+        case .screen(let s): s.full_frame == true && !plainScreens.contains(s.query)
+        case .card(let c): if !c.isProposal, case .card(let p)? = c.page { p.stage != nil } else { false }
+        }
+    }
+
+    /// Nơi để làm việc (Tệp, Trình chiếu, Lịch, tờ giấy đang soạn): iPhone mở thành màn riêng phủ kín. Thứ trợ lý mở ra để xem vẫn là thẻ kéo xuống được.
+    var activeIsPlace: Bool {
+        guard builder == nil, let active else { return false }
+        if case .screen(let s) = active { return s.full_frame == true }
+        return fills(active)
+    }
+
+    private(set) var plainScreens = Set(UserDefaults.standard.stringArray(forKey: "plainScreens") ?? [])
+
+    func learn(_ screen: ScreenSpec, _ page: Page) {
+        guard screen.full_frame == true else { return }
+        let plain = if case .card(let c) = page { c.stage == nil } else { true }
+        guard plain != plainScreens.contains(screen.query) else { return }
+        if plain { plainScreens.insert(screen.query) } else { plainScreens.remove(screen.query) }
+        UserDefaults.standard.set(plainScreens.sorted(), forKey: "plainScreens")
+    }
+
     /// Dev / nghiệm thu: BARISTA_SCREEN='<khoá màn>' (kèm BARISTA_SCREEN_INPUT='{"view":"week"}') ⇒ mở thẳng màn đó (có bộ lọc của màn, khác BARISTA_OPEN chỉ mở một thẻ).
     func openDevScreen() {
         guard let key = ProcessInfo.processInfo.environment["BARISTA_SCREEN"], !key.isEmpty,

@@ -392,6 +392,8 @@ struct CardFrame: View {
     var onClose: (() -> Void)? = nil
     /// iPhone nằm ngang: tên màn đã ở đầu khung (menu ▾) ⇒ thẻ không vẽ lại đầu riêng.
     var headless = false
+    /// iPhone: thứ bên trong tự vẽ trọn màn, chỉ cần lề (``Desk.fills``).
+    var bare = false
     #if os(iOS)
     static let pad: CGFloat = 14   // iPhone: thẻ trong sheet — gọn như app Phê Nâu (rà 25/11)
     #else
@@ -414,15 +416,24 @@ struct CardFrame: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if screenSpec == nil { frameHeader }
+            if screenSpec == nil && !bare { frameHeader }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(Self.pad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.surface))
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))   // nội dung cuộn tới mép không lòi khỏi góc bo
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+        .modifier(CardSurface(on: !bare))
+    }
+
+    private struct CardSurface: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            if on {
+                content.background(shape.fill(Color.surface)).clipShape(shape)   // nội dung cuộn tới mép không lòi khỏi góc bo
+                    .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+            } else { content }
+        }
     }
 
     private var frameHeader: some View {

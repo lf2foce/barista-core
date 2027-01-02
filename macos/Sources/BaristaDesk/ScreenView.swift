@@ -84,7 +84,7 @@ struct ScreenView: View {
     @State private var panelOpen = false   // nút "Bộ lọc" (ô lọc phụ — rà bố cục 18/11)
     @State private var picking: FieldSpec?   // ô lọc nhiều lựa chọn đang mở tờ chọn
     @State private var term = ""          // chữ đang gõ ở thanh tìm
-    @State private var mode = "table"   // góc nhìn bảng: table | board | calendar | timeline (0087, 0222)
+    @State private var mode = "table"   // góc nhìn bảng: table | rows | board | calendar | timeline (0087, 0222)
 
     private var table: TablePage? { if case .table(let t)? = page { t } else { nil } }
     private var card: CardPage? { if case .card(let c)? = page { c } else { nil } }
@@ -127,7 +127,7 @@ struct ScreenView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let head { headRow(head) } else if !embedded { header }
             tabStrip
-            if !inHead && (!split.inline.isEmpty || !split.more.isEmpty || (head == nil && embedded) || !spec.actions.isEmpty || table != nil) {
+            if card?.stage == nil && !inHead && (!split.inline.isEmpty || !split.more.isEmpty || (head == nil && embedded) || !spec.actions.isEmpty || table != nil) {
                 filterBar
             }
             chips
@@ -160,6 +160,11 @@ struct ScreenView: View {
             if !hasInitialPage { await reload() }
             await options
         }
+        .task(id: rev) {   // trang tự báo còn đang đổi (đang cập nhật…) ⇒ hỏi lại sau ngần ấy giây
+            guard let after = card?.refreshAfter else { return }
+            try? await Task.sleep(for: .seconds(after))
+            if !Task.isCancelled { await reload() }
+        }
         .onChange(of: refresh) { Task { await reload() } }   // trình tạo app vừa sửa ⇒ tải lại tại chỗ, không dựng lại khung (không nháy)
         .onChange(of: mode) { _, m in   // Kanban / lịch / dòng thời gian cần ĐỦ dòng; bảng đang chỉ có một trang ⇒ xin lại đủ
             if m != "table", let p = table?.paging, p.total > (table?.rows.count ?? 0) { Task { await reload() } }
@@ -182,11 +187,15 @@ struct ScreenView: View {
     }
 
     @ViewBuilder private var contentArea: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let page { content(page) } else if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        if let card, card.stage != nil {
+            CardView(page: card, onChanged: onChanged, edge: edge).padding(.top, head == nil && embedded && card.framed ? -edge : 0)   // khung của gói, màn soạn tự cuộn và tự tải lại phần của nó
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if let page { content(page) } else if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()   // nội dung cuộn KHÔNG bao giờ vẽ đè lên đầu thẻ / hàng lọc
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()   // nội dung cuộn KHÔNG bao giờ vẽ đè lên đầu thẻ / hàng lọc
     }
 
     // MARK: đầu thẻ
@@ -637,7 +646,7 @@ struct ScreenView: View {
     /// Các dòng khớp chữ đang gõ ở thanh tìm (chỉ khi app tự lọc): so trên chữ đang hiện và giá trị gốc, không phân biệt hoa / dấu.
     /// Bảng đáng tìm (hơn 8 dòng) mà máy chủ không có ô tìm.
     private var localSearch: Bool {
-        guard mode == "table", searchFilter == nil, let t = table else { return false }
+        guard mode == "table" || mode == "rows", searchFilter == nil, let t = table else { return false }
         return max(t.rows.count, t.paging?.total ?? 0) > 8
     }
 
@@ -668,10 +677,11 @@ struct ScreenView: View {
                     Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { run($0) }
                 }
             }
-            if !t.kpis.isEmpty { KPIRow(kpis: t.kpis, inset: embedded) }
+            if !t.kpis.isEmpty, mode != "rows" { KPIRow(kpis: t.kpis, inset: embedded) }
             if !t.note.isEmpty { ClampNote(text: t.note) }
             if let v = t.views {
                 Picker("Góc nhìn", selection: $mode) {
+                    if v.rows != nil { Label("Danh sách", systemImage: "list.bullet").tag("rows") }
                     Label("Bảng", systemImage: "tablecells").tag("table")
                     if v.board != nil { Label("Kanban", systemImage: "rectangle.split.3x1").tag("board") }
                     if v.calendar != nil { Label("Lịch", systemImage: "calendar").tag("calendar") }
@@ -720,6 +730,8 @@ struct ScreenView: View {
             } else if shown.rows.isEmpty {
                 Text(loadingMore ? "Đang tải thêm…" : "Chưa thấy dòng nào khớp “\(term)”.")
                     .font(.t14).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
+            } else if mode == "rows", let spec = t.views?.rows {
+                RowsView(page: shown, spec: spec, open: self.spec.open == nil ? nil : { open($0) })
             } else {
                 DataTable(page: shown, selection: $selection, scrolls: scrolls,
                           menu: { row in rowMenu(row) },
@@ -922,9 +934,11 @@ struct ScreenView: View {
             let p = try await api.page(spec.query, queryInput, rows: mode == "table" ? (0, Self.pageRows) : nil)
             guard n == seq else { return }
             page = p
+            deskEnv?.learn(spec, p)
             rev += 1
             if !landed, case .table(let t) = p {
                 landed = true
+                if t.views?.rows != nil { mode = "rows" }   // danh sách hồ sơ là cách đọc chính, bảng đủ cột là góc nhìn thứ hai
                 if let tabs = t.tabs, let to = tabs.landing, to != tabs.current {
                     filters[tabs.param] = .string(to)
                     Task { await reload() }
@@ -1790,21 +1804,26 @@ struct OpenSheet: View {
     /// Đã bấm sang (việc → hồ sơ → …) NGAY TRONG cửa sổ này; rỗng = đang ở thứ mở đầu tiên.
     @State private var trail: [OpenRequest] = []
     private var current: OpenRequest { trail.last ?? request }
+    /// iPhone: khung của gói và màn soạn tự có đầu riêng ⇒ cửa sổ không vẽ thêm một hàng tên.
+    private var whole: Bool { if ScreenView.phone, trail.isEmpty, case .card(let c)? = page { c.stage != nil } else { false } }
+
+    private func back() { trail.removeLast(); Task { await load() } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if !trail.isEmpty {
-                    Button { trail.removeLast(); Task { await load() } } label: { Label("Quay lại", systemImage: "chevron.left") }
+            if !whole {
+                HStack {
+                    if !trail.isEmpty { Button(action: back) { Label("Quay lại", systemImage: "chevron.left") } }
+                    Text(page?.title ?? current.title).font(.t20)
+                    Spacer()
+                    CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                Text(page?.title ?? current.title).font(.t20)
-                Spacer()
-                CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             switch page {
             case .detail(let d)?: DetailView(page: d, onClose: { dismiss() })
-            case .card(let c)?: CardView(page: c, onClose: { dismiss() }, onChanged: { Task { await load() } }, onOpen: { go($0) })
+            case .card(let c)?: CardView(page: c, onClose: { dismiss() }, onChanged: { Task { await load() } }, onOpen: { go($0) }, edge: whole ? CardFrame.pad : 20)
+                .environment(\.stageClose, whole ? { dismiss() } : nil)
             case .table(let t)?:
                 if !t.note.isEmpty { Text(t.note).font(.t12).foregroundStyle(.secondary) }
                 if t.rows.isEmpty { EmptyState(t.empty) }
@@ -1816,7 +1835,7 @@ struct OpenSheet: View {
             case nil: if error == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
         }
-        .padding(20)
+        .padding(whole ? CardFrame.pad : 20)
         .sheetFrame(minWidth: 760, minHeight: 540)
         .environment(\.screenPick, nil)   // cửa sổ con không phải màn: biểu đồ trong đó không đặt bộ lọc của màn phía sau
         .task { await load() }

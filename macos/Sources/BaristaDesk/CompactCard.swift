@@ -45,9 +45,9 @@ struct CompactCard: View {
             case .callout(let tone, let title, let text, let facts, let draft, let actions):
                 guard actions.isEmpty, draft.isEmpty, facts.isEmpty, !title.isEmpty else { return nil }
                 out.append(LiteNote(id: out.count, title: title, detail: text, tone: tone, badge: "", open: nil))
-            case .list(_, let items):
+            case .list(_, let items, _):
                 for i in items {
-                    guard i.file == nil, i.ask == nil else { return nil }
+                    guard i.file == nil, i.ask == nil, i.cta == nil else { return nil }
                     out.append(LiteNote(id: out.count, title: i.title, detail: i.subtitle ?? "", tone: i.tone ?? "", badge: i.badge ?? "", open: i.open))
                 }
             default: return nil
