@@ -6,6 +6,7 @@ import hashlib
 from functools import lru_cache
 
 from barista.kernel import loader
+from barista.kernel.home import MESSAGES
 from barista.kernel.screens import WORKSPACES
 
 SHOTS = ("1", "2", "3", "4")
@@ -14,7 +15,7 @@ SHOTS = ("1", "2", "3", "4")
 @lru_cache(maxsize=512)
 def content(pack: str, name: str) -> bytes | None:
     entry = next((e for e in loader.LOADED if e.key == pack), None)
-    if entry is None or name not in ("icon", *SHOTS, *WORKSPACES):
+    if entry is None or name not in ("icon", MESSAGES, *SHOTS, *WORKSPACES):
         return None
     path = entry.root / "store" / pack / f"{name}.webp"
     return path.read_bytes() if path.is_file() else None

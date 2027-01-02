@@ -3,7 +3,7 @@
 > Sinh từ code — KHÔNG sửa tay. Sinh lại: `cd backend && uv run python scripts/module_map.py`; `tests/test_module_map.py` đỏ khi file này lệch code.
 > Vì sao chia như vậy: [OVERVIEW.md](OVERVIEW.md), ADR 0045, 0056, 0088.
 
-19 gói · 33 module · 1374 thao tác (386 nội bộ) · 29 bên nghe sự kiện.
+19 gói · 33 module · 1384 thao tác (386 nội bộ) · 29 bên nghe sự kiện.
 
 ## Gói
 
@@ -34,17 +34,17 @@
 | Module | Tên | Gói | Schema | Mã | Lệnh | Truy vấn | Nội bộ |
 |---|---|---|---|---|---|---|---|
 | `accounting` | Kế toán | `accounting` | — | `modules/accounting.py` | 0 | 0 | 0 |
-| `acct` | Giao dịch | `finance` | `acct` | `modules/acct/` (32 file) | 91 | 124 | 77 |
-| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 52 | 70 | 21 |
+| `acct` | Giao dịch | `finance` | `acct` | `modules/acct/` (32 file) | 91 | 126 | 77 |
+| `admin` | Quản trị | `base` | `admin` | `modules/admin/` (15 file) | 53 | 71 | 21 |
 | `apps` | App của tôi | `base` | `apps` | `modules/apps.py` | 11 | 21 | 2 |
 | `asks` | Yêu cầu gửi bên ngoài | `base` | `asks` | `modules/asks.py` | 10 | 3 | 4 |
 | `books` | Sổ sách & tờ khai | `books` | `books` | `modules/books.py` | 9 | 14 | 6 |
 | `connect` | Ứng dụng kết nối | `base` | — | `modules/connect.py` | 9 | 3 | 4 |
 | `connectors` | Kết nối hệ thống ngoài | `base` | `connectors` | `modules/connectors.py` | 13 | 7 | 8 |
-| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/folders.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 74 | 98 | 20 |
-| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 54 | 46 |
+| `core` | Lõi | `base` | `core` | `kernel/ai_hints.py`, `kernel/ai_skills.py`, `kernel/ai_tiers.py`, `kernel/ai_tools.py`, `kernel/core_ops.py`, `kernel/docread_policy.py`, `kernel/document_reader.py`, `kernel/embed_policy.py`, `kernel/folders.py`, `kernel/form_draft.py`, `kernel/guided_skills.py`, `kernel/history.py`, `kernel/home.py`, `kernel/idempotency_log.py`, `kernel/import_batch.py`, `kernel/import_log.py`, `kernel/plugins.py`, `kernel/rail.py`, `kernel/record_files.py`, `kernel/screen_usage.py`, `kernel/seat_ops.py`, `kernel/sharing.py`, `kernel/story.py` | 75 | 99 | 20 |
+| `crm` | Khách hàng | `crm` | `crm` | `modules/crm/` (18 file) | 25 | 56 | 46 |
 | `findings` | Barista phát hiện được gì | `findings` | — | `modules/findings.py` | 0 | 9 | 2 |
-| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 58 | 39 |
+| `flow` | Quy trình & việc | `base` | `flow` | `modules/flow/` (21 file) | 48 | 59 | 39 |
 | `health` | Sức khoẻ dữ liệu | `base` | — | `modules/health.py` | 0 | 2 | 1 |
 | `hr` | Hồ sơ làm việc | `hr` | `hr` | `modules/hr/` (2 file) | 13 | 14 | 4 |
 | `kb` | Tài liệu | `base` | `kb` | `modules/kb/` (5 file) | 17 | 28 | 14 |
@@ -60,7 +60,7 @@
 | `parties` | Cá nhân & tổ chức | `directory` | `parties` | `modules/parties.py` | 31 | 27 | 33 |
 | `pay` | Tính lương | `pay` | `pay` | `modules/pay/` (7 file) | 15 | 17 | 7 |
 | `project` | Dự án | `project` | — | `modules/project.py` | 0 | 0 | 0 |
-| `schedule` | Lịch làm việc | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 21 | 9 |
+| `schedule` | Lịch làm việc | `schedule` | `schedule` | `modules/schedule/` (7 file) | 25 | 22 | 9 |
 | `talk` | Trao đổi | `talk` | `talk` | `modules/talk.py` | 18 | 21 | 9 |
 | `timekeeping` | Chấm công | `timekeeping` | `timekeeping` | `modules/timekeeping/` (8 file) | 22 | 16 | 8 |
 | `training` | Đào tạo | `training` | `training` | `modules/training.py` | 8 | 7 | 0 |

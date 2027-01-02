@@ -278,7 +278,7 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
         "workspaces": spaces,
         **({"rail": side} if side else {}),
         "pins": pinned,
-        "home": {**home.build(mine.home, spaces, role_ws, mine_ws), "messages": pack_art.image("talk").get("image", "")},
+        "home": {**home.build(mine.home, spaces, role_ws, mine_ws), "messages": pack_art.image("base", home.MESSAGES)["image"]},
         "inbox": _screen(p, INBOX),
         "account": account,   # trường THÊM (19/11/2026): app cũ bỏ qua
         # màn VIỆC chỉ ở bàn việc (0094) — vẫn là màn mở được (lời chào trợ lý, thông báo, ⌘K tìm tới), chỉ không lặp ở menu
