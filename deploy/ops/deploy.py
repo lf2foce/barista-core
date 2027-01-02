@@ -219,6 +219,13 @@ def write_private(path: Path, value: dict) -> None:
     temporary.replace(path)
 
 
+STOPPED = "stopped.json"   # có mặt = lượt chuyển đổi đã dừng dịch vụ mà chưa bản nào chạy lại (cùng tên trong updates.py)
+
+
+class Restored(RuntimeError):
+    """Chuyển đổi không xong SAU khi đã dừng dịch vụ; dữ liệu và bản cũ đã trở lại, đang chạy khoẻ."""
+
+
 class Deployment:
     def __init__(self, instance: dict):
         self.instance = instance
@@ -389,56 +396,89 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             raise RuntimeError("Bản sao lưu chuyển đổi rỗng")
         return path
 
+    def _database(self) -> str:
+        database = self.config.get("database_name", "barista")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,55}", database):
+            raise ValueError(f"Tên DB không hợp lệ: {database!r}")
+        return database
+
+    def _sql(self, database: str, *statements: str) -> str:
+        return "".join(command("docker", "exec", self.config["postgres_container"], "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database, "-Atc", sql)
+                       for sql in statements)
+
     def rebuild_database(self) -> None:
         """XOÁ rồi tạo lại DB trống của bản cài (dịch vụ đã dừng, bản sao lưu đã có) — cho bản phát hành đổi BẢN GỐC migration (ADR 0269 C): mã mới từ chối
         chạy chồng lên DB dựng từ chuỗi cũ, DB phải dựng lại từ bản gốc rồi nạp lại dữ liệu. Chủ DB + quyền nối như deploy/initdb; phần còn lại do migration."""
-        container = self.config["postgres_container"]
-        database = self.config.get("database_name", "barista")
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", database):
-            raise ValueError(f"Tên DB không hợp lệ: {database!r}")
-        for sql in (f"DROP DATABASE IF EXISTS {database} WITH (FORCE)", f"CREATE DATABASE {database} OWNER barista_owner",
-                    f"GRANT CONNECT ON DATABASE {database} TO barista_app"):
-            command("docker", "exec", container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-c", sql)
+        database = self._database()
+        self._sql("postgres", f"DROP DATABASE IF EXISTS {database} WITH (FORCE)", f"CREATE DATABASE {database} OWNER barista_owner",
+                  f"GRANT CONNECT ON DATABASE {database} TO barista_app")
+
+    def writes(self) -> int:
+        """Tổng số dòng từng được thêm / sửa / xoá trong DB. Hai lần đo bằng nhau, dịch vụ đã dừng ⇒ không ai ghi gì ở giữa."""
+        return int(self._sql(self._database(), "SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables"))
+
+    def restore_database(self, backup: Path) -> None:
+        """Đưa DB về bản sao lưu (dịch vụ đã dừng). DB hỏng được đổi tên, chỉ xoá khi phục hồi xong. ``--create``: dựng lại cả quyền cấp DB (role app không
+        có quyền TEMP — 057) và thiết lập riêng của DB."""
+        database = self._database()
+        broken = f"{database}_failed"
+        self._sql("postgres", f"DROP DATABASE IF EXISTS {broken} WITH (FORCE)",
+                  f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{database}'", f"ALTER DATABASE {database} RENAME TO {broken}")
+        with backup.open("rb") as dump:
+            subprocess.run(["docker", "exec", "-i", self.config["postgres_container"], "pg_restore", "-U", "postgres", "--create", "--exit-on-error", "-d", "postgres"],
+                           stdin=dump, check=True)
+        self._sql("postgres", f"DROP DATABASE {broken} WITH (FORCE)")
+
+    def serve_old(self, old_file: str, old_images: dict[str, str], title: str) -> None:
+        """Bật lại bản cũ và chờ tới khi nó thật sự phục vụ."""
+        self.apply(old_file, title)
+        self.wait(old_images)
+        old_tag = old_images["api"].split(":")[-1]
+        self.smoke(old_tag[:40] if TAG_RE.fullmatch(old_tag) else "")
 
     def maintenance_release(self, sha: str, candidate: dict, old_file: str, old_images: dict[str, str], images: dict[str, str], *,
                             rebuild: bool = False) -> None:
+        """Dừng bản cũ → sao lưu → migration → bật bản mới. Hỏng ⇒ tự trở về bản cũ cùng dữ liệu cũ (``Restored``), TRỪ KHI không an toàn: bản mới đã kịp
+        ghi dữ liệu (phục hồi sẽ làm mất), hoặc dịch vụ vốn đang dừng từ lượt hỏng trước (không có bản cũ đang chạy để về). Khi đó giữ dừng, ``STOPPED`` còn đó."""
         if not self.config.get("postgres_container"):
             raise ValueError("Maintenance cần postgres_container trong operations.json để sao lưu đúng DB trước chuyển đổi")
         stopped = json.loads(old_file)
+        was_running = any(stopped["services"][s]["deploy"]["replicas"] for s in SERVICES)
         for service in SERVICES:
             stopped["services"][service]["deploy"]["replicas"] = 0
-        parked = json.dumps(stopped)
-        self.apply(parked, "Maintenance: dừng nhận yêu cầu và worker cũ")
+        parked, marker = json.dumps(stopped), self.root / STOPPED
+        backup, migrated = None, None
+        write_private(marker, {"release": images["api"].split(":")[-1], "at": datetime.now(UTC).isoformat(timespec="seconds")})
         try:
+            self.apply(parked, "Maintenance: dừng nhận yêu cầu và worker cũ")
             self.wait_stopped()  # container cũ thoát hẳn (spec replicas 0 VÀ không còn container), không chỉ đổi desired replicas
-        except Exception:
-            # Chưa sao lưu, chưa migrate: an toàn bật lại bản cũ.
-            self.apply(old_file, "Dừng không kịp: bật lại bản cũ")
-            self.wait(old_images)
-            raise
-        try:
             if not rebuild:
                 self.pending_check(images["api"])   # lần hai: việc đến giữa lần kiểm đầu và lúc bản cũ dừng hẳn; từ đây không còn ai ghi
             backup = self.backup_database(sha)
-        except Exception:
-            # Chưa chạy migration: an toàn bật lại bản cũ.
-            self.apply(old_file, "Chưa chuyển được: bật lại bản cũ")
-            self.wait(old_images)
-            raise
-        write_private(self.root / "rollback.json", {"composeFile": old_file, "images": old_images, "database_backup": str(backup),
-                                                   "mode": "maintenance", "restore_database_before_old_code": True})
-        try:
+            if was_running:
+                write_private(self.root / "rollback.json", {"composeFile": old_file, "images": old_images, "database_backup": str(backup),
+                                                           "mode": "maintenance", "restore_database_before_old_code": True})
             if rebuild:
                 self.rebuild_database()   # sau sao lưu, trước migration: DB trống ⇒ migration dựng từ bản gốc mới
             self.migrate(images["api"])
+            migrated = self.writes()
             self.apply(json.dumps(candidate), f"Maintenance deploy {sha[:12]}")
             self.wait(images)
             self.smoke(sha)
         except Exception as error:
-            # Một số migration có thể đã commit. Không tự đưa image cũ lên schema mới, cũng không tự phục hồi/xoá dữ liệu.
-            self.apply(parked, "Chuyển đổi lỗi: giữ dừng để phục hồi DB cùng mã nguồn")
-            self.wait_stopped()
-            raise RuntimeError(f"Chuyển đổi lỗi; dịch vụ giữ dừng. Bản sao lưu: {backup}. Xem runbook 11 để phục hồi DB + bản cũ.") from error
+            if backup:
+                self.apply(parked, "Chuyển đổi lỗi: dừng bản mới")
+                self.wait_stopped()
+            wrote = migrated is not None and self.writes() != migrated
+            if wrote or not was_running:
+                why = "bản mới đã kịp ghi dữ liệu nên không tự phục hồi" if wrote else "dịch vụ vốn đang dừng từ lượt hỏng trước"
+                raise RuntimeError(f"Chuyển đổi lỗi; dịch vụ giữ dừng ({why}). Bản sao lưu: {backup}. Xem runbook 11. Lỗi: {error}") from error
+            if backup:
+                self.restore_database(backup)
+            self.serve_old(old_file, old_images, "Chuyển đổi lỗi: bật lại bản cũ")
+            marker.unlink()
+            raise Restored(f"Chuyển đổi lỗi; bản cũ và dữ liệu trước lúc chuyển đã chạy lại. Lỗi: {error}") from error
+        marker.unlink()
 
     def release(self, sha: str, generation: int, stack: str, *, maintenance: bool = False, images: dict[str, str] | None = None,
                 rebuild: bool = False) -> None:
@@ -455,6 +495,8 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
         old_file = previous["composeFile"]
         old = json.loads(old_file)
         old_images = {s: old["services"][s]["image"] for s in SERVICES}
+        if all(old["services"][s].get("deploy", {}).get("replicas") == 0 for s in SERVICES):
+            maintenance = True   # dịch vụ đang dừng từ lượt hỏng trước: sao lưu trước khi đụng, không có bản cũ đang chạy để đổi dần
         candidate = json.loads(stack)
         for s in SERVICES:
             candidate["services"][s]["image"] = images[s]
@@ -489,10 +531,7 @@ process.stdout.write(JSON.stringify({status: r.status, body: text ? JSON.parse(t
             self.smoke(sha)
         except Exception:
             print("Bản mới lỗi — trả cấu hình Dokploy cũ.", flush=True)
-            self.apply(old_file, "Rollback")
-            self.wait(old_images)
-            old_tag = old_images["api"].split(":")[-1]
-            self.smoke(old_tag[:40] if TAG_RE.fullmatch(old_tag) else "")
+            self.serve_old(old_file, old_images, "Rollback")
             raise
         write_private(state_file, {"sha": sha, "generation": generation, "at": datetime.now(UTC).isoformat(), "images": images})
         self.prune(keep={sha, *(i.split(":")[-1] for i in (*images.values(), *old_images.values()))}, repos=repos_of(*images.values(), *old_images.values()))
@@ -723,7 +762,10 @@ if __name__ == "__main__":
                         running = updates.running_release(json.loads(st.read_text()) if st.is_file() else None)
                         if running != before:
                             raise updates.Stale(f"bản đang chạy đã đổi {str(before)[:8]} → {str(running)[:8]} trong lúc chờ khoá phát hành")
-                    _ship(core, None, target, maintenance=mode == "maintenance", bundle=bundle, digests=digests, still=still)
+                    try:
+                        _ship(core, None, target, maintenance=mode == "maintenance", bundle=bundle, digests=digests, still=still)
+                    except Restored as error:
+                        raise updates.Restored(str(error)) from error
                 result = updates.apply(target, store, root, ship, allow_now="--now" in rest, resume="--resume" in rest)
         except updates.Refused as e:
             raise SystemExit(f"TỪ CHỐI: {e}") from None

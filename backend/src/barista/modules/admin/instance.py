@@ -61,7 +61,7 @@ SILENT = timedelta(days=1)   # máy chủ kiểm vài phút một lần; im quá
 WAIT_S = 10   # màn tự tải lại khi đang chờ máy chủ cài
 SAYS = {"requested": "Đang chờ máy chủ bắt đầu, thường dưới 5 phút. Mọi người cứ làm việc bình thường.",
         "attention": "Cần người vận hành xem.", "current": "Đang dùng bản mới nhất.", "held": "Máy chủ đang giữ phiên bản này, tạm dừng nhận bản mới.",
-        "skipped": "Bản mới cài nhiều lần chưa được nên đã bỏ qua. Máy chủ chờ bản tiếp theo.", "unknown": "Chưa xác nhận được phiên bản mới nhất.",
+        "skipped": "Bản mới cài chưa được nên đã bỏ qua. Mọi người vẫn dùng bản cũ bình thường, máy chủ chờ bản tiếp theo.", "unknown": "Chưa xác nhận được phiên bản mới nhất.",
         "managed": "Nhà vận hành cập nhật Barista và các ứng dụng."}
 
 
@@ -114,7 +114,7 @@ class RequestUpdate(Input):
 @m.command("request_update", purpose="Cập nhật Barista và các gói trên máy chủ này lên bản mới — máy chủ tự kiểm chữ ký rồi cài trong vài phút.",
            irreversible=True,   # không có "chạm là chạy": mọi app hiện hộp nói hệ quả trước (luật xác nhận một chỗ — ADR 0253)
            effect="Máy chủ sẽ cài bản mới cho MỌI người dùng của bản cài này trong vài phút tới. Bản mới không khởi động được thì bản đang dùng chạy tiếp; "
-                  "bản phải dừng dịch vụ thì máy chủ sao lưu trước khi chuyển.",
+                  "bản phải dừng dịch vụ thì máy chủ sao lưu trước khi chuyển, hỏng thì trở về bản sao lưu đó.",
            resource="core.admin", action="manage", title="Cập nhật bản cài", agent="deny", risk="authority", category="setup")
 async def request_update(ctx: Ctx, inp: RequestUpdate) -> dict[str, Any]:
     """Ghi một yêu cầu cho máy chủ (ADR 0278), gắn với ĐÚNG bản người bấm đang thấy — KHÔNG tự cài gì: bộ hẹn giờ trên máy chủ đọc yêu cầu, kiểm bản đã ký của kênh đã cấu hình rồi cài.

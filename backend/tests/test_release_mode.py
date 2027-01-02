@@ -20,6 +20,7 @@ class FakeDeployment(ops.Deployment):
         self.config = {"postgres_container": "test-pg"}
         self.calls: list = []
         self.needs, self.fail = needs, fail
+        self.rows, self.late_rows = 10, 0   # late_rows: số dòng bản mới kịp ghi trước khi hỏng
         self.requested_at = datetime.now(UTC)
 
     def current(self):
@@ -54,14 +55,24 @@ class FakeDeployment(ops.Deployment):
     def rebuild_database(self):
         self.calls.append("rebuild")
 
+    def writes(self):
+        return self.rows
+
+    def restore_database(self, backup):
+        self.calls.append("restore")
+        if self.fail == "restore":
+            raise RuntimeError("restore failed")
+
     def migrate(self, image):
         self.calls.append("migrate")
-        if self.fail == "migrate":
+        if self.fail in ("migrate", "restore"):
             raise RuntimeError("migrate failed")
 
     def smoke(self, sha):
         self.calls.append("smoke")
-        if self.fail == "smoke":
+        if sha == SHA:
+            self.rows += self.late_rows
+        if self.fail == "smoke" and sha == SHA:
             raise RuntimeError("smoke failed")
 
     def prune(self, keep, repos=frozenset()):
@@ -143,14 +154,86 @@ def test_rebuild_stops_backs_up_then_empties_the_database_before_migrating_and_n
     assert 'REBUILD_DB:-}" = "$INSTANCE"' in script   # phải gõ đúng tên bản cài mới xoá DB
 
 
+def _stacks(d) -> list[dict]:
+    return [c[1] for c in d.calls if isinstance(c, tuple) and c[0] == "apply"]
+
+
 @pytest.mark.parametrize("failure", ["migrate", "smoke"])
-def test_after_migration_failure_services_stay_stopped(tmp_path, failure):
+def test_a_failed_cutover_restores_the_data_before_the_old_version_comes_back(tmp_path, failure):
+    """Chưa ai ghi gì từ lúc sao lưu ⇒ phục hồi DB RỒI mới bật bản cũ, chờ nó phục vụ thật; không còn dấu đang dừng."""
     d = FakeDeployment(tmp_path, fail=failure)
-    with pytest.raises(RuntimeError, match="giữ dừng"):
+    with pytest.raises(ops.Restored, match=f"{failure} failed"):
         d.release(SHA, 1, json.dumps(OLD), maintenance=True)
-    final = [c[1] for c in d.calls if isinstance(c, tuple) and c[0] == "apply"][-1]
-    assert all(final["services"][s]["deploy"]["replicas"] == 0 for s in ("api", "web"))
-    assert not (tmp_path / "release.json").exists()
+    after = d.calls[d.calls.index("restore") - 1:]
+    assert after == ["wait_stopped", "restore", ("apply", OLD), "wait", "smoke"]
+    assert not (tmp_path / ops.STOPPED).exists() and not (tmp_path / "release.json").exists()
+
+
+@pytest.mark.parametrize("case", ["wrote", "restore"])
+def test_an_unsafe_or_failed_restore_keeps_services_stopped_and_says_so(tmp_path, case):
+    """Bản mới đã kịp ghi dữ liệu ⇒ không đụng DB (phục hồi sẽ làm mất). Phục hồi hỏng ⇒ không bật bản cũ trên DB dở. Cả hai để lại dấu đang dừng."""
+    d = FakeDeployment(tmp_path, fail="smoke" if case == "wrote" else "restore")
+    d.late_rows = int(case == "wrote")
+    with pytest.raises(RuntimeError, match="đã kịp ghi" if case == "wrote" else "restore failed") as e:
+        d.release(SHA, 1, json.dumps(OLD), maintenance=True)
+    assert not isinstance(e.value, ops.Restored) and ("restore" in d.calls) == (case == "restore")
+    assert all(_stacks(d)[-1]["services"][s]["deploy"]["replicas"] == 0 for s in ("api", "web"))
+    assert json.loads((tmp_path / ops.STOPPED).read_text())["release"] == SHA
+
+
+def test_a_fix_shipped_while_stopped_backs_up_first_and_never_restores_to_a_stopped_version(tmp_path):
+    """Dịch vụ đang dừng từ lượt hỏng trước: bản vá dù kiểu rolling cũng sao lưu trước; hỏng tiếp ⇒ giữ dừng, sổ quay lui vẫn là bản cũ thật."""
+    parked = {"services": {s: {**OLD["services"][s], "deploy": {"replicas": 0}} for s in ("api", "web")}}
+    (tmp_path / "rollback.json").write_text("bản cũ thật")
+    d = FakeDeployment(tmp_path, needs=False, fail="migrate")
+    d.current = lambda: {"composeFile": json.dumps(parked)}
+    with pytest.raises(RuntimeError, match="vốn đang dừng"):
+        d.release(SHA, 1, json.dumps(OLD))
+    assert "backup" in d.calls and "restore" not in d.calls and (tmp_path / ops.STOPPED).exists()
+    assert (tmp_path / "rollback.json").read_text() == "bản cũ thật"
+    d.fail = ""
+    d.release(SHA, 1, json.dumps(OLD))
+    assert not (tmp_path / ops.STOPPED).exists() and json.loads((tmp_path / "release.json").read_text())["sha"] == SHA
+
+
+def test_restore_brings_back_rows_and_database_rights(tmp_path, monkeypatch):
+    """Chạy thật trên Postgres (docker exec → lệnh tại máy): dòng cũ trở lại, thay đổi của bản mới mất, PUBLIC vẫn không có quyền TEMP, không còn DB hỏng."""
+    import os
+    import subprocess
+    import uuid
+
+    from psycopg.conninfo import conninfo_to_dict
+
+    from tests.conftest import ADMIN_URL
+    at = conninfo_to_dict(ADMIN_URL)
+    for var, key in (("PGHOST", "host"), ("PGPORT", "port"), ("PGUSER", "user"), ("PGPASSWORD", "password")):
+        if at.get(key):
+            monkeypatch.setenv(var, str(at[key]))
+    real = subprocess.run
+
+    def local(args, **kw):
+        rest = list(args)[3 if args[2] != "-i" else 4:]
+        i = rest.index("-U")
+        return real(rest[:i] + rest[i + 2:], **kw)
+    monkeypatch.setattr(ops.subprocess, "run", local)
+    monkeypatch.setattr(ops, "command", lambda *a, **_: local(a, check=True, text=True, capture_output=True).stdout.strip())
+    name = f"barista_erp_test_back_{uuid.uuid4().hex[:8]}"
+    d = ops.Deployment.__new__(ops.Deployment)
+    d.root, d.config = tmp_path, {"postgres_container": "pg", "database_name": name}
+    d._sql("postgres", f"CREATE DATABASE {name}", f"REVOKE TEMP ON DATABASE {name} FROM PUBLIC")
+    try:
+        d._sql(name, "CREATE TABLE t (v int)", "INSERT INTO t VALUES (1)")
+        backup, before = d.backup_database(SHA), d.writes()
+        assert d.writes() == before
+        d._sql(name, "UPDATE t SET v = 2", "CREATE TABLE half_done ()")
+        assert d.writes() == before + 1
+        d.restore_database(backup)
+        assert d._sql(name, "SELECT v FROM t") == "1" and d._sql(name, "SELECT to_regclass('half_done') IS NULL") == "t"
+        assert d._sql(name, "SELECT coalesce(bool_or(a.privilege_type = 'TEMPORARY' AND a.grantee = 0), false) FROM pg_database, aclexplode(datacl) a WHERE datname = current_database()") == "f"
+        assert d._sql("postgres", f"SELECT count(*) FROM pg_database WHERE datname = '{name}_failed'") == "0"
+    finally:
+        d._sql("postgres", f"DROP DATABASE IF EXISTS {name} WITH (FORCE)", f"DROP DATABASE IF EXISTS {name}_failed WITH (FORCE)")
+        assert os.listdir(tmp_path / "backups" / "cutover")
 
 
 @pytest.mark.parametrize(("fail", "why"), [("backup", "backup failed"), ("late", "phiếu đến muộn")])
@@ -158,8 +241,8 @@ def test_backup_failure_or_late_work_restores_the_old_stack_without_migrating(tm
     d = FakeDeployment(tmp_path, fail=fail)
     with pytest.raises(RuntimeError, match=why):
         d.release(SHA, 1, json.dumps(OLD), maintenance=True)
-    assert "migrate" not in d.calls
-    assert [c[1] for c in d.calls if isinstance(c, tuple)][-1] == OLD
+    assert "migrate" not in d.calls and "restore" not in d.calls
+    assert _stacks(d)[-1] == OLD and not (tmp_path / ops.STOPPED).exists()
 
 
 def test_maintenance_marker_and_manifest_agree():
@@ -237,7 +320,7 @@ def test_each_new_migration_belongs_to_the_modules_it_declares():
 
 def test_old_service_not_stopped_means_no_backup_no_migration_and_old_back(tmp_path):
     d = FakeDeployment(tmp_path, fail="stop")
-    with pytest.raises(TimeoutError):
+    with pytest.raises(ops.Restored, match="still running"):
         d.release(SHA, 1, json.dumps(OLD), maintenance=True)
     assert "backup" not in d.calls and "migrate" not in d.calls
     final = [c[1] for c in d.calls if isinstance(c, tuple) and c[0] == "apply"][-1]

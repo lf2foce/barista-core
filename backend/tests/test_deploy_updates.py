@@ -262,22 +262,71 @@ def test_apply_failure_retries_then_skips(repo):
     assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["action"] == "none" and len(tries) == updates.ATTEMPTS
 
 
-def test_failed_maintenance_update_blocks_until_resume(repo):
-    """Bản cần dừng dịch vụ hỏng giữa chừng ⇒ không lượt nào chạy tiếp cho tới khi người vận hành --resume."""
-    folder, m = repo["out"] / repo["set"], "d" * 40
-    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha=m, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
-    root, tries = _root(repo), []
+def _maintenance(repo, monkeypatch) -> tuple[Path, list[str]]:
+    """Kênh trỏ một bản cần dừng dịch vụ; ``alert`` ghi lại tin thay vì gửi."""
+    publish.publish(bundle=_bundle(repo["tmp"], PACKS), sha="d" * 40, mode="maintenance", key=repo["key"], out=repo["out"], channel="early", images=IMAGES, sequence=11)
+    told: list[str] = []
+    monkeypatch.setattr(updates, "alert", lambda _root, text: told.append(text))
+    return _root(repo), told
+
+
+def test_an_update_that_left_services_stopped_blocks_until_resume_and_alerts_once(repo, monkeypatch):
+    """Dịch vụ còn dừng (tệp đánh dấu) ⇒ nhắn nhà vận hành một lần, không lượt nào chạy tiếp cho tới khi --resume."""
+    (root, told), tries = _maintenance(repo, monkeypatch), []
 
     def ship(sha, bundle, mode, digests, before):
         tries.append(mode)
+        (root / updates.STOPPED).write_text(json.dumps({"release": "d" * 40, "at": f"lần {len(tries)}"}))
         raise RuntimeError("migration lỗi khi dịch vụ đã dừng")
 
     inst, store = _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
     assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["failed"]
-    blocked = updates.apply(inst, store, root, ship, allow_now=True, now=NOW)
-    assert blocked["attention"] and "--resume" in blocked["why"] and tries == ["maintenance"]
+    for _ in range(2):
+        blocked = updates.apply(inst, store, root, ship, allow_now=True, now=NOW)
+        assert blocked["attention"] and "--resume" in blocked["why"]
+    assert tries == ["maintenance"] and len(told) == 1 and "ĐANG DỪNG" in told[0]
     updates.apply(inst, store, root, ship, allow_now=True, resume=True, now=NOW)
-    assert tries == ["maintenance", "maintenance"] and folder.is_dir()
+    assert tries == ["maintenance", "maintenance"] and len(told) == 2
+    # máy mất điện giữa lúc chuyển: không ai kịp ghi kết quả, lượt hẹn giờ kế tiếp thấy tệp đánh dấu và báo
+    (root / updates.STOPPED).write_text(json.dumps({"release": "d" * 40, "at": "mất điện"}))
+    updates.apply(inst, store, root, ship, allow_now=True, now=NOW)
+    assert len(tries) == 2 and len(told) == 3
+
+
+def test_an_update_restored_after_stopping_services_is_not_retried_by_itself(repo, monkeypatch):
+    """Đã phải dừng dịch vụ rồi phục hồi ⇒ không lặp lại việc dừng mỗi 5 phút: bỏ qua bản này, app còn chạy và nói đã bỏ qua. --resume thì thử lại."""
+    (root, told), tries = _maintenance(repo, monkeypatch), []
+
+    def ship(sha, bundle, mode, digests, before):
+        tries.append(mode)
+        raise updates.Restored("bản cũ đã chạy lại")
+
+    inst, store = _instance(PACKS, channel="early"), updates.Store(str(repo["out"]))
+    assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["failed"]
+    assert updates.apply(inst, store, root, ship, allow_now=True, now=NOW)["action"] == "none"
+    status = json.loads((root / "updates/status.json").read_text())
+    assert tries == ["maintenance"] and status["deferred"] == "skipped" and not status["attention"] and status["available"] is None
+    assert len(told) == 1 and "bản cũ" in told[0]
+    updates.apply(inst, store, root, ship, allow_now=True, resume=True, now=NOW)
+    assert len(tries) == 2
+
+
+def test_operator_alert_uses_the_app_channel_and_never_prints_the_bot_key(tmp_path, monkeypatch, capsys):
+    sent = []
+
+    def fake(req, timeout):
+        sent.append((req.full_url, json.loads(req.data)))
+        raise OSError(req.full_url)
+    monkeypatch.setattr(updates.urllib.request, "urlopen", fake)
+    updates.alert(tmp_path, "x")                                                      # chưa có runtime.env
+    (tmp_path / "runtime.env").write_text("BARISTA_ALERT_TELEGRAM_TOKEN=\nBARISTA_ALERT_TELEGRAM_CHAT=\n")
+    updates.alert(tmp_path, "x")                                                      # kênh để trống
+    assert sent == []
+    (tmp_path / "runtime.env").write_text("A=1\nBARISTA_ALERT_TELEGRAM_TOKEN=khoa-thu\nBARISTA_ALERT_TELEGRAM_CHAT=7\n")
+    updates.alert(tmp_path, "demo: DỊCH VỤ ĐANG DỪNG")
+    assert sent == [("https://api.telegram.org/botkhoa-thu/sendMessage", {"chat_id": "7", "text": "⚠ demo: DỊCH VỤ ĐANG DỪNG"})]
+    out = capsys.readouterr().out
+    assert "OSError" in out and "khoa-thu" not in out
 
 
 def test_release_that_slipped_in_is_not_a_failure(repo):

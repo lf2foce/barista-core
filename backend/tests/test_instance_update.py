@@ -75,7 +75,7 @@ async def test_admin_requests_update_and_only_a_flag_is_written(who: Who, tmp_pa
 @pytest.mark.parametrize("over, title", [({"button": False}, MANAGED), ({"available": None, "current": True}, "Đang dùng bản mới nhất."),
                                          ({"available": None}, "Chưa xác nhận được phiên bản mới nhất."),
                                          ({"available": None, "deferred": "held"}, "Máy chủ đang giữ phiên bản này, tạm dừng nhận bản mới."),
-                                         ({"available": None, "deferred": "skipped"}, "Bản mới cài nhiều lần chưa được nên đã bỏ qua. Máy chủ chờ bản tiếp theo."),
+                                         ({"available": None, "deferred": "skipped"}, "Bản mới cài chưa được nên đã bỏ qua. Mọi người vẫn dùng bản cũ bình thường, máy chủ chờ bản tiếp theo."),
                                          ({"installing": True}, "Đang cài. Mọi người cứ làm việc bình thường."),
                                          ({"available": None, "attention": True}, "Cần người vận hành xem.")])
 async def test_no_request_when_server_says_nothing_to_install(who: Who, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

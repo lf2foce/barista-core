@@ -330,6 +330,11 @@ class Stale(Exception):
     """Bản đang chạy đã đổi giữa lúc quyết định và lúc lấy được khoá phát hành (một lượt phát hành khác chen vào) — bỏ lượt này, lượt sau tính lại."""
 
 
+class Restored(Exception):
+    """Lượt cập nhật đã dừng dịch vụ rồi hỏng; dữ liệu và bản cũ đã trở lại, đang chạy (``deploy.py`` ném)."""
+
+
+STOPPED = "stopped.json"   # deploy.py để lại khi dịch vụ ĐANG DỪNG sau một lượt chuyển đổi không xong (kể cả mất điện giữa chừng)
 ATTEMPTS = 3   # số lượt thử một bản trước khi bỏ qua nó (lỗi mạng / kho ảnh chập chờn không đáng bỏ ngay)
 
 
@@ -341,9 +346,9 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
     quyết định, khác thì ném ``Stale`` (một ``release.sh`` chen vào) — lượt này bỏ, không tính là hỏng.
 
     Trạng thái ở ``<thư mục bản cài>/update-state.json``: số thứ tự + mã băm con trỏ đã thấy, ``history`` (các bản đã chạy — không tự hạ về),
-    ``attempts`` (số lượt hỏng của từng bản), ``skipped`` (hỏng đủ ``ATTEMPTS`` lượt — không thử nữa tới khi kênh trỏ bản khác), ``blocked`` (một bản
-    CẦN DỪNG DỊCH VỤ hỏng giữa chừng: dịch vụ có thể đang dừng ⇒ mọi lượt sau đứng yên tới khi người vận hành xử lý xong và chạy ``--resume``),
-    ``last`` (kết quả lượt gần nhất). ``ship`` ném lỗi ⇒ trả ``failed``, không ném tiếp."""
+    ``attempts`` (số lượt hỏng của từng bản), ``skipped`` (hỏng đủ ``ATTEMPTS`` lượt, hoặc đã phải dừng dịch vụ rồi phục hồi MỘT lần — không thử nữa tới
+    khi kênh trỏ bản khác), ``last`` (kết quả lượt gần nhất), ``told`` (lần dừng dịch vụ đã báo). Dịch vụ đang dừng (tệp ``STOPPED``) ⇒ mọi lượt sau đứng yên
+    tới khi người vận hành xử lý xong và chạy ``--resume`` (cũng xoá ``attempts`` + ``skipped``). ``ship`` ném lỗi ⇒ trả ``failed``, không ném tiếp. Lượt hỏng ⇒ nhắn nhà vận hành (``alert``)."""
     import fcntl
     now = now or datetime.now(UTC)
     if update_config(instance)["channel"] == "off":   # bản cài không bật tự cập nhật: không đụng gì, kể cả tệp khoá
@@ -373,6 +378,20 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
             asked = {**asked, "outcome": "cách cài đặt đã thay đổi. Hãy xem lại bản mới trước khi xác nhận"}
         write_status(root, cfg, result, asked, now)
         return result
+
+
+def alert(root: Path, text: str) -> None:
+    """Một tin cho nhà vận hành qua ĐÚNG kênh báo lỗi của app (``BARISTA_ALERT_TELEGRAM_*`` trong runtime.env); chưa đặt ⇒ không gửi. Không kèm nội dung lỗi
+    (có thể chứa dữ liệu khách). Gửi hỏng chỉ in tên lỗi: địa chỉ gọi có khoá bot."""
+    env = dict(line.split("=", 1) for line in (root / "runtime.env").read_text().splitlines() if "=" in line) if (root / "runtime.env").is_file() else {}
+    token, chat = env.get("BARISTA_ALERT_TELEGRAM_TOKEN", ""), env.get("BARISTA_ALERT_TELEGRAM_CHAT", "")
+    if not token or not chat:
+        return
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", headers={"Content-Type": "application/json"},
+                                                      data=json.dumps({"chat_id": chat, "text": f"⚠ {text}"}).encode()), timeout=10).close()
+    except Exception as e:
+        print(f"Không gửi được tin cho nhà vận hành: {type(e).__name__}", flush=True)
 
 
 # ── trao đổi với app (ADR 0278): <thư mục bản cài>/updates/ gắn vào container api. Máy chủ ghi status.json, app ghi request.json ──
@@ -417,7 +436,7 @@ def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: d
     current = root / "release.json"
     running = running_release(json.loads(current.read_text()) if current.is_file() else None)
     sha = result.get("release")
-    blocked = bool(state.get("blocked"))
+    blocked = (root / STOPPED).is_file()
     # "bấm được": có bản khác bản đang chạy mà lượt này chưa cài, và bấm thì máy chủ SẼ thử (không bị giữ / bỏ qua / đứng yên / cần người xem)
     can = bool(sha and sha != running and not blocked and sha not in (state.get("skipped") or [])
                and (result["action"] == "wait" or (result.get("failed") and not result.get("done"))))
@@ -454,11 +473,19 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     """``only``: mã bản và cách cài người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm.
     ``begin(result)``: gọi khi đã tải và kiểm xong gói, ngay trước ``ship``."""
     state = _state(root)
-    if resume and state.pop("blocked", None):
-        _save(root, state)
-    if state.get("blocked"):
+    marker = root / STOPPED
+    if resume:   # người vận hành đã xử lý xong: bỏ đứng yên, và thử lại cả bản từng bị bỏ qua
+        marker.unlink(missing_ok=True)
+        state.pop("skipped", None)
+        state.pop("attempts", None)
+    if marker.is_file():
+        stop = json.loads(marker.read_text())
+        if state.get("told") != stop["at"]:
+            alert(root, f"{instance['name']}: DỊCH VỤ ĐANG DỪNG\nCập nhật lên {short(stop['release'])} chưa xong. Cần người xử lý trên máy chủ.")
+            state["told"] = stop["at"]
+            _save(root, state)
         return {"action": "none", "attention": True,
-                "why": f"ĐỨNG YÊN: lượt cập nhật cần dừng dịch vụ lên {short(state['blocked']['release'])} đã hỏng giữa chừng ({state['blocked']['at']}). "
+                "why": f"ĐỨNG YÊN: dịch vụ đang dừng vì lượt cập nhật lên {short(stop['release'])} chưa xong ({stop['at']}). "
                        "Kiểm dịch vụ + DB theo runbook phát hành, xong chạy lại với --resume"}
     current_file = root / "release.json"
     current = json.loads(current_file.read_text()) if current_file.is_file() else None
@@ -490,19 +517,23 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
         except Stale as e:
             _save(root, state)
             return {**result, "action": "none", "why": f"bỏ lượt này: {e} — lượt sau tính lại"}
-        except Exception as e:   # đường phát hành đã lo quay lui (bản không dừng dịch vụ); ở đây ghi nhận và quyết định có thử lại không
+        except Exception as e:   # đường phát hành đã lo quay lui; ở đây ghi nhận và quyết định có thử lại không
             error = f"{type(e).__name__}: {e}"
             tries = state.setdefault("attempts", {})
             tries[sha] = int(tries.get(sha, 0)) + 1
             state["last"] = {"at": now.isoformat(timespec="seconds"), "release": sha, "ok": False, "error": error[:500]}
-            if result["mode"] == "maintenance":
-                state["blocked"] = {"release": sha, "at": now.isoformat(timespec="seconds"), "error": error[:500]}
-                why = f"cập nhật CẦN DỪNG DỊCH VỤ lên {short(sha)} hỏng giữa chừng — dịch vụ có thể đang dừng. Mọi lượt sau đứng yên tới khi chạy --resume"
-            elif tries[sha] >= ATTEMPTS:
+            if marker.is_file():
+                said = "DỊCH VỤ ĐANG DỪNG, cần người xử lý trên máy chủ"
+                why = f"cập nhật lên {short(sha)} hỏng giữa chừng — DỊCH VỤ ĐANG DỪNG. Mọi lượt sau đứng yên tới khi chạy --resume"
+                state["told"] = json.loads(marker.read_text())["at"]
+            elif isinstance(e, Restored) or tries[sha] >= ATTEMPTS:
                 state["skipped"] = sorted({*state.get("skipped", []), sha})
-                why = f"cập nhật lên {short(sha)} hỏng {tries[sha]} lượt — đường phát hành đã trả về bản cũ; bản này bị bỏ qua"
+                said = "đã trở về bản cũ và đang chạy bình thường; máy chủ bỏ qua bản này"
+                why = f"cập nhật lên {short(sha)} hỏng — bản cũ và dữ liệu cũ đang chạy; bản này bị bỏ qua"
             else:
-                why = f"cập nhật lên {short(sha)} hỏng (lượt {tries[sha]}/{ATTEMPTS}) — đường phát hành đã trả về bản cũ; lượt sau thử lại"
+                said = "bản cũ vẫn chạy bình thường"
+                why = f"cập nhật lên {short(sha)} hỏng (lượt {tries[sha]}/{ATTEMPTS}) — bản cũ đang chạy; lượt sau thử lại"
+            alert(root, f"{instance['name']}: cập nhật lên {short(sha)} chưa được\n{said[0].upper()}{said[1:]}.")
             _save(root, state)
             return {**result, "action": "none", "failed": True, "attention": True, "why": f"{why}. Lý do: {error}"[:500]}
     if before and before != sha:
