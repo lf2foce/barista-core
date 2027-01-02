@@ -941,6 +941,7 @@ private struct ComposerBar: View {
                         }
                     }
                 }
+                .modifier(EdgeToEdge(by: 12))
             }
             HStack(alignment: .bottom, spacing: 8) {
                 #if os(macOS)

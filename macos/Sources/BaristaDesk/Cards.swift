@@ -349,7 +349,7 @@ struct CardView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .environment(\.dashboardIsScrolling, dashboardScrolling)
+            .environment(\.dashboardIsScrolling, dashboardScrolling).environment(\.rowEdge, edge)
             .padding(.horizontal, edge)
         }
         .padding(.horizontal, -edge)
@@ -510,7 +510,11 @@ struct CardView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface2))
             }
         case .tiles(let title, let items, let style):
+            #if os(iOS)
+            if style == "rows" { Shelf(title: title, items: items, open: openTile) } else { section(title) { TilesView(items: items, style: style, open: openTile, enter: enter) { action = $0 } } }
+            #else
             section(title) { TilesView(items: items, style: style, open: openTile, enter: enter) { action = $0 } }
+            #endif
         case .text(let title, let md, let folded): foldable(title, folded) { MarkdownText(text: md) }
         case .headline(let parts): HeadlineView(parts: parts)
         case .flow(let f): FlowView(flow: f) { n in act(n.action, n.ask, n.open, title: n.label) }
@@ -636,6 +640,7 @@ struct StepStrip: View {
             }
             .padding(.vertical, 4)
         }
+        .modifier(EdgeToEdge())
     }
 
     private func line(_ prev: String) -> Color { prev == "done" ? Color.ok.opacity(0.6) : Color.primary.opacity(0.12) }
@@ -942,6 +947,7 @@ struct BoardView: View {
                 }
                 .padding(.bottom, 6)
             }
+            .modifier(EdgeToEdge())
             #if os(macOS)
             // nhiều chặng trống đứng trước: mở ra là tới cột đầu tiên CÓ thẻ (các chặng trước vẫn ở bên trái)
             .onAppear {

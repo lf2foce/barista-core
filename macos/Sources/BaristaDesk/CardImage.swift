@@ -105,7 +105,7 @@ private struct ImageZoom: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topLeading) {
             Color.black.opacity(0.92).ignoresSafeArea()
             image.resizable().scaledToFit().padding(16)
                 .accessibilityLabel(label)
@@ -151,6 +151,7 @@ struct SplitBlockView<L: View, R: View>: View {
                     VStack(alignment: .leading, spacing: 12) { right() }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .environment(\.rowEdge, 0)   // hai cột: hàng vuốt của cột này không lấn sang cột kia
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     left()

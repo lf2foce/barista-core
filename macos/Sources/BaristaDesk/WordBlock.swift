@@ -423,7 +423,7 @@ struct StageTitle: View {
     var body: some View { if close != nil { StageHead(title: title, back: nil) {} } }
 }
 
-/// Đầu của một thứ đang mở trong màn soạn: lối về, tên, các nút của nó, rồi nút thu khung ở góc phải. Nằm trong thẻ đã ghi tên thì không lặp tên.
+/// Đầu của một thứ đang mở trong màn soạn: ``LeadButton`` ở góc trái, tên, rồi các nút của nó ở bên phải. Nằm trong thẻ đã ghi tên thì không lặp tên.
 struct StageHead<Actions: View>: View {
     let title: String
     var note = ""
@@ -432,18 +432,39 @@ struct StageHead<Actions: View>: View {
     @Environment(\.stageClose) private var close
 
     var body: some View {
-        HStack(spacing: 14) {
-            if let back {
-                Button(action: back.go) { Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 28, height: 36).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).accessibilityLabel("Về \(back.title)")
-            }
+        HStack(spacing: 12) {
+            if back != nil || close != nil { LeadButton(back: back?.go) }
             VStack(alignment: .leading, spacing: 1) {
                 if back != nil || close != nil { Text(title).font(.t16).fontWeight(.semibold).lineLimit(1) }
                 if !note.isEmpty { Text(note).font(.t12).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 4)
-            actions().font(.system(size: 17)).buttonStyle(.plain)
-            if close != nil { StageClose() }
+            StageActions { actions() }
+        }
+    }
+}
+
+/// Các việc của màn, góc phải: iPhone gom vào một viên kính như đầu màn chat; không có việc nào thì không có viên.
+struct StageActions<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        Group(subviews: content().font(.system(size: 17, weight: .medium)).menuStyle(.button).buttonStyle(Slot())) { items in
+            if !items.isEmpty {
+                HStack(spacing: 0) { items }
+                    .frame(minWidth: 40, minHeight: 40).padding(.horizontal, items.count > 1 ? 4 : 0)
+                    .modifier(PhoneGlass(shape: Capsule()))
+            }
+        }
+        #else
+        HStack(spacing: 14) { content() }.font(.system(size: 17)).buttonStyle(.plain)
+        #endif
+    }
+
+    private struct Slot: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.padding(.horizontal, 10).frame(minWidth: 40, minHeight: 40).contentShape(Rectangle()).opacity(configuration.isPressed ? 0.5 : 1)
         }
     }
 }
@@ -544,7 +565,7 @@ private struct WordEditor: View {
                 Button { name = title; renaming = true } label: { Label("Đổi tên", systemImage: "pencil") }
                 if back != nil { Button(role: .destructive) { dropping = true } label: { Label("Đưa vào thùng rác", systemImage: "trash") } }
             }
-        } label: { Image(systemName: "ellipsis.circle") }
+        } label: { Image(systemName: "ellipsis") }
         .menuIndicator(.hidden).fixedSize().accessibilityLabel("Thao tác khác")
     }
 

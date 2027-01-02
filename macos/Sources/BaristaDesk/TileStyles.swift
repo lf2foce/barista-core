@@ -119,6 +119,7 @@ struct TilesView: View {
                 }
             }
         }
+        .modifier(EdgeToEdge())
         .padding(.vertical, 12)
         .overlay(alignment: .top) { Hairline() }
         .overlay(alignment: .bottom) { Hairline() }
@@ -139,7 +140,7 @@ struct TilesView: View {
             }
             .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.viewAligned)
+        .scrollTargetBehavior(.viewAligned).modifier(EdgeToEdge())
     }
 
     private var parts: some View {
@@ -180,6 +181,61 @@ struct TilesView: View {
         if let b = t.badge, !b.isEmpty { Pill(text: b, tone: Color.card(t.tone)) }
     }
 }
+
+#if os(iOS)
+/// Một nhóm ứng dụng: tên nhóm kèm ›, rồi một hàng thẻ vuốt ra tận mép (thẻ cuối lộ một phần cho biết còn nữa). Bấm tên nhóm ⇒ trải hết ra lưới hai cột.
+struct Shelf: View {
+    let title: String
+    let items: [CardPage.Tile]
+    let open: (CardPage.Tile) -> Void
+    @State private var all = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !title.isEmpty {
+                Button { withAnimation(.snappy) { all.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Text(title).font(.t16).fontWeight(.semibold)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(all ? 90 : 0))
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityValue(all ? "Đang hiện hết" : "")
+            }
+            if all {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 20) { cards }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) { cards.frame(width: 148) }.scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned).modifier(EdgeToEdge())
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var cards: some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, t in
+            Button { open(t) } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Color.clear.frame(height: 112).frame(maxWidth: .infinity)
+                        .background { TileIcon(tile: t, size: 148).scaleEffect(2).blur(radius: 36).opacity(0.38) }   // nền lấy từ chính màu của icon
+                        .overlay { TileIcon(tile: t, size: 64) }
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.title).font(.t14m).lineLimit(1)
+                        if let s = t.subtitle, !s.isEmpty { Text(s).font(.t12).foregroundStyle(.secondary).lineLimit(2, reservesSpace: !all).multilineTextAlignment(.leading) }
+                        if t.tone == "accent", let b = t.badge { Text(b).font(.t12m).foregroundStyle(Color.accent).padding(.top, 2) }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).allowsHitTesting(t.open != nil)
+        }
+    }
+}
+#endif
 
 /// Một app của tôi: tên, lần sửa, nút của app gom vào "…".
 /// Nét kẻ ngang đặt chồng lên cạnh một hàng (``Divider`` trong lớp chồng tự xoay dọc theo hàng chứa nó).

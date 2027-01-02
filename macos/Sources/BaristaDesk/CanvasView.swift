@@ -97,8 +97,7 @@ private struct CanvasHeader: View {
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    /// iPhone: hai hàng — (thu xuống + tên) rồi dải nút màn kéo ngang; một hàng cố định bề rộng sẽ làm cả khung tràn màn hình.
-    /// Khung trượt LÊN từ dưới (PhoneShell) ⇒ nút thu là mũi tên xuống, không phải "quay lại".
+    /// iPad: hai hàng — (✕ + tên) rồi dải nút màn kéo ngang; một hàng cố định bề rộng sẽ làm cả khung tràn màn hình.
     /// iPhone nằm ngang (chiều cao chật — rà 03/12): MỘT hàng, tên phân hệ là menu thả xuống chứa các màn (``compactBody``).
     var body: some View {
         if verticalSizeClass == .compact && onBack == nil { compactBody } else { regularBody }
@@ -113,6 +112,13 @@ private struct CanvasHeader: View {
 
     private var compactBody: some View {
         HStack(spacing: 10) {
+            if let active = desk.active {
+                Button { withAnimation(.snappy) { desk.close(active.id) } } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Đóng thẻ")
+            }
             Menu {
                 screenMenuItems
             } label: {
@@ -143,13 +149,6 @@ private struct CanvasHeader: View {
                 .accessibilityLabel("Thêm")
             }
             #endif
-            if let active = desk.active {
-                Button { withAnimation(.snappy) { desk.close(active.id) } } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Đóng thẻ")
-            }
         }
         .frame(height: 40)   // cao bằng đầu các cột bên trái (Trợ lý / Việc / Tin nhắn) ⇒ thẳng hàng khi nằm ngang
     }
@@ -190,20 +189,15 @@ private struct CanvasHeader: View {
     private var regularBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                if let onBack {
-                    Button(action: onBack) { Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)) }
-                        .buttonStyle(ToolChipStyle())
-                        .accessibilityLabel("Thu khung làm việc")
-                }
-                // tên phân hệ của thẻ đang xem (rà 01/12: "Khung làm việc · Đúng quyền của…" không nói đang ở đâu); thẻ của trợ lý ⇒ tên chung
-                Text(desk.builder != nil ? "Xem trước app" : module?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
-                Spacer(minLength: 8)
                 if !desk.canvas.isEmpty {
                     Button { withAnimation(.snappy) { desk.clearCanvas() } } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityLabel("Đóng mọi thẻ")
                 }
+                // tên phân hệ của thẻ đang xem (rà 01/12: "Khung làm việc · Đúng quyền của…" không nói đang ở đâu); thẻ của trợ lý ⇒ tên chung
+                Text(desk.builder != nil ? "Xem trước app" : module?.title ?? "Khung làm việc").font(.t20).lineLimit(1)
+                Spacer(minLength: 8)
             }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) { actions(labels: true) }
@@ -438,6 +432,9 @@ struct CardFrame: View {
 
     private var frameHeader: some View {
             HStack(spacing: 10) {
+                #if os(iOS)
+                closeCard
+                #endif
                 IconTile(symbol: item.style.symbol, tint: item.style.tint)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).font(.t16).lineLimit(1)
@@ -451,10 +448,13 @@ struct CardFrame: View {
                 }
                 #if os(macOS)
                 WidenButton()
+                closeCard
                 #endif
-                Button { if let onClose { onClose() } else { withAnimation(.snappy) { desk.close(item.id) } } } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).help("Đóng thẻ")
             }
+    }
+
+    private var closeCard: some View {
+        Button { head.onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Đóng thẻ")
     }
 
     private var subtitle: String {

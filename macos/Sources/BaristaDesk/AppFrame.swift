@@ -34,8 +34,10 @@ extension CardPage {
     @ObservationIgnored private let api: API
     @ObservationIgnored var onChanged: () -> Void = {}
     @ObservationIgnored var visit: (URL) -> Void = { _ in }
-    /// Góc trên bên PHẢI chừa cho nút thu khung của app (px); 0 = app không đặt gì ở đó.
-    @ObservationIgnored var end = 0
+    /// App đặt nút ✕ / ‹ ở góc trên bên TRÁI của khung: khung chừa chỗ và cất nút quay lại của nó.
+    @ObservationIgnored var lead = false
+    /// Khung đang ở sâu hơn màn đầu: nút của app thành ‹, bấm thì khung tự lùi một bước.
+    private(set) var deep = false
     @ObservationIgnored var dark = false { didSet { if dark != oldValue { tellTheme() } } }
     @ObservationIgnored private var html = ""
     @ObservationIgnored private var consent = FrameConsent()
@@ -45,6 +47,8 @@ extension CardPage {
     init(frame: FrameBlock, api: API) { self.frame = frame; self.api = api }
 
     /// Trang bọc: cầu nối nằm ở thế giới mã riêng của app nên mã trong khung không chạm tới được, chỉ gửi được tin nhắn.
+    /// Địa chỉ của trang chứa khung, không bao giờ được tải: trình duyệt chỉ cho gói dùng ``crypto.randomUUID`` khi trang đứng ở https.
+    private static let home = URL(string: "https://frame.invalid/")!
     private static let host = """
     <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
     <style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;border:0;width:100%;height:100%}</style>
@@ -116,7 +120,7 @@ extension CardPage {
         failed = nil
         do {
             html = String(decoding: try await api.download(frame.src), as: UTF8.self)
-            web.loadHTMLString(Self.host, baseURL: nil)
+            web.loadHTMLString(Self.host, baseURL: Self.home)
         } catch { failed = error.localizedDescription }
     }
 
@@ -130,7 +134,8 @@ extension CardPage {
 
     private func reply(_ id: String, output: Any) { post(["type": "barista.reply", "id": id, "ok": true, "output": output]) }
     private func refuse(_ id: String, _ why: String) { post(["type": "barista.reply", "id": id, "ok": false, "error": why]) }
-    private func tellTheme() { post(["type": "barista.theme", "dark": dark, "corner": 14, "end": end]) }
+    private func tellTheme() { post(["type": "barista.theme", "dark": dark, "corner": lead ? LeadButton.reach : 14, "lead": lead]) }
+    func back() { post(["type": "barista.back"]) }
 
     /// Hộp chia sẻ / thêm vào Kho vừa đóng.
     func closed(_ id: String) {
@@ -155,6 +160,7 @@ extension CardPage {
             return
         case "loaded":
             shown = true
+            deep = false
             tellTheme()
             if let start = frame.start, let value = start.plain { post(["type": "barista.start", "start": value]) }
             return
@@ -163,6 +169,7 @@ extension CardPage {
         guard let m = message["frame"] as? [String: Any], let type = m["type"] as? String else { return }
         let id = m["id"] as? String ?? "", input = m["input"] as? [String: Any] ?? [:]
         switch type {
+        case "barista.depth": deep = m["deep"] as? Bool == true
         case "barista.query": Task { await query(id, m["name"] as? String ?? "", input) }
         case "barista.command": Task { await command(id, m["name"] as? String ?? "", input) }
         case "barista.open":
@@ -232,7 +239,8 @@ extension CardPage {
 extension FrameBridge: WKNavigationDelegate, WKUIDelegate {
     /// Khung không tự đi đâu được: chỉ trang bọc và nội dung nhúng sẵn.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        action.request.url?.scheme == "about" ? .allow : .cancel
+        let url = action.request.url
+        return url?.scheme == "about" || (url == Self.home && action.targetFrame?.isMainFrame == true) ? .allow : .cancel
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { Task { await load() } }
@@ -336,28 +344,44 @@ extension JSON {
 // MARK: - Vẽ
 
 extension EnvironmentValues {
-    /// iPhone: màn đang chiếm trọn khung làm việc, bấm để thu xuống. ``nil`` = đang nằm trong thẻ hoặc hộp đã có đầu riêng.
+    /// iPhone: màn đang chiếm trọn khung làm việc, bấm để cất. ``nil`` = đang nằm trong thẻ hoặc hộp đã có đầu riêng.
     @Entry var stageClose: (() -> Void)?
+    /// Màn đó nằm trong khung làm việc: giữ lâu ✕ thì sang được thứ khác đang mở.
+    @Entry var stageShelf = false
 }
 
-/// Nút thu khung của màn chiếm trọn iPhone, luôn ở góc phải như mọi màn; giữ lâu để tải lại hoặc sang thứ khác đang mở.
-struct StageClose: View {
+/// Góc trên bên TRÁI của mọi màn iPhone, một chỗ cho một nút: vừa mở ra thì ✕ (cất cả màn), đã vào sâu hơn thì ‹ (lùi đúng một bước).
+/// Góc phải dành cho việc cần làm.
+struct LeadButton: View {
+    /// Nút chiếm tới đâu theo bề ngang, tính từ mép trái màn: 12 đệm + 40 nút + 8 hở.
+    static let reach = 60
+
+    var back: (() -> Void)?
     @Environment(Desk.self) private var desk: Desk?
     @Environment(\.stageClose) private var close
+    @Environment(\.stageShelf) private var shelf
 
     var body: some View {
-        Menu {
-            if let desk {
+        if let back { button("chevron.left", "Quay lại", back) } else if shelf, let desk {
+            Menu {
                 Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
                 if desk.canvas.count > 1 {
                     Section("Đã mở") { ForEach(desk.canvas) { c in Button(c.title, systemImage: SymbolMap.name(c.style.symbol)) { desk.activeId = c.id } } }
                 }
-            }
-        } label: {
-            Image(systemName: "chevron.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary).frame(width: 40, height: 40)
-                .background(.regularMaterial, in: Circle()).contentShape(Circle())
-        } primaryAction: { close?() }
-        .buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel("Thu xuống")
+            } label: { face("xmark") } primaryAction: { close?() }
+            .buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel("Đóng")
+        } else { button("xmark", "Đóng") { close?() } }
+    }
+
+    private func button(_ symbol: String, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { face(symbol) }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    private func face(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary).frame(width: 40, height: 40).contentShape(Circle())
+            #if os(iOS)
+            .modifier(PhoneGlass(shape: Circle()))
+            #endif
     }
 }
 
@@ -377,13 +401,15 @@ struct AppFrameView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: close == nil ? [] : .bottom)
         .background((bridge?.edge ?? .surface).ignoresSafeArea())
-        .overlay(alignment: .topTrailing) { if close != nil { StageClose().padding(.trailing, 12).padding(.top, 10) } }
+        .overlay(alignment: .topLeading) {
+            if close != nil { LeadButton(back: bridge?.deep == true ? { bridge?.back() } : nil).padding(.leading, 12).padding(.top, 10) }
+        }
         .task(id: frame.src) {
             guard let desk else { return }
             let made = FrameBridge(frame: frame, api: desk.api)
             made.onChanged = onChanged
             made.visit = { openURL($0) }
-            made.end = close == nil ? 0 : 60
+            made.lead = close != nil
             made.dark = scheme == .dark
             bridge = made
             await made.load()

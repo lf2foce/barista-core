@@ -194,7 +194,7 @@ struct ScreenView: View {
                 if let page { content(page) } else if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()   // nội dung cuộn KHÔNG bao giờ vẽ đè lên đầu thẻ / hàng lọc
+            .padding(.horizontal, edge).clipped().padding(.horizontal, -edge)   // nội dung cuộn KHÔNG bao giờ vẽ đè lên đầu thẻ / hàng lọc; hai bên thì chạy tới mép thẻ
         }
     }
 
@@ -207,6 +207,9 @@ struct ScreenView: View {
 
     private func headTitle(_ h: ScreenHead) -> some View {
         HStack(spacing: 10) {
+            #if os(iOS)
+            closeButton(h)
+            #endif
             IconTile(symbol: h.symbol, tint: h.tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(h.title).font(.t16).lineLimit(1)
@@ -215,7 +218,7 @@ struct ScreenView: View {
         }
     }
 
-    /// Hai nút của THẺ đứng cạnh nhau: tải lại · đóng (iPhone: "Tải lại" nằm trong nút "…" ở đầu khung).
+    /// Mac: tải lại · nới rộng · đóng, cuối hàng. iPhone: chỉ ✕, đầu hàng ("Tải lại" nằm trong nút "…" ở đầu khung).
     private func closeButton(_ h: ScreenHead) -> some View {
         HStack(spacing: 10) {
             #if os(macOS)
@@ -244,10 +247,18 @@ struct ScreenView: View {
                 headTitle(h)
                 Spacer(minLength: 16)
                 HStack(spacing: 8) { headTools }.fixedSize()
+                #if os(macOS)
                 closeButton(h)
+                #endif
             }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) { headTitle(h); Spacer(minLength: 8); closeButton(h) }
+                HStack(spacing: 10) {
+                    headTitle(h)
+                    Spacer(minLength: 8)
+                    #if os(macOS)
+                    closeButton(h)
+                    #endif
+                }
                 FlowRow(spacing: 8) { headTools }
             }
         }
@@ -378,6 +389,7 @@ struct ScreenView: View {
                 }
             }
             .controlSize(.small)
+            .modifier(EdgeToEdge(edges: head == nil && embedded ? .horizontal : .leading, by: edge))
             // đầu khung đã có "…" (thẻ không vẽ đầu riêng) ⇒ không thêm nút thứ hai ở đây
             if !(head == nil && embedded) { Menu {
                 if spec.actions.contains(where: { $0.command == "kb.add_document" }) {
@@ -1482,7 +1494,7 @@ private struct OptionSheet: View {
     var body: some View {
         NavigationStack {
             OptionList(title: title, options: options, current: current, pick: pick)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
     }
@@ -1537,7 +1549,7 @@ private struct RowSheet: View {
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Đóng") } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
     }
@@ -1812,11 +1824,17 @@ struct OpenSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !whole {
-                HStack {
+                HStack(spacing: 12) {
+                    #if os(iOS)
+                    LeadButton(back: trail.isEmpty ? nil : back).environment(\.stageClose, { dismiss() })
+                    Text(page?.title ?? current.title).font(.t20).lineLimit(2)
+                    Spacer()
+                    #else
                     if !trail.isEmpty { Button(action: back) { Label("Quay lại", systemImage: "chevron.left") } }
                     Text(page?.title ?? current.title).font(.t20)
                     Spacer()
                     CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
+                    #endif
                 }
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }

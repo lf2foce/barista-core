@@ -1554,7 +1554,8 @@ class Module:
     def app_ui(self, key: str, path: str | Path, *, title: str = "", resource: str | None = None, uses: tuple[str, ...] = (), visits: tuple[str, ...] = ()) -> str:
         """Khai một GÓI GIAO DIỆN TĨNH riêng cho module (ADR 0283, api 2.3): tệp HTML chạy trong iframe sandbox khác nguồn (không giữ phiên,
         không gọi mạng trực tiếp), giao tiếp với Barista qua cầu ``postMessage`` của Web và chỉ được gọi thao tác của CHÍNH module này.
-        Web báo sáng / tối bằng ``{type: "barista.theme", dark, corner}`` lúc mở và mỗi lần người dùng đổi (api 2.24); app iPhone gửi thêm ``end``: số px góc trên bên phải chừa cho nút thu khung.
+        Web báo sáng / tối bằng ``{type: "barista.theme", dark, corner}`` lúc mở và mỗi lần người dùng đổi (api 2.24); app iPhone gửi thêm ``lead: true``: nút ✕ / ‹ của app ở góc trái lo cả việc quay lại,
+        khung cất nút quay lại của mình. Khung báo ``{type: "barista.depth", deep}`` mỗi khi vào sâu hơn màn đầu hoặc về lại đó; app gửi ``{type: "barista.back"}`` thì khung lùi một bước.
         ``corner`` (2.40): các nút của Barista ở góc trên trái chiếm tới điểm nào theo bề ngang; nút tròn 36, tâm cách mép trên 32 — nút quay lại của gói đứng ngay sau.
         ``uses`` (2.34): thao tác của LÕI mà khung được gọi thêm — chỉ những thao tác lõi đã mở cho khung (``FRAME_OPS``: chia sẻ tài liệu).
         ``visits`` (2.34): tên miền ngoài mà khung được nhờ Web mở ở thẻ mới (``{type: "barista.visit", url}``, chỉ https, đúng từng tên miền) — vd lối tắt tới Google Drive.

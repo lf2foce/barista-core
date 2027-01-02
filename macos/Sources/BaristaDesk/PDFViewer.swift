@@ -28,6 +28,9 @@ struct PDFSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
+                #if os(iOS)
+                CloseButton { dismiss() }
+                #endif
                 Image(systemName: "doc.richtext").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.filename).font(.t14m).lineLimit(1)
@@ -41,7 +44,9 @@ struct PDFSheet: View {
                 Spacer()
                 Button { _ = saveFile(file.data, suggestedName: file.filename) } label: { Label("Lưu", systemImage: "arrow.down.doc") }
                     .buttonStyle(.bordered)
+                #if os(macOS)
                 CloseButton { dismiss() }.keyboardShortcut(.cancelAction)
+                #endif
             }
             .padding(12)
             Divider()

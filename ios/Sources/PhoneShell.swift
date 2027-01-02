@@ -645,7 +645,7 @@ struct PhoneVoice: View {
 
 // MARK: - Khung làm việc (sheet)
 
-/// Khung làm việc trên iPhone: đầu khung một hàng (tên phân hệ đang xem · thẻ đã mở · tải lại · thu), rồi MENU CON của phân hệ đó (chip kéo ngang,
+/// Khung làm việc trên iPhone: đầu khung một hàng (✕ · tên phân hệ đang xem · "…"), rồi MENU CON của phân hệ đó (chip kéo ngang,
 /// đủ tên, màn đang mở tô viền — như menu con trên web), còn lại dành hết cho thẻ. Thẻ không thuộc phân hệ nào (thẻ trợ lý) ⇒ hàng chip là bộ ghim
 /// chung. Rà 01/12 (anh Anh): hàng 4 ô nhanh cũ cắt chữ ("Khách & l…") và là lối tắt của phân hệ KHÁC nằm trên thẻ của phân hệ này; hàng chip thẻ
 /// đã mở thứ hai gây rối ⇒ gom vào nút "thẻ đã mở" ở đầu khung.
@@ -661,7 +661,7 @@ struct PhoneCanvas: View {
 
     var body: some View {
         if desk.builder == nil, let hero = desk.active, desk.fills(hero) {
-            CardFrame(item: hero, headless: true, bare: true).id(hero.id).environment(\.stageClose, { dismiss() })
+            CardFrame(item: hero, headless: true, bare: true).id(hero.id).environment(\.stageClose, { dismiss() }).environment(\.stageShelf, true)
                 .background(Color.surface.ignoresSafeArea())
         } else { framed }
     }
@@ -669,11 +669,12 @@ struct PhoneCanvas: View {
     private var framed: some View {
         let ws = module
         return VStack(spacing: 10) {
-            // Đầu khung: tên phân hệ, "…" và nút THU XUỐNG (thẻ vẫn còn đó ⇒ "v", không phải "✕"); ngay dưới là hàng màn cuộn ngang
-            HStack(spacing: 8) {
+            // Đầu khung: ✕ (thẻ vẫn còn trong "Đã mở"), tên phân hệ, "…"; ngay dưới là hàng màn cuộn ngang
+            HStack(spacing: 12) {
+                LeadButton().environment(\.stageClose, { dismiss() })
                 Text(ws?.title ?? heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
-                SwiftUI.Menu {
+                StageActions { SwiftUI.Menu {
                     if desk.activeScreenMenu.isEmpty {
                         Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
                     } else {
@@ -691,19 +692,10 @@ struct PhoneCanvas: View {
                             withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }
                         }
                     }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
-                        .frame(width: 40, height: 40).contentShape(Circle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Thêm")
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
-                        .frame(width: 40, height: 40).contentShape(Circle())
-                }
-                .buttonStyle(.plain).modifier(PhoneGlass(shape: Circle())).accessibilityLabel("Về trò chuyện")
+                } label: { Image(systemName: "ellipsis").foregroundStyle(Color.primary) }
+                .menuIndicator(.hidden).accessibilityLabel("Thêm") }
             }
-            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 14)
+            .padding(.horizontal, 12).padding(.top, 14)
 
             if desk.builder == nil { screenStrip(ws) }
 

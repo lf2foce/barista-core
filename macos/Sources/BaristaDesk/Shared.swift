@@ -269,6 +269,22 @@ struct CloseButton: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Lề của nơi chứa: hàng vuốt ngang bên trong lấn qua lề này để chạy ra tận mép.
+    @Entry var rowEdge: CGFloat = 0
+}
+
+/// Hàng vuốt ngang: nội dung bắt đầu thẳng lề nhưng cuộn ra tận mép màn / mép thẻ, không bị cắt ở lề.
+struct EdgeToEdge: ViewModifier {
+    var edges: Edge.Set = .horizontal
+    var by: CGFloat?
+    @Environment(\.rowEdge) private var around
+
+    func body(content: Content) -> some View {
+        content.contentMargins(edges, by ?? around, for: .scrollContent).padding(edges, -(by ?? around))
+    }
+}
+
 /// Xếp con theo hàng, hết chỗ thì xuống dòng (chép FlowRow của Barista Desk) — bộ lọc, nút thao tác khi cửa sổ hẹp.
 struct FlowRow: Layout {
     var spacing: CGFloat = 8
