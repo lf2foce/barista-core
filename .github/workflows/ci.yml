@@ -23,6 +23,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
+      - name: Postgres client matching the server   # the restore test runs pg_dump / pg_restore; the runner ships an older one
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - run: ./scripts/dev-db.sh
       - run: uv run ruff check src tests ../deploy
       - run: uv run pyright
