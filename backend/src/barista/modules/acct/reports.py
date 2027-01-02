@@ -17,6 +17,7 @@ from barista.api import (
     entities,
     field,
     line,
+    name_key,
     today,
     ui,
 )
@@ -382,25 +383,20 @@ async def receivable_flow(ctx: Ctx, inp: FlowIn) -> dict[str, Any]:
     if ctx.caller and not re.fullmatch(r"[a-z_]+\.[a-z_]+", inp.source):
         raise Invalid("Cần nguồn dạng <module>.<loại>")
     recs = await ctx.all(
-        """SELECT id, source_ref, coalesce(match_hints[1], code) AS name, party, issued_on, due_on, paid_vnd,
+        """SELECT id, code, match_keys, source_ref, coalesce(match_hints[1], code) AS name, party, issued_on, due_on, paid_vnd,
                   CASE WHEN status IN ('open', 'partial') THEN amount_vnd - paid_vnd ELSE 0 END AS rest
            FROM acct.receivables WHERE source = %s AND status <> 'void' AND (issued_on >= %s OR status IN ('open', 'partial')) ORDER BY due_on, code""", (inp.source, inp.since))
-    # mã khoản / mã riêng trong nội dung chuyển khoản, so sau khi bỏ dấu cách và gạch (cùng cách đọc với hồ sơ khoản lệch); tiền vào nhầm tài khoản của pháp nhân
-    # khác trong công ty vẫn là tiền đã về
-    hits = await ctx.all(
-        f"""WITH l AS (SELECT id, {LINE_LEFT} AS left_vnd, lower(regexp_replace(memo, '[^A-Za-z0-9]', '', 'g')) AS memo
-                       FROM acct.bank_lines WHERE direction = 'in' AND status = 'open')
-            SELECT l.id AS line, l.left_vnd, r.id AS rec FROM l CROSS JOIN acct.receivables r
-            WHERE r.source = %s AND r.status IN ('open', 'partial') AND l.left_vnd > 0 AND EXISTS (
-                SELECT 1 FROM unnest(r.match_keys || r.code) k, lower(regexp_replace(k, '[^A-Za-z0-9]', '', 'g')) x WHERE length(x) >= 4 AND strpos(l.memo, x) > 0)
-            ORDER BY l.id, r.due_on, r.code""", (inp.source,))
+    # mã khoản / mã riêng trong nội dung chuyển khoản, cùng cách đọc với hồ sơ khoản lệch; tiền vào nhầm tài khoản của pháp nhân khác trong công ty vẫn là tiền đã về
+    lines = await ctx.all(f"SELECT memo, {LINE_LEFT} AS left_vnd FROM acct.bank_lines WHERE direction = 'in' AND status = 'open' AND {LINE_LEFT} > 0 ORDER BY id")
     rest = {r["id"]: int(r["rest"]) for r in recs}
     came = dict.fromkeys(rest, 0)
-    left = {h["line"]: int(h["left_vnd"]) for h in hits}
-    for h in hits:
-        v = min(left[h["line"]], rest[h["rec"]] - came[h["rec"]])
-        came[h["rec"]] += v
-        left[h["line"]] -= v
+    keys = [(r["id"], [k for x in (*r["match_keys"], r["code"]) if len(k := name_key(x)) >= 4]) for r in recs if r["rest"] > 0]
+    for ln in lines:
+        memo, left = name_key(ln["memo"]), int(ln["left_vnd"])
+        for rec in [i for i, ks in keys if any(k in memo for k in ks)]:
+            v = min(left, rest[rec] - came[rec])
+            came[rec] += v
+            left -= v
     day = today()
 
     def part(rows: list[dict[str, Any]], of: dict[Any, int]) -> dict[str, Any]:

@@ -51,10 +51,11 @@ def receivable_ref(key: str) -> tuple[str, str] | None:
     return (kind, rest[0]) if kind else None
 
 
+# ghép với unnest thay vì ``= ANY``: cả sổ là hàng nghìn mã, ``= ANY`` bị dò lại nguyên danh sách cho từng khoản
 _FIND: dict[str, LiteralString] = {
     "receivable": "SELECT r.id::text AS ref, r.* FROM acct.receivables r WHERE r.id = ANY(%s::uuid[])",
-    "payment": "SELECT p.id::text AS ref, r.* FROM acct.payments p JOIN acct.receivables r ON r.id = p.receivable_id WHERE p.id = ANY(%s::uuid[])",
-    "correction": "SELECT c.id::text AS ref, r.* FROM acct.corrections c JOIN acct.receivables r ON r.id = c.receivable_id WHERE c.id = ANY(%s::uuid[])",
+    "payment": "SELECT p.id::text AS ref, r.* FROM unnest(%s::uuid[]) k JOIN acct.payments p ON p.id = k JOIN acct.receivables r ON r.id = p.receivable_id",
+    "correction": "SELECT c.id::text AS ref, r.* FROM unnest(%s::uuid[]) k JOIN acct.corrections c ON c.id = k JOIN acct.receivables r ON r.id = c.receivable_id",
     "invoice_line": """SELECT l.invoice_id || ':' || l.seq AS ref, r.* FROM acct.invoice_lines l JOIN acct.receivables r ON r.id = l.receivable_id
                        WHERE l.invoice_id = ANY(SELECT split_part(x, ':', 1)::uuid FROM unnest(%s::text[]) x)""",
     "recognized": "SELECT r.recognized_key AS ref, r.* FROM acct.receivables r WHERE r.recognized_key = ANY(%s)",

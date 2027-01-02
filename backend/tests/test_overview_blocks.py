@@ -31,11 +31,11 @@ def test_a_headline_without_visible_parts_disappears() -> None:
 
 
 class _Ctx:
-    """Trả lần lượt hai bảng mà truy vấn đọc: khoản phải thu, cặp dòng sao kê và khoản khớp mã."""
+    """Trả lần lượt hai bảng mà truy vấn đọc: khoản phải thu, dòng sao kê còn mở."""
     caller = ""
 
-    def __init__(self, recs: list[dict[str, Any]], hits: list[dict[str, Any]]) -> None:
-        self.rows = [recs, hits]
+    def __init__(self, recs: list[dict[str, Any]], lines: list[dict[str, Any]]) -> None:
+        self.rows = [recs, lines]
 
     async def all(self, _sql: str, _args: Any = None) -> list[dict[str, Any]]:
         return self.rows.pop(0)
@@ -45,11 +45,11 @@ async def test_every_receivable_is_split_once_and_money_back_is_capped_by_what_i
     day = clock.today()
 
     def rec(i: int, paid: int, rest: int, due: int, party: str = "A") -> dict[str, Any]:
-        return {"id": i, "source_ref": f"d{i}", "name": f"N{i}", "party": party, "issued_on": day - timedelta(days=40), "due_on": day + timedelta(days=due), "paid_vnd": paid, "rest": rest}
+        return {"id": i, "code": f"PT-000{i}", "match_keys": [f"HD {i}{i}/26"], "source_ref": f"d{i}", "name": f"N{i}", "party": party, "issued_on": day - timedelta(days=40), "due_on": day + timedelta(days=due), "paid_vnd": paid, "rest": rest}
 
     recs = [rec(1, 0, 50, -7, "B"), rec(2, 100, 0, -3), rec(3, 20, 80, 5), rec(4, 0, 30, 9)]
-    hits = [{"line": 1, "left_vnd": 200, "rec": 3}, {"line": 2, "left_vnd": 10, "rec": 1}, {"line": 3, "left_vnd": 10, "rec": 3}]
-    out = await reports.receivable_flow(_Ctx(recs, hits), reports.FlowIn(source="commission.fee", since=day))   # type: ignore[arg-type]
+    lines = [{"memo": m, "left_vnd": v} for m, v in (("tra phi PT0003", 200), ("Thanh toán hđ 11-26", 10), ("pt 0003 dot 2", 10), ("chuyen tien", 500), ("PT0002", 70))]
+    out = await reports.receivable_flow(_Ctx(recs, lines), reports.FlowIn(source="commission.fee", since=day))   # type: ignore[arg-type]
     assert out["recorded"] == 120 and out["total"] == 280 == out["recorded"] + sum(out[k]["v"] for k in ("waiting", "late", "not_due"))
-    assert (out["waiting"]["v"], out["waiting"]["names"]) == (90, ["N1", "N3"])   # dòng 200 chỉ lấy phần khoản 3 còn thiếu (80), dòng 3 tới sau không tính thêm
+    assert (out["waiting"]["v"], out["waiting"]["names"]) == (90, ["N1", "N3"])   # dòng 200 chỉ lấy phần khoản 3 còn thiếu (80), dòng tới sau không tính thêm; không có mã hoặc khoản đã thu đủ thì không tính
     assert (out["late"]["v"], out["late"]["party"], out["not_due"]["v"]) == (40, "B", 30)
