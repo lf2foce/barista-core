@@ -169,6 +169,37 @@ final class CardGridTests: XCTestCase {
         XCTAssertEqual(many.more.map(\.key), ["g", "c", "d"])
     }
 
+    private func specs(_ json: String) -> [FieldSpec] { try! JSONDecoder().decode([FieldSpec].self, from: Data(json.utf8)) }
+
+    /// Kỳ + hai ô ngày là MỘT nút, không lẫn vào các ô lọc khác.
+    func testPeriodAndDatesAreOneControl() {
+        let fields = specs("""
+        [{"key":"period","label":"Kỳ","kind":"select","required":false,"hidden":false,"help":"","default":"month","options":[{"value":"month","label":"Tháng này"},{"value":"custom","label":"Khoảng ngày"}]},
+         {"key":"from","label":"Từ ngày","kind":"date","required":false,"hidden":false,"help":"","span":"from","placeholder":"Đầu năm"},
+         {"key":"to","label":"Đến ngày","kind":"date","required":false,"hidden":false,"help":"","span":"to","placeholder":"Hôm nay"},
+         {"key":"project","label":"Dự án","kind":"text","required":false,"hidden":false,"help":""}]
+        """)
+        let split = FilterSplit.split(fields), time = split.time!
+        XCTAssertEqual(split.inline.map(\.key) + split.more.map(\.key), ["project"])
+        XCTAssertEqual(time.shown([:]), "Tháng này")
+        let custom = time.set(from: "2026-11-01", to: nil)
+        XCTAssertEqual(custom["period"]??.text, "custom")
+        var v: Input = [:]
+        for (k, x) in custom { v[k] = x }
+        XCTAssertEqual(time.shown(v), "\(Fmt.date("2026-11-01")) – Hôm nay")
+        XCTAssertEqual(time.set(pick: "month")["from"], .some(nil))   // chọn kỳ có sẵn thì bỏ hai ngày
+    }
+
+    func testScreenWithOnlyDatesHasShortcuts() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let day = cal.date(from: DateComponents(year: 2027, month: 1, day: 2))!
+        let s = TimeFields.shortcuts(day, calendar: cal)
+        XCTAssertEqual(s.map(\.title), ["Tháng này", "Tháng trước", "Quý này", "Năm nay"])
+        XCTAssertEqual([s[1].from, s[1].to], ["2026-12-01", "2026-12-31"])
+        XCTAssertEqual([s[2].from, s[2].to], ["2027-01-01", "2027-03-31"])
+    }
+
     func testIconsFollowTheSharedMap() {
         XCTAssertEqual(SymbolMap.name("chart.bar.doc.horizontal.fill"), "chart.bar.xaxis")
         XCTAssertEqual(SymbolMap.name("person.2.fill"), "person.2.fill")   // không lệch ⇒ giữ nguyên tên server

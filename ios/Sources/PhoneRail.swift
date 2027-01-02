@@ -158,7 +158,7 @@ struct PhoneRailShell: View {
                 // rộng (cầm ngang / màn mở): danh sách bên trái, cuộc đang mở bên phải như app Tin nhắn (03/12)
                 if wide { PhoneMessages(splitOpen: { item, around in foundAt = around.map { (item.subject_id, $0) } }) } else { PhoneMessages() }
             case .workspace:
-                if let module { PhoneModuleColumn(ws: module, highlightsOpen: wide).id(module.key) } else { PhoneAllItems() }
+                if let module, module.direct == nil { PhoneModuleColumn(ws: module, highlightsOpen: wide).id(module.key) } else { PhoneHome() }
             }
         }
         .environment(\.horizontalSizeClass, .compact)
@@ -223,6 +223,7 @@ extension Desk {
     /// Mở một phân hệ từ cột. Hai ngăn (danh sách + Khung làm việc cạnh nhau) ⇒ mở luôn màn đầu của phân hệ, trừ khi đang xem sẵn một màn
     /// của nó; một ngăn thì chỉ hiện danh sách — tự bật khung sẽ che mất danh sách vừa mở.
     func openModule(_ ws: Workspace, showingFirst: Bool) {
+        if let only = ws.direct { return open(.screen(only), show: true) }
         section = .workspace(ws.key)
         guard showingFirst, let first = ws.screens.first else { return }
         if case .screen(let a)? = active, ws.screens.contains(where: { $0.key == a.key && $0.query == a.query }) { return }
@@ -307,7 +308,7 @@ struct PhoneRail: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $searching) { PhoneSearch() }
-        .sheet(isPresented: $browsing) { PhoneAllItems() }
+        .sheet(isPresented: $browsing) { PhoneHome().padding(.top, 16) }
         // bảng bung từ cột (gắn vào cả cột: nút nằm trong vùng cuộn có mặt nạ mờ dần, gắn ở đó bảng không hiện)
         .popover(isPresented: $picking, attachmentAnchor: .point(UnitPoint(x: 0, y: 0.86)), arrowEdge: .trailing) {
             RailAllModules { picking = false }.presentationCompactAdaptation(.popover)

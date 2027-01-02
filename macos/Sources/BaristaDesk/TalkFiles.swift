@@ -70,7 +70,7 @@ struct ThreadFilesView: View {
 
     @ViewBuilder private func block(_ b: CardPage.Block) -> some View {
         switch b {
-        case .callout(_, let title, let text, _, _, _):
+        case .callout(_, let title, let text, _, _, _, _):
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.t14m)
                 if !text.isEmpty { Text(text).font(.t12).foregroundStyle(.secondary) }

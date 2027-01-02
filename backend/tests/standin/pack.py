@@ -146,8 +146,8 @@ class ReportIn(Input):
 class Filter(Input):
     status: str = field("Trạng thái", "", options={"": "Tất cả", **STATUS})
     line: str = field("Dòng dịch vụ", "", options={"": "Tất cả", **LINES})
-    signed_from: date | None = field("Ký từ", None)
-    signed_before: date | None = field("Ký trước", None)
+    signed_from: date | None = field("Ký từ", None, span="from")
+    signed_to: date | None = field("Ký đến", None, span="to")
 
 
 class FeeRef(Input):
@@ -312,8 +312,8 @@ async def list_orders(ctx: Ctx, inp: Filter) -> dict[str, Any]:
         """SELECT o.id, o.code, o.title, o.customer, o.line, u.name AS owner, o.amount_vnd, o.fee_vnd, o.status, o.created_on, o.signed_on
            FROM orderdesk.orders o JOIN core.users u ON u.id = o.owner_id
            WHERE (%(s)s = '' OR o.status = %(s)s) AND (%(l)s = '' OR o.line = %(l)s)
-             AND (%(f)s::date IS NULL OR o.signed_on >= %(f)s) AND (%(t)s::date IS NULL OR o.signed_on < %(t)s)
-           ORDER BY o.created_on DESC, o.code LIMIT 2000""", {"s": inp.status, "l": inp.line, "f": inp.signed_from, "t": inp.signed_before})
+             AND (%(f)s::date IS NULL OR o.signed_on >= %(f)s) AND (%(t)s::date IS NULL OR o.signed_on <= %(t)s)
+           ORDER BY o.created_on DESC, o.code LIMIT 2000""", {"s": inp.status, "l": inp.line, "f": inp.signed_from, "t": inp.signed_to})
     signed = [r for r in rows if r["status"] == "signed"]
     signed_only = {**inp.model_dump(mode="json"), "status": "signed"}   # nguồn của ô số (0097): đúng bộ lọc đang xem, chỉ đơn đã ký
     return ui.table(rows, [
@@ -872,7 +872,7 @@ def register() -> Module:
         measures={"count": Measure("Số đơn", "count(*)"), "value": Measure("Giá trị", "sum(t.amount_vnd)", "money"),
                   "fee": Measure("Phí", "sum(t.fee_vnd)", "money")},
         dates={"signed_on": "Ngày ký", "created_on": "Ngày mở"},
-        drill=DrillTo("orderdesk.list", dims={"line": "line", "status": "status"}, dates={"signed_on": ("signed_from", "signed_before")},
+        drill=DrillTo("orderdesk.list", dims={"line": "line", "status": "status"}, dates={"signed_on": ("signed_from", "signed_to")},
                       measures={"count": None, "value": "amount_vnd", "fee": "fee_vnd"}, base={"status": ""}),
     )
     _register_fee_papers()   # module góp ô phí + mẫu mặc định của gói

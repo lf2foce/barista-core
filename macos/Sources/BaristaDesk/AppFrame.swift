@@ -63,7 +63,7 @@ extension CardPage {
     })();
     """
 
-    /// Màu mép trên của khung: app tô tiếp lên vùng đồng hồ, pin.
+    /// Màu mép khung giáp phần máy chiếm: cầm dọc là mép trên (đồng hồ, pin), cầm ngang là mép bên (tai thỏ). App tô tiếp màu đó ra ngoài.
     var edge: Color?
     /// Nội dung của gói đã vào khung.
     private(set) var shown = false
@@ -72,13 +72,14 @@ extension CardPage {
           let last, due;
           const look = () => {
             due = 0;
-            let e = document.elementFromPoint(innerWidth / 2, 1), c = "";
+            const flat = innerWidth > innerHeight;
+            let e = flat ? document.elementFromPoint(1, innerHeight / 2) : document.elementFromPoint(innerWidth / 2, 1), c = "";
             for (; e; e = e.parentElement) { c = getComputedStyle(e).backgroundColor; if (!/^rgba.*, 0\\)$|transparent/.test(c)) break; }
             if (e && c !== last) webkit.messageHandlers.edge.postMessage(last = c);
           };
           const soon = () => { due ||= requestAnimationFrame(look); };
           new MutationObserver(soon).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
-          addEventListener("transitionend", soon); soon();
+          addEventListener("transitionend", soon); addEventListener("resize", soon); soon();
         }
         """
 
@@ -348,6 +349,22 @@ extension EnvironmentValues {
     @Entry var stageClose: (() -> Void)?
     /// Màn đó nằm trong khung làm việc: giữ lâu ✕ thì sang được thứ khác đang mở.
     @Entry var stageShelf = false
+    /// Đang là màn riêng phủ kín iPhone (``Desk.isPlace``) mà app tự vẽ: không thẻ bọc, các ô lọc của màn đi chung hàng công cụ của khối bên trong.
+    @Entry var inPlace = false
+    @Entry var screenChips: (() -> AnyView)?
+}
+
+/// Việc thêm mới của màn, khối bên trong đưa lên viên nút ở góc phải đầu màn.
+struct StageAdd: Equatable {
+    let owner: UUID
+    let label: String
+    let run: () -> Void
+    static func == (a: Self, b: Self) -> Bool { a.owner == b.owner && a.label == b.label }
+
+    struct Key: PreferenceKey {
+        static let defaultValue: StageAdd? = nil
+        static func reduce(value: inout StageAdd?, nextValue: () -> StageAdd?) { value = value ?? nextValue() }
+    }
 }
 
 /// Góc trên bên TRÁI của mọi màn iPhone, một chỗ cho một nút: vừa mở ra thì ✕ (cất cả màn), đã vào sâu hơn thì ‹ (lùi đúng một bước).

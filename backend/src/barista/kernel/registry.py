@@ -349,6 +349,17 @@ class Search:
 
 
 SEARCHES: dict[str, Search] = {}
+
+
+@dataclass(frozen=True)
+class Glance:
+    """SỐ LIỆU TRÊN Ô của một ứng dụng ở màn hình chính iPhone (``Module.glance``, 2.57): truy vấn không đầu vào trả ``ui.glance``."""
+    op: str
+    title: str
+    size: str
+
+
+GLANCES: dict[str, list[Glance]] = {}   # phân hệ → các số có thể hiện trên ô của nó, số đầu là mặc định
 # CHỨC DANH HIỆN TẠI theo người (``Module.titles``): truy vấn nội bộ trả ``{user_id: chức danh}`` tại hôm nay. Lõi chỉ dùng để GHI NHÃN người (màn chọn vai)
 # — không quyết quyền gì; gói khai tắt / không gói nào khai ⇒ nhãn suy từ vai + đội.
 TITLES: list[str] = []
@@ -1784,6 +1795,18 @@ class Module:
         def deco(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
             SEARCHES[key] = Search(key, label, rank, more)
             return self.query(name, resource=resource, title=f"Tìm nhanh: {label.lower()}", internal=True, agent="allow", family="search")(fn)
+        return deco
+
+    def glance(self, name: str, title: str, *, into: str, resource: str, size: str = "small") -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+        """SỐ LIỆU TRÊN Ô ở màn hình chính iPhone (2.57): ``async (ctx, inp: NoInput)`` trả ``ui.glance(...)``, chạy bằng quyền người xem nên ô chỉ hiện
+        số người đó được thấy. ``into``: phân hệ có ô này; khai nhiều số cho một phân hệ thì người dùng tự chọn số hiện. ``size``: cỡ hợp nhất khi mới
+        mở, "small" (vuông) hay "wide" (hết bề ngang)."""
+        if size not in ("small", "wide"):
+            raise ValueError(f"ô {self.key}.{name}: cỡ phải là small hoặc wide")
+
+        def deco(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+            GLANCES.setdefault(into, []).append(Glance(f"{self.key}.{name}", title, size))
+            return self.query(name, resource=resource, title=title, agent="deny")(fn)
         return deco
 
     def titles(self, *, resource: str) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:

@@ -746,6 +746,19 @@ class DueBetween(Input):
     mine: bool = True
 
 
+@m.glance("glance_mine", "Việc của tôi", into="work", resource="flow")
+async def glance_mine(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Việc giao cho tôi, đã tới lượt (cùng cách tính với "Việc của tôi")."""
+    t0 = today()
+    rows = await ctx.all("""SELECT t.title, t.due_on, count(*) OVER () AS n FROM flow.tasks t LEFT JOIN flow.cases c ON c.id = t.case_id LEFT JOIN flow.plans pl ON pl.id = t.plan_id
+                            WHERE """ + LIVE_TASK + """ AND t.status IN ('todo', 'doing', 'blocked') AND t.assignee_id = core.me()
+                              AND (t.plan_id IS NULL OR t.status <> 'todo' OR coalesce(t.start_on, t.due_on, %(t0)s) <= %(turn)s)
+                            ORDER BY t.due_on NULLS LAST, t.created_at LIMIT 3""", {"t0": t0, "turn": t0 + timedelta(days=TURN_DAYS)})
+    return ui.glance(rows[0]["n"] if rows else 0, label="Việc của tôi", rows=[
+        {"title": r["title"], "note": "" if not r["due_on"] else "hôm nay" if r["due_on"] == t0 else f"{r['due_on']:%d/%m}",
+         "tone": "bad" if r["due_on"] and r["due_on"] < t0 else ""} for r in rows])
+
+
 @m.query("due_between", resource="flow", title="Việc đến hạn trong khoảng ngày", agent="allow")
 async def due_between(ctx: Ctx, inp: DueBetween) -> list[dict[str, Any]]:
     """Cho lịch gộp (crm.agenda): việc chưa xong có hạn trong [since, until) — của tôi, hoặc mọi việc tôi được xem."""

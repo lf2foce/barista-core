@@ -11,6 +11,9 @@ export type Row = { id: string; values: Record<string, Json> };
 // ── manifest ──
 
 /** Dòng của ô chọn. `hint` = dòng phụ mờ dưới nhãn (SĐT, dự án, vai…) — thêm 1.61; thiếu ⇒ chỉ nhãn. */
+/** Nút đổi bộ lọc của màn ngay trong khối lưu ý (2.57); giá trị rỗng = bỏ ô lọc đó. */
+export type FilterPick = { title: string; set: Record<string, string> };
+
 export type Option = { value: string; label: string; hint?: string };
 
 export type FieldSpec = {
@@ -36,6 +39,8 @@ export type FieldSpec = {
   group?: string;
   /** Chữ mờ của ô trống — nói trống nghĩa là gì (vd "Hôm nay"); không có ⇒ "Tất cả". */
   placeholder?: string;
+  /** Ô ngày là đầu / cuối khoảng thời gian của màn (2.57) — `timeFields`. */
+  span?: "from" | "to";
   fields?: FieldSpec[]; // kind "rows": ô con của mỗi dòng (vd các việc của dự án: việc · người nhận · hạn)
 };
 
@@ -512,7 +517,7 @@ export type Block = (
   | { type: "steps"; title: string; steps: StepItem[] }
   | { type: "stages"; title: string; stages: Stage[] }
   | ({ type: "brief" } & Brief)
-  | { type: "callout"; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[] }
+  | { type: "callout"; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[]; picks?: FilterPick[] }
   | { type: "list"; title: string; items: ListItem[]; folded?: boolean; style?: "decide"; attach?: ListAttach }
   | { type: "headline"; parts: HeadlinePart[] }
   | ({ type: "flow" } & Flow)

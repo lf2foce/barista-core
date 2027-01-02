@@ -10,6 +10,8 @@ struct PhoneShell: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var canvasDetent: PresentationDetent = .large
+    @State private var flat = false      // iPhone cầm ngang
+    @State private var solo = false      // màn hình chỉ đủ cho một nơi làm việc: iPhone, cầm dọc hay ngang
     @State private var islandTrailing = Self.islandOnTrailing()   // cầm ngang: Dynamic Island đang ở mép phải
 
     /// Hướng máy: xoay ngang sang trái (đầu máy — camera — ở bên phải) ⇒ Island mép phải. Úp / ngửa / chưa rõ ⇒ theo hướng giao diện của cửa sổ.
@@ -35,7 +37,7 @@ struct PhoneShell: View {
                 // iPhone thường cầm ngang (03/12): cột menu dọc bên phải như iPhone gập, thay thanh tab nằm dưới cột chat
                 let phoneLandscape = !rail && verticalSizeClass == .compact && g.size.width >= Self.minWide
                 let wide = rail ? full >= Self.minWide : phoneLandscape || (sizeClass == .regular && g.size.width >= Self.minWide)
-                let _ = updateNarrow(!wide)
+                let _ = updateNarrow(!wide, flat: phoneLandscape)
                 if rail {
                     if wide {
                         PhoneRailShell(wide: true, width: full, railInset: inset, statusBottom: PhoneRail.statusBottom(g))
@@ -63,6 +65,9 @@ struct PhoneShell: View {
                 }
             }
         }
+        // nơi để làm việc (``Desk.activeIsPlace``) phủ kín màn. Gắn ngoài mọi cách xếp ngăn: xoay máy thì màn đang mở còn nguyên, không dựng lại
+        .fullScreenCover(isPresented: shown(place: true)) { PhoneCanvas().environment(desk) }
+        .onChange(of: flat && !desk.narrowShowsCanvas && desk.activeIsPlace, initial: true) { _, left in if left { desk.leavePlace() } }
         // giọng nói = MÀN RIÊNG (rà 25/11, theo tab "Trợ lý AI" của app Phê Nâu): không chung với lịch sử chat; Desk bật ``voiceMode`` qua ``present``.
         // Lớp phủ tự vẽ thay fullScreenCover (rà 25/11: trượt cả trang từ dưới lên thấy giật) ⇒ nền mờ dần vào, khối Siri nở từ nút sóng âm theo
         // nhịp lò xo như khối nổi của bản Mac.
@@ -99,17 +104,17 @@ struct PhoneShell: View {
         }
     }
 
-    /// Một ngăn: nơi để làm việc (``Desk.activeIsPlace``) phủ kín màn; còn lại Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
+    // mở là TOÀN MÀN (như app Phê Nâu — rà 01/12: nửa màn chỉ thấy đầu thẻ); kéo xuống nửa màn để vừa xem thẻ vừa chat
+    // đang ở màn giọng nói ⇒ không bật (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
+    private func shown(place: Bool) -> Binding<Bool> {
+        Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode && desk.activeIsPlace == place && (!place || solo) },
+                set: { if desk.activeIsPlace == place { desk.narrowShowsCanvas = $0 } })   // đổi từ thẻ sang màn riêng không phải là đóng
+    }
+
+    /// Một ngăn: Khung làm việc = SHEET gốc của iOS (như barista_bds `PhoneCanvas`, app Phê Nâu chép theo): nấc nửa màn ↔ toàn màn, thanh kéo, nửa
     /// màn vẫn bấm được chat phía sau (khối giọng nói, ô nhập). Rà iPhone 25/11: lớp phủ tự vẽ trước đây nặng và lạc chuẩn iOS.
     private func canvasSheet(_ content: some View) -> some View {
-        // đang ở màn giọng nói ⇒ không bật sheet (hai lớp phủ tranh nhau): thẻ trợ lý mở hiện ngay trong màn giọng nói
-        // mở là TOÀN MÀN (như app Phê Nâu — rà 01/12: nửa màn chỉ thấy đầu thẻ); kéo xuống nửa màn để vừa xem thẻ vừa chat
-        let shown = { (place: Bool) in
-            Binding(get: { desk.narrowShowsCanvas && !desk.voiceMode && desk.activeIsPlace == place },
-                    set: { if desk.activeIsPlace == place { desk.narrowShowsCanvas = $0 } })   // đổi từ thẻ sang màn riêng không phải là đóng
-        }
-        return content.fullScreenCover(isPresented: shown(true)) { PhoneCanvas().environment(desk) }
-        .sheet(isPresented: shown(false)) {
+        content.sheet(isPresented: shown(place: false)) {
             PhoneCanvas()
                 .environment(desk)
                 .presentationDetents([.medium, .large], selection: $canvasDetent)
@@ -118,8 +123,10 @@ struct PhoneShell: View {
         }
     }
 
-    private func updateNarrow(_ narrow: Bool) {
-        if desk.isNarrow != narrow { DispatchQueue.main.async { desk.isNarrow = narrow } }
+    private func updateNarrow(_ narrow: Bool, flat now: Bool) {
+        if desk.isNarrow != narrow || flat != now || solo != (narrow || now) {
+            DispatchQueue.main.async { desk.isNarrow = narrow; flat = now; solo = narrow || now }
+        }
     }
 }
 
@@ -142,36 +149,27 @@ struct PhoneToast: View {
 }
 
 /// Tab dưới đáy: Trợ lý · Việc · [hai chỗ ghim] · Tất cả (thay chính thanh bên — iPhone không có chỗ, ADR 0255).
-/// iPhone chỉ hiện 5 mục ở thanh dưới (thừa ⇒ iOS gom vào "More", thanh không cuộn được như web) ⇒ HAI chỗ ghim (anh Anh 25/11): "Tin nhắn" là một
-/// mục ghim sẵn, bỏ ghim được; còn lại là các phân hệ ghim GẦN NHẤT — ghim thêm thì phân hệ cũ hơn đứng đầu "Tất cả".
+/// iPhone chỉ hiện 5 mục ở thanh dưới (thừa ⇒ iOS gom vào "More") ⇒ hai chỗ giữa là của người dùng, chọn ở màn hình chính (``HomeLayout.dock``).
 private enum PhoneTab: Hashable {
     case rail(RailSection)
     case pinned(String)
     case all
 }
 
-/// Tin nhắn có nằm ở thanh dưới không — tuỳ chọn của người dùng trên máy này (chỉ là cách bày tab của iPhone; Mac luôn có cột Tin nhắn).
-let phoneMessagesPinnedKey = "phone.messagesPinned"
-private let phonePinSlots = 2
-
 private struct PhoneTabs: View {
     @Environment(Desk.self) private var desk
-    @AppStorage(phoneMessagesPinnedKey) private var messagesPinned = true
     @State private var local: PhoneTab?   // tab không phải ``RailSection`` (Mac không có): phân hệ ghim / "Tất cả"
     @State private var inThread = false     // đang mở một cuộc trò chuyện ⇒ cất thanh, ô soạn nằm ở đáy (như thanh tab hệ thống trước đây)
     @State private var keyboardUp = false   // bàn phím lên ⇒ cất thanh dưới, ô nhập nằm sát bàn phím
     @AppStorage(phoneRailHiddenKey) private var menuHidden = false   // ☰ ở đầu khung chat ẩn thanh tab (như web ẩn thanh bên)
 
-    /// Tin nhắn hiện ở thanh dưới khi được ghim, hoặc khi đang mở nó (từ "Tất cả" / thông báo đẩy) — lúc đó nó tạm lấy một chỗ ghim.
-    private var showsMessages: Bool { messagesPinned || desk.section == .messages }
-
-    /// Các phân hệ ghim gần nhất vừa chỗ còn lại (server trả theo thứ tự ghim) — không có thì phân hệ mang cờ ghim (vd phân hệ theo vai).
-    private var pinnedSpaces: [Workspace] {
-        let spaces = desk.manifest?.workspaces ?? []
-        let byPin = (desk.manifest?.rail?.pinned ?? []).compactMap { k in spaces.first { $0.key == k } }
-        let all = byPin.isEmpty ? spaces.filter { $0.pinned == true } : byPin
-        return Array(all.suffix(phonePinSlots - (showsMessages ? 1 : 0)))
+    /// Ứng dụng ở hai chỗ giữa. Mở Tin nhắn từ nơi khác (thông báo đẩy, màn hình chính) khi nó không ở thanh dưới ⇒ nó tạm lấy chỗ cuối.
+    private var dock: [String] {
+        let mine = desk.manifest?.home?.dock ?? [HomeLayout.messages]
+        return desk.section != .messages || mine.contains(HomeLayout.messages) ? mine : mine.prefix(HomeLayout.dockSlots - 1) + [HomeLayout.messages]
     }
+    private var showsMessages: Bool { dock.contains(HomeLayout.messages) }
+    private var pinnedSpaces: [Workspace] { dock.compactMap { k in desk.manifest?.workspaces.first { $0.key == k } } }
 
     /// Phân hệ (``.workspace``) chỉ có trên thanh bên trái của Mac; trên iPhone mở qua khung làm việc ⇒ coi như đang ở trợ lý.
     /// Có nơi khác đổi mục (thông báo đẩy mở Tin nhắn…) thì rời tab riêng của iPhone.
@@ -184,7 +182,7 @@ private struct PhoneTabs: View {
             if case .workspace = desk.section { return .rail(.assistant) }
             return .rail(desk.section)
         }, set: { t in
-            if case .pinned(let k) = t, let w = pinnedSpaces.first(where: { $0.key == k }), w.screens.count == 1 { return desk.open(.screen(w.screens[0]), show: true) }   // một màn: mở luôn
+            if case .pinned(let k) = t, let w = pinnedSpaces.first(where: { $0.key == k }), let s = w.direct { return desk.open(.screen(s), show: true) }
             if case .rail(let s) = t { local = nil; desk.section = s } else { local = t }
         })
     }
@@ -213,8 +211,10 @@ private struct PhoneTabs: View {
         let unread = desk.unread + (desk.talk?.unread ?? 0)
         var r = [PhoneBarItem(tab: .rail(.assistant), title: "Trợ lý", symbol: "sparkles", badge: 0),
                  PhoneBarItem(tab: .rail(.desk), title: "Việc", symbol: "checklist", badge: desk.deskPage?.count ?? 0)]
-        if showsMessages { r.append(PhoneBarItem(tab: .rail(.messages), title: "Tin nhắn", symbol: "bubble.left.and.bubble.right", badge: unread)) }
-        r += pinnedSpaces.map { PhoneBarItem(tab: .pinned($0.key), title: $0.title, symbol: SymbolMap.name($0.icon), badge: 0) }
+        for k in dock {
+            if k == HomeLayout.messages { r.append(PhoneBarItem(tab: .rail(.messages), title: "Tin nhắn", symbol: "bubble.left.and.bubble.right", badge: unread)) }
+            if let w = pinnedSpaces.first(where: { $0.key == k }) { r.append(PhoneBarItem(tab: .pinned(k), title: w.title, symbol: SymbolMap.name(w.icon), badge: 0)) }
+        }
         r.append(PhoneBarItem(tab: .all, title: "Tất cả", symbol: "square.grid.2x2", badge: showsMessages ? 0 : unread))   // Tin nhắn bỏ ghim ⇒ số dồn về đây
         return r
     }
@@ -231,9 +231,9 @@ private struct PhoneTabs: View {
                 Tab(value: PhoneTab.rail(.messages)) { stackPage(menuHideable(PhoneMessages())) }
             }
             ForEach(pinnedSpaces, id: \.key) { w in
-                Tab(value: PhoneTab.pinned(w.key)) { stackPage(menuHideable(PhoneWorkspaceTab(ws: w))) }
+                Tab(value: PhoneTab.pinned(w.key)) { stackPage(menuHideable(NavigationStack { PhoneScreens(ws: w) })) }
             }
-            Tab(value: PhoneTab.all) { stackPage(menuHideable(PhoneAllItems(tabHeader: true))) }
+            Tab(value: PhoneTab.all) { stackPage(menuHideable(PhoneHome())) }
         }
         .background(Color.canvas.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -392,29 +392,6 @@ private struct WaterDrop: ViewModifier {
     private func plain(_ content: Content) -> some View { content.background(Capsule().fill(Color.primary.opacity(0.11))) }
 }
 
-/// Tab của phân hệ đã ghim: các màn của phân hệ đó (đúng quyền người xem), bấm ⇒ khung làm việc trượt lên. Bỏ ghim ở đầu tab.
-struct PhoneWorkspaceTab: View {
-    @Environment(Desk.self) private var desk
-    let ws: Workspace
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                let item = desk.rail.all.first { $0.ws.key == ws.key }
-                PhoneTabHeader(title: ws.title, subtitle: "\(ws.screens.count) màn", hasActions: item != nil) {
-                    if let item {
-                        Button { Task { await desk.togglePin(item) } } label: { PhoneHeaderGlyph(symbol: item.pinned ? "pin.slash" : "pin") }
-                            .buttonStyle(.plain).accessibilityLabel(item.pinned ? "Bỏ ghim ứng dụng" : "Ghim ứng dụng")
-                    }
-                }
-                List { ForEach(ws.screens) { PhoneScreenRow(screen: $0, workspace: ws.key) } }
-            }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .toolbarVisibility(.hidden, for: .navigationBar)
-        }
-    }
-}
-
 /// Một màn trong danh sách ("Tất cả", tab phân hệ ghim): ô biểu tượng + tên (+ nhóm). Bấm ⇒ mở ở khung làm việc.
 /// Luật ghim (anh Anh 25/11): ghim MÀN (menu con) ⇒ hàng ô nhanh của Khung làm việc; ghim PHÂN HỆ (menu chính) ⇒ thanh dưới / thanh bên.
 struct PhoneScreenRow: View {
@@ -448,127 +425,6 @@ struct PhoneScreenRow: View {
                 Label(pinned ? "Bỏ ghim" : "Ghim vào Khung làm việc", systemImage: pinned ? "pin.slash" : "pin")
             }
             .tint(pinned ? .gray : .accent)
-        }
-    }
-}
-
-// MARK: - Tất cả
-
-/// Tab "Tất cả" (rà iPhone 25/11): mọi màn theo phân hệ — đúng quyền người xem, cùng luật với thanh bên của Mac (``RailLayout``): phân hệ theo vai
-/// + đã ghim lên đầu, mọi phân hệ khác gấp trong "Tất cả mục" có nút ghim / bỏ ghim. Bấm một màn ⇒ khung làm việc trượt lên.
-struct PhoneAllItems: View {
-    @Environment(Desk.self) private var desk
-    @Environment(\.phoneBarInset) private var barInset
-    @State private var searching = false
-    var tabHeader = false   // là tab dưới ⇒ đầu khung chung; trong tờ / cột bên khi cầm ngang ⇒ thanh tiêu đề hệ thống như cũ
-
-    var body: some View {
-        let layout = desk.rail
-        NavigationStack {
-            VStack(spacing: 0) {
-            if tabHeader {
-                PhoneTabHeader(title: "Tất cả", subtitle: "Mọi ứng dụng bạn được xem", hasActions: false) { EmptyView() }
-            }
-            List {
-                    // rà 25/11: "Tất cả" chỉ còn MỘT danh sách — Tin nhắn + mọi phân hệ (gấp / mở xem màn, ghim / bỏ ghim). Màn theo vai đã ở
-                    // thanh dưới / Khung làm việc, phiếu duyệt ở ô nhanh của Khung làm việc ⇒ không lặp ở đây.
-                    Section("Tất cả mục") {
-                        PhoneMessagesRow()
-                        ForEach(layout.all) { i in
-                            if i.ws.screens.count == 1, let only = i.ws.screens.first {   // một màn duy nhất: bấm là mở, không xổ ra thêm một dòng trùng tên
-                                moduleLabel(i) { desk.open(.screen(only), show: true) }
-                            } else {
-                                DisclosureGroup {
-                                    if i.ws.key == "settings" {
-                                        let groups = i.ws.screens.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
-                                        ForEach(groups, id: \.self) { group in
-                                            DisclosureGroup(group) {
-                                                ForEach(i.ws.screens.filter { $0.group == group }) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
-                                            }
-                                        }
-                                    } else {
-                                        ForEach(i.ws.screens) { PhoneScreenRow(screen: $0, workspace: i.ws.key) }
-                                    }
-                                } label: {
-                                    moduleLabel(i)
-                                }
-                            }
-                        }
-                    }
-            }
-            }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("Tất cả")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(tabHeader ? .hidden : .automatic, for: .navigationBar)
-            // ô tìm ở ĐÁY, ngay trên thanh menu (vừa tầm ngón cái). Tự vẽ: thanh tab hệ thống ẩn thì ``searchable`` vẫn đứng ở đầu trang
-            .modifier(FloatingBottom { searchField.padding(.bottom, barInset) })
-        }
-    }
-
-    private func moduleLabel(_ i: RailLayout.Item, open: (() -> Void)? = nil) -> some View {
-        let name = HStack(spacing: 12) {
-            IconTile(symbol: i.ws.icon, tint: i.ws.screens.first?.tintColor ?? .accent, size: 30)
-            Text(i.ws.title).font(.t16).foregroundStyle(Color.primary).lineLimit(1)
-            Spacer(minLength: 8)
-        }
-        return HStack(spacing: 12) {
-            if let open { Button(action: open) { name.contentShape(Rectangle()) }.buttonStyle(.plain) } else { name }
-            Button { Task { await desk.togglePin(i) } } label: {
-                Image(systemName: i.pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(i.pinned ? Color.accent : Color.secondary)
-                    .frame(width: 40, height: 36)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(i.pinned ? "Bỏ ghim \(i.ws.title)" : "Ghim \(i.ws.title) xuống thanh dưới")
-        }
-    }
-
-    private var searchField: some View {
-        Button { searching = true } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                Text("Tìm màn, khách, giao dịch…").font(.t14).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 46).contentShape(Capsule())
-        }
-        .buttonStyle(.plain).modifier(PhoneGlass(shape: Capsule()))
-        .padding(.horizontal, 16).padding(.bottom, 6)
-        .sheet(isPresented: $searching) { PhoneSearch() }
-    }
-}
-
-/// Dòng "Tin nhắn" đầu "Tất cả": bấm ⇒ mở Tin nhắn (tạm lên thanh dưới nếu đã bỏ ghim); nút ghim ⇒ giữ / bỏ Tin nhắn ở thanh dưới.
-private struct PhoneMessagesRow: View {
-    @Environment(Desk.self) private var desk
-    @AppStorage(phoneMessagesPinnedKey) private var pinned = true
-
-    var body: some View {
-        let unread = desk.unread + (desk.talk?.unread ?? 0)
-        HStack(spacing: 12) {
-            Button { desk.section = .messages } label: {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "bubble.left.and.bubble.right", tint: .accent, size: 30)
-                    Text("Tin nhắn").font(.t16).foregroundStyle(Color.primary).lineLimit(1)
-                    Spacer(minLength: 8)
-                    if unread > 0 {
-                        Text("\(unread)").font(.t12m).monospacedDigit().foregroundStyle(.white)
-                            .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(Capsule().fill(Color.bad))
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Button { withAnimation(.snappy) { pinned.toggle() } } label: {
-                Image(systemName: pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(pinned ? Color.accent : Color.secondary)
-                    .frame(width: 40, height: 36)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(pinned ? "Bỏ ghim Tin nhắn khỏi thanh dưới" : "Ghim Tin nhắn xuống thanh dưới")
         }
     }
 }
@@ -652,6 +508,8 @@ struct PhoneVoice: View {
 struct PhoneCanvas: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
+    @State private var add: StageAdd?
+    @State private var beside: OpenRequest?
 
     /// Phân hệ chứa màn đang mở (nil: thẻ trợ lý / trình tạo app).
     private var module: Workspace? {
@@ -663,39 +521,77 @@ struct PhoneCanvas: View {
         if desk.builder == nil, let hero = desk.active, desk.fills(hero) {
             CardFrame(item: hero, headless: true, bare: true).id(hero.id).environment(\.stageClose, { dismiss() }).environment(\.stageShelf, true)
                 .background(Color.surface.ignoresSafeArea())
-        } else { framed }
+        } else if let hero = desk.active, desk.activeIsPlace { place(hero) } else { framed }
+    }
+
+    /// Màn riêng mà app tự vẽ (Lịch): đầu màn một hàng rồi tới nội dung, không thẻ bọc, không hàng màn. Màn khác của phân hệ (thường là phần cài đặt)
+    /// nằm trong "…" và mở chồng lên, đóng lại là về đúng chỗ đang xem.
+    private func place(_ hero: CanvasItem) -> some View {
+        VStack(spacing: 0) {
+            topBar(heading) {
+                if let add { Button { add.run() } label: { Image(systemName: "plus") }.accessibilityLabel(add.label) }
+                menu(siblings: module?.screens.filter { $0.key != spec?.key && $0.tab_of == nil } ?? [])
+            }
+            CardFrame(item: hero, headless: true, bare: true).id(hero.id).environment(\.inPlace, true)
+                .contentMargins(.bottom, 34, for: .scrollContent)   // cuộn ra sát mép dưới máy, dòng cuối vẫn kéo lên được khỏi vạch
+                .padding(.bottom, -CardFrame.pad).ignoresSafeArea(.container, edges: .bottom)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.surface.ignoresSafeArea())
+        .onPreferenceChange(StageAdd.Key.self) { a in MainActor.assumeIsolated { add = a } }
+        .sheet(item: $beside) { OpenSheet(api: desk.api, request: $0) }
+    }
+
+    private var spec: ScreenSpec? { if case .screen(let s)? = desk.active { s } else { nil } }
+
+    /// ✕, tên, việc cần làm.
+    private func topBar(_ title: String, @ViewBuilder actions: @escaping () -> some View) -> some View {
+        HStack(spacing: 12) {
+            LeadButton().environment(\.stageClose, { dismiss() })
+            Text(title).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            StageActions(content: actions)
+        }
+        .padding(.horizontal, 12).padding(.top, 10)
+    }
+
+    private func menu(siblings: [ScreenSpec] = []) -> some View {
+        SwiftUI.Menu {
+            if desk.activeScreenMenu.isEmpty {
+                Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
+            } else {
+                ForEach(desk.activeScreenMenu) { a in Button(a.title, role: a.destructive ? .destructive : nil) { a.run() } }
+            }
+            if !siblings.isEmpty {
+                Section {
+                    ForEach(siblings) { s in
+                        Button(s.title, systemImage: SymbolMap.name(s.icon)) {
+                            if s.full_frame == true { desk.open(.screen(s), show: true) } else { beside = OpenRequest(title: s.title, query: s.query, input: s.input ?? [:]) }
+                        }
+                    }
+                }
+            }
+            if desk.canvas.count > 1 {
+                Section("Đã mở") {
+                    ForEach(desk.canvas) { c in
+                        Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
+                            Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
+                        }
+                    }
+                }
+                Button("Đóng các thẻ khác", systemImage: "xmark.square", role: .destructive) {
+                    withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }
+                }
+            }
+        } label: { Image(systemName: "ellipsis").foregroundStyle(Color.primary) }
+        .menuIndicator(.hidden).accessibilityLabel("Thêm")
     }
 
     private var framed: some View {
         let ws = module
         return VStack(spacing: 10) {
             // Đầu khung: ✕ (thẻ vẫn còn trong "Đã mở"), tên phân hệ, "…"; ngay dưới là hàng màn cuộn ngang
-            HStack(spacing: 12) {
-                LeadButton().environment(\.stageClose, { dismiss() })
-                Text(ws?.title ?? heading).font(.t20).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
-                StageActions { SwiftUI.Menu {
-                    if desk.activeScreenMenu.isEmpty {
-                        Button("Tải lại", systemImage: "arrow.clockwise") { desk.canvasRev += 1 }
-                    } else {
-                        ForEach(desk.activeScreenMenu) { a in Button(a.title, role: a.destructive ? .destructive : nil) { a.run() } }
-                    }
-                    if desk.canvas.count > 1 {
-                        Section("Đã mở") {
-                            ForEach(desk.canvas) { c in
-                                Button { withAnimation(.snappy) { desk.activeId = c.id } } label: {
-                                    Label(c.title, systemImage: c.id == desk.activeId ? "checkmark" : SymbolMap.name(c.style.symbol))
-                                }
-                            }
-                        }
-                        Button("Đóng các thẻ khác", systemImage: "xmark.square", role: .destructive) {
-                            withAnimation(.snappy) { for c in desk.canvas where c.id != desk.activeId { desk.close(c.id) } }
-                        }
-                    }
-                } label: { Image(systemName: "ellipsis").foregroundStyle(Color.primary) }
-                .menuIndicator(.hidden).accessibilityLabel("Thêm") }
-            }
-            .padding(.horizontal, 12).padding(.top, 14)
+            topBar(ws?.title ?? heading) { menu() }.padding(.top, 4)
 
             if desk.builder == nil { screenStrip(ws) }
 

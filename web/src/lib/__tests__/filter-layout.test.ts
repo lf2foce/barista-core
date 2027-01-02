@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chipText, choices, cleared, isActive, isFlat, isShown, offered, picked, splitFilters, unsaid, withRange } from "@/lib/filter-layout";
+import { byDays, byPeriod, chipText, choices, cleared, isActive, isFlat, isShown, isTime, picked, splitFilters, timeChoices, timeFields, timeText, unsaid } from "@/lib/filter-layout";
 import type { FieldSpec } from "@/lib/types";
 
 const f = (key: string, extra: Partial<FieldSpec> = {}) => ({ key, label: key, kind: "text", required: false, help: "", hidden: false, ...extra }) as FieldSpec;
@@ -73,15 +73,31 @@ describe("bày bộ lọc: từ ba điều kiện trở lên thì gom vào một
     expect(isFlat(f("so"))).toBe(false);
   });
 
-  it("ô ngày đi theo 'Khoảng ngày': chỉ bày khi chọn, đổi kỳ khác thì bỏ ngày", () => {
-    const fs = [f("ky", { default: "month", options: [{ value: "month", label: "Tháng này" }, { value: "custom", label: "Khoảng ngày" }] }), f("tu", { kind: "date" }), f("den", { kind: "date" }), f("da")];
-    expect(keys(offered(fs, { ky: "month" }))).toEqual(["ky", "da"]);
-    expect(keys(offered(fs, { ky: "custom" }))).toEqual(["ky", "tu", "den", "da"]);
-    expect(keys(offered(fs, { ky: "month", tu: "2026-01-01" }))).toEqual(["ky", "tu", "da"]);
-    expect(withRange(fs, { ky: "month" })).toEqual({ ky: "month", tu: undefined, den: undefined });
-    expect(withRange(fs, { ky: "custom" })).toEqual({ ky: "custom" });
-    expect(withRange(fs, { da: "x" })).toEqual({ da: "x" });
-    expect(keys(offered([f("tu", { kind: "date" })], {}))).toEqual(["tu"]);
+  const days = [f("tu", { kind: "date", span: "from", placeholder: "Đầu năm" }), f("den", { kind: "date", span: "to", placeholder: "Hôm nay" })];
+  const ky = f("ky", { default: "month", options: [{ value: "month", label: "Tháng này" }, { value: "custom", label: "Khoảng ngày" }] });
+
+  it("kỳ và hai ô ngày là một nút; chọn kỳ có sẵn thì bỏ ngày", () => {
+    const t = timeFields([ky, ...days, f("da")])!;
+    expect([ky, ...days, f("da")].filter((x) => !isTime(t, x)).map((x) => x.key)).toEqual(["da"]);
+    expect(timeText(t, {})).toBe("Tháng này");
+    expect(timeText(t, { ky: "custom", tu: "2026-11-01", den: "2026-12-15" })).toBe("01/11/2026 – 15/12/2026");
+    expect(timeText(t, { ky: "custom", tu: "2026-11-01" })).toBe("01/11/2026 – Hôm nay");
+    expect(byPeriod(t, "month")).toEqual({ ky: "month", tu: undefined, den: undefined });
+    expect(byDays(t, "2026-11-01")).toEqual({ ky: "custom", tu: "2026-11-01", den: undefined });
+    expect(timeChoices(t, {}).map((c) => [c.label, c.on])).toEqual([["Tháng này", true]]);
+    expect(timeFields([f("ngay", { kind: "date" })])).toBeNull();
+  });
+
+  it("màn chỉ có hai ô ngày: có sẵn vài khoảng hay dùng", () => {
+    const t = timeFields(days)!, c = timeChoices(t, { tu: "2026-12-01", den: "2026-12-31" }, new Date(2027, 0, 2));
+    expect(c.map((x) => x.label)).toEqual(["Đầu năm – Hôm nay", "Tháng này", "Tháng trước", "Quý này", "Năm nay"]);
+    expect(c.filter((x) => x.on).map((x) => x.label)).toEqual(["Tháng trước"]);
+    expect(c[3].next).toEqual({ tu: "2027-01-01", den: "2027-03-31" });
+  });
+
+  it("nút thời gian chiếm một chỗ: còn một điều kiện thì đứng cạnh, từ hai thì vào nút", () => {
+    expect(keys(splitFilters([f("a")], false, true).inline)).toEqual(["a"]);
+    expect(keys(splitFilters([f("a"), f("b")], false, true).more)).toEqual(["a", "b"]);
   });
 
   it("giá trị gửi lên: ô số gửi số, ô trống bỏ điều kiện, có mặc định thì gửi rỗng để ghi đè", () => {

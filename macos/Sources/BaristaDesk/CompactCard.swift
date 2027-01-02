@@ -42,8 +42,8 @@ struct CompactCard: View {
         var out: [LiteNote] = []
         for block in c.blocks {
             switch block {
-            case .callout(let tone, let title, let text, let facts, let draft, let actions):
-                guard actions.isEmpty, draft.isEmpty, facts.isEmpty, !title.isEmpty else { return nil }
+            case .callout(let tone, let title, let text, let facts, let draft, let actions, let picks):
+                guard actions.isEmpty, picks.isEmpty, draft.isEmpty, facts.isEmpty, !title.isEmpty else { return nil }
                 out.append(LiteNote(id: out.count, title: title, detail: text, tone: tone, badge: "", open: nil))
             case .list(_, let items, _):
                 for i in items {

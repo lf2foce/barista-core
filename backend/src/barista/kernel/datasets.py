@@ -77,7 +77,7 @@ class Ratio:
 
 @dataclass(frozen=True)
 class DrillTo:
-    """Mở ra các dòng gốc: ``query`` (bảng danh sách của module), ``dims`` chiều → trường lọc, ``dates`` ngày → (trường từ, trường trước),
+    """Mở ra các dòng gốc: ``query`` (bảng danh sách của module), ``dims`` chiều → trường lọc, ``dates`` ngày → (trường từ, trường đến — tính cả ngày đó),
     ``measures`` chỉ số → cột cộng của bảng (None = đếm dòng), ``base`` bộ lọc cố định (vd trạng thái "tất cả")."""
     query: str
     dims: dict[str, str] = field(default_factory=dict)
@@ -364,5 +364,5 @@ def _drill(ds: Dataset, inp: DatasetIn, dcol: str, measure: str) -> dict[str, An
         if dcol not in d.dates:
             return None
         lo, hi = d.dates[dcol]
-        out[lo], out[hi] = inp.date_from, inp.date_before
+        out[lo], out[hi] = inp.date_from, inp.date_before and inp.date_before - dt.timedelta(days=1)
     return ui.drill(d.query, out, sum=d.measures[measure])

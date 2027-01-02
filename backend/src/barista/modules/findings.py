@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from barista.api import Ctx, Day, Input, Invalid, Module, Pack, Screen, Workspace, can_run, field, money, today, ui
+from barista.api import Ctx, Day, Input, Invalid, Module, Pack, PeriodInput, Screen, Workspace, can_run, field, money, today, ui
 from barista.api import findings as fd
 from barista.api.brochure import data as bro_data
 from barista.api.brochure import heading as bro_heading
@@ -32,15 +32,16 @@ m = Module("findings", "Barista phát hiện được gì", pack="findings", res
 
 BRIEF_KIND = "parallel_report"
 PERIODS = {"since_start": "Từ khi bắt đầu chạy song song", "last_7": "7 ngày qua", "last_30": "30 ngày qua", "this_month": "Tháng này", "last_month": "Tháng trước"}
+RANGE = {**PERIODS, "custom": "Khoảng ngày"}
 GROUP_ORDER = ("money", "leads", "fairness", "process")
 MAX_SPAN_DAYS = 400
 ROWS_IN_EXPORT = 12
 
 
-class PeriodIn(Input):
-    period: Literal["since_start", "last_7", "last_30", "this_month", "last_month"] = field("Kỳ", "since_start", options=PERIODS)
-    date_from: Day | None = field("Từ ngày", None, help="Chọn khoảng ngày riêng — thay cho ô Kỳ")
-    date_to: Day | None = field("Đến ngày", None, help="Trống = hôm nay")
+class PeriodIn(PeriodInput):
+    period: Literal["since_start", "last_7", "last_30", "this_month", "last_month", "custom"] = field("Kỳ", "since_start", options=RANGE)
+    date_from: Day | None = field("Từ ngày", None, placeholder="30 ngày trước", span="from")
+    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay", span="to")
 
 
 class WindowIn(Input):
@@ -60,7 +61,7 @@ async def _first_day(ctx: Ctx) -> date | None:
 
 async def resolve(ctx: Ctx, period: str, d_from: date | None, d_to: date | None) -> tuple[date, date]:
     t = today()
-    if d_from or d_to:
+    if period == "custom":
         f, e = d_from or (d_to or t) - timedelta(days=29), d_to or t
     elif period == "last_7":
         f, e = t - timedelta(days=6), t

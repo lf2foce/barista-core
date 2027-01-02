@@ -13,9 +13,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 
 class Input(BaseModel):
@@ -207,6 +207,7 @@ def field(
     group: str = "",
     placeholder: str = "",
     primary: bool = False,
+    span: Literal["", "from", "to"] = "",
 ) -> Any:
     """Khai một trường: nhãn (cũng là tiêu đề cột Excel), loại hiển thị, lựa chọn, ví dụ cho mẫu Excel.
     ``audit=False``: nội dung không chép vào nhật ký thao tác (chỉ ghi cỡ + sha256) — file / ảnh mà quyền đọc thuộc nơi khác.
@@ -223,12 +224,14 @@ def field(
     ``group``: nhóm GẤP LẠI của form / bộ lọc (vd "Thêm điều kiện") — ô cùng nhóm nằm sau một nút bấm mở ra, ô không khai nhóm luôn hiện; chỉ thay
     cách bày, không đổi cách kiểm dữ liệu. ``placeholder``: chữ mờ trong ô trống nói trống nghĩa là gì (vd "Hôm nay") — thay chữ chung "Tất cả".
     ``primary``: ô lọc CHÍNH của màn (kỳ / dự án / trạng thái / tìm — rà bố cục 18/11/2026): luôn nằm ngoài, cạnh tên màn; ô còn lại gom vào nút
-    "Bộ lọc". Màn không khai ô chính nào ⇒ ``workspaces`` coi 2 ô đầu không thuộc nhóm gấp là chính. Chỉ thay cách bày."""
+    "Bộ lọc". Màn không khai ô chính nào ⇒ ``workspaces`` coi 2 ô đầu không thuộc nhóm gấp là chính. Chỉ thay cách bày.
+    ``span`` (2.57): ô ngày là ĐẦU ("from") / CUỐI ("to", tính cả ngày đó) của khoảng thời gian màn đang xem ⇒ app gộp hai ô với ô Kỳ của màn (ô chọn có
+    lựa chọn "custom", nếu có) thành MỘT chỗ chọn thời gian. Có ô Kỳ thì đầu vào kế thừa ``PeriodInput``."""
     assert agent or default is not ..., "trường agent=False cần giá trị mặc định"
     assert kind is None or kind in KINDS, kind
     ui = {"kind": kind, "options": options, "options_query": options_query, "options_with": list(options_with) or None, "options_args": dict(options_args) if options_args else None, "example": example,
           "hidden": hidden or None, "aliases": list(aliases) or None, "group": group or None, "placeholder": placeholder or None,
-          "primary": primary or None}
+          "primary": primary or None, "span": span or None}
     return Field(
         default,
         title=label,
@@ -252,6 +255,33 @@ def validator_kind(metadata: list[Any]) -> str | None:
         if isinstance(m, BeforeValidator) and (k := _VALIDATOR_KIND.get(m.func)):  # type: ignore[arg-type]
             return k
     return None
+
+
+def spans(model: type[BaseModel]) -> dict[str, str]:
+    """Khoảng thời gian của đầu vào: {"from": ô, "to": ô, "pick": ô Kỳ có lựa chọn "custom"} — chỉ gồm phần có khai."""
+    out: dict[str, str] = {}
+    for key, f in model.model_fields.items():
+        ui: Any = f.json_schema_extra.get("ui") if isinstance(f.json_schema_extra, dict) else None
+        if isinstance(ui, dict) and ui.get("span"):
+            out[str(ui["span"])] = key
+        elif isinstance(ui, dict) and "custom" in (ui.get("options") or {}):
+            out["pick"] = key
+    return out
+
+
+class PeriodInput(Input):
+    """Ô Kỳ đi kèm khoảng ngày riêng (``field(span=)``). Một luật: có ngày ⇒ kỳ LÀ "custom". Người gửi chỉ điền ngày (trợ lý, link từ con số) vẫn đúng, và
+    không bao giờ có kỳ ghi một đằng, số tính một nẻo."""
+
+    @model_validator(mode="after")
+    def _dates_are_the_period(self) -> Self:
+        at = spans(type(self))
+        lo, hi = getattr(self, at["from"]), getattr(self, at["to"])
+        if lo and hi and hi < lo:
+            raise ValueError("Đến ngày phải sau từ ngày")
+        if (lo or hi) and "pick" in at:
+            setattr(self, at["pick"], "custom")
+        return self
 
 
 class MetricIn(Input):

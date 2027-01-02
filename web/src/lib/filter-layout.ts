@@ -1,3 +1,4 @@
+import { iso, today } from "@/lib/dates";
 import { cell, compactMoney, text, toNumber } from "@/lib/format";
 import { allowsEmpty } from "@/lib/remembered-filters";
 import type { FieldSpec, Json, Option } from "@/lib/types";
@@ -13,9 +14,9 @@ export const INLINE_MAX = 2;
 
 export const isSearch = (f: FieldSpec) => f.kind === "text" && (f.key === "q" || f.label.startsWith("Tìm"));
 
-/** Thứ tự ở mọi màn: ô tìm, rồi điều kiện lọc. `phone`: màn hẹp chỉ đủ một hàng ⇒ có ô tìm thì mọi điều kiện khác vào nút "Bộ lọc"; không có ô tìm thì một điều kiện đứng ngoài. */
-export function splitFilters(fields: FieldSpec[], phone = false): { inline: FieldSpec[]; more: FieldSpec[] } {
-  const max = !phone ? INLINE_MAX : fields.some(isSearch) ? 0 : 1;
+/** Thứ tự ở mọi màn: ô tìm, rồi điều kiện lọc. `phone`: màn hẹp chỉ đủ một hàng ⇒ có ô tìm thì mọi điều kiện khác vào nút "Bộ lọc"; không có ô tìm thì một điều kiện đứng ngoài. `time`: nút thời gian đã chiếm một chỗ. */
+export function splitFilters(fields: FieldSpec[], phone = false, time = false): { inline: FieldSpec[]; more: FieldSpec[] } {
+  const max = Math.max(0, (!phone ? INLINE_MAX : fields.some(isSearch) ? 0 : 1) - (time ? 1 : 0));
   const out = fields.filter((f) => !isSearch(f)).length > max ? isSearch : (f: FieldSpec) => !f.group;
   const inline = fields.filter(out);
   return { inline: [...inline.filter(isSearch), ...inline.filter((f) => !isSearch(f))], more: fields.filter((f) => !out(f)) };
@@ -74,19 +75,43 @@ export function picked(f: FieldSpec, v: string): Json | undefined {
 export const isFlat = (f: FieldSpec, options?: Option[]): options is Option[] =>
   !!options && options.filter((o) => o.value !== "").length <= (f.options_query ? FLAT_DATA : FLAT_FIXED);
 
-/** Ô kỳ có lựa chọn "Khoảng ngày" (`custom`): hai ô ngày là phần nối dài của nó. */
-const rangeField = (fields: FieldSpec[]) => fields.find((f) => f.options?.some((o) => o.value === "custom"));
+/** Khoảng thời gian của màn: ô Kỳ nếu có, và hai ô ngày (`span`). Vẽ thành MỘT nút, luôn đứng ngoài. */
+export type TimeFields = { pick?: FieldSpec; from: FieldSpec; to: FieldSpec };
 
-/** Ô ngày chỉ bày khi kỳ là "Khoảng ngày" (hoặc đang có giá trị) — bày sẵn thì người ta điền một ngày mà số không đổi. */
-export function offered(fields: FieldSpec[], values: Record<string, Json | undefined>): FieldSpec[] {
-  const range = rangeField(fields);
-  if (!range || text(values[range.key]) === "custom") return fields;
-  return fields.filter((f) => f.kind !== "date" || !empty(values[f.key]));
+type Values = Record<string, Json | undefined>;
+
+export function timeFields(fields: FieldSpec[]): TimeFields | null {
+  const from = fields.find((f) => f.span === "from"), to = fields.find((f) => f.span === "to");
+  return from && to ? { pick: fields.find((f) => f.options?.some((o) => o.value === "custom")), from, to } : null;
 }
 
-/** Đổi sang kỳ có sẵn ⇒ bỏ hai ngày đang điền, không thì server vẫn tính theo khoảng ngày cũ. */
-export function withRange(fields: FieldSpec[], next: Record<string, Json | undefined>): Record<string, Json | undefined> {
-  const range = rangeField(fields);
-  if (!range || !(range.key in next) || next[range.key] === "custom") return next;
-  return { ...Object.fromEntries(fields.filter((f) => f.kind === "date").map((f) => [f.key, undefined])), ...next };
+export const isTime = (t: TimeFields | null, f: FieldSpec) => !!t && [t.pick?.key, t.from.key, t.to.key].includes(f.key);
+
+const period = (t: TimeFields, v: Values) => (t.pick ? text(v[t.pick.key] ?? t.pick.default ?? "") : "");
+
+/** Đang xem theo khoảng ngày riêng. */
+export const isCustom = (t: TimeFields, v: Values) => (t.pick ? period(t, v) === "custom" : !empty(v[t.from.key]) || !empty(v[t.to.key]));
+
+/** Chữ trên nút: "Tháng trước", hoặc "01/11/2026 – 15/12/2026"; đầu nào trống thì nói máy chủ hiểu là gì ("Đầu năm"). */
+export function timeText(t: TimeFields, v: Values): string {
+  if (t.pick && !isCustom(t, v)) return t.pick.options?.find((o) => o.value === period(t, v))?.label ?? "Tất cả";
+  return [t.from, t.to].map((f) => (empty(v[f.key]) ? f.placeholder || "…" : cell(v[f.key], "date"))).join(" – ");
+}
+
+/** Chọn kỳ có sẵn ⇒ bỏ hai ngày; chọn ngày ⇒ kỳ là "custom". */
+export const byPeriod = (t: TimeFields, value: string): Values => ({ ...(t.pick && { [t.pick.key]: value }), [t.from.key]: undefined, [t.to.key]: undefined });
+export const byDays = (t: TimeFields, from?: string, to?: string): Values => ({ ...(t.pick && { [t.pick.key]: "custom" }), [t.from.key]: from, [t.to.key]: to });
+
+export type TimeChoice = { label: string; on: boolean; next: Values };
+
+/** Các dòng chọn nhanh: kỳ server khai; màn chỉ có hai ô ngày thì vài khoảng hay dùng. */
+export function timeChoices(t: TimeFields, v: Values, now = new Date()): TimeChoice[] {
+  if (t.pick) return (t.pick.options ?? []).filter((o) => o.value !== "custom").map((o) => ({ label: o.label, on: period(t, v) === o.value, next: byPeriod(t, o.value) }));
+  const y = now.getFullYear(), m = now.getMonth(), q = m - (m % 3);
+  const months = (label: string, a: number, n: number): TimeChoice => {
+    const from = iso(today(new Date(y, a, 1))), to = iso(today(new Date(y, a + n, 0)));
+    return { label, on: v[t.from.key] === from && v[t.to.key] === to, next: byDays(t, from, to) };
+  };
+  const usual = [t.from.placeholder, t.to.placeholder].filter(Boolean).join(" – ") || "Tất cả";
+  return [{ label: usual, on: !isCustom(t, v), next: byDays(t) }, months("Tháng này", m, 1), months("Tháng trước", m - 1, 1), months("Quý này", q, 3), months("Năm nay", 0, 12)];
 }

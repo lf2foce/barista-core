@@ -79,33 +79,6 @@ extension API {
     }
 }
 
-/// Mã phiên trong Keychain (không để ở UserDefaults — file thường đọc được).
-enum SessionStore {
-    private static let service = "vn.barista.desk", account = "session"
-
-    static func load() -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecReturnData as String: true]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func save(_ token: String) {
-        delete()
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecValueData as String: Data(token.utf8),
-                                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        SecItemAdd(q as CFDictionary, nil)
-    }
-
-    static func delete() {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account]
-        SecItemDelete(q as CFDictionary)
-    }
-}
-
 /// OAuth 2.0 + PKCE với Google trong cửa sổ đăng nhập của hệ thống (dùng luôn phiên Google trong Safari ⇒ thường một chạm).
 enum GoogleSignIn {
     struct Result { let idToken: String; let nonce: String }

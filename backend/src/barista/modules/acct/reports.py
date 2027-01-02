@@ -9,7 +9,6 @@ from uuid import UUID
 
 from barista.api import (
     Ctx,
-    Day,
     Input,
     Invalid,
     NoInput,
@@ -214,11 +213,7 @@ async def balances(ctx: Ctx, inp: EntityIn) -> dict[str, Any]:
 
 class Period(Input):
     month: str = field("Kỳ (tháng)", "", options_query="acct.month_options", example="10/2026", max_length=7, placeholder="Tháng đang kê khai",
-                       help="Chọn một tháng, hoặc để trống rồi đặt khoảng ngày ở “Thêm điều kiện”. Tháng đang kê khai là tháng trước tới hạn "
-                            "nộp tờ khai, sau đó là tháng này",
-                       primary=True)
-    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu kỳ kê khai", group="Thêm điều kiện")
-    date_to: Day | None = field("Đến ngày", None, placeholder="Cuối kỳ kê khai", group="Thêm điều kiện")
+                       help="Tháng đang kê khai là tháng trước tới hạn nộp tờ khai, sau đó là tháng này", primary=True)
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", primary=True, placeholder="Mọi pháp nhân",
                              help="Mỗi pháp nhân một dữ liệu MISA — chọn pháp nhân để xuất")
 
@@ -230,13 +225,12 @@ async def misa_export(ctx: Ctx, inp: Period) -> dict[str, Any]:
     from barista.modules.acct.vat import working_month  # nạp muộn: vat nạp sau gói acct
 
     t = today()
-    start = working_month(t) if inp.date_from is None and inp.date_to is None else t.replace(day=1)
-    d_from, d_to = inp.date_from or start, inp.date_to or (t if start == t.replace(day=1) else t.replace(day=1) - timedelta(days=1))
-    if inp.month.strip():   # một kỳ MISA = một tháng: tải đúng tháng đó thành file (Xuất Excel của bảng) để nhập vào MISA
+    d_from = working_month(t)   # một kỳ MISA = một tháng: tải đúng tháng đó thành file (Xuất Excel của bảng) để nhập vào MISA
+    if inp.month.strip():
         if not (mm := re.fullmatch(r"(\d{1,2})/(\d{4})", inp.month.strip())) or not 1 <= int(mm.group(1)) <= 12:
             raise Invalid("Kỳ ghi dạng MM/YYYY, vd 10/2026")
         d_from = date(int(mm.group(2)), int(mm.group(1)), 1)
-        d_to = min((d_from + timedelta(days=32)).replace(day=1) - timedelta(days=1), t)
+    d_to = min((d_from + timedelta(days=32)).replace(day=1) - timedelta(days=1), t)
     if inp.entity_code.strip():
         lock = await ledger.locked_through(ctx, await entities.resolve(ctx, inp.entity_code))
     else:   # mọi pháp nhân: sổ chỉ "khoá tới" ngày của pháp nhân khoá MUỘN NHẤT trong số đó (một pháp nhân chưa khoá ⇒ chưa khoá)

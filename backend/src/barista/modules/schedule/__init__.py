@@ -1278,6 +1278,11 @@ def _names(names: list[str], most: int = 5) -> str:
     return ", ".join(names[:most]) + (f" và {len(names) - most} nơi khác" if len(names) > most else "")
 
 
+# lịch có tên người xem: được xếp vào, hoặc được mời mà chưa từ chối
+MINE = """AND e.status = 'booked' AND (EXISTS (SELECT 1 FROM schedule.bookings me WHERE me.event_id = e.id AND me.user_id = core.me() AND me.released_at IS NULL)
+                                       OR EXISTS (SELECT 1 FROM schedule.attendees a WHERE a.event_id = e.id AND a.user_id = core.me() AND a.rsvp <> 'declined'))"""
+
+
 class AgendaIn(Input):
     days: int = field("Số ngày tới", 7, ge=1, le=60)
 
@@ -1288,10 +1293,7 @@ async def my_agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
     vi "của mình"."""
     now = datetime.now(zone())
     rows = await _event_rows(ctx, now, datetime.combine(today() + timedelta(days=inp.days), time(0), zone()),
-                             """AND e.status = 'booked' AND (EXISTS (SELECT 1 FROM schedule.bookings me WHERE me.event_id = e.id AND me.user_id = core.me()
-                                                                     AND me.released_at IS NULL)
-                                                         OR EXISTS (SELECT 1 FROM schedule.attendees a WHERE a.event_id = e.id AND a.user_id = core.me()
-                                                                    AND a.rsvp <> 'declined'))""", {})
+                             MINE, {})
     t = today().isoformat()
     todays = [r for r in rows if r["day"] == t]
     page = ui.table(rows, [c for c in EVENT_COLS if c["key"] != "status"], title="Lịch của tôi", empty="Chưa có lịch nào sắp tới", limit=1000,
@@ -1301,6 +1303,15 @@ async def my_agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
     if rows and inp.days <= 14:
         page["shown_as"] = {"query": "schedule.calendar", "input": {"view": "day" if inp.days <= 1 else "agenda", "on": t, "who": "me"}}
     return page
+
+
+@m.glance("glance_today", "Lịch sắp tới", into="schedule", resource="schedule", size="wide")
+async def glance_today(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    now = datetime.now(zone())
+    rows = await _event_rows(ctx, now, now + timedelta(days=7), MINE, {})
+    days = {today().isoformat(): "", (today() + timedelta(days=1)).isoformat(): "Mai, "}
+    return ui.glance(today().isoformat(), "day", label="" if rows else "Tuần này chưa có lịch", rows=[
+        {"title": r["title"], "note": days.get(r["day"], f"{date.fromisoformat(r['day']):%d/%m}, ") + r["when"]} for r in rows])
 
 
 def _say_today(o: Any) -> Line | None:

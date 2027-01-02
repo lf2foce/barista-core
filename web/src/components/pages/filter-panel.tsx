@@ -2,7 +2,7 @@
 
 import { ChevronDown, ListFilter, X } from "lucide-react";
 import { useState } from "react";
-import { chipText, choices, cleared, isActive, isFlat, isShown, offered, picked } from "@/lib/filter-layout";
+import { chipText, choices, cleared, isActive, isFlat, isShown, picked } from "@/lib/filter-layout";
 import { text } from "@/lib/format";
 import type { FieldSpec, Input, Json, Option } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,7 @@ export function FilterPanel({ fields, values, options, open, onOpenChange, onApp
   const body = (
     <>
       <div className="flex min-h-0 flex-col divide-y divide-hairline overflow-y-auto">
-        {offered(fields, values).filter((f) => !f.group).map(row)}
+        {fields.filter((f) => !f.group).map(row)}
         {groups.map((g) => {
           const own = fields.filter((f) => f.group === g);
           return (

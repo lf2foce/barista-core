@@ -203,18 +203,21 @@ struct LoadError: View {
     }
 }
 
-/// Bày bộ lọc: hai ô đầu ở ngoài, ô còn lại (kể cả nhóm gấp) vào nút "Bộ lọc"; ô phụ đang bật thành chip. Hàm thuần — ``CardLayoutContractTests``.
+/// Bày bộ lọc: thời gian (``TimeFields``) là một nút riêng luôn ở ngoài; hai ô đầu ở ngoài, ô còn lại (kể cả nhóm gấp) vào nút "Bộ lọc"; ô phụ đang bật thành chip. Hàm thuần — ``CardLayoutContractTests``.
 enum FilterSplit {
     /// Màn có tới ngần này ô (không ô nào thuộc nhóm gấp) thì bày hết ra ngoài.
     static let inlineMax = 3
     /// Nhiều hơn thì ngần này ô đầu không thuộc nhóm gấp nằm ngoài.
     static let inlineCount = 2
 
-    static func split(_ fields: [FieldSpec]) -> (inline: [FieldSpec], more: [FieldSpec]) {
+    static func split(_ all: [FieldSpec]) -> (time: TimeFields?, inline: [FieldSpec], more: [FieldSpec]) {
+        let time = TimeFields.of(all)
+        let fields = all.filter { time?.keys.contains($0.key) != true }
+        let taken = time == nil ? 0 : 1
         let plain = fields.filter { $0.group == nil }
-        if fields.count <= inlineMax { return (plain, fields.filter { $0.group != nil }) }
-        let keys = Set(plain.prefix(inlineCount).map(\.key))
-        return (fields.filter { keys.contains($0.key) }, fields.filter { !keys.contains($0.key) })
+        if fields.count + taken <= inlineMax { return (time, plain, fields.filter { $0.group != nil }) }
+        let keys = Set(plain.prefix(inlineCount - taken).map(\.key))
+        return (time, fields.filter { keys.contains($0.key) }, fields.filter { !keys.contains($0.key) })
     }
 
     private static func empty(_ v: JSON?) -> Bool {

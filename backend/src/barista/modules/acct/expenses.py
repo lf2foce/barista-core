@@ -647,8 +647,8 @@ async def transfer_expense_entity(ctx: Ctx, inp: TransferExpense) -> dict[str, A
 
 class ExpenseFilter(Input):
     bill_id: UUID | None = field("Phiếu chi phí", None, hidden=True)
-    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng này")
-    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
+    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng này", span="from")
+    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay", span="to")
     q: str = field("Tìm", "", max_length=80, help="Bên bán, số chứng từ, mã dòng, diễn giải", primary=True)
     state: Literal["", "active", "cancelled"] = field("Trạng thái", "active", options={"active": "Hiệu lực", "cancelled": "Đã huỷ", "": "Tất cả"},
                                                       primary=True)
@@ -733,8 +733,8 @@ m.dataset(
 # ── Kết quả kinh doanh từ SỔ CÁI (doanh thu − chi phí theo tài khoản, theo tháng ngày hạch toán, theo pháp nhân) ──
 
 class PnlIn(Input):
-    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu năm")
-    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
+    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu năm", span="from")
+    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay", span="to")
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Gộp mọi pháp nhân")
 
 

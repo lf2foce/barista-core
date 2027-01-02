@@ -225,6 +225,26 @@ async def agenda(ctx: Ctx, inp: AgendaIn) -> dict[str, Any]:
                    ask={"title": "Nhờ trợ lý xếp lịch", "prompt": "Giúp tôi xếp lịch tuần này: "})
 
 
+@m.glance("glance_calls", "Khách cần gọi", into="sales", resource="crm")
+async def glance_calls(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Khách tôi phụ trách đã tới hoặc quá ngày hẹn gọi lại."""
+    t0 = today()
+    rows = await ctx.all("""SELECT c.name, l.next_follow_up AS due, count(*) OVER () AS n FROM crm.leads l JOIN crm.customers c ON c.id = l.customer_id
+                            WHERE l.stage IN ('lead', 'prospect') AND l.owner_id = core.me() AND l.next_follow_up <= %s ORDER BY l.next_follow_up DESC, l.id LIMIT 3""", (t0,))
+    return ui.glance(rows[0]["n"] if rows else 0, label="Khách cần gọi", rows=[
+        {"title": r["name"], "note": "hôm nay" if r["due"] == t0 else f"trễ {(t0 - r['due']).days} ngày", "tone": "" if r["due"] == t0 else "bad"} for r in rows])
+
+
+@m.glance("glance_new", "Khách mới 7 ngày", into="sales", resource="crm")
+async def glance_new(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Khách mới từng ngày trong 7 ngày qua, trong phạm vi người xem."""
+    since = today() - timedelta(days=6)
+    rows = {r["d"]: r["n"] for r in await ctx.all("""SELECT (created_at AT TIME ZONE %s)::date AS d, count(DISTINCT customer_id) AS n FROM crm.leads
+                                                     WHERE created_at >= %s GROUP BY 1""", (zone().key, datetime.combine(since, datetime.min.time(), zone())))}
+    bars = [rows.get(since + timedelta(days=i), 0) for i in range(7)]
+    return ui.glance(sum(bars), label="Khách mới 7 ngày", bars=bars)
+
+
 # VIỆC TỰ CHẠY (ADR 0270 mục F): mặc định TẮT ở mọi công ty — quản trị bật ở Quản trị › Việc tự chạy
 REMINDERS = m.background("reminders", "Nhắc lịch hẹn khách sắp tới",
                          help="Trước giờ hẹn 60 phút, người phụ trách khách nhận một thông báo (trong app + đẩy ra điện thoại), mỗi lịch hẹn một lần.")

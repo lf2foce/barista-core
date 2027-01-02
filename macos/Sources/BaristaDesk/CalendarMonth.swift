@@ -85,12 +85,16 @@ struct CalendarMonthPane<Tools: View>: View {
                 if let onFold {
                     Button(action: onFold) {
                         HStack(spacing: 4) {
-                            Text(month.title).font(.t16).lineLimit(1)
+                            ViewThatFits(in: .horizontal) {   // chật thì bỏ năm: hàng này không được đẩy cả trang rộng ra
+                                Text(month.title).lineLimit(1).fixedSize()
+                                Text(month.title.prefix { $0 != "," }).lineLimit(1).fixedSize()
+                            }
+                            .font(.t16)
                             Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(folded ? 0 : 180))
                         }
                         .frame(height: 36).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).fixedSize()
+                    .buttonStyle(.plain).layoutPriority(1)
                     .accessibilityLabel("\(month.title), \(folded ? "mở cả tháng" : "gập còn một tuần")")
                 } else {
                     Text(month.title).font(.t16).lineLimit(1).fixedSize()

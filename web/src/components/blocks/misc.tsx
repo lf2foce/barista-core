@@ -4,7 +4,8 @@ import { ClampNote } from "@/components/clamp-note";
 import { Check, ChevronRight, Circle, CircleDot, Clock, Lock, X } from "lucide-react";
 import * as fmt from "@/lib/format";
 import { cardToneVar } from "@/lib/format";
-import type { ActionSpec, Input, ListItem, Stage, StepItem } from "@/lib/types";
+import { useScreenFilters } from "@/components/pages/filter-context";
+import type { ActionSpec, FilterPick, Input, ListItem, Stage, StepItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { actionClass, CopyButton } from "@/components/primitives";
 import { useState } from "react";
@@ -81,12 +82,13 @@ export function StageList({ stages }: { stages: Stage[] }) {
 }
 
 /** Khung lưu ý: tông màu + lý do + dữ kiện + (tuỳ chọn) tin nhắn soạn sẵn để sale tự gửi + nút thao tác. */
-export function Callout({ tone, title, text, facts, draft, actions, onAction }: { tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[]; onAction: (a: ActionSpec) => void }) {
+export function Callout({ tone, title, text, facts, draft, actions, picks = [], onAction }: { picks?: FilterPick[]; tone: string; title: string; text: string; facts: string[]; draft: string; actions: ActionSpec[]; onAction: (a: ActionSpec) => void }) {
+  const filters = useScreenFilters();
   const c = cardToneVar(tone);
   const plain = !tone || tone === "muted" || tone === "default";   // không mang tông ⇒ mặt của khối thường (trắng trên nền xám), chữ tiêu đề đậm màu thường
   // ghi chú nhạt (muted / không tông) mà chỉ là chữ: gấp còn tiêu đề + một dòng, "Xem thêm" mở — không đẩy số xuống (rà bố cục 18/11).
   // Cảnh báo thật (warn / bad), callout có nút / tin soạn sẵn: luôn mở.
-  const quiet = (tone === "muted" || !tone) && !actions.length && !draft;
+  const quiet = (tone === "muted" || !tone) && !actions.length && !picks.length && !draft;
   const code = !/\s/.test(draft);   // một địa chỉ hay một mã (link phòng họp, địa chỉ lịch, Client ID) để chép đi: không gọi là tin nhắn
   const link = /^https?:\/\/[^\s,]+$/.test(draft);
   const [open, setOpen] = useState(false);
@@ -126,8 +128,9 @@ export function Callout({ tone, title, text, facts, draft, actions, onAction }: 
           <p className="t14 select-text wrap-anywhere whitespace-pre-wrap rounded-lg bg-surface p-2.5">{draft}</p>
         </div>
       ) : null}
-      {actions.length || draft ? (
+      {actions.length || draft || (filters && picks.length) ? (
         <div className="flex flex-wrap gap-2">
+          {filters ? picks.map((p) => <button key={p.title} type="button" className={actionClass("default")} onClick={() => filters.apply(p.set)}>{p.title}</button>) : null}
           {actions.map((a) => (
             <button key={a.command + a.title} type="button" className={actionClass(a.style)} onClick={() => onAction(a)}>{a.title}</button>
           ))}

@@ -5,7 +5,7 @@ nguồn ngày "hạn thu" cho luật tự động, nhắc nợ quá hạn + vi�
 import logging
 import re
 import secrets
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal, LiteralString
 from uuid import UUID
 
@@ -379,6 +379,25 @@ class ARFilter(Input):
     q: str = field("Tìm", "", max_length=80, example="HSR",
                    help="Lọc theo chữ trong mã khoản, nội dung, tên bên trả hoặc mã chứng từ gốc (ví dụ mã giao dịch / mã dự án trong mã đó)")
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
+
+
+@m.glance("glance_in", "Thu hôm nay", into="transactions", resource="acct")
+async def glance_in(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    """Tiền đã thu hôm nay và từng ngày trong 7 ngày, trong phạm vi khoản người xem được đọc."""
+    since = today() - timedelta(days=6)
+    got = {r["d"]: r["v"] for r in await ctx.all("""SELECT received_on AS d, sum(amount_vnd)::bigint AS v FROM acct.payments
+                                                    WHERE received_on BETWEEN %s AND %s GROUP BY 1""", (since, today()))}
+    bars = [got.get(since + timedelta(days=i), 0) for i in range(7)]
+    return ui.glance(bars[-1], "money", label="Thu hôm nay", bars=bars)
+
+
+@m.glance("glance_late", "Phải thu quá hạn", into="transactions", resource="acct")
+async def glance_late(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
+    rows = await ctx.all("""SELECT coalesce(nullif(party, ''), label) AS who, core.today() - due_on AS late,
+                                   sum(amount_vnd - paid_vnd) OVER ()::bigint AS total FROM acct.receivables
+                            WHERE status IN ('open', 'partial') AND due_on < core.today() ORDER BY amount_vnd - paid_vnd DESC, id LIMIT 3""")
+    return ui.glance(rows[0]["total"] if rows else 0, "money", label="Phải thu quá hạn",
+                     rows=[{"title": r["who"], "note": f"trễ {r['late']} ngày", "tone": "bad"} for r in rows])
 
 
 @m.query("receivables", resource="acct", title="Khoản phải thu")

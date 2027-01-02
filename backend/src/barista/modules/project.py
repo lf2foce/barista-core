@@ -39,6 +39,7 @@ m.term("project", "Dự án", "công việc có đích và hạn chung, gồm nh
 
 m.workspace(Workspace("project", "[[project]]", "flag.fill", (
     Screen("plans", "[[project]]", "flag.fill", "flow.plans", tint="indigo", row_click="open", open=Open("flow.plan", {"plan_id": "id"}, "[[project]]"),
+           full_frame=True,
            desk=Desk("watch", say=_attn_plans, menu=True, rank=125),
            actions=(A("flow.propose_plan", "Lập dự án", style="primary"), A("flow.import_plan", "Nhập từ Excel")),
            row_actions=(A("flow.set_plan", "Nghiệm thu", bind={"plan_id": "id"}, preset={"status": "done"}, when={"risk": ["review"], "close": ["yes"]}, style="primary"),),

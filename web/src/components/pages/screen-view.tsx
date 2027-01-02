@@ -40,8 +40,9 @@ import { TimelineBlock } from "@/components/blocks/timeline";
 import { boardFromRows, formActionFor, movePayload, needsForm } from "@/lib/board";
 import { newKey } from "@/lib/idempotency";
 import { allowsEmpty, clearedFilters, filterKey, recall, remember } from "@/lib/remembered-filters";
-import { choices, isSearch, picked, splitFilters, unsaid, withRange } from "@/lib/filter-layout";
+import { choices, isSearch, picked, isTime, splitFilters, timeFields, unsaid } from "@/lib/filter-layout";
 import { FilterChips, FilterPanel } from "./filter-panel";
+import { TimeFilter } from "./time-filter";
 import { aboutFilters, pendingRows, rowTitle, sameView } from "@/lib/open-view";
 import { UploadButton } from "./upload-button";
 import { TableNote } from "@/components/clamp-note";
@@ -241,6 +242,8 @@ export function ScreenView({
           else next[k] = v;
           return next;
         }),
+      apply: (picks: Record<string, string>) =>
+        setFilters((cur) => Object.fromEntries(Object.entries({ ...cur, ...picks }).filter(([, v]) => v !== ""))),
     }),
     [filters],
   );
@@ -262,11 +265,12 @@ export function ScreenView({
   // BỘ LỌC: một cách bày cho mọi màn (lib/filter-layout.ts)
   const shownFilters = spec.filters.filter((f) => f !== shared && f.key !== pageTabsOf?.param && !pageTabsOf?.unused?.includes(f.key));   // đã là tab thì không lặp ô lọc; ô không có tác dụng ở trang đang mở thì giấu
   const phone = useMedia("(max-width: 639px)");
-  const split = splitFilters(shownFilters, phone);
+  const time = timeFields(shownFilters);
+  const split = splitFilters(shownFilters.filter((f) => !isTime(time, f)), phone, !!time);
   const applyMany = (next: Record<string, Input[string] | undefined>) =>
     setFilters((cur) => {
       const out = { ...cur };
-      for (const [k, v] of Object.entries(withRange(spec.filters, next))) {
+      for (const [k, v] of Object.entries(next)) {
         if (v === undefined) delete out[k];
         else out[k] = v;
       }
@@ -287,7 +291,8 @@ export function ScreenView({
 
   // ĐẦU THẺ GỌN (rà bố cục 18/11): trong khung làm việc, bộ lọc chính + nút hỏi trợ lý (+ ít nút lệnh) lên hàng tên thẻ ⇒ ô số lên sát đầu.
   // Màn nhiều bộ lọc / nhiều nút thì chỉ nút hỏi trợ lý lên đầu, hàng lọc vẫn nằm trong thân như cũ (đầu thẻ không thành một bức tường ô).
-  const primary = split.inline;
+  const primary = [...split.inline.filter(isSearch), ...(time ? [time.from] : []), ...split.inline.filter((f) => !isSearch(f))];
+  const pickers = primary.map((f) => (f === time?.from ? <TimeFilter key="time" time={time} values={filters} onApply={applyMany} /> : renderFilter(f)));
   // chỉ MỘT ô lọc chính (vd Kỳ) mới lên hàng tên thẻ; từ hai ô trở lên thì xuống hàng riêng dưới tên — trước đây tới ba ô + hai nút cùng chen hàng
   // tên làm tên thẻ bị bóp (rà giao diện 23/11/2026: Khoản phải thu, Tiền vào / ra theo tài khoản)
   // Màn CÓ nút lệnh ⇒ cũng xuống hàng riêng: lọc trái, lệnh phải, một hàng — lọc + lệnh + Excel chen hàng tên làm gãy dòng (rà 25/11/2026: Phí CĐT, Hàng ôm, Cá nhân & tổ chức)
@@ -376,7 +381,7 @@ export function ScreenView({
       Xuất Excel
     </button>
   ) : null;
-  const headTools = tools ? createPortal(<>{entityEl}{inHead ? primary.map((f) => renderFilter(f)) : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
+  const headTools = tools ? createPortal(<>{entityEl}{inHead ? pickers : null}{dash ? null : askEl}{inHead ? actionEls : null}</>, tools) : null;
   const selfFramed = isSelfFramed(page);
   // màn không có bộ lọc / nút nào (hoặc màn tự vẽ trọn khung như composer / frame — ADR 0283) ⇒ không để một hàng trắng chiếm chỗ trên đầu
   const flush = full && !tools && primary.length === 0 && isCalendarPage(page);
@@ -426,7 +431,7 @@ export function ScreenView({
   ) : null;
   const card = page?.kind === "card" ? (
     <CardView page={page} onChanged={changed} head={head} tabs={dash ? pageTabs : undefined}
-              controls={dash && primary.length + split.more.length ? <>{primary.map((f) => renderFilter(f))}{panel}{clear}</> : undefined}
+              controls={dash && primary.length + split.more.length ? <>{pickers}{panel}{clear}</> : undefined}
               onAskEdit={dash && showAsk && spec.ask?.app_id ? askNow : undefined} />
   ) : null;
   // bảng: hàng này đứng ngay trên bảng, dưới ô số (nút thuộc về cái bảng nó lọc và xuất); màn khác: trên đầu nội dung. Chưa biết màn là gì thì chưa vẽ, khỏi nhảy chỗ
@@ -437,7 +442,7 @@ export function ScreenView({
         {tools || flush || actsUp ? null : entityEl}
         <div className={cn("contents", finds && "flex w-full flex-wrap items-center gap-2")}>
           {quickFind}
-          {inHead ? null : primary.map((f) => renderFilter(f))}
+          {inHead ? null : pickers}
           {flush ? null : panel}
           {finds ? extras : null}
         </div>

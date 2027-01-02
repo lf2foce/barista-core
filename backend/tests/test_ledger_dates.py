@@ -117,7 +117,7 @@ async def test_money_received_last_month_is_booked_in_last_month(co: dict[str, A
     days = await owner_val("""SELECT array_agg(DISTINCT j.posted_on) FROM ledger.journals j WHERE j.tenant_id = %s
                               AND (j.source_ref = %s OR j.source_ref = %s)""", (kt.tenant_id, ref, ar["code"]))
     assert set(days) == {day, day - timedelta(days=3)}
-    misa = await q(kt, "acct.misa_export", date_from=day.replace(day=1).isoformat(), date_to=day.isoformat())
+    misa = await q(kt, "acct.misa_export", month=f"{day:%m/%Y}")
     mine = [r for r in misa["rows"] if r["ref"] in (ref, ar["code"])]
     assert len(mine) == 3 and all(str(r["day"]).startswith(f"{day:%Y-%m}") for r in mine)      # phải thu, tiền về, phân bổ
     assert not [r for r in (await q(kt, "acct.misa_export", month=f"{today():%m/%Y}"))["rows"] if r["ref"] == ref]   # tháng này không có

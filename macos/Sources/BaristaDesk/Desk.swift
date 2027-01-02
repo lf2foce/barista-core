@@ -1,5 +1,8 @@
 import Observation
 import SwiftUI
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// Thứ đang mở trên khung làm việc: thẻ trợ lý vừa tạo, hoặc một màn ghim (bảng / form).
 enum CanvasItem: Identifiable {
@@ -182,6 +185,21 @@ final class Desk {
         #endif
     }
 
+    #if os(iOS)
+    /// Lưu cách xếp màn hình chính: đổi trên máy ngay, máy chủ không nhận thì trả về như cũ và nói vì sao.
+    func setHome(_ next: HomeLayout) async {
+        guard let old = manifest?.home, old != next else { return }
+        manifest?.home = next
+        let tiles = next.tiles.map { JSON.object(["key": .string($0.key), "size": .string($0.size.rawValue), "glance": .string($0.glance)]) }
+        do {
+            let r = try await api.command("core.set_home", ["tiles": .array(tiles), "dock": .array(next.dock.map { .string($0) })], key: UUID().uuidString)
+            guard r.status != "ok" else { return }
+            show(r.error.isEmpty ? "Chưa lưu được cách xếp" : r.error, isError: true)
+        } catch { show(error.localizedDescription, isError: true) }
+        manifest?.home = old
+    }
+    #endif
+
     /// Ghim / bỏ ghim CẢ phân hệ lên thanh bên của chính mình (``core.pin`` / ``core.unpin`` với khoá phân hệ), rồi đọc lại manifest để thanh bên đổi theo.
     func togglePin(_ item: RailLayout.Item) async {
         do {
@@ -242,10 +260,30 @@ final class Desk {
     private func reloadManifest() async throws {
         #if os(iOS)
         manifest = try await api.manifest().forPhone()
+        linkWidget()
         #else
         manifest = try await api.manifest()
         #endif
     }
+
+    #if os(iOS)
+    /// Widget ngoài màn hình chính đọc cùng máy chủ, cùng công ty, đúng những số người này xem được.
+    private func linkWidget() {
+        let tiles = (manifest?.workspaces ?? []).flatMap { w in
+            (w.glances ?? []).map { WidgetLink.Tile(app: w.key, appTitle: w.title, query: $0.query, title: $0.title, wide: $0.size == .wide, tint: w.screens.first?.tint) }
+        }
+        let link = WidgetLink(base: api.base, tenant: api.tenant, email: api.email, tiles: tiles)
+        guard link != (try? WidgetLink.load()) else { return }
+        link.save()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Bấm widget: vào màn riêng của ứng dụng, hoặc màn đầu của nó.
+    func openApp(_ key: String) {
+        guard let w = manifest?.workspaces.first(where: { $0.key == key }), let s = w.direct ?? w.screens.first else { return }
+        open(.screen(s), show: true)
+    }
+    #endif
 
     func load() async {
         do {
@@ -584,9 +622,16 @@ final class Desk {
     /// Nơi để làm việc (Tệp, Trình chiếu, Lịch, tờ giấy đang soạn): iPhone mở thành màn riêng phủ kín. Thứ trợ lý mở ra để xem vẫn là thẻ kéo xuống được.
     var activeIsPlace: Bool {
         guard builder == nil, let active else { return false }
-        if case .screen(let s) = active { return s.full_frame == true }
-        return fills(active)
+        return isPlace(active)
     }
+
+    func isPlace(_ item: CanvasItem) -> Bool {
+        if case .screen(let s) = item { return s.full_frame == true }
+        return fills(item)
+    }
+
+    /// iPhone cầm ngang: đóng màn riêng thì khung bên cạnh trở về thẻ đang xem dở, không vẽ lại màn đó trong nửa màn hình.
+    func leavePlace() { activeId = canvas.first { !isPlace($0) }?.id }
 
     private(set) var plainScreens = Set(UserDefaults.standard.stringArray(forKey: "plainScreens") ?? [])
 

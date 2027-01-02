@@ -420,10 +420,17 @@ def b_stages(stages: list[dict[str, Any]], title: str = "", *, needs: Needs = No
     return gated({"type": "stages", "title": title, "stages": stages}, needs)
 
 
+def glance(value: Any, fmt: str = "number", *, label: str = "", rows: list[dict[str, Any]] | None = None, bars: list[float] | None = None) -> dict[str, Any]:
+    """Nội dung một ô ở màn hình chính iPhone (``Module.glance``, 2.57): ``label`` nói số đó là gì, ``rows`` tối đa 3 dòng ``{title, note, tone?}``, ``bars``
+    các cột nhỏ (cột cuối là hiện tại). Ô không có chỗ cho lời giải thích: con số phải tự hiểu được."""
+    return {"value": value, "format": fmt, "label": label, "rows": (rows or [])[:3], "bars": bars or []}
+
+
 def b_callout(tone: str, title: str, text: str = "", *, facts: list[str] | None = None, draft: str = "",
-              actions: list[dict[str, Any]] | None = None, needs: Needs = None) -> dict[str, Any]:
+              actions: list[dict[str, Any]] | None = None, picks: list[dict[str, Any]] | None = None, needs: Needs = None) -> dict[str, Any]:
+    """``picks`` (2.57): nút đổi BỘ LỌC của màn, ``[{title, set: {ô lọc: giá trị, "" = bỏ lọc}}]`` — vd trang trống cho bấm sang kỳ gần nhất có số."""
     return gated({"type": "callout", "tone": tone, "title": title, "text": text, "facts": facts or [], "draft": draft,
-                  "actions": actions or []}, needs)
+                  "actions": actions or [], **({"picks": picks} if picks else {})}, needs)
 
 
 def b_brief(brief: dict[str, Any], *, needs: Needs = None) -> dict[str, Any]:

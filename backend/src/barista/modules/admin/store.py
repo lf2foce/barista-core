@@ -187,6 +187,30 @@ def _tell_operator(tenant: Any, key: str, title: str) -> Any:
     return run
 
 
+@m.query("app_page", resource=None, title="Ứng dụng chưa bật", agent="deny")
+async def app_page(ctx: Ctx, inp: CatalogRef) -> dict[str, Any]:
+    """Trang một ứng dụng công ty CHƯA bật, cho người không quản trị: ứng dụng làm gì và nút xin bật."""
+    pk = await _askable(ctx, inp.pack)
+    return ui.card(pk.title, [ui.b_text(pk.description)], subtitle=pk.tagline, icon="square.grid.2x2",
+                   actions=[ui.act("admin.ask_app", "Xin bật", {"pack": inp.pack}, "primary")])
+
+
+async def _askable(ctx: Ctx, key: str) -> registry.Pack:
+    if key not in registry.PACKS or key in await _enabled(ctx) or key in await packs.hidden(ctx.conn, ctx.p.tenant_id):
+        raise NotFound("Ứng dụng này đang bật rồi, hoặc không có")
+    return registry.PACKS[key]
+
+
+@m.command("ask_app", resource=None, title="Xin bật ứng dụng", agent="deny", risk="low")
+async def ask_app(ctx: Ctx, inp: CatalogRef) -> dict[str, Any]:
+    """Nhân viên xin quản trị bật một ứng dụng: chỉ báo các quản trị, không bật gì."""
+    pk = await _askable(ctx, inp.pack)
+    admins = await members_with_grant(ctx, GrantQuery(resource="core.admin", action="manage", scope="all"))
+    await ctx.notify([UUID(u) for u in admins], kind="system", title=f"{ctx.p.name} xin bật ứng dụng “{pk.title}”", body=pk.tagline or pk.description,
+                     open={"query": "admin.pack_info", "input": {"pack": inp.pack}}, key=f"ask_app:{inp.pack}:{ctx.p.user_id}")
+    return {"summary": f"Đã báo quản trị bật “{pk.title}”"}
+
+
 @m.query("catalog_pack", resource="core.admin", title="Một gói chưa có trên bản cài")
 async def catalog_pack(ctx: Ctx, inp: CatalogRef) -> dict[str, Any]:
     """Trang mô tả một gói trong danh mục mà bản cài CHƯA có mã (0163): chữ từ danh mục tĩnh, không nút bật / không màn / không thao tác."""

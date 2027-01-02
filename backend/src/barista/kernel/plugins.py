@@ -1,7 +1,7 @@
 """ỨNG DỤNG (ADR 0305, thay phần chia nhóm của 0261) — mỗi gói là một ứng dụng, xem và bật như trên điện thoại. Một phân hệ, mỗi việc một tab:
 
 * ĐANG DÙNG — lưới icon: bấm là mở phân hệ của gói. Người xem chỉ thấy ứng dụng họ mở được; quản trị thấy mọi gói đang bật (gói không có màn ⇒ mở trang gói).
-* KHÁM PHÁ — mọi gói của bản cài kèm câu ngắn; quản trị bấm vào để xem gồm gì và bật. Thêm app Ở NGOÀI NỐI VÀO Barista: ChatGPT / Claude của chính người
+* KHÁM PHÁ — mọi gói của bản cài kèm câu ngắn; quản trị bấm vào để xem gồm gì và bật, người khác xin bật. Thêm app Ở NGOÀI NỐI VÀO Barista: ChatGPT / Claude của chính người
   xem (MCP, 0093) và app của công ty gọi vào bằng khoá riêng (``connect``, 0140).
 * NGUỒN DỮ LIỆU — chiều ngược lại, Barista NỐI RA: nguồn dữ liệu của công ty (``connectors``, 0244) và kết nối cá nhân (bộ nối khai ``personal``, 0293).
 * KỸ NĂNG (``core.ai_skills``, 0198) — cách trợ lý làm một việc, theo vai người xem.
@@ -129,7 +129,7 @@ async def _packs(ctx: Ctx) -> list[dict[str, Any]]:
         return [t for b in store.get("blocks", []) if b.get("type") == "tiles" for t in b.get("items", []) if t.get("pack") and t.get("kind") != "core"]
     on, hidden = await packs.enabled(ctx.conn, ctx.p.tenant_id) | registry.always_on(), await packs.hidden(ctx.conn, ctx.p.tenant_id)
     return [{"title": pk.title, "subtitle": pk.tagline or pk.description, "module": registry.pack_module(k), **pack_art.image(k), "kind": pk.kind, "pack": k,
-             "state": "on" if k in on else "available"} for k, pk in registry.PACKS.items() if pk.kind != "core" and k not in hidden]
+             **({"state": "on"} if k in on else {"state": "available", "open": {"query": "admin.app_page", "input": {"pack": k}}, "ask": True})} for k, pk in registry.PACKS.items() if pk.kind != "core" and k not in hidden]
 
 
 def homes(ctx: Ctx) -> dict[str, str]:
@@ -191,13 +191,12 @@ async def app_store(ctx: Ctx, inp: FindApp) -> dict[str, Any]:
 
     tiles = found(await _packs(ctx))
     for t in tiles:
-        t["badge"], t["tone"] = ROW_BADGE.get(t["state"], (t.get("badge"), "gray")) if t.get("open") or t["state"] == "on" else ("Chưa bật", "gray")
+        t["badge"], t["tone"] = ("Xin bật", "accent") if t.pop("ask", False) else ROW_BADGE.get(t["state"], (t.get("badge"), "gray"))
     blocks = [ui.b_tiles(sorted(items, key=lambda t: order[t["state"]]), title, style="rows")
               for kind, title in GROUPS if (items := [t for t in tiles if t["kind"] == kind])]
     if outside := found(await _outside(ctx)):
         blocks.append(ui.b_tiles(outside, "App bên ngoài nối vào Barista", style="rows"))
     return ui.card("Khám phá", blocks or [ui.b_callout("muted", f"Không có ứng dụng nào khớp “{inp.q}”", "")],
-                   subtitle="" if any(t.get("open") for t in tiles) or not tiles else "Muốn thêm ứng dụng, nhờ quản trị bật.",
                    icon="square.grid.2x2")
 
 
@@ -220,7 +219,7 @@ async def _outside(ctx: Ctx) -> list[dict[str, Any]]:
 
 
 # PHÂN HỆ CHÍNH, luôn trên thanh bên cho MỌI vai (``fixed``). Màn nào trống với người xem thì tự nói vì sao; phần của công ty chỉ hiện theo quyền.
-m.workspace(Workspace("plugins", "Ứng dụng", "square.grid.2x2", (
+m.workspace(Workspace("plugins", "Kho ứng dụng", "square.grid.2x2", (
     Screen("plugin_apps", "Ứng dụng", "square.grid.2x2", "core.plugin_apps", tint="purple", pinnable=False, tab="Đang dùng",
            about="Những ứng dụng bạn đang dùng."),
     Screen("app_store", "Khám phá", "puzzlepiece.extension", "core.app_store", tint="blue", pinnable=False, tab_of="plugin_apps",

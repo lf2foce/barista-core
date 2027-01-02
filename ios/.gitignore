@@ -1,3 +1,5 @@
 BaristaPhone.xcodeproj/
 build/
 Sources/BaristaPhone.entitlements
+Widget/BaristaWidget.entitlements
+Widget/Info.plist

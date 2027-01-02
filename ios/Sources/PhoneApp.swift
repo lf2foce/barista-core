@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 /// Barista trên iPhone: cùng trợ lý, cùng thẻ, cùng đăng nhập với app Mac — mã dùng chung ở ../macos/Sources/BaristaDesk. File này chỉ là điểm vào
 /// + phần riêng của điện thoại (cài đặt máy chủ). Bố cục một ngăn (chat toàn màn hình, nút nổi "Khung làm việc · N") đã có sẵn ở MainView
@@ -8,6 +9,7 @@ import UserNotifications
 struct BaristaPhoneApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var push
     @State private var showServer = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +18,7 @@ struct BaristaPhoneApp: App {
                 .onShake { showServer = true }
                 .sheet(isPresented: $showServer) { ServerSettings() }
         }
+        .onChange(of: phase) { if phase == .background { WidgetCenter.shared.reloadAllTimelines() } }   // vừa dùng app xong: số ngoài màn hình chính theo kịp
     }
 }
 

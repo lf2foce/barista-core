@@ -310,7 +310,7 @@ struct DayField: View {
         let picked = FormUI.day(value)
         Button { open = true } label: {
             HStack {
-                Text(picked.map(FormUI.long) ?? placeholder).font(.t14).foregroundStyle(picked == nil ? .secondary : .primary).lineLimit(1)
+                Text(picked.map(FormUI.long) ?? placeholder).font(plain ? nil : .t14).foregroundStyle(picked == nil ? .secondary : .primary).lineLimit(1)
                 if !plain { Spacer(minLength: 4) }
                 Image(systemName: "calendar").font(.system(size: 12)).foregroundStyle(.secondary)
             }

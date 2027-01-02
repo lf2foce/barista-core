@@ -39,25 +39,6 @@ extension PFont {
     }
 }
 
-extension Color {
-    /// Màu theo chế độ sáng / tối của hệ thống (hex 0xRRGGBB).
-    init(light: UInt32, dark: UInt32) {
-        func comp(_ v: UInt32) -> (CGFloat, CGFloat, CGFloat) {
-            (CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255)
-        }
-        let (lr, lg, lb) = comp(light), (dr, dg, db) = comp(dark)
-        #if os(macOS)
-        self.init(nsColor: NSColor(name: nil) {
-            $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: dr, green: dg, blue: db, alpha: 1) : NSColor(srgbRed: lr, green: lg, blue: lb, alpha: 1)
-        })
-        #else
-        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark
-            ? UIColor(red: dr, green: dg, blue: db, alpha: 1) : UIColor(red: lr, green: lg, blue: lb, alpha: 1) })
-        #endif
-    }
-}
-
 #if os(macOS)
 let titlebarInset: CGFloat = 30  // chừa chỗ nút đèn đỏ / vàng / xanh
 #else
@@ -109,16 +90,6 @@ func platformImage(_ data: Data) -> Image? {
 }
 
 // MARK: - Chữ theo cỡ người dùng chọn (Dynamic Type)
-
-/// Cỡ chữ của thang 20/16/14/12 (Theme.swift): iPhone nhân theo cỡ chữ người dùng chọn trong Cài đặt (đọc lúc mở app), trần ×1,6 để bố cục
-/// còn đứng; Mac giữ nguyên cỡ.
-func typeSize(_ base: CGFloat) -> CGFloat {
-    #if os(macOS)
-    base
-    #else
-    min(UIFontMetrics.default.scaledValue(for: base), base * 1.6).rounded()
-    #endif
-}
 
 extension View {
     /// Chữ trong tin chọn / chép được bằng chuột trên Mac. iPhone: nhấn giữ mở menu của tin (có "Chép chữ") — chọn chữ sẽ tranh cử chỉ đó.

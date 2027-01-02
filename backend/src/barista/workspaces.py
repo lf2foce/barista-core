@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from barista.kernel import clock, company_settings, executor, needs, packs, rail, registry, screens, ui, vocab
+from barista.kernel import clock, company_settings, executor, home, needs, pack_art, packs, rail, registry, screens, ui, vocab
 from barista.kernel.executor import can_run
 from barista.kernel.fields import DEFAULT_COUNTRY, NATIONAL
 from barista.kernel.forms import field_specs
@@ -176,12 +176,15 @@ def role_home(role: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 class Personal:
     """Phần menu RIÊNG của một người (0098), nạp từ DB bằng quyền người đó: màn riêng (app tự ghép…) theo phân hệ + ghim theo người (khoá màn trống = ghim cả
-    phân hệ — ADR 0255) + phần công ty đã đặt cho thanh bên của vai người đó (``rail``; None = theo mặc định của gói)."""
+    phân hệ — ADR 0255) + phần công ty đã đặt cho thanh bên của vai người đó (``rail``; None = theo mặc định của gói)
+    + màn hình chính iPhone người đó đã xếp (``home``)."""
 
-    def __init__(self, screens_: dict[str, list[Screen]] | None = None, pins: list[tuple[str, str]] | None = None, rail: list[str] | None = None) -> None:
+    def __init__(self, screens_: dict[str, list[Screen]] | None = None, pins: list[tuple[str, str]] | None = None, rail: list[str] | None = None,
+                 home: dict[str, Any] | None = None) -> None:
         self.screens = screens_ or {}
         self.pins = pins or []
         self.rail = rail
+        self.home = home
 
 
 def _personal_screen(d: dict[str, Any]) -> Screen | None:
@@ -208,6 +211,9 @@ async def personal(p: Principal) -> Personal:
     r = await executor.query(p, "core.my_rail", {})
     if r.ok and isinstance(r.output, dict) and isinstance(r.output.get("workspaces"), list):
         out.rail = [str(k) for k in r.output["workspaces"]]
+    r = await executor.query(p, "core.my_home", {})
+    if r.ok:
+        out.home = r.output
     return out
 
 
@@ -233,7 +239,9 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
             continue
         if screens_:
             spaces.append({"key": w.key, "title": w.title, "icon": w.icon, "screens": screens_, **({} if w.phone else {"phone": False}),
-                           **({"fixed": True} if w.fixed else {}), **({"page": True} if w.page else {})})
+                           **({"fixed": True} if w.fixed else {}), **({"page": True} if w.page else {}), **pack_art.workspace(w.key),
+                           # số có thể hiện trên ô của phân hệ ở màn hình chính iPhone (2.57)
+                           "glances": [{"query": g.op, "title": g.title, "size": g.size} for g in registry.GLANCES.get(w.key, ()) if _can(p, g.op)]})
     visible = {s["key"]: w["key"] for w in spaces for s in w["screens"]}
     by_place = {(w["key"], s["key"]) for w in spaces for s in w["screens"]}
     # thanh bên trái (ADR 0255): "Theo vai" (công ty đã đặt, không thì gói khai) + "Đã ghim" (phân hệ người này ghim) — chỉ phân hệ họ THẤY; vai không có mặc định
@@ -242,7 +250,8 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
     for w in spaces:
         if w["key"] in mine_ws:
             w["pinned"] = True
-    side = rail.build(mine.rail if mine.rail is not None else rail.pack_default(p.role, p.packs), mine_ws, [w["key"] for w in spaces])
+    role_ws = mine.rail if mine.rail is not None else rail.pack_default(p.role, p.packs)
+    side = rail.build(role_ws, mine_ws, [w["key"] for w in spaces])
     # ghim của chính người đó lên trước (đúng phân hệ đã ghim), rồi ghim mặc định theo vai — một màn một lần. Ghim lưu khoá của màn đã gộp vào màn khác
     # (``Screen.aliases``) ⇒ trỏ tới màn thay nó, đúng phân hệ của màn đó
     moved = {old: (w.key, s.key) for w in workspaces() for s in w.screens for old in s.aliases if (w.key, s.key) in by_place}
@@ -269,6 +278,7 @@ def manifest(p: Principal, tenant_name: str, team_name: str = "", mine: Personal
         "workspaces": spaces,
         **({"rail": side} if side else {}),
         "pins": pinned,
+        "home": {**home.build(mine.home, spaces, role_ws, mine_ws), "messages": pack_art.image("talk").get("image", "")},
         "inbox": _screen(p, INBOX),
         "account": account,   # trường THÊM (19/11/2026): app cũ bỏ qua
         # màn VIỆC chỉ ở bàn việc (0094) — vẫn là màn mở được (lời chào trợ lý, thông báo, ⌘K tìm tới), chỉ không lặp ở menu

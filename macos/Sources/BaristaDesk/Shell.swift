@@ -1,5 +1,8 @@
 import AuthenticationServices
 import SwiftUI
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// Chọn vai (dev) → khung 4 phân hệ do manifest mô tả.
 struct RootView: View {
@@ -24,7 +27,7 @@ struct RootView: View {
                     if let now = await api.currentTenants(), now != companies { keep(now) }
                 }
         } else if token == nil, !email.isEmpty, !tenant.isEmpty {
-            MainView(api: API(base: API.defaultBase, email: email, tenant: tenant)) { email = "" }   // dev: đổi vai
+            MainView(api: API(base: API.defaultBase, email: email, tenant: tenant)) { email = ""; unlinkWidget() }   // dev: đổi vai
                 .id(email + tenant)
         } else {
             LoginView(onPick: { login in
@@ -40,6 +43,13 @@ struct RootView: View {
         }
     }
 
+    private func unlinkWidget() {
+        #if os(iOS)
+        WidgetLink.delete()
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
     private func keep(_ list: [TenantChoice]) {
         tenantsJSON = (try? String(data: JSONEncoder().encode(list), encoding: .utf8)) ?? ""
     }
@@ -50,6 +60,7 @@ struct RootView: View {
             Task { await api.logout() }
         }
         SessionStore.delete()
+        unlinkWidget()
         token = nil
         tenant = ""
         tenantsJSON = ""
@@ -386,6 +397,10 @@ private struct RoleRow: View {
 
 struct MainView: View {
     @State private var desk: Desk
+    #if os(iOS)
+    @State private var fromWidget: String?   // ứng dụng vừa bấm ở widget, mở khi danh sách ứng dụng đã về
+    private struct Tap: Equatable { let app: String?, ready: Bool }
+    #endif
 
     private let companies: [TenantChoice]
 
@@ -427,6 +442,12 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .baristaOpenNotice)) { _ in
             if let t = PushInbox.pendingOpen { PushInbox.pendingOpen = nil; Task { await desk.openTargetOrTalk(query: t.query, input: t.input, title: "") } }
         }
+        #if os(iOS)
+        .onOpenURL { fromWidget = WidgetLink.app($0) }
+        .task(id: Tap(app: fromWidget, ready: desk.manifest != nil)) {
+            if let app = fromWidget, desk.manifest != nil { desk.openApp(app); fromWidget = nil }
+        }
+        #endif
         .onChange(of: companies) { desk.companies = companies }
         .onDisappear { desk.stopNotices() }
         .task {

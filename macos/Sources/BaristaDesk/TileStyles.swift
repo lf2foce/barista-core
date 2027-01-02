@@ -26,13 +26,25 @@ struct TileIcon: View {
     let size: CGFloat
 
     var body: some View {
-        Group { if let src = tile.image { CoreImage(path: src) { symbol } } else { symbol } }
+        let style = ModuleStyle.of(tile.module ?? "")
+        AppIconView(image: tile.image, symbol: tile.icon ?? style.symbol, tint: style.tint, size: size)
+    }
+}
+
+/// Icon một ứng dụng theo đường ảnh; đang tải hoặc không có ảnh thì là biểu tượng trên ô trắng cùng dáng.
+struct AppIconView: View {
+    let image: String?
+    let symbol: String
+    let tint: Color
+    let size: CGFloat
+
+    var body: some View {
+        Group { if let image, !image.isEmpty { CoreImage(path: image) { plain } } else { plain } }
             .frame(width: size, height: size).accessibilityHidden(true)
     }
 
-    private var symbol: some View {
-        let style = ModuleStyle.of(tile.module ?? "")
-        return Image(systemName: SymbolMap.name(tile.icon ?? style.symbol)).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(style.tint)
+    private var plain: some View {
+        Image(systemName: SymbolMap.name(symbol)).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: size * 0.235, style: .continuous).fill(.white))
             .overlay(RoundedRectangle(cornerRadius: size * 0.235, style: .continuous).strokeBorder(Color.hairline))

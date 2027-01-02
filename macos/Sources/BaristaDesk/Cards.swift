@@ -54,7 +54,7 @@ struct CardPage: Decodable {
         case kpis([KPI])
         case steps(title: String, steps: [Step])
         case stages(title: String, stages: [Stage])
-        case callout(tone: String, title: String, text: String, facts: [String], draft: String, actions: [ActionSpec])
+        case callout(tone: String, title: String, text: String, facts: [String], draft: String, actions: [ActionSpec], picks: [FilterPick] = [])
         case list(title: String, items: [ListItem], look: ListLook)
         case tiles(title: String, items: [Tile], style: String)
         case text(title: String, markdown: String, folded: Bool)
@@ -85,7 +85,7 @@ struct CardPage: Decodable {
         case calendar(CalendarData)
         case unknown
 
-        private enum K: String, CodingKey { case type, items, title, steps, stages, tone, text, facts, draft, actions, markdown, page, left, right, ratio, style, folded, parts }
+        private enum K: String, CodingKey { case type, items, title, steps, stages, tone, text, facts, draft, actions, picks, markdown, page, left, right, ratio, style, folded, parts }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: K.self)
@@ -96,7 +96,8 @@ struct CardPage: Decodable {
             case "callout":
                 self = .callout(tone: try c.decodeIfPresent(String.self, forKey: .tone) ?? "muted", title: try c.decode(String.self, forKey: .title),
                                 text: try c.decodeIfPresent(String.self, forKey: .text) ?? "", facts: try c.decodeIfPresent([String].self, forKey: .facts) ?? [],
-                                draft: try c.decodeIfPresent(String.self, forKey: .draft) ?? "", actions: try c.decodeIfPresent([ActionSpec].self, forKey: .actions) ?? [])
+                                draft: try c.decodeIfPresent(String.self, forKey: .draft) ?? "", actions: try c.decodeIfPresent([ActionSpec].self, forKey: .actions) ?? [],
+                                picks: try c.decodeIfPresent([FilterPick].self, forKey: .picks) ?? [])
             case "list": self = .list(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([ListItem].self, forKey: .items),
                                       look: try ListLook(from: decoder))
             case "tiles": self = .tiles(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "", items: try c.decode([Tile].self, forKey: .items),
@@ -498,8 +499,8 @@ struct CardView: View {
         case .kpis(let k): KPIRow(kpis: k, inset: true, onEdit: { action = $0 })
         case .steps(let title, let steps): section(title) { StepStrip(steps: steps) }
         case .stages(let title, let stages): section(title) { StageList(stages: stages) }
-        case .callout(let tone, let title, let text, let facts, let draft, let actions):
-            Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { action = $0 }
+        case .callout(let tone, let title, let text, let facts, let draft, let actions, let picks):
+            Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions, picks: picks) { action = $0 }
         case .list(let title, let items, let look) where look.style == "decide":
             section(title) { DecideList(items: items) { it in act(it.action, it.ask, it.open, title: it.title) } }
         case .list(let title, let items, let look):
@@ -710,13 +711,21 @@ struct StageList: View {
 }
 
 /// Khung lưu ý: tông màu + lý do + dữ kiện + (tuỳ chọn) tin nhắn soạn sẵn để sale tự gửi + nút thao tác.
+/// Nút đổi bộ lọc của màn (``picks`` của khối lưu ý, 2.57).
+struct FilterPick: Decodable, Equatable {
+    let title: String
+    let set: [String: String]
+}
+
 struct Callout: View {
     let tone: String
     let title, text: String
     let facts: [String]
     let draft: String
     let actions: [ActionSpec]
+    var picks: [FilterPick] = []
     let run: (ActionSpec) -> Void
+    @Environment(\.screenPick) private var screen
 
     private var titleColor: Color { tone == "muted" ? Color.primary : Color.card(tone) }
     private var fill: Color { Color.card(tone).opacity(tone == "muted" ? 0.06 : 0.09) }
@@ -751,6 +760,11 @@ struct Callout: View {
             ForEach(facts, id: \.self) { f in factRow(f) }
             if !draft.isEmpty { draftBox }
             if !actions.isEmpty || !draft.isEmpty { buttons }
+            if let screen, !picks.isEmpty {
+                FlowRow(spacing: 8) {
+                    ForEach(picks, id: \.title) { p in Button(p.title) { screen.apply(p.set) }.buttonStyle(.bordered) }
+                }
+            }
             if quiet { Button("Thu gọn") { open = false }.buttonStyle(.plain).foregroundStyle(Color.accent).font(.t12m) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

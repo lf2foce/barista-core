@@ -105,6 +105,10 @@ struct CalendarBlockView: View {
     /// Mở form tạo lịch (ô máy đoán là chip ✨ — ``ActionSpec.values``).
     let onCreate: (ActionSpec) -> Void
     @Environment(\.screenPick) private var pick
+    @Environment(\.inPlace) private var inPlace
+    @Environment(\.rowEdge) private var around
+    @Environment(\.screenChips) private var chips
+    @State private var me = UUID()
     @Environment(Desk.self) private var desk: Desk?
     @State private var width: CGFloat = 0
     @State private var adding = false
@@ -153,27 +157,41 @@ struct CalendarBlockView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if hasMonth {
                             monthPane(folded: folded) { withAnimation(.snappy(duration: 0.22)) { folded.toggle() }; browsing = "" }
-                            dayTitle(small: true)
+                            if !inPlace || block.view == "day" { dayTitle(small: true) }   // tuần / danh sách: dải ngày đã tô ở trên
                         } else { toolbar(wide: width >= BlockLayout.wide) }
-                        scopes
+                        if inPlace { scopeRow } else { scopes }
                         if !hasMonth || !folded { legend }
                         note
                     }
-                    .padding(12)
-                    Rectangle().fill(Color.hairline).frame(height: 1)
-                    content(width, scrolls: false)
+                    .padding(inPlace ? .bottom : .all, 12)
+                    Group {
+                        Rectangle().fill(Color.hairline).frame(height: 1)
+                        content(width + 2 * bleed, scrolls: false)
+                    }
+                    .padding(.horizontal, -bleed)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Color.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.hairline))
+        .modifier(Boxed(on: !inPlace || two))
+        .preference(key: StageAdd.Key.self, value: inPlace && !two && !creators.isEmpty ? StageAdd(owner: me, label: "Thêm lịch") { adding = true } : nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: block.start) { browsing = "" }
         .task(id: MonthKey(link: nav?.month, first: CalendarDates.first(ofMonth: on), block: block)) { await loadMonth() }
         .sheet(isPresented: $adding) { CalendarAddSheet(block: block) { adding = false; if let a = $0 { onCreate(a) } } }
         .sheet(item: $shown) { i in CalendarItemSheet(block: block, item: i) }
+    }
+
+    /// Màn riêng: danh sách và lưới giờ chạy ra sát hai mép màn.
+    private var bleed: CGFloat { inPlace ? around : 0 }
+
+    private struct Boxed: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            if on { content.clipShape(shape).overlay(shape.strokeBorder(Color.hairline)) } else { content }
+        }
     }
 
     /// Khối đổi (vừa thêm / dời lịch) ⇒ hỏi lại tháng; hỏng ⇒ vẫn còn lịch trơn.
@@ -208,7 +226,7 @@ struct CalendarBlockView: View {
                 if width < Self.roomy { todayButton }
             } else {
                 if folded { navPill }
-                addButton(wide: false)
+                if !inPlace { addButton(wide: false) }
             }
         }
     }
@@ -268,14 +286,48 @@ struct CalendarBlockView: View {
         }
     }
 
+    private func viewPicker(_ nav: CalendarData.Nav) -> some View {
+        Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
+            ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
+        }
+        .pickerStyle(.segmented).labelsHidden().segmentedFit()
+    }
+
+    /// Màn riêng trên iPhone: MỘT hàng vuốt ngang cho chế độ xem, lịch của ai và ô lọc của màn.
+    @ViewBuilder private var scopeRow: some View {
+        if let nav {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    viewPicker(nav)
+                    if let who = nav.who {
+                        chip(who, label: "Lịch của") { pick?.set(who.param, $0) }
+                        if who.current != "me", let unit = nav.unit { chip(unit, label: "Đơn vị") { pick?.set(unit.param, $0.isEmpty ? nil : $0) } }
+                    }
+                    chips?()
+                }
+            }
+            .modifier(EdgeToEdge())
+        }
+    }
+
+    private func chip(_ p: CalendarData.Pick, label: String, set: @escaping (String) -> Void) -> some View {
+        Menu {
+            Picker(label, selection: Binding(get: { p.current }, set: set)) { ForEach(p.options, id: \.key) { Text($0.title).tag($0.key) } }
+        } label: {
+            HStack(spacing: 4) {
+                Text(p.options.first { $0.key == p.current }?.title ?? label).foregroundStyle(Color.primary).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .font(.t12m).padding(.horizontal, 10).frame(height: 32).background(Capsule().fill(Color.surface2))
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
     /// Chế độ xem · lịch của ai.
     @ViewBuilder private var scopes: some View {
         if let nav {
             FlowRow(spacing: 8) {
-                Picker("Xem theo", selection: Binding(get: { block.view }, set: { pick?.set(nav.param_view, $0) })) {
-                    ForEach(nav.views, id: \.key) { Text($0.title).tag($0.key) }
-                }
-                .pickerStyle(.segmented).labelsHidden().segmentedFit()
+                viewPicker(nav)
                 if let who = nav.who {
                     Picker("Lịch của", selection: Binding(get: { who.current }, set: { pick?.set(who.param, $0) })) {
                         ForEach(who.options, id: \.key) { Text($0.title).tag($0.key) }

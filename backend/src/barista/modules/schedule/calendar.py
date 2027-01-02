@@ -154,8 +154,8 @@ class FindTime(Input):
     attendee_emails: list[str] = field("Ai cần có mặt", [], kind="multiselect", options_query="admin.member_options")
     resource_ids: list[UUID] = field("Phòng / thiết bị", [], kind="multiselect", options_query="schedule.resource_options",
                                      help="Giữ cứng: giờ nào phòng bận / đủ lượt thì không gợi ý")
-    from_day: Day | None = field("Từ ngày", None, placeholder="Hôm nay")
-    to_day: Day | None = field("Đến ngày", None, placeholder="7 ngày tới")
+    from_day: Day | None = field("Từ ngày", None, placeholder="Hôm nay", span="from")
+    to_day: Day | None = field("Đến ngày", None, placeholder="7 ngày tới", span="to")
     minutes: int = field("Dài bao lâu (phút)", 60, ge=15, le=600)
     day_start: str = field("Sớm nhất", "08:00", max_length=5, group=MORE)
     day_end: str = field("Muộn nhất", "17:30", max_length=5, group=MORE)
@@ -246,8 +246,8 @@ async def find_time(ctx: Ctx, inp: FindTime) -> dict[str, Any]:
 # ── Mốc hạn: hạn gọi lại, hạn việc, hạn đóng tiền… KHÔNG là lịch — đọc gộp qua điểm cắm của module sở hữu, bằng quyền người xem ──
 
 class MarkersIn(Input):
-    from_day: Day | None = field("Từ ngày", None, placeholder="Hôm nay")
-    to_day: Day | None = field("Đến ngày", None, placeholder="14 ngày tới")
+    from_day: Day | None = field("Từ ngày", None, placeholder="Hôm nay", span="from")
+    to_day: Day | None = field("Đến ngày", None, placeholder="14 ngày tới", span="to")
     mine: bool = field("Chỉ của tôi", True)
 
 

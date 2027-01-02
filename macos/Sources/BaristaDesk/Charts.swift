@@ -9,6 +9,8 @@ private struct DashboardScrollingKey: EnvironmentKey {
 struct ScreenPick {
     let get: (String) -> String?
     let set: (String, String?) -> Void
+    /// Đặt nhiều ô một lượt (nút của trang trống): giá trị rỗng = bỏ ô đó.
+    let apply: ([String: String]) -> Void
 }
 
 private struct ScreenPickKey: EnvironmentKey {

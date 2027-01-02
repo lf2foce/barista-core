@@ -77,11 +77,11 @@ def _apps(card: dict) -> dict[str, dict]:
     return {t["pack"]: t for b in card["blocks"] if b.get("type") == "tiles" for t in b["items"] if t.get("pack")}
 
 
-async def test_discover_lets_admins_open_a_pack_and_everyone_else_only_look(who: Who) -> None:
+async def test_discover_lets_admins_open_a_pack_and_everyone_else_ask_for_it(who: Who) -> None:
     full, mine = [_apps(await q(await who(u), "core.app_store")) for u in ("admin", "sale1")]
     assert set(full) == set(mine) and "base" not in full                                              # cùng thấy một kho, gói lõi không hiện
     assert all(t["open"]["query"] == "admin.pack_info" for t in full.values())
-    assert all("open" not in t and t["badge"] in ("Đang dùng", "Chưa bật") for t in mine.values())
+    assert all(t["badge"] == "Đang dùng" or (t["badge"], t["open"]["query"]) == ("Xin bật", "admin.app_page") for t in mine.values())
     assert {k for k, t in full.items() if t["state"] == "on"} == {k for k, t in mine.items() if t["state"] == "on"}
     found = _apps(await q(await who("admin"), "core.app_store", q="tinh luong"))                          # tìm không cần gõ dấu
     assert "pay" in found and len(found) < len(full)

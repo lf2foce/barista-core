@@ -274,9 +274,11 @@ struct PhoneTabHeader<Actions: View>: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.t16).lineLimit(1)
-                HStack(spacing: 5) {
-                    if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
-                    Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                if !subtitle.isEmpty {
+                    HStack(spacing: 5) {
+                        if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
+                        Text(subtitle).font(.t12).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
             }
             Spacer(minLength: 4)

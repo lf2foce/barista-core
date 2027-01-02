@@ -401,8 +401,8 @@ async def _out_state(ctx: Ctx, since: date, until: date) -> tuple[list[dict[str,
 
 
 class OutFilter(Input):
-    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng")
-    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
+    date_from: Day | None = field("Từ ngày", None, placeholder="60 ngày trước", span="from")
+    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay", span="to")
     state: str = field("Tình trạng", "unmatched", options={"unmatched": "Chưa có lệnh chi", "": "Tất cả", "matched": "Khớp lệnh chi",
                                                           "ignored": "Đã bỏ qua"})
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
@@ -553,8 +553,8 @@ def _say_cash(o: Any) -> list[Line | None]:
 
 
 class Range(Input):
-    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng")
-    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay")
+    date_from: Day | None = field("Từ ngày", None, placeholder="Đầu tháng", span="from")
+    date_to: Day | None = field("Đến ngày", None, placeholder="Hôm nay", span="to")
     bank_account: str = field("Tài khoản", "", options_query="acct.bank_account_options")
     entity_code: str = field("Pháp nhân", "", options_query="admin.entity_options", placeholder="Tất cả pháp nhân")
 

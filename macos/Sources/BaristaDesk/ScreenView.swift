@@ -64,6 +64,7 @@ struct ScreenView: View {
     static let phone = false
     #endif
 
+    @Environment(\.inPlace) private var inPlace
     @State private var page: Page?
     @State private var error: String?
     @State private var errorAt: Date?
@@ -92,7 +93,7 @@ struct ScreenView: View {
 
     // MARK: cách bày bộ lọc (web filter-layout.ts)
 
-    private var split: (inline: [FieldSpec], more: [FieldSpec]) {
+    private var split: (time: TimeFields?, inline: [FieldSpec], more: [FieldSpec]) {
         FilterSplit.split(spec.filters.filter { $0.key != table?.tabs?.param })   // đã là tab thì không lặp ô lọc
     }
     /// Bộ lọc chính + nút lên ĐẦU THẺ khi ít (≤ 3 ô, ≤ 2 nút) — đầu thẻ không thành một bức tường ô.
@@ -127,12 +128,12 @@ struct ScreenView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let head { headRow(head) } else if !embedded { header }
             tabStrip
-            if card?.stage == nil && !inHead && (!split.inline.isEmpty || !split.more.isEmpty || (head == nil && embedded) || !spec.actions.isEmpty || table != nil) {
+            if !chipsInside && !barEmpty && card?.stage == nil && !inHead && (split.time != nil || !split.inline.isEmpty || !split.more.isEmpty || (head == nil && embedded) || !spec.actions.isEmpty || table != nil) {
                 filterBar
             }
             chips
             if let error { LoadError(message: error, at: errorAt, busy: loading, compact: page != nil) { Task { await reload() } } }
-            contentArea
+            contentArea.environment(\.screenChips, chipsInside ? { AnyView(inlineChips) } : nil)
         }
         .padding(embedded ? 0 : 20)
         #if os(iOS)
@@ -152,7 +153,8 @@ struct ScreenView: View {
         #endif
         .overlay(alignment: .bottom) { toastView }
         .environment(\.screenPick, ScreenPick(get: { k in filters[k].flatMap { $0.isNull ? nil : $0.text } },
-                                               set: { k, v in filters[k] = v.map { .string($0) }; Task { await reload() } }))
+                                               set: { k, v in filters[k] = v.map { .string($0) }; Task { await reload() } },
+                                               apply: { next in applyFilters(next.mapValues { $0.isEmpty ? nil : .string($0) }) }))
         .task {
             // dữ liệu trước, danh sách lựa chọn của ô lọc sau: danh sách dài (hàng trăm người) không được giữ cả màn ở vòng quay
             applyFilterDefaults()
@@ -184,6 +186,21 @@ struct ScreenView: View {
         .sheet(item: $opening) { req in
             OpenSheet(api: api, request: req)
         }
+    }
+
+    /// Lịch ở màn riêng có hàng công cụ của nó: ô lọc của màn vào chung hàng đó. Chưa có trang thì chưa vẽ hàng lọc, khỏi hiện rồi biến mất.
+    private var chipsInside: Bool {
+        #if os(iOS)
+        inPlace && (page == nil || card?.blocks.contains { if case .calendar = $0 { true } else { false } } == true)
+        #else
+        false
+        #endif
+    }
+
+    /// iPhone, màn không đầu thẻ: nút lệnh đã ở "…" đầu khung, không có ô lọc nào thì hàng lọc là một dải trống.
+    private var barEmpty: Bool {
+        Self.phone && head == nil && embedded && split.time == nil && moreFields.isEmpty && !spec.actions.contains { $0.upload != nil }
+            && !split.inline.contains { Self.isChip($0) && $0.key != searchFilter?.key }
     }
 
     @ViewBuilder private var contentArea: some View {
@@ -232,6 +249,7 @@ struct ScreenView: View {
     /// Công cụ trên đầu thẻ: bộ lọc chính + "Bộ lọc" (khi đủ ít) · hỏi trợ lý · nút lệnh (khi ít) · tải lại.
     @ViewBuilder private var headTools: some View {
         if inHead {
+            timeButton
             ForEach(split.inline) { f in filterControl(f) }
             if !split.more.isEmpty { panelButton }
         }
@@ -383,8 +401,8 @@ struct ScreenView: View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    if !moreFields.isEmpty { panelButton }   // đứng đầu hàng: chip dài không đẩy nó ra ngoài mép
-                    ForEach(split.inline.filter { Self.isChip($0) && $0.key != searchFilter?.key }) { f in compactFilter(f) }
+                    timeButton
+                    inlineChips
                     ForEach(spec.actions.filter { $0.upload != nil }) { a in if let exts = a.upload { uploadButton(a, exts) } }
                 }
             }
@@ -413,6 +431,11 @@ struct ScreenView: View {
         }
         .font(.t12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var inlineChips: some View {
+        if !moreFields.isEmpty { panelButton }   // đứng đầu hàng: chip dài không đẩy nó ra ngoài mép
+        ForEach(split.inline.filter { Self.isChip($0) && $0.key != searchFilter?.key }) { f in compactFilter(f) }
     }
 
     /// Ô lọc dạng chip (iPhone): ô chọn ⇒ "Nhãn: giá trị ▾" mở menu; ô khác (đúng/sai, gõ chữ) giữ như cũ.
@@ -466,9 +489,11 @@ struct ScreenView: View {
         .background(Capsule().fill(Color.surface2))
     }
     #else
+    private var inlineChips: EmptyView { EmptyView() }
     /// Hàng lọc khi đầu thẻ không cầm được: ô chính + "Bộ lọc" bên trái, nút lệnh bên phải (tự xuống dòng — không đè nội dung).
     private var filterBar: some View {
         FlowRow(spacing: 10) {
+            timeButton
             ForEach(split.inline) { f in filterControl(f) }
             if !split.more.isEmpty { panelButton }
             if head == nil && embedded { askButton(secondary: false) }
@@ -483,6 +508,16 @@ struct ScreenView: View {
     #endif
 
     // MARK: bộ lọc
+
+    @ViewBuilder private var timeButton: some View {
+        if let time = split.time { TimeFilter(fields: time, values: filters, apply: applyFilters) }
+    }
+
+    /// Đặt nhiều ô một lượt rồi tải lại một lần.
+    private func applyFilters(_ next: [String: JSON?]) {
+        for (k, v) in next { filters[k] = v }
+        Task { await reload() }
+    }
 
     private var activeMore: Int { moreFields.filter { FilterSplit.isActive($0, filters[$0.key]) }.count }
 
@@ -513,9 +548,8 @@ struct ScreenView: View {
         .fixedSize()
         .popover(isPresented: $panelOpen, arrowEdge: .bottom) {
             FilterPanel(fields: moreFields, values: filters, options: filterOptions) { next in
-                for (k, v) in next { filters[k] = v }
                 panelOpen = false
-                Task { await reload() }
+                if let next { applyFilters(next) }
             }
         }
     }
@@ -685,8 +719,8 @@ struct ScreenView: View {
                 .pickerStyle(.segmented).labelsHidden().segmentedFit()
             }
             ForEach(Array(t.header.enumerated()), id: \.offset) { _, b in
-                if case .callout(let tone, let title, let text, let facts, let draft, let actions) = b {
-                    Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions) { run($0) }
+                if case .callout(let tone, let title, let text, let facts, let draft, let actions, let picks) = b {
+                    Callout(tone: tone, title: title, text: text, facts: facts, draft: draft, actions: actions, picks: picks) { run($0) }
                 }
             }
             if !t.kpis.isEmpty, mode != "rows" { KPIRow(kpis: t.kpis, inset: embedded) }
@@ -730,9 +764,9 @@ struct ScreenView: View {
             } else if mode == "timeline", let tl = t.views?.timeline {
                 Group {
                     if scrolls {
-                        ScrollView { TimelineList(data: tl) { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) }.padding(12) }
+                        ScrollView { TimelineList(data: tl) { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) }.padding(Self.phone && embedded ? 0 : 12) }
                     } else {
-                        TimelineList(data: tl) { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) }.padding(12)
+                        TimelineList(data: tl) { o in opening = OpenRequest(title: o.title ?? "", query: o.query, input: o.input) }.padding(Self.phone && embedded ? 0 : 12)
                     }
                 }
                     .modifier(SurfaceIf(on: !(Self.phone && embedded), radius: embedded ? 12 : 16))
@@ -950,7 +984,9 @@ struct ScreenView: View {
             rev += 1
             if !landed, case .table(let t) = p {
                 landed = true
-                if t.views?.rows != nil { mode = "rows" }   // danh sách hồ sơ là cách đọc chính, bảng đủ cột là góc nhìn thứ hai
+                // danh sách hồ sơ là cách đọc chính, bảng đủ cột là góc nhìn thứ hai; màn riêng trên iPhone có dòng thời gian thì mở vào đó
+                if t.views?.rows != nil { mode = "rows" }
+                if inPlace, t.views?.timeline != nil { mode = "timeline" }
                 if let tabs = t.tabs, let to = tabs.landing, to != tabs.current {
                     filters[tabs.param] = .string(to)
                     Task { await reload() }
@@ -1003,13 +1039,13 @@ struct FilterPanel: View {
     let fields: [FieldSpec]
     let values: Input
     let options: [String: [Option]]
-    let apply: ([String: JSON?]) -> Void
+    let apply: ([String: JSON?]?) -> Void   // nil = đóng, không đổi gì
     @State private var draft: Input = [:]
     #if os(iOS)
     @State private var detent: PresentationDetent = .large
     #endif
 
-    init(fields: [FieldSpec], values: Input, options: [String: [Option]], apply: @escaping ([String: JSON?]) -> Void) {
+    init(fields: [FieldSpec], values: Input, options: [String: [Option]], apply: @escaping ([String: JSON?]?) -> Void) {
         self.fields = fields
         self.values = values
         self.options = options
@@ -1035,12 +1071,15 @@ struct FilterPanel: View {
         NavigationStack {
             Form {
                 ForEach(fields) { f in phoneRow(f) }
+                Section { Button("Xoá lọc", role: .destructive, action: reset).frame(maxWidth: .infinity) }
             }
+            .font(.t16)
+            .contentMargins(.top, 8, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Bộ lọc")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Xoá lọc", action: reset) }
+                ToolbarItem(placement: .topBarLeading) { CloseButton { apply(nil) } }
                 ToolbarItem(placement: .topBarTrailing) { Button("Áp dụng", action: commit).fontWeight(.semibold) }
             }
         }
@@ -1049,13 +1088,13 @@ struct FilterPanel: View {
         .onAppear { detent = fields.count > 7 ? .large : fitted }
     }
 
-    private var fitted: PresentationDetent { .height(150 + 52 * CGFloat(fields.count)) }
+    private var fitted: PresentationDetent { .height(210 + 52 * CGFloat(fields.count)) }
 
     @ViewBuilder private func phoneRow(_ f: FieldSpec) -> some View {
         if f.kind == "bool" {
             Toggle(f.label, isOn: Binding(get: { draft[f.key]?.bool ?? false }, set: { draft[f.key] = $0 ? .bool(true) : nil }))
-        } else if let opts = f.options ?? options[f.key], opts.count > 25 {
-            // hàng trăm lựa chọn (dự án, người): mở trang có ô tìm, tấm lọc kéo cao lên cho đủ chỗ
+        } else if let opts = f.options ?? options[f.key], opts.count > 8 {
+            // danh sách dài (dự án, người): mở trang có ô tìm, tấm lọc kéo cao lên cho đủ chỗ
             let cur = draft[f.key]?.text ?? f.default?.text ?? ""
             NavigationLink {
                 OptionList(title: f.label, options: opts, current: cur) { draft[f.key] = .string($0) }
@@ -1066,11 +1105,21 @@ struct FilterPanel: View {
         } else if f.options_query != nil && options[f.key] == nil {
             LabeledContent(f.label) { ProgressView() }
         } else if let opts = f.options ?? options[f.key] {
-            let picker = Picker(f.label, selection: Binding(get: { draft[f.key]?.text ?? f.default?.text ?? "" }, set: { draft[f.key] = .string($0) })) {
-                if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
-                ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
+            let cur = Binding(get: { draft[f.key]?.text ?? f.default?.text ?? "" }, set: { draft[f.key] = .string($0) })
+            LabeledContent(f.label) {
+                Menu {
+                    Picker(f.label, selection: cur) {
+                        if !opts.contains(where: { $0.value.isEmpty }) { Text("Tất cả").tag("") }
+                        ForEach(opts, id: \.value) { Text($0.label).tag($0.value) }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(opts.first { $0.value == cur.wrappedValue }?.label ?? "Tất cả").lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12))
+                    }
+                    .foregroundStyle(.secondary)
+                }
             }
-            if opts.count > 8 { picker.pickerStyle(.navigationLink) } else { picker.pickerStyle(.menu) }
         } else if f.kind == "date" {
             LabeledContent(f.label) {
                 DayField(value: draft[f.key]?.text ?? "", placeholder: f.placeholder ?? "Chọn ngày", plain: true) { v in draft[f.key] = v.map(JSON.string) }
@@ -1461,22 +1510,25 @@ private struct OptionList: View {
     @Environment(\.dismiss) private var dismiss
     @State private var q = ""
 
-    private var found: [Option] { q.isEmpty ? options : options.filter { $0.label.localizedStandardContains(q) } }
+    private var found: [Option] { q.isEmpty ? options : options.filter { $0.label.localizedStandardContains(q) || $0.hint?.localizedStandardContains(q) == true } }
 
     var body: some View {
         List {
-            if q.isEmpty && !options.contains(where: { $0.value.isEmpty }) { row("", "Tất cả") }
-            ForEach(found, id: \.value) { row($0.value, $0.label) }
+            if q.isEmpty && !options.contains(where: { $0.value.isEmpty }) { row("", "Tất cả", nil) }
+            ForEach(found, id: \.value) { row($0.value, $0.label, $0.hint) }
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tìm \(title.lowercased())")
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func row(_ value: String, _ label: String) -> some View {
+    private func row(_ value: String, _ label: String, _ hint: String?) -> some View {
         Button { pick(value); dismiss() } label: {
             HStack {
-                Text(label).font(.t14).foregroundStyle(Color.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(.t16).foregroundStyle(Color.primary)
+                    if let hint { Text(hint).font(.t12).foregroundStyle(.secondary) }
+                }
                 Spacer()
                 if value == current { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
             }

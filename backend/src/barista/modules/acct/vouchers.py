@@ -223,8 +223,8 @@ async def subject_voucher(ctx: Ctx, inp: SubjectRef) -> dict[str, Any]:
 
 
 class VoucherFilter(Input):
-    since: Day | None = field("Từ ngày", None, primary=True, placeholder="Đầu năm")
-    until: Day | None = field("Đến ngày", None, primary=True, placeholder="Hôm nay")
+    since: Day | None = field("Từ ngày", None, primary=True, placeholder="Đầu năm", span="from")
+    until: Day | None = field("Đến ngày", None, primary=True, placeholder="Hôm nay", span="to")
 
 
 @m.query("vouchers", resource="acct", title="Phiếu kế toán", min_scope="all")

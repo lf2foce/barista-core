@@ -110,6 +110,8 @@ def _model_specs(model: type[BaseModel]) -> list[dict[str, Any]]:
             spec["placeholder"] = ui["placeholder"]   # chỉ thêm trường: chữ mờ của ô trống
         if ui.get("primary"):
             spec["primary"] = True   # chỉ thêm trường: ô lọc chính của màn (app cũ bỏ qua ⇒ bày như trước)
+        if ui.get("span"):
+            spec["span"] = ui["span"]   # ô ngày là đầu / cuối khoảng thời gian của màn (2.57)
         if ui.get("aliases"):
             spec["aliases"] = ui["aliases"]   # tên cột khác khi nhập Excel (chỉ thêm trường — app không cần đọc)
         if kind == "rows":   # ô con của mỗi dòng — app vẽ bảng thêm / bớt dòng; giá trị gửi lên là danh sách object

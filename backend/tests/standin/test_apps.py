@@ -2,7 +2,7 @@
 (tham số + trang + khối = nguồn có sẵn / tập dữ liệu + cách hiện), mở app = chạy lại nguồn bằng quyền NGƯỜI XEM; ghép từng khối, kiểm ngay; một lượt trò
 chuyện = một phiên bản; khối mất quyền hỏng riêng; sửa một khối bằng lời chỉ đụng khối đó. Công ty thế vai không có dữ liệu nạp sẵn ⇒ test tự dựng đơn."""
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -103,7 +103,7 @@ async def test_params_pages_and_datasets_make_a_real_app(who: Who) -> None:
     signed = _kpi(page, "Giá trị đã ký")
     lo, hi = period_range("this_year")
     assert lo and hi
-    assert signed["drill"]["input"]["signed_from"] == lo.isoformat() and signed["drill"]["input"]["signed_before"] == hi.isoformat()
+    assert signed["drill"]["input"]["signed_from"] == lo.isoformat() and signed["drill"]["input"]["signed_to"] == (hi - timedelta(days=1)).isoformat()
     chart = _blocks(page, "chart")[0]
     assert chart["kind"] == "line" and len(chart["series"]) >= 1 and len(chart["labels"]) >= 2
     assert chart["labels"] == sorted(chart["labels"], key=lambda s: (s.split("/")[1], int(s.split("/")[0][1:])))   # tháng tăng dần

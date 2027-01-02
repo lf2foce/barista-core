@@ -1,61 +1,5 @@
 import Foundation
 
-/// Giá trị JSON bất kỳ — trang / form do server mô tả nên app không biết trước kiểu từng cột.
-enum JSON: Codable, Hashable, Sendable {
-    case null, bool(Bool), number(Double), string(String), array([JSON]), object([String: JSON])
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if c.decodeNil() { self = .null }
-        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
-        else if let n = try? c.decode(Double.self) { self = .number(n) }
-        else if let s = try? c.decode(String.self) { self = .string(s) }
-        else if let a = try? c.decode([JSON].self) { self = .array(a) }
-        else { self = .object(try c.decode([String: JSON].self)) }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case .null: try c.encodeNil()
-        case .bool(let b): try c.encode(b)
-        case .number(let n):
-            if n.rounded() == n, abs(n) < 9e15 { try c.encode(Int64(n)) } else { try c.encode(n) }
-        case .string(let s): try c.encode(s)
-        case .array(let a): try c.encode(a)
-        case .object(let o): try c.encode(o)
-        }
-    }
-
-    var isNull: Bool { if case .null = self { true } else { false } }
-    var double: Double? {
-        switch self {
-        case .number(let n): n
-        case .string(let s): Double(s)
-        default: nil
-        }
-    }
-    var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
-    /// Chữ thô (khoá, so sánh `when`, giá trị lựa chọn).
-    var text: String {
-        switch self {
-        case .null: ""
-        case .bool(let b): b ? "true" : "false"
-        case .number(let n): n.rounded() == n && abs(n) < 9e15 ? String(Int64(n)) : String(n)
-        case .string(let s): s
-        case .array(let a): a.map(\.text).joined(separator: ", ")
-        case .object: ""
-        }
-    }
-}
-
-extension JSON {
-    /// Đọc thành kiểu cụ thể (kết quả của một lệnh).
-    func decoded<T: Decodable>() -> T? { (try? JSONEncoder().encode(self)).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
-}
-
-typealias Input = [String: JSON]
-
 // MARK: - Đăng nhập dev / manifest
 
 struct Login: Decodable, Hashable, Identifiable {
@@ -85,6 +29,8 @@ struct Manifest: Decodable {
     /// Thanh bên theo vai (ADR 0255): khoá phân hệ hiện sẵn theo vai + phân hệ người xem ghim. Không có ⇒ vẽ hết phân hệ như trước (``RailLayout``).
     struct Rail: Decodable { var role: [String]; var pinned: [String] }
     var rail: Rail? = nil
+    /// Màn hình chính trên iPhone: người dùng tự xếp, server giữ (``core.set_home``).
+    var home: HomeLayout? = nil
 
     /// Bản cho iPhone: bỏ phân hệ server khai không hợp màn nhỏ (``phone: false`` — vd App của tôi, 0098) và màn ghim / mục thanh bên thuộc chúng.
     func forPhone() -> Manifest {
@@ -93,6 +39,8 @@ struct Manifest: Decodable {
         m.workspaces = workspaces.filter { !off.contains($0.key) }
         m.pins = pins?.filter { !off.contains($0.workspace) }
         m.rail = rail.map { Rail(role: $0.role.filter { !off.contains($0) }, pinned: $0.pinned.filter { !off.contains($0) }) }
+        m.home?.tiles.removeAll { off.contains($0.key) }
+        m.home?.dock.removeAll { off.contains($0) }
         return m
     }
 }
@@ -127,6 +75,27 @@ struct DeskPage: Decodable {
     }
 }
 
+/// Một ô ở màn hình chính: biểu tượng, hoặc ô có số liệu.
+struct HomeTile: Codable, Hashable, Identifiable {
+    enum Size: String, Codable { case icon, small, wide }
+    let key: String
+    var size: Size
+    /// Truy vấn đang hiện trên ô; trống = số đầu tiên của ứng dụng.
+    var glance: String
+    var id: String { key }
+}
+
+struct HomeLayout: Decodable, Equatable {
+    static let messages = "messages", dockSlots = 2
+    var tiles: [HomeTile]
+    var dock: [String]
+    /// Hình của ô Tin nhắn (không phải phân hệ nên không có trong ``workspaces``).
+    let messages: String
+}
+
+/// Số có thể hiện trên ô của một phân hệ (``Module.glance``).
+struct Glance: Decodable, Hashable { let query, title: String; let size: HomeTile.Size }
+
 struct Workspace: Decodable, Identifiable {
     let key, title, icon: String
     let screens: [ScreenSpec]
@@ -134,9 +103,14 @@ struct Workspace: Decodable, Identifiable {
     var phone: Bool? = nil
     /// Người xem tự ghim CẢ phân hệ này lên thanh bên (ADR 0255) — kể cả khi nó đã ở nhóm "Theo vai".
     var pinned: Bool? = nil
+    /// Hình của ứng dụng (``/v1/pack-art/…``); không có thì vẽ biểu tượng ``icon``.
+    var image: String? = nil
+    var glances: [Glance]? = nil
     var id: String { key }
     /// Màn lên MENU (rà màn 06/12/2026): màn là tab của màn khác (``tab_of``) chỉ mở qua thanh tab của màn gốc. Core cũ không gửi ⇒ như ``screens``.
     var menu: [ScreenSpec] { screens.filter { $0.tab_of == nil } }
+    /// Ứng dụng một màn, hoặc có giao diện riêng phủ kín: bấm là vào thẳng, không qua danh sách màn.
+    var direct: ScreenSpec? { menu.count == 1 || screens.first?.full_frame == true ? screens.first : nil }
 }
 
 struct ScreenSpec: Decodable, Identifiable, Hashable {
@@ -419,6 +393,8 @@ struct FieldSpec: Decodable, Hashable, Identifiable {
     var group: String? = nil
     /// Chữ mờ của ô trống (vd "Hôm nay") — thiếu ⇒ "Tất cả".
     var placeholder: String? = nil
+    /// Ô ngày là đầu ("from") / cuối ("to") khoảng thời gian của màn (2.57) — ``TimeFields``.
+    var span: String? = nil
     let example: JSON?
     let fields: [FieldSpec]?   // kind "rows": ô con của mỗi dòng (vd các việc của kế hoạch: việc · người nhận · hạn)
     var id: String { key }
