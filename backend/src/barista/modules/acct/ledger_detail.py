@@ -204,11 +204,11 @@ def has_detail(code: str) -> bool:
     return code == BANK or code.startswith(RECEIVABLE)
 
 
-async def split_balances(ctx: Ctx, on: date, entity: UUID | None) -> list[dict[str, Any]]:
+async def split_balances(ctx: Ctx, on: date, entity: UUID | None, *, banks_only: bool = False) -> list[dict[str, Any]]:
     """Số dư hết ngày ``on`` của tài khoản phải thu (theo từng khoản) và tiền gửi (theo từng tài khoản ngân hàng): [{entity_id, code, name, kind, party,
     receivable, bank, balance}]. Tổng các phần = số dư tài khoản (tài khoản số dư 0 vẫn có phần khi khách này nợ, khách kia trả trước); phần chưa rõ có mọi
-    ô ``None``."""
-    rows = await ledger.entry_balances(ctx, on, entity, codes=(BANK,), prefixes=(RECEIVABLE,))
+    ô ``None``. ``banks_only``: chỉ phần tiền gửi, khỏi đọc sổ phải thu."""
+    rows = await ledger.entry_balances(ctx, on, entity, codes=(BANK,), prefixes=() if banks_only else (RECEIVABLE,))
     sums: dict[tuple[str, str, str], dict[str, Any]] = {}
     for r, d in zip(rows, await describe(ctx, rows), strict=True):
         part = sums.setdefault((r["code"], str(r["entity_id"]), (d["receivable"] or d["bank"] or {}).get("code", "")),

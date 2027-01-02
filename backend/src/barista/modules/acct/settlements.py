@@ -975,11 +975,16 @@ async def receipt_months(ctx: Ctx, inp: ReceiptWindow) -> list[dict[str, Any]]:
     if inp.until <= inp.since:
         return []
     rows = await ctx.all(
-        """WITH bills AS MATERIALIZED (
+        # thuế gom một lần cho cả nguồn, không gọi acct.receivable_vat cho từng khoản; kiểm thử so hai cách
+        """WITH vat AS MATERIALIZED (
+             SELECT l.receivable_id, sum(l.tax_vnd)::bigint AS v FROM acct.invoice_lines l
+             JOIN acct.invoices i ON i.tenant_id=l.tenant_id AND i.id=l.invoice_id
+             WHERE i.kind='invoice' AND i.taxed AND i.cancelled_on IS NULL GROUP BY 1
+           ), bills AS MATERIALIZED (
              SELECT r.id, r.source_ref,
                     CASE WHEN r.status='void' THEN r.amount_vnd ELSE r.amount_vnd+r.credited_vnd END AS amount,
-                    CASE WHEN r.status='void' THEN 0 ELSE acct.receivable_vat(r.id, true) END AS vat
-             FROM acct.receivables r WHERE r.source=%(source)s
+                    CASE WHEN r.status='void' THEN 0 ELSE coalesce(vat.v, 0) END AS vat
+             FROM acct.receivables r LEFT JOIN vat ON vat.receivable_id=r.id WHERE r.source=%(source)s
            ), receipts AS MATERIALIZED (
              SELECT p.id, p.receivable_id, p.received_on, p.amount_vnd FROM acct.payments p
              JOIN bills b ON b.id=p.receivable_id WHERE p.received_on < %(until)s

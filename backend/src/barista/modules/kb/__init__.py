@@ -22,7 +22,7 @@ import logging
 import re
 from datetime import date, timedelta
 from itertools import pairwise
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString
 from urllib.parse import quote as urlquote
 from uuid import UUID
 
@@ -90,6 +90,8 @@ SUCCEEDED = ("EXISTS (WITH RECURSIVE later(id, since) AS (SELECT n.id, n.effecti
              "SELECT 1 FROM later WHERE since IS NULL OR since <= core.today())")
 CURRENT = ("(d.effective_from IS NULL OR d.effective_from <= core.today()) "
            "AND (d.effective_to IS NULL OR d.effective_to >= core.today()) AND NOT " + SUCCEEDED)
+# kệ người hỏi đọc được, viết sau khoá kệ: danh sách tính một lần cho cả câu, không gọi kb.shelf_visible cho từng dòng
+READABLE: LiteralString = "= ANY ((SELECT kb.visible_shelves())::text[])"
 STATE_SQL = (f"""CASE WHEN {SUCCEEDED} THEN 'superseded'
                      WHEN d.effective_from > core.today() THEN 'upcoming'
                      WHEN d.effective_to < core.today() THEN 'expired' ELSE 'active' END""")
@@ -430,7 +432,7 @@ async def readable_shelves(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
     """Kệ người hỏi đọc được, kèm ai đọc, số tài liệu chưa bị thay, và họ thêm được không."""
     rows = await ctx.all(f"""SELECT s.key, s.name, s.everyone, s.team_ids, s.roles, s.user_ids,
                                     (SELECT count(*) FROM kb.documents d WHERE d.shelf = s.key AND {STATE_SQL} <> 'superseded') AS docs
-                             FROM kb.shelves s WHERE kb.shelf_visible(s.key) ORDER BY s.key <> 'common', s.name""")
+                             FROM kb.shelves s WHERE s.key {READABLE} ORDER BY s.key <> 'common', s.name""")
     await _audience(ctx, rows)
     may = ctx.p.can("kb.common", "write")
     return [{"key": r["key"], "name": r["name"], "audience": r["audience"], "everyone": r["everyone"], "docs": r["docs"], "may_add": may} for r in rows]
@@ -1005,14 +1007,14 @@ async def _in_house(ctx: Ctx, doc_id: UUID) -> None:
 
 @m.query("shelf_options", resource="kb.common", title="Kệ tài liệu bạn đọc được")
 async def shelf_options(ctx: Ctx, inp: NoInput) -> list[dict[str, str]]:
-    return ui.options(await ctx.all("SELECT key AS value, name AS label FROM kb.shelves WHERE kb.shelf_visible(key) ORDER BY key <> 'common', name"))
+    return ui.options(await ctx.all(f"SELECT key AS value, name AS label FROM kb.shelves WHERE key {READABLE} ORDER BY key <> 'common', name"))
 
 
 @m.query("upload_shelves", resource="kb.common", action="write", title="Kệ bạn thêm tài liệu được")
 async def upload_shelves(ctx: Ctx, inp: NoInput) -> list[dict[str, Any]]:
     """Cho hộp tải lên (thả chứng từ vào chat): kệ người này THÊM được (= đọc được, _require_shelf) + "ai đọc được" bằng chữ — kệ HẸP trước,
     kệ cả công ty sau cùng. App không chọn sẵn kệ nào: người chọn, thấy rõ ai sẽ đọc tài liệu (review 04/11 — bản demo mở công khai)."""
-    rows = await ctx.all("""SELECT key, name, everyone, team_ids, roles, user_ids FROM kb.shelves WHERE kb.shelf_visible(key)
+    rows = await ctx.all(f"""SELECT key, name, everyone, team_ids, roles, user_ids FROM kb.shelves WHERE key {READABLE}
                             ORDER BY everyone, key = 'common', name""")
     await _audience(ctx, rows)
     return [{"value": r["key"], "label": r["name"], "audience": r["audience"], "everyone": r["everyone"]} for r in rows]
@@ -1047,9 +1049,9 @@ async def shelves(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """Người quản lý kho thấy mọi kệ (để sửa); người khác thấy kệ mình đọc được."""
     manage = ctx.p.can("kb.common", "manage")
     rows = await ctx.all(
-        """SELECT s.key AS id, s.key, s.name, s.everyone, s.team_ids, s.roles, s.user_ids, kb.shelf_visible(s.key) AS mine,
-                  (SELECT count(*) FROM kb.documents d WHERE d.shelf = s.key) AS docs
-           FROM kb.shelves s WHERE %s OR kb.shelf_visible(s.key) ORDER BY s.key <> 'common', s.name""", (manage,))
+        f"""SELECT s.key AS id, s.key, s.name, s.everyone, s.team_ids, s.roles, s.user_ids, s.key {READABLE} AS mine,
+                   (SELECT count(*) FROM kb.documents d WHERE d.shelf = s.key) AS docs
+            FROM kb.shelves s WHERE %s OR s.key {READABLE} ORDER BY s.key <> 'common', s.name""", (manage,))
     await _audience(ctx, rows)
     for r in rows:
         r["state"] = "mine" if r["mine"] else "not_mine"

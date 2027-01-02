@@ -385,8 +385,11 @@ async def receivable_flow(ctx: Ctx, inp: FlowIn) -> dict[str, Any]:
     rest = {r["id"]: int(r["rest"]) for r in recs}
     came = dict.fromkeys(rest, 0)
     keys = [(r["id"], [k for x in (*r["match_keys"], r["code"]) if len(k := name_key(x)) >= 4]) for r in recs if r["rest"] > 0]
-    for ln in lines:
-        memo, left = name_key(ln["memo"]), int(ln["left_vnd"])
+    memos = [name_key(ln["memo"]) for ln in lines]
+    said = "\n".join(memos)   # phần lớn khoản không có mã ở dòng nào: loại trước, khỏi dò từng dòng cho từng khoản
+    keys = [(i, found) for i, ks in keys if (found := [k for k in ks if k in said])]
+    for ln, memo in zip(lines, memos, strict=True):
+        left = int(ln["left_vnd"])
         for rec in [i for i, ks in keys if any(k in memo for k in ks)]:
             v = min(left, rest[rec] - came[rec])
             came[rec] += v

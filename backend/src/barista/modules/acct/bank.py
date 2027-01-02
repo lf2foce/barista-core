@@ -276,8 +276,8 @@ async def bank_accounts(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
                                    (SELECT max(l.received_on) FROM acct.bank_lines l WHERE l.direction = 'in' AND l.bank_account_id = b.id) AS last_in,
                                    (SELECT max(o.received_on) FROM acct.bank_lines o WHERE o.direction = 'out' AND o.bank_account_id = b.id) AS last_out
                             FROM acct.bank_accounts b JOIN core.legal_entities e ON e.id = b.entity_id ORDER BY b.active DESC, b.code""")
-    from barista.modules.acct.ledger_detail import BANK, split_balances
-    books = [r for r in await split_balances(ctx, today(), None) if r["code"] == BANK] if ctx.p.can("ledger", "read") else []
+    from barista.modules.acct.ledger_detail import split_balances
+    books = await split_balances(ctx, today(), None, banks_only=True) if ctx.p.can("ledger", "read") else []
     on_book = {r["bank"]["code"]: r["balance"] for r in books if r["bank"]}
     unknown = sum(r["balance"] for r in books if not r["bank"])
     for r in rows:
