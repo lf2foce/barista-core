@@ -13,6 +13,7 @@ import json
 import sys
 from collections import Counter
 
+from psycopg import AsyncConnection
 from pydantic import ValidationError
 
 import barista.modules  # noqa: F401 — nạp mọi module + gói đã cài để registry đủ
@@ -53,8 +54,6 @@ async def collect() -> dict[tuple[str, str, str], int]:
     stuck: Counter[tuple[str, str, str]] = Counter()
     async with db.owner_tx() as c:
         await c.execute("SET TRANSACTION READ ONLY")
-        if (await (await c.execute("SELECT to_regclass('core.deliveries') IS NULL AS blank")).fetchone() or {})["blank"]:
-            return {}   # bản cài mới, DB trống
         events = await c.execute("""SELECT t.name, e.type, d.subscriber, e.payload FROM core.deliveries d JOIN core.events e ON e.id = d.event_id
                                       JOIN core.tenants t ON t.id = d.tenant_id
                                     WHERE d.status = 'pending' OR (d.status = 'dead' AND d.last_error <> %s)""", (NO_SUBSCRIBER,))
@@ -70,7 +69,17 @@ async def collect() -> dict[tuple[str, str, str], int]:
     return dict(stuck)
 
 
+async def _blank() -> bool:
+    """Bản cài mới, DB chưa có bảng nào. Hỏi bằng kết nối riêng: ``db.open`` từ chối DB chưa chạy migration (role app còn quyền TEMP)."""
+    async with await AsyncConnection.connect(settings.owner_database_url) as c:
+        row = await (await c.execute("SELECT to_regclass('core.deliveries') IS NULL")).fetchone()
+    return bool(row and row[0])
+
+
 async def amain() -> int:
+    if await _blank():
+        print("Bản cài mới, chưa có việc nào đang chờ", flush=True)
+        return 0
     await db.open(settings.database_url, settings.owner_database_url)
     try:
         stuck = await collect()

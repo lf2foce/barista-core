@@ -157,7 +157,7 @@ def homes(ctx: Ctx) -> dict[str, str]:
 @m.query("plugin_apps", resource=None, title="Ứng dụng", category="core")
 async def plugin_apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     at = homes(ctx)
-    updates = {r["id"] for r in await _rows(ctx, "admin.instance_update") or [] if r.get("new")} if "admin.instance_update" in registry.OPS else set()
+    updates = await _updates(ctx)
     tiles = []
     for t in await _packs(ctx):
         goto = {"query": at[t["pack"]], "input": {}} if t["pack"] in at else t.get("open")
@@ -167,6 +167,14 @@ async def plugin_apps(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     tiles.sort(key=lambda t: (place.get(t["pack"], len(place)), t["title"]))
     return ui.card("Ứng dụng", [ui.b_tiles(tiles, style="home") if tiles else
                                 ui.b_callout("muted", "Bạn chưa có ứng dụng nào", "Nhờ quản trị bật ứng dụng hoặc cấp quyền cho bạn.")], icon="square.grid.2x2")
+
+
+async def _updates(ctx: Ctx) -> set[str]:
+    """Gói có bản mới, theo đúng màn Cập nhật; người không xem được màn đó thì không có chấm đỏ."""
+    if (op := registry.OPS.get("admin.instance_update")) is None or not executor.allowed(ctx.p, op):
+        return set()
+    page = await ctx.call("admin.instance_update")
+    return {t["pack"] for b in page["blocks"] if b["type"] == "tiles" for t in b["items"] if t.get("dot")}
 
 
 class FindApp(Input):

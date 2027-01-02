@@ -457,6 +457,7 @@ async def test_full_loop_server_status_to_app_button_to_install(repo, tmp_path: 
 
     def ship(sha, bundle, mode, digests, before):
         calls.append(sha)
+        assert instance._update()["state"] == "installing"                                        # trong lúc cài, màn không mời bấm nữa
         (root / "release.json").write_text(json.dumps(_running(SHA)))
 
     assert updates.apply(inst, store, root, ship, now=NOW)["action"] == "wait"                    # lượt hẹn giờ 1: có bản mới, chưa ai cho phép

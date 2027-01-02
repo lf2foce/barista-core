@@ -51,10 +51,10 @@ export function TableTools({ page, query, input, onChanged }: {
 
   return (
     <div className="mb-3 flex flex-col gap-3">
-      {!page.reference_only && <button type="button" disabled={busy} className={actionClass("default") + " self-start"} onClick={() => void download()}>
+      <button type="button" disabled={busy} className={actionClass("default") + " self-start"} onClick={() => void download()}>
         <FileSpreadsheet className="size-4" aria-hidden />
         {busy ? "Đang xuất…" : "Tải Excel theo bộ lọc"}
-      </button>}
+      </button>
       <TableHeader page={page} onChanged={onChanged} />
     </div>
   );

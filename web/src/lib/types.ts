@@ -301,8 +301,6 @@ export type RowsViewSpec = { title: string; note: string; group: string; who: st
 export type TableViews = { rows: RowsViewSpec | null; board: BoardViewSpec | null; calendar: CalendarViewSpec | null; timeline: TimelineData | null };
 
 export type TablePage = {
-  /** Bảng thông tin cố định, giữ thứ tự của máy chủ và ẩn công cụ xuất dữ liệu. */
-  reference_only?: boolean;
   kind: "table";
   title: string;
   kpis: Kpi[];
@@ -581,6 +579,8 @@ export type CardPage = {
   dash?: Dash;
   /** thẻ xuất được Excel: mọi bảng trong thẻ vào một tệp, mỗi bảng một trang tính */
   export?: boolean;
+  /** màn đang chờ một việc chạy xong: tự tải lại sau chừng này giây */
+  refresh_s?: number;
 };
 export type AppAppearance = {
   accent: string;

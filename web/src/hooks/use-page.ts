@@ -38,9 +38,9 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
     pagedRef.current = paged;
   });
 
-  const reload = useCallback(async () => {
+  const load = useCallback(async (quiet: boolean) => {
     const n = ++seq.current;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const start = performance.now();
       const p = await api.page(query, inputRef.current, undefined, pagedRef.current ? { offset: 0, limit: PAGE_ROWS } : undefined, sortRef.current, findRef.current);
@@ -50,13 +50,22 @@ export function usePage(query: string, input: Input, initialPage?: Page | null, 
       setErrorAt(null);
       setError(null);
     } catch (e) {
-      if (n !== seq.current) return;
+      if (n !== seq.current || quiet) return;   // tự tải lại: máy chủ có thể đang khởi động lại, giữ trang đang thấy và thử tiếp
       setError(e instanceof Error ? e.message : "Không tải được");
       setErrorAt(Date.now());
     } finally {
       if (n === seq.current) setLoading(false);
     }
   }, [query]);
+  const reload = useCallback(() => load(false), [load]);
+
+  /** Thẻ đang chờ một việc chạy xong (`refresh_s`): tự tải lại tới khi thẻ thôi yêu cầu. */
+  const every = page?.kind === "card" ? page.refresh_s : undefined;
+  useEffect(() => {
+    if (!every) return;
+    const t = setInterval(() => { if (!document.hidden) void load(true); }, every * 1000);
+    return () => clearInterval(t);
+  }, [every, load]);
 
   useEffect(() => {
     if (seed.current === key) return;

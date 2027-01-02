@@ -361,6 +361,7 @@ def apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool = F
             asked = {**asked, "outcome": "yêu cầu đã quá hạn — xem lại bản mới rồi bấm Cập nhật lần nữa"}
         try:
             result = _apply(instance, store, root, ship, allow_now=allow_now, resume=resume, now=now,
+                            begin=lambda found: write_status(root, cfg, found, asked, now, installing=True),
                             only=(asked["release"], asked["mode"]) if asked and "outcome" not in asked else None)
         except Refused as e:
             write_status(root, cfg, {"action": "none", "attention": True, "why": f"TỪ CHỐI: {e}"}, asked, now)
@@ -407,8 +408,9 @@ def take_request(root: Path) -> dict | None:
     return {k: str(data.get(k, ""))[:200] for k in ("by", "tenant", "at", "release", "mode")}
 
 
-def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: datetime) -> None:
-    """``updates/status.json`` cho màn "Bản cài" của app: bản đang chạy, có bản mới bấm được không, lời của lượt này."""
+def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: datetime, *, installing: bool = False) -> None:
+    """``updates/status.json`` cho màn "Cập nhật" của app: bản đang chạy, có bản mới bấm được không, lời của lượt này. ``installing``: ghi NGAY TRƯỚC khi cài,
+    để trong vài phút đó màn nói "đang cài" thay vì vẫn mời bấm."""
     folder = root / EXCHANGE
     folder.mkdir(mode=0o755, exist_ok=True)
     state = _state(root)
@@ -423,9 +425,9 @@ def write_status(root: Path, cfg: dict, result: dict, asked: dict | None, now: d
     status = {"v": 1, "checked_at": now.isoformat(timespec="seconds"), "channel": cfg["channel"], "button": cfg["button"], "running": running,
               "current": bool(sha and sha == running),
               "deferred": "held" if cfg["hold"] else "skipped" if sha in (state.get("skipped") or []) else "",
-              "window": cfg["window"] if can and rule == "window" else "",
+              "window": cfg["window"] if can and rule == "window" else "", "auto": cfg["window"] if cfg["when"] == "window" else "", "installing": installing,
               "available": ({"release": sha, "version": result.get("version", ""), "packs": result.get("packs") or {}, "mode": result.get("mode"), "notes": str(result.get("notes", ""))[:2000],
-                             "published_at": result.get("published_at", "")} if can else None),
+                             "published_at": result.get("published_at", "")} if can or installing else None),
               "attention": bool(result.get("attention")) or blocked,
               "message": (f"Yêu cầu của {asked['by']} không thực hiện: {asked['outcome']}" if asked and asked.get("outcome") else str(result.get("why", "")))[:500],
               "last": state.get("last"), "requested": asked}
@@ -448,8 +450,9 @@ def fresh(asked: dict, now: datetime) -> bool:
     return at.tzinfo is not None and timedelta(minutes=-5) <= now - at <= REQUEST_TTL
 
 
-def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime, only: tuple[str, str] | None = None) -> dict:
-    """``only``: mã bản và cách cài người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm."""
+def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, resume: bool, now: datetime, begin, only: tuple[str, str] | None = None) -> dict:
+    """``only``: mã bản và cách cài người dùng đã xem và bấm Cập nhật (ADR 0278) — CHỈ bản đó được cài ngay; kênh đang trỏ bản khác thì lượt này như không ai bấm.
+    ``begin(result)``: gọi khi đã tải và kiểm xong gói, ngay trước ``ship``."""
     state = _state(root)
     if resume and state.pop("blocked", None):
         _save(root, state)
@@ -481,6 +484,7 @@ def _apply(instance: dict, store: Store, root: Path, ship, *, allow_now: bool, r
     with tempfile.TemporaryDirectory(prefix="pull-", dir=root) as tmp:
         path = Path(tmp) / bundle["name"]
         path.write_bytes(data)
+        begin(result)
         try:
             ship(result["core"], path, result["mode"], result["images"], before)
         except Stale as e:

@@ -268,8 +268,8 @@ def detail(title: str, sections: list[dict[str, Any]], subtitle: str = "") -> di
 #   Hành động: cùng dạng với ``actions`` của trang chi tiết ({command, title, style, bind, preset, when, importable}).
 
 def card(title: str, blocks: list[dict[str, Any]], *, subtitle: str = "", icon: str = "", actions: list[dict[str, Any]] | None = None,
-         open: list[dict[str, Any]] | None = None, ask: dict[str, Any] | None = None, headline: str = "", export: bool = False) -> dict[str, Any]:
-    """``export``: thẻ có nút Xuất Excel — mọi bảng trong thẻ vào MỘT tệp, mỗi bảng một trang tính theo thứ tự trên thẻ (``export_pages``).
+         open: list[dict[str, Any]] | None = None, ask: dict[str, Any] | None = None, headline: str = "", export: bool = False, refresh_s: int = 0) -> dict[str, Any]:
+    """``refresh_s`` (2.56): app tự tải lại thẻ sau chừng đó giây, khi màn đang chờ một việc chạy xong. ``export``: thẻ có nút Xuất Excel — mọi bảng trong thẻ vào MỘT tệp, mỗi bảng một trang tính theo thứ tự trên thẻ (``export_pages``).
     ``headline``: tên thẻ DÀNH RIÊNG cho người xem (vd "A gọi cho bạn") — thẻ sống trong luồng trao đổi (0089) hiện nó thay cho tên lưu lúc chia sẻ,
     vì tên lưu là sự thật trung tính (không theo người xem). Trống = không khai, app giữ tên đã lưu."""
     page: dict[str, Any] = {"kind": "card", "title": title, "subtitle": subtitle, "icon": icon, "blocks": blocks,
@@ -278,6 +278,8 @@ def card(title: str, blocks: list[dict[str, Any]], *, subtitle: str = "", icon: 
         page["headline"] = headline
     if export:
         page["export"] = True
+    if refresh_s:
+        page["refresh_s"] = refresh_s
     if ask:
         page["ask"] = ask
     return page

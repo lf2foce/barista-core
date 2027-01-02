@@ -365,6 +365,17 @@ async def fill_defaults(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
 DRIFT_STATUS = {"auto": "Tự bổ sung", "missing": "Chờ quản trị duyệt", "held": "Chờ chủ tài khoản", "changed": "Công ty đổi khác"}
 
 
+async def _shown_gaps(ctx: Ctx) -> list[Any]:
+    """Dòng cấu hình của nhà vận hành (hạng trợ lý AI — 0193) không hiện cho khách."""
+    _, gaps = await _gaps(ctx)
+    return gaps if ctx.p.system else [g for g in gaps if not (g.kind == "record" and registry.operator_command(g.data.get("command", "")))]
+
+
+async def waiting(ctx: Ctx) -> int:
+    """Số mục bản mới thêm vào còn chờ người của công ty duyệt."""
+    return sum(g.status in ("missing", "held") for g in await _shown_gaps(ctx))
+
+
 @m.query("defaults_drift", resource="core.admin", title="Phần mặc định chưa cài")
 async def defaults_drift(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     """CHỈ ĐỌC: phần mặc định của các gói đang bật (vai, quyền, đội, chuỗi / luật duyệt, cài đặt, mẫu quy trình…) đối chiếu với cấu hình công ty. Bốn tình
@@ -372,9 +383,7 @@ async def defaults_drift(ctx: Ctx, inp: NoInput) -> dict[str, Any]:
     Báo cáo sau phát hành (``barista.defaults_report``) đọc đúng truy vấn này."""
     from barista import presets
 
-    _, gaps = await _gaps(ctx)
-    if not ctx.p.system:   # dòng cấu hình của nhà vận hành (hạng trợ lý AI — 0193) không hiện cho khách
-        gaps = [g for g in gaps if not (g.kind == "record" and registry.operator_command(g.data.get("command", "")))]
+    gaps = await _shown_gaps(ctx)
     order = {"held": 0, "missing": 1, "auto": 2, "changed": 3}
     rows = [{"id": f"{g.kind}|{g.key}", "kind": g.kind, "key": g.key, "item": _default_line(g)["title"], "type": ITEM_LABEL[g.kind],
              "pack": registry.pack_title(g.pack), "pack_key": g.pack, "status": g.status, "detail": g.detail, "waiting": g.waiting}

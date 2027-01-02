@@ -369,7 +369,7 @@ export function ScreenView({
   // Xuất Excel chỉ khi bảng CÓ dòng: bảng rỗng không có gì để xuất (rà UI 20/11: 20/46 màn rỗng vẫn hiện nút)
   // Thẻ khai `export` (vd bộ báo cáo tài chính): một tệp, mỗi bảng một trang tính
   const cardExport = page?.kind === "card" && !!page.export;
-  const canExport = cardExport || (!!table && !table.reference_only && table.rows.length > 0);
+  const canExport = cardExport || (!!table && table.rows.length > 0);
   const exportButton = canExport ? (
     <button key="xlsx" type="button" className={actionClass("default")} onClick={() => void exportXlsx()} title={cardExport ? "Xuất mọi bảng trên thẻ ra một tệp Excel, mỗi bảng một trang tính" : "Xuất bảng đang xem ra tệp Excel"}>
       <FileSpreadsheet className="size-3.5" aria-hidden />
@@ -506,7 +506,7 @@ export function ScreenView({
             // MỘT vùng cuộn dọc: bảng cao đúng theo số dòng, cả thẻ cuộn (bảng chỉ cuộn ngang) — không cuộn lồng cuộn
             // không khung riêng: bảng là mặt của chính thẻ, chạy tới sát hai mép (`--edge` = lề thẻ), hàng tiêu đề dính lên đầu khi cuộn
             <div className="-mx-[var(--edge,0px)] shrink-0">
-              <DataTable page={table} sort={sort} onSort={table.reference_only ? undefined : setSort} marks={marks} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
+              <DataTable page={table} sort={sort} onSort={setSort} marks={marks} selected={selected} onSelect={setSelected} onOpen={spec.open ? openRow : undefined} onActivate={spec.row_click || tapsOnlyAction(spec) ? activateRow : undefined}
                          onMore={more} />
             </div>
           )}

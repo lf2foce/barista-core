@@ -6,12 +6,13 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from psycopg import AsyncConnection, sql
 
 from barista import pending_work
 from barista.db import db
 from barista.kernel import registry
 from barista.kernel.events import NO_SUBSCRIBER
-from tests.conftest import Who
+from tests.conftest import ADMIN_URL, Who
 from tests.test_deploy_defaults import API, _deployment, _fake_run, ops
 
 EVENT = "acct.receipt_reversed"
@@ -79,3 +80,17 @@ def test_the_release_stops_before_touching_the_database(tmp_path: Any, monkeypat
         with pytest.raises(RuntimeError, match="DỪNG trước migration"):
             d.release("c" * 40, 1, json.dumps(old), maintenance=maintenance)
     assert steps == []
+
+
+async def test_a_brand_new_database_has_nothing_waiting(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Lần cài đầu tiên: DB chưa chạy migration nào, role app còn quyền TEMP nên ``db.open`` từ chối; bước kiểm vẫn phải cho qua."""
+    name = f"barista_erp_test_blank_{uuid4().hex[:8]}"
+    owner = pending_work.settings.owner_database_url
+    async with await AsyncConnection.connect(ADMIN_URL, autocommit=True) as c:
+        await c.execute(sql.SQL("CREATE DATABASE {} OWNER barista_owner").format(sql.Identifier(name)))
+    try:
+        monkeypatch.setattr(pending_work.settings, "owner_database_url", f"{owner.rpartition('/')[0]}/{name}")
+        assert await pending_work.amain() == 0 and "chưa có việc nào" in capsys.readouterr().out
+    finally:
+        async with await AsyncConnection.connect(ADMIN_URL, autocommit=True) as c:
+            await c.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
